@@ -17,6 +17,8 @@ Items marked **[severity]** (alert severity: levels, mapping, overrides, filters
 specified in [§ Alert severity](#severity-alert-severity).
 Items marked **[tree-move]** (moving devices and groups between groups, single and bulk) are specified in
 [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
+Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device incidents, grouping overrides, rule
+grouping mode, incident notifications) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -3383,3 +3385,234 @@ top level) and `device.move` (entity = the device with `device_id`, `changes: {"
 
 **WebSocket**: `config.changed` `{entity: "group" | "device", id, action: "updated"}` for every moved item, as for
 the single edits.
+
+## [grouping] Per-device alert grouping
+
+Release 1.8.0. When several sensors of one device fail close together, one notification per channel names the
+device and lists the sensors, instead of one notification per sensor. Semantics, state machine, timing and the
+composition with escalation / reminders / acknowledge / maintenance / dependencies / flapping:
+[data-model.md § [grouping]](data-model.md#grouping-per-device-alert-grouping-release-180). Decisions and message
+templates: [alert-grouping.md](alert-grouping.md). Nothing in this section reads from or writes to a monitored device.
+
+### [grouping] Feature off
+
+Feature toggle **`alert_grouping`** (Settings → Features, `feature_alert_grouping_enabled`, **off by default**, also
+after an upgrade). While OFF every notification on every channel is byte-for-byte as before (payloads, subjects,
+bodies, times, `notification_sent` events), no incident is opened and every existing response field is unchanged.
+The new fields below are present (`effective_alert_grouping: null`, `active_device_incident: null`,
+`device_incident_id: null`, `Event.incident_id: null`); stored configuration (settings keys, overrides, rule
+`grouping_mode`) is returned and editable while OFF so the admin can prepare. `GET /api/device-incidents*` keep
+returning the stored history. Incidents that were already notified when the feature is turned OFF run to their end
+(data-model § Turning grouping off); collecting incidents are released at once (their sensors get today's
+individual messages).
+
+### [grouping] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `feature_alert_grouping_enabled` | bool | `false` | the toggle (`features.changed` as 2b-3) |
+| `alert_grouping_min_sensors` | int 2–50 | 3 | N: sensors of one device in a problem within the window that make one combined message (global default; overridable per group / device) |
+| `alert_grouping_window_s` | int 10–300 | 30 | W: the window, starting when the first sensor's notification is due (after its rule delay) |
+| `alert_grouping_mode` | `"wait"` \| `"immediate"` | `"wait"` | default mode of rules without their own `grouping_mode` |
+
+Out-of-range / other values → `422` (`loc: ["body", "<key>"]`). Audited as `settings.update`. A change never touches
+an existing incident (N and W are snapshotted when an incident opens).
+
+### [grouping] Types
+
+```ts
+type Resolved<T> = { value: T; source: "sensor" | "device" | "group" | "global";   // identical to [if-noise]
+  source_id: number | null; source_name: string | null };                         // (one type after the merge)
+
+type AlertGroupingOverride = {        // stored on a Group / Device
+  grouping: "inherit" | "on" | "off"; // off = never grouped; on = grouped even if an ancestor says off
+  min_sensors: number | null };       // 2–50, null = inherit
+type EffectiveAlertGrouping = {       // source: "device" | "group" | "global" (never "sensor")
+  grouping: Resolved<boolean>;        // the override resolution (global = true)
+  min_sensors: Resolved<number>;
+  too_few_sensors: boolean };         // devices only (false on groups): fewer enabled, non-paused sensors than
+                                      // N, so this device is never grouped (its alerts are never held)
+
+type GroupingMode = "wait" | "immediate";
+type DeviceIncidentState = "open" | "growing" | "notified" | "partially_recovered" | "recovered" | "released";
+type DeviceIncidentKind = "probably_down" | "multiple_problems";
+type DeviceIncidentCloseReason = "recovered" | "below_threshold" | "maintenance" | "no_members" | "grouping_off";
+
+type DeviceIncidentRef = { id: number; state: DeviceIncidentState; kind: DeviceIncidentKind | null;
+  member_count: number; failing_count: number };
+
+type DeviceIncident = {
+  id: number; device_id: number; device_name: string; group_id: number; group_name: string;
+  state: DeviceIncidentState; active: boolean;            // active = open | growing | notified | partially_recovered
+  kind: DeviceIncidentKind | null;                        // wording of the last message (null before the first)
+  close_reason: DeviceIncidentCloseReason | null;
+  min_sensors: number; window_s: number;
+  opened_at: string; decide_at: string | null;            // decide_at: window end while collecting
+  notified_at: string | null; partial_sent_at: string | null; closed_at: string | null;
+  problem_since: string;
+  member_count: number;                                   // members listed in messages (immediate, grouped, joined)
+  failing_count: number; recovered_count: number;
+  acknowledgement: { by: string | null; at: string; comment: string } | null;
+  severity: Severity | null;                              // [severity] highest of the failing members; null while OFF
+  notified_channel_ids: number[];
+  members?: DeviceIncidentMember[];                       // detail endpoint only
+  messages?: Event[] };                                   // detail only: events with this incident_id, newest first
+
+type DeviceIncidentMember = {
+  sensor_id: number; sensor_name: string; sensor_type: string;
+  exists: boolean;                                        // false when the sensor was deleted
+  role: "held" | "immediate" | "grouped" | "joined" | "released" | "left";
+  status: Status | null;                                  // the sensor's current status (null when deleted)
+  problem_status: "down" | "warning";                     // its status in the incident
+  joined_at: string; problem_since: string; event_id: number | null;
+  recovered_at: string | null;
+  incident_channel_ids: number[];                         // channels whose incident messages named it
+  acknowledged: boolean; acked_via_incident: boolean;
+  severity: Severity | null };
+```
+
+### [grouping] Type changes (additive)
+
+| Type | New fields |
+|---|---|
+| `Group` | `alert_grouping: AlertGroupingOverride` (default `{"grouping": "inherit", "min_sensors": null}`); `effective_alert_grouping: EffectiveAlertGrouping \| null` (set by the group endpoints; null while the feature is OFF) |
+| `Device` | the same two fields (set by the device endpoints); `active_device_incident: DeviceIncidentRef \| null` (the device's newest active incident) |
+| `Sensor` | `device_incident_id: number \| null` — the active incident the sensor is a listed member of (UI: "covered by incident #12"; "covered by the incident acknowledgement" when the incident is acknowledged and the sensor's own `acknowledgement` is null) |
+| `AlertRule` | `grouping_mode: GroupingMode \| null` — null = the global `alert_grouping_mode` |
+| `Event` | `incident_id: number \| null`; `kind` gains `"alert_grouped"` |
+| `FeatureName` | gains `"alert_grouping"` |
+| `Settings` | the four keys above |
+| Tree (`GET /api/tree`) | devices gain `incident: DeviceIncidentRef \| null` |
+
+`effective_alert_grouping` is set by `GET /api/groups`, `GET/POST/PATCH /api/groups/{id}`, `GET /api/devices`,
+`GET/POST/PATCH /api/devices/{id}`; `null` where a device / group is embedded elsewhere.
+
+### [grouping] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/groups`, `PATCH /api/groups/{id}`, `POST /api/devices`, `PATCH /api/devices/{id}` | admin | + `alert_grouping`: object with any of `grouping`, `min_sensors`; an omitted key keeps the stored value | `Group` / `Device`. `grouping` null or another value, `min_sensors` outside 2–50, unknown keys → `422` (`loc: ["body","alert_grouping","<key>"]`). Audited in `group.update` / `device.update` as `alert_grouping`, `alert_grouping_min_sensors`. Setting `off` (or moving a device / group so that it resolves to `off`, also `POST /api/tree/move`) releases a collecting incident of the affected devices at once. |
+| `POST /api/alert-rules`, `PATCH /api/alert-rules/{id}` | admin | + `grouping_mode: "wait" \| "immediate" \| null` (create default `null`) | `AlertRule`; other values → `422`. Audited in `alert_rule.create/update` |
+| `GET /api/device-incidents` | viewer | Query: `state` = `active` \| `closed` \| `all` (default `all`), `device_id`, `group_id` (the group and its subgroups), `limit`/`offset` (Pagination) | Page of `DeviceIncident` (no `members` / `messages`), sorted `opened_at DESC, id DESC`. Unknown `state` → `422` |
+| `GET /api/device-incidents/{id}` | viewer | — | `DeviceIncident` with `members` (listed members first by `joined_at`, then `held`, `released`, `left`) and `messages`; `404 not_found` |
+| `POST /api/device-incidents/{id}/acknowledge` | admin | `{"comment": "Power work in rack 3"}` (optional, ≤ 1000) | `200 DeviceIncident` (detail). `409 incident_closed` when `recovered` / `released`; `409 not_acknowledgeable` when no member is down / warning. Re-ack replaces the comment (members not yet acknowledged are acknowledged too). Writes an `acknowledge` event per newly acknowledged member (`incident_id` set), `sensor.ack` per sensor, audit `device_incident.acknowledge` |
+| `DELETE /api/device-incidents/{id}/acknowledge` | admin | — | `200 DeviceIncident`; idempotent (not acknowledged → unchanged). Removes the sensor acknowledgements the incident set (`acked_via_incident`) that are still in place; audit `device_incident.unacknowledge` |
+
+Viewers → `403 forbidden` on the admin rows. API tokens follow the 2b-3 rules (allowed on these endpoints).
+
+`GET /api/events` accepts `kind=alert_grouped` and a new filter `incident_id` (int). Example `alert_grouped` event:
+
+```json
+{ "id": 5120, "time": "2026-11-25T10:00:30Z", "kind": "alert_grouped", "sensor_id": 9, "device_id": 3, "group_id": 1,
+  "sensor_name": "Port1", "device_name": "core-sw", "old_status": null, "new_status": "down",
+  "message": "Grouped into device incident #12: no separate notification (rule \"All down\")",
+  "in_maintenance": false, "severity": null, "incident_id": 12 }
+```
+
+Example list item:
+
+```json
+{ "id": 12, "device_id": 3, "device_name": "core-sw", "group_id": 1, "group_name": "Default",
+  "state": "notified", "active": true, "kind": "probably_down", "close_reason": null,
+  "min_sensors": 3, "window_s": 30, "opened_at": "2026-11-25T10:00:00Z", "decide_at": null,
+  "notified_at": "2026-11-25T10:00:30Z", "partial_sent_at": null, "closed_at": null,
+  "problem_since": "2026-11-25T10:00:00Z", "member_count": 4, "failing_count": 4, "recovered_count": 0,
+  "acknowledgement": null, "severity": null, "notified_channel_ids": [1, 4] }
+```
+
+### [grouping] Acknowledge from chat (feature `chat_ack`)
+
+Incident messages (stages `incident_problem`, `incident_summary`, `incident_escalation`, `incident_reminder`) carry
+an **incident token**: the same `a1.` format and vectors ([3] § Ack token vectors), with `sensor_id = 0` and
+`event_id = <incident id>` (sensor ids start at 1, so 0 is never a sensor; an older release reads such a token as
+an unknown sensor → "stale"). Buttons / links per channel config exactly as [3].
+
+| Endpoint | Change |
+|---|---|
+| `POST /api/chat-ack/resolve` | Response gains `"kind": "sensor"` for sensor tokens (otherwise unchanged). Incident token: `200 {"kind": "device_incident", "sensor": null, "device_incident": DeviceIncident (detail), "device_name": "core-sw", "problem_since": "…", "event_id": 12, "active": true, "acknowledgement": {…} \| null, "can_acknowledge": true}` (`active` = incident active and a member in a problem); unknown incident → `400 ack_invalid` |
+| `POST /api/chat-ack/acknowledge` | Incident token → incident acknowledge (above), `200 DeviceIncident`; `409 ack_stale` when closed or no member is in a problem; already acknowledged → `200` unchanged; audit `device_incident.acknowledge` with `changes.via = [null, "link"]` |
+| Telegram button press | Incident token → incident acknowledge with comment "Acknowledged from Telegram", answers as [3] (`stale` / `already` / …); the edited button reads `✓ jdoe 12:03`; audit `chatack.press` with entity `device_incident` |
+
+### [grouping] Notification payload
+
+Individual (ungrouped) notifications are unchanged in every channel. Incident messages are a new event type on the
+same payload shape; every existing key is present with the meaning below, and one new key `incident` is added
+before `severity` (which stays last and only while `alert_severity` is ON):
+
+```json
+{ "event": "device.incident", "stage": "incident_problem", "after_maintenance": false, "after_flapping": false,
+  "problem_since": "2026-11-25T10:00:00Z", "event_id": null, "time": "2026-11-25T10:00:30Z",
+  "old_status": null, "new_status": "down",
+  "message": "Device probably down: 3 sensors in a problem",
+  "sensor": null, "device": { "id": 3, "name": "core-sw", "host": "10.0.0.2" }, "group": { "id": 1, "name": "Default" },
+  "rule": null, "url": "http://netmon.local:8080/devices/3?incident=12", "ack_url": null,
+  "incident": {
+    "id": 12, "kind": "probably_down", "state": "notified",
+    "opened_at": "2026-11-25T10:00:00Z", "notified_at": "2026-11-25T10:00:30Z",
+    "sensor_count": 3, "failing_count": 3, "recovered_count": 0,
+    "device_sensor_count": 5, "device_problem_count": 4,
+    "sensors": [
+      { "id": 7, "name": "Ping", "type": "ping", "status": "down", "problem_status": "down",
+        "message": "Host unreachable", "problem_since": "2026-11-25T10:00:00Z", "event_id": 991,
+        "recovered_at": null, "already_notified": false, "acknowledged": false },
+      { "id": 9, "name": "Port1", "type": "snmp_interface", "status": "down", "problem_status": "down",
+        "message": "ifOperStatus down", "problem_since": "2026-11-25T10:00:08Z", "event_id": 993,
+        "recovered_at": null, "already_notified": false, "acknowledged": false },
+      { "id": 12, "name": "HTTP", "type": "http", "status": "down", "problem_status": "down",
+        "message": "Connection refused", "problem_since": "2026-11-25T10:00:15Z", "event_id": 995,
+        "recovered_at": null, "already_notified": false, "acknowledged": false } ],
+    "sensors_truncated": 0,
+    "other_problems": [ { "id": 8, "name": "CPU", "type": "snmp_cpu", "status": "warning" } ],
+    "rules": [ { "id": 2, "name": "All down" } ] } }
+```
+
+- `sensors`: the members routed to **this channel** (each channel gets its own list), at most 200 (`sensors_truncated`
+  = how many more); with `alert_severity` ON each item gains `severity` (last key). `already_notified`: the channel
+  received this sensor's individual alert before (summary). `other_problems`: the device's other sensors in a
+  problem (down / warning / unreachable) that are not listed (no routed rule, suspended, or notified individually),
+  at most 50. `device_sensor_count`: enabled, non-paused sensors of the device; `device_problem_count`: of those,
+  down / warning.
+- `new_status`: the worst `status` of the listed sensors still in a problem (`down` > `warning`); `up` for
+  `incident_recovery`. `old_status`, `event_id`, `sensor`, `rule` are `null`. `time`: when the message was built.
+  `problem_since`: the incident's. `message` (always English, like event messages): `Device probably down: 3
+  sensors in a problem` / `Multiple problems: 3 sensors in a problem` / `Partially recovered: 1 of 4 sensors still
+  failing` / `Device recovered: 4 sensors`.
+- `url`: the device page with the incident (`/devices/{id}?incident={incident_id}`), null without
+  `public_base_url`. `ack_url`: [3] rules with the incident token.
+- `after_maintenance` / `after_flapping`: true when any listed member was re-armed after maintenance / flapping.
+
+| stage | `event` | Sent to | Subject en / he (`kind` = probably_down / multiple_problems) |
+|---|---|---|---|
+| `incident_problem` | `device.incident` | each channel routed from a member (rule channels), with its members | `[NetworkMonitor] DEVICE PROBABLY DOWN: core-sw (3 sensors)` / `[NetworkMonitor] ההתקן כנראה מושבת: core-sw (3 חיישנים)`; `[NetworkMonitor] MULTIPLE PROBLEMS: core-sw (3 sensors)` / `[NetworkMonitor] מספר תקלות: core-sw (3 חיישנים)` |
+| `incident_summary` | `device.incident` | channels that already received an immediate alert of this incident and have a new member | `[NetworkMonitor] SUMMARY DEVICE PROBABLY DOWN: …` / `[NetworkMonitor] סיכום ההתקן כנראה מושבת: …` |
+| `incident_escalation` | `device.incident` | escalation channels of member rules | `[NetworkMonitor] ESCALATION DEVICE PROBABLY DOWN: …` / `[NetworkMonitor] הסלמה ההתקן כנראה מושבת: …` |
+| `incident_reminder` | `device.incident` | incident channels | `[NetworkMonitor] REMINDER MULTIPLE PROBLEMS: …` / `[NetworkMonitor] תזכורת מספר תקלות: …` |
+| `incident_partial_recovery` | `device.incident` | members' recovery channels | `[NetworkMonitor] PARTIALLY RECOVERED: core-sw (1 of 4 sensors still failing)` / `[NetworkMonitor] התאוששות חלקית: core-sw (1 מתוך 4 חיישנים עדיין בתקלה)` |
+| `incident_recovery` | `device.incident` | members' recovery channels | `[NetworkMonitor] DEVICE RECOVERED: core-sw (4 sensors)` / `[NetworkMonitor] ההתקן חזר לתקינות: core-sw (4 חיישנים)` |
+
+One sensor: `(1 sensor)` / `(חיישן אחד)`. The after-maintenance suffix and the `[<Severity>]` prefix
+(`severity_in_subject`) apply as for individual messages. Full email / Telegram / Teams bodies:
+[alert-grouping.md § Message templates](alert-grouping.md#message-templates).
+
+### [grouping] Audit actions (feature `audit`)
+
+`settings.update` (the four keys), `feature.enable|disable` (`alert_grouping`), `group.update` / `device.update`
+(`alert_grouping`, `alert_grouping_min_sensors`), `alert_rule.create|update` (`grouping_mode`), **new**
+`device_incident.acknowledge` / `device_incident.unacknowledge` (entity = the incident with `device_id`,
+`changes: {"comment": [old, new], "sensor_ids": [null, [7, 9]]}`, `via` for chat).
+
+### [grouping] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `incident_closed` | acknowledge / unacknowledge of a `recovered` / `released` incident |
+| 409 | `not_acknowledgeable` | incident acknowledge with no member down / warning (existing code) |
+
+### [grouping] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `device_incident.updated` | `DeviceIncident` (no `members` / `messages`) | opened, state change, member joined / left / recovered, acknowledged / unacknowledged, closed; all. Clients invalidate the incident queries and the device |
+| `event.created` | `Event` with `incident_id` | `alert_grouped` rows and incident `notification_sent` rows, as any event |
+| `sensor.ack` | as [2b-1] | once per member acknowledged by an incident acknowledge |
+| `features.changed` | gains `alert_grouping` | as 2b-3 |
