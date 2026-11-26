@@ -87,6 +87,20 @@ ROW_SELECT = """
 """
 
 
+# the order in which the engine claims due rows; also the send order of rows of one pass
+# (docs/data-model.md "[grouping] Send order")
+CLAIM_ORDER = "r.sensor_id NULLS LAST, s.rule_id, s.sensor_id"
+
+
+def claim_key(r: Any) -> tuple[int, int, int]:
+    """CLAIM_ORDER in Python (global rules first, then rule id, then sensor id)."""
+    return (
+        0 if getattr(r, "rule_sensor_id", None) is None else 1,
+        int(r.rule_id),
+        int(r.sensor_id),
+    )
+
+
 def ns(row: Any) -> SimpleNamespace:
     return SimpleNamespace(**dict(row._mapping))
 
@@ -305,7 +319,7 @@ class GroupCtx:
         for m in await s.execute(
             text(
                 f"SELECT {MEMBER_COLUMNS} FROM device_incident_members "  # noqa: S608
-                "WHERE incident_id = ANY(:i)"
+                "WHERE incident_id = ANY(:i) ORDER BY incident_id, sensor_id"
             ),
             {"i": inc_ids},
         ):
@@ -319,7 +333,9 @@ class GroupCtx:
         if not self.incidents:
             return
         for r in await self.session.execute(
-            text(ROW_SELECT + " WHERE s.incident_id = ANY(:i)"),
+            # the claim order (never the physical row order: it decides the send order of
+            # rows released at the same instant)
+            text(ROW_SELECT + " WHERE s.incident_id = ANY(:i) ORDER BY " + CLAIM_ORDER),
             {"i": sorted(self.incidents)},
         ):
             k = (int(r.rule_id), int(r.sensor_id))
@@ -778,7 +794,7 @@ class GroupCtx:
 
     async def release(self, inc: Incident, reason: str) -> None:
         """G2.5: every valid held row gets its normal individual problem send in this pass."""
-        for r in list(inc.rows.values()):
+        for r in sorted(inc.rows.values(), key=claim_key):  # released in the claim order
             if int(getattr(r, "incident_id", 0) or 0) != inc.id:
                 continue
             if getattr(r, "incident_hold", False):

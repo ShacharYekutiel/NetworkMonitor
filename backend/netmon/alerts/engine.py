@@ -694,7 +694,9 @@ class AlertEngine:
                                OR s.next_reminder_at <= :now)
                           AND (s.sending_since IS NULL OR s.sending_since < :stale)
                           AND (:ready OR (s.status = 'up' AND s.due_at <= :now))
-                        ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id
+                        ORDER BY """
+                        + incidents.CLAIM_ORDER
+                        + """
                         LIMIT :lim
                         FOR UPDATE OF s SKIP LOCKED
                         """
@@ -1081,14 +1083,20 @@ class AlertEngine:
                 bool(cfg.get("severity_in_subject")) and bool(cfg.get("_severity_on"))
             )
             try:
+                # [grouping] one channel's messages of this pass go out one after the other in
+                # the job order (claimed rows in the claim order, released rows, incident
+                # messages): a user never gets them shuffled; channels are sent concurrently
+                by_channel: dict[int, list[tuple[tuple[Any, ...], Any]]] = {}
+                for k, j in jobs.items():
+                    by_channel.setdefault(int(j[0]["id"]), []).append((k, j))
 
-                async def one(key: tuple[Any, ...], job: Any) -> None:
-                    channel, payload, r = job
+                async def one_channel(items: list[tuple[tuple[Any, ...], Any]]) -> None:
                     async with sem:
-                        rec = None if isinstance(r, _IncRef) else receipts
-                        results[key] = await self._send_one(channel, payload, cfg, r, rec, key)
+                        for key, (channel, payload, r) in items:
+                            rec = None if isinstance(r, _IncRef) else receipts
+                            results[key] = await self._send_one(channel, payload, cfg, r, rec, key)
 
-                await asyncio.gather(*(one(k, j) for k, j in jobs.items()))
+                await asyncio.gather(*(one_channel(v) for _, v in sorted(by_channel.items())))
             finally:
                 templates.SUBJECT_SEVERITY.reset(sev_token)
                 templates.DISPLAY_TZ.reset(token)

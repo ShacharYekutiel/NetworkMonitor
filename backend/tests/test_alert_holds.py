@@ -355,7 +355,12 @@ async def test_61_send_times_identical_with_bookkeeping_on_and_off(
         off_log = await _scenario(rt, admin, clock, box, "b")
     finally:
         holds.ENABLED = True
-    assert off_log == on_log
+    # the guaranteed order: per channel (docs/data-model.md "[grouping] Send order") and the
+    # send times; messages to different channels at the same instant have no defined order
+    def per_channel(log: list[tuple[str, str, Any, float]]) -> list[Any]:
+        return sorted(log, key=lambda x: (x[3], x[0]))  # stable: keeps each channel's order
+
+    assert per_channel(off_log) == per_channel(on_log)
 
 
 # ------------------------------------------------------------------ 62 WS

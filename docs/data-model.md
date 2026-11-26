@@ -5470,6 +5470,17 @@ suppressed (`notification_held`, maintenance, until 04:00); UI "Notification hel
 the window ends → rows re-armed → I opens, held for W (`notification_held`, window) → 04:00:30 one
 `incident_problem` with `after_maintenance: true`.
 
+## [grouping] Send order
+
+Messages of one alert-loop pass to the **same channel** are sent one after the other (the next starts when the
+previous one returned), in this order: the claimed due rows in the claim order (rows of global rules first, then
+by rule id, then sensor id: `ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id`), then the rows released by
+an incident decision of the pass (incidents by id, their rows in the same claim order), then the incident messages
+(incidents by id, in planning order: decision, update, recovery evaluation; escalations / reminders with the row
+that triggered them). Different channels are sent concurrently (at most 16 at a time); the relative order of
+messages to different channels is not defined. Every query whose result decides this order has an `ORDER BY`
+(never the physical row order). Passes themselves follow each other in time.
+
 ## [grouping] Composition with existing behaviour
 
 | Existing behaviour | With grouping |
