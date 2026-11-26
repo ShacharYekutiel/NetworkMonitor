@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from netmon.alerts import engine as engine_mod
 from netmon.alerts import holds
 from netmon.api.errors import ApiError, not_found
 from netmon.services import alert_grouping as grouping
@@ -254,27 +255,18 @@ async def estimate(
                 collecting[int(c.incident_id)] = int(c.n)
 
     # the engine sends a sensor's problem once per channel: a channel another rule already told
-    # about the sensor's current problem (same status_change event) gets nothing
+    # about the sensor's current problem (same status_change event) gets nothing. The same
+    # persisted state the engine decides from (engine.told_channels), so the estimate is right
+    # after a restart too
     told: dict[int, set[int]] = {}
     all_sids = sorted(s for sids in by_dev.values() for s in sids)
     if all_sids:
-        for t in await session.execute(
-            text(
-                """
-                SELECT s.sensor_id, s.notified_channel_ids FROM alert_state s
-                JOIN sensors se ON se.id = s.sensor_id
-                WHERE s.sensor_id = ANY(:ids) AND s.rule_id <> COALESCE(CAST(:rid AS integer), 0)
-                  AND s.status = se.status AND cardinality(s.notified_channel_ids) > 0
-                  AND s.event_id = (SELECT e.id FROM events e WHERE e.kind = 'status_change'
-                                    AND e.sensor_id = s.sensor_id
-                                    ORDER BY e.time DESC, e.id DESC LIMIT 1)
-                """
-            ),
-            {"ids": all_sids, "rid": spec.id},
-        ):
-            told.setdefault(int(t.sensor_id), set()).update(
-                int(c) for c in t.notified_channel_ids or []
-            )
+        cur = await _current(session, all_sids, spec.problem_statuses)
+        pairs = {(sid, int(ev)) for sid, (ev, _) in cur.items() if ev is not None}
+        for (sid, _), per_rule in (await engine_mod.told_channels(session, pairs)).items():
+            for rid, chans in per_rule.items():
+                if rid != spec.id:
+                    told.setdefault(sid, set()).update(chans)
 
     def untold(sids: list[int], cid: int) -> int:
         return sum(1 for s in sids if cid not in told.get(s, set()))

@@ -183,6 +183,43 @@ class _Plan:
     sends: list[_Send] = field(default_factory=list)
     event_id: int | None = None
     delete_after: bool = False
+    # channels another rule already told about this problem (same sensor and status-change
+    # event, persisted in its alert_state row): its problem send skips them
+    told: set[int] = field(default_factory=set)
+
+
+async def told_channels(
+    session: Any, pairs: set[tuple[int, int]]
+) -> dict[tuple[int, int], dict[int, set[int]]]:
+    """(sensor id, status-change event id) -> {rule id: the rule's own channels its alert_state
+    row has already sent this problem to}. "Same event, same channel -> once" across rules
+    (data-model "One notification is sent per (rule, channel)") is decided from this persisted
+    state, so it holds after a restart; the existing-problems estimate (`already_notified`)
+    reads the same function. Escalation-only channels do not count: the row's
+    `notified_channel_ids` intersected with the rule's channels, problem sent
+    (`primary_sent_at`)."""
+    out: dict[tuple[int, int], dict[int, set[int]]] = {}
+    if not pairs:
+        return out
+    ordered = sorted(pairs)
+    for t in await session.execute(
+        text(
+            """
+            SELECT a.sensor_id, a.event_id, a.rule_id, array_agg(c.channel_id) AS chans
+            FROM alert_state a
+            JOIN unnest(CAST(:s AS integer[]), CAST(:e AS bigint[])) AS k(sid, eid)
+              ON k.sid = a.sensor_id AND k.eid = a.event_id
+            JOIN alert_rule_channels c
+              ON c.rule_id = a.rule_id AND c.channel_id = ANY(a.notified_channel_ids)
+            WHERE a.primary_sent_at IS NOT NULL
+            GROUP BY a.sensor_id, a.event_id, a.rule_id
+            """
+        ),
+        {"s": [p[0] for p in ordered], "e": [p[1] for p in ordered]},
+    ):
+        key = (int(t.sensor_id), int(t.event_id))
+        out.setdefault(key, {})[int(t.rule_id)] = {int(c) for c in t.chans or []}
+    return out
 
 
 async def _load_events(session: Any, events: dict[int, dict[str, Any]], ids: list[Any]) -> None:
@@ -864,7 +901,20 @@ class AlertEngine:
                         # [1.4.2] secrets decrypted only for the send
                         "config": secretbox.open_channel(ch.type, ch.id, ch.config),
                     }
+            told = await told_channels(
+                session,
+                {
+                    (int(p.sensor_id), int(p.event_id))
+                    for p in plans
+                    if p.event_id is not None
+                    and any(s.stage.startswith("problem") for s in p.sends)
+                },
+            )
             for p in plans:
+                if p.event_id is not None:
+                    for rid, chans in told.get((int(p.sensor_id), int(p.event_id)), {}).items():
+                        if rid != p.rule_id:
+                            p.told |= chans
                 if p.sends:
                     p.updates["sending_since"] = now  # in flight: counts as notified
                 await _apply_state(session, p)
@@ -1079,6 +1129,9 @@ class AlertEngine:
                         continue
                     key = (p.sensor_id, ref, s.stage, cid)
                     s.keys[cid] = key
+                    if s.stage.startswith("problem") and cid in p.told:
+                        self._sent[key] = True  # another rule told it (persisted): sent once
+                        continue
                     if key in self._sent or key in jobs:
                         continue
                     jobs[key] = (channels[cid], s.payload, r)

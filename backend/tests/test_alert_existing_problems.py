@@ -585,6 +585,59 @@ async def test_notify_estimate_equals_what_is_sent(
         assert [x[1] for x in box.log()].count("incident_problem") == 2  # sw0 on mail and tg
 
 
+@pytest.mark.parametrize("grouping", [False, True])
+async def test_already_notified_after_a_restart(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box, grouping: bool
+) -> None:
+    """[rel-1.8.0 D] `already_notified` (a channel another rule already told about the sensor's
+    current problem gets nothing) holds after a backend restart: the engine's "same event, same
+    channel -> once" must come from persisted state (alert_state of the other rule), not from
+    the sending process's memory, or the preview promises fewer messages than are sent."""
+    await settings(admin, alert_grouping_enabled=grouping)
+    mail, tg = await channel(admin, "mail"), await channel(admin, "tg")
+    _, ids = await lab(admin, names=("Ping", "Port1"))  # 2 sensors: never grouped (N = 3)
+    await all_up(rt, clock, ids)
+    await rule(admin, [mail], name="First", on_statuses=["down"])
+    await fail(rt, clock, ids, ("Ping", "Port1"))
+    await tick(rt, clock, 60)
+    assert sorted(x[1] for x in box.log()) == ["problem", "problem"]
+    box.clear()
+    rt.alerts._sent.clear()  # noqa: SLF001 - a backend restart (new process, same database)
+    r = await rule(admin, [mail, tg], name="New", on_statuses=["down"])
+    p = await preview(admin, r["id"])
+    by = {c["name"]: c for c in p["notify"]["channels"]}
+    assert by["mail"]["already_notified"] == 2 and by["mail"]["messages"] == 0
+    assert by["tg"]["already_notified"] == 0 and by["tg"]["messages"] == 2
+    resp = await act(admin, r["id"], "notify", expected_messages=p["notify"]["messages"])
+    assert resp.status_code == 200, resp.text
+    await rt.drain()
+    await tick(rt, clock, 30)
+    sent = {c: 0 for c in by}
+    for c, _ in box.items:
+        sent[c] += 1
+    assert sent == {c: x["messages"] for c, x in by.items()}, box.log()
+
+
+async def test_two_rules_one_channel_once_across_a_restart(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """The engine rule behind `already_notified` (data-model: a global and a sensor rule on the
+    same channel for the same event -> sent once), also when the second rule's delay ends after a
+    restart."""
+    await settings(admin, alert_grouping_enabled=False)
+    mail = await channel(admin, "mail")
+    _, ids = await lab(admin, names=("Ping",))
+    await all_up(rt, clock, ids)
+    await rule(admin, [mail], name="Fast", on_statuses=["down"])
+    await rule(admin, [mail], name="Slow", on_statuses=["down"], sensor_id=ids["Ping"], delay_s=120)
+    await fail(rt, clock, ids, ("Ping",))
+    await tick(rt, clock, 30)
+    assert box.log() == [("mail", "problem", ids["Ping"])]
+    rt.alerts._sent.clear()  # noqa: SLF001 - restart before the slow rule is due
+    await tick(rt, clock, 120)
+    assert box.log() == [("mail", "problem", ids["Ping"])]
+
+
 async def test_idempotent_and_second_action_sends_nothing(
     rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
 ) -> None:

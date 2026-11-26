@@ -279,7 +279,10 @@ A row is written when a rule sent a `down`/`warning` notification and deleted wh
   persisted in `alert_state` ([§ alert state](#2b-1-alert-state-escalation-reminders-ack)); `alert_notified` is
   replaced by it.
 - One notification is sent per (rule, channel). If a global rule and a sensor rule both target the same channel
-  for the same event, the engine sends it once.
+  for the same event, the engine sends it once. [1.8.0] Decided from persisted state (`engine.told_channels`): a
+  problem message skips a channel that another rule's `alert_state` row for the same sensor and status-change event
+  has already reached (`primary_sent_at` set, the channel in its `notified_channel_ids` and among that rule's own
+  channels), so this also holds after a restart; the existing-problems estimate `already_notified` reads the same.
 
 ### `settings`
 Key/value store: `key varchar(64) PK`, `value jsonb NOT NULL`, `updated_at`. Every key has a code default, so a
