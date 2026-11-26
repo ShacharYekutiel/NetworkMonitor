@@ -1010,7 +1010,6 @@ class GroupCtx:
                 bool(getattr(r, "maintenance_suppressed", False)) for r in routing_rows
             ),
             after_flapping=any(bool(getattr(r, "flap_suppressed", False)) for r in routing_rows),
-            incident_acked=inc.ack_at is not None,
         )
         return decorate_payload(self.rt, p, self.cfg)
 
@@ -1455,7 +1454,6 @@ def build_payload(
     sev_on: bool,
     after_maintenance: bool,
     after_flapping: bool,
-    incident_acked: bool = False,
 ) -> dict[str, Any]:
     """The `device.incident` webhook payload of api.md § [grouping] Notification payload (also
     the input of the email / Telegram / Teams templates)."""
@@ -1548,8 +1546,6 @@ def build_payload(
             "rules": [{"id": rid, "name": name} for rid, name in rules],
         },
     }
-    if incident_acked:
-        out["incident"]["acknowledged"] = True
     if sev_on:
         levels = [i.get("severity") for i in failing if i.get("severity")]
         out["severity"] = max(levels, key=lambda v: RANK.get(v, 0)) if levels else None
