@@ -106,7 +106,9 @@ async def lab(
 ) -> tuple[dict[str, Any], dict[str, int]]:
     """A device whose sensors are ping sensors in this order (the first one, lowest
     sort_order, is the reachability sensor)."""
-    d = await make_device(c, name=dev.pop("name", "core-sw"), host=dev.pop("host", "10.0.0.2"), **dev)
+    d = await make_device(
+        c, name=dev.pop("name", "core-sw"), host=dev.pop("host", "10.0.0.2"), **dev
+    )
     ids = {}
     for i, n in enumerate(names):
         s = await make_sensor(c, d["id"], "ping", name=n, sort_order=i)

@@ -27,7 +27,11 @@ from netmon.runtime import Runtime
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 # [2b-3] shared fixtures of the auth / audit / tokens / Teams / AD tests
-pytest_plugins = ["tests.fixtures_2b3_auth", "tests.fixtures_3b_agent"]  # [3b] agent / mock
+pytest_plugins = [
+    "tests.fixtures_2b3_auth",
+    "tests.fixtures_3b_agent",  # [3b] agent / mock
+    "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
+]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
 __import__("netmon.services.dependencies", fromlist=["x"]).CASCADE_DEBOUNCE_S = 0.02

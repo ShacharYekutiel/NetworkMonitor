@@ -324,6 +324,7 @@ class AlertEngine:
                     {"s": sensor_id},
                 )
                 left_ids = {int(x[0]) for x in left}
+                left_ids |= await recount_collecting(session, incident_ids=left_ids)
                 device_id = (
                     await session.execute(
                         text("SELECT device_id FROM sensors WHERE id = :s"), {"s": sensor_id}
@@ -1550,7 +1551,7 @@ async def apply_event(
                 )
                 if rows[rid].hold_reason is not None and hold_log is not None:
                     hold_log.touch(sid, event.get("device_id"))
-        return changed
+        return changed | await recount_collecting(session, rows)
     for rid, row in rows.items():
         key = {"r": rid, "s": sid}
         if row.hold_reason is not None and hold_log is not None:
@@ -1593,7 +1594,43 @@ async def apply_event(
                 ),
                 key,
             )
-    return changed
+    return changed | await recount_collecting(session, rows)
+
+
+async def recount_collecting(
+    session: Any, rows: dict[int, Any] | None = None, *, incident_ids: set[int] | None = None
+) -> set[int]:
+    """[grouping] A collecting incident is `growing` while at least N members are counted
+    and falls back to `open` when members leave (recovered, acknowledged, deleted)."""
+    ids = set(incident_ids or set())
+    for r in (rows or {}).values():
+        if getattr(r, "incident_id", None) is not None:
+            ids.add(int(r.incident_id))
+    if not ids:
+        return set()
+    res = await session.execute(
+        text(
+            """
+            UPDATE device_incidents i SET state = x.st, updated_at = now()
+            FROM (
+                SELECT i2.id, CASE WHEN (
+                    SELECT count(DISTINCT s.sensor_id) FROM alert_state s
+                    JOIN sensors se ON se.id = s.sensor_id
+                    JOIN alert_rules r ON r.id = s.rule_id
+                    WHERE s.incident_id = i2.id AND s.status IN ('down','warning')
+                      AND se.status IN ('down','warning') AND se.ack_at IS NULL
+                      AND r.enabled AND se.status = ANY(r.on_statuses)
+                ) >= i2.min_sensors THEN 'growing' ELSE 'open' END AS st
+                FROM device_incidents i2
+                WHERE i2.id = ANY(:i) AND i2.state IN ('open','growing')
+            ) x
+            WHERE i.id = x.id AND i.state <> x.st
+            RETURNING i.id
+            """
+        ),
+        {"i": sorted(ids)},
+    )
+    return {int(r[0]) for r in res}
 
 
 _HOLD_CLEAR = "hold_reason = NULL, hold_since = NULL, hold_until = NULL, "

@@ -840,6 +840,11 @@ class GroupCtx:
         ]
         held = [r for r in rows if getattr(r, "incident_hold", False)]
         immediate = [r for r in rows if not getattr(r, "incident_hold", False)]
+        for r in rows:  # the member's problem as it is now (a held down -> warning)
+            m = inc.members.get(int(r.sensor_id))
+            if m is not None:
+                m.status = str(r.status)
+                m.event_id = r.event_id
         imm_chans: set[int] = set()
         already: dict[int, set[int]] = {}
         for r in immediate:
@@ -890,10 +895,11 @@ class GroupCtx:
             {int(r.sensor_id) for r in held}
             - {s for s, m in inc.members.items() if m.role == "immediate"}
         )
-        for s in held_members:
+        for s in {int(r.sensor_id) for r in rows}:
             m = inc.members.get(s)
             if m is not None:
-                m.role = "grouped"
+                if s in held_members:
+                    m.role = "grouped"
                 await self.save_member(m)
         cols: dict[str, Any] = {
             "state": "notified",
@@ -1074,11 +1080,18 @@ class GroupCtx:
             routed_rows[e] = [key_of(x) for x in crow]
             routed_members[e] = members
             for x in crow:
-                if x is not r:
-                    await self.set_row(
-                        x, escalated_at=self.now, escalation_due_at=None, sending_since=self.now
-                    )
                 inflight.add(key_of(x))
+        # the other members' escalation timers are consumed when every channel they would
+        # escalate to has been escalated now or before (else they escalate later, to the rest)
+        done = set(inc.escalated_channel_ids) | planned
+        for k in sorted(inflight):
+            x = inc.rows.get(k)
+            if x is None or x is r:
+                continue
+            cols: dict[str, Any] = {"sending_since": self.now}
+            if {int(c) for c in (x.escalation_channel_ids or [])} <= done:
+                cols.update(escalated_at=self.now, escalation_due_at=None)
+            await self.set_row(x, **cols)
         if payloads:
             await self.set_inc(inc, messages_sent=seq, kind=kind)
             self.sends.append(
