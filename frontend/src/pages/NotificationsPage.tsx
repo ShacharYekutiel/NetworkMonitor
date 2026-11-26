@@ -64,6 +64,11 @@ import { ChatAckFields } from '../components/chatack/ChannelAckFields';
 import type { TeamsChannelConfig, TeamsChannelConfigInput } from '../api/types';
 import { isLegacyTeamsHost, teamsUrlError, urlHost } from '../lib/teams';
 import { defaultRuleInput, noActiveRule, offerDefaultRuleWithChannel } from '../lib/defaultRule';
+import {
+  ExistingProblemsDialog,
+  ExistingProblemsField,
+  type ExistingChoice,
+} from '../components/alerts/ExistingProblems';
 
 function channelTarget(c: NotificationChannel): string {
   if (c.type === 'email') return (c.config as EmailChannelConfig).to?.join(', ') ?? '';
@@ -114,12 +119,15 @@ function ChannelModal({
   onClose,
   channel,
   offerDefaultRule = false,
+  onRuleCreated,
 }: {
   open: boolean;
   onClose: () => void;
   channel?: NotificationChannel;
   /** no alert rule exists yet: offer to create the default rule with this (new) channel */
   offerDefaultRule?: boolean;
+  /** [existing] the default rule was created: offer what to do about existing problems */
+  onRuleCreated?: (rule: AlertRule) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -215,19 +223,21 @@ function ChannelModal({
   });
 
   const m = useMutation({
-    mutationFn: async (body: ChannelInput): Promise<{ ruleMade: boolean; ruleError: unknown }> => {
+    mutationFn: async (
+      body: ChannelInput,
+    ): Promise<{ ruleMade: AlertRule | null; ruleError: unknown }> => {
       if (channel) {
         await endpoints.updateChannel(channel.id, body);
-        return { ruleMade: false, ruleError: null };
+        return { ruleMade: null, ruleError: null };
       }
       const created = await endpoints.createChannel(body);
-      if (!(showDefaultRule && withDefaultRule)) return { ruleMade: false, ruleError: null };
+      if (!(showDefaultRule && withDefaultRule)) return { ruleMade: null, ruleError: null };
       // the channel is saved either way; a failed rule is reported, not rolled back
       try {
-        await endpoints.createAlertRule(defaultRuleInput(t, [created.id]));
-        return { ruleMade: true, ruleError: null };
+        const made = await endpoints.createAlertRule(defaultRuleInput(t, [created.id]));
+        return { ruleMade: made, ruleError: null };
       } catch (e) {
-        return { ruleMade: false, ruleError: e };
+        return { ruleMade: null, ruleError: e };
       }
     },
     onSuccess: ({ ruleMade, ruleError }) => {
@@ -241,6 +251,7 @@ function ChannelModal({
           t('rules.defaultRule.createFailed', { error: errorMessage(t, ruleError) }),
         );
       onClose();
+      if (ruleMade) onRuleCreated?.(ruleMade);
     },
   });
 
@@ -537,11 +548,14 @@ function RuleModal({
   onClose,
   rule,
   channels,
+  onCreated,
 }: {
   open: boolean;
   onClose: () => void;
   rule?: AlertRule;
   channels: NotificationChannel[];
+  /** [existing] a new rule was saved with the user's choice about existing problems */
+  onCreated?: (rule: AlertRule, choice: ExistingChoice) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -568,6 +582,8 @@ function RuleModal({
   // [grouping] the rule's grouping mode (null = the global default)
   const [groupingMode, setGroupingMode] = useState<GroupingMode | null>(null);
   const [draft, setDraft] = useState<RuleDraft | null>(null);
+  // [existing] what to do about sensors already in a problem (create only; default: nothing)
+  const [existingChoice, setExistingChoice] = useState<ExistingChoice>('none');
   const applyDraft = (d: RuleDraft) => {
     const f = alertDraftToForm(d.draft ?? {});
     setDraft(d);
@@ -605,15 +621,17 @@ function RuleModal({
     setSeverities(rule?.severities ?? []);
     setGroupingMode(rule?.grouping_mode ?? null);
     setDraft(null);
+    setExistingChoice('none');
   }, [open, rule]);
 
   const m = useMutation({
     mutationFn: (body: AlertRuleInput) =>
       rule ? endpoints.updateAlertRule(rule.id, body) : endpoints.createAlertRule(body),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: ['alertRules'] });
       toast.push('success', t('common.saved'));
       onClose();
+      if (!rule && saved.enabled) onCreated?.(saved, existingChoice);
     },
   });
 
@@ -638,6 +656,18 @@ function RuleModal({
       grouping_mode: groupingMode,
     });
   };
+  // [existing] the draft the preview evaluates (only for a new, enabled rule)
+  const existingDraft: AlertRuleInput | null =
+    !rule && open && enabled
+      ? {
+          sensor_id: sensorId,
+          on_statuses: statuses,
+          channel_ids: channelIds,
+          ...escResult.body,
+          ...(severityOn ? { severities } : {}),
+          grouping_mode: groupingMode,
+        }
+      : null;
   const EscErr = ({ k }: { k?: string }) =>
     k ? <span className="text-status-down">{t(k)}</span> : null;
 
@@ -855,6 +885,13 @@ function RuleModal({
           </div>
         )}
         <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
+        {!rule && (
+          <ExistingProblemsField
+            draft={existingDraft}
+            value={existingChoice}
+            onChange={setExistingChoice}
+          />
+        )}
         <ErrorBox error={m.error} />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -978,6 +1015,26 @@ export function NotificationsPage() {
   const [chDel, setChDel] = useState<NotificationChannel | null>(null);
   const [ruleDel, setRuleDel] = useState<AlertRule | null>(null);
   const [selId, setSelId] = useState<number | null>(null);
+  // [existing] the dialog about sensors already in a problem (after create / before enable)
+  const [existing, setExisting] = useState<{
+    rule: AlertRule;
+    mode: 'created' | 'enable';
+    choice: ExistingChoice;
+  } | null>(null);
+  const existingCount = async (r: AlertRule): Promise<number> =>
+    (
+      await qc.fetchQuery({
+        queryKey: qk.existingProblems(r.id),
+        queryFn: () => endpoints.existingProblems(r.id),
+        staleTime: 0,
+      })
+    ).sensor_count;
+  // a default rule was created: ask only when something already fails
+  const offerExisting = (r: AlertRule) => {
+    existingCount(r)
+      .then((n) => n > 0 && setExisting({ rule: r, mode: 'created', choice: 'none' }))
+      .catch(() => undefined);
+  };
 
   const test = useMutation({
     mutationFn: (c: NotificationChannel) => endpoints.testChannel(c.id),
@@ -1004,7 +1061,14 @@ export function NotificationsPage() {
     },
   });
   const toggleRule = useMutation({
-    mutationFn: (r: AlertRule) => endpoints.updateAlertRule(r.id, { enabled: !r.enabled }),
+    mutationFn: async (r: AlertRule) => {
+      // [existing] enabling a rule while sensors already fail: ask first (the dialog enables)
+      if (!r.enabled && (await existingCount(r)) > 0) {
+        setExisting({ rule: r, mode: 'enable', choice: 'none' });
+        return;
+      }
+      await endpoints.updateAlertRule(r.id, { enabled: !r.enabled });
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['alertRules'] }),
     onError: (e) => toast.push('error', errorMessage(t, e)),
   });
@@ -1023,9 +1087,10 @@ export function NotificationsPage() {
           enabledChannels.map((c) => c.id),
         ),
       ),
-    onSuccess: () => {
+    onSuccess: (made) => {
       void qc.invalidateQueries({ queryKey: ['alertRules'] });
       toast.push('success', t('rules.defaultRule.created'));
+      offerExisting(made);
     },
     onError: (e) => toast.push('error', errorMessage(t, e)),
   });
@@ -1285,13 +1350,30 @@ export function NotificationsPage() {
         onClose={() => setChEdit(null)}
         channel={chEdit && chEdit !== 'new' ? chEdit : undefined}
         offerDefaultRule={offerDefaultRuleWithChannel(rules.data?.items)}
+        onRuleCreated={offerExisting}
       />
       <RuleModal
         open={ruleEdit !== null}
         onClose={() => setRuleEdit(null)}
         rule={ruleEdit && ruleEdit !== 'new' ? ruleEdit : undefined}
         channels={channels.data?.items ?? []}
+        onCreated={(r, choice) =>
+          choice !== 'none' && setExisting({ rule: r, mode: 'created', choice })
+        }
       />
+      {existing && (
+        <ExistingProblemsDialog
+          key={`${existing.rule.id}-${existing.mode}`}
+          rule={existing.rule}
+          mode={existing.mode}
+          initialChoice={existing.choice}
+          onClose={() => setExisting(null)}
+          onEnable={async () => {
+            await endpoints.updateAlertRule(existing.rule.id, { enabled: true });
+            await qc.invalidateQueries({ queryKey: ['alertRules'] });
+          }}
+        />
+      )}
       <ConfirmDialog
         open={!!chDel}
         title={t('channels.deleteTitle')}

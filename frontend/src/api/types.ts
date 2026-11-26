@@ -842,6 +842,87 @@ export type AlertRule = {
   updated_at: string;
 };
 
+/** [existing] existing problems when a rule is created or enabled (api.md § [existing]) */
+export type ExistingAction = 'summary' | 'notify';
+export type ExistingProblemsChannelEstimate = {
+  channel_id: number;
+  name: string;
+  type: NotificationType;
+  messages: number;
+  incident_messages: number;
+  individual_messages: number;
+  silent_joins: number;
+  already_notified: number;
+};
+export type ExistingProblemsDevice = {
+  device_id: number;
+  device_name: string;
+  host: string;
+  group_id: number;
+  group_name: string;
+  sensor_count: number;
+  down: number;
+  warning: number;
+  grouped: boolean;
+};
+export type ExistingProblemsResult = {
+  id: number;
+  request_id: string;
+  rule_id: number | null;
+  rule_name: string;
+  action: ExistingAction;
+  state: 'running' | 'done';
+  replayed: boolean;
+  created_at: string | null;
+  finished_at: string | null;
+  actor: string;
+  sensor_count: number;
+  device_count: number;
+  summary: {
+    channels: { channel_id: number; name: string; type: NotificationType; ok: boolean }[];
+  } | null;
+  notify: {
+    rows_created: number;
+    messages: number;
+    channels: ExistingProblemsChannelEstimate[];
+    acknowledged: number;
+    in_maintenance: number;
+    flapping: number;
+  } | null;
+};
+export type ExistingProblemsPreview = {
+  rule_id: number | null;
+  sensor_count: number;
+  device_count: number;
+  by_status: { down: number; warning: number };
+  acknowledged: number;
+  in_maintenance: number;
+  flapping: number;
+  already_handled: number;
+  devices: Page<ExistingProblemsDevice>;
+  flood_threshold: number;
+  summary: {
+    messages: number;
+    channels: ExistingProblemsChannelEstimate[];
+    listed_devices: number;
+  };
+  notify: {
+    messages: number;
+    max_per_channel: number;
+    needs_flood_confirmation: boolean;
+    channels: ExistingProblemsChannelEstimate[];
+    incidents: number;
+    individual_sensors: number;
+    escalation: {
+      after_s: number;
+      messages: number;
+      channels: ExistingProblemsChannelEstimate[];
+    } | null;
+    repeat_every_s: number | null;
+  };
+  last_action: ExistingProblemsResult | null;
+};
+
 export type SmtpSecurity = 'none' | 'starttls' | 'ssl';
 export type SmtpSettings = {
   host: string;
