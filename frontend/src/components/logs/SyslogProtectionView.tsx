@@ -226,6 +226,7 @@ function ProtectionSummary({
               rows={p.top_sources}
               rowKey={(s) => s.source_ip}
               testId="protection-sources"
+              cardsWhenNarrow
             />
           </div>
         )}
