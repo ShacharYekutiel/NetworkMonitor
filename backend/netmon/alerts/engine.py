@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
-from netmon.alerts import templates
+from netmon.alerts import holds, incidents, templates
 from netmon.alerts.email import send_email
 from netmon.alerts.telegram import send_telegram
 from netmon.alerts.webhook import send_webhook
@@ -245,20 +245,48 @@ class AlertEngine:
         from netmon.services import dependencies
 
         t = time or _parse(event.get("time")) or now_utc()
+        log_: holds.HoldLog | None = None
+        changed: set[int] = set()
         try:
             async with self._lock:
                 async with self.rt.sessionmaker() as session:
                     min_due = None
+                    parent_name = None
                     if event.get("new_status") == "down" and event.get("device_id") is not None:
                         # a child's DOWN waits until its parent has been re-checked
-                        min_due = await dependencies.parent_hold_until(
+                        min_due, parent_name = await dependencies.parent_hold(
                             session, event["device_id"], t
                         )
-                    await apply_event(session, event, t, min_due=min_due)
+                    cfg = await settings_svc.get_all(session)
+                    log_ = holds.HoldLog(cfg, t)
+                    changed = await apply_event(
+                        session,
+                        event,
+                        t,
+                        min_due=min_due,
+                        hold_log=log_,
+                        parent_name=parent_name,
+                    )
+                    held = await log_.write(session)
                     await session.commit()
+                if held:
+                    events_svc.published(self.rt, held)
         except Exception:  # noqa: BLE001 - e.g. the sensor was deleted meanwhile
             log.exception("Cannot update alert state for event %s", event.get("id"))
+        await self._after_commit(log_, changed)
         self.notify()
+
+    async def _after_commit(self, log_: holds.HoldLog | None, incident_ids: set[int]) -> None:
+        """[grouping] WS `sensor.pending` / `device_incident.updated` after a commit."""
+        try:
+            if log_ is not None and log_.changed:
+                await holds.broadcast_pending(self.rt, log_.changed)
+            if incident_ids:
+                from netmon.services import device_incidents
+
+                await device_incidents.broadcast(self.rt, incident_ids)
+        except Exception:  # noqa: BLE001 - only live updates
+            log.debug("Live update after an alert step failed", exc_info=True)
 
     def request_acknowledged(self, sensor_id: int) -> None:
         """Non-blocking for request handlers (processed in the background)."""
@@ -271,17 +299,41 @@ class AlertEngine:
         self._spawn(self.left_maintenance())
 
     async def acknowledged(self, sensor_id: int) -> None:
+        held = ", incident_hold = false" + (
+            ", hold_reason = NULL, hold_since = NULL, hold_until = NULL" if holds.ENABLED else ""
+        )
+        device_id = None
         async with self._lock:
             async with self.rt.sessionmaker() as session:
-                await session.execute(
+                res = await session.execute(
                     text(
                         "UPDATE alert_state SET due_at = NULL, escalation_due_at = NULL, "
-                        "next_reminder_at = NULL, updated_at = now() "
+                        f"next_reminder_at = NULL{held}, updated_at = now() "  # noqa: S608
                         "WHERE sensor_id = :s AND status IN ('down','warning')"
                     ),
                     {"s": sensor_id},
                 )
+                # [grouping] an acknowledged held member leaves the collecting incident
+                left = await session.execute(
+                    text(
+                        "UPDATE device_incident_members m SET role = 'left' "
+                        "FROM device_incidents i WHERE i.id = m.incident_id "
+                        "AND i.state IN ('open','growing') AND m.sensor_id = :s "
+                        "AND m.role = 'held' RETURNING m.incident_id"
+                    ),
+                    {"s": sensor_id},
+                )
+                left_ids = {int(x[0]) for x in left}
+                device_id = (
+                    await session.execute(
+                        text("SELECT device_id FROM sensors WHERE id = :s"), {"s": sensor_id}
+                    )
+                ).scalar()
                 await session.commit()
+        if res.rowcount or left_ids:
+            log_ = holds.HoldLog(None)
+            log_.touch(sensor_id, device_id)
+            await self._after_commit(log_, left_ids)
 
     async def unacknowledged(self, sensor_id: int) -> None:
         now = self.rt.clock.now()
@@ -457,6 +509,7 @@ class AlertEngine:
         now = self.rt.clock.now()
         async with self._lock:
             async with self.rt.sessionmaker() as session:
+                n_inc = await _recover_incidents(session, now)  # [grouping] before the rows
                 res = await session.execute(
                     text(
                         """
@@ -481,6 +534,8 @@ class AlertEngine:
         n = res.rowcount or 0
         if n:
             log.warning("Re-armed %d notification(s) interrupted by a restart", n)
+        if n_inc:
+            log.warning("Re-armed %d device incident message(s) interrupted by a restart", n_inc)
         return n
 
     async def _loop(self) -> None:
@@ -538,8 +593,11 @@ class AlertEngine:
             return (
                 await session.execute(
                     text(
-                        "SELECT least(min(due_at), min(escalation_due_at), "
-                        "min(next_reminder_at)) FROM alert_state"
+                        "SELECT least((SELECT least(min(due_at), min(escalation_due_at), "
+                        "min(next_reminder_at)) FROM alert_state), "
+                        # [grouping] the incidents' decision / update / recovery evaluation
+                        "(SELECT least(min(decide_at), min(update_due_at), "
+                        "min(recovery_check_at)) FROM device_incidents))"
                     )
                 )
             ).scalar()
@@ -555,8 +613,9 @@ class AlertEngine:
         return total
 
     async def _pass(self) -> int:
-        """Claim and plan the due rows and apply the state changes under the lock, send
-        outside it (rows are marked in flight), then record the results under the lock."""
+        """Claim and plan the due rows (and the due device incidents) and apply the state
+        changes under the lock, send outside it (rows / incidents are marked in flight), then
+        record the results under the lock."""
         maint = getattr(self.rt, "maintenance", None)
         self._pass_begin()  # from the claim on: idle() waits for it
         try:
@@ -568,9 +627,10 @@ class AlertEngine:
         if claimed is None:
             self._pass_end()
             return 0
-        plans, rows, channels, cfg, now = claimed
+        plans, rows, channels, cfg, now, isends, after = claimed
+        log_, inc_ids, n_claimed = after
         try:
-            await self._send_all(plans, channels, cfg, rows)
+            await self._send_all(plans, channels, cfg, rows, isends)
         finally:
             sent_events: list[Any] = []
             try:
@@ -578,7 +638,12 @@ class AlertEngine:
                     async with self.rt.sessionmaker() as session:
                         for p in plans:
                             await _apply_results(session, p, now)
-                        sent_events = await _notification_sent_events(
+                        for s in isends:  # [grouping]
+                            sent_events += await incidents.apply_incident_results(
+                                session, s, now, channels
+                            )
+                            inc_ids.add(s.incident_id)
+                        sent_events += await _notification_sent_events(
                             session, plans, rows, channels, now
                         )
                         await session.commit()
@@ -586,7 +651,8 @@ class AlertEngine:
                     events_svc.published(self.rt, sent_events)
             finally:
                 self._pass_end()
-        return len(rows)
+            await self._after_commit(log_, inc_ids)
+        return n_claimed
 
     def _pass_begin(self) -> None:
         self._passes_in_flight += 1
@@ -603,26 +669,13 @@ class AlertEngine:
         # never decide "not in maintenance" before the tracker evaluated once: until then
         # only recoveries are processed (the other rows stay due)
         ready = maint is not None and bool(getattr(maint, "initialized", False))
+        stale = now - timedelta(seconds=SENDING_STALE_S)
         async with self.rt.sessionmaker() as session:
-            rows = (
+            raw = (
                 await session.execute(
                     text(
-                        """
-                        SELECT s.*, r.name AS rule_name, r.enabled AS rule_enabled,
-                               r.on_statuses, r.sensor_id AS rule_sensor_id, r.delay_s,
-                               r.escalation_after_s, r.escalation_channel_ids, r.repeat_every_s,
-                               COALESCE((SELECT array_agg(rc.channel_id ORDER BY rc.channel_id)
-                                         FROM alert_rule_channels rc
-                                         WHERE rc.rule_id = r.id), '{}') AS rule_channels,
-                               se.name AS sname, se.type AS stype, se.status AS sensor_status,
-                               se.status_message, se.ack_at, se.device_id,
-                               se.severity AS sensor_severity,
-                               d.name AS dname, d.host AS dhost, g.id AS gid, g.name AS gname
-                        FROM alert_state s
-                        JOIN alert_rules r ON r.id = s.rule_id
-                        JOIN sensors se ON se.id = s.sensor_id
-                        JOIN devices d ON d.id = se.device_id
-                        JOIN groups g ON g.id = d.group_id
+                        incidents.ROW_SELECT
+                        + """
                         WHERE (s.due_at <= :now OR s.escalation_due_at <= :now
                                OR s.next_reminder_at <= :now)
                           AND (s.sending_since IS NULL OR s.sending_since < :stale)
@@ -632,15 +685,29 @@ class AlertEngine:
                         FOR UPDATE OF s SKIP LOCKED
                         """
                     ),
-                    {
-                        "now": now,
-                        "lim": BATCH,
-                        "ready": ready,
-                        "stale": now - timedelta(seconds=SENDING_STALE_S),
-                    },
+                    {"now": now, "lim": BATCH, "ready": ready, "stale": stale},
                 )
             ).all()
-            if not rows:
+            rows = [incidents.ns(r) for r in raw]
+            n_claimed = len(rows)
+            due_devices: list[int] = []
+            if ready:  # [grouping] incidents whose decision / update / recovery check is due
+                due_devices = [
+                    int(d)
+                    for d in (
+                        await session.execute(
+                            text(
+                                "SELECT DISTINCT device_id FROM device_incidents "
+                                "WHERE state IN ('open','growing','notified',"
+                                "'partially_recovered') AND (decide_at <= :now "
+                                "OR update_due_at <= :now OR recovery_check_at <= :now) "
+                                "AND (sending_since IS NULL OR sending_since < :stale)"
+                            ),
+                            {"now": now, "stale": stale},
+                        )
+                    ).scalars()
+                ]
+            if not rows and not due_devices:
                 return None
             event_ids = [r.event_id for r in rows if r.event_id is not None]
             events: dict[int, dict[str, Any]] = {}
@@ -672,18 +739,80 @@ class AlertEngine:
             cfg = {**cfg, "_severity_on": severity_svc.enabled(self.rt)}
             flapping = getattr(self.rt, "flapping", None)
             flap_ids = set(flapping.suppressed_sensors) if flapping is not None else set()
+            log_ = holds.HoldLog(cfg, now)
+            ctx = incidents.GroupCtx(self.rt, session, now, cfg, maint, flap_ids, log_)
+            await ctx.load({int(r.device_id) for r in rows} | set(due_devices))
+            await ctx.load_rows({incidents.key_of(r): r for r in rows})
+            # rows of a device whose grouped message is being sent wait for its results
+            rows = [r for r in rows if not ctx.blocked(int(r.device_id))]
+
+            def flags(r: Any) -> tuple[bool, bool]:
+                return (
+                    bool(maint and maint.in_maintenance(r.device_id)),
+                    r.sensor_id in flap_ids,
+                )
+
+            def due(v: datetime | None) -> bool:
+                return v is not None and v <= now
+
+            for r in rows:
+                if _problem_branch(r, now, *flags(r)) == "send":
+                    ctx.note_sendable(r)
+            extra: dict[tuple[int, int], dict[str, Any]] = {}
+            for r in rows:  # [grouping] G1 / G3 / G4 / G5 per row (in today's order)
+                k = incidents.key_of(r)
+                x: dict[str, Any] = extra.setdefault(k, {})
+                if (
+                    r.status in PROBLEM
+                    and due(r.due_at)
+                    and _problem_branch(r, now, *flags(r)) == "send"
+                ):
+                    d = await ctx.g1(r)
+                    x["directive"] = d
+                    if d is not None:
+                        for col, v in d.updates.items():
+                            setattr(r, col, v)
+                        if d.action == "hold":
+                            continue
+                elif r.status == "up" and due(r.due_at):
+                    x["rec_chans"] = ctx.recovery_channels(r)
+                if r.status not in PROBLEM or getattr(r, "incident_hold", False) or not ready:
+                    continue
+                if due(r.escalation_due_at):
+                    x["esc_done"] = await ctx.escalate(r)
+                if due(r.next_reminder_at):
+                    x["rem_chans"] = await ctx.remind(r)
             plans = [
                 self._plan(
                     r,
                     now,
                     events,
                     cfg,
-                    bool(maint and maint.in_maintenance(r.device_id)),
-                    r.sensor_id in flap_ids,
+                    *flags(r),
+                    hold_log=log_,
+                    **extra.get(incidents.key_of(r), {}),
                 )
                 for r in rows
             ]
-            chan_ids = sorted({c for p in plans for s in p.sends for c in s.channels})
+            if ready:  # [grouping] decisions (after the rows: a row due now is included)
+                for inc in ctx.due_decisions():
+                    await ctx.decide(inc)
+                for inc in ctx.due_updates():
+                    await ctx.evaluate_update(inc)
+                for inc in ctx.due_recoveries():
+                    await ctx.evaluate_recovery(inc)
+            for r, d in ctx.extra:  # released below the threshold: today's individual send
+                rows.append(r)
+                plans.append(
+                    self._plan(r, now, events, cfg, False, False, directive=d, hold_log=log_)
+                )
+            for s in ctx.sends:
+                dev = ctx.devices.get(s.device_id, {})
+                s.names = {"device_name": dev.get("name"), "group_id": dev.get("gid")}
+            chan_ids = sorted(
+                {c for p in plans for s in p.sends for c in s.channels}
+                | {c for s in ctx.sends for c in s.payloads}
+            )
             channels: dict[int, dict[str, Any]] = {}
             if chan_ids:
                 for ch in await session.execute(
@@ -704,8 +833,19 @@ class AlertEngine:
                 if p.sends:
                     p.updates["sending_since"] = now  # in flight: counts as notified
                 await _apply_state(session, p)
+            written = []
+            for ev in ctx.grouped_events:  # [grouping] silent joins
+                msg = ev.pop("message")
+                written.append(
+                    await events_svc.add_event(
+                        session, "alert_grouped", msg[:1000], time=now, old_status=None, **ev
+                    )
+                )
+            written += await log_.write(session)
             await session.commit()
-        return plans, rows, channels, cfg, now
+        if written:
+            events_svc.published(self.rt, written)
+        return plans, rows, channels, cfg, now, ctx.sends, (log_, ctx.changed_incidents, n_claimed)
 
     def _plan(
         self,
@@ -715,8 +855,22 @@ class AlertEngine:
         cfg: dict[str, Any],
         in_maint: bool,
         in_flap: bool = False,
+        *,
+        directive: incidents.Directive | None = None,
+        esc_done: bool = False,
+        rem_chans: list[int] | None = None,
+        rec_chans: list[int] | None = None,
+        hold_log: holds.HoldLog | None = None,
     ) -> _Plan:
+        """[grouping] `directive`: G1's answer for a sendable problem row (None = today's
+        send); `esc_done`: the escalation was handled by the device incident (G3);
+        `rem_chans`: the channels that still get the individual reminder (G4); `rec_chans`:
+        the channels of an individual recovery (G5). Hold bookkeeping: `hold_log`."""
         p = _Plan(r.rule_id, r.sensor_id, event_id=r.event_id)
+        if directive is not None and directive.action == "hold":
+            return p  # held for the incident's decision (written by the incident planner)
+        if getattr(r, "incident_hold", False) and r.status in PROBLEM:
+            return p  # held: no escalation / reminder before the grouped message
         active = _active(r.rule_enabled, r.on_statuses, r.rule_sensor_id, r)
         acked = r.ack_at is not None
         notified = list(r.notified_channel_ids or [])
@@ -771,32 +925,74 @@ class AlertEngine:
         def due(v: datetime | None) -> bool:
             return v is not None and v <= now
 
+        def hold(reason: str, until: datetime | None, maint_name: str | None = None) -> None:
+            """[grouping] the row's problem notification is held (bookkeeping only)."""
+            prev = getattr(r, "hold_reason", None)
+            p.updates.update(holds.start(prev, reason, now, None))
+            if hold_log is not None and prev != reason:
+                hold_log.add(
+                    sensor_id=int(r.sensor_id),
+                    device_id=r.device_id,
+                    group_id=r.gid,
+                    sensor_name=r.sname,
+                    device_name=r.dname,
+                    status=r.status,
+                    severity=r.sensor_severity if cfg.get("_severity_on") else None,
+                    reason=reason,
+                    until=until,
+                    cause_event_id=r.event_id,
+                    rule=(int(r.rule_id), str(r.rule_name), int(r.delay_s or 0)),
+                    maint_name=maint_name,
+                )
+
+        def unhold() -> None:
+            if getattr(r, "hold_reason", None) is not None:
+                p.updates.update(holds.clear())
+                if hold_log is not None:
+                    hold_log.touch(int(r.sensor_id), r.device_id)
+
         if r.status in PROBLEM and due(r.due_at):
             p.updates["due_at"] = None
             if not active:
+                unhold()
                 if not notified:
                     p.delete = True
             elif acked:
-                pass
+                unhold()
             elif in_maint:
                 p.updates["maintenance_suppressed"] = True
+                maint = getattr(self.rt, "maintenance", None)
+                w = maint.window_for(r.device_id) if maint is not None else None
+                hold("maintenance", w[2] if w else None, w[1] if w else None)
             elif in_flap:  # [2b-3] a flapping port: like maintenance, re-armed when it ends
                 p.updates["flap_suppressed"] = True
+                hold("flapping", None)
             else:
                 after = bool(r.maintenance_suppressed)
                 flap = bool(getattr(r, "flap_suppressed", False))
                 stage_key = "problem:after" if after else ("problem:flap" if flap else "problem")
-                p.sends.append(_Send(stage_key, rule_chans, payload("problem", after, flap)))
+                chans = rule_chans
+                if directive is not None:  # [grouping] immediate / joined / released
+                    p.updates.update(directive.updates)
+                    if directive.channels is not None:
+                        chans = list(directive.channels)
+                unhold()
+                if chans:
+                    p.sends.append(_Send(stage_key, chans, payload("problem", after, flap)))
                 p.updates["maintenance_suppressed"] = False
                 if flap:
                     p.updates["flap_suppressed"] = False
-                if r.repeat_every_s:
+                if r.repeat_every_s and (chans or directive is None):
                     p.updates["next_reminder_at"] = now + timedelta(seconds=int(r.repeat_every_s))
         elif r.status == "up" and due(r.due_at):
             if r.sensor_status == "up":
-                p.sends.append(_Send("recovery", notified, payload("recovery")))
+                chans = notified if rec_chans is None else list(rec_chans)
                 p.updates["due_at"] = None
-                p.delete_after = True  # deleted once sent (at-least-once across restarts)
+                if chans:
+                    p.sends.append(_Send("recovery", chans, payload("recovery")))
+                    p.delete_after = True  # deleted once sent (at-least-once across restarts)
+                else:  # [grouping] only incident channels: the incident sends the recovery
+                    p.delete = True
             else:
                 p.updates["due_at"] = None
         if p.delete or p.delete_after:
@@ -810,7 +1006,9 @@ class AlertEngine:
         if due(r.escalation_due_at):
             p.updates["escalation_due_at"] = None
             esc_chans = list(r.escalation_channel_ids or [])
-            if active and not acked and r.escalation_after_s and esc_chans:
+            if esc_done:  # [grouping] G3: the incident escalated (or consumed) it
+                p.updates["escalated_at"] = now
+            elif active and not acked and r.escalation_after_s and esc_chans:
                 if in_flap and not in_maint:
                     p.updates["flap_suppressed"] = True
                 elif in_maint:
@@ -820,9 +1018,10 @@ class AlertEngine:
                     p.updates["escalated_at"] = now
         if due(r.next_reminder_at):
             if active and not acked and r.repeat_every_s:
-                if not in_maint and not in_flap:
+                chans = rule_chans if rem_chans is None else list(rem_chans)
+                if not in_maint and not in_flap and chans:
                     stage = f"reminder:{int(r.reminders_sent) + 1}"
-                    p.sends.append(_Send(stage, rule_chans, payload("reminder")))
+                    p.sends.append(_Send(stage, chans, payload("reminder")))
                 p.updates["next_reminder_at"] = now + timedelta(seconds=int(r.repeat_every_s))
             else:
                 p.updates["next_reminder_at"] = None
@@ -834,6 +1033,7 @@ class AlertEngine:
         channels: dict[int, dict[str, Any]],
         cfg: dict[str, Any],
         rows: list[Any],
+        isends: list[incidents.IncSend] | None = None,
     ) -> None:
         jobs: dict[tuple[Any, ...], tuple[dict[str, Any], dict[str, Any], Any]] = {}
         for p, r in zip(plans, rows, strict=True):
@@ -847,6 +1047,16 @@ class AlertEngine:
                     if key in self._sent or key in jobs:
                         continue
                     jobs[key] = (channels[cid], s.payload, r)
+        for isend in isends or []:  # [grouping] one payload per channel
+            ref_row = _IncRef(isend)
+            for cid, ipayload in isend.payloads.items():
+                if cid not in channels:
+                    continue
+                key = ("incident", isend.incident_id, isend.stage, isend.seq, cid)
+                isend.keys[cid] = key
+                if key in self._sent or key in jobs:
+                    continue
+                jobs[key] = (channels[cid], ipayload, ref_row)
         results: dict[tuple[Any, ...], bool] = {}
         receipts: dict[tuple[Any, ...], Any] = {}  # [3b] AI note follow-up
         if jobs:
@@ -861,7 +1071,8 @@ class AlertEngine:
                 async def one(key: tuple[Any, ...], job: Any) -> None:
                     channel, payload, r = job
                     async with sem:
-                        results[key] = await self._send_one(channel, payload, cfg, r, receipts, key)
+                        rec = None if isinstance(r, _IncRef) else receipts
+                        results[key] = await self._send_one(channel, payload, cfg, r, rec, key)
 
                 await asyncio.gather(*(one(k, j) for k, j in jobs.items()))
             finally:
@@ -874,6 +1085,8 @@ class AlertEngine:
         for p in plans:
             for s in p.sends:
                 s.ok = [cid for cid, key in s.keys.items() if self._sent.get(key, False)]
+        for isend in isends or []:
+            isend.ok = [cid for cid, key in isend.keys.items() if self._sent.get(key, False)]
         ai = getattr(self.rt, "ai_features", None)  # [3b] AI notes after the send (§ 14.8.3)
         if ai is not None and receipts:
             try:
@@ -897,6 +1110,7 @@ class AlertEngine:
             return True
         except Exception as exc:  # noqa: BLE001
             log.warning("Notification via %s failed: %s", channel["name"], exc)
+            extra = {"incident_id": r.incident_id} if isinstance(r, _IncRef) else {}
             await events_svc.write_notification_event(
                 self.rt,
                 f"{channel['name']}: {exc}"[:1000],
@@ -906,8 +1120,97 @@ class AlertEngine:
                 sensor_name=r.sname,
                 device_name=r.dname,
                 time=self.rt.clock.now(),
+                **extra,
             )
             return False
+
+    # ---------------------------------------------------------------- [grouping]
+    async def grouping_changed(self, device_ids: list[int] | set[int] | None) -> None:
+        """The resolved grouping of some devices (None: all) may have changed (global switch,
+        group / device override, a move in the tree): collecting incidents of devices whose
+        grouping is no longer effective are released at once (decided now, reason
+        `grouping_off`); notified ones stop accepting new sensors and run to their end. N, W
+        and A changes never touch an existing incident (snapshotted)."""
+        from netmon.services import alert_grouping as grouping
+
+        now = self.rt.clock.now()
+        changed: set[int] = set()
+        async with self._lock:
+            async with self.rt.sessionmaker() as session:
+                cond = "" if device_ids is None else " AND device_id = ANY(:d)"
+                params = {} if device_ids is None else {"d": sorted(set(device_ids))}
+                incs = (
+                    await session.execute(
+                        text(
+                            "SELECT id, device_id, state, accepting, decide_at "
+                            "FROM device_incidents WHERE state IN ('open','growing','notified',"
+                            f"'partially_recovered'){cond} ORDER BY id FOR UPDATE"  # noqa: S608
+                        ),
+                        params,
+                    )
+                ).all()
+                if incs:
+                    cfg = await settings_svc.get_all(session)
+                    eff = await grouping.effective(
+                        session, {int(i.device_id) for i in incs}, grouping.glob_of(cfg)
+                    )
+                    for i in incs:
+                        e = eff.get(int(i.device_id))
+                        if e is not None and e.effective:
+                            continue
+                        if i.state in ("open", "growing"):
+                            if i.decide_at is None or i.decide_at > now:
+                                await session.execute(
+                                    text(
+                                        "UPDATE device_incidents SET decide_at = :now, "
+                                        "updated_at = now() WHERE id = :i"
+                                    ),
+                                    {"now": now, "i": i.id},
+                                )
+                                changed.add(int(i.id))
+                        elif i.accepting:
+                            await session.execute(
+                                text(
+                                    "UPDATE device_incidents SET accepting = false, "
+                                    "updated_at = now() WHERE id = :i"
+                                ),
+                                {"i": i.id},
+                            )
+                            changed.add(int(i.id))
+                    await session.commit()
+        await self._after_commit(None, changed)
+        if changed:
+            self.notify()
+
+
+class _IncRef:
+    """The `r` of a job of an incident send (failure event fields)."""
+
+    def __init__(self, s: incidents.IncSend) -> None:
+        self.incident_id = s.incident_id
+        self.sensor_id = None
+        self.sname = None
+        self.device_id = s.device_id
+        self.dname = (s.names or {}).get("device_name")
+        self.gid = (s.names or {}).get("group_id")
+
+
+def _problem_branch(r: Any, now: datetime, in_maint: bool, in_flap: bool) -> str | None:
+    """Which branch of step 1 a due problem row takes: `inactive`, `acked`, `maint`, `flap`
+    or `send` (None: not a due problem)."""
+    if r.status not in PROBLEM or r.due_at is None or r.due_at > now:
+        return None
+    if getattr(r, "incident_hold", False):
+        return None
+    if not _active(r.rule_enabled, r.on_statuses, r.rule_sensor_id, r):
+        return "inactive"
+    if r.ack_at is not None:
+        return "acked"
+    if in_maint:
+        return "maint"
+    if in_flap:
+        return "flap"
+    return "send"
 
 
 STAGE_LABELS = {"escalation": "ESCALATION", "reminder": "REMINDER", "recovery": "RECOVERED"}
@@ -1054,13 +1357,21 @@ async def apply_event(
     t: datetime,
     *,
     min_due: datetime | None = None,
-) -> None:
+    hold_log: holds.HoldLog | None = None,
+    parent_name: str | None = None,
+) -> set[int]:
     """The `status_change` table of docs/data-model.md: upsert/suspend/delete the sensor's
     alert_state rows for event E (sensor X, new status S, time t).
 
     A row whose notification is being sent right now (`sending_since`, younger than
     SENDING_STALE_S) counts as notified. `min_due`: a new problem is not due before this
-    (a child waiting for its parent's re-check)."""
+    (a child waiting for its parent's re-check).
+
+    [grouping] Also the hold bookkeeping (`rule_delay` / `dependency`, `notification_held`
+    events through `hold_log`; never a send decision), the held rows of a collecting device
+    incident (a change within the problem keeps them held), the recovery evaluation of member
+    incidents (G5) and the "no longer answers at all" update trigger (G6). Returns the ids of
+    the device incidents it changed (WS)."""
     sid = event["sensor_id"]
     status = event["new_status"]
     eid = event.get("id")
@@ -1074,6 +1385,8 @@ async def apply_event(
                 text(
                     "SELECT s.rule_id, s.status, cardinality(s.notified_channel_ids) AS n, "
                     "s.escalated_at, s.escalation_due_at, s.problem_since, s.sending_since, "
+                    "s.incident_id, s.incident_hold, s.hold_reason, s.hold_since, "
+                    "r.name AS rule_name, "
                     "r.enabled, r.on_statuses, r.delay_s, r.escalation_after_s, "
                     "r.escalation_channel_ids FROM alert_state s "
                     "JOIN alert_rules r ON r.id = s.rule_id WHERE s.sensor_id = :s "
@@ -1083,11 +1396,30 @@ async def apply_event(
             )
         ).all()
     }
+    changed = await _incident_hooks(session, event, t, rows, min_due)
+
+    def held(rule: Any, reason: str, until: datetime) -> None:
+        if hold_log is not None:
+            hold_log.add(
+                sensor_id=int(sid),
+                device_id=event.get("device_id"),
+                group_id=event.get("group_id"),
+                sensor_name=event.get("sensor_name"),
+                device_name=event.get("device_name"),
+                status=status,
+                severity=severity,
+                reason=reason,
+                until=until,
+                cause_event_id=eid,
+                rule=(int(rule.id), str(rule.name), int(rule.delay_s or 0)),
+                parent_name=parent_name,
+            )
+
     if status in PROBLEM:
         rules = (
             await session.execute(
                 text(
-                    "SELECT id, delay_s, escalation_after_s, escalation_channel_ids "
+                    "SELECT id, name, delay_s, escalation_after_s, escalation_channel_ids "
                     "FROM alert_rules WHERE enabled AND (sensor_id IS NULL OR sensor_id = :s) "
                     "AND :st = ANY(on_statuses) AND (CAST(:sev AS text) IS NULL "
                     "OR cardinality(severities) = 0 OR CAST(:sev AS text) = ANY(severities))"
@@ -1101,8 +1433,12 @@ async def apply_event(
             due = t + timedelta(seconds=int(rule.delay_s or 0))
             row = rows.get(rule.id)
             if row is None or row.status not in PROBLEM:
+                reason = "rule_delay" if int(rule.delay_s or 0) > 0 else None
                 if min_due is not None and due < min_due:
                     due = min_due
+                    reason = "dependency"
+                if not holds.ENABLED:
+                    reason = None
                 esc = None
                 if rule.escalation_after_s and list(rule.escalation_channel_ids or []):
                     esc = t + timedelta(seconds=int(rule.escalation_after_s))
@@ -1110,8 +1446,9 @@ async def apply_event(
                     text(
                         """
                         INSERT INTO alert_state (rule_id, sensor_id, status, event_id,
-                            problem_since, due_at, escalation_due_at, severity)
-                        VALUES (:r, :s, :st, :e, :t, :due, :esc, :sev)
+                            problem_since, due_at, escalation_due_at, severity,
+                            hold_reason, hold_since, hold_until)
+                        VALUES (:r, :s, :st, :e, :t, :due, :esc, :sev, :hr, :hs, :hu)
                         ON CONFLICT (rule_id, sensor_id) DO UPDATE SET
                             status = EXCLUDED.status, event_id = EXCLUDED.event_id,
                             severity = EXCLUDED.severity,
@@ -1120,6 +1457,8 @@ async def apply_event(
                             escalation_due_at = EXCLUDED.escalation_due_at,
                             escalated_at = NULL, next_reminder_at = NULL, reminders_sent = 0,
                             maintenance_suppressed = false, flap_suppressed = false,
+                            incident_hold = false, hold_reason = EXCLUDED.hold_reason,
+                            hold_since = EXCLUDED.hold_since, hold_until = EXCLUDED.hold_until,
                             updated_at = now()
                         """
                     ),
@@ -1132,7 +1471,25 @@ async def apply_event(
                         "due": due,
                         "esc": esc,
                         "sev": severity,
+                        "hr": reason,
+                        "hs": t if reason else None,
+                        "hu": due if reason else None,
                     },
+                )
+                if reason is not None:
+                    held(rule, reason, due)
+                elif row is not None and row.hold_reason is not None and hold_log is not None:
+                    hold_log.touch(sid, event.get("device_id"))
+            elif row.incident_hold:
+                # [grouping] held for a collecting incident: stays held (the decision sends it
+                # with the current status); the hold columns are unchanged
+                await session.execute(
+                    text(
+                        "UPDATE alert_state SET status = :st, event_id = :e, "
+                        "severity = :sev, updated_at = now() "
+                        "WHERE rule_id = :r AND sensor_id = :s"
+                    ),
+                    {"r": rule.id, "s": sid, "st": status, "e": eid, "sev": severity},
                 )
             else:
                 # change within the problem; an escalation lost while the status did not
@@ -1147,11 +1504,23 @@ async def apply_event(
                     esc = max(
                         row.problem_since + timedelta(seconds=int(rule.escalation_after_s)), t
                     )
+                reason = "rule_delay" if int(rule.delay_s or 0) > 0 and holds.ENABLED else None
+                hold_sql = ""
+                hold_params: dict[str, Any] = {}
+                if holds.ENABLED:
+                    hold_sql = ", hold_reason = :hr, hold_since = :hs, hold_until = :hu"
+                    hold_params = {
+                        "hr": reason,
+                        "hs": (row.hold_since if row.hold_reason == reason else t)
+                        if reason
+                        else None,
+                        "hu": due if reason else None,
+                    }
                 await session.execute(
                     text(
                         "UPDATE alert_state SET status = :st, event_id = :e, due_at = :due, "
                         "escalation_due_at = COALESCE(:esc, escalation_due_at), "
-                        "severity = :sev, "
+                        f"severity = :sev{hold_sql}, "  # noqa: S608 - fixed column names
                         "updated_at = now() WHERE rule_id = :r AND sensor_id = :s"
                     ),
                     {
@@ -1162,20 +1531,30 @@ async def apply_event(
                         "due": due,
                         "esc": esc,
                         "sev": severity,
+                        **hold_params,
                     },
                 )
+                if reason is not None and row.hold_reason != reason:
+                    held(rule, reason, due)
+                elif reason is None and row.hold_reason is not None and hold_log is not None:
+                    hold_log.touch(sid, event.get("device_id"))
         for rid in rows:
             if rid not in matching:
                 await session.execute(
                     text(
-                        "UPDATE alert_state SET due_at = NULL, updated_at = now() "
+                        "UPDATE alert_state SET due_at = NULL, incident_hold = false, "
+                        f"{_HOLD_CLEAR}updated_at = now() "  # noqa: S608
                         "WHERE rule_id = :r AND sensor_id = :s"
                     ),
                     {"r": rid, "s": sid},
                 )
-        return
+                if rows[rid].hold_reason is not None and hold_log is not None:
+                    hold_log.touch(sid, event.get("device_id"))
+        return changed
     for rid, row in rows.items():
         key = {"r": rid, "s": sid}
+        if row.hold_reason is not None and hold_log is not None:
+            hold_log.touch(sid, event.get("device_id"))
         sending = row.sending_since is not None and row.sending_since > t - timedelta(
             seconds=SENDING_STALE_S
         )
@@ -1190,7 +1569,8 @@ async def apply_event(
                         # problem_since keeps the start of the problem (recovery payloads)
                         "UPDATE alert_state SET status = 'up', event_id = :e, "
                         "due_at = :due, escalation_due_at = NULL, next_reminder_at = NULL, "
-                        "maintenance_suppressed = false, updated_at = now() "
+                        "maintenance_suppressed = false, incident_hold = false, "
+                        f"{_HOLD_CLEAR}updated_at = now() "  # noqa: S608
                         "WHERE rule_id = :r AND sensor_id = :s"
                     ),
                     {
@@ -1207,11 +1587,217 @@ async def apply_event(
             await session.execute(
                 text(
                     "UPDATE alert_state SET status = 'suspended', due_at = NULL, "
-                    "escalation_due_at = NULL, next_reminder_at = NULL, updated_at = now() "
+                    "escalation_due_at = NULL, next_reminder_at = NULL, incident_hold = false, "
+                    f"{_HOLD_CLEAR}updated_at = now() "  # noqa: S608
                     "WHERE rule_id = :r AND sensor_id = :s"
                 ),
                 key,
             )
+    return changed
+
+
+_HOLD_CLEAR = "hold_reason = NULL, hold_since = NULL, hold_until = NULL, "
+
+
+async def _incident_hooks(
+    session: Any,
+    event: dict[str, Any],
+    t: datetime,
+    rows: dict[int, Any],
+    min_due: datetime | None,
+) -> set[int]:
+    """[grouping] G5: any status change of a member of a notified / partially recovered
+    incident schedules its recovery evaluation. G6: a `down` of the device's reachability
+    sensor (or the last sensor going down) on a notified "multiple problems" incident
+    schedules the update at that sensor's own due time + W."""
+    sid = int(event["sensor_id"])
+    status = event.get("new_status")
+    changed: set[int] = set()
+    members = (
+        await session.execute(
+            text(
+                "SELECT i.id, i.recovery_check_at FROM device_incident_members m "
+                "JOIN device_incidents i ON i.id = m.incident_id WHERE m.sensor_id = :s "
+                "AND i.state IN ('notified','partially_recovered') "
+                "AND m.role IN ('immediate','grouped','joined') ORDER BY i.id"
+            ),
+            {"s": sid},
+        )
+    ).all()
+    for m in members:
+        delay = 0
+        if status == "up":
+            delay = max(
+                (
+                    int(r.delay_s or 0)
+                    for r in rows.values()
+                    if r.incident_id == m.id and "up" in list(r.on_statuses or [])
+                ),
+                default=0,
+            )
+        at = t + timedelta(seconds=max(delay, 0))
+        if m.recovery_check_at is None or at < m.recovery_check_at:
+            await session.execute(
+                text(
+                    "UPDATE device_incidents SET recovery_check_at = :at, updated_at = now() "
+                    "WHERE id = :i"
+                ),
+                {"at": at, "i": m.id},
+            )
+            changed.add(int(m.id))
+    did = event.get("device_id")
+    if status != "down" or did is None:
+        return changed
+    cand = (
+        await session.execute(
+            text(
+                "SELECT id, window_s, accepting, update_due_at FROM device_incidents "
+                "WHERE device_id = :d AND state = 'notified' AND update_sent_at IS NULL "
+                "AND kind = 'multiple_problems' ORDER BY id"
+            ),
+            {"d": did},
+        )
+    ).all()
+    if not cand:
+        return changed
+    from netmon.services import alert_grouping as grouping
+
+    sensors = [
+        dict(x._mapping)
+        for x in await session.execute(
+            text(
+                "SELECT s.id, s.type, s.enabled AND d.enabled AS enabled, s.sort_order, s.status "
+                "FROM sensors s JOIN devices d ON d.id = s.device_id WHERE s.device_id = :d"
+            ),
+            {"d": did},
+        )
+    ]
+    reach = grouping.reachability_sensor(sensors)
+    is_reach = reach is not None and int(reach["id"]) == sid
+    live = grouping.counted_sensors(sensors)
+    all_down = len(live) >= 2 and all(s.get("status") == "down" for s in live)
+    if not (is_reach or all_down):
+        return changed
+    delays = (
+        await session.execute(
+            text(
+                "SELECT max(delay_s) FROM alert_rules WHERE enabled "
+                "AND (sensor_id IS NULL OR sensor_id = :s) AND 'down' = ANY(on_statuses)"
+            ),
+            {"s": sid},
+        )
+    ).scalar()
+    t_ping = t + timedelta(seconds=int(delays or 0))
+    if min_due is not None and t_ping < min_due:
+        t_ping = min_due
+    for i in cand:
+        if not i.accepting:
+            member = (
+                await session.execute(
+                    text(
+                        "SELECT 1 FROM device_incident_members WHERE incident_id = :i "
+                        "AND sensor_id = :s AND role IN ('immediate','grouped','joined')"
+                    ),
+                    {"i": i.id, "s": int(reach["id"]) if reach else -1},
+                )
+            ).first()
+            if member is None:
+                continue
+        if i.update_due_at is None:
+            await session.execute(
+                text(
+                    "UPDATE device_incidents SET update_due_at = :at, updated_at = now() "
+                    "WHERE id = :i"
+                ),
+                {"at": t_ping + timedelta(seconds=int(i.window_s)), "i": i.id},
+            )
+            changed.add(int(i.id))
+    return changed
+
+
+async def _recover_incidents(session: Any, now: datetime) -> int:
+    """[grouping] Startup, before the rows: incident messages interrupted by a restart are
+    re-armed (a grouped message is decided and sent again as a grouped message)."""
+    incs = (
+        await session.execute(
+            text(
+                "SELECT id, state, sending_since, sending_stage, update_sent_at, "
+                "partial_sent_at, closed_at, immediate_rule_ids FROM device_incidents "
+                "WHERE sending_since IS NOT NULL ORDER BY id FOR UPDATE"
+            )
+        )
+    ).all()
+    for i in incs:
+        stage = i.sending_stage
+        if stage in ("incident_problem", "incident_summary"):
+            res = await session.execute(
+                text(
+                    "UPDATE alert_state SET incident_hold = true, due_at = NULL, "
+                    "sending_since = NULL, hold_reason = 'grouping_window', "
+                    "hold_since = :now, hold_until = :now, updated_at = now() "
+                    "WHERE incident_id = :i AND primary_sent_at IS NULL "
+                    "AND status IN ('down','warning') AND NOT (rule_id = ANY(:imm)) "
+                    "RETURNING sensor_id"
+                ),
+                {"i": i.id, "now": now, "imm": list(i.immediate_rule_ids or [])},
+            )
+            sids = sorted({int(x[0]) for x in res})
+            if sids:
+                await session.execute(
+                    text(
+                        "UPDATE device_incident_members SET role = 'held' "
+                        "WHERE incident_id = :i AND sensor_id = ANY(:s) AND role = 'grouped'"
+                    ),
+                    {"i": i.id, "s": sids},
+                )
+            await session.execute(
+                text(
+                    "UPDATE device_incidents SET state = 'growing', decide_at = :now, "
+                    "notified_at = NULL WHERE id = :i"
+                ),
+                {"i": i.id, "now": now},
+            )
+        elif stage == "incident_update":
+            await session.execute(
+                text(
+                    "UPDATE device_incidents SET update_sent_at = NULL, update_due_at = :now "
+                    "WHERE id = :i AND update_sent_at = sending_since"
+                ),
+                {"i": i.id, "now": now},
+            )
+        elif stage in ("incident_partial_recovery", "incident_recovery"):
+            await session.execute(
+                text(
+                    """
+                    UPDATE device_incidents SET
+                        recovery_check_at = :now,
+                        state = CASE
+                            WHEN state = 'recovered' AND closed_at = sending_since
+                            THEN CASE WHEN partial_sent_at IS NOT NULL
+                                       AND partial_sent_at <> sending_since
+                                      THEN 'partially_recovered' ELSE 'notified' END
+                            WHEN state = 'partially_recovered' AND partial_sent_at = sending_since
+                            THEN 'notified'
+                            ELSE state END,
+                        close_reason = CASE WHEN state = 'recovered' AND closed_at = sending_since
+                            THEN NULL ELSE close_reason END,
+                        closed_at = CASE WHEN state = 'recovered' AND closed_at = sending_since
+                            THEN NULL ELSE closed_at END,
+                        partial_sent_at = CASE WHEN partial_sent_at = sending_since
+                            THEN NULL ELSE partial_sent_at END
+                    WHERE id = :i
+                    """
+                ),
+                {"i": i.id, "now": now},
+            )
+        await session.execute(
+            text(
+                "UPDATE device_incidents SET sending_since = NULL, sending_stage = NULL, "
+                "updated_at = now() WHERE id = :i"
+            ),
+            {"i": i.id},
+        )
+    return len(incs)
 
 
 def _parse(value: Any) -> datetime | None:

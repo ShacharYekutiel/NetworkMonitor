@@ -18,6 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from netmon.chatack import tokens
 
 ACK_STAGES = ("problem", "escalation", "reminder")
+# [grouping] incident messages carry an incident token (same `a1.` format, sensor_id = 0,
+# event_id = the incident id; sensor ids start at 1, so 0 is never a sensor)
+INCIDENT_ACK_STAGES = (
+    "incident_problem",
+    "incident_summary",
+    "incident_update",
+    "incident_escalation",
+    "incident_reminder",
+)
 DEFAULT_TTL_H = 168
 TEXTS = {
     "en": {
@@ -80,10 +89,18 @@ def make_token(rt: Any, sensor_id: int, event_id: int, ttl_h: int | None = None)
 def decorate_payload(rt: Any, payload: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
     """Adds `ack_token` (internal) and `ack_url` while `chat_ack` is ON."""
     payload.setdefault("ack_url", None)
-    if not chat_ack_on(rt) or payload.get("stage") not in ACK_STAGES:
+    stage = payload.get("stage")
+    if not chat_ack_on(rt) or stage not in (*ACK_STAGES, *INCIDENT_ACK_STAGES):
         return payload
-    sensor = payload.get("sensor") or {}
-    event_id = payload.get("event_id")
+    if stage in INCIDENT_ACK_STAGES:
+        incident = payload.get("incident") or {}
+        if incident.get("id") is None:
+            return payload
+        sensor = {"id": 0}
+        event_id = int(incident["id"])
+    else:
+        sensor = payload.get("sensor") or {}
+        event_id = payload.get("event_id")
     if sensor.get("id") is None or event_id is None:
         return payload
     try:

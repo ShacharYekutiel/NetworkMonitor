@@ -13,6 +13,7 @@ from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.services import secretbox
+from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
 from netmon.services.features import FEATURES
 from netmon.services.home_map import DEFAULT as HOME_MAP_DEFAULT
 from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
@@ -133,6 +134,9 @@ DEFAULTS: dict[str, Any] = {
     # [severity] GET/PUT /api/settings/severity-mapping (netmon.services.severity)
     "severity_mapping": dict(SEVERITY_DEFAULT_MAPPING),
     "severity_in_subject": False,  # [severity] the email subject names the severity
+    # [grouping] per-device alert grouping (ON by default, also after an upgrade) and the
+    # held-notification events (netmon.services.alert_grouping)
+    **GROUPING_DEFAULTS,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -143,6 +147,7 @@ NOISE_KEYS = (
     "sensor_event_flap_enabled",
 )
 IMPORTANT_PORT_KEYS = ("important_port_criteria", "important_port_description_pattern")
+GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -263,6 +268,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in ASSISTANT_DEFAULTS},  # [3b]
         **{k: values[k] for k in SECURITY_DEFAULTS},  # [1.4.1]
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
+        **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
     }
 
 

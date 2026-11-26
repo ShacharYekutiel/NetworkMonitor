@@ -211,6 +211,15 @@ def build_card(payload: dict[str, Any], lang: str) -> dict[str, Any]:
     """Pure: the full request body (message with one Adaptive Card attachment), ≤ 24 KB —
     the message fact is cut first, then the other long facts."""
     lang = lang if lang in TEXTS else "en"
+    if payload.get("event") == "device.incident":  # [grouping] the incident card
+        from netmon.alerts import incident_templates
+
+        out = incident_templates.teams_card(payload, lang)
+        if _size(out) > MAX_CARD_BYTES:  # a huge list: keep the title and the first facts
+            body = out["attachments"][0]["content"]["body"]
+            while _size(out) > MAX_CARD_BYTES and len(body) > 2:
+                body.pop()
+        return out
     t = TEXTS[lang]
     color = "Good" if payload.get("event") == "test" else _color(payload)
     card: dict[str, Any] = {

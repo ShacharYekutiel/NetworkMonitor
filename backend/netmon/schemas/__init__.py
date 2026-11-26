@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
+from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
 from netmon.schemas.noise import (  # noqa: F401 - re-exported
     BulkEventNoiseIn,
@@ -198,6 +199,7 @@ class GroupCreate(_In):
     dependency: DependencyIn | None = None
     ssh_credentials: SshCredentialsIn | None = None  # [3]
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
 
 class GroupPatch(_In):
@@ -209,6 +211,7 @@ class GroupPatch(_In):
     dependency: DependencyIn | None = None
     ssh_credentials: SshCredentialsIn | None = None  # [3] null = inherit
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
 
 def validate_http_url(v: str) -> str:
@@ -270,6 +273,7 @@ class DeviceCreate(_In):
     config_backup_driver: str | None = Field(default=None, max_length=64)
     newdev_excluded_ports: list[int] = Field(default_factory=list, max_length=256)
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
     _h = field_validator("host")(lambda cls, v: _host(v))
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
@@ -294,6 +298,7 @@ class DevicePatch(_In):
     config_backup_driver: str | None = Field(default=None, max_length=64)  # null = auto
     newdev_excluded_ports: list[int] | None = Field(default=None, max_length=256)
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
     _nex = field_validator("newdev_excluded_ports")(lambda cls, v: _if_indexes(v))
@@ -499,6 +504,7 @@ class AlertRuleCreate(_In):
     repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
     ai_note: bool = False  # [3b] AI note after the problem notification (§ 14.8.3)
     severities: list[Severity] = Field(default_factory=list, max_length=5)  # [severity] [] = all
+    grouping_mode: Literal["wait", "immediate"] | None = None  # [grouping] null = global mode
 
 
 class AlertRulePatch(_In):
@@ -513,6 +519,7 @@ class AlertRulePatch(_In):
     repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
     ai_note: bool | None = None  # [3b]
     severities: list[Severity] | None = Field(default=None, max_length=5)  # [severity]
+    grouping_mode: Literal["wait", "immediate"] | None = None  # [grouping] null = global mode
 
 
 # ---------------------------------------------------------------- [2b-1] acknowledge
@@ -629,6 +636,7 @@ class SettingsPut(
     Phase3bSettingsMixin,  # [3b] assistant toggles and scalar keys
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
+    GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)

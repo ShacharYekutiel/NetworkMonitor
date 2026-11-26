@@ -407,7 +407,10 @@ async def test_4_all_sensors_of_the_device_alert_independently(
     rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
 ) -> None:
     """No device-internal dependency: ping and SNMP sensors each go down (not unreachable)
-    and each notifies on both outages."""
+    and each notifies on both outages. [grouping] 3 sensors on one device: this test covers the
+    individual (grouping off) path."""
+    r = await admin.put("/api/settings", json={"alert_grouping_enabled": False})
+    assert r.status_code == 200, r.text
     ch = await channel(admin, "ops")
     dev = await make_device(admin, name="sw1", host="10.9.0.1")
     ping = await make_sensor(admin, dev["id"], "ping", name="Ping")

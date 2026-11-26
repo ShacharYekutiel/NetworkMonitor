@@ -68,6 +68,7 @@ LABELS = {
         "escalation": "ESCALATION",
         "reminder": "REMINDER",
         "after_maintenance": " (after maintenance)",
+        "after_flapping": " (after flapping)",  # [grouping] like Teams
         "link": "Open in NetworkMonitor",
         "test_subject": "[NetworkMonitor] Test notification",
         "test_body": "This is a test notification from NetworkMonitor.",
@@ -88,6 +89,7 @@ LABELS = {
         "escalation": "הסלמה",
         "reminder": "תזכורת",
         "after_maintenance": " (לאחר תחזוקה)",
+        "after_flapping": " (לאחר ריפרוף)",  # [grouping]
         "link": "פתיחה ב-NetworkMonitor",
         "test_subject": "[NetworkMonitor] הודעת בדיקה",
         "test_body": "זוהי הודעת בדיקה מ-NetworkMonitor.",
@@ -132,6 +134,10 @@ def _lang(lang: str) -> str:
 
 def subject(payload: dict[str, Any], lang: str) -> str:
     lang = _lang(lang)
+    if payload.get("event") == "device.incident":  # [grouping]
+        from netmon.alerts import incident_templates
+
+        return incident_templates.subject(payload, lang)
     if payload.get("event") == "test":
         return LABELS[lang]["test_subject"]
     if payload.get("event") == "discovery.new_hosts":
@@ -150,6 +156,8 @@ def subject(payload: dict[str, Any], lang: str) -> str:
     if stage in ("escalation", "reminder"):
         status = f"{lb[stage]} {STATUS_NAMES['en'].get(payload.get('new_status') or '', status)}"
     suffix = lb["after_maintenance"] if payload.get("after_maintenance") else ""
+    if payload.get("after_flapping"):  # [grouping] email / Telegram, as Teams already did
+        suffix += lb["after_flapping"]
     # [severity] "[NetworkMonitor] [Critical] DOWN: …" / "[NetworkMonitor] [קריטית] תקלה: …"
     sev = payload.get("severity") if SUBJECT_SEVERITY.get() else None
     level = f"[{severity_name(sev, lang)}] " if sev else ""
@@ -179,7 +187,10 @@ def _rows(payload: dict[str, Any], lang: str) -> list[tuple[str, str]]:
     if payload.get("group"):
         rows.append((lb["group"], payload["group"]["name"]))
     if payload.get("new_status"):
-        rows.append((lb["status"], st.get(payload["new_status"], payload["new_status"])))
+        value = st.get(payload["new_status"], payload["new_status"])
+        if payload.get("after_flapping"):  # [grouping] the label in the bodies too
+            value += lb["after_flapping"]
+        rows.append((lb["status"], value))
     if payload.get("severity"):  # [severity] only while the feature is ON
         rows.append((lb["severity"], severity_name(payload["severity"], lang)))
     if payload.get("old_status"):
@@ -227,6 +238,10 @@ def host_lines(payload: dict[str, Any], lang: str) -> list[str]:
 
 def text_body(payload: dict[str, Any], lang: str) -> str:
     lang = _lang(lang)
+    if payload.get("event") == "device.incident":  # [grouping]
+        from netmon.alerts import incident_templates
+
+        return incident_templates.text_body(payload, lang)
     if payload.get("event") == "discovery.new_hosts":
         lines = host_lines(payload, lang)
         if payload.get("url"):
@@ -245,6 +260,10 @@ def text_body(payload: dict[str, Any], lang: str) -> str:
 
 def html_body(payload: dict[str, Any], lang: str) -> str:
     lang = _lang(lang)
+    if payload.get("event") == "device.incident":  # [grouping]
+        from netmon.alerts import incident_templates
+
+        return incident_templates.html_body(payload, lang)
     direction = "rtl" if lang == "he" else "ltr"
     intro = ""
     if payload.get("event") == "test":
@@ -294,6 +313,10 @@ def truncate_telegram(text: str, limit: int = TELEGRAM_LIMIT) -> str:
 
 def telegram_text(payload: dict[str, Any], lang: str, parse_mode: str | None) -> str:
     lang = _lang(lang)
+    if payload.get("event") == "device.incident":  # [grouping]
+        from netmon.alerts import incident_templates
+
+        return incident_templates.telegram_text(payload, lang, parse_mode)
     subj = subject(payload, lang)
     if parse_mode != "HTML":
         return truncate_telegram(f"{subj}\n\n" + text_body(payload, lang).rstrip("\n"))
