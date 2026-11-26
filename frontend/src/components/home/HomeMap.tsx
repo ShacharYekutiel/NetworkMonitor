@@ -4,7 +4,14 @@ import { useEntityMenu } from '../treemenu/TreeContextMenu';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { MapStatus, OverviewMap, OverviewMapNode } from '../../api/premium';
-import { layoutMap, MAP_TILE, mapIcon, type MapIconKey } from '../../lib/homeMap';
+import {
+  layoutMap,
+  mapFit,
+  MAP_FIT_BELOW,
+  MAP_TILE,
+  mapIcon,
+  type MapIconKey,
+} from '../../lib/homeMap';
 import {
   BoltIcon,
   BranchIcon,
@@ -162,24 +169,49 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
   const [ref, width] = useWidth<HTMLDivElement>();
   // Not set up yet (BUILD.md § 6b): only the main groups in a row, no lines, a quiet hint.
   const flat = !map.configured;
+  // [1.6.0] Phones: the map is laid out for the hero's own width and scaled down to fit it (no
+  // node cut at the card edge, no sideways scroll inside the card); wider heroes are unchanged.
+  const phone = width > 0 && width < MAP_FIT_BELOW;
   const layout = useMemo(() => {
-    const minWidth = Math.max(320, Math.min(width, 1040));
+    const minWidth = phone ? width : Math.max(320, Math.min(width, 1040));
     if (!flat) return layoutMap(map.nodes, map.links, { minWidth });
     const parents = new Set(map.nodes.map((n) => n.parent_id));
     const leaves = map.nodes
       .filter((n) => !parents.has(n.id) && n.kind !== 'internet')
       .map((n) => ({ ...n, parent_id: null }));
     return layoutMap(leaves, [], { minWidth, top: 150 });
-  }, [map, width, flat]);
+  }, [map, width, flat, phone]);
+  const { scale } = mapFit(layout, width);
   return (
     <div
       ref={ref}
       role="figure"
       aria-label={t('home.map.label')}
       data-testid="home-map"
-      className="relative overflow-x-auto [scrollbar-width:thin]"
+      data-fit={phone ? scale.toFixed(3) : undefined}
+      className={cx(
+        'relative',
+        phone ? 'overflow-hidden' : 'overflow-x-auto [scrollbar-width:thin]',
+      )}
+      style={phone ? { height: Math.ceil(layout.height * scale) } : undefined}
     >
-      <div className="relative mx-auto" style={{ width: layout.width, height: layout.height }}>
+      <div
+        className={cx('relative', !phone && 'mx-auto')}
+        style={
+          phone
+            ? {
+                // physical left / translate: the node coordinates are physical too (RTL included)
+                position: 'absolute',
+                top: 0,
+                left: '50%',
+                width: layout.width,
+                height: layout.height,
+                transform: `translateX(-50%) scale(${scale})`,
+                transformOrigin: 'top center',
+              }
+            : { width: layout.width, height: layout.height }
+        }
+      >
         {flat && (
           <div className="absolute inset-x-0 top-2 mx-auto grid max-w-[460px] justify-items-center gap-2 text-center text-ink-muted">
             <b className="text-[17px] font-semibold text-ink">{t('home.map.notSet')}</b>
