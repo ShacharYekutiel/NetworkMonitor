@@ -36,6 +36,7 @@ requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_UR
 TABLES = (
     "discovery_results, discovery_scans, discovery_profiles, discovery_known_hosts, "
     "alert_state, alert_rule_channels, alert_rules, notification_channels, events, "
+    "device_incident_members, device_incidents, "  # [grouping]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "
