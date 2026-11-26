@@ -144,3 +144,71 @@ test('a dialog opened while the sheet stays open is still above it (z order, not
   expect(await coveredPoints(page)).toEqual([]);
   await page.keyboard.press('Escape');
 });
+
+// [1.6.0] Keyboard focus after such a dialog: the sheet was closed first, so focus could not return to
+// its (now inert) tree item and fell to <body>. Closing the sheet now hands focus to the ☰ button that
+// opens it, and the dialog returns focus there. Dialogs opened elsewhere, and from a pinned menu,
+// still return focus to the element they were opened from.
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const a = document.activeElement as HTMLElement | null;
+    return a && a !== document.body ? a.getAttribute('data-testid') ?? a.getAttribute('href') ?? a.tagName : 'BODY';
+  });
+
+for (const [key, lang, close] of [
+  ['edit', 'he', 'escape'],
+  ['applyTemplate', 'en', 'escape'],
+  ['moveTo', 'he', 'escape'],
+  ['delete', 'en', 'cancel'],
+] as const) {
+  test(`${lang}: closing the ${key} dialog from the sheet tree puts focus on the ☰ button`, async ({ page }) => {
+    const sheet = await sheetTree(page, lang);
+    await pick(page, key, lang);
+    const dlg = key === 'moveTo' ? page.getByTestId('move-picker') : page.getByRole('dialog');
+    await expect(dlg).toBeVisible();
+    await expect(sheet).not.toHaveAttribute('data-open', 'true');
+    if (close === 'cancel') await dlg.getByRole('button', { name: T('common.cancel', {}, lang), exact: true }).click();
+    else await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByTestId('menu-button')).toBeFocused();
+    // the button is visible and works from the keyboard: Enter opens the sheet again
+    await expect(page.getByTestId('menu-button')).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(sheet).toHaveAttribute('data-open', 'true');
+  });
+}
+
+test('pinned menu: the dialog returns focus to the tree item it was opened from', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginViaApi(page, undefined, '/');
+  await page.request.patch('/api/auth/me', { data: { language: 'he' } });
+  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '1'));
+  await page.reload();
+  const menu = page.locator('#nm-menu');
+  await expect(menu).toHaveAttribute('data-pinned', 'true');
+  const inv = menu.getByRole('tab').nth(1);
+  if ((await inv.getAttribute('aria-selected')) !== 'true') await inv.click();
+  await expect(treeDevice(page, dev.id)).toBeVisible();
+  await pick(page, 'edit', 'he');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(treeDevice(page, dev.id)).toBeFocused();
+  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+});
+
+test('a dialog opened outside the sheet (home map node) returns focus to that node', async ({ page }) => {
+  await loginViaApi(page, undefined, '/');
+  await page.request.patch('/api/auth/me', { data: { language: 'en' } });
+  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await page.reload();
+  const node = page.locator('[data-testid=home-map] a[data-node][href^="/groups/"]').first();
+  await expect(node).toBeVisible();
+  const href = await node.getAttribute('href');
+  await node.click({ button: 'right' });
+  await page.getByRole('menu').getByRole('menuitem', { name: T('treeMenu.action.edit', {}, 'en') }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await focused(page)).toBe(href);
+});

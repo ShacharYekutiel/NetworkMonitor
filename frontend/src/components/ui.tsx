@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -335,10 +336,22 @@ export function Modal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // [1.6.0] The element to return focus to, read while the dialog opens (render), not in the effect:
+  // a field with autoFocus inside the dialog takes focus during the commit, before effects run, and
+  // focus was then "returned" to that field (gone with the dialog), leaving it on <body>.
+  const [opener, setOpener] = useState<{ open: boolean; el: HTMLElement | null }>({
+    open: false,
+    el: null,
+  });
+  if (opener.open !== open)
+    setOpener({
+      open,
+      el: open && typeof document !== 'undefined' ? (document.activeElement as HTMLElement) : null,
+    });
 
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = opener.el ?? (document.activeElement as HTMLElement | null);
     const dialog = dialogRef.current;
     // Focus the first field (or keep an autoFocus'ed one), so keyboard users land inside the dialog.
     if (dialog && !dialog.contains(document.activeElement)) {
@@ -371,7 +384,7 @@ export function Modal({
       document.removeEventListener('keydown', onKey);
       if (previous && document.contains(previous)) previous.focus();
     };
-  }, [open]);
+  }, [open, opener.el]);
 
   if (!open) return null;
   // Rendered into <body> so the fixed overlay is not affected by the parent's layout (e.g. space-y margins).
