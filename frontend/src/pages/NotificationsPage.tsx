@@ -34,6 +34,8 @@ import { ActionRow, EmptyState, Timeline, TimelineEntry } from '../components/ki
 import type { TFunction } from 'i18next';
 import { escalationForm, escalationToInput, type EscalationForm } from '../lib/escalation';
 import { formatDuration, formatDurationCol } from '../lib/format';
+import { RuleGroupingField } from '../components/grouping/RuleGrouping';
+import type { GroupingMode } from '../api/types';
 import { useToast } from '../components/toast';
 import {
   Button,
@@ -563,6 +565,8 @@ function RuleModal({
   // [severity] the severities the rule applies to ([] = all), only while the feature is on
   const severityOn = useFeature('alert_severity');
   const [severities, setSeverities] = useState<Severity[]>([]);
+  // [grouping] the rule's grouping mode (null = the global default)
+  const [groupingMode, setGroupingMode] = useState<GroupingMode | null>(null);
   const [draft, setDraft] = useState<RuleDraft | null>(null);
   const applyDraft = (d: RuleDraft) => {
     const f = alertDraftToForm(d.draft ?? {});
@@ -599,6 +603,7 @@ function RuleModal({
     setChannelIds(rule?.channel_ids ?? []);
     setAiNote(rule?.ai_note ?? false);
     setSeverities(rule?.severities ?? []);
+    setGroupingMode(rule?.grouping_mode ?? null);
     setDraft(null);
   }, [open, rule]);
 
@@ -630,6 +635,7 @@ function RuleModal({
       ...escResult.body,
       ...(aiNotes ? { ai_note: aiNote } : {}),
       ...(severityOn ? { severities } : {}),
+      grouping_mode: groupingMode,
     });
   };
   const EscErr = ({ k }: { k?: string }) =>
@@ -694,6 +700,7 @@ function RuleModal({
             dir="ltr"
           />
         </Field>
+        <RuleGroupingField value={groupingMode} onChange={setGroupingMode} delayS={delayS} />
         <FieldGroup label={t('rules.channels')} required>
           {channels.length ? (
             <div className="flex flex-col gap-1">
@@ -891,6 +898,11 @@ function ruleSummary(
     parts.push(t('notifications.escalatesAfter', { d: formatDuration(r.escalation_after_s) }));
   if (r.repeat_every_s != null)
     parts.push(t('notifications.remindsEvery', { d: formatDuration(r.repeat_every_s) }));
+  // [grouping] only a rule with its own mode (the default is the global setting)
+  if (r.grouping_mode)
+    parts.push(
+      t('groupingRule.summary', { mode: t(`groupingSettings.modeValue.${r.grouping_mode}`) }),
+    );
   parts.push(r.channel_ids.map(chName).join(', '));
   return parts.join(' · ');
 }

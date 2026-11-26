@@ -247,6 +247,7 @@ export function featureStatus(
 /** Settings tabs (`/settings?tab=…`). */
 export const SETTINGS_TABS = [
   'general',
+  'alerts', // [grouping]
   'features',
   'ingest',
   'siem',

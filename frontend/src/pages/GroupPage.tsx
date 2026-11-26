@@ -7,6 +7,7 @@ import type { StatusCounts, TreeGroup } from '../api/types';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { DeviceFormModal, GroupFormModal } from '../components/EntityForms';
 import { NoiseOverrideCard } from '../components/noise/NoiseOverride';
+import { GroupingCard } from '../components/grouping/GroupingOverride';
 import { EditIcon, FolderIcon, MoveIcon, PlusIcon, TrashIcon, XIcon } from '../components/icons';
 import { CHECKBOX, DeviceTileIcon, EmptyState } from '../components/kit';
 import { StatusBadge, StatusDot } from '../components/Status';
@@ -345,6 +346,13 @@ export function GroupPage() {
           {/* [if-noise] a group-level override of the event-log noise protection */}
           <NoiseOverrideCard
             effective={g.effective_event_noise}
+            level="group"
+            selfId={g.id}
+            onEdit={isAdmin ? () => setEditing(true) : undefined}
+          />
+          {/* [grouping] a group-level override of the alert grouping (or one it inherits) */}
+          <GroupingCard
+            effective={g.effective_alert_grouping}
             level="group"
             selfId={g.id}
             onEdit={isAdmin ? () => setEditing(true) : undefined}

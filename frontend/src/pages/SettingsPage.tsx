@@ -24,6 +24,7 @@ import { useSearchParams } from 'react-router';
 import { FeaturesTab } from '../components/features/FeaturesTab';
 import { AuditRetentionCard, IngestTab } from '../components/features/IngestSettings';
 import { ImportantPortsCard, SensorEventNoiseCard } from '../components/settings/NoiseSettings';
+import { AlertGroupingCard } from '../components/settings/AlertGroupingSettings';
 import { LdapTab } from '../components/features/LdapSettings';
 import { SiemTab } from '../components/features/SiemSettings';
 import { FeatureSection } from '../components/features/common';
@@ -498,6 +499,7 @@ export function SettingsPage() {
           <SecurityCard settings={q.data} />
         </>
       )}
+      {q.data && tab === 'alerts' && <AlertGroupingCard settings={q.data} />}
       {q.data && tab === 'features' && <FeaturesTab settings={q.data} />}
       {q.data && tab === 'ingest' && <IngestTab settings={q.data} />}
       {q.data && tab === 'siem' && <SiemTab settings={q.data} />}

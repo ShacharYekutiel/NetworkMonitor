@@ -77,6 +77,25 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       },
     ],
   },
+  // [grouping] Settings → Alerts → Alert grouping (core, always rendered)
+  {
+    id: 'alertGrouping',
+    tab: 'alerts',
+    titleKey: 'groupingSettings.title',
+    hintKey: 'groupingSettings.intro',
+    terms: ['grouping', 'group alerts', 'incident', 'window', 'held', 'pending', 'device down'],
+    fields: [
+      { labelKey: 'groupingSettings.switch', hintKey: 'groupingSettings.switchHint' },
+      { labelKey: 'groupingSettings.minSensors', hintKey: 'groupingSettings.minHint' },
+      { labelKey: 'groupingSettings.window', hintKey: 'groupingSettings.windowHelp' },
+      { labelKey: 'groupingSettings.joinMaxAge', hintKey: 'groupingSettings.joinHint' },
+      {
+        labelKey: 'groupingSettings.mode',
+        extraKeys: ['groupingSettings.modeValue.wait', 'groupingSettings.modeValue.immediate'],
+      },
+      { labelKey: 'groupingSettings.holdEvents', hintKey: 'groupingSettings.holdEventsHint' },
+    ],
+  },
   // [if-noise] sensor event noise and the important-port criteria (core, always rendered)
   {
     id: 'sensorNoise',
