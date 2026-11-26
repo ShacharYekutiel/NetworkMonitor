@@ -5218,6 +5218,9 @@ For an escalation-due member row r (still active, not acknowledged, not suppress
   not-suppressed member routed to e by escalation; **all** those members' rows with e in their escalation channels
   are consumed (`escalated_at = now`, `escalation_due_at = NULL`) — the earliest member escalation escalates the
   incident. Ok channels → `I.escalated_channel_ids` and the rows' `notified_channel_ids`.
+  [implementation] Another member's row is consumed only when every channel in its `escalation_channel_ids` is
+  escalated now or before; a row that also escalates to a channel not escalated yet keeps its timer and later
+  escalates the incident to the remaining channels only (otherwise its other escalation channel would never be told).
 - Device in maintenance / port flap-suppressed: today's flags (`maintenance_suppressed` / `flap_suppressed`),
   re-armed as today when the window / flapping ends.
 
@@ -5477,10 +5480,14 @@ the window ends → rows re-armed → I opens, held for W (`notification_held`, 
 
 ## [grouping] Migration (`0022`)
 
-File `backend/netmon/migrations/versions/0022_alert_grouping.py`, `revision = "0022"`, **`down_revision = "0018"`
-for now. Merge note:** when 1.6.0 (`0019`, `0020`) and 1.7.0 (`0021`) are merged, `down_revision` is re-pointed to
-`"0021"`, and the `events_kind_check` written here must be rebuilt from the then-current kind list — it **must keep
-1.6.0's `sensor_flapping`** and any kind 1.7.0 adds — plus `alert_grouped` and `notification_held`. The revision id
+File `backend/netmon/migrations/versions/0022_alert_grouping.py`, `revision = "0022"`, **`down_revision = "0020"`
+(1.6.0 is merged) for now. Merge note:** when 1.7.0 (`0021`) is merged, `down_revision` is re-pointed to `"0021"`,
+and the `events_kind_check` written here must be rebuilt from the then-current kind list — it **keeps 1.6.0's
+`sensor_flapping`** and must keep any kind 1.7.0 adds — plus `alert_grouped` and `notification_held`.
+[1.6.0 merge rule, implementation] The `noise` of `notification_held` rows follows their cause row through a trigger
+`events_held_follow_noise` (AFTER UPDATE OF noise on `status_change` rows, one indexed UPDATE by
+`cause_event_id`), so every 1.6.0 code path that changes `noise` is covered; the 1.6.0 lookups of a sensor's
+`pending` row are restricted to `kind = 'status_change'`. `downgrade()` drops the trigger and its function. The revision id
 is written only in that file (tests read the head from the scripts). Plain DDL, identical in TimescaleDB and plain
 PostgreSQL mode (none of the touched tables is a hypertable; `events` is a plain table in both modes), idempotent
 (`IF NOT EXISTS`, constraints dropped and re-added). Every new column has a constant default or is NULL: catalog

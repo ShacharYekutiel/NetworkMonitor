@@ -11,9 +11,10 @@ probably went down (or has multiple problems), instead of one notification per s
 - This file: the owner's decisions, the final behaviour, upgrade behaviour, task split, tests, acceptance tests,
   edge cases, message and UI texts. **There are no open questions**; everything below is final for 1.8.0.
 
-Branch `alert-grouping` (from `main` ad324f9). Migration `0022_alert_grouping`, `down_revision = "0018"` for now;
-**re-point to `"0021"`** when 1.6.0 (`0019`, `0020`) and 1.7.0 (`0021`) are merged, and rebuild the events kind check
-from the then-current list (it must keep 1.6.0's `sensor_flapping`, plus `alert_grouped`, `notification_held`). E2E
+Branch `alert-grouping` (from `main` ad324f9, with `rel-1.6.0` merged). Migration `0022_alert_grouping`,
+`down_revision = "0020"` (1.6.0) for now; **re-point to `"0021"`** when 1.7.0 (`0021`) is merged, and rebuild the
+events kind check from the then-current list (it already keeps 1.6.0's `sensor_flapping`, plus `alert_grouped`,
+`notification_held`; add any kind 1.7.0 adds). E2E
 spec number `96` assumes 1.7.0 takes `95`; rename at merge if needed.
 
 ## Owner decisions → where they are met
@@ -206,7 +207,7 @@ with mocked responses from the api.md examples.
 
 | Task | Files | Notes |
 |---|---|---|
-| B1 Migration and models | `backend/netmon/migrations/versions/0022_alert_grouping.py` (new); `backend/netmon/models/alerts.py` (`DeviceIncident`, `DeviceIncidentMember`, `AlertRule.grouping_mode`, `AlertState` incident / hold columns); `backend/netmon/models/inventory.py` (`Group` / `Device` override columns); events model (`incident_id`, `hold_reason`, `hold_until`, `cause_event_id`) | down_revision `"0018"` + merge note in the file docstring |
+| B1 Migration and models | `backend/netmon/migrations/versions/0022_alert_grouping.py` (new); `backend/netmon/models/alerts.py` (`DeviceIncident`, `DeviceIncidentMember`, `AlertRule.grouping_mode`, `AlertState` incident / hold columns); `backend/netmon/models/inventory.py` (`Group` / `Device` override columns); events model (`incident_id`, `hold_reason`, `hold_until`, `cause_event_id`) | down_revision `"0020"` (1.6.0 merged) + merge note (re-point to `"0021"`) in the file docstring |
 | B2 Settings | `services/settings.py` (6 keys, defaults, validation), `api/settings.py` | **not** in `services/features.py`; a change of `alert_grouping_enabled` → `rt.alerts.grouping_changed(None)` |
 | B3 Resolution | `services/inherited.py` (new: generic `resolve(levels, keys)`), `services/alert_grouping.py` (new: `effective(session, device_ids)` for the four keys, sensor counts, reachability sensor, `kind(...)`) | If 1.6.0 is merged first: move the generic part of `services/noise_override.py` into `inherited.py` and make both use it. If not: write `inherited.py` with the identical algorithm and switch `noise_override` to it at merge (QA keeps both suites green). |
 | B4 Engine | `alerts/incidents.py` (new: G1–G6 planning as functions over loaded rows / incidents / members, no I/O, unit-testable), `alerts/engine.py` (`_claim` loads due incidents `FOR UPDATE SKIP LOCKED` and the devices' incident context; `_plan` calls the incident planner when grouping is effective; `_send_all` per-channel incident payloads and keys `("incident", id, stage, seq, channel)`; `_apply_results`; `_notification_sent_events` device-level rows; `_next_due` includes `decide_at`, `update_due_at`, `recovery_check_at`; `recover_inflight` incidents first; `acknowledged` clears `incident_hold` and hold columns; `apply_event` additions incl. the update trigger; `grouping_changed(device_ids \| None)`) | the only module with behaviour risk: a device with grouping off must not touch new code except the hold bookkeeping |

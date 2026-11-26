@@ -3672,7 +3672,7 @@ alert-grouping.md § UI texts.
 |---|---|---|---|
 | `POST /api/groups`, `PATCH /api/groups/{id}`, `POST /api/devices`, `PATCH /api/devices/{id}` | admin | + `alert_grouping`: object with any of `grouping`, `min_sensors`, `window_s`, `join_max_age_h`; an omitted key keeps the stored value, `null` = inherit | `Group` / `Device`. `grouping` null or another value, values outside their range, unknown keys → `422` (`loc: ["body","alert_grouping","<key>"]`). Audited in `group.update` / `device.update` as `alert_grouping`, `alert_grouping_min_sensors`, `alert_grouping_window_s`, `alert_grouping_join_max_age_h`. Setting `off` (or moving a device / group so that it resolves to `off`, also `POST /api/tree/move`) releases a collecting incident of the affected devices at once. |
 | `POST /api/alert-rules`, `PATCH /api/alert-rules/{id}` | admin | + `grouping_mode: "wait" \| "immediate" \| null` (create default `null`) | `AlertRule`; other values → `422`. Audited in `alert_rule.create/update` |
-| `GET /api/device-incidents` | viewer | Query: `state` = `active` \| `closed` \| `all` (default `all`), `device_id`, `group_id` (the group and its subgroups), `limit`/`offset` (Pagination) | Page of `DeviceIncident` (no `members` / `messages`), sorted `opened_at DESC, id DESC`. Unknown `state` → `422` |
+| `GET /api/device-incidents` | viewer | Query: `state` = `active` \| `closed` \| `all` (default `all`), `device_id`, `group_id` (the group and its subgroups), `page`/`page_size` (Pagination); `limit`/`offset` are accepted as well (they win when given) | Page of `DeviceIncident` (no `members` / `messages`), sorted `opened_at DESC, id DESC`. Unknown `state` → `422` |
 | `GET /api/device-incidents/{id}` | viewer | — | `DeviceIncident` with `members` (listed members first by `joined_at`, then `held`, `released`, `left`) and `messages`; `404 not_found` |
 | `POST /api/device-incidents/{id}/acknowledge` | admin | `{"comment": "Power work in rack 3"}` (optional, ≤ 1000) | `200 DeviceIncident` (detail). `409 incident_closed` when `recovered` / `released`; `409 not_acknowledgeable` when no member is down / warning. Re-ack replaces the comment (members not yet acknowledged are acknowledged too). Writes an `acknowledge` event per newly acknowledged member (`incident_id` set), `sensor.ack` per sensor, audit `device_incident.acknowledge` |
 | `DELETE /api/device-incidents/{id}/acknowledge` | admin | — | `200 DeviceIncident`; idempotent (not acknowledged → unchanged). Removes the sensor acknowledgements the incident set (`acked_via_incident`) that are still in place; audit `device_incident.unacknowledge` |
@@ -3773,6 +3773,9 @@ behaviour).
   at most 50. `device_sensor_count`: enabled, non-paused sensors of the device; `device_problem_count`: of those,
   down / warning.
 - `previous_kind`: `"multiple_problems"` on `incident_update`, otherwise `null`.
+- `incident_partial_recovery` and `incident_recovery` payloads carry one more key at the end of `incident`:
+  `reachable_again` (boolean): the partial recovery was triggered because the device answers again (trigger A; the
+  texts' "The device is reachable again." line). Additive; `false` on the final message.
 - `new_status`: the worst `status` of the listed sensors still in a problem (`down` > `warning`); `up` for
   `incident_recovery`. `old_status`, `event_id`, `sensor`, `rule` are `null`. `time`: when the message was built.
   `problem_since`: the incident's. `message` (always English, like event messages): `Device probably down: 3

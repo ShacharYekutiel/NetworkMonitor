@@ -557,6 +557,71 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.8.0] Upgrade and rollback (read before deploying)
+
+1.8.0 = 1.6.0 (+ 1.7.0 at integration) + per-device alert grouping and pending-notification visibility. Design:
+`docs/alert-grouping.md`; semantics: `docs/data-model.md` § [grouping]; API: `docs/api.md` § [grouping].
+
+**What changes on upgrade.** Nothing to do before deploying. At the first start 1.8.0 runs migration `0022`
+(plain DDL; every new column is NULL or has a constant default: no table rewrite, also on a large `events` table; the
+new CHECK constraints of `events`, `alert_state`, `alert_rules`, `groups` and `devices` are validated with one scan
+of each table during the start). It adds two tables (`device_incidents`, `device_incident_members`), columns and a
+trigger on `events` (a held-notification row follows the 1.6.0 visibility of its status change). **It writes no
+settings row**, so an upgraded install runs with the code defaults:
+
+- **Grouping ON** (`alert_grouping_enabled` = true), N = 3 sensors, collection window W = 30 s, silent-join limit
+  A = 24 h, mode Wait, every group / device override *Inherit*, every rule's grouping mode *Default*.
+- On a device with at least 3 enabled, non-paused sensors **every first problem message is sent 30 s later than in
+  1.6.0/1.7.0** (after the rule's delay), also when only one sensor fails; when 3 or more sensors are due within
+  those 30 s each channel gets **one** device message (webhook `event: "device.incident"`, a new event type: an
+  integration that only understands `sensor.*` must be adapted, or the device / group set to Off). Later failures on
+  that device (within 24 h) join silently; at most one "no longer answers" update, one "partially recovered" and one
+  "device recovered" per incident; escalations and reminders become one per channel for the device.
+- Problems already notified before the upgrade finish individually; rows still waiting for their rule delay are
+  grouped normally when due. Devices with fewer than 3 sensors send exactly as before.
+- All devices: sensors with a held notification show "Notification held …" (API `pending_notification`) and the
+  event log gains `notification_held` lines (`alert_hold_events_enabled` = on) and `alert_grouped` lines; email and
+  Telegram messages sent after a port-flapping hold carry "(after flapping)" as Teams already did.
+
+Nothing in 1.8.0 talks to a monitored device.
+
+**How to turn each part off** (no restart needed; admin):
+
+| Goal | Where |
+|---|---|
+| Exactly the previous sending everywhere | *Settings → Alerts → Alert grouping* → "Group alerts per device" off (`PUT /api/settings {"alert_grouping_enabled": false}`). Collecting incidents are released at once (individual messages); incidents already notified run to their end. |
+| Off for some devices / groups | group or device form → Alert grouping → Off (`"alert_grouping": {"grouping": "off"}`), inherited below a group |
+| No extra wait for a rule's first alert | alert rule → Grouping: Immediate (`"grouping_mode": "immediate"`) |
+| No wait at all | collection window 0 (global, group or device) |
+| No `notification_held` lines | "Record held notifications in the event log" off (`alert_hold_events_enabled: false`); the UI indicator stays |
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.8.0, healthy); `GET /api/settings` shows the six
+`alert_grouping_*` / `alert_hold_events_enabled` keys with the defaults above; *Alerts → Device incidents* opens.
+
+**Rollback** to the previous release (1.7.0, or 1.6.0 before 1.7.0 is integrated): revert only `release.env` as for
+the earlier releases. The older release starts on the migrated database without migrating (one WARNING "The database
+is at migration 0022 … Starting without migrating") and works on it: its INSERTs leave the new columns at their
+defaults and it never reads them. Caveat: rows that were **held for a collection window at the moment of the
+rollback** have `due_at = NULL` and are not sent by the older release until their sensor changes again; to release
+them, run the schema downgrade below (or, without it, `UPDATE alert_state SET due_at = now() WHERE incident_hold`).
+Deploying 1.8.0 again later continues on the same data.
+
+Removing the 1.8.0 schema is optional and only possible **with the 1.8.0 image**, with the app stopped, **before**
+the revert (`--to` the previous head: `0021` once 1.7.0 is integrated, `0020` on a 1.6.0-based install):
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0021   # 0020 without 1.7.0
+# merge the revert of "Deploy v1.8.0 to production", then:
+sudo systemctl start netmon-gitops.timer
+```
+The downgrade first releases held rows (`due_at = now()`, so the older release sends them), deletes the
+`alert_grouped` / `notification_held` events, restores the previous event-kind check, drops the trigger, the two
+tables, the new columns of `events`, `alert_state`, `alert_rules`, `groups`, `devices`, and the six settings rows;
+the schema is then exactly the previous schema. To go back to the pre-upgrade data instead, restore the
+`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
+
 ## [1.6.0] Upgrade and rollback (read before deploying)
 
 1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
