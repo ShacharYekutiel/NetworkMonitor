@@ -24,6 +24,8 @@ Sections marked **[severity]** (alert severity: levels, mapping, overrides, rule
 Sections marked **[if-noise]** (sensor event debounce / flapping, important-port criteria and overrides) are in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0019` and `0020` (per sensor /
 device / group overrides of the two protections).
+Sections marked **[1.6.0 prefs]** (UI preferences stored in the account) are in
+[§ users.preferences](#160-prefs-userspreferences), migration `0021`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -66,6 +68,7 @@ migrations own the schema.
 | password_hash | text | NOT NULL (argon2id, argon2-cffi defaults) |
 | role | text | NOT NULL CHECK in role, DEFAULT `viewer` |
 | language | text | NOT NULL CHECK in language, DEFAULT `en` |
+| preferences **[1.6.0 prefs]** | jsonb | NOT NULL DEFAULT `'{}'` — the account's UI preferences, see [§ [1.6.0 prefs]](#160-prefs-userspreferences) |
 | is_active | boolean | NOT NULL DEFAULT true |
 | token_version | integer | NOT NULL DEFAULT 0. Incremented on password change, role change, deactivation and logout-all. JWTs carry it. |
 | last_login_at | timestamptz | NULL |
@@ -4793,4 +4796,30 @@ DDL, identical in TimescaleDB and plain PostgreSQL mode (`events` is a plain tab
 `downgrade()`: deletes the settings row and the `sensor_flapping` rows, drops the table, indexes, columns (hidden
 rows become ordinary shown rows for the older release) and restores the kind check. An older release on the upgraded
 database keeps working (its INSERT leaves the new columns NULL = shown).
+
+# **[1.6.0 prefs]** `users.preferences`
+
+Migration `0021_user_preferences` (down_revision `0020`). API:
+[api.md § [1.6.0 prefs]](api.md#160-prefs-account-ui-preferences).
+
+| Column | Type | Constraints |
+|---|---|---|
+| preferences | jsonb | NOT NULL DEFAULT `'{}'::jsonb` |
+
+- An object of the account's UI preferences (theme, topology map options, logs live tail, sensor chart range,
+  menu state, inventory tree nodes, port list columns, data table column layouts, assistant chat model). The keys
+  and value types are a whitelist in `netmon.services.preferences` (`PREFERENCES` for exact keys, `FAMILIES` for
+  key patterns with a cap: `table.<table id>`, at most 30); the API refuses anything else, every value is bounded,
+  and the stored object is at most 32 KiB, so the column cannot grow without bound. Stored values are never
+  `null` (a `null` in a PATCH removes the key). The full key list: api.md.
+- Written only by `PATCH /api/auth/me` as one `UPDATE users SET preferences = (preferences || $set) - $remove`
+  (merge per key, atomic). No audit row. `updated_at` changes with it.
+- Read through `serialize.user_out`, which returns only known keys with valid values: a key dropped from the
+  whitelist by a later release, or a hand-edited row, is ignored (and stays until removed).
+- `users` is not a hypertable in either mode (TimescaleDB or `NETMON_DISABLE_TIMESCALE=1`); adding the column
+  with a constant default is catalog-only (no table rewrite). Migration idempotent (`ADD COLUMN IF NOT EXISTS`).
+  `downgrade()` drops the column (the saved preferences are lost; the UI shows its defaults, and an older UI reads
+  the browsers' old localStorage values again, which 1.6.0 left in place).
+- Release numbering: 1.7.0 (currently `0021_connection_profiles`) and 1.8.0 (currently `0022_alert_grouping`) are
+  renumbered after this revision when the releases are integrated.
 

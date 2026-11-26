@@ -561,10 +561,12 @@ Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
 1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
 per-sensor / device / group overrides. Details: "Interface sensor event noise — behaviour change on upgrade" above.
+Also **[1.6.0 prefs]**: the UI view options are stored in the user's account instead of each browser (below).
 
-**What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019` and
-`0020` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of `events` are
-validated with one scan of that table, under its lock, during the start). The gitops deploy takes its
+**What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019`,
+`0020` and `0021` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of
+`events` are validated with one scan of that table, under its lock, during the start; `0021` adds
+`users.preferences jsonb NOT NULL DEFAULT '{}'`). The gitops deploy takes its
 `pre-deploy-<rev>-<ts>.dump` first, as for every image change. The database image (TimescaleDB) is not changed by
 1.6.0.
 
@@ -600,17 +602,33 @@ hidden. A rollback to 1.5.1 brings back its default (shown) only for browsers th
   `["uplink", "lag", "trunk", "irf"]` applies (without `critical_sensor`).
 - A value saved later in *Settings* wins in both cases; the migration never overwrites an existing key.
 
+**UI preferences follow the account (migration `0021`).** The theme, the topology map options (unmanaged
+neighbours, stale links, traffic, group), the logs live tail, the sensor chart range, the ☰ menu (docked, tab), the
+inventory tree's open nodes, the port list columns, the column order / widths of the data tables and the assistant
+chat model are saved in the user's account and follow the user to every computer and browser (full list:
+[api.md § [1.6.0 prefs]](api.md#160-prefs-account-ui-preferences)). What users see:
+- Nothing is lost on upgrade: the first time a user opens a screen in a browser after the upgrade, that browser's
+  old choice is copied into the account **only if the account has none yet**; after that the browser's old value is
+  not used again. So the first browser a user opens decides; other browsers then show the same.
+- The *unmanaged neighbours* option of the topology map is now **off by default** (a user who had chosen it keeps
+  it through the copy above).
+- Viewers and Active Directory / single sign-on users have their own preferences too. Changing a preference writes no
+  audit row. Kept per browser (not preferences): the sign-in session, the NOC screen and acknowledge-link tokens, and
+  the last theme / language as a hint for the first paint and the login page.
+
 **Verify** after the deploy: `sudo ./ops/status.sh` (1.6.0, healthy); in the app *Settings → General → Sensor event
 noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface sensor" is ticked).
 
 **Rollback to 1.5.1.** Revert only `release.env` (as in the 1.5.1 rollback below). 1.5.1 starts on the migrated
-database without migrating (one WARNING "The database is at migration 0020, which this version does not know …
+database without migrating (one WARNING "The database is at migration 0021, which this version does not know …
 Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored. What differs
 under 1.5.1: rows the event log hid (`events.noise` set) and the `sensor_flapping` rows show as ordinary rows, and
 the important-port criteria and overrides have no effect (1.5.1's own rule applies: critical interface sensor =
-important). Deploying 1.6.0 again later continues on the same data (no migration runs twice).
+important). The UI preferences go back to each browser's localStorage (1.6.0 left the old browser values in
+place, so a browser shows what it showed before the upgrade; choices made under 1.6.0 stay in the account and are
+not visible in 1.5.1). Deploying 1.6.0 again later continues on the same data (no migration runs twice).
 
-Removing the 1.6.0 schema is optional and only possible **with the 1.6.0 image** (1.5.1 does not know `0019`/`0020`:
+Removing the 1.6.0 schema is optional and only possible **with the 1.6.0 image** (1.5.1 does not know `0019`–`0021`:
 "No such revision"), with the app stopped, **before** the revert:
 ```bash
 cd /opt/netmon/deploy/production
@@ -620,7 +638,8 @@ sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --t
 # merge the revert of "Deploy v1.6.0 to production", then:
 sudo systemctl start netmon-gitops.timer                    # deploys 1.5.1
 ```
-`--to 0018` drops the overrides columns (`0020`), the five `events` columns, the `sensor_flapping` rows, the table
+`--to 0018` drops `users.preferences` (`0021`, the saved UI preferences are lost), the overrides columns
+(`0020`), the five `events` columns, the `sensor_flapping` rows, the table
 `port_importance_overrides` and the settings row `important_port_criteria` (`0019`); the schema is then exactly the
 1.5.1 schema. Settings keys written by 1.6.0 (`sensor_event_*`, `important_port_description_pattern`) stay in
 `settings` and are ignored by 1.5.1. To go back to the pre-upgrade data instead, restore the

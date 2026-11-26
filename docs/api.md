@@ -20,6 +20,8 @@ Items marked **[tree-move]** (moving devices and groups between groups, single a
 Items marked **[if-noise]** (sensor event debounce and flapping collapse, noisiest sensors, important-port
 criteria and per-port importance, apply-template port filters) are specified in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
+Items marked **[1.6.0 prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
+`preferences`) are specified in [§ Account UI preferences](#160-prefs-account-ui-preferences).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -261,7 +263,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/me` | viewer | — | `200 {"user": User}` |
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
-| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he"}` (any subset) | `200 {"user": User}` |
+| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[1.6.0 prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#160-prefs-account-ui-preferences)) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -3526,4 +3528,68 @@ the resulting ifIndex list as `interfaces` (unchanged request contract). The def
 | `event.created` | `Event` | a shown row: at once when no protection hides it, else when its hold is over (its `time` is the real change time), a `sensor_flapping` row when an episode starts, a hidden change shown when an episode settles in another status; all |
 | `event.updated` | `Event` | a `sensor_flapping` row's count / latest status / end changed; all |
 | `sensor.severity` | as [severity] | also sent for a change whose row is hidden (its `event.created` would have carried the severity); all |
+
+## [1.6.0 prefs] Account UI preferences
+
+The view options of the UI are stored **in the account**, so they follow the user between computers and browsers
+(before 1.6.0 each browser kept its own in localStorage). Data model:
+[data-model.md § [1.6.0 prefs]](data-model.md#160-prefs-userspreferences); upgrade:
+[production.md § [1.6.0] Upgrade and rollback](production.md#160-upgrade-and-rollback-read-before-deploying).
+
+**`User.preferences`** (every response that carries a `User`: login, `GET/PATCH /api/auth/me`, the WebSocket
+hello, the users API): an object of the keys below that the account has set. A key that is absent means "not
+chosen": the UI uses its default. Only known keys with valid values are returned.
+
+```ts
+type User = { /* … */ preferences: Record<string, unknown> };  // [1.6.0 prefs]
+```
+
+**`PATCH /api/auth/me` `{"preferences": {...}}`** — any role (viewers too) and any source (local, LDAP, OIDC):
+it is the caller's own account, as for `language`. Only the caller's own preferences can be changed;
+`PATCH /api/users/{id}` ignores `preferences`.
+
+- **Partial, merged key by key** in one statement: keys not in the object keep their value; a key set to `null`
+  is removed (back to the UI default; removing an absent key is a no-op). Two tabs changing different keys at
+  the same time do not overwrite each other; for the same key the last write wins. A value that is an object
+  (`tree.expanded`, `ports.columns`, `table.<id>`) is replaced as a whole, not deep-merged.
+- `"preferences": null`, `{}` or no `preferences` = no change. It can be combined with `email` / `language`.
+- **Strict validation** against a whitelist with types (one place: `backend/netmon/services/preferences.py`):
+  an unknown key or a wrong type → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, and
+  **nothing** in the request is applied. After the merge the account may hold at most 30 `table.*` keys and the
+  stored object at most 32 KiB (JSON) → else `422 validation_error`, nothing changes.
+- **Not audited**: a preference change writes no audit row (it is a view option, and a toggle per row would
+  flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
+- Response: `200 {"user": User}` with the merged `preferences`.
+
+| Key | Type | UI default (absent) | What |
+|---|---|---|---|
+| `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
+| `topology.neighbors` | boolean | `false` | topology map: show unmanaged neighbours |
+| `topology.stale` | boolean | `true` | topology map: show stale links |
+| `topology.traffic` | boolean | `false` | topology map: traffic overlay |
+| `topology.group` | integer id ≥ 1 | all groups | topology map: group filter. A group that no longer exists shows all groups (no error) and the UI removes the key |
+| `logs.live` | boolean | `false` | syslog / traps live tail (shared by both views) |
+| `sensor.history_range` | `"1h"` \| `"24h"` \| `"7d"` \| `"30d"` | `"24h"` | sensor page chart range |
+| `menu.pinned` | boolean | `false` | ☰ menu docked as a side panel |
+| `menu.tab` | `"screens"` \| `"inventory"` | `"screens"` | ☰ menu tab |
+| `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
+| `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
+| `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
+
+`col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
+
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+a failed request puts the previous value back with a toast. A window that regains focus re-reads
+`GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
+defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
+screen that uses a key in a browser, that browser's pre-1.6.0 localStorage value is copied into the account
+**only if the account has no value for that key**; afterwards the browser value is never read again for that user
+(remembered in localStorage `netmon.prefs.adopted.<user id>`). **Theme:** the browser also keeps the last known
+theme (`netmon.theme`) purely as a render hint, so the first paint and the login page (no account yet) have the
+right colours; once signed in the account value wins (the language works the same way with `netmon.lang`).
+
+**Kept per browser** (not preferences): the session cookie; `sessionStorage` `netmon.sso.skip` (no automatic
+Kerberos sign-in right after a logout), `netmon.kiosk.token` and `netmon.ack.token` (credentials of the NOC screen
+and of an acknowledge link); the theme / language render hints above and the adoption markers.
 
