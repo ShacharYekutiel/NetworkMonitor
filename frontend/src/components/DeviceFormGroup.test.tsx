@@ -61,6 +61,9 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+// the target-group select; since 1.8.0 the form also has "Group alerts per device" (alert grouping)
+const GROUP = /^Group(?! alerts)/;
+
 function renderForm(groupId?: number) {
   render(
     <QueryClientProvider
@@ -92,7 +95,7 @@ describe('device form: the target group when the tree loads late', () => {
     expect(within(dlg).getByRole('button', { name: 'Save' })).toBeDisabled();
     await act(async () => releaseTree());
     await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Save' })).toBeEnabled());
-    expect((within(dlg).getByRole('combobox', { name: /^Group/ }) as HTMLSelectElement).value).toBe(
+    expect((within(dlg).getByRole('combobox', { name: GROUP }) as HTMLSelectElement).value).toBe(
       '5',
     );
     fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
@@ -105,9 +108,9 @@ describe('device form: the target group when the tree loads late', () => {
     const dlg = await screen.findByRole('dialog');
     await act(async () => releaseTree());
     await waitFor(() =>
-      expect(
-        (within(dlg).getByRole('combobox', { name: /^Group/ }) as HTMLSelectElement).value,
-      ).toBe('6'),
+      expect((within(dlg).getByRole('combobox', { name: GROUP }) as HTMLSelectElement).value).toBe(
+        '6',
+      ),
     );
   });
 });

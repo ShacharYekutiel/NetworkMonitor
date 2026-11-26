@@ -76,12 +76,6 @@ export function Layout() {
         focusMenuButton(MENU_ID);
         close();
       },
-      closeMenu: () => {
-        // a pinned menu stays (and keeps its focus); the sheet hands focus to the ☰ button first
-        if (readPinned()) return;
-        focusMenuButton(MENU_ID);
-        close();
-      },
     }),
     [setTab, close],
   );

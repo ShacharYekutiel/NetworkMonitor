@@ -20,11 +20,11 @@ tables is a hypertable); constant defaults / NULL columns are catalog-only. Idem
 new event kinds, restores the 1.7.0 kind check and drops everything this revision added
 (including the six settings rows).
 
-Numbering: planned as `0022` on top of the interface-noise branch (`0020`); renumbered at the 1.8.0
-integration after release 1.7.0 (connection profiles `0019`, interface noise `0020` / `0021`, account
-preferences `0022_user_preferences`). `PREVIOUS_EVENT_KINDS` is the kind list as of `0022` (1.7.0:
-`0020` added `sensor_flapping`, `0021` / `0022` add none); `alert_grouped` and `notification_held` are
-added on top of it.
+Numbering: planned as `0022` on top of the interface-noise branch (`0020`); renumbered at the
+1.8.0 integration after release 1.7.0 (connection profiles `0019`, interface noise `0020` /
+`0021`, account preferences `0022_user_preferences`). `PREVIOUS_EVENT_KINDS` is the kind list as
+of `0022` (1.7.0: `0020` added `sensor_flapping`, `0021` / `0022` add none); `alert_grouped` and
+`notification_held` are added on top of it.
 
 Revision ID: 0023 (data-model "[grouping] Migration (0023)").
 Revises: 0022 (account preferences, head of release 1.7.0)
