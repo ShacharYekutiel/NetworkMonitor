@@ -100,6 +100,7 @@ class Runtime:
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
+        self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
         self.trgm_enabled = False
         self.ingest_retention_policy_ok = False
         self.dependencies_enabled = True
@@ -157,6 +158,18 @@ class Runtime:
             await self._acquire_lock()
             self._tasks.append(asyncio.create_task(self._lock_watch_loop(), name="netmon-lock"))
         if migrate:
+            # [1.5.0] a newer TimescaleDB in the DB image is applied to this database first
+            # (needs a fresh session; we hold the single-instance lock here)
+            updated = await timescale.update_extension(
+                self.engine, disabled=s.netmon_disable_timescale
+            )
+            if updated and self._lock_conn is not None:
+                # the server restarts every session that loaded the old library, the lock
+                # connection included: take the lock again on a fresh session
+                old_conn, self._lock_conn = self._lock_conn, None
+                with contextlib.suppress(Exception):
+                    await old_conn.close()
+                await self._acquire_lock()
             await run_migrations(self.engine, secret_key=self.secret_key)
         await self._secrets_at_rest()
         from netmon.services import security as security_svc
@@ -226,6 +239,14 @@ class Runtime:
         self.maintenance = MaintenanceTracker(self)
         await self.maintenance.start()
         self.alerts.start()
+        # [if-noise] sensor event debounce / flapping (before the poller writes events)
+        from netmon.services.event_noise import EventNoise
+
+        self.event_noise = EventNoise(self)
+        try:
+            await self.event_noise.start()
+        except Exception:  # noqa: BLE001 - the server always starts
+            log.exception("Starting the sensor event noise protection failed")
         # [2b-3] features: forwarders -> pipeline -> rules + expiry -> flapping -> receivers
         from netmon.ingest.pipeline import Ingest
 
@@ -351,6 +372,8 @@ class Runtime:
             await self.scheduler.stop()
         if self.alerts:
             await self.alerts.stop()
+        if self.event_noise is not None:
+            await self.event_noise.stop()
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:

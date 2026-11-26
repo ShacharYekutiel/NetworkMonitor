@@ -234,11 +234,18 @@ test('Device page: right click a sensor row opens the sensor menu; Pause works; 
 });
 
 test('Home: right click a map node opens its menu', async ({ page }) => {
+  // A map node opens its menu once the device tree (GET /api/tree) is loaded; before that the
+  // browser's own menu stays (TreeContextMenu: "not known yet"). The map can render first.
+  const tree = page.waitForResponse((r) => r.url().endsWith('/api/tree') && r.request().method() === 'GET' && r.ok());
   await loginViaApi(page, undefined, '/');
   const node = page.locator('a[data-node]').first();
   await expect(node).toBeVisible();
-  await node.click({ button: 'right' });
-  await expect(menu(page)).toBeVisible();
+  await tree;
+  // the response is in; React Query stores it a moment later (a right click before that is a no-op)
+  await expect(async () => {
+    await node.click({ button: 'right' });
+    await expect(menu(page)).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await expect(menu(page).getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);

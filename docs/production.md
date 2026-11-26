@@ -54,7 +54,8 @@ One Ubuntu server, Docker, no Kubernetes. The server's desired state is the fold
 4. Review and merge the PR. The server deploys within ~2 minutes; follow it with
    `journalctl -u netmon-gitops -f` or `ops/status.sh`.
 5. Rollback: `git revert` the bump commit (PR + merge). If the new version already migrated the
-   database, also restore the `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh`.
+   database, also restore the `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh`. A change that moves the db image
+   (TimescaleDB) has its own steps: see "[1.5.1] Upgrade and rollback".
 
 Changes to `compose.yaml`, `config/`, `caddy/` or `ops/` follow the same path (PR → merge →
 deploy). `.github/workflows/production.yml` validates every PR touching `deploy/production/`
@@ -132,6 +133,49 @@ rule"). Cleaning already-stored rows is only ever offered, with the exact count,
 and SIEM forwarding still see every message. Migration `0018` adds three columns with constant defaults (no table
 rewrite) and one empty partial index; a rollback to the previous image keeps working on the migrated database
 (its INSERT leaves the new columns at their defaults); `netmon migrate --to 0016` removes them.
+
+### Interface sensor event noise — behaviour change on upgrade (migration `0019`)
+
+Two protections of the **event log** are **ON by default, also after an upgrade** (*Settings → General → Sensor
+event noise*; turning one off restores the old behaviour and shows what it held back):
+
+- **Record a change only after it holds** (`sensor_event_debounce_enabled`, `sensor_event_debounce_polls` = 1,
+  `sensor_event_debounce_min_s` = 0): a status change of a polled sensor (ping, interface, SNMP, HTTP, …) appears in
+  the event log once the next check confirmed it (one check interval later), with its real time. A change back
+  before that (one failed poll that recovers on the next poll) leaves no row in the log.
+- **Collapse flapping sensors** (`sensor_event_flap_enabled`; `flap_threshold` 5 changes within `flap_window_min`
+  10 min, settled after `flap_quiet_min` 15 min — the same definition as port flapping): further changes of a
+  flapping sensor are counted in one "flapping" event instead of a row each; when it settles the log ends in the
+  sensor's real status.
+
+**Not changed:** the sensor's current status (real time), and **alerts** — they are sent exactly as before (a rule's
+`delay_s` and the port-flapping hold-down are still what keep blips out of notifications). Every change is still
+stored: *Events → Show hidden changes* shows them, and *Events → Noisiest sensors* lists the sensors with the most
+changes (the access ports to leave out). Reports and availability use every change. Anything that reads the
+`events` table directly sees the new `noise` column (NULL = shown).
+
+**Important ports only.** Before, a port with a critical interface sensor always counted as important for
+link-down / flapping alerts, so after a template created sensors on all ports, every port could be important. The
+criteria are now a choice (*Settings → General → Important ports*: uplinks, LAGs, trunks, IRF ports, a description
+pattern, and per port "important / not important" in the port card). **An upgraded install keeps the old rule**
+(`important_port_criteria` includes `critical_sensor`, written by migration `0019`), so no alert silently stops; the
+card shows a notice — clear "Ports with a critical interface sensor" to alert on uplinks / trunks / LAGs only. A new
+install starts without it.
+
+**Apply template** has a port filter (VLAN include / exclude, description, port mode, LLDP/CDP neighbour) with a
+count of the ports that will / will not get sensors; the default choice is still "Important ports".
+
+Migration `0019` adds five NULL columns to `events` (no rewrite), two empty partial indexes, the table
+`port_importance_overrides` and, on an existing install, the settings row above. Rollback: the previous image works
+on the migrated database (hidden rows show as ordinary rows there); `netmon migrate --to 0018` removes everything
+(flapping rows deleted).
+
+**Per sensor / device / group (migration `0020`).** Each protection can also be set to *Inherit* / *On* / *Off* for a
+single sensor, a device or a group (sensor and device forms, group form, *Noisiest sensors → Protection…*, the
+sensor bulk bar), and the debounce values too; the first level that decides wins (sensor → device → group → parent
+groups → *Settings*). The sensor / device / group page shows the effective value and where it comes from when it is
+not the global setting. Migration `0020` adds four columns to `groups`, `devices` and `sensors` (`inherit` / NULL:
+no rewrite, every sensor keeps following *Settings* after the upgrade); `netmon migrate --to 0019` removes them.
 
 ## Phase 3: flows, config backup, SSO, reports, chat acknowledge
 
@@ -512,6 +556,224 @@ minor > warning > info:
   on are classified when it is turned on; their history stays without a severity.
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
+
+## [1.6.0] Upgrade and rollback (read before deploying)
+
+1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
+per-sensor / device / group overrides. Details: "Interface sensor event noise — behaviour change on upgrade" above.
+
+**What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019` and
+`0020` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of `events` are
+validated with one scan of that table, under its lock, during the start). The gitops deploy takes its
+`pre-deploy-<rev>-<ts>.dump` first, as for every image change. The database image (TimescaleDB) is not changed by
+1.6.0.
+
+**Defaults: the same for new and upgraded installs** (code defaults in `netmon/services/settings.py`; no migration
+writes them):
+- `sensor_event_debounce_enabled` = on, `sensor_event_debounce_polls` = 1, `sensor_event_debounce_min_s` = 0: a
+  status change of a polled sensor appears in the event log one check interval later, once the next check confirmed
+  it; a one-poll blip leaves no visible row.
+- `sensor_event_flap_enabled` = on (with the existing `flap_threshold` 5 / `flap_window_min` 10 /
+  `flap_quiet_min` 15 of port flapping): further changes of a flapping sensor are counted in one "flapping" event.
+- `important_port_description_pattern` = "" (off); no port marked important / not important.
+- Overrides (migration `0020`): every group, device and sensor = *Inherit* (`noise_debounce` / `noise_flap` =
+  `inherit`, values NULL), so every sensor follows *Settings* after the upgrade.
+
+So the **event log** of an upgraded install changes at once (fewer rows; *Events → Show hidden changes* shows them
+all). **Alerts do not change**: notifications, the sensor's current status, reports and availability use every change
+exactly as before.
+
+**Important ports: different for new and upgraded installs** (`important_port_criteria`):
+- **Upgraded install**: migration `0019` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
+  `settings` table already has a row (every install that has started once has at least `impact_backfill_version`).
+  `critical_sensor` keeps the pre-upgrade link-down / port-flapping alert scope: a port with a `critical` interface
+  sensor still counts as important, so **no link-down alert silently stops**. *Settings → General → Important ports*
+  shows a notice; clearing "Ports with a critical interface sensor" is the operator's choice.
+- **New install** (empty `settings` at migration time): no row is written, the code default
+  `["uplink", "lag", "trunk", "irf"]` applies (without `critical_sensor`).
+- A value saved later in *Settings* wins in both cases; the migration never overwrites an existing key.
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.6.0, healthy); in the app *Settings → General → Sensor event
+noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface sensor" is ticked).
+
+**Rollback to 1.5.1.** Revert only `release.env` (as in the 1.5.1 rollback below). 1.5.1 starts on the migrated
+database without migrating (one WARNING "The database is at migration 0020, which this version does not know …
+Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored. What differs
+under 1.5.1: rows the event log hid (`events.noise` set) and the `sensor_flapping` rows show as ordinary rows, and
+the important-port criteria and overrides have no effect (1.5.1's own rule applies: critical interface sensor =
+important). Deploying 1.6.0 again later continues on the same data (no migration runs twice).
+
+Removing the 1.6.0 schema is optional and only possible **with the 1.6.0 image** (1.5.1 does not know `0019`/`0020`:
+"No such revision"), with the app stopped, **before** the revert:
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer                     # no drift repair while the app is stopped
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0018
+# merge the revert of "Deploy v1.6.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.5.1
+```
+`--to 0018` drops the overrides columns (`0020`), the five `events` columns, the `sensor_flapping` rows, the table
+`port_importance_overrides` and the settings row `important_port_criteria` (`0019`); the schema is then exactly the
+1.5.1 schema. Settings keys written by 1.6.0 (`sensor_event_*`, `important_port_description_pattern`) stay in
+`settings` and are ignored by 1.5.1. To go back to the pre-upgrade data instead, restore the
+`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
+
+## [1.5.1] Upgrade and rollback (read before deploying)
+
+The TimescaleDB image upgrade is **not** part of 1.5.1. 1.5.1 installs the tools that make it safe; the image moves
+afterwards in a separate one-line PR ("The database image change after 1.5.1" below).
+
+**What changes in 1.5.1.**
+- **App image** on Python 3.14 (`python:3.14-slim`; the SPA is built with Node 26). No setting changes, **no** schema
+  migrations.
+- **Caddy** 2.10.2 → 2.11.9 with `max_header_size 64KiB` in `caddy/Caddyfile` (2.11.6 lowered the default to 16 KiB;
+  Kerberos `Authorization: Negotiate` headers of users in many AD groups need more). busybox (init) 1.37 → 1.38.
+- **Database image unchanged**: `timescale/timescaledb:2.31.0-pg16` (`deploy/production/compose.yaml`).
+- **The app updates the TimescaleDB extension by itself** when the db image provides a newer version: at startup,
+  before its migrations, it runs `ALTER EXTENSION timescaledb UPDATE` and logs
+  `TimescaleDB extension updated from X to Y` (`backend/netmon/db/timescale.py`, `update_extension`, called from
+  `Runtime.start`). With the unchanged image there is nothing to update.
+- **Fixed ops scripts**, installed on the server by this deploy (`install_ops` in `ops/sync.sh` runs after the deploy
+  is healthy; the timer runs the installed copies):
+  - `ops/sync.sh` refuses a `deploy/production` change whose db image cannot load the extension version in the
+    database, before anything is touched (marked bad, notification "…refused…cannot load TimescaleDB…"); an automatic
+    rollback or drift repair to such a revision keeps `db` on the image it runs (notification "…The db container
+    stays on …"); a db image change takes the pre-deploy `pg_dump` like an app image change; and after a db image
+    change with the same app image it recreates the `netmon` container once `db` is healthy, so the app starts again
+    and updates the extension (Compose itself recreates only `db`).
+  - `ops/restore.sh` restores a dump at the extension version that wrote it, then updates (see rollback (b) below).
+  - `ops/backup.sh`, `ops/lib.sh`: the shared dump / version helpers.
+
+**Deploy.** Tag `v1.5.1` and merge the PR "Deploy v1.5.1 to production". No backup by hand: the app image changes, so
+the `sync.sh` installed today takes `/var/backups/netmon/pre-deploy-<rev>-<ts>.dump` first. The database and its
+extension are not touched, so the background jobs keep running as before.
+
+**Verify** (`cd /opt/netmon/deploy/production` on the server): `sudo ./ops/status.sh` (1.5.1, healthy), and that the
+new scripts are installed: `journalctl -u netmon-gitops | grep 'installed /usr/local/lib/netmon-gitops'` (or compare
+`ops/sync.sh` with the installed copy: `sudo cmp ops/sync.sh /usr/local/lib/netmon-gitops/sync.sh`).
+
+**Rollback: fully reversible.** Revert **only** `release.env` (the app goes back to 1.5.0; 1.5.1 has no migrations and
+did not change the extension):
+```bash
+git switch -c rollback-1.5.0 origin/main
+git revert -m 1 <merge commit of "Deploy v1.5.1 to production">   # touches release.env only
+git push -u origin rollback-1.5.0                                # PR, merge
+```
+The server redeploys 1.5.0 within ~2 minutes. Do not revert the whole release merge (that also brings back the old
+`ops/` scripts, which the database image change below relies on).
+
+**Native installs (Linux, Windows).** 1.5.1 does not change TimescaleDB there (Linux: the OS package; Windows:
+`install.ps1` installs TimescaleDB (`-TimescaleVersion`) only when it is missing). The automatic update needs the extension owner;
+native installs create the extension as `postgres`, so after an OS package update of TimescaleDB the app logs a
+WARNING with the command instead. Then:
+```bash
+sudo runuser -u postgres -- pg_dump -Fc netmon > netmon-before-update.dump      # first: the only way back
+sudo systemctl stop netmon
+sudo runuser -u postgres -- psql -X -d netmon -c 'ALTER EXTENSION timescaledb UPDATE'
+sudo runuser -u postgres -- psql -X -d netmon -c "SELECT default_version, installed_version FROM pg_available_extensions WHERE name = 'timescaledb'"
+sudo systemctl start netmon
+```
+(Windows: `Stop-Service NetworkMonitor`, the same SQL with `& 'C:\Program Files\PostgreSQL\16\bin\psql.exe' -X -h
+127.0.0.1 -U postgres -d netmon -c ...`, `Start-Service NetworkMonitor`.) The job checks below work the same with
+`psql -X -d netmon` as `postgres`. Restoring a dump: the version-aware steps in
+[deploy/README.md](../deploy/README.md#backup-and-restore) ("Restore = same TimescaleDB version first, then update");
+the Debian/RPM packages keep earlier versions, the Windows zip holds only one (copy the older DLLs as described there).
+
+### The database image change after 1.5.1 (TimescaleDB 2.31.0 → 2.32.1)
+
+A separate PR changes one line of `deploy/production/compose.yaml`: `timescale/timescaledb:2.31.0-pg16` →
+`2.32.1-pg16` (PostgreSQL 16.15 → 16.16 inside the image; same data directory, no PostgreSQL major upgrade). The same
+PR moves the defaults of `deploy/docker-compose.yml`, `deploy/docker-compose.dev.yml`, `deploy/.env.example` and
+`install.ps1 -TimescaleVersion`. Merge it **only after 1.5.1 runs healthy** (so the fixed scripts are installed).
+
+**What is irreversible: the extension update.** Facts (checked against the published images and Timescale's docs):
+- The 2.32.1-pg16 image ships the libraries and install scripts of the earlier releases (it is built `FROM` the
+  previous image), including `timescaledb-2.31.0.so`, `timescaledb--2.31.0.sql` and `timescaledb--2.31.0--2.32.1.sql`.
+  It opens a database still on 2.31.0 and can `CREATE EXTENSION timescaledb VERSION '2.31.0'`.
+- The 2.31.0-pg16 image has nothing newer than 2.31.0. Once the database is on 2.32.1 it **cannot open it**
+  (`could not access file "$libdir/timescaledb-2.32.1"`; Timescale troubleshooting). Timescale supports a downgrade
+  script for one step only (2.32.1 → 2.32.0), not back to 2.31.0: do not use it.
+- Under PostgreSQL 16.16 the 2.31.0 library fails every background job (retention, compression, continuous-aggregate
+  refresh; TimescaleDB 2.31.1/2.32.1 release notes, fix #11015). So the database must not stay on 2.31.0 under the
+  new image: the extension has to be updated right after `db` moves.
+
+**What happens when the PR is merged** (the `sync.sh` installed by 1.5.1):
+1. The db image changes, so it takes `/var/backups/netmon/pre-deploy-<rev>-<ts>.dump` (extension 2.31.0) first.
+2. `docker compose up -d --remove-orphans` recreates `db` on 2.32.1 (extension still 2.31.0). It does **not** restart
+   `netmon`: the app image is unchanged and its `depends_on: db` has no `restart: true`.
+3. `sync.sh` sees the db image changed while the `netmon` container was not recreated, waits for `db` to be healthy and
+   runs `docker compose up -d --no-deps --force-recreate netmon`. The app (1.5.1) starts, `Runtime.start` calls
+   `update_extension`, which runs `ALTER EXTENSION timescaledb UPDATE` (2.31.0 → 2.32.1) before anything else.
+   Nothing else updates the extension: the running app only reconnects after the db restart, it does not re-run its
+   startup.
+4. Health check, as for every deploy. If it fails, the automatic rollback to the 1.5.1 revision keeps `db` on 2.32.1
+   when the extension was already updated (notification "…The db container stays on
+   timescale/timescaledb:2.32.1-pg16…"), and the change is marked bad.
+
+For the plain Docker install (`deploy/docker-compose.yml`) the `netmon` service has `depends_on: db: restart: true`,
+so `docker compose up -d` restarts the app after recreating `db` and the app updates the extension the same way.
+
+**Verify after the image change** (`cd /opt/netmon/deploy/production` on the server):
+```bash
+P='sudo docker compose --env-file release.env exec -T db psql -X -U netmon -d netmon'
+# installed vs available extension version: both 2.32.1
+$P -c "SELECT default_version AS available, installed_version FROM pg_available_extensions WHERE name = 'timescaledb'"
+sudo docker compose --env-file release.env logs netmon | grep 'TimescaleDB extension updated'
+journalctl -u netmon-gitops | grep 'recreating it so the app updates the TimescaleDB extension'
+# background jobs: last_run_status Success, total_failures not growing, next_start in the future
+$P -c "SELECT j.job_id, j.proc_name, j.hypertable_name, s.last_run_status, s.last_successful_finish,
+             s.total_runs, s.total_failures, s.next_start
+      FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id)
+      WHERE j.job_id >= 1000 ORDER BY 1"
+$P -c "SELECT job_id, proc_name, start_time, sqlerrcode, err_message FROM timescaledb_information.job_errors
+      WHERE start_time > now() - interval '1 day' ORDER BY start_time DESC LIMIT 20"
+# do not wait for the schedule: run one job now (job_id from the list; an error is printed if it fails)
+$P -c "CALL run_job(1000)"
+sudo ./ops/status.sh
+```
+The jobs are the retention policies (`measurements`, `traps`, `syslog_messages`, flow tables), the compression
+policy of `measurements` and, with the Flows feature, the continuous-aggregate refresh policies of the hourly flow
+views. Several run only every 12–24 h, so right after the change `last_run_status` can still be empty: use
+`CALL run_job(<id>)`. If the installed version is still 2.31.0 (the app could not update it: a WARNING with the
+command is in its log), restart the app: `sudo docker compose --env-file release.env restart netmon`.
+
+**Rollback after the image change.** Reverting the db image line is **refused** by `sync.sh` once the extension is on
+2.32.1 (marked bad, nothing touched). The ways back:
+
+**(a) App back to 1.5.0, keep the 2.32.1 database image.** Supported: 1.5.1 has no migrations, 1.5.0 never touches
+the extension version, and TimescaleDB 2.32.0/2.32.1 list no backward-incompatible change or removed function among
+those the app uses (`create_hypertable`, retention/compression policies, `drop_chunks`, `timescaledb_information`).
+CI job `app-on-new-db` (`.github/workflows/production.yml`) runs the app image pinned in `release.env` on the updated
+extension: healthy, TimescaleDB on, every policy job runs. Revert only `release.env` as in the 1.5.1 rollback above.
+
+**(b) The pre-change data from the pre-deploy dump.** Everything written since the dump is lost. `ops/restore.sh`
+(installed by 1.5.1) reads the dump's extension version, recreates the database from `template0`, creates the
+extension at **that** version, restores (`timescaledb_pre_restore` / `post_restore`), then runs
+`ALTER EXTENSION timescaledb UPDATE` to the image's version. If the db image does not ship the dump's version it stops
+**before** touching anything and names the tag to use (`timescale/timescaledb:<version>-pg16`).
+- **(b1) keep the 2.32.1 image** (simplest):
+  ```bash
+  cd /opt/netmon/deploy/production
+  ls -lt /var/backups/netmon/pre-deploy-*.dump | head        # the one taken before the db image change
+  sudo ./ops/restore.sh --dump /var/backups/netmon/pre-deploy-<rev>-<ts>.dump
+  # shows "DB: timescale/timescaledb:2.32.1-pg16 (TimescaleDB 2.32.1); dump on 2.31.0 -> create 2.31.0, restore,
+  # update to 2.32.1"; type RESTORE. The current database is dumped first to /var/backups/netmon/pre-restore-<ts>.dump.
+  ```
+- **(b2) back to the 2.31.0 image as well.** A PR that reverts the db image PR (`compose.yaml` back to
+  `timescale/timescaledb:2.31.0-pg16`). `sync.sh` refuses it while the database is on 2.32.1 (marked bad), so apply
+  it by hand together with the restore:
+  ```bash
+  sudo systemctl stop netmon-gitops.timer
+  cd /opt/netmon && sudo git fetch origin && sudo git checkout --detach origin/main
+  cd deploy/production
+  sudo ./ops/restore.sh --dump /var/backups/netmon/pre-deploy-<rev>-<ts>.dump   # dump on 2.31.0 -> create 2.31.0, no update
+  sudo ./ops/sync.sh --force          # clears the bad mark, records the revision (healthy)
+  sudo systemctl start netmon-gitops.timer
+  ```
+  A dump written **after** the change (a daily `netmon-db-<ts>.dump` on 2.32.1) cannot be restored under 2.31.0:
+  `restore.sh` stops with "…written by TimescaleDB 2.32.1, but timescale/timescaledb:2.31.0-pg16 (compose.yaml)
+  cannot create that version…". Use (b1) for those.
 
 ## [1.5.0] Upgrade and rollback (read before deploying)
 

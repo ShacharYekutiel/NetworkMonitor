@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk, type SensorInput } from '../api/endpoints';
 import type {
@@ -29,6 +30,8 @@ import { SensorConfigFields } from './SensorConfigFields';
 import { ImpactField } from './SensorImpact';
 import { useFeature } from '../hooks/features';
 import { SeverityOverrideFields, type SeverityChoice } from './severity/Severity';
+import { NoiseOverrideFields } from './noise/NoiseOverride';
+import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
 import { useToast } from './toast';
 import {
   Button,
@@ -460,9 +463,12 @@ export function EditSensorModal({
   const [sevWarn, setSevWarn] = useState<SeverityChoice>(sensor.severity_warning ?? '');
   const [raw, setRaw] = useState<RawConfig>({});
   const [errors, setErrors] = useState<ConfigErrors>({});
+  // [if-noise] event-log noise protection override (polled sensors)
+  const [noise, setNoise] = useState(noiseFormFrom(sensor.event_noise));
 
   useEffect(() => {
     if (!open) return;
+    setNoise(noiseFormFrom(sensor.event_noise));
     setName(sensor.name);
     setImpact(sensor.impact ?? 'critical');
     setSevDown(sensor.severity_down ?? '');
@@ -503,6 +509,9 @@ export function EditSensorModal({
     const { config, errors: errs } = buildSensorConfig(sensor.type, def.config_fields, raw);
     setErrors(errs);
     if (Object.keys(errs).length) return;
+    const noiseErr = noiseFormErrors(noise);
+    if (noiseErr.polls || noiseErr.minS) return;
+    const eventNoise = noiseFormToInput(noise, sensor.event_noise); // only what changed
     m.mutate({
       name: name.trim(),
       interval_s: intervalVal,
@@ -510,6 +519,7 @@ export function EditSensorModal({
       config,
       impact,
       ...severity,
+      ...(eventNoise ? { event_noise: eventNoise } : {}),
     });
   };
 
@@ -582,6 +592,15 @@ export function EditSensorModal({
             onChange={setRaw}
             errors={errors}
           />
+          {!passive && (
+            <NoiseOverrideFields
+              value={noise}
+              onChange={setNoise}
+              level="sensor"
+              selfId={sensor.id}
+              effective={sensor.effective_event_noise}
+            />
+          )}
           <ErrorBox error={m.error} />
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -614,7 +633,7 @@ export function useSensorActions() {
 
 /** Localized default name, like the backend's defaults (label / "Disk <descr>"). */
 export function defaultSensorName(
-  t: (k: string, o?: Record<string, unknown>) => string,
+  t: TFunction,
   type: SensorType,
   name: string,
   nameTouched: boolean,

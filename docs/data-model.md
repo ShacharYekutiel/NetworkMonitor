@@ -21,6 +21,9 @@ Sections marked **[1.3.1]** (IRF ports are important, named value maps, IRF role
 [§ Release 1.3.1](#131-release-131-additions), migration `0009`.
 Sections marked **[severity]** (alert severity: levels, mapping, overrides, rule severities) are in
 [§ Alert severity](#severity-alert-severity), migration `0015`.
+Sections marked **[if-noise]** (sensor event debounce / flapping, important-port criteria and overrides) are in
+[§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0019` and `0020` (per sensor /
+device / group overrides of the two protections).
 Sections marked **[grouping]** (per-device alert grouping, release 1.8.0: device incidents, overrides, rule mode, held-notification bookkeeping)
 are in [§ Per-device alert grouping](#grouping-per-device-alert-grouping-release-180), migration `0022`.
 
@@ -2753,7 +2756,8 @@ Condition `expires_at` = `last_at + clear_after_min` (rule) or `last_at + flap_q
 `last_value` = active conditions; its `status` = the sensor status. Default names: `SNMP traps`, `Syslog`,
 `Port flapping`. Unique index `ux_sensors_event_type (device_id, type) WHERE type IN
 ('trap','syslog','port_flap')`. `alert_state` gains `flap_suppressed boolean NOT NULL DEFAULT false`
-(architecture § 12.4).
+(architecture § 12.4). **[1.5.1]** A new problem on the same `(rule_id, sensor_id)` resets `flap_suppressed` to `false`
+together with the other per-problem fields, so the next message is not labelled as held by flapping.
 
 ## [2b-3] Port flapping
 Settings `flap_threshold` (int, 3–50, default 5), `flap_window_min` (1–120, default 10), `flap_quiet_min`
@@ -4640,6 +4644,155 @@ repeat_count integer NOT NULL DEFAULT 1, last_seen timestamptz NULL, filter_rule
 defaults: catalog only, no rewrite of the existing rows); the partial index. `downgrade()`: drops the index, the
 three columns (repeat counts are lost, every row stays) and the table. An older release on the upgraded database
 keeps working: its INSERT leaves the new columns at their defaults.
+
+---
+
+# **[if-noise]** Interface sensor event noise
+
+Improvements of existing behaviour: plain settings keys, **ON by default (also after an upgrade)**, each with an
+off switch. API: [api.md § [if-noise]](api.md#if-noise-interface-sensor-event-noise). Finding behind it (an
+installation with 18,140 events): 90 % were interface sensors going up / down, 20 sensors (1.9 %) made 28 % —
+user ports following PCs; and "important ports only" treated every port with an interface sensor as important.
+
+## [if-noise] Columns (`events`)
+| Column | Type | Meaning |
+|---|---|---|
+| `noise` | text NULL CHECK IN (`pending`,`debounced`,`flapping`) | NULL = shown in the event log. `pending`: a change still in its debounce hold; `debounced`: it reverted within the hold (and so did the change back); `flapping`: collapsed into the sensor's `sensor_flapping` row |
+| `noise_until` | timestamptz NULL | `pending`: when the row is shown at the latest, if no check confirms it first (index `ix_events_noise_pending (sensor_id, noise_until)` WHERE `noise = 'pending'`) |
+| `flap_count` | integer NULL | `sensor_flapping`: changes counted in the episode (the window count at the start, then +1 per change) |
+| `flap_last` | timestamptz NULL | `sensor_flapping`: the last change |
+| `flap_end` | timestamptz NULL | `sensor_flapping`: when the episode settled; NULL = still flapping (index `ix_events_flapping_open`) |
+
+`events.kind` gains **`sensor_flapping`**. Rows are never deleted by the protections (retention as before), so
+reports, availability, the AI correlation and anything else reading `events` directly still see every change; the
+event-log readers (`GET /api/events` default, dashboard recent events, device timeline `status`, NOC recent
+alerts) filter `noise IS NULL`.
+
+## [if-noise] Sensor event debounce (`netmon.services.event_noise`, called by `poller.processor.persist`)
+For a `status_change` written by the poller, in the same transaction (the sensor row is locked), when
+`sensor_event_debounce_enabled` and the old status is not NULL / `unknown` / `paused` (first check, resume,
+restart: never debounced) and the new one is not `unknown` / `paused`:
+
+1. `hold = max((sensor_event_debounce_polls + 0.5) × interval_s, sensor_event_debounce_min_s)` (pure
+   `hold_seconds`).
+2. The sensor's newest `pending` row P (`FOR UPDATE`): if the new status is P's `old_status` and the change is at
+   most `hold` after P → both rows `debounced` (a blip). Otherwise P is shown now (`noise` NULL) — the earlier
+   status held until something else happened.
+3. The new row becomes `pending`, `noise_until = time + hold + timeout + 5 s` (timeout = min(interval, 120), so a
+   check that started inside the hold and is still running can still cancel it).
+4. **Confirmation** (`EventNoise.on_same`, a check that keeps the status): after `sensor_event_debounce_polls`
+   confirming checks (and at least `sensor_event_debounce_min_s` after the change) the pending row is shown
+   (`noise` NULL, `event.created`). Which sensors have a pending row is kept in memory (rebuilt from the table at
+   start), so the other checks cost no query.
+
+A sweeper (every 5 s, `rt.clock`) is the fallback for a change no check confirms (sensor paused / deleted, poller
+stopped): `UPDATE events SET noise = NULL … WHERE noise = 'pending' AND noise_until <= now RETURNING …`, then
+`event.created`. The state is in the database, so a restart shows the due rows on the first sweep. Event sensors
+(trap / syslog / flap / backup …) and the other writers (pause, cascade `unreachable`, stale marking) are not
+debounced. Examples at a 60 s interval and the defaults: down at t, up at t+60 → no rows shown; down at t, still
+down at t+60 → the down is shown at t+60 with its real time t.
+
+## [if-noise] Flapping collapse
+One definition of flapping: the [2b-3] pure `FlapTracker` (`ingest/flapping.py`) and its keys `flap_threshold`
+(5 changes) / `flap_window_min` (10) / `flap_quiet_min` (15), keyed per polled sensor (`(sensor_id, 0)`) in a
+second instance (`rt.event_noise.tracker`) that runs whether or not the `flapping` feature is ON — the feature's
+port tracker, alert suppression and `port_flap` sensors are unchanged. Every change that passes the exemptions
+above (also debounced ones) is fed in, before the debounce.
+- From the change that reaches the threshold on (and while flapping): the row gets `noise = 'flapping'`; pending
+  rows of the sensor become `flapping`; the sensor's open `sensor_flapping` row is created (`flap_count` = the
+  window count) or updated (`flap_count` + 1, `flap_last`, `new_status` = the latest status, message).
+- Settled (no change for `flap_quiet_min`, sweeper `tracker.expire`): `flap_end` is set, `new_status` = the
+  sensor's status. If the newest **shown** `status_change` of the sensor does not end in its current status, the
+  newest hidden (`flapping` / `debounced`) change to that status is shown, so the log always ends in the real state.
+- Restart: open rows (`flap_end` NULL) are restored into the tracker (`mark_flapping` at `flap_last`).
+- `sensor_event_flap_enabled` OFF: open episodes are settled at once; nothing is collapsed afterwards (both only for
+  sensors without an override `on`; see Overrides).
+
+## [if-noise] Important-port criteria (`netmon.ports.importance`)
+`port_reasons` adds two reasons: **`description`** (`switch_ports.alias` matches
+`important_port_description_pattern`, RE2, case-insensitive, via `util.saferegex`) and **`marked`** (override
+`true`). `DeviceImportance.counted(idx)` keeps the reasons in `important_port_criteria` plus `description` /
+`marked`; a port with override `false` counts nothing. Used by the ports API, the apply selection, the default
+impact of new interface sensors and the ingest `PortInfo` (link-down / flapping scope `important`), where
+`critical_sensor` in the criteria adds the ports with a `critical` `snmp_interface` sensor (the pre-upgrade rule),
+`event_linkdown_include_trunks` still filters trunks, and override `false` ports are removed. A device with neither
+port inventory nor counted critical sensors keeps "every port important" (importance unknown).
+
+**Upgrade.** Before, the link-down scope always added ports with a critical interface sensor, so after a template
+created sensors on every port of a device without port inventory (impact `critical` there) every port became
+important. Migration `0019` writes `important_port_criteria = ["uplink","lag","trunk","irf","critical_sensor"]` on an
+**existing** install (any `settings` row present): nothing that alerted before stops alerting; the Settings card
+shows a notice to clear `critical_sensor`. A fresh install uses the code default without it.
+
+## [if-noise] Table `port_importance_overrides`
+| Column | Type | Notes |
+|---|---|---|
+| device_id | integer NOT NULL FK devices ON DELETE CASCADE | PK with if_index |
+| if_index | integer NOT NULL | |
+| important | boolean NOT NULL | true = always important, false = never |
+| updated_at | timestamptz NOT NULL DEFAULT now() | |
+| updated_by | integer NULL | user id (no FK, as `port_kind_overrides`) |
+
+## [if-noise] Settings keys
+| Key | Type | Default | Limits / meaning |
+|---|---|---|---|
+| `sensor_event_debounce_enabled` | bool | **true** | debounce of polled-sensor event rows |
+| `sensor_event_debounce_polls` | int | 1 | 1–10 |
+| `sensor_event_debounce_min_s` | int | 0 | 0–3600 |
+| `sensor_event_flap_enabled` | bool | **true** | flapping collapse of polled-sensor event rows |
+| `important_port_criteria` | list | `["uplink","lag","trunk","irf"]` | subset of `uplink`, `lag`, `trunk`, `irf`, `critical_sensor`; an upgraded install gets `critical_sensor` added by migration `0019` |
+| `important_port_description_pattern` | str | `""` | ≤ 200, RE2 |
+
+A change of the first four re-reads `rt.event_noise` (OFF shows the pending rows / settles the episodes of every
+sensor whose effective value is now OFF — an override `on` keeps it; see Overrides); a change of the last two drops
+the ingest's cached important-port sets. The first four are the global values of the per-sensor / device / group
+overrides below.
+
+## [if-noise] Overrides (`groups`, `devices`, `sensors`; migration `0020`)
+| Column (on each of the three tables) | Type | Meaning |
+|---|---|---|
+| `noise_debounce` | text NOT NULL DEFAULT `'inherit'` CHECK IN (`inherit`,`on`,`off`) | debounce of the sensor's event-log rows |
+| `noise_flap` | text NOT NULL DEFAULT `'inherit'` CHECK IN (`inherit`,`on`,`off`) | flapping collapse |
+| `noise_debounce_polls` | integer NULL CHECK 1–10 | NULL = inherit |
+| `noise_debounce_min_s` | integer NULL CHECK 0–3600 | NULL = inherit |
+
+**Resolution** (pure `netmon.services.noise_override.resolve`): levels most specific first — the sensor, its device,
+the device's group, the parent groups (`groups.parent_id` chain, nearest first, the same walk as the inherited SNMP /
+SSH credentials and the dependency `inherit`) — then the global settings key. A mode key is decided by the first
+level that says `on` / `off`; a value key by the first non-NULL value. Each key is resolved on its own (e.g. the
+device may decide `flap` while a group decides `debounce_polls`). Loading: `sensor_levels` (sensors ⋈ devices for
+any set of ids, then one `WITH RECURSIVE` over the groups they need); the inventory (`load_inventory`) carries the
+group / device overrides for `device_out` / `group_out`.
+
+**Write path.** `EventNoise.on_change` resolves the sensor's effective values (two small queries per status change;
+transitions exempt from the protections cost none) and applies the debounce / flapping rules above with the
+sensor's `polls` / `min_s`; a sensor whose flapping collapse is OFF is not fed into the tracker. `on_same` resolves
+only for a sensor with a pending row (in memory, as before); a sensor whose debounce became OFF shows such a row on
+its next check.
+
+**Release** (`EventNoise.release()`): called after an override change (sensor / device / group PATCH, create, bulk),
+a device moved to another group, a group's parent changed, `POST /api/tree/move`, a change of the global keys
+(`reload`) and at start. It resolves only the sensors with something held back (pending rows, open
+`sensor_flapping` rows, tracker entries): debounce OFF → their `pending` rows are shown (`event.created`); flapping
+OFF → the open episode is settled (`flap_end`, reconcile) and the tracker forgets the sensor. Deleted sensors are
+dropped from memory. The overrides live in the tables, so a restart applies them as before it.
+
+## [if-noise] Migration (`0020`)
+File `backend/netmon/migrations/versions/0020_noise_overrides.py`, `revision = "0020"`, `down_revision = "0019"`.
+`upgrade()` adds the four columns with their CHECK constraints to `groups`, `devices` and `sensors` (constant
+default / NULL: catalog only, no rewrite; none of the three is a hypertable, identical in TimescaleDB and plain
+PostgreSQL mode); idempotent. `downgrade()` drops them (every sensor follows the global settings again). Existing rows
+get `inherit`, so nothing changes until an override is set.
+
+## [if-noise] Migration (`0019`)
+File `backend/netmon/migrations/versions/0019_event_noise.py`, `revision = "0019"`, `down_revision = "0018"`. Plain
+DDL, identical in TimescaleDB and plain PostgreSQL mode (`events` is a plain table in both), idempotent.
+`upgrade()`: `events_kind_check` with `sensor_flapping`; `events.noise` (+ `events_noise_check`), `noise_until`,
+`flap_count`, `flap_last`, `flap_end` (NULL defaults: catalog only); the two partial indexes;
+`port_importance_overrides`; on an existing install the `important_port_criteria` row (see Upgrade).
+`downgrade()`: deletes the settings row and the `sensor_flapping` rows, drops the table, indexes, columns (hidden
+rows become ordinary shown rows for the older release) and restores the kind check. An older release on the upgraded
+database keeps working (its INSERT leaves the new columns NULL = shown).
 
 ---
 

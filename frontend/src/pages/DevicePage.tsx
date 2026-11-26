@@ -43,6 +43,7 @@ import type { DeviceIdentity, Sensor } from '../api/types';
 import { BulkImpactModal } from '../components/SensorImpact';
 import { BulkDeleteModal } from '../components/SensorBulkDelete';
 import { BulkSeverityModal } from '../components/severity/BulkSeverity';
+import { BulkNoiseModal, NoiseOverrideCard } from '../components/noise/NoiseOverride';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
@@ -56,6 +57,7 @@ import { SyslogView } from '../components/logs/SyslogView';
 import { TrapsView } from '../components/logs/TrapsView';
 import { ConfigTab } from '../components/configbackup/ConfigTab';
 import { NewDevicesBadge } from '../components/newdevices/NewDevicesBadge';
+import { SnmpSourceLine } from '../components/SnmpSource';
 
 type DeviceTab = 'ports' | 'sensors' | 'logs' | 'timeline' | 'config';
 
@@ -116,6 +118,7 @@ export function DeviceSensorsCard({
   const [bulk, setBulk] = useState(false);
   const [bulkDelete, setBulkDelete] = useState(false);
   const [bulkSeverity, setBulkSeverity] = useState(false);
+  const [bulkNoise, setBulkNoise] = useState(false); // [if-noise]
   const severityOn = useFeature('alert_severity'); // [severity]
   // Only sensors still in the list count (sensors may be deleted while selected).
   const pickedSensors = (sensors ?? []).filter((s) => picked.has(s.id));
@@ -181,6 +184,14 @@ export function DeviceSensorsCard({
           )}
           <button
             type="button"
+            onClick={() => setBulkNoise(true)}
+            data-testid="sensor-bulk-noise"
+            className="h-[34px] rounded-full bg-accent-on px-3.5 text-[13.5px] font-medium text-accent"
+          >
+            {t('noiseOv.bulk.action')}
+          </button>
+          <button
+            type="button"
             onClick={() => setBulkDelete(true)}
             data-testid="sensor-bulk-delete"
             className="inline-flex h-[34px] items-center gap-1.5 rounded-full bg-status-down px-3.5 text-[13.5px] font-medium text-on-status"
@@ -210,6 +221,15 @@ export function DeviceSensorsCard({
         <BulkSeverityModal
           open={bulkSeverity}
           onClose={() => setBulkSeverity(false)}
+          sensorIds={ids}
+          deviceId={deviceId}
+          onDone={() => setPicked(new Set())}
+        />
+      )}
+      {isAdmin && (
+        <BulkNoiseModal
+          open={bulkNoise}
+          onClose={() => setBulkNoise(false)}
           sensorIds={ids}
           deviceId={deviceId}
           onDone={() => setPicked(new Set())}
@@ -407,10 +427,7 @@ export function DevicePage() {
           {!d.enabled && <span className="text-ink-muted">{t('devices.disabledNote')}</span>}
           <StatusCountPills counts={d.status_counts} />
           <NewDevicesBadge device={d} />
-          <span className="text-xs text-ink-muted">
-            {t('snmp.label')}: {t(`snmp.source.${d.effective_snmp_source}`)}
-            {d.snmp_credentials && ` (${d.snmp_credentials.version})`}
-          </span>
+          <SnmpSourceLine device={d} sensors={sensors.data?.items ?? []} />
         </div>
         <div className="mt-3">
           <StatusBar counts={d.status_counts} />
@@ -420,6 +437,13 @@ export function DevicePage() {
           <EffectiveDependencyText effective={d.effective_dependency ?? null} bare />
         </p>
       </Card>
+      {/* [if-noise] the device (or its groups) override the event-log noise protection */}
+      <NoiseOverrideCard
+        effective={d.effective_event_noise}
+        level="device"
+        selfId={d.id}
+        onEdit={isAdmin ? () => setEditing(true) : undefined}
+      />
       {(identity || identify.isPending) && (
         <Card
           title={t('identify.title')}
