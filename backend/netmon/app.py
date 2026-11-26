@@ -26,6 +26,7 @@ from netmon.api import (  # [3]
     chatack,
     configbackup,
     dashboard,
+    device_incidents,  # [grouping]
     devices,
     discovery,
     events,
@@ -236,6 +237,7 @@ def create_app(
         devices.router,
         sensors.router,
         events.router,
+        device_incidents.router,  # [grouping]
         dashboard.router,
         alerting.router,
         settings_api.router,

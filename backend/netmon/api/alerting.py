@@ -278,6 +278,7 @@ async def _rule_out(session: DB, r: AlertRule) -> dict:
         "repeat_every_s": r.repeat_every_s,
         "ai_note": bool(getattr(r, "ai_note", False)),  # [3b]
         "severities": _severities(getattr(r, "severities", None)),  # [severity]
+        "grouping_mode": getattr(r, "grouping_mode", None),  # [grouping] null = global mode
         "created_at": iso(r.created_at),
         "updated_at": iso(r.updated_at),
     }
@@ -383,6 +384,7 @@ def _rule_values(r: AlertRule, channel_ids: list[int]) -> dict[str, Any]:
         "repeat_every_s": r.repeat_every_s,
         "ai_note": bool(r.ai_note),  # [3b] audited by alert_rule.update
         "severities": _severities(r.severities),  # [severity]
+        "grouping_mode": r.grouping_mode,  # [grouping]
     }
 
 
@@ -433,6 +435,7 @@ async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx:
         repeat_every_s=body.repeat_every_s,
         ai_note=body.ai_note,
         severities=_severities(body.severities),
+        grouping_mode=body.grouping_mode,  # [grouping]
     )
     session.add(r)
     await session.flush()
@@ -497,6 +500,8 @@ async def patch_rule(
         r.ai_note = body.ai_note
     if body.severities is not None:  # [severity] [] = every severity
         r.severities = _severities(body.severities)
+    if "grouping_mode" in fields:  # [grouping] null = the global alert_grouping_mode
+        r.grouping_mode = body.grouping_mode
     await _check_escalation(
         session,
         list(r.on_statuses),

@@ -14,7 +14,7 @@ from netmon.configbackup.credentials import merge as ssh_merge
 from netmon.models import Device, Group, Sensor
 from netmon.poller.sensor_types import SENSOR_TYPES
 from netmon.schemas import GroupCreate, GroupPatch, TreeMoveIn
-from netmon.services import audit, secretbox
+from netmon.services import alert_grouping, audit, secretbox
 from netmon.services import dependencies as deps
 from netmon.services import noise_override as noise_ov
 from netmon.services.retention import delete_sensor_measurements
@@ -23,6 +23,15 @@ from netmon.services.status import load_inventory
 from netmon.services.tree_move import plan_move, preview_effects
 
 router = APIRouter()
+
+
+async def grouping_glob(session: Any) -> dict[str, Any]:
+    """[grouping] the global level of the alert grouping resolution."""
+    from netmon.services import alert_grouping
+    from netmon.services import settings as settings_svc
+
+    return alert_grouping.glob_of(await settings_svc.get_all(session))
+
 
 GROUP_AUDIT_FIELDS = (
     "name",
@@ -39,6 +48,11 @@ GROUP_AUDIT_FIELDS = (
     "noise_flap",
     "noise_debounce_polls",
     "noise_debounce_min_s",
+    # [grouping] alert grouping overrides
+    "alert_grouping",
+    "alert_grouping_min_sensors",
+    "alert_grouping_window_s",
+    "alert_grouping_join_max_age_h",
 )
 
 
@@ -91,7 +105,8 @@ async def list_groups(
     )
     inv = await load_inventory(session)
     glob = noise_ov.glob_of(rt)
-    return page([group_out(g, inv, glob) for g in rows], total, pg.page, pg.page_size)
+    gglob = await grouping_glob(session)
+    return page([group_out(g, inv, glob, gglob) for g in rows], total, pg.page, pg.page_size)
 
 
 @router.post("/api/groups", status_code=201)
@@ -116,6 +131,8 @@ async def create_group(body: GroupCreate, _: Admin, rt: RT, session: DB, ctx: Au
     deps.apply_dependency(g, dep)
     if body.event_noise is not None:  # [if-noise]
         noise_ov.apply(g, body.event_noise.changes())
+    if body.alert_grouping is not None:  # [grouping]
+        alert_grouping.apply(g, body.alert_grouping.changes())
     session.add(g)
     await deps.check_no_cycle(session)
     await flush_or_conflict(session)
@@ -125,7 +142,9 @@ async def create_group(body: GroupCreate, _: Admin, rt: RT, session: DB, ctx: Au
     await commit_or_conflict(session)
     await session.refresh(g)
     rt.config_changed("group", g.id, "created")
-    return group_out(g, await load_inventory(session), noise_ov.glob_of(rt))
+    return group_out(
+        g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
+    )
 
 
 @router.get("/api/groups/{group_id}")
@@ -133,7 +152,9 @@ async def get_group(group_id: int, _: Viewer, rt: RT, session: DB) -> dict:
     g = await session.get(Group, group_id)
     if g is None:
         raise not_found("Group")
-    return group_out(g, await load_inventory(session), noise_ov.glob_of(rt))
+    return group_out(
+        g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
+    )
 
 
 @router.patch("/api/groups/{group_id}")
@@ -181,6 +202,11 @@ async def patch_group(
     noise_changed = new_parent != before.get("parent_id")
     if "event_noise" in fields and body.event_noise is not None:
         noise_changed = noise_ov.apply(g, body.event_noise.changes()) or noise_changed
+    grouping_changed = new_parent != before.get("parent_id")  # [grouping]
+    if "alert_grouping" in fields and body.alert_grouping is not None:
+        grouping_changed = (
+            alert_grouping.apply(g, body.alert_grouping.changes()) or grouping_changed
+        )
     if "dependency" in fields and body.dependency is not None:
         deps.apply_dependency(
             g, await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -195,8 +221,12 @@ async def patch_group(
     await session.refresh(g)
     if noise_changed and rt.event_noise is not None:
         await rt.event_noise.release()  # [if-noise] an override now OFF holds nothing back
+    if grouping_changed and rt.alerts is not None:  # [grouping] devices below may be off now
+        await rt.alerts.grouping_changed(None)
     rt.config_changed("group", g.id, "updated")
-    return group_out(g, await load_inventory(session), noise_ov.glob_of(rt))
+    return group_out(
+        g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
+    )
 
 
 @router.delete("/api/groups/{group_id}", status_code=204)
@@ -229,6 +259,14 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
     by_device: dict[int, list[Sensor]] = {}
     for s in sensors:
         by_device.setdefault(s.device_id, []).append(s)
+    # [grouping] held notifications of sensors in a problem, device incident badges
+    from netmon.alerts import holds
+    from netmon.services import device_incidents
+
+    pend = await holds.pending_for(
+        session, rt, [s.id for s in sensors if s.status in ("down", "warning")]
+    )
+    refs = await device_incidents.device_refs(session, devices)
 
     def sensor_node(s: Sensor) -> dict:
         tdef = SENSOR_TYPES.get(s.type)
@@ -247,6 +285,7 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "last_check_at": iso(s.last_check_at),
             "acknowledged": s.ack_at is not None,
             "impact": s.impact,  # [1.3]
+            "pending_notification": pend.get(s.id, (None, []))[0],  # [grouping]
         }
 
     def device_node(did: int) -> dict:
@@ -261,6 +300,7 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "status_counts": dict(inv.device_counts[did]),
             "in_maintenance": bool(maint is not None and maint.in_maintenance(did)),
             "parent_device_id": eff.device_id if (eff := deps.effective_parent(inv, did)) else None,
+            "incident": refs.get(did),  # [grouping]
             "sensors": [sensor_node(s) for s in ss],
         }
 
@@ -361,6 +401,8 @@ async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit)
             await rt.scheduler.reload_device(did)
     if (plan.devices or plan.groups) and rt.event_noise is not None:
         await rt.event_noise.release()  # [if-noise] the sensors may inherit other overrides
+    if (plan.devices or plan.groups) and rt.alerts is not None:
+        await rt.alerts.grouping_changed(None)  # [grouping] a move can resolve to `off`
     for gid, _old in plan.groups:
         rt.config_changed("group", gid, "updated")
     for did, _old in plan.devices:

@@ -77,7 +77,14 @@ async def _sensor_full(session: DB, sensor_id: int) -> tuple[Sensor, Device]:
     return s, d
 
 
-def _out(s: Sensor, d: Device, reveal: bool = True, maint: Any = None, eff: Any = None) -> dict:
+def _out(
+    s: Sensor,
+    d: Device,
+    reveal: bool = True,
+    maint: Any = None,
+    eff: Any = None,
+    grouping: dict[str, Any] | None = None,
+) -> dict:
     return sensor_out(
         s,
         d.name,
@@ -85,7 +92,22 @@ def _out(s: Sensor, d: Device, reveal: bool = True, maint: Any = None, eff: Any 
         reveal_secrets=reveal,
         in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
         effective_noise=eff,
+        grouping=grouping,
     )
+
+
+async def grouping_fields(
+    rt: Any, session: Any, ids: list[int], detail: bool = False
+) -> dict[int, dict[str, Any]]:
+    """[grouping] device_incident_id / pending_notification (+ the per-rule list on the
+    detail endpoint) for a page of sensors."""
+    from netmon.services import device_incidents
+
+    out = await device_incidents.sensor_fields(session, rt, ids)
+    if not detail:
+        for v in out.values():
+            v.pop("pending_notifications", None)
+    return out
 
 
 async def _effective(rt: Any, session: Any, ids: list[int]) -> dict[int, Any]:
@@ -93,9 +115,12 @@ async def _effective(rt: Any, session: Any, ids: list[int]) -> dict[int, Any]:
     return await noise_ov.effective_for_sensors(session, ids, noise_ov.glob_of(rt))
 
 
-async def _out1(rt: Any, session: Any, s: Sensor, d: Device, reveal: bool = True) -> dict:
+async def _out1(
+    rt: Any, session: Any, s: Sensor, d: Device, reveal: bool = True, detail: bool = False
+) -> dict:
     eff = (await _effective(rt, session, [s.id])).get(s.id)
-    return _out(s, d, reveal, rt.maintenance, eff)
+    grp = (await grouping_fields(rt, session, [s.id], detail=detail)).get(s.id)
+    return _out(s, d, reveal, rt.maintenance, eff, grp)
 
 
 @router.get("/api/sensors")
@@ -128,6 +153,7 @@ async def list_sensors(
         severities=severity_svc.parse_levels(csv_list(severity), ["query", "severity"]),
         sort=sort,
         noise_glob=noise_ov.glob_of(rt),
+        rt=rt,
     )
 
 
@@ -147,6 +173,7 @@ async def sensors_page(
     severities: list[str] | None = None,
     sort: str | None = None,
     noise_glob: dict[str, Any] | None = None,
+    rt: Any = None,
 ) -> dict:
     stmt = select(Sensor, Device).join(Device, Device.id == Sensor.device_id)
     if severities:
@@ -193,8 +220,14 @@ async def sensors_page(
     eff: dict[int, Any] = {}
     if noise_glob is not None and rows:  # [if-noise]
         eff = await noise_ov.effective_for_sensors(session, [s.id for s, _ in rows], noise_glob)
+    grp: dict[int, dict[str, Any]] = {}
+    if rt is not None and rows:  # [grouping]
+        grp = await grouping_fields(rt, session, [s.id for s, _ in rows])
     return page(
-        [_out(s, d, reveal, maint, eff.get(s.id)) for s, d in rows], total, page_no, page_size
+        [_out(s, d, reveal, maint, eff.get(s.id), grp.get(s.id)) for s, d in rows],
+        total,
+        page_no,
+        page_size,
     )
 
 
@@ -324,7 +357,7 @@ async def create_sensor(body: SensorCreate, _: Admin, rt: RT, session: DB, ctx: 
 @router.get("/api/sensors/{sensor_id}")
 async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     s, d = await _sensor_full(session, sensor_id)
-    return await _out1(rt, session, s, d, user.role == "admin")
+    return await _out1(rt, session, s, d, user.role == "admin", detail=True)
 
 
 @router.patch("/api/sensors/{sensor_id}")

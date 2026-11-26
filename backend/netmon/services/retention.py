@@ -61,10 +61,20 @@ async def run_once(rt: Runtime) -> dict[str, int]:
         removed_m = await delete_old_measurements(rt, cfg["retention_days"])
     async with rt.sessionmaker() as session:
         removed_e = await delete_old_events(session, cfg["event_retention_days"])
+        # [grouping] closed device incidents (their members cascade) after the same period
+        removed_i = (
+            await session.execute(
+                text(
+                    "DELETE FROM device_incidents WHERE closed_at IS NOT NULL "
+                    "AND closed_at < now() - make_interval(days => :d)"
+                ),
+                {"d": int(cfg["event_retention_days"])},
+            )
+        ).rowcount or 0
         await session.commit()
     if removed_m or removed_e:
         log.info("Retention removed %d measurements and %d events", removed_m, removed_e)
-    out = {"measurements": removed_m, "events": removed_e}
+    out = {"measurements": removed_m, "events": removed_e, "device_incidents": removed_i}
     out.update(await _run_2b3_auth(rt))
     out.update(await _run_2b3_ingest(rt, cfg))
     out.update(await _run_3_config_newdev(rt))

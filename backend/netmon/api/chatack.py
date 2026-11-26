@@ -65,12 +65,15 @@ def _decode(rt: Any, token: str) -> tuple[int, int]:
 @router.post("/api/chat-ack/resolve")
 async def resolve(body: TokenIn, user: SessionUser, rt: RT, session: DB) -> dict:
     sid, eid = _decode(rt, body.token)
+    if sid == 0:  # [grouping] an incident token (sensor_id 0, event_id = the incident)
+        return await _resolve_incident(eid, user, session)
     problem = await service.problem_of(session, sid, eid)
     if problem is None:
         raise ApiError(400, "ack_invalid", "The sensor of this link no longer exists")
     s, d = problem.sensor, problem.device
     maint = rt.maintenance
     return {
+        "kind": "sensor",  # [grouping]
         "sensor": sensor_out(
             s,
             d.name,
@@ -87,9 +90,50 @@ async def resolve(body: TokenIn, user: SessionUser, rt: RT, session: DB) -> dict
     }
 
 
+async def _resolve_incident(incident_id: int, user: Any, session: Any) -> dict:
+    from netmon.services import device_incidents
+
+    inc = await device_incidents.detail(session, incident_id)
+    if inc is None:
+        raise ApiError(400, "ack_invalid", "The device incident of this link no longer exists")
+    active = inc["active"] and inc["failing_count"] > 0
+    return {
+        "kind": "device_incident",
+        "sensor": None,
+        "device_incident": inc,
+        "device_name": inc["device_name"],
+        "problem_since": inc["problem_since"],
+        "event_id": incident_id,
+        "active": active,
+        "acknowledgement": inc["acknowledgement"],
+        "can_acknowledge": user.role == "admin" and active and inc["acknowledgement"] is None,
+    }
+
+
 @router.post("/api/chat-ack/acknowledge")
 async def acknowledge(body: AckIn, user: SessionAdmin, rt: RT, session: DB, ctx: Audit) -> dict:
     sid, eid = _decode(rt, body.token)
+    if sid == 0:  # [grouping] incident token -> incident acknowledge
+        from netmon.services import device_incidents
+
+        try:
+            await device_incidents.acknowledge(
+                rt,
+                session,
+                eid,
+                user_id=user.id,
+                username=user.username,
+                comment=body.comment,
+                ctx=ctx,
+                via="link",
+            )
+        except device_incidents.IncidentError as exc:
+            if exc.status == 404:
+                raise ApiError(400, "ack_invalid", "This link is not valid") from None
+            raise ApiError(409, "ack_stale", "This problem is no longer active") from None
+        out = await device_incidents.detail(session, eid)
+        assert out is not None
+        return out
     problem = await service.problem_of(session, sid, eid, lock=True)
     if problem is None:
         raise ApiError(400, "ack_invalid", "The sensor of this link no longer exists")
