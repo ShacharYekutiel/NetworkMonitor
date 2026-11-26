@@ -71,7 +71,7 @@ export function PrefsProvider({
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seq = useRef(0);
   const uidRef = useRef(userId);
-  const flushRef = useRef<() => void>(() => undefined);
+  const flushRef = useRef<(unloading?: boolean) => void>(() => undefined);
 
   const putOverlay = (next: Overlay) => {
     overlayRef.current = next;
@@ -92,8 +92,9 @@ export function PrefsProvider({
     timer.current = setTimeout(() => flushRef.current(), PREF_DEBOUNCE_MS);
   }, []);
 
-  flushRef.current = () => {
-    if (inflight.current) return;
+  /** `unloading`: the page goes away, send now even beside a request in flight */
+  flushRef.current = (unloading = false) => {
+    if (inflight.current && !unloading) return;
     const batch = queue.current;
     const keys = Object.keys(batch);
     if (!keys.length) return;
@@ -108,7 +109,8 @@ export function PrefsProvider({
     };
     inflight.current = true;
     endpoints
-      .updateMe({ preferences: batch })
+      // keepalive: a change made just before a navigation / reload still reaches the account
+      .updateMe({ preferences: batch }, { keepalive: true })
       .then((r) => {
         if (uidRef.current !== uid) return;
         setUser(r.user);
@@ -129,7 +131,7 @@ export function PrefsProvider({
   useEffect(() => {
     const now = () => {
       clearTimeout(timer.current);
-      flushRef.current();
+      flushRef.current(true);
     };
     window.addEventListener('pagehide', now);
     return () => window.removeEventListener('pagehide', now);

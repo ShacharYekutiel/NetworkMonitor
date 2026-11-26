@@ -105,6 +105,8 @@ export type RequestOptions = {
   signal?: AbortSignal;
   /** Do not trigger the global 401 handler (used by the boot sequence and login). */
   skipAuthRedirect?: boolean;
+  /** [1.6.0 prefs] the request outlives the page (sent while it unloads) */
+  keepalive?: boolean;
 };
 
 export async function request<T>(
@@ -114,6 +116,7 @@ export async function request<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const init: RequestInit = { method, credentials: 'same-origin', headers, signal: opts.signal };
+  if (opts.keepalive) init.keepalive = true;
   if (opts.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(opts.body);
@@ -148,6 +151,7 @@ export const api = {
   post: <T>(path: string, body?: unknown, opts?: Omit<RequestOptions, 'body'>) =>
     request<T>('POST', path, { ...opts, body }),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, { body }),
-  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),
+  patch: <T>(path: string, body?: unknown, opts?: Omit<RequestOptions, 'body'>) =>
+    request<T>('PATCH', path, { ...opts, body }),
   del: <T = void>(path: string, query?: Query) => request<T>('DELETE', path, { query }),
 };

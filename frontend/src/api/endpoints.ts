@@ -379,12 +379,15 @@ export const endpoints = {
       skipAuthRedirect: true,
     }),
   me: () => api.get<{ user: User }>('/auth/me', undefined, { skipAuthRedirect: true }),
-  updateMe: (body: {
-    email?: string | null;
-    language?: Language;
-    /** [1.6.0 prefs] merged key by key; null removes a key */
-    preferences?: Record<string, unknown>;
-  }) => api.patch<{ user: User }>('/auth/me', body),
+  updateMe: (
+    body: {
+      email?: string | null;
+      language?: Language;
+      /** [1.6.0 prefs] merged key by key; null removes a key */
+      preferences?: Record<string, unknown>;
+    },
+    opts?: { keepalive?: boolean },
+  ) => api.patch<{ user: User }>('/auth/me', body, opts),
   login: (username: string, password: string) =>
     api.post<{ user: User }>('/auth/login', { username, password }, { skipAuthRedirect: true }),
   /** [1.4.1] ends this session server-side; `everywhere` ends every session of the user */

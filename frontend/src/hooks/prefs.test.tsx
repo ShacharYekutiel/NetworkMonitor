@@ -189,6 +189,19 @@ describe('[1.6.0 prefs] useAccountPref', () => {
     expect(text('stale')).toBe('true');
   });
 
+  it('a change made just before the page unloads is sent at once (keepalive)', async () => {
+    await mount();
+    const fetchMock = vi.mocked(fetch);
+    fireEvent.click(screen.getByText('live'));
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(patches()).toHaveLength(1);
+    expect(patches()[0].body).toEqual({ preferences: { 'logs.live': true } });
+    const init = fetchMock.mock.calls.find((c) => c[1]?.method === 'PATCH')?.[1];
+    expect(init?.keepalive).toBe(true);
+  });
+
   it('rolls back with a toast when the PATCH fails', async () => {
     account = { 'topology.traffic': true };
     await mount();
