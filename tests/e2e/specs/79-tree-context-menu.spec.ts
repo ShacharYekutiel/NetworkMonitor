@@ -214,12 +214,20 @@ test('Device page: right click a sensor row opens the sensor menu; Pause works; 
   await loginViaApi(page, undefined, `/devices/${dev.id}?tab=sensors`);
   const row = page.getByTestId('sensor-table').getByRole('row').filter({ has: page.getByRole('link', { name: s.name }) });
   await expect(row).toBeVisible();
+  // [grouping] the device page is taller since 1.8.0 (Alert grouping card): the row can sit at the bottom
+  // edge. Playwright's scroll-before-click lands its scroll event after the menu opened, and the menu
+  // (rightly) closes on scroll: scroll first and let the scroll event pass, then right click.
+  const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await settle();
   await row.getByRole('cell').nth(3).click({ button: 'right' });
   await expect(menu(page)).toHaveAttribute('aria-label', `Sensor ${s.name}`);
   await menu(page).getByRole('menuitem', { name: 'Pause', exact: true }).click();
   await expect.poll(async () => (await admin.get(`/api/sensors/${s.id}`)).enabled).toBe(false);
   await admin.patch(`/api/sensors/${s.id}`, { enabled: true });
   // the device header has the device menu
+  await page.getByTestId('device-title').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await settle();
   await page.getByTestId('device-title').click({ button: 'right' });
   await expect(menu(page)).toHaveAttribute('aria-label', `Device ${dev.name}`);
   await page.keyboard.press('Escape');
