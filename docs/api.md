@@ -22,6 +22,8 @@ criteria and per-port importance, apply-template port filters) are specified in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
 Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device incidents, grouping overrides, rule
 grouping mode, incident notifications, pending-notification visibility) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
+Items marked **[existing]** (release 1.8.0: existing problems when an alert rule is created or enabled — preview, summary,
+notify as new) are specified in [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -3824,3 +3826,168 @@ messages. Full email / Telegram / Teams bodies: [alert-grouping.md § Message te
 | `sensor.ack` | as [2b-1] | once per member acknowledged by an incident acknowledge |
 
 No new message for settings changes (as for every settings key today: the settings page refetches after `PUT`).
+
+## [existing] Existing problems on rule create / enable
+
+Release 1.8.0. Decisions, behaviour, message and UI texts: [alert-existing-problems.md](alert-existing-problems.md).
+Tables: [data-model.md § [existing]](data-model.md#existing-existing-problems-on-rule-create--enable-release-180).
+When an alert rule is created or a disabled rule is enabled, sensors that are **already** in a status the rule alerts
+on would never be notified (rules notify on changes). These endpoints show them and let an admin send one summary
+per channel or notify them as new problems. Nothing here changes a rule; the choice is per action. Every endpoint
+is **admin** only (`403 forbidden` for viewers; API tokens follow the 2b-3 rules).
+
+### [existing] Types
+
+```ts
+type ExistingAction = "summary" | "notify";
+
+interface ExistingProblemsChannelEstimate {
+  channel_id: number; name: string; type: NotificationType;
+  messages: number;              // sent now by this option to this channel
+  incident_messages: number;     // (notify) device incident messages among them
+  individual_messages: number;   // (notify) individual sensor messages among them
+  silent_joins: number;          // (notify) sensors joining a notified device incident that covers the channel
+  already_notified: number;      // (notify) sensors whose current problem this channel already received from
+                                 // another rule: the engine sends a problem once per sensor and channel
+}
+
+interface ExistingProblemsDevice {
+  device_id: number; device_name: string; host: string;
+  group_id: number; group_name: string;
+  sensor_count: number; down: number; warning: number;
+  grouped: boolean;              // (notify) the device would get one incident message
+}
+
+interface ExistingProblemsPreview {
+  rule_id: number | null;        // null for a draft (create form)
+  sensor_count: number;          // existing problems (D1, D2), every count below is a subset
+  device_count: number;
+  by_status: { down: number; warning: number };
+  acknowledged: number;          // (notify) never sent while acknowledged
+  in_maintenance: number;        // (notify) sent when the maintenance window ends
+  flapping: number;              // (notify) sent when the port stops flapping (feature `flapping`)
+  already_handled: number;       // covered sensors with a live alert_state row of the rule (not included)
+  devices: Page<ExistingProblemsDevice>;   // problem count desc, device name, id
+  flood_threshold: number;       // 20 messages per channel
+  summary: { messages: number; channels: ExistingProblemsChannelEstimate[]; listed_devices: number };
+  notify: {
+    messages: number;            // total sent now over every channel
+    max_per_channel: number;
+    needs_flood_confirmation: boolean;   // max_per_channel > flood_threshold
+    channels: ExistingProblemsChannelEstimate[];
+    incidents: number;           // devices that get an incident message
+    individual_sensors: number;  // sensors notified individually
+    escalation: { after_s: number; messages: number;
+                  channels: ExistingProblemsChannelEstimate[] } | null;   // if nobody acknowledges
+    repeat_every_s: number | null;
+  };
+  last_action: ExistingProblemsResult | null;   // the rule's latest recorded action (rule_id set)
+}
+
+interface ExistingProblemsResult {
+  id: number; request_id: string; rule_id: number | null; rule_name: string;
+  action: ExistingAction; state: "running" | "done";
+  replayed: boolean;             // this request_id was already executed: nothing was sent again
+  created_at: string; finished_at: string | null;
+  actor: string;                 // username
+  sensor_count: number; device_count: number;
+  summary: { channels: { channel_id: number; name: string; type: NotificationType; ok: boolean }[] } | null;
+  notify: { rows_created: number; messages: number; channels: ExistingProblemsChannelEstimate[];
+            acknowledged: number; in_maintenance: number; flapping: number } | null;
+}
+```
+
+`messages` of `summary.channels` is 1 for each **enabled** channel of the rule (disabled channels are not listed).
+Estimates use the engine's own inputs (resolved grouping per device, N, W, the rule's mode, accepting incidents); they
+differ from what is sent only when sensors change status in between.
+
+### [existing] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/alert-rules/existing-problems/preview` | admin | A draft rule: `sensor_id`, `on_statuses`, `severities`, `channel_ids`, `escalation_after_s`, `escalation_channel_ids`, `repeat_every_s`, `grouping_mode` (the `AlertRuleCreate` fields; `name`, `delay_s`, `enabled`, `ai_note` accepted and ignored); query `page`, `page_size` (≤ 100, default 20) | `200 ExistingProblemsPreview` (`rule_id` null, `already_handled` 0, `last_action` null). Same validation as create (`422`). Called by the create form on changes (debounced) |
+| `GET /api/alert-rules/{id}/existing-problems` | admin | query `page`, `page_size` | `200 ExistingProblemsPreview` for the stored rule **as if it were enabled** (the enable switch asks before enabling); `404` |
+| `POST /api/alert-rules/{id}/existing-problems` | admin | `{"request_id": "<uuid>", "action": "summary" \| "notify", "confirm_flood": false, "expected_messages": 40}` | `200 ExistingProblemsResult` (b: after the sends; c: after the rows are written — the engine sends within its next pass, grouped messages after the window W). `expected_messages` (optional, the `messages` total the user confirmed for that option). With no existing problem left: `200` with `sensor_count: 0`, nothing sent or recorded (`id: 0`). |
+
+Action rules (POST): the rule must be enabled (`409 rule_disabled`); `request_id` must be a UUID (`422`); a
+`request_id` already executed returns the stored result with `replayed: true` and sends nothing — also when the rule
+was deleted since; a `request_id` of another rule → `409 request_id_conflict`; a running action of the same rule
+(any `request_id`, younger than 10 min) → `409 action_in_progress`. `notify` with `max_per_channel` above
+`flood_threshold` and `confirm_flood` not true → `409 flood_confirmation_required`; an estimate above
+`expected_messages` → `409 preview_changed` (both with `details: [{"messages": n, "max_per_channel": m}]`; the UI
+reloads the preview); more than 10 000 existing problems for `notify` → `422 too_many_problems`.
+
+Example preview (production case, abridged):
+
+```json
+{ "rule_id": 4, "sensor_count": 758, "device_count": 40, "by_status": { "down": 700, "warning": 58 },
+  "acknowledged": 12, "in_maintenance": 30, "flapping": 0, "already_handled": 0,
+  "devices": { "items": [ { "device_id": 3, "device_name": "core-sw", "host": "10.0.0.2", "group_id": 1,
+      "group_name": "Default", "sensor_count": 52, "down": 52, "warning": 0, "grouped": true } ],
+    "total": 40, "page": 1, "page_size": 20 },
+  "flood_threshold": 20,
+  "summary": { "messages": 2, "listed_devices": 20, "channels": [
+      { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 1, "incident_messages": 0,
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 },
+      { "channel_id": 2, "name": "Ops TG", "type": "telegram", "messages": 1, "incident_messages": 0,
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 } ] },
+  "notify": { "messages": 88, "max_per_channel": 44, "needs_flood_confirmation": true, "incidents": 36,
+    "individual_sensors": 8,
+    "channels": [ { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 44, "incident_messages": 36,
+        "individual_messages": 8, "silent_joins": 0, "already_notified": 0 },
+      { "channel_id": 2, "...": "same" } ],
+    "escalation": null, "repeat_every_s": null },
+  "last_action": null }
+```
+
+### [existing] Notification payload (webhook `rule.existing_problems`)
+
+The summary (b) is one message per enabled rule channel, with the shape of every notification payload plus one key
+`existing_problems` (before `severity`, which is never present here):
+
+```json
+{ "event": "rule.existing_problems", "stage": "existing_problems_summary", "after_maintenance": false,
+  "after_flapping": false, "problem_since": "2026-11-25T09:12:00Z", "event_id": null,
+  "time": "2026-11-26T10:00:00Z", "old_status": null, "new_status": "down",
+  "message": "758 sensors on 40 devices are already in a problem state (rule \"All\")",
+  "sensor": null, "device": null, "group": null, "rule": { "id": 4, "name": "All" },
+  "url": "http://netmon.local:8080/?rule=4#nm-problems", "ack_url": null,
+  "existing_problems": {
+    "sensor_count": 758, "device_count": 40, "down": 700, "warning": 58,
+    "acknowledged": 12, "in_maintenance": 30, "requested_by": "admin",
+    "devices": [ { "id": 3, "name": "core-sw", "host": "10.0.0.2", "group": { "id": 1, "name": "Default" },
+                   "sensor_count": 52, "down": 52, "warning": 0 } ],
+    "devices_truncated": 20 } }
+```
+
+`devices`: at most 20 (problem count desc, name); `devices_truncated` = how many more. `problem_since`: the earliest
+of the listed problems. `new_status`: `down` when any sensor is down, else `warning`. `url`: the dashboard problem
+list filtered to the rule (`/?rule={id}#nm-problems`), null without `public_base_url`. Subjects / texts per channel:
+alert-existing-problems.md § Message texts. No acknowledge token (nothing to acknowledge).
+
+`GET /api/sensors` gains the filter `alert_rule_id` (int, viewer): only sensors that rule matches **now** (D1 of
+alert-existing-problems.md: current status in the rule's problem statuses, scope, severities) — the list behind the
+link. Unknown id → empty page.
+
+### [existing] Events, audit, WebSocket
+
+- (b): one `notification_sent` event, device / sensor NULL, message `Sent EXISTING PROBLEMS SUMMARY (rule "All": 758
+  sensors on 40 devices) to Ops mail, Ops TG; requested by admin`; a failed channel: one `notification` event
+  `Ops TG: <error>` as today.
+- (c): one `system` event `Existing problems of rule "All" queued as new problems by admin: 758 sensors on 40 devices`,
+  then the engine's usual rows (`notification_held`, `alert_grouped`, `notification_sent`).
+- Audit (feature `audit`): **new** action `alert_rule.existing_problems`, entity = the rule, `changes`:
+  `{"action": [null, "summary"], "request_id": [null, "…"], "sensor_count": [null, 758], "device_count": [null, 40],
+  "channels": [null, ["Ops mail", "Ops TG"]]}` (`notify`: plus `"messages": [null, 88]`).
+- WebSocket: `event.created` for those rows; (c) then the engine's `sensor.pending` / `device_incident.updated`.
+
+### [existing] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `rule_disabled` | action on a disabled rule |
+| 409 | `action_in_progress` | an action of this rule is running |
+| 409 | `request_id_conflict` | the `request_id` belongs to another rule |
+| 409 | `flood_confirmation_required` | `notify` over the threshold without `confirm_flood` |
+| 409 | `preview_changed` | the estimate exceeds `expected_messages` |
+| 422 | `too_many_problems` | `notify` with more than 10 000 existing problems |

@@ -136,6 +136,13 @@ describe('i18n', () => {
       // [2b-1]
       'dependency_cycle',
       'not_acknowledgeable',
+      // [existing]
+      'rule_disabled',
+      'action_in_progress',
+      'request_id_conflict',
+      'flood_confirmation_required',
+      'preview_changed',
+      'too_many_problems',
       'topology_refresh_running',
       'link_not_manual',
       // [2b-2]

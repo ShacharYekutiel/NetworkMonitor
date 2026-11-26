@@ -522,6 +522,35 @@ class AlertRulePatch(_In):
     grouping_mode: Literal["wait", "immediate"] | None = None  # [grouping] null = global mode
 
 
+class ExistingProblemsDraft(_In):
+    """[existing] The create form's draft rule for the existing-problems preview (the
+    `AlertRuleCreate` fields; `name`, `delay_s`, `enabled`, `ai_note` are ignored)."""
+
+    name: str | None = None
+    sensor_id: int | None = None
+    on_statuses: list[Literal["down", "warning", "up"]] = Field(default_factory=list)
+    channel_ids: list[int] = Field(default_factory=list, max_length=100)
+    escalation_after_s: int | None = Field(default=None, ge=60, le=604800)
+    escalation_channel_ids: list[int] = Field(default_factory=list, max_length=100)
+    repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
+    severities: list[Severity] = Field(default_factory=list, max_length=5)
+    grouping_mode: Literal["wait", "immediate"] | None = None
+    delay_s: int | None = None
+    enabled: bool | None = None
+    ai_note: bool | None = None
+
+
+class ExistingProblemsAction(_In):
+    """[existing] `POST /api/alert-rules/{id}/existing-problems`."""
+
+    request_id: str = Field(
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+    action: Literal["summary", "notify"]
+    confirm_flood: bool = False
+    expected_messages: int | None = Field(default=None, ge=0)
+
+
 # ---------------------------------------------------------------- [2b-1] acknowledge
 class AcknowledgeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")

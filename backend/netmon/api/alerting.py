@@ -21,6 +21,8 @@ from netmon.schemas import (
     AlertRuleCreate,
     AlertRulePatch,
     EmailConfig,
+    ExistingProblemsAction,
+    ExistingProblemsDraft,
     NotificationChannelCreate,
     NotificationChannelPatch,
     TeamsConfig,
@@ -544,3 +546,67 @@ async def delete_rule(rule_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -
         await rt.alerts.members_changed(None)
     rt.config_changed("alert_rule", rule_id, "deleted")
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- [existing]
+@router.post("/api/alert-rules/existing-problems/preview")
+async def existing_problems_draft_preview(
+    body: ExistingProblemsDraft, _: Admin, rt: RT, session: DB, pg: Page
+) -> dict:
+    """[existing] The create form: sensors the draft rule would cover that are already in a
+    problem state, and what each option would send (docs/alert-existing-problems.md)."""
+    from netmon.services import existing_problems as ep
+
+    channel_ids = _dedupe(body.channel_ids)
+    await _check_refs(session, body.sensor_id, channel_ids)
+    spec = ep.Spec(
+        id=None,
+        name=(body.name or "").strip(),
+        sensor_id=body.sensor_id,
+        on_statuses=_dedupe(list(body.on_statuses)),
+        severities=_severities(body.severities),
+        channel_ids=channel_ids,
+        escalation_after_s=body.escalation_after_s,
+        escalation_channel_ids=_dedupe(body.escalation_channel_ids),
+        repeat_every_s=body.repeat_every_s,
+        grouping_mode=body.grouping_mode,
+    )
+    return await ep.preview(session, rt, spec, pg.page, min(pg.page_size, 100))
+
+
+@router.get("/api/alert-rules/{rule_id}/existing-problems")
+async def existing_problems_preview(rule_id: int, _: Admin, rt: RT, session: DB, pg: Page) -> dict:
+    """[existing] The stored rule as if it were enabled now (the enable switch asks first)."""
+    from netmon.services import existing_problems as ep
+
+    spec = await ep.spec_of_rule(session, rule_id)
+    if spec is None:
+        raise not_found("Alert rule")
+    spec.enabled = True
+    return await ep.preview(session, rt, spec, pg.page, min(pg.page_size, 100))
+
+
+@router.post("/api/alert-rules/{rule_id}/existing-problems")
+async def existing_problems_action(
+    rule_id: int, body: ExistingProblemsAction, user: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict:
+    """[existing] Send one summary per channel (`summary`) or notify the existing problems as
+    new ones (`notify`). Idempotent by `request_id`."""
+    from types import SimpleNamespace
+
+    from netmon.services import existing_problems as ep
+
+    actor = SimpleNamespace(id=user.id, username=user.username)
+    await session.close()  # the action runs in its own transactions (under the engine lock)
+    rid = body.request_id.lower()
+    if body.action == "summary":
+        return await ep.run_summary(rt, rule_id, rid, actor, ctx)
+    return await ep.run_notify(
+        rt,
+        rule_id,
+        rid,
+        actor,
+        ctx,
+        confirm_flood=body.confirm_flood,
+        expected_messages=body.expected_messages,
+    )

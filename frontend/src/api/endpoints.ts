@@ -3,6 +3,7 @@ import { setNamedValueMaps } from '../lib/valueMaps';
 import type { BrowserSession } from './types';
 import type { Severity } from './severity';
 import type { BackupMode, SshCredentialsInput } from './types3';
+import type { ExistingAction, ExistingProblemsPreview, ExistingProblemsResult } from './types';
 import type {
   ApiToken,
   AuditEntry,
@@ -121,6 +122,8 @@ export const qk = {
   snmpInterfaces: (deviceId: number) => ['snmpInterfaces', deviceId] as const,
   channels: ['notificationChannels'] as const,
   alertRules: (params?: object) => ['alertRules', params ?? {}] as const,
+  existingProblems: (ruleId: number) => ['alertRules', 'existing', ruleId] as const,
+  existingProblemsDraft: (body: object) => ['existingProblemsDraft', body] as const,
   settings: ['settings'] as const,
   users: ['users'] as const,
   // [2a]
@@ -473,6 +476,8 @@ export const endpoints = {
     /** [severity] csv of levels (current problem severity) */
     severity?: string;
     sort?: 'default' | 'severity';
+    /** [existing] sensors the rule matches now */
+    alert_rule_id?: number;
   }) => api.get<Page<Sensor>>('/sensors', { page_size: 1000, ...params }),
   sensor: (id: number) => api.get<Sensor>(`/sensors/${id}`),
   createSensor: (body: SensorInput) => api.post<Sensor>('/sensors', body),
@@ -509,6 +514,22 @@ export const endpoints = {
   updateAlertRule: (id: number, body: AlertRuleInput) =>
     api.patch<AlertRule>(`/alert-rules/${id}`, body),
   deleteAlertRule: (id: number) => api.del(`/alert-rules/${id}`),
+  // [existing] existing problems on rule create / enable
+  existingProblemsDraft: (body: AlertRuleInput, page_size = 20) =>
+    api.post<ExistingProblemsPreview>('/alert-rules/existing-problems/preview', body, {
+      query: { page_size },
+    }),
+  existingProblems: (ruleId: number, page_size = 20) =>
+    api.get<ExistingProblemsPreview>(`/alert-rules/${ruleId}/existing-problems`, { page_size }),
+  existingProblemsAction: (
+    ruleId: number,
+    body: {
+      request_id: string;
+      action: ExistingAction;
+      confirm_flood?: boolean;
+      expected_messages?: number | null;
+    },
+  ) => api.post<ExistingProblemsResult>(`/alert-rules/${ruleId}/existing-problems`, body),
 
   // [2a] snmp storage, device templates
   snmpStorage: (id: number) => api.get<{ items: SnmpStorage[] }>(`/devices/${id}/snmp/storage`),

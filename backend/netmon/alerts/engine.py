@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -256,6 +257,13 @@ class AlertEngine:
         while self._passes_in_flight:  # e.g. the background loop sending right now
             await self._no_passes.wait()
             await self.run_once()  # its results may have made more rows due
+
+    @contextlib.asynccontextmanager
+    async def exclusive(self) -> AsyncIterator[None]:
+        """[existing] The engine lock: no status change, claim / results of a pass, acknowledge
+        or maintenance re-arm runs meanwhile (docs/alert-existing-problems.md D8)."""
+        async with self._lock:
+            yield
 
     def _spawn(self, coro: Any) -> None:
         task = asyncio.ensure_future(coro)

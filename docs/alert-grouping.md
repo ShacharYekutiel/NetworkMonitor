@@ -743,6 +743,14 @@ delay) — will be sent in 75 s (including a 30 s collection window)" / "ההו�
 | inherited | inherited from {source} ({value}) | בירושה מ-{source} ({value}) |
 | upgrade notice | Since 1.8.0 alerts are grouped per device by default: the first message about a device with 3 or more sensors is sent 30 s after the rule delay. | החל מגרסה 1.8.0 התראות מקובצות לפי התקן כברירת מחדל: ההודעה הראשונה על התקן עם 3 חיישנים או יותר נשלחת 30 שניות לאחר השהיית הכלל. |
 
+## Existing problems on rule create / enable
+
+A rule created (or enabled) while sensors are already down sends nothing for them (rules notify on changes). Release
+1.8.0 shows those problems in the rule form / enable dialog and lets the admin do nothing (default), send one summary
+per channel, or notify them as new problems — the last goes through G1–G6 unchanged (device incidents, window W,
+joins), without re-applying the rule delay. Design, decisions and texts:
+[alert-existing-problems.md](alert-existing-problems.md).
+
 ## Later (not in 1.8.0)
 
 - AI alert notes (`ai_note`) on incident messages (individual messages keep them).

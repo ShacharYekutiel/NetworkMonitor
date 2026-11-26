@@ -220,6 +220,15 @@ def build_card(payload: dict[str, Any], lang: str) -> dict[str, Any]:
             while _size(out) > MAX_CARD_BYTES and len(body) > 2:
                 body.pop()
         return out
+    if payload.get("event") == "rule.existing_problems":  # [existing] the summary card
+        from netmon.alerts import existing_templates
+
+        out = existing_templates.teams_card(payload, lang)
+        if _size(out) > MAX_CARD_BYTES:
+            body = out["attachments"][0]["content"]["body"]
+            while _size(out) > MAX_CARD_BYTES and len(body) > 2:
+                body.pop()
+        return out
     t = TEXTS[lang]
     color = "Good" if payload.get("event") == "test" else _color(payload)
     card: dict[str, Any] = {
