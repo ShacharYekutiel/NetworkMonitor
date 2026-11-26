@@ -135,7 +135,7 @@ briefly to serialise actions of one rule; a second running summary of the same r
 problem count desc, name); cheap — one query for the sensors plus the grouping resolution of their devices — and
 called by the form with a 400 ms debounce. Summary: top **20** devices in every channel (`+N more devices`), the
 webhook's `devices` likewise (with `devices_truncated`). Option (c) uses the engine's batch (500 rows per pass;
-several passes for more); the action itself writes at most 10 000 rows (above: `422 too_many`, never seen in
+several passes for more); the action itself writes at most 10 000 rows (above: `422 too_many_problems`, never seen in
 practice — use maintenance or a narrower rule).
 
 **D10 — Not stored on the rule.** The choice applies to one action. There is no rule column and no setting; the

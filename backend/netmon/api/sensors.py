@@ -137,11 +137,22 @@ async def list_sensors(
     acknowledged: bool | None = None,
     severity: str | None = None,  # [severity] csv of levels (current problem severity)
     sort: str | None = Query(default=None, pattern="^(default|severity)$"),
+    alert_rule_id: int | None = None,  # [existing] sensors the rule matches now
 ) -> dict:
+    only: list[int] | None = None
+    if alert_rule_id is not None:
+        from netmon.services import existing_problems as ep
+
+        spec = await ep.spec_of_rule(session, alert_rule_id)
+        only = []
+        if spec is not None:
+            found = await ep.candidates(session, rt, spec, rt.clock.now(), include_live=True)
+            only = [int(x.id) for x in found.existing]
     return await sensors_page(
         session,
         pg.page,
         pg.page_size,
+        only=only,
         device_id=device_id,
         group_id=group_id,
         status=csv_list(status),
@@ -174,8 +185,11 @@ async def sensors_page(
     sort: str | None = None,
     noise_glob: dict[str, Any] | None = None,
     rt: Any = None,
+    only: list[int] | None = None,
 ) -> dict:
     stmt = select(Sensor, Device).join(Device, Device.id == Sensor.device_id)
+    if only is not None:  # [existing] `alert_rule_id`
+        stmt = stmt.where(Sensor.id.in_(only or [0]))
     if severities:
         stmt = stmt.where(Sensor.severity.in_(severities))
     if acknowledged is not None:

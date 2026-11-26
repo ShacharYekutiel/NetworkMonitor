@@ -3847,6 +3847,8 @@ interface ExistingProblemsChannelEstimate {
   incident_messages: number;     // (notify) device incident messages among them
   individual_messages: number;   // (notify) individual sensor messages among them
   silent_joins: number;          // (notify) sensors joining a notified device incident that covers the channel
+  already_notified: number;      // (notify) sensors whose current problem this channel already received from
+                                 // another rule: the engine sends a problem once per sensor and channel
 }
 
 interface ExistingProblemsDevice {
@@ -3913,7 +3915,7 @@ was deleted since; a `request_id` of another rule → `409 request_id_conflict`;
 (any `request_id`, younger than 10 min) → `409 action_in_progress`. `notify` with `max_per_channel` above
 `flood_threshold` and `confirm_flood` not true → `409 flood_confirmation_required`; an estimate above
 `expected_messages` → `409 preview_changed` (both with `details: [{"messages": n, "max_per_channel": m}]`; the UI
-reloads the preview); more than 10 000 existing problems for `notify` → `422 too_many`.
+reloads the preview); more than 10 000 existing problems for `notify` → `422 too_many_problems`.
 
 Example preview (production case, abridged):
 
@@ -3926,13 +3928,14 @@ Example preview (production case, abridged):
   "flood_threshold": 20,
   "summary": { "messages": 2, "listed_devices": 20, "channels": [
       { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 1, "incident_messages": 0,
-        "individual_messages": 0, "silent_joins": 0 },
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 },
       { "channel_id": 2, "name": "Ops TG", "type": "telegram", "messages": 1, "incident_messages": 0,
-        "individual_messages": 0, "silent_joins": 0 } ] },
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 } ] },
   "notify": { "messages": 88, "max_per_channel": 44, "needs_flood_confirmation": true, "incidents": 36,
     "individual_sensors": 8,
     "channels": [ { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 44, "incident_messages": 36,
-        "individual_messages": 8, "silent_joins": 0 }, { "channel_id": 2, "...": "same" } ],
+        "individual_messages": 8, "silent_joins": 0, "already_notified": 0 },
+      { "channel_id": 2, "...": "same" } ],
     "escalation": null, "repeat_every_s": null },
   "last_action": null }
 ```
@@ -3987,4 +3990,4 @@ link. Unknown id → empty page.
 | 409 | `request_id_conflict` | the `request_id` belongs to another rule |
 | 409 | `flood_confirmation_required` | `notify` over the threshold without `confirm_flood` |
 | 409 | `preview_changed` | the estimate exceeds `expected_messages` |
-| 422 | `too_many` | `notify` with more than 10 000 existing problems |
+| 422 | `too_many_problems` | `notify` with more than 10 000 existing problems |

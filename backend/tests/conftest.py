@@ -41,6 +41,7 @@ TABLES = (
     "discovery_results, discovery_scans, discovery_profiles, discovery_known_hosts, "
     "alert_state, alert_rule_channels, alert_rules, notification_channels, events, "
     "device_incident_members, device_incidents, "  # [grouping]
+    "alert_rule_existing_actions, "  # [existing]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "

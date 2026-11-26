@@ -71,6 +71,14 @@ async def run_once(rt: Runtime) -> dict[str, int]:
                 {"d": int(cfg["event_retention_days"])},
             )
         ).rowcount or 0
+        # [existing] the record of "existing problems" actions after the same period
+        await session.execute(
+            text(
+                "DELETE FROM alert_rule_existing_actions "
+                "WHERE created_at < now() - make_interval(days => :d)"
+            ),
+            {"d": int(cfg["event_retention_days"])},
+        )
         await session.commit()
     if removed_m or removed_e:
         log.info("Retention removed %d measurements and %d events", removed_m, removed_e)
