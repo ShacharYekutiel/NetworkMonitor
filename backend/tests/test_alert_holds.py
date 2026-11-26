@@ -86,6 +86,9 @@ async def test_57_58_rule_delay_then_window_then_sent(
     )
     held = await events(rt, "notification_held")
     assert len(held) == 2 and held[1]["incident_id"] == inc["id"]
+    # QA 1.8.0: written at the hold's time (the engine's clock, 2 h behind the wall clock here),
+    # like the engine's other events, so the log keeps its order under the test clock
+    assert (held[0]["time"], held[1]["time"]) == (t0, t0 + timedelta(seconds=60))
     assert held[1]["message"] == (
         "Notification held: collecting other failing sensors of this device for 30 s "
         f"(device incident #{inc['id']}), due {inc['decide_at']:%H:%M:%S}"
@@ -355,6 +358,7 @@ async def test_61_send_times_identical_with_bookkeeping_on_and_off(
         off_log = await _scenario(rt, admin, clock, box, "b")
     finally:
         holds.ENABLED = True
+
     # the guaranteed order: per channel (docs/data-model.md "[grouping] Send order") and the
     # send times; messages to different channels at the same instant have no defined order
     def per_channel(log: list[tuple[str, str, Any, float]]) -> list[Any]:

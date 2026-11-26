@@ -150,6 +150,10 @@ class HoldLog:
                     session,
                     "notification_held",
                     held_message(it, self.tz, self.now)[:1000],
+                    # the hold's time (the alert engine's clock, as its other events), not the
+                    # commit's wall time: with the test clock the line otherwise sorted before
+                    # the status change it belongs to
+                    time=self.now,
                     sensor_id=it.sensor_id,
                     device_id=it.device_id,
                     group_id=it.group_id,
