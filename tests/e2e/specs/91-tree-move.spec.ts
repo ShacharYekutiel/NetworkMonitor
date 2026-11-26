@@ -6,7 +6,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { SCREENSHOT_DIR, VIEWER, apiAs, loginViaApi, showTree, treeDevice, uid, type Api } from '../lib/helpers';
+import { SCREENSHOT_DIR, VIEWER, apiAs, loginViaApi, showTree, treeDevice, uid, type Api, setPrefs } from '../lib/helpers';
 import { ensureViewer, raw } from '../lib/lab';
 
 test.describe.configure({ mode: 'serial' });
@@ -185,7 +185,7 @@ test('a group moves with its content; it cannot go into its own child', async ({
 
 test('keyboard only, in the ☰ sheet: Shift+F10 → Move to… → pick → confirm', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
   await page.reload();
   await page.getByTestId('menu-button').click();
   const inv = page.locator('#nm-menu').getByRole('tab').nth(1);

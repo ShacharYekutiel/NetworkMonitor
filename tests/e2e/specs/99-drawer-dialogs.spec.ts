@@ -7,7 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, defaultGroupId, loginViaApi, SCREENSHOT_DIR, treeDevice, uid } from '../lib/helpers';
+import { Api, apiAs, defaultGroupId, loginViaApi, SCREENSHOT_DIR, treeDevice, uid, setPrefs } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 
 test.describe.configure({ mode: 'serial' });
@@ -37,7 +37,7 @@ test.afterAll(async () => {
 async function sheetTree(page: Page, lang: 'en' | 'he') {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: lang } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await page.getByTestId('menu-button').click();
@@ -182,7 +182,7 @@ test('pinned menu: the dialog returns focus to the tree item it was opened from'
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: 'he' } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '1'));
+  await setPrefs(page, { 'menu.pinned': true });
   await page.reload();
   const menu = page.locator('#nm-menu');
   await expect(menu).toHaveAttribute('data-pinned', 'true');
@@ -194,13 +194,13 @@ test('pinned menu: the dialog returns focus to the tree item it was opened from'
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(treeDevice(page, dev.id)).toBeFocused();
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
 });
 
 test('a dialog opened outside the sheet (home map node) returns focus to that node', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: 'en' } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
   await page.reload();
   const node = page.locator('[data-testid=home-map] a[data-node][href^="/groups/"]').first();
   await expect(node).toBeVisible();

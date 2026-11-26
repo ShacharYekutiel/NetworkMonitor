@@ -68,10 +68,49 @@ export async function ensureSetup(api: Api): Promise<void> {
   }
 }
 
-/** Logs the page's browser context in through the API (shares the cookie jar), then opens `path`. */
-export async function loginViaApi(page: Page, user = ADMIN, path = '/'): Promise<void> {
+// ---------------------------------------------------------------- [1.6.0 prefs] account preferences
+/**
+ * The UI preferences live in the account (docs/api.md [1.6.0 prefs]), so they would carry over from
+ * one test to the next (before 1.6.0 each test's fresh browser context started with defaults, and
+ * kept its choices while the test went on). `loginViaApi` on a page that has not been anywhere yet
+ * therefore clears them first, so a test starts as it did; `keepPrefs` skips that.
+ */
+export type Prefs = Record<string, unknown>;
+
+export async function getPrefs(req: APIRequestContext | Page): Promise<Prefs> {
+  const r = await ('request' in req ? req.request : req).get('/api/auth/me');
+  expect(r.status(), await r.text()).toBe(200);
+  return ((await r.json()).user.preferences ?? {}) as Prefs;
+}
+
+/** Merges `prefs` into the signed-in account's preferences (null removes a key). */
+export async function setPrefs(req: APIRequestContext | Page, prefs: Prefs): Promise<Prefs> {
+  const r = await ('request' in req ? req.request : req).patch('/api/auth/me', { data: { preferences: prefs } });
+  expect(r.status(), await r.text()).toBe(200);
+  return (await r.json()).user.preferences as Prefs;
+}
+
+/** Back to "nothing chosen" (every key removed). */
+export async function resetPrefs(req: APIRequestContext | Page): Promise<void> {
+  const cur = await getPrefs(req);
+  if (Object.keys(cur).length) await setPrefs(req, Object.fromEntries(Object.keys(cur).map((k) => [k, null])));
+}
+
+/**
+ * Logs the page's browser context in through the API (shares the cookie jar), then opens `path`.
+ * [1.6.0 prefs] On a fresh page the account's UI preferences start empty unless `keepPrefs`;
+ * `prefs` are then set before the page opens.
+ */
+export async function loginViaApi(
+  page: Page,
+  user = ADMIN,
+  path = '/',
+  { keepPrefs = false, prefs }: { keepPrefs?: boolean; prefs?: Prefs } = {},
+): Promise<void> {
   const r = await page.request.post('/api/auth/login', { data: user });
   expect(r.status(), await r.text()).toBe(200);
+  if (!keepPrefs && page.url() === 'about:blank') await resetPrefs(page);
+  if (prefs) await setPrefs(page, prefs);
   await page.goto(path);
   await expect(page.getByTestId('menu-button')).toBeVisible();
 }
@@ -132,6 +171,10 @@ export async function showTree(page: Page) {
   await expect(page.locator('#nm-menu').getByRole('searchbox').or(page.locator('#nm-menu input')).first()).toBeVisible();
 }
 
+/**
+ * [1.6.0 prefs] Unlike `loginViaApi` this does not clear the account's UI preferences (an extra
+ * sign-in would show up in the audit log, the sessions list and the login throttle).
+ */
 export async function loginViaUi(page: Page, user = ADMIN): Promise<void> {
   await page.goto('/login');
   await page.getByLabel('Username').fill(user.username);

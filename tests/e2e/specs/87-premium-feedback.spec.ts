@@ -2,7 +2,7 @@
 // § Sensor bulk delete), movable / resizable table columns remembered per browser with "Reset columns",
 // and a very long status message never hides the row's action buttons (actions pinned at the end edge).
 import { expect, test, type Page } from '@playwright/test';
-import { HTTP_TARGET_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, uid, type Api } from '../lib/helpers';
+import { HTTP_TARGET_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, uid, type Api, setPrefs, getPrefs } from '../lib/helpers';
 import { ensureViewer, raw } from '../lib/lab';
 import { featureOn } from '../lib/lab2b3';
 import { T } from '../lib/lab2b2';
@@ -81,7 +81,7 @@ test('columns: drag a header to move it, drag an edge to resize; both survive a 
     await admin.post('/api/sensors', { device_id: dev.id, type: 'ping', name: n, interval_s: 60, config: { count: 1 } });
   }
   await loginViaApi(page, undefined, `/devices/${dev.id}?tab=sensors`);
-  await page.evaluate(() => localStorage.removeItem('netmon.table.sensors'));
+  await setPrefs(page, { 'table.sensors': null }); // [1.6.0 prefs] the layout is in the account
   await page.reload();
   await expect(head(page, 'type')).toBeVisible();
   expect(await heads(page)).toEqual(['select', 'status', 'name', 'type', 'value', 'message', 'lastCheck', 'actions']);
@@ -109,7 +109,9 @@ test('columns: drag a header to move it, drag an edge to resize; both survive a 
   await edge.focus();
   await page.keyboard.press('ArrowRight');
   await expect.poll(async () => (await head(page, 'value').boundingBox())!.width).toBeGreaterThan(w1 + 10);
-  const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('netmon.table.sensors'))) ?? 'null');
+  const layoutOf = async () => (await getPrefs(page))['table.sensors'] as { order: string[]; widths: Record<string, number> } | undefined;
+  await expect.poll(async () => (await layoutOf())?.widths?.value ?? 0).toBeGreaterThan(w1);
+  const stored = (await layoutOf())!;
   expect(stored.order.slice(0, 2)).toEqual(['status', 'type']);
   expect(stored.widths.value).toBeGreaterThan(w0 + 60);
   await page.reload();
@@ -123,7 +125,7 @@ test('columns: drag a header to move it, drag an edge to resize; both survive a 
   expect(await heads(page)).toEqual(['select', 'type', 'status', 'name', 'value', 'message', 'lastCheck', 'actions']);
   await pop.getByTestId('columns-reset').click();
   expect(await heads(page)).toEqual(['select', 'status', 'name', 'type', 'value', 'message', 'lastCheck', 'actions']);
-  expect(await page.evaluate(() => localStorage.getItem('netmon.table.sensors'))).toBeNull();
+  await expect.poll(layoutOf).toBeUndefined();
   await page.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
 });

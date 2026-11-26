@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Api, apiAs, loginViaApi, uid } from '../lib/helpers';
+import { Api, apiAs, getPrefs, loginViaApi, uid } from '../lib/helpers';
 import { collectWsFrames, ensureGroup, raw, snmpCreds, wsRegistered } from '../lib/lab';
 import { findDevice, labSwap, refreshTopology, shot2b, waitTopologyRefresh } from '../lib/lab2b';
 
@@ -131,13 +131,13 @@ test('map page renders nodes and the neighbour ghost; edge panel; screenshot', a
   await shot2b(page, 'topology-map-dark-en');
 });
 
-test('[1.6.0] unmanaged neighbours: hidden in a fresh browser; ticking is remembered across a reload; Add link still offers them', async ({ page }) => {
+test('[1.6.0] unmanaged neighbours: hidden for a fresh account; ticking is remembered across a reload; Add link still offers them', async ({ page }) => {
   expect(graph.nodes.some((n: any) => n.kind === 'neighbor'), 'the lab has a neighbour (printer-3f)').toBe(true);
   await loginViaApi(page, undefined, '/topology');
   await expect(page.locator('main canvas').first()).toBeVisible();
   const cb = page.getByRole('checkbox', { name: NEIGHBOURS });
   await expect(cb).not.toBeChecked();
-  expect(await page.evaluate(() => localStorage.getItem('netmon.topology.neighbors'))).toBeNull();
+  expect((await getPrefs(page))['topology.neighbors']).toBeUndefined(); // [1.6.0 prefs] in the account
   await expect.poll(async () => (await probeKeys(page)).some((k) => k === `d:${dev.core.id}`), { timeout: 15_000 }).toBe(true);
   expect((await probeKeys(page)).filter((k) => k.startsWith('n:'))).toEqual([]);
   // the Add link dialog still offers the neighbour as end B while neighbours are hidden on the map
@@ -146,15 +146,16 @@ test('[1.6.0] unmanaged neighbours: hidden in a fresh browser; ticking is rememb
   await expect(dlg.getByRole('radio', { name: 'An unmanaged neighbour' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(dlg).toBeHidden();
-  // ticked: shown and remembered in this browser, also after a reload
+  // ticked: shown and remembered in the account, also after a reload
   await showNeighbours(page);
-  expect(await page.evaluate(() => localStorage.getItem('netmon.topology.neighbors'))).toBe('true');
+  await expect.poll(async () => (await getPrefs(page))['topology.neighbors']).toBe(true);
   await page.reload();
   await expect(page.getByRole('checkbox', { name: NEIGHBOURS })).toBeChecked();
   await expect.poll(async () => (await probeKeys(page)).some((k) => k.startsWith('n:')), { timeout: 15_000 }).toBe(true);
   // unticked: hidden again, also remembered
   await page.getByRole('checkbox', { name: NEIGHBOURS }).uncheck();
   await expect.poll(async () => (await probeKeys(page)).filter((k) => k.startsWith('n:')).length).toBe(0);
+  await expect.poll(async () => (await getPrefs(page))['topology.neighbors']).toBe(false);
   await page.reload();
   await expect(page.getByRole('checkbox', { name: NEIGHBOURS })).not.toBeChecked();
 });

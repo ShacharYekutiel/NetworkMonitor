@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Api, apiAs, loginViaApi } from '../lib/helpers';
+import { Api, apiAs, loginViaApi, setPrefs, getPrefs } from '../lib/helpers';
 import { T, ensurePortLab, openPorts, shot2b2, type PortLab } from '../lib/lab2b2';
 
 // [2b-2] (c) Port list (architecture.md §11.5): default columns, sticky Port column, "Physical ports only",
 // one filter across all texts + MACs in any notation + IP/hostname/vendor/neighbour/alias, column chooser
-// persisted in localStorage['netmon.ports.columns'] across a reload, row click -> modal.
+// persisted in the account (`ports.columns`, 1.6.0; before: localStorage) across a reload, row click -> modal.
 // default mode: a failure does not hide the results of the later tests (state is re-derived per test)
 test.describe.configure({ mode: 'default' });
 
@@ -26,7 +26,7 @@ async function expectFilter(page: Page, q: string, want: string[]): Promise<void
 
 test('default columns, physical-only toggle, connected texts', async ({ page }) => {
   await loginViaApi(page);
-  await page.evaluate(() => localStorage.removeItem('netmon.ports.columns'));
+  await setPrefs(page, { 'ports.columns': null }); // [1.6.0 prefs] the choice is in the account
   await openPorts(page, lab.aos.id, 'list');
   const heads = (await list(page).locator('thead th').allInnerTexts()).map((s) => s.trim().toLowerCase());
   // [1.3] the "Connected" default column became "IP" + "Name / neighbor" (api.md [1.3] Ports, architecture § 14.4)
@@ -85,9 +85,9 @@ test('filter: MAC in 3 notations, prefix, IP, hostname, vendor, neighbour, alias
   await expectFilter(page, '', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Trk1']);
 });
 
-test('column chooser: Alias + IP + Vendor persist after a reload (localStorage)', async ({ page }) => {
+test('column chooser: Alias + IP + Vendor persist after a reload (account)', async ({ page }) => {
   await loginViaApi(page);
-  await page.evaluate(() => localStorage.removeItem('netmon.ports.columns'));
+  await setPrefs(page, { 'ports.columns': null });
   await openPorts(page, lab.aos.id, 'list');
   await list(page).getByRole('button', { name: T('ports.columns') }).click();
   const chooser = page.getByTestId('column-chooser');
@@ -101,7 +101,9 @@ test('column chooser: Alias + IP + Vendor persist after a reload (localStorage)'
   const H = (c: string) => T(`ports.col.${c}`).toLowerCase();
   expect(await heads()).toEqual(expect.arrayContaining([H('alias'), H('ip'), H('vendor')]));
   expect(await heads()).not.toContain(H('rxtx'));
-  const stored = JSON.parse((await page.evaluate(() => localStorage.getItem('netmon.ports.columns'))) ?? 'null');
+  // [1.6.0 prefs] saved in the account (debounced)
+  await expect.poll(async () => ((await getPrefs(page))['ports.columns'] as { shown?: string[] } | undefined)?.shown ?? []).toContain('vendor');
+  const stored = ((await getPrefs(page))['ports.columns'] as { shown: string[] }).shown;
   expect(stored).toEqual(expect.arrayContaining(['alias', 'ip', 'vendor']));
   expect(stored).not.toContain('rxtx');
   await page.reload();
@@ -111,11 +113,11 @@ test('column chooser: Alias + IP + Vendor persist after a reload (localStorage)'
   const r1 = bodyRows(page).first();
   await expect(r1).toContainText('Reception PC');
   await expect(r1).toContainText(/VMware/i);
-  // corrupt value -> defaults, no crash ([1.3] 9 headers: Port + 8 default columns incl. IP and Name / neighbor)
-  await page.evaluate(() => localStorage.setItem('netmon.ports.columns', '{oops'));
+  // a stored choice of unknown columns -> defaults, no crash ([1.3] 9 headers: Port + 8 default columns incl. IP and Name / neighbor)
+  await setPrefs(page, { 'ports.columns': { shown: ['oops'], known: ['oops'] } });
   await page.reload();
   await expect(list(page).locator('thead th')).toHaveCount(9);
-  await page.evaluate(() => localStorage.removeItem('netmon.ports.columns'));
+  await setPrefs(page, { 'ports.columns': null });
 });
 
 test('row click opens the modal; view toggle keeps ?view=list', async ({ page }) => {

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { Api, apiAs, loginViaApi } from '../lib/helpers';
+import { Api, apiAs, loginViaApi, setPrefs } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { T, devicePorts, ensurePortLab, openPorts, portOf, type PortLab } from '../lib/lab2b2';
 import { shot13 } from '../lib/lab13';
@@ -24,8 +24,8 @@ test.beforeAll(async () => {
   lab = await ensurePortLab(admin);
 });
 
-test.afterEach(async ({ page }) => {
-  await page.evaluate(() => { try { localStorage.removeItem('netmon.ports.columns'); localStorage.removeItem('netmon.ports.columns.known'); } catch { /* */ } }).catch(() => {});
+test.afterEach(async () => {
+  await setPrefs(admin.ctx, { 'ports.columns': null }); // [1.6.0 prefs] in the account
 });
 
 test('API: important / reasons, connected {count, first}, neighbour name + mgmt address', async () => {
@@ -53,7 +53,9 @@ test('API: important / reasons, connected {count, first}, neighbour name + mgmt 
 
 test('list view: IP and Name / neighbor columns by default (also for a stored pre-1.3 column choice)', async ({ page }) => {
   await loginViaApi(page);
-  // a column choice saved by 1.2 (no "known" key): the new default columns are added once
+  // a column choice saved by 1.2 (no "known" key) in this browser: adopted into the account once
+  // ([1.6.0 prefs]) and the new default columns are added once
+  await setPrefs(page, { 'ports.columns': null });
   await page.evaluate(() => {
     localStorage.setItem('netmon.ports.columns', JSON.stringify(['status', 'vlan', 'connected']));
     localStorage.removeItem('netmon.ports.columns.known');
