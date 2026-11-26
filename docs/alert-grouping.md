@@ -238,7 +238,7 @@ with mocked responses from the api.md examples.
 | Task | Files |
 |---|---|
 | Q1 | Review B10 against the test list; add missing cases |
-| Q2 | `tests/e2e/specs/96-alert-grouping.spec.ts`, `tests/e2e/specs/96b-pending-notifications.spec.ts` and `tests/e2e/lib/labGrouping.ts` (a lab device with ping + HTTP + TCP sensors on one killable target, a second target for "HTTP only" partial recovery) — from § Acceptance tests |
+| Q2 | `tests/e2e/specs/101-grouping-defaults.spec.ts` … `108-grouping-restart-upgrade.spec.ts` (incl. `106-pending-notifications.spec.ts`) and `tests/e2e/lib/labGrouping.ts` (a lab device with ping + HTTP + TCP sensors on one killable target, a second target for "HTTP only" partial recovery) — from § Acceptance tests |
 | Q3 | Audit existing E2E specs that assert individual alert webhooks for a device with ≥ 3 sensors: set that device's override `off` in the spec setup (not globally, so the default stays exercised elsewhere) |
 | Q4 | RTL / mobile screenshots of the incidents page, settings card, override control, rule form, pending indicator |
 | Q5 | Upgrade check: migrate a 1.5.0 database (TimescaleDB and plain PostgreSQL), verify § Upgrade behaviour, downgrade (to `0022`, the 1.7.0 head) |
@@ -402,7 +402,7 @@ fixtures.
 
 ## Acceptance tests (E2E)
 
-Numbered for QA to turn into Playwright specs (`96-alert-grouping.spec.ts`, `96b-pending-notifications.spec.ts`).
+Numbered for QA to turn into Playwright specs (now `tests/e2e/specs/101-…` to `108-…`; each test title starts with its number).
 Lab: device *lab-sw* on a killable lab target with Ping, HTTP and TCP sensors (+ a CPU sensor via snmpsim if
 available; ≥ 3 sensors), a second device *lab-two* with only Ping and HTTP, webhook sink, Telegram mock,
 `NETMON_TEST_MODE=1` (test clock), short intervals (`MIN_INTERVAL`). One global rule "All" (`down`, `warning`, `up`,
