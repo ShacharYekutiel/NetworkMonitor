@@ -1,6 +1,6 @@
 // [grouping] Group / device override of the per-device alert grouping (api.md "[grouping] Types",
 // data-model "[grouping] Overrides"): form state <-> API input, ranges, which levels decide.
-// Same pattern (and the same shared helpers) as the 1.6.0 event-noise override.
+// Same pattern (and the same shared helpers) as the 1.7.0 event-noise override.
 import type {
   AlertGroupingOverride,
   EffectiveAlertGrouping,

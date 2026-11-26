@@ -1,5 +1,5 @@
-"""Shared inheritance resolver (device <- group <- parent groups <- global; for the 1.6.0 event
-noise also sensor <- ...): one algorithm, two users (`netmon.services.noise_override`, 1.6.0,
+"""Shared inheritance resolver (device <- group <- parent groups <- global; for the 1.7.0 event
+noise also sensor <- ...): one algorithm, two users (`netmon.services.noise_override`, 1.7.0,
 and `netmon.services.alert_grouping`, 1.8.0; data-model "[grouping] Overrides").
 
 Each level carries an override dict. A *mode* key (`inherit` / `on` / `off`) is decided by the

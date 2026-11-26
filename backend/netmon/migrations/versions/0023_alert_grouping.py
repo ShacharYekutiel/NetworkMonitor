@@ -8,7 +8,7 @@
 - `alert_state`: `incident_id` (FK ON DELETE SET NULL), `incident_hold`, `hold_reason`,
   `hold_since`, `hold_until`.
 - `events`: `incident_id`, `hold_reason`, `hold_until`, `cause_event_id`; kinds
-  `alert_grouped`, `notification_held`. A trigger keeps the 1.6.0 `noise` of a
+  `alert_grouped`, `notification_held`. A trigger keeps the 1.7.0 `noise` of a
   `notification_held` row equal to the `noise` of its cause `status_change` row (data-model
   "[grouping] Events", merge rule with [if-noise]).
 
@@ -17,17 +17,17 @@ install. Plain DDL, identical in TimescaleDB and plain PostgreSQL mode (none of 
 tables is a hypertable); constant defaults / NULL columns are catalog-only. Idempotent.
 
 `downgrade()` releases held rows (`due_at = now()`, so an older release sends them), deletes the
-new event kinds, restores the 1.6.0 kind check and drops everything this revision added
+new event kinds, restores the 1.7.0 kind check and drops everything this revision added
 (including the six settings rows).
 
-MERGE NOTE (integration): release 1.7.0 (connection profiles, migration `0021`) is merged before
-this one. At that merge `down_revision` MUST be re-pointed from "0020" to "0021", and
-`PREVIOUS_EVENT_KINDS` below rebuilt from the then-current kind list (keep 1.6.0's
-`sensor_flapping` and any kind 1.7.0 adds); `alert_grouped` and `notification_held` are added
-on top of it.
+Numbering: planned as `0022` on top of the interface-noise branch (`0020`); renumbered at the 1.8.0
+integration after release 1.7.0 (connection profiles `0019`, interface noise `0020` / `0021`, account
+preferences `0022_user_preferences`). `PREVIOUS_EVENT_KINDS` is the kind list as of `0022` (1.7.0:
+`0020` added `sensor_flapping`, `0021` / `0022` add none); `alert_grouped` and `notification_held` are
+added on top of it.
 
-Revision ID: 0022 (data-model "[grouping] Migration (0022)").
-Revises: 0020 (re-point to 0021 at integration, see above)
+Revision ID: 0023 (data-model "[grouping] Migration (0023)").
+Revises: 0022 (account preferences, head of release 1.7.0)
 Create Date: 2026-11-26
 """
 
@@ -35,12 +35,12 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0022"
-down_revision = "0020"  # MERGE NOTE: must become "0021" when 1.7.0 is merged
+revision = "0023"
+down_revision = "0022"
 branch_labels = None
 depends_on = None
 
-# the kind list as of the revision below this one (1.6.0: 0019 added `sensor_flapping`)
+# the kind list as of the revision below this one (0022; 1.7.0: 0020 added `sensor_flapping`)
 PREVIOUS_EVENT_KINDS = (
     "'status_change','notification','system','discovery','acknowledge','maintenance',"
     "'notification_sent','port_change','config_change','new_device','sensor_flapping'"

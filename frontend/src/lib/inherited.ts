@@ -1,4 +1,4 @@
-// The inherit / own value / off overrides of a sensor / device / group (1.6.0 event noise, 1.8.0
+// The inherit / own value / off overrides of a sensor / device / group (1.7.0 event noise, 1.8.0
 // alert grouping): the form helpers both editors share. The server resolves the levels
 // (`netmon.services.inherited.resolve`); the UI only edits one level and shows what applies.
 import type { NoiseResolved } from '../api/types';

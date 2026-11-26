@@ -336,7 +336,7 @@ async def test_76_incident_endpoints_fields_filters_ws(
     dash = (await admin.get("/api/dashboard")).json()
     assert dash  # (the dashboard sensors carry the fields; shape checked by test_inventory)
     # events filters
-    # (the held rows follow their status changes, still in the 1.6.0 debounce hold here)
+    # (the held rows follow their status changes, still in the 1.7.0 debounce hold here)
     r = await admin.get("/api/events", params={"incident_id": inc["id"], "noise": "include"})
     kinds = {e["kind"] for e in r.json()["items"]}
     assert kinds >= {"alert_grouped", "notification_sent", "notification_held"}

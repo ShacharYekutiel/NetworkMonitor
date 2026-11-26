@@ -5093,7 +5093,7 @@ Grouping is an improvement of existing behaviour and follows the project rule fo
 (also after an upgrade), with an off switch** at every level. It is **not** a 2b-3 feature toggle (those default to
 OFF: `FeatureManager.load` reads a missing `feature_*_enabled` row as false, and `reset()` means "everything OFF");
 it is the plain settings key `alert_grouping_enabled` (default `true`) plus group / device overrides, exactly like
-the 1.6.0 event-noise protections.
+the 1.7.0 event-noise protections.
 
 **Off means exactly:** for a device whose resolved grouping is off (§ Overrides) the engine never opens a device
 incident for it, never holds its rows for a collection window, and every notification about its sensors (problem,
@@ -5123,9 +5123,9 @@ Nothing in this section reads from or writes to a monitored device.
 | **reachability sensor** of D | D's *primary availability sensor* as defined for dependencies ([2b-1](#2b-1-device-dependencies)): D's enabled `ping` sensor with the lowest `(sort_order, id)`; none when D has no enabled ping sensor. "The ping sensor" in the owner's wording. |
 | **accepting** incident | an incident that new failures of D join (`device_incidents.accepting`): collecting, or notified and younger than A, and no partial recovery sent yet. At most one per device. |
 
-## [grouping] Overrides (`groups`, `devices`; migration `0022`)
+## [grouping] Overrides (`groups`, `devices`; migration `0023`)
 
-The pattern of the 1.6.0 event-noise overrides ([if-noise] § Overrides, branch `if-noise`): a mode column
+The pattern of the 1.7.0 event-noise overrides ([if-noise] § Overrides, branch `if-noise`): a mode column
 `inherit` / `on` / `off` and a nullable value column per key and level; for every key the **first level that
 decides wins**: the device → its group → the parent groups (nearest first, the same `groups.parent_id` walk as the
 inherited SNMP / SSH credentials and the dependency `inherit`) → the global settings key. Each key is resolved on
@@ -5142,7 +5142,7 @@ level** (the requirement is per device and per group).
 Global level: `alert_grouping_enabled`, `alert_grouping_min_sensors`, `alert_grouping_window_s`,
 `alert_grouping_join_max_age_h` (§ Settings keys). The value columns are used whatever the mode column says (a group
 can set W = 10 while inheriting on / off). Resolution is the pure function `netmon.services.inherited.resolve(levels,
-keys)` — the shared inheritance resolver (alert-grouping.md § Task split: if 1.6.0 is merged first the generic part
+keys)` — the shared inheritance resolver (alert-grouping.md § Task split: if 1.7.0 is merged first the generic part
 of `noise_override.resolve` moves there; otherwise `inherited.py` is written with the identical algorithm and
 `noise_override` switches to it at merge; one algorithm, two users). It returns, per key, `(value, source,
 source_id, source_name)` with `source` ∈ `device` / `group` / `global`.
@@ -5275,12 +5275,12 @@ their members.
   `Sent DEVICE PROBABLY DOWN (incident #12, 3 sensors) to Ops mail, Ops TG` (labels: `DEVICE PROBABLY DOWN`,
   `MULTIPLE PROBLEMS`, `SUMMARY`, `UPDATE`, `ESCALATION`, `REMINDER`, `PARTIALLY RECOVERED`, `DEVICE RECOVERED`).
 - Every sensor `status_change` is still written and shown exactly as before (grouping affects notifications only).
-- **1.6.0 event noise (merge rule).** `alert_grouped` and incident `notification_sent` rows are never hidden
+- **1.7.0 event noise (merge rule).** `alert_grouped` and incident `notification_sent` rows are never hidden
   (`noise` NULL). A `notification_held` row is written with the `noise` of its `cause_event_id` row at write time,
   and whenever `event_noise` changes the `noise` of a `status_change` row (shown / `debounced` / `flapping`) it
   applies the same value to the `notification_held` rows with that `cause_event_id` (one indexed UPDATE). So a blip
-  that the 1.6.0 debounce hides does not reappear as a visible "notification held" line, and the log stays
-  consistent. Until 1.6.0 is merged there is no `noise` column and nothing to do.
+  that the 1.7.0 debounce hides does not reappear as a visible "notification held" line, and the log stays
+  consistent. (1.7.0 is part of 1.8.0, so the `noise` column always exists.)
 
 ## [grouping] Pending notification visibility
 
@@ -5298,7 +5298,7 @@ device, whether or not grouping is effective.
 | `maintenance` | step 1 finds the device in maintenance at `T_due` (`maintenance_suppressed = true`) | NULL; read time: the end of the covering maintenance occurrence (`MaintenanceTracker.window_for`) |
 | `flapping` | step 1 finds the port flap-suppressed at `T_due` (`flap_suppressed = true`, feature `flapping`, 2b-3) | NULL; read time: the earliest possible end = the port's last transition + `flap_quiet_min` (moves later while it keeps flapping); NULL when the tracker has no entry |
 
-"Flapping" here is the 2b-3 **port** flap suppression — the only flapping that holds a notification. The 1.6.0
+"Flapping" here is the 2b-3 **port** flap suppression — the only flapping that holds a notification. The 1.7.0
 sensor-flapping collapse only hides event-log rows; the alert engine is fed every change at once, so it never holds
 a notification and is not a hold reason.
 
@@ -5782,20 +5782,20 @@ messages to different channels is not defined. Every query whose result decides 
 | Maintenance windows | Suppressed rows never join; decision in maintenance → released + suppressed; leaving re-arms through G1 (`after_maintenance`). Recoveries always sent. Hold reason `maintenance`. |
 | Parent / child dependency suppression | `unreachable` never alerts, so a child device of a down parent opens nothing. |
 | Port flapping suppression (2b-3, feature `flapping`) | Flap-suppressed rows never join; members that start flapping are left out of escalations / reminders; re-armed rows go through G1 (`after_flapping`, label "(after flapping)"). Hold reason `flapping`. |
-| 1.6.0 event debounce / flapping collapse | Independent of sending: they decide which `status_change` rows the event log **shows**; the alert engine is fed every change at once, so membership follows the real statuses. `alert_grouped` / incident `notification_sent` rows are never hidden; `notification_held` rows follow their cause row (§ Events). |
+| 1.7.0 event debounce / flapping collapse | Independent of sending: they decide which `status_change` rows the event log **shows**; the alert engine is fed every change at once, so membership follows the real statuses. `alert_grouped` / incident `notification_sent` rows are never hidden; `notification_held` rows follow their cause row (§ Events). |
 | Severity (`alert_severity`) | Rule `severities` decide rows (unchanged). Incident payload `severity` (only while ON, last key) = the highest current severity of the listed members; each listed sensor carries its own. `severity_in_subject` applies to incident subjects. |
 | AI alert notes (`ai_note`) | Not in 1.8.0: incident messages are not passed to `after_alert_sends` (individual messages unchanged). |
 | Events page | Every sensor event is written and shown as before; `notification_held` explains each hold, `alert_grouped` each absorbed sensor; the incident's messages are `notification_sent` rows on the device. |
 
-## [grouping] Migration (`0022`)
+## [grouping] Migration (`0023`)
 
-File `backend/netmon/migrations/versions/0022_alert_grouping.py`, `revision = "0022"`, **`down_revision = "0020"`
-(1.6.0 is merged) for now. Merge note:** when 1.7.0 (`0021`) is merged, `down_revision` is re-pointed to `"0021"`,
-and the `events_kind_check` written here must be rebuilt from the then-current kind list — it **keeps 1.6.0's
-`sensor_flapping`** and must keep any kind 1.7.0 adds — plus `alert_grouped` and `notification_held`.
-[1.6.0 merge rule, implementation] The `noise` of `notification_held` rows follows their cause row through a trigger
+File `backend/netmon/migrations/versions/0023_alert_grouping.py`, `revision = "0023"`, **`down_revision = "0022"`**
+(1.7.0's `0022_user_preferences`; planned as `0022` on the interface-noise `0020`, renumbered at the 1.8.0
+integration). The `events_kind_check` written here is the kind list as of `0022` — it **keeps 1.7.0's
+`sensor_flapping`** — plus `alert_grouped` and `notification_held`; `downgrade()` restores the `0022` list.
+[if-noise merge rule, implementation] The `noise` of `notification_held` rows follows their cause row through a trigger
 `events_held_follow_noise` (AFTER UPDATE OF noise on `status_change` rows, one indexed UPDATE by
-`cause_event_id`), so every 1.6.0 code path that changes `noise` is covered; the 1.6.0 lookups of a sensor's
+`cause_event_id`), so every 1.7.0 code path that changes `noise` is covered; the 1.7.0 lookups of a sensor's
 `pending` row are restricted to `kind = 'status_change'`. `downgrade()` drops the trigger and its function. The revision id
 is written only in that file (tests read the head from the scripts). Plain DDL, identical in TimescaleDB and plain
 PostgreSQL mode (none of the touched tables is a hypertable; `events` is a plain table in both modes), idempotent
@@ -5836,7 +5836,7 @@ Decisions D1–D10, behaviour and texts: [alert-existing-problems.md](alert-exis
 | **live row** | an `alert_state` row (R, S) with status down / warning and any of: `cardinality(notified_channel_ids) > 0`, `primary_sent_at`, `due_at`, `incident_hold`, `maintenance_suppressed`, `flap_suppressed`, `sending_since` younger than 600 s. The engine already handles S for R. |
 | **existing problem** of R | a sensor covered now by R without a live row of R (no row, a `suspended` / `up` row being replaced, or a *dead* problem row: never notified, nothing pending). |
 
-## [existing] `alert_rule_existing_actions` (migration `0023`)
+## [existing] `alert_rule_existing_actions` (migration `0024`)
 
 One row per executed action (b) / (c) — the idempotency key, the in-flight marker of a summary and the history the
 preview shows as `last_action`. Option (a) writes nothing. No per-sensor data (a summary creates no per-sensor
@@ -5889,10 +5889,10 @@ WHERE NOT <live row>                      -- never overwrites a row the engine h
 Afterwards nothing is special: the alert loop claims the rows (`due_at <= now`), step 1 / G1–G6 apply. The rows are
 indistinguishable from rows of a rule that existed when S failed and whose problem notification became due now.
 
-## [existing] Migration (`0023`)
+## [existing] Migration (`0024`)
 
-File `backend/netmon/migrations/versions/0023_rule_existing_problems.py`, `revision = "0023"`,
-**`down_revision = "0022"`** (numbers are re-pointed at integration, like `0022`). `upgrade()`: `CREATE TABLE IF NOT
+File `backend/netmon/migrations/versions/0024_rule_existing_problems.py`, `revision = "0024"`,
+**`down_revision = "0023"`** (per-device alert grouping; planned as `0023`, renumbered at the 1.8.0 integration). `upgrade()`: `CREATE TABLE IF NOT
 EXISTS alert_rule_existing_actions` with its index. `downgrade()`: `DROP TABLE IF EXISTS`. Plain DDL, identical in
 TimescaleDB and plain PostgreSQL mode, no settings rows, no change to `events_kind_check` (the rows use the existing
 kinds `notification_sent`, `notification`, `system`).

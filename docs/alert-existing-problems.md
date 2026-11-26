@@ -112,7 +112,7 @@ confirmed (`expected_messages`): `409 preview_changed` and the UI shows the new 
 
 **D7 — Idempotent, recorded, one at a time.** Each confirmation dialog generates a `request_id` (UUID) that stays
 the same however often the button is pressed. The action stores one row in `alert_rule_existing_actions`
-(**migration `0023`**: state cannot live in existing tables — the audit log is off by default, `events` has no key
+(**migration `0024`**: state cannot live in existing tables — the audit log is off by default, `events` has no key
 column, and (b) must not create `alert_state` rows). The same `request_id` again → the stored result with
 `replayed: true`, nothing sent; while it is still running → `409 action_in_progress`. For (c), a second action with
 another id finds every sensor `already_handled` (live rows) and sends nothing. Events: (b) one `notification_sent`
@@ -220,5 +220,5 @@ members, later recovery and escalation messages), grouping on and off, IMMEDIATE
 maintenance / acknowledgement / flapping / dependency holds; idempotency (same request id, second action); status
 change during the action; flood confirmation and `preview_changed`; viewer `403`; events and audit rows; templates
 en / he for every channel. Frontend vitest: preview text and numbers, option default, confirmation step, flood
-tick, toast, language switch re-render. E2E `tests/e2e/specs/107-rule-existing-problems.spec.ts`: create a rule while
+tick, toast, language switch re-render. E2E `tests/e2e/specs/109-rule-existing-problems.spec.ts`: create a rule while
 sensors are down, once per option, against the webhook sink.

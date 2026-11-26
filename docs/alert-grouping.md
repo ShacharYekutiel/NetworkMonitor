@@ -11,11 +11,11 @@ probably went down (or has multiple problems), instead of one notification per s
 - This file: the owner's decisions, the final behaviour, upgrade behaviour, task split, tests, acceptance tests,
   edge cases, message and UI texts. **There are no open questions**; everything below is final for 1.8.0.
 
-Branch `alert-grouping` (from `main` ad324f9, with `rel-1.6.0` merged). Migration `0022_alert_grouping`,
-`down_revision = "0020"` (1.6.0) for now; **re-point to `"0021"`** when 1.7.0 (`0021`) is merged, and rebuild the
-events kind check from the then-current list (it already keeps 1.6.0's `sensor_flapping`, plus `alert_grouped`,
-`notification_held`; add any kind 1.7.0 adds). E2E
-spec number `96` assumes 1.7.0 takes `95`; rename at merge if needed.
+Release 1.8.0 (branch `rel-1.8.0`: `alert-grouping` + `rule-existing-problems` + release 1.7.0 merged). Migration
+`0023_alert_grouping`, `down_revision = "0022"` (1.7.0's `0022_user_preferences`); its events kind check keeps every
+kind of `0022` (including 1.7.0's `sensor_flapping`) plus `alert_grouped`, `notification_held`. Existing problems on
+rule create / enable follow as `0024_rule_existing_problems`. E2E specs `101`–`108` (grouping) and `109` (existing
+problems).
 
 ## Owner decisions → where they are met
 
@@ -133,10 +133,10 @@ A failed channel is not retried (today's guarantee: a visible `notification` eve
 
 **D13 — ON by default as a plain setting, not a feature toggle.** The 2b-3 feature framework treats every feature
 as OFF by default (`FeatureManager.load`, `reset()`), so grouping uses the settings key `alert_grouping_enabled`
-(default true) as the global level of the inherited on / off, like the 1.6.0 protections. Turning it off (or an
+(default true) as the global level of the inherited on / off, like the 1.7.0 protections. Turning it off (or an
 override `off`) releases collecting incidents at once (individual messages) and lets notified incidents finish.
 
-**D14 — Overrides reuse the 1.6.0 pattern** for four keys (on / off, N, W, A): `inherit` / `on` / `off` plus a
+**D14 — Overrides reuse the 1.7.0 pattern** for four keys (on / off, N, W, A): `inherit` / `on` / `off` plus a
 nullable value per key, group and device; first deciding level wins (device → group → parent groups → global);
 `Resolved<T>` with source in the API; one shared resolver `netmon.services.inherited.resolve`. No sensor level.
 
@@ -145,8 +145,8 @@ notification is not sent yet (`hold_reason`, `hold_since`, `hold_until`) at the 
 decides that, and writes one `notification_held` event per sensor and hold start (switch
 `alert_hold_events_enabled`, default on). The API derives `PendingNotification` (with an *estimated* send time that
 includes the collection window that will follow a delay). "Flapping" is the 2b-3 port flap suppression — the only
-flapping that holds a notification; 1.6.0's sensor-flapping collapse hides log rows only. Held-event rows follow
-the 1.6.0 visibility of the status change they belong to, so a hidden blip does not reappear through them.
+flapping that holds a notification; 1.7.0's sensor-flapping collapse hides log rows only. Held-event rows follow
+the 1.7.0 visibility of the status change they belong to, so a hidden blip does not reappear through them.
 
 **D16 — Naming.** "Device incident" (`device_incidents`, `/api/device-incidents`, `device.incident`) because
 `/api/incidents` already exists for the 3b AI correlation. The two are independent.
@@ -157,7 +157,7 @@ override, per-rule opt-out beyond IMMEDIATE, pending visibility for escalations 
 
 ## Upgrade behaviour (existing installs)
 
-Migration `0022` adds columns and tables only and writes **no settings rows**, so an upgraded install reads the code
+Migration `0023` adds columns and tables only and writes **no settings rows**, so an upgraded install reads the code
 defaults: `alert_grouping_enabled = true`, N = 3, W = 30 s, A = 24 h, mode `wait`, `alert_hold_events_enabled =
 true`; every group / device override is `inherit`; every rule's `grouping_mode` is NULL. Exactly this changes after
 the upgrade:
@@ -207,9 +207,9 @@ with mocked responses from the api.md examples.
 
 | Task | Files | Notes |
 |---|---|---|
-| B1 Migration and models | `backend/netmon/migrations/versions/0022_alert_grouping.py` (new); `backend/netmon/models/alerts.py` (`DeviceIncident`, `DeviceIncidentMember`, `AlertRule.grouping_mode`, `AlertState` incident / hold columns); `backend/netmon/models/inventory.py` (`Group` / `Device` override columns); events model (`incident_id`, `hold_reason`, `hold_until`, `cause_event_id`) | down_revision `"0020"` (1.6.0 merged) + merge note (re-point to `"0021"`) in the file docstring |
+| B1 Migration and models | `backend/netmon/migrations/versions/0023_alert_grouping.py` (new); `backend/netmon/models/alerts.py` (`DeviceIncident`, `DeviceIncidentMember`, `AlertRule.grouping_mode`, `AlertState` incident / hold columns); `backend/netmon/models/inventory.py` (`Group` / `Device` override columns); events model (`incident_id`, `hold_reason`, `hold_until`, `cause_event_id`) | down_revision `"0022"` (1.7.0 head; planned as `0022` on `"0020"`, renumbered at the 1.8.0 integration) |
 | B2 Settings | `services/settings.py` (6 keys, defaults, validation), `api/settings.py` | **not** in `services/features.py`; a change of `alert_grouping_enabled` → `rt.alerts.grouping_changed(None)` |
-| B3 Resolution | `services/inherited.py` (new: generic `resolve(levels, keys)`), `services/alert_grouping.py` (new: `effective(session, device_ids)` for the four keys, sensor counts, reachability sensor, `kind(...)`) | If 1.6.0 is merged first: move the generic part of `services/noise_override.py` into `inherited.py` and make both use it. If not: write `inherited.py` with the identical algorithm and switch `noise_override` to it at merge (QA keeps both suites green). |
+| B3 Resolution | `services/inherited.py` (new: generic `resolve(levels, keys)`), `services/alert_grouping.py` (new: `effective(session, device_ids)` for the four keys, sensor counts, reachability sensor, `kind(...)`) | If 1.7.0 is merged first: move the generic part of `services/noise_override.py` into `inherited.py` and make both use it. If not: write `inherited.py` with the identical algorithm and switch `noise_override` to it at merge (QA keeps both suites green). |
 | B4 Engine | `alerts/incidents.py` (new: G1–G6 planning as functions over loaded rows / incidents / members, no I/O, unit-testable), `alerts/engine.py` (`_claim` loads due incidents `FOR UPDATE SKIP LOCKED` and the devices' incident context; `_plan` calls the incident planner when grouping is effective; `_send_all` per-channel incident payloads and keys `("incident", id, stage, seq, channel)`; `_apply_results`; `_notification_sent_events` device-level rows; `_next_due` includes `decide_at`, `update_due_at`, `recovery_check_at`; `recover_inflight` incidents first; `acknowledged` clears `incident_hold` and hold columns; `apply_event` additions incl. the update trigger; `grouping_changed(device_ids \| None)`) | the only module with behaviour risk: a device with grouping off must not touch new code except the hold bookkeeping |
 | B5 Hold visibility | `alerts/holds.py` (new: hold column values per step, `notification_held` event rows and messages, `pending_for(session, sensor_ids, now)` → `PendingNotification` incl. `next` / `expected_send_at`, maintenance end from `MaintenanceTracker.window_for`, flapping earliest end from the 2b-3 tracker); calls from `apply_event`, `_plan` (maintenance / flap branches), G1.2, G2, acknowledge; WS `sensor.pending` | never changes `due_at`, `sending_*` or any send decision (tests compare send times with B5 on and off) |
 | B6 Templates | `alerts/templates.py` (incident subject / text / HTML / Telegram incl. `incident_update`; **"(after flapping)" label for individual and incident email / Telegram**), `alerts/teams.py` (incident card), `chatack/service.py` (`ACK_STAGES` + incident stages, `decorate_payload` incident token) | individual templates otherwise untouched (golden tests) |
@@ -224,7 +224,7 @@ with mocked responses from the api.md examples.
 |---|---|
 | F1 Types and endpoints | `src/api/types.ts`, `src/api/endpoints.ts` (types of api.md § [grouping]) |
 | F2 Settings | `src/components/settings/AlertGroupingSettings.tsx` under Settings → Alerts: switch, N, W (0 allowed, with the cost sentence), A, default mode, "Record held notifications" switch, the upgrade notice; `src/lib/settingsIndex.ts` |
-| F3 Overrides | Group and device forms (`src/components/EntityForms.tsx`): on / off / inherit plus N, W, A each with "inherited from <group> (3)" — reuse 1.6.0's `NoiseOverride` UI generalised as `src/components/InheritedOverride.tsx` when 1.6.0 is merged, otherwise `src/components/grouping/AlertGroupingOverride.tsx` with the same look; `src/lib/groupingOverride.ts` |
+| F3 Overrides | Group and device forms (`src/components/EntityForms.tsx`): on / off / inherit plus N, W, A each with "inherited from <group> (3)" — reuse 1.7.0's `NoiseOverride` UI generalised as `src/components/InheritedOverride.tsx` when 1.7.0 is merged, otherwise `src/components/grouping/AlertGroupingOverride.tsx` with the same look; `src/lib/groupingOverride.ts` |
 | F4 Rule form | alert rule form: "Grouping" select — Default (global: Wait) / Wait / Immediate — with the computed sentence "First message about a device: after 90 s (delay 60 s + window 30 s)" using the global W (and "may differ per device") |
 | F5 Incidents UI | `src/pages/DeviceIncidentsPage.tsx` (list with state / kind badges, filters `state`, group), `src/components/grouping/DeviceIncidentDetail.tsx` (members with roles and statuses, "joins until", messages timeline, ack / unack for admins only), device page banner from `active_device_incident`, sensor page line "Covered by device incident #12" / "covered by the incident acknowledgement", tree badge, route and nav entry under Alerts |
 | F6 Pending indicator | `src/components/alerts/PendingNotification.tsx`: sensor rows (device page, sensor page, dashboard problem list, tree tooltip) show the line of § UI texts with a live countdown from `expected_send_at`; sensor page lists `pending_notifications` per rule; `sensor.pending` WS patches caches |
@@ -241,7 +241,7 @@ with mocked responses from the api.md examples.
 | Q2 | `tests/e2e/specs/96-alert-grouping.spec.ts`, `tests/e2e/specs/96b-pending-notifications.spec.ts` and `tests/e2e/lib/labGrouping.ts` (a lab device with ping + HTTP + TCP sensors on one killable target, a second target for "HTTP only" partial recovery) — from § Acceptance tests |
 | Q3 | Audit existing E2E specs that assert individual alert webhooks for a device with ≥ 3 sensors: set that device's override `off` in the spec setup (not globally, so the default stays exercised elsewhere) |
 | Q4 | RTL / mobile screenshots of the incidents page, settings card, override control, rule form, pending indicator |
-| Q5 | Upgrade check: migrate a 1.5.0 database (TimescaleDB and plain PostgreSQL), verify § Upgrade behaviour, downgrade, and repeat after the re-point to `0021` |
+| Q5 | Upgrade check: migrate a 1.5.0 database (TimescaleDB and plain PostgreSQL), verify § Upgrade behaviour, downgrade (to `0022`, the 1.7.0 head) |
 
 ## Backend test list
 
@@ -352,7 +352,7 @@ fixtures.
 55. Flap-suppressed rows never members; `left_flapping` re-arm joins a notified incident silently / is held in a
     collecting one; individual and incident messages after flapping carry "(after flapping)" in email, Telegram and
     Teams (en / he).
-56. (after the 1.6.0 merge) Changes hidden by debounce / flap collapse still drive membership; `alert_grouped` and
+56. (after the 1.7.0 merge) Changes hidden by debounce / flap collapse still drive membership; `alert_grouped` and
     incident `notification_sent` rows are shown with the default `noise=hide`; a `notification_held` row of a
     debounced blip is hidden with it, of a shown change is shown.
 

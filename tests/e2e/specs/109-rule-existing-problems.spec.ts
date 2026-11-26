@@ -12,7 +12,7 @@ import {
 } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 
-// [existing] 107 — existing problems when an alert rule is created (release 1.8.0,
+// [existing] 109 — existing problems when an alert rule is created (release 1.8.0,
 // docs/alert-existing-problems.md): sensors already down when a rule is created are shown in the rule
 // form ("X sensors on Y devices are already in a problem state this rule covers") with three choices:
 // (a) do nothing (default) → nothing reaches the webhook sink;

@@ -139,7 +139,7 @@ test('36 events page: "Held notifications" lists only notification_held; the hol
   const d = await suiteDevice(s, { ip: IP.sw, grouping: { window_s: 10 } });
   await suiteRule(s, { delay_s: 10 });
   await breakOne(d, 'http');
-  await waitHooks(d, 1, 60_000, 12_000); // delay + window, then the next check confirms the change (1.6.0 debounce)
+  await waitHooks(d, 1, 60_000, 12_000); // delay + window, then the next check confirms the change (1.7.0 debounce)
   await loginViaApi(page, undefined, `/events?device_id=${d.device.id}`);
   await page.getByTestId('event-kind-chips').getByRole('button', { name: 'Held notifications' }).or(page.getByTestId('event-kind-chips').getByRole('radio', { name: 'Held notifications' })).first().click();
   await expect(page).toHaveURL(/kind=notification_held/);

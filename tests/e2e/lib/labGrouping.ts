@@ -272,7 +272,7 @@ export async function deviceEvents(api: Api, deviceId: number, query = ''): Prom
 }
 /** The status-change events of the device (oldest first). */
 export async function statusChanges(api: Api, deviceId: number): Promise<any[]> {
-  // noise=include: the 1.6.0 debounce hides a single unconfirmed change from the default list
+  // noise=include: the 1.7.0 debounce hides a single unconfirmed change from the default list
   return (await deviceEvents(api, deviceId, 'kind=status_change&noise=include')).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
 }
 export const secs = (a: string | number, b: string | number) =>

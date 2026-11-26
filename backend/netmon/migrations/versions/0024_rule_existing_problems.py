@@ -9,16 +9,19 @@ Plain DDL, identical in TimescaleDB and plain PostgreSQL mode, idempotent; no se
 `events` kind check is unchanged (the action uses the kinds `notification_sent`, `notification`,
 `system`).
 
-MERGE NOTE: numbers are re-pointed at integration (like 0022): `down_revision` is the revision
-of per-device alert grouping.
+Numbering: planned as `0023` on `0022_alert_grouping`; renumbered at the 1.8.0 integration after
+release 1.7.0 (`0022_user_preferences`): per-device alert grouping is `0023`, this one is `0024`.
+
+Revision ID: 0024
+Revises: 0023 (per-device alert grouping)
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision = "0023"
-down_revision = "0022"  # MERGE NOTE: re-point at integration
+revision = "0024"
+down_revision = "0023"
 branch_labels = None
 depends_on = None
 

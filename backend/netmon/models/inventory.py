@@ -50,7 +50,7 @@ class Group(TimestampMixin, Base):
     )
     noise_debounce_polls: Mapped[int | None] = mapped_column(Integer)
     noise_debounce_min_s: Mapped[int | None] = mapped_column(Integer)
-    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0022)
+    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0023)
     alert_grouping: Mapped[str] = mapped_column(
         Text, nullable=False, default="inherit", server_default="inherit"
     )
@@ -110,7 +110,7 @@ class Device(TimestampMixin, Base):
     )
     noise_debounce_polls: Mapped[int | None] = mapped_column(Integer)
     noise_debounce_min_s: Mapped[int | None] = mapped_column(Integer)
-    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0022)
+    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0023)
     alert_grouping: Mapped[str] = mapped_column(
         Text, nullable=False, default="inherit", server_default="inherit"
     )

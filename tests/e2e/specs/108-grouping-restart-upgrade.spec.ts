@@ -1,13 +1,13 @@
 // [grouping] 1.8.0 acceptance tests 41-45 (docs/alert-grouping.md § "Permissions, languages, restart, upgrade"):
 // a backend restart inside the collection window (exactly one grouped message), a restart during a rule-delay hold
-// (indicator and send time unchanged), the upgrade from migration 0020 with a problem already notified individually
+// (indicator and send time unchanged), the upgrade from migration 0022 (release 1.7.0) with a problem already notified individually
 // and others waiting for their delay (docs/production.md "[1.8.0] Upgrade and rollback"), a schema downgrade
 // during a window (held rows released, nothing lost), and the ungrouped webhook payload shape of 1.7.0.
 //
-// Upgrade / downgrade use "$BACKEND_RESTART --to 0020" (tests/e2e/run.sh): the server stops, `netmon migrate --to
-// 0020` runs 0022's downgrade, and the restart upgrades to the head again as an operator's upgrade does. What an
+// Upgrade / downgrade use "$BACKEND_RESTART --to 0022" (tests/e2e/run.sh): the server stops, `netmon migrate --to
+// 0022` runs the downgrades of 0024 and 0023, and the restart upgrades to the head again as an operator's upgrade does. What an
 // OLDER RELEASE does with the downgraded database cannot run here (the harness has one release); that part was
-// checked outside E2E with the 1.6.0 code (QA report, task 3).
+// checked outside E2E with the 1.7.0 code (release integration upgrade / rollback script).
 import { expect, test } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { apiAs, defaultGroupId, loginViaApi, type Api } from '../lib/helpers';
@@ -91,7 +91,7 @@ test('42 restart during a rule-delay hold: indicator and send time unchanged', a
   expect(Math.abs(recs[0].time - Date.parse(before.expected_send_at) / 1000), 'sent at the estimated time').toBeLessThan(3);
 });
 
-test('43 upgrade from 0020: an already notified problem finishes individually, waiting rows are grouped; grouping on without settings rows', async () => {
+test('43 upgrade from 0022 (1.7.0): an already notified problem finishes individually, waiting rows are grouped; grouping on without settings rows', async () => {
   test.setTimeout(240_000);
   // "1.7.0" behaviour before the upgrade: the device sends individually (override off; the column is dropped by
   // the downgrade, so after the upgrade the device inherits the code default: on)
@@ -109,8 +109,8 @@ test('43 upgrade from 0020: an already notified problem finishes individually, w
   await checkNow(api, [d.s.http.id, d.s.tcp.id, d.s.tcp2.id]);
   await waitStatuses(api, d.ids, 'down');
   const failedAt = Date.now() / 1000;
-  // the upgrade: down to 1.6.0's head, then the start migrates to 0022 again
-  restart('--to', '0020');
+  // the upgrade: down to 1.7.0's head (0022), then the start migrates to the 1.8.0 head again
+  restart('--to', '0022');
   await relogin();
   const st = await api.get('/api/settings');
   expect(st).toMatchObject({ alert_grouping_enabled: true, alert_grouping_min_sensors: 3, alert_grouping_window_s: 30, alert_grouping_join_max_age_h: 24, alert_grouping_mode: 'wait', alert_hold_events_enabled: true });
@@ -151,7 +151,7 @@ test('44 downgrade during a window: held rows are released by the downgrade (not
   await waitStatuses(api, d.ids, 'down');
   let inc: any = null;
   await expect.poll(async () => (inc = (await incidents(api, d.device.id))[0] ?? null)?.state ?? null, { timeout: 10_000 }).toMatch(/^(open|growing)$/);
-  restart('--to', '0020');
+  restart('--to', '0022');
   await relogin();
   // after the re-upgrade the released rows (due_at = now) go through grouping again: one problem message
   const recs = await waitHooks(d, 1, 90_000, 8000);

@@ -232,7 +232,7 @@ def test_06_resolve_each_key_on_its_own() -> None:
     assert e2.grouping.value is False and e2.grouping.source == "group" and not e2.effective
     e3 = grouping.resolve([], glob, 3)
     assert e3.effective and all(getattr(e3, k).source == "global" for k in grouping.KEYS)
-    # the same algorithm as the 1.6.0 noise overrides
+    # the same algorithm as the 1.7.0 noise overrides
     assert inherited.resolve([dev], {"grouping": inherited.MODE}, {"grouping": False})[
         "grouping"
     ].value
@@ -817,7 +817,7 @@ async def test_74_migration_up_down_up(mode: str, rt: Runtime) -> None:
 
     from netmon.db.migrate import _alembic_config
 
-    sc = ScriptDirectory.from_config(_alembic_config()).get_revision("0022")
+    sc = ScriptDirectory.from_config(_alembic_config()).get_revision("0023")
     down = str(sc.down_revision)
     name = f"netmon_test_mg_{secrets.token_hex(3)}"
     admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))

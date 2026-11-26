@@ -1,6 +1,6 @@
 // The inherit / on / off + own value override control of the sensor / device / group forms and
 // the card that shows what applies and where it comes from. One look and interaction for every
-// inherited setting: the 1.6.0 event-log noise protection (noise/NoiseOverride.tsx) and the
+// inherited setting: the 1.7.0 event-log noise protection (noise/NoiseOverride.tsx) and the
 // 1.8.0 alert grouping (grouping/GroupingOverride.tsx).
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
