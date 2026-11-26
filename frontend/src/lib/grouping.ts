@@ -15,6 +15,11 @@ import type {
 } from '../api/types';
 import { formatDuration, formatLogTime, formatShortTime } from './format';
 
+/** A time / date inside a sentence keeps its own direction (FSI … PDI): "27.11.2026, 13:15" in he. */
+export function bidiTime(s: string): string {
+  return `\u2068${s}\u2069`;
+}
+
 // ------------------------------------------------------------------ durations
 
 /** "45 s" / "2 min 5 s" / "1 h 10 min" — a countdown or a configured delay. */
@@ -81,11 +86,11 @@ export function pendingTailText(t: TFunction, tail: PendingTail): string {
       return t('pending.join', { id: tail.incidentId ?? '?' });
     case 'untilMaintenance':
       return tail.until
-        ? t('pending.untilMaintenance', { time: formatShortTime(tail.until) })
+        ? t('pending.untilMaintenance', { time: bidiTime(formatShortTime(tail.until)) })
         : t('pending.untilMaintenanceOpen');
     case 'untilFlapping':
       return tail.until
-        ? t('pending.untilFlapping', { time: formatShortTime(tail.until) })
+        ? t('pending.untilFlapping', { time: bidiTime(formatShortTime(tail.until)) })
         : t('pending.untilFlappingOpen');
     case 'none':
       return '';
@@ -108,7 +113,8 @@ export function pendingDetail(t: TFunction, p: PendingNotification): string {
   if (p.rules.length)
     parts.push(t('pending.rules', { rules: p.rules.map((r) => `“${r.name}”`).join(', ') }));
   if (p.maintenance_window) parts.push(t('pending.window', { name: p.maintenance_window.name }));
-  if (p.expected_send_at) parts.push(t('pending.at', { time: formatLogTime(p.expected_send_at) }));
+  if (p.expected_send_at)
+    parts.push(t('pending.at', { time: bidiTime(formatLogTime(p.expected_send_at)) }));
   return parts.join(' · ');
 }
 
@@ -128,7 +134,7 @@ export function ruleNamesOf(message: string): string[] {
 export function groupingEventText(t: TFunction, ev: NmEvent): string | null {
   if (ev.kind === 'alert_grouped') return t('pending.event.grouped', { id: ev.incident_id ?? '?' });
   if (ev.kind !== 'notification_held' || !ev.hold_reason) return null;
-  const time = ev.hold_until ? formatLogTime(ev.hold_until) : null;
+  const time = ev.hold_until ? bidiTime(formatLogTime(ev.hold_until)) : null;
   switch (ev.hold_reason) {
     case 'rule_delay': {
       const rules = ruleNamesOf(ev.message);
@@ -143,7 +149,7 @@ export function groupingEventText(t: TFunction, ev: NmEvent): string | null {
       return t('pending.event.grouping_window', { id: ev.incident_id ?? '?', time: time ?? '—' });
     case 'maintenance':
       return time
-        ? t('pending.event.maintenance', { time: formatShortTime(ev.hold_until) })
+        ? t('pending.event.maintenance', { time: bidiTime(formatShortTime(ev.hold_until)) })
         : t('pending.event.maintenance_open');
     case 'flapping':
       return t('pending.event.flapping');

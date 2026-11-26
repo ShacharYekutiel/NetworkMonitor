@@ -12,6 +12,7 @@ import { errorMessage } from '../../lib/errors';
 import { useFeature } from '../../hooks/features';
 import { formatDateTime, formatLogTime, formatRelative, formatShortTime } from '../../lib/format';
 import {
+  bidiTime,
   canAcknowledgeIncident,
   isCollecting,
   isListed,
@@ -142,7 +143,7 @@ function JoinsText({ i }: { i: DeviceIncident }) {
   return (
     <span data-testid="incident-joins">
       {i.joins_until
-        ? t('di.joinsUntil', { time: formatDateTime(i.joins_until) })
+        ? t('di.joinsUntil', { time: bidiTime(formatDateTime(i.joins_until)) })
         : t('di.joinsNoLimit')}
     </span>
   );
@@ -436,16 +437,14 @@ export function DeviceIncidentDetail({ incident: i }: { incident: DeviceIncident
       )}
       {isCollecting(i.state) && i.decide_at && (
         <Notice className="text-sm">
-          {t('di.collecting', { time: formatShortTime(i.decide_at) })} (
+          {t('di.collecting', { time: bidiTime(formatShortTime(i.decide_at)) })} (
           {formatRelative(i.decide_at)})
         </Notice>
       )}
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-        <Card>
-          <KeyValue items={facts} />
-        </Card>
-        <MembersCard members={i.members ?? []} />
-      </div>
+      <Card>
+        <KeyValue items={facts} />
+      </Card>
+      <MembersCard members={i.members ?? []} />
       <MessagesCard incident={i} />
     </div>
   );

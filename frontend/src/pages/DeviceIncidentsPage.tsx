@@ -21,7 +21,7 @@ import { Pagination } from '../components/Pagination';
 import { Card, Empty, ErrorBox, Field, Loading, PageHeader, Select } from '../components/ui';
 import { useTree } from '../hooks/queries';
 import { formatDateTime, formatRelative, formatShortTime } from '../lib/format';
-import { isCollecting } from '../lib/grouping';
+import { bidiTime, isCollecting } from '../lib/grouping';
 import { flattenGroups } from '../lib/tree';
 
 const PAGE_SIZE = 50;
@@ -143,7 +143,7 @@ export function DeviceIncidentsPage() {
           formatShortTime(i.notified_at)
         ) : isCollecting(i.state) && i.decide_at ? (
           <span className="text-accent-ink">
-            {t('di.collecting', { time: formatShortTime(i.decide_at) })}
+            {t('di.collecting', { time: bidiTime(formatShortTime(i.decide_at)) })}
           </span>
         ) : (
           '—'

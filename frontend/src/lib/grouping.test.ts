@@ -9,6 +9,7 @@ import type {
   PendingNotification,
 } from '../api/types';
 import {
+  bidiTime,
   canAcknowledgeIncident,
   coverage,
   firstMessage,
@@ -97,7 +98,7 @@ describe('[grouping] pending notification line', () => {
   it('maintenance and flapping without an estimate', () => {
     const m = pn({ reason: 'maintenance', until: iso(3600), expected_send_at: null });
     expect(pendingText(t, m, NOW)).toBe(
-      `Notification held (maintenance window) — until the maintenance window ends (${formatShortTime(iso(3600))})`,
+      `Notification held (maintenance window) — until the maintenance window ends (${bidiTime(formatShortTime(iso(3600)))})`,
     );
     expect(
       pendingText(t, pn({ reason: 'maintenance', until: null, expected_send_at: null }), NOW),
@@ -109,7 +110,7 @@ describe('[grouping] pending notification line', () => {
       expected_send_at: null,
     });
     expect(pendingText(t, f, NOW)).toBe(
-      `Notification held (port flapping) — until the port stops flapping (at the earliest ${formatShortTime(iso(600))})`,
+      `Notification held (port flapping) — until the port stops flapping (at the earliest ${bidiTime(formatShortTime(iso(600)))})`,
     );
     expect(
       pendingText(t, pn({ reason: 'flapping', until: null, expected_send_at: null }), NOW),
@@ -164,7 +165,7 @@ describe('[grouping] event-log lines', () => {
 
   it('renders every reason and alert_grouped from the columns', () => {
     const until = iso(45);
-    const due = formatLogTime(until);
+    const due = bidiTime(formatLogTime(until));
     expect(
       groupingEventText(
         t,
@@ -187,7 +188,7 @@ describe('[grouping] event-log lines', () => {
       `Notification held: collecting other failing sensors of this device (incident #12), due ${due}`,
     );
     expect(groupingEventText(t, ev({ hold_reason: 'maintenance', hold_until: until }))).toBe(
-      `Notification held: device in maintenance, until ${formatShortTime(until)}`,
+      `Notification held: device in maintenance, until ${bidiTime(formatShortTime(until))}`,
     );
     expect(groupingEventText(t, ev({ hold_reason: 'maintenance' }))).toBe(
       'Notification held: device in maintenance, until the window ends',
