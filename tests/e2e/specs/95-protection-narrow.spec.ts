@@ -32,15 +32,22 @@ test.beforeAll(async () => {
   await waitReceivers(admin, ['syslog_udp'], 'listening');
   // duplicates -> the per-source counters ("by source" table) have a row
   sendSyslog({ from: SRC.aos, count: 4, messages: [`<188>Nov 25 12:00:00 sw fan: ${M} fan speed low`] });
-  // an unknown sender with its own program -> a top-talkers row with the "unknown" badge
-  sendSyslog({ from: SRC.unknown, messages: [`<187>Nov 25 12:00:01 stray ${PROGRAM}: ${M} link flap`] });
+  // an unknown sender with its own program -> a top-talkers row with the "unknown" badge. The card
+  // shows the API's default top 20 (by stored rows, then source IP): after the other syslog specs a
+  // single row from .99 ranked below many one-row combinations of .81 and was not on the card, so the
+  // sender gets 50 distinct messages (no dedup folding) and ranks first.
+  sendSyslog({
+    from: SRC.unknown,
+    messages: Array.from({ length: 50 }, (_, i) => `<187>Nov 25 12:00:01 stray ${PROGRAM}: ${M} link flap ${i}`),
+  });
   await expect
     .poll(async () => (await admin.get('/api/ingest/status')).syslog_protection.top_sources.length, { timeout: 20_000 })
     .toBeGreaterThan(0);
   await expect
     .poll(
       async () =>
-        (await admin.get('/api/syslog/top-talkers?hours=24&limit=100')).items.filter(
+        // the default limit: what the card shows
+        (await admin.get('/api/syslog/top-talkers?hours=24')).items.filter(
           (x: any) => x.source_ip === SRC.unknown && x.program === PROGRAM,
         ).length,
       { timeout: 20_000 },

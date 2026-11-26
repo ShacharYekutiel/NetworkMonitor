@@ -126,7 +126,11 @@ test('mock unavailable -> the next incident has the deterministic title only; al
   await waitStatus(api, parent.sensor.id, 'down', 90_000);
   let inc: any = null;
   await expect.poll(async () => { inc = await incidentFor(parent.device.id, since); return devicesOf(inc); }, { timeout: 90_000 }).toBe(4);
-  expect(inc.title).toMatch(new RegExp(`^${parent.device.name} down — \\d+ devices? unreachable$`));
+  // A child's own sensor can see the outage (down) before the parent's does; the member set is complete
+  // then, and the title follows the children's unreachable transitions moments later (as in the first test).
+  await expect
+    .poll(async () => (await api.get(`/api/incidents/${inc.id}`)).title, { timeout: 30_000 })
+    .toMatch(new RegExp(`^${parent.device.name} down — \\d+ devices? unreachable$`));
   await new Promise((r) => setTimeout(r, 8000));
   expect((await api.get(`/api/incidents/${inc.id}`)).ai).toBeNull();
   await loginViaApi(page, undefined, `/incidents/${inc.id}`);
