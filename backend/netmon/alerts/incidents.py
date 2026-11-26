@@ -189,17 +189,22 @@ def partial_due(latest_recovered: datetime, partial_since: datetime, window_s: i
 
 def member_state(
     m: Member, sensor: dict[str, Any] | None, rows: list[Any], now: datetime
-) -> tuple[str, datetime | None]:
-    """data-model G5 "Member state at evaluation": (state, end of recovering | recovered_at)."""
+) -> tuple[str, datetime | None, datetime | None]:
+    """data-model G5 "Member state at evaluation": (state, when, effective).
+
+    `recovering`: when = effective = the end of its recovery delay (up + the largest
+    `delay_s` of its rules with `up`); `recovered`: when = its up time (`recovered_at`, shown
+    in messages), effective = up + that delay, the moment its recovery became due (the
+    partial-recovery settle window counts from here); else (state, None, None)."""
     if m.handed_over_to is not None:
-        return "recovered", m.recovered_at
+        return "recovered", m.recovered_at, m.recovered_at
     if sensor is None:
-        return "dropped", None
+        return "dropped", None, None
     st = sensor.get("status")
     if st in PROBLEM and any(r.status in PROBLEM and active(r) for r in rows):
-        return "failing", None
+        return "failing", None, None
     if st in ("unreachable", "paused", "unknown") and any(r.status == "suspended" for r in rows):
-        return "suspended", None
+        return "suspended", None, None
     if st == "up":
         delay = max(
             (int(r.delay_s or 0) for r in rows if "up" in list(r.on_statuses or [])), default=0
@@ -207,9 +212,9 @@ def member_state(
         since = sensor.get("last_status_change_at") or now
         end = since + timedelta(seconds=delay)
         if now < end:
-            return "recovering", end
-        return "recovered", since
-    return "dropped", None
+            return "recovering", end, end
+        return "recovered", since, end
+    return "dropped", None, None
 
 
 # ------------------------------------------------------------------ the pass context
@@ -1220,11 +1225,15 @@ class GroupCtx:
     async def evaluate_recovery(self, inc: Incident) -> None:
         did = int(inc.device_id)
         states: dict[int, tuple[str, datetime | None]] = {}
+        effective: dict[int, datetime | None] = {}
         for sid, m in inc.members.items():
             if not m.listed:
                 continue
-            st, at = member_state(m, self.sensors.get(sid), self._member_rows(inc, sid), self.now)
+            st, at, eff = member_state(
+                m, self.sensors.get(sid), self._member_rows(inc, sid), self.now
+            )
             states[sid] = (st, at)
+            effective[sid] = eff
             if st == "recovered" and m.handed_over_to is None and m.recovered_at != at:
                 m.recovered_at = at
                 m.recovery_event_id = await self._recovered_event(sid)
@@ -1254,6 +1263,12 @@ class GroupCtx:
             if sends is not None:
                 self.sends.append(sends)
             return
+        recovering = [s for s, (st, _) in states.items() if st == "recovering"]
+        if inc.partial_sent_at is None and recovered and recovering:
+            # 2a. a member is up but still inside its recovery delay: it is not known yet
+            # whether it recovers (final message) or fails again; no partial decision before
+            await self.set_inc(inc, recovery_check_at=self._next_recovering(states))
+            return
         if inc.partial_sent_at is None and recovered:  # 2. partial recovery
             reach = grouping.reachability_sensor(self.device_sensors(did))
             trig_a = (
@@ -1264,8 +1279,10 @@ class GroupCtx:
                 since = inc.partial_since or self.now
                 if inc.partial_since is None:
                     await self.set_inc(inc, partial_since=since)
+                # the settle window counts from the moment a recovery became due (up time +
+                # its recovery delay), not from the up time
                 latest = max(
-                    (at for s, (st, at) in states.items() if st == "recovered" and at),
+                    (effective[s] for s in recovered if effective.get(s) is not None),
                     default=since,
                 )
                 due = partial_due(latest, since, int(inc.window_s))
@@ -1480,8 +1497,13 @@ def build_payload(
         if sev_on:
             item["severity"] = (s or {}).get("severity") if cur in PROBLEM else None
         items.append(item)
-    failing = [i for i in items if i["status"] in PROBLEM]
-    recovered = [i for i in items if i["status"] not in PROBLEM]
+    if stage in ("incident_partial_recovery", "incident_recovery"):
+        # one snapshot for counts, message and texts: a listed member is recovered exactly
+        # when the evaluation set its `recovered_at` (still failing / suspended: null)
+        failing = [i for i in items if i["recovered_at"] is None]
+    else:
+        failing = [i for i in items if i["status"] in PROBLEM]
+    recovered = [i for i in items if i not in failing]
     listed_ids = {m.sensor_id for m in listed}
     counted = grouping.counted_sensors(list(sensors.values()))
     other = [
@@ -1495,7 +1517,9 @@ def build_payload(
         new_status: str | None = "up"
         message = f"Device recovered: {plural}"
     elif stage == "incident_partial_recovery":
-        new_status = worst([i["status"] for i in failing]) or "up"
+        new_status = worst([i["status"] for i in failing]) or worst(
+            [i["problem_status"] for i in failing]
+        )
         message = f"Partially recovered: {len(failing)} of {plural} still failing"
     else:
         new_status = worst([i["status"] for i in failing]) or worst(
@@ -1681,9 +1705,10 @@ async def apply_incident_results(
         any_payload = next(iter(s.payloads.values()))
         n = s.count
         what = "1 sensor" if n == 1 else f"{n} sensors"
-        if s.stage == "incident_partial_recovery":
+        if s.stage == "incident_partial_recovery":  # the payload's own counts (one snapshot)
             total = int(any_payload["incident"]["sensor_count"])
-            what = f"{n} of {total} sensors still failing"
+            f = int(any_payload["incident"]["failing_count"])
+            what = f"{f} of {total} sensors still failing"
         out.append(
             await events_svc.add_event(
                 session,

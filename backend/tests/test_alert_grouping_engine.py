@@ -1078,3 +1078,70 @@ async def test_73_two_devices_two_incidents(
         ("mail", "incident_problem", _ids(b, *T3)),
     ]
     assert len(await incidents(rt)) == 2
+
+
+# ------------------------------------------------------------------ recovery delay vs settle
+async def _delayed_recovery_incident(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> dict[str, int]:
+    """The frontend smoke: rule delay 40 s (also for the recovery), N = 2, W = 30, four
+    members; the grouped message is sent."""
+    hook = await channel(admin, "hook")
+    names = ("Ping", "HTTP", "TCP", "CPU")
+    _, ids = await lab(admin, names=names, alert_grouping={"min_sensors": 2, "window_s": 30})
+    await rule(admin, [hook], delay_s=40)
+    await all_up(rt, clock, ids)
+    await _fail(rt, clock, ids, names)
+    await tick(rt, clock, 40)
+    await tick(rt, clock, 30)
+    assert box.stages() == ["incident_problem"]
+    box.clear()
+    await tick(rt, clock, 120)
+    return ids
+
+
+async def test_36b_all_recover_seconds_apart_with_a_recovery_delay_only_the_final(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    ids = await _delayed_recovery_incident(rt, admin, clock, box)
+    t = clock.now()
+    for n in ("Ping", "HTTP", "TCP", "CPU"):  # up at t, t+1, t+2, t+3
+        await feed(rt, clock, ids[n], UP)
+        await tick(rt, clock, 1)
+    for _ in range(80):  # second by second through the delays and a settle window
+        await tick(rt, clock, 1)
+    assert box.stages() == ["incident_recovery"]
+    assert box.times == [t + timedelta(seconds=3 + 40)]  # the last member's up + its delay
+    p = box.incident()[0]
+    assert p["incident"]["failing_count"] == 0 and p["incident"]["recovered_count"] == 4
+
+
+async def test_36c_one_member_stays_down_partial_once_and_consistent(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    ids = await _delayed_recovery_incident(rt, admin, clock, box)
+    t = clock.now()
+    for n in ("Ping", "HTTP", "TCP"):  # up at t, t+1, t+2; CPU stays down
+        await feed(rt, clock, ids[n], UP)
+        await tick(rt, clock, 1)
+    for _ in range(200):
+        await tick(rt, clock, 1)
+    assert box.stages() == ["incident_partial_recovery"]
+    # settle: W after the last recovery became effective (its up + the recovery delay)
+    assert box.times == [t + timedelta(seconds=2 + 40 + 30)]
+    p = box.incident()[0]
+    inc_ = p["incident"]
+    assert (inc_["failing_count"], inc_["recovered_count"], inc_["sensor_count"]) == (1, 3, 4)
+    assert p["message"] == "Partially recovered: 1 of 4 sensors still failing"
+    still = [s for s in inc_["sensors"] if s["recovered_at"] is None]
+    assert [s["id"] for s in still] == [ids["CPU"]]
+    sent = (await events(rt, "notification_sent"))[-1]
+    assert "(incident #" in sent["message"] and "1 of 4 sensors still failing" in sent["message"]
+    from netmon.alerts import templates
+
+    assert "1 of 4 sensors still failing" in templates.text_body(p, "en")
+    assert templates.subject(p, "en").endswith("(1 of 4 sensors still failing)")
+    box.clear()
+    await feed(rt, clock, ids["CPU"], UP)
+    await tick(rt, clock, 40)
+    assert box.stages() == ["incident_recovery"]

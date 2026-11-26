@@ -5260,16 +5260,28 @@ as today; sensor not up → as today.
    c; I → `recovered` (`recovered`), `accepting = false`, `closed_at = now`, `recovery_check_at = NULL`,
    `update_due_at = NULL`. No recipient → closed without a message. Every member dropped and nothing recovered →
    closed `no_members` silently.
-2. Else, if `partial_sent_at IS NULL` and a **partial trigger** holds and at least one member is recovered:
+2. Else, if `partial_sent_at IS NULL`, at least one member is recovered and **a member is recovering** (up, but
+   still inside its recovery delay) → no partial decision yet: `recovery_check_at` = the earliest end of a
+   recovering member's delay. Until its delay is over it is not known whether that member recovers (then, if
+   nothing else fails, only the final message is sent) or fails again; a partial-recovery message is never sent
+   while a member is recovering. (Clarification of 1.8.0: with a recovery `delay_s > 0` and members going up
+   seconds apart, the earlier rule sent "partially recovered" just before "device recovered".)
+3. Else, if `partial_sent_at IS NULL` and a **partial trigger** holds and at least one member is recovered:
    - trigger A (*reachable again*): `I.kind = probably_down` and the reachability sensor is now `up`;
-   - trigger B (*below threshold*): failing + suspended + recovering members < `I.min_sensors`;
-   - `partial_since = coalesce(partial_since, now)`; `partial_due = min(latest recovered_at + W,
-     partial_since + 10 × W)` (a sliding settle window capped at 10 W; with W = 0 the partial is due at once);
+   - trigger B (*below threshold*): failing + suspended members < `I.min_sensors` (no member is recovering here);
+   - `partial_since = coalesce(partial_since, now)`; `partial_due = min(latest effective recovery + W,
+     partial_since + 10 × W)` where a member's **effective recovery** is its up time + its recovery delay (the
+     largest `delay_s` of its rules with `up`), i.e. the moment its recovery became due — not its up time
+     (`recovered_at`, which messages show); a sliding settle window capped at 10 W; with W = 0 the partial is due
+     at once;
    - `now >= partial_due` → one **`incident_partial_recovery`** ("partially recovered, still failing: …") per
      channel c in the union of `recovery_channel_ids` of the listed members, listing recovered members and still
-     failing / suspended / recovering ones; `partial_sent_at = now`, state `partially_recovered`, `accepting =
-     false`, `update_due_at = NULL`; else `recovery_check_at = partial_due`.
-3. Else → `recovery_check_at` = the earliest end of a recovering member's delay, or NULL.
+     failing / suspended ones; `partial_sent_at = now`, state `partially_recovered`, `accepting = false`,
+     `update_due_at = NULL`; else `recovery_check_at = partial_due`.
+   - One snapshot: in the payload of the recovery stages a listed member is *still failing* exactly when its
+     `recovered_at` is null (the evaluation sets it for the recovered ones); `failing_count`, `recovered_count`,
+     `new_status`, `message`, the texts and the `notification_sent` event message are all computed from that.
+4. Else → `recovery_check_at` = the earliest end of a recovering member's delay, or NULL.
 
 **At most one partial-recovery message per incident.** After it, members recovering are silent on the incident
 channels — **no per-sensor recovery messages** there — until the final "all recovered" message (reminders, when
@@ -5390,7 +5402,8 @@ device. Warning statuses never make a device "probably down".
   `problem_since + escalation_after_s`, as today; never before `decide_at`). Reminders: the earliest
   `next_reminder_at` per channel.
 - Recovery: final at the last member's `up` + its rule's recovery `delay_s`; partial at
-  `min(latest recovery + W, first trigger + 10 W)`.
+  `min(latest recovery + W, first trigger + 10 W)`, where a recovery counts from its up + recovery `delay_s`, and
+  never while a member is still inside its recovery delay (G5 step 2).
 - What the UI tells the user (rule form, settings card, override control): "Wait: the first message about a device
   is sent W seconds after this rule's delay (delay_s + W), also when only one sensor fails, so that other failing
   sensors are included. Immediate: the first alert is sent after the delay as before; sensors failing within the

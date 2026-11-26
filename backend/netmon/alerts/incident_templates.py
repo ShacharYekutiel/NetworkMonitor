@@ -149,12 +149,20 @@ def _hhmm(value: str | None) -> str:
     return parts[1] if len(parts) >= 2 else full
 
 
+def _still(p: dict[str, Any], s: dict[str, Any]) -> bool:
+    """Still failing: on the recovery stages exactly the listed members without
+    `recovered_at` (the payload's `failing_count`); otherwise by their current status."""
+    if p.get("stage") in ("incident_partial_recovery", "incident_recovery"):
+        return s.get("recovered_at") is None
+    return s.get("status") in ("down", "warning")
+
+
 def _failing(p: dict[str, Any]) -> list[dict[str, Any]]:
-    return [s for s in _inc(p).get("sensors") or [] if s.get("status") in ("down", "warning")]
+    return [s for s in _inc(p).get("sensors") or [] if _still(p, s)]
 
 
 def _recovered(p: dict[str, Any]) -> list[dict[str, Any]]:
-    return [s for s in _inc(p).get("sensors") or [] if s.get("status") not in ("down", "warning")]
+    return [s for s in _inc(p).get("sensors") or [] if not _still(p, s)]
 
 
 def subject(p: dict[str, Any], lang: str) -> str:
