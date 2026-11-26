@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netmon.poller.sensor_types import SENSOR_TYPES
+from netmon.services.preferences import clean as _prefs_clean
 from netmon.services.status import Inventory, empty_counts
 
 SNMP_FIELDS = [
@@ -49,6 +50,8 @@ def user_out(u: Any) -> dict[str, Any]:
         "source": getattr(u, "source", None) or "local",
         "display_name": getattr(u, "display_name", None),
         "ldap_synced_at": iso(getattr(u, "ldap_synced_at", None)),
+        # [1.6.0 prefs]
+        "preferences": _prefs_clean(getattr(u, "preferences", None)),
     }
 
 

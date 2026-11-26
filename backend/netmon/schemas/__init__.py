@@ -91,8 +91,18 @@ class LoginIn(_In):
 class MePatch(_In):
     email: str | None = None
     language: Language | None = None
+    # [1.6.0 prefs] partial object merged key by key (null removes a key); whitelist and types in
+    # services/preferences.py. `preferences: null` = no change.
+    preferences: dict[str, Any] | None = None
 
     _e = field_validator("email")(lambda cls, v: _email(v))
+
+    @field_validator("preferences", mode="before")
+    @classmethod
+    def _prefs(cls, v: Any) -> Any:
+        from netmon.services.preferences import validate_patch
+
+        return None if v is None else validate_patch(v)
 
 
 class LogoutIn(_In):
