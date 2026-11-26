@@ -43,8 +43,11 @@ async def test_setup_flow(client: httpx.AsyncClient) -> None:
         "source",
         "display_name",
         "ldap_synced_at",
+        # [1.6.0 prefs]
+        "preferences",
     }
     assert user["source"] == "local"
+    assert user["preferences"] == {}
     assert user["role"] == "admin" and user["language"] == "he"
     assert "netmon_session" in r.cookies
     cookie = r.headers["set-cookie"].lower()
