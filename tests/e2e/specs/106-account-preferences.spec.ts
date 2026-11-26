@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { apiAs, defaultGroupId, getPrefs, loginViaApi, uid, type Api } from '../lib/helpers';
-import { featureOn } from '../lib/lab2b3';
+import { publicFeatures, setFeatures } from '../lib/lab2b3';
 import { T } from '../lib/lab2b2';
 
 // [prefs] The UI preferences follow the account (docs/api.md [prefs]): a viewer sets the
@@ -12,6 +12,7 @@ test.describe.configure({ mode: 'serial' });
 let admin: Api;
 let groupId = 0;
 let deviceId = 0;
+let syslogWas: boolean | null = null;
 const userA = { username: uid('prefs106a'), password: 'Prefs-pass-106' };
 const userB = { username: uid('prefs106b'), password: 'Prefs-pass-106' };
 
@@ -30,7 +31,9 @@ async function freshPage(browser: Browser, user: { username: string; password: s
 
 test.beforeAll(async () => {
   admin = await apiAs();
-  await featureOn(admin, 'syslog');
+  // the live tail needs the syslog feature; put it back afterwards (spec 38 checks a fresh install)
+  syslogWas = (await publicFeatures(admin)).syslog;
+  if (!syslogWas) await setFeatures(admin, { syslog: true });
   for (const u of [userA, userB]) await admin.post('/api/users', { ...u, email: null, role: 'viewer', language: 'en' });
   const root = await defaultGroupId(admin);
   const g = await admin.post('/api/groups', { name: uid('prefs106-group'), parent_id: root });
@@ -41,6 +44,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  if (syslogWas === false) await setFeatures(admin, { syslog: false });
   for (const u of (await admin.get('/api/users?page_size=1000')).items)
     if (u.username === userA.username || u.username === userB.username) await admin.del(`/api/users/${u.id}`);
   await admin.del(`/api/devices/${deviceId}`).catch(() => undefined);
