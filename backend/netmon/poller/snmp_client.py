@@ -93,13 +93,28 @@ def mark_answered(creds: dict[str, Any], host: str) -> None:
         _last_ok.setdefault(_v3_fingerprint(creds), {})[host] = _now()
 
 
+def _build_engine() -> Any:
+    """A new SnmpEngine with its MIB compiler attached (runs in a worker thread).
+
+    pysnmp attaches the MIB compiler to an engine's MIB builder on the first
+    `ObjectType(...).resolve_with_mib()` of that engine, i.e. inside the first query, in the
+    event loop: building pysmi's lark grammar (and importing jinja2 / requests on the first
+    engine of the process) takes 0.25-0.4 s of CPU, several times that on a loaded host, and
+    froze the server on the first query and on every new SNMPv3 credential set. Attaching it
+    here does the same work off the loop; the first resolve then takes ~1 ms."""
+    from pysnmp.hlapi.v3arch.asyncio import SnmpEngine
+    from pysnmp.smi.compiler import add_mib_compiler
+
+    engine = SnmpEngine()
+    add_mib_compiler(engine.get_mib_builder(), ifAvailable=True, ifNotAdded=True)
+    return engine
+
+
 async def _get_engine(creds: dict[str, Any] | None = None, host: str | None = None) -> Any:
     """The engine for these credentials. A new SnmpEngine loads pysnmp's MIB modules (~60 ms,
     several times that on a slow host), so it is built in a worker thread: building it in the
     event loop froze the whole server on the first query and on every new v3 credential set."""
     global _engine_loop
-    from pysnmp.hlapi.v3arch.asyncio import SnmpEngine
-
     loop = asyncio.get_running_loop()
     if _engine_loop is not loop:
         # New event loop (tests, restart): engines are bound to the loop they ran on.
@@ -118,7 +133,7 @@ async def _get_engine(creds: dict[str, Any] | None = None, host: str | None = No
         async with lock:  # concurrent first queries with one credential set build one engine
             engine = _engines.pop(key, None)
             if engine is None:
-                engine = await asyncio.to_thread(SnmpEngine)
+                engine = await asyncio.to_thread(_build_engine)
                 if _engine_loop is not loop:  # the loop changed while building
                     _engines.clear()
                     _engine_loop = loop

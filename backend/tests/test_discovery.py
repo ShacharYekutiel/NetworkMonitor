@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import socket
 import threading
 import time
@@ -510,47 +509,61 @@ async def test_scan_with_ping(admin: httpx.AsyncClient, lab: Lab) -> None:
     )
 
 
-async def test_cancel_and_loop_responsive(rt, admin: httpx.AsyncClient) -> None:  # type: ignore[no-untyped-def]
+def _callback_site(handle: Any) -> str:
+    """Where a loop callback ran: for a task step, the task's coroutine stack where it is
+    suspended now (right after the expensive part), else the handle's repr."""
+    cb = getattr(handle, "_callback", None)
+    task = getattr(cb, "__self__", None)
+    if isinstance(task, asyncio.Task):
+        frames = task.get_stack(limit=6)
+        where = " <- ".join(
+            f"{f.f_code.co_filename.rsplit('/', 2)[-1]}:{f.f_lineno}" for f in frames
+        )
+        return f"task {task.get_name()} at {where}"
+    return repr(handle)[:300]
+
+
+async def test_cancel_and_loop_responsive(rt, admin: httpx.AsyncClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A running scan (250 silent hosts, SNMP with three communities) never blocks the event
+    loop, the API answers, cancel is quick.
+
+    What is asserted is the CPU time of the longest single event-loop callback (every task
+    step and handle run on the loop thread, measured with time.thread_time()) while the scan
+    starts and probes: that is code holding the loop, independent of how busy the machine is.
+    The wall-clock lag of a 50 ms sleep (the measure up to 1.8.0) also counts the time the loop
+    thread waits for a CPU or the GIL on a loaded runner (load 6 on 4 cores: 0.5-0.7 s with no
+    callback longer than 0.1 s of CPU); it is reported, and bounded only far above that noise.
+    QA 1.8.0 root cause of the old flakiness: pysnmp built its MIB compiler (0.25-0.4 s of CPU)
+    in the loop on the first query of each engine; netmon.poller.snmp_client._build_engine now
+    attaches it in the worker thread."""
     gid = await default_group_id(admin)
-    # name any callback that blocks the loop, so a failure says what blocked it
-    loop = asyncio.get_running_loop()
-    slow: list[str] = []
-    # watchdog: while the loop is stuck > 80 ms, sample the event-loop thread's stack
-    import sys
-    import traceback
-
     loop_thread = threading.get_ident()
-    beat = [time.perf_counter()]
-    stacks: dict[str, int] = {}
-    stop = threading.Event()
+    worst: list[tuple[float, str]] = [(0.0, "")]
+    measuring = [False]
+    orig_run = asyncio.events.Handle._run
 
-    async def heartbeat() -> None:
-        while not stop.is_set():
-            beat[0] = time.perf_counter()
-            await asyncio.sleep(0.01)
+    def timed_run(self: asyncio.Handle) -> None:
+        if not measuring[0] or threading.get_ident() != loop_thread:
+            return orig_run(self)
+        t0 = time.thread_time()
+        try:
+            return orig_run(self)
+        finally:
+            cpu = time.thread_time() - t0
+            if cpu > worst[0][0]:
+                worst[0] = (cpu, _callback_site(self))
 
-    def watchdog() -> None:
-        while not stop.wait(0.02):
-            if time.perf_counter() - beat[0] > 0.08:
-                frame = sys._current_frames().get(loop_thread)
-                if frame is not None:
-                    tb = "".join(traceback.format_stack(frame, limit=12)[-8:])
-                    stacks[tb] = stacks.get(tb, 0) + 1
+    monkeypatch.setattr(asyncio.events.Handle, "_run", timed_run)
+    # one-time costs of the process, not of a scan: importing pysnmp's high-level API (~0.2 s,
+    # in production done by the first SNMP sensor poll long before) and the first request to a
+    # route, which builds FastAPI's route state (pydantic adapters, signatures:
+    # ~0.1-0.25 s once per route and app); they happen before measuring
+    import pysnmp.hlapi.v3arch.asyncio  # noqa: F401
 
-    hb = asyncio.create_task(heartbeat())
-    wd = threading.Thread(target=watchdog, daemon=True)
-    wd.start()
-
-    class _Slow(logging.Handler):
-        def emit(self, record: logging.LogRecord) -> None:
-            if "took" in record.getMessage():
-                slow.append(record.getMessage()[:400])
-
-    handler = _Slow(level=logging.WARNING)
-    logging.getLogger("asyncio").addHandler(handler)
-    loop.set_debug(True)
-    loop.slow_callback_duration = 0.1
+    warm = await admin.post("/api/discovery/scans", json={"targets": [], "group_id": gid})
+    assert warm.status_code == 422, warm.text
     # nothing answers SNMP here: every host waits for its credential timeouts
+    measuring[0] = True  # from the request on: the scan task may start probing before it returns
     r = await admin.post(
         "/api/discovery/scans",
         json={
@@ -568,16 +581,11 @@ async def test_cancel_and_loop_responsive(rt, admin: httpx.AsyncClient) -> None:
     assert r.status_code == 202, r.text
     scan_id = r.json()["id"]
     lag = 0.0
-    for _ in range(10):
+    for _ in range(20):
         t0 = time.perf_counter()
         await asyncio.sleep(0.05)
         lag = max(lag, time.perf_counter() - t0 - 0.05)
-    loop.set_debug(False)
-    stop.set()
-    wd.join()
-    await hb
-    blocked_at = sorted(stacks.items(), key=lambda kv: -kv[1])[:3]
-    logging.getLogger("asyncio").removeHandler(handler)
+    measuring[0] = False
     # the API stays responsive while the scan runs
     t0 = time.perf_counter()
     assert (await admin.get("/api/health")).status_code == 200
@@ -604,15 +612,17 @@ async def test_cancel_and_loop_responsive(rt, admin: httpx.AsyncClient) -> None:
     assert r.status_code == 202
     await wait_scan(admin, r.json()["id"])
     # checked last, so a slow runner cannot leave the scan running for the next tests
+    cpu, where = worst[0]
     detail = (
-        f"event loop blocked for {lag:.3f}s; slow callbacks: {slow}; "
-        f"loop thread stacks while blocked (samples): {blocked_at}"
+        f"longest event-loop callback: {cpu:.3f}s of CPU ({where}); wall-clock lag of a 50 ms "
+        f"sleep {lag:.3f}s"
     )
-    if lag > 0.1:  # visible in the CI log even when the test passes
+    if lag > 0.1 or cpu > 0.05:  # visible in the CI log even when the test passes
         warnings.warn(detail, stacklevel=1)
-    # The 2a bug blocked the loop for seconds. Shared CI runners (with asyncio debug on) show
-    # single steps of ~0.3 s inside pysnmp request setup, so the bound is 0.5 s.
-    assert lag < 0.5, detail
+    # The 2a bug blocked the loop for seconds; pysnmp's MIB compiler build took 0.25-0.4 s of
+    # CPU in one callback. A request setup or a task step of the scan takes a few ms.
+    assert cpu < 0.1, detail
+    assert lag < 3.0, detail  # only a gross stall; load alone shows up to ~0.7 s here
 
 
 async def test_scan_validation(admin: httpx.AsyncClient, viewer: httpx.AsyncClient) -> None:
