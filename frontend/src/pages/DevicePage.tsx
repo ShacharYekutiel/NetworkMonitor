@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
@@ -44,6 +44,8 @@ import { BulkImpactModal } from '../components/SensorImpact';
 import { BulkDeleteModal } from '../components/SensorBulkDelete';
 import { BulkSeverityModal } from '../components/severity/BulkSeverity';
 import { BulkNoiseModal, NoiseOverrideCard } from '../components/noise/NoiseOverride';
+import { DeviceIncidentBanner } from '../components/grouping/IncidentBits';
+import { GroupingCard } from '../components/grouping/GroupingOverride';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
@@ -421,6 +423,11 @@ export function DevicePage() {
       {d.effective_dependency?.parent_down && (
         <ParentDownBanner effective={d.effective_dependency} />
       )}
+      {/* [grouping] the device's active incident; `?incident=12` from a notification link */}
+      <DeviceIncidentBanner
+        incident={d.active_device_incident}
+        linked={/^\d+$/.test(params.get('incident') ?? '') ? Number(params.get('incident')) : null}
+      />
       <Card>
         <div className="flex flex-wrap items-center gap-4 text-sm">
           <StatusBadge status={d.status} />
@@ -436,7 +443,23 @@ export function DevicePage() {
           <span className="font-medium text-ink-muted">{t('dependency.parent')}:</span>{' '}
           <EffectiveDependencyText effective={d.effective_dependency ?? null} bare />
         </p>
+        <p className="mt-1.5 text-xs">
+          <Link
+            to={`/device-incidents?device_id=${d.id}`}
+            className="font-medium text-accent-ink hover:underline"
+            data-testid="device-incidents-link"
+          >
+            {t('di.allOfDevice')}
+          </Link>
+        </p>
       </Card>
+      {/* [grouping] whether this device's alerts are grouped, with the values and their source */}
+      <GroupingCard
+        effective={d.effective_alert_grouping}
+        level="device"
+        selfId={d.id}
+        onEdit={isAdmin ? () => setEditing(true) : undefined}
+      />
       {/* [if-noise] the device (or its groups) override the event-log noise protection */}
       <NoiseOverrideCard
         effective={d.effective_event_noise}

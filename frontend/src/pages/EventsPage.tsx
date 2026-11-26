@@ -5,12 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { endpoints, qk, type EventQuery } from '../api/endpoints';
 import {
   EVENT_KINDS,
+  HOLD_REASONS,
   INCIDENT_STATES,
   type EventKind,
+  type HoldReason,
   type IncidentState,
   type NmEvent,
 } from '../api/types';
 import {
+  EventIncidentLink,
   EventSource,
   eventEntity,
   StatusTransition,
@@ -108,7 +111,7 @@ function localToIso(v: string): string | undefined {
 }
 
 /** The filters beyond the kind chips (status, group, time range, maintenance). */
-const MORE = ['status', 'group_id', 'since', 'until', 'in_maintenance'] as const;
+const MORE = ['status', 'group_id', 'since', 'until', 'in_maintenance', 'hold_reason'] as const;
 
 /** One event on the timeline: the source and what happened, the message under it. */
 function EventEntry({
@@ -152,6 +155,19 @@ function EventEntry({
               {t(`noise.hidden.${ev.noise}`)}
             </span>
           )}
+          {(ev.kind === 'notification_held' || ev.kind === 'alert_grouped') && (
+            <span
+              className={cx(
+                TAG,
+                ev.kind === 'notification_held' ? TAG_TONE.warning : TAG_TONE.accent,
+              )}
+              data-testid="grouping-kind-tag"
+              data-kind={ev.kind}
+            >
+              {t(`eventKind.${ev.kind}`)}
+            </span>
+          )}
+          <EventIncidentLink ev={ev} />
           {ev.new_status ? (
             <StatusTransition ev={ev} />
           ) : (
@@ -279,6 +295,11 @@ export function EventsPage() {
     since: localToIso(get('since')),
     until: localToIso(get('until')),
     in_maintenance: get('in_maintenance') ? get('in_maintenance') === 'true' : undefined,
+    // [grouping] held notifications by reason; the events of one device incident
+    ...(HOLD_REASONS.includes(get('hold_reason') as HoldReason)
+      ? { hold_reason: get('hold_reason') as HoldReason }
+      : {}),
+    incident_id: num('incident_id'),
     ...(sevFilter.length ? { severity: severityCsv(sevFilter) } : {}),
     ...(sort === 'severity' ? { sort } : {}),
     // [if-noise] debounced / flapping changes are hidden unless asked for
@@ -326,7 +347,10 @@ export function EventsPage() {
             onChange={(v) => set('kind', v)}
             options={[
               { value: '' as const, label: t('common.all') },
-              ...EVENT_KINDS.map((k) => ({ value: k, label: t(`eventKind.${k}`) })),
+              ...EVENT_KINDS.map((k) => ({
+                value: k,
+                label: t(`events.kindChip.${k}`, { defaultValue: t(`eventKind.${k}`) }),
+              })),
             ]}
           />
           <span className="ms-auto inline-flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -389,7 +413,7 @@ export function EventsPage() {
         {more && (
           <div
             id="events-more"
-            className="grid grid-cols-1 items-end gap-x-3 gap-y-2.5 rounded-lg bg-surface px-4 py-3.5 shadow-card sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,1fr))_auto] [&_input]:h-9 [&_input]:text-[13.5px] [&_select]:h-9 [&_select]:text-[13.5px]"
+            className="grid grid-cols-1 items-end gap-x-3 gap-y-2.5 rounded-lg bg-surface px-4 py-3.5 shadow-card sm:grid-cols-3 lg:grid-cols-[repeat(6,minmax(0,1fr))_auto] [&_input]:h-9 [&_input]:text-[13.5px] [&_select]:h-9 [&_select]:text-[13.5px]"
           >
             <Field label={t('events.newStatus')}>
               <Select value={get('status')} onChange={(e) => set('status', e.target.value)}>
@@ -438,6 +462,20 @@ export function EventsPage() {
                 <option value="false">{t('events.notInMaintenance')}</option>
               </Select>
             </Field>
+            <Field label={t('events.holdReason')}>
+              <Select
+                value={get('hold_reason')}
+                onChange={(e) => set('hold_reason', e.target.value)}
+                data-testid="event-hold-reason"
+              >
+                <option value="">{t('common.all')}</option>
+                {HOLD_REASONS.map((r) => (
+                  <option key={r} value={r}>
+                    {t(`pending.reason.${r}`)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
             <div className="flex items-end">
               <Button
                 variant="ghost"
@@ -449,10 +487,19 @@ export function EventsPage() {
             </div>
           </div>
         )}
-        {(query.device_id || query.sensor_id) && (
+        {(query.device_id || query.sensor_id || query.incident_id) && (
           <p className="m-0 flex flex-wrap items-center gap-2 rounded-lg bg-accent-soft px-4 py-2.5 text-[13.5px] text-ink">
             {query.device_id && t('events.filteredDevice', { id: query.device_id })}{' '}
-            {query.sensor_id && t('events.filteredSensor', { id: query.sensor_id })}
+            {query.sensor_id && t('events.filteredSensor', { id: query.sensor_id })}{' '}
+            {query.incident_id && (
+              <Link
+                to={`/device-incidents/${query.incident_id}`}
+                className="font-medium text-accent-ink hover:underline"
+                data-testid="events-filter-incident"
+              >
+                {t('events.filteredIncident', { id: query.incident_id })}
+              </Link>
+            )}
             <Link to="/events" className="ms-auto font-medium text-accent-ink hover:underline">
               {t('common.clearFilters')}
             </Link>

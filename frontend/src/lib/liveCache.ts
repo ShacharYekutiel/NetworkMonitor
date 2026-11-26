@@ -10,6 +10,7 @@ import type {
   DiscoveryScan,
   Group,
   Page,
+  PendingNotification,
   PublicSettings,
   Sensor,
   Tree,
@@ -76,6 +77,39 @@ export function applySeverityToCache(qc: QueryClient, id: number, severity: Seve
     old && old.problem_sensors.some((s) => s.id === id)
       ? { ...old, problem_sensors: old.problem_sensors.map((s) => (s.id === id ? patch(s) : s)) }
       : old,
+  );
+}
+
+/** [grouping] Sets a sensor's pending notification in the sensor, lists, dashboard and tree. */
+export function applyPendingToCache(
+  qc: QueryClient,
+  id: number,
+  pending: PendingNotification | null,
+) {
+  const patch = (s: Sensor): Sensor => ({ ...s, pending_notification: pending });
+  qc.setQueryData<Sensor>(qk.sensor(id), (old) =>
+    old
+      ? {
+          ...patch(old),
+          // the per-rule list follows the summary when the hold ended
+          pending_notifications: pending ? old.pending_notifications : [],
+        }
+      : old,
+  );
+  patchPages<Sensor>(qc, 'sensors', id, patch);
+  qc.setQueryData<Dashboard>(qk.dashboard, (old) => {
+    if (!old) return old;
+    const has = (l: Sensor[]) => l.some((s) => s.id === id);
+    if (!has(old.problem_sensors) && !has(old.acknowledged_sensors ?? [])) return old;
+    const map = (l: Sensor[]) => l.map((s) => (s.id === id ? patch(s) : s));
+    return {
+      ...old,
+      problem_sensors: map(old.problem_sensors),
+      acknowledged_sensors: map(old.acknowledged_sensors ?? []),
+    };
+  });
+  qc.setQueryData<Tree>(qk.tree, (old) =>
+    old ? patchTreeSensor(old, id, { pending_notification: pending }) : old,
   );
 }
 
@@ -358,6 +392,26 @@ export function applyLiveMessage(
         batch.add(['topology']);
         batch.add(['dependencySuggestions']);
       }
+      break;
+    }
+    // [grouping] a sensor's hold started, changed reason or ended: patch it everywhere it shows
+    case 'sensor.pending': {
+      applyPendingToCache(qc, msg.data.id, msg.data.pending_notification);
+      // the sensor page's per-rule list is not in the message
+      batch.add(qk.sensor(msg.data.id));
+      break;
+    }
+    // [grouping] a device incident opened / changed / closed: lists, detail, the device (banner),
+    // its sensors ("covered by incident"), the tree badge and the dashboard
+    case 'device_incident.updated': {
+      const i = msg.data;
+      batch.add(['device-incidents']);
+      batch.add(qk.deviceIncident(i.id));
+      batch.add(qk.device(i.device_id));
+      batch.add(qk.tree);
+      batch.add(['sensors']);
+      batch.add(['sensor']);
+      batch.add(qk.dashboard);
       break;
     }
     case 'sensor.ack': {

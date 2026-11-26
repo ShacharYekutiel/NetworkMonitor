@@ -34,6 +34,8 @@ import { AssistantPage } from './pages/AssistantPage';
 import { AssistantUsagePage } from './pages/AssistantUsagePage';
 import { IncidentPage } from './pages/IncidentPage';
 import { DigestPage } from './pages/DigestPage';
+import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
+import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
 
 function AdminOnly({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
@@ -96,6 +98,9 @@ export function AppRoutes() {
         <Route path="devices/:id" element={<DevicePage />} />
         <Route path="sensors/:id" element={<SensorPage />} />
         <Route path="events" element={<EventsPage />} />
+        {/* [grouping] device incidents: viewers and admins */}
+        <Route path="device-incidents" element={<DeviceIncidentsPage />} />
+        <Route path="device-incidents/:id" element={<DeviceIncidentPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="templates" element={<TemplatesPage />} />
         <Route path="maintenance" element={<MaintenancePage />} />

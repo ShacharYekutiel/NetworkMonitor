@@ -1,6 +1,6 @@
 // [3] Phase 3 endpoints (docs/api.md "Phase 3"). Field names and paths are exact.
 import { api, ApiError, buildUrl, parseError, type Query } from './client';
-import type { Page, Sensor } from './types';
+import type { DeviceIncident, Page, Sensor } from './types';
 import type {
   AllowEntry,
   BackupRunnerStatus,
@@ -243,7 +243,8 @@ export const endpoints3 = {
   // chat acknowledge
   resolveAck: (token: string) => api.post<ChatAckResolve>('/chat-ack/resolve', { token }),
   acknowledgeAck: (token: string, comment: string) =>
-    api.post<Sensor>('/chat-ack/acknowledge', { token, comment }),
+    // [grouping] an incident token acknowledges the device incident (DeviceIncident)
+    api.post<Sensor | DeviceIncident>('/chat-ack/acknowledge', { token, comment }),
   chatLinks: (all = false) =>
     api.get<{ items: ChatLink[] }>('/chat-links', all ? { all: true } : undefined),
   createLinkCode: () => api.post<ChatLinkCode>('/chat-links/codes', { provider: 'telegram' }),

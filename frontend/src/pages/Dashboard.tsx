@@ -43,6 +43,7 @@ import { parseSeverities, severityCsv, toggleSeverity } from '../lib/severity';
 import { SeverityTag } from '../components/kit';
 import { SeverityCountChips, SeverityMappingInfo } from '../components/severity/Severity';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
+import { PendingLine, showsPending } from '../components/alerts/PendingNotification';
 import { Card, cx, ErrorBox, GroupList, GroupTitle, ListRow, Loading, Ltr } from '../components/ui';
 
 type IconC = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
@@ -203,6 +204,8 @@ function ProblemRow({ s, now, severity }: { s: Sensor; now: number; severity?: b
         <span dir="auto" className="truncate text-[13.5px] text-ink-muted">
           {localize(s.status_message) || t(`status.${s.status}`)}
         </span>
+        {/* [grouping] held notification with its countdown */}
+        {showsPending(s) && <PendingLine pending={s.pending_notification} compact />}
       </span>
       {severity && <SeverityTag severity={s.severity} />}
       {e && (

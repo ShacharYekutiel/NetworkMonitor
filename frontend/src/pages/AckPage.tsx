@@ -4,7 +4,10 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../api/client';
 import { endpoints3 } from '../api/endpoints3';
-import type { Sensor } from '../api/types';
+import type { DeviceIncident, Sensor } from '../api/types';
+import { IncidentKindTag, IncidentStateTag } from '../components/grouping/IncidentBits';
+import { isListed, sortMembers } from '../lib/grouping';
+import { StatusBadge } from '../components/Status';
 import { AckDetails } from '../components/Acknowledge';
 import { LanguageSwitcher, ThemeToggle } from '../components/Controls';
 import { Mark } from '../components/Layout';
@@ -35,7 +38,7 @@ export function AckPage() {
   const { features } = useFeatures();
   const [token] = useState(readToken);
   const [comment, setComment] = useState('');
-  const [done, setDone] = useState<Sensor | null>(null);
+  const [done, setDone] = useState<Sensor | DeviceIncident | null>(null);
   const q = useQuery({
     queryKey: ['chat-ack-resolve', token],
     queryFn: () => endpoints3.resolveAck(token as string),
@@ -59,7 +62,11 @@ export function AckPage() {
     (isApiError(q.error) && (q.error.code === 'ack_expired' || q.error.code === 'ack_invalid'));
   const r = q.data;
   const ackNow = done?.acknowledgement ?? r?.acknowledgement ?? null;
-  const st = (done ?? r?.sensor)?.status;
+  // [grouping] an incident token: the device incident instead of one sensor
+  const incident =
+    r?.kind === 'device_incident' ? ((done as DeviceIncident | null) ?? r.device_incident) : null;
+  const sensor = r?.sensor ?? null;
+  const st = incident ? null : ((done as Sensor | null) ?? sensor)?.status;
   return (
     // prototype "chatack": a phone-width column on the grey stage, the problem as one card
     <div className="flex min-h-screen items-center justify-center bg-bg px-4 py-8">
@@ -97,17 +104,64 @@ export function AckPage() {
                     {r.problem_since && ` · ${formatRelative(r.problem_since)}`}
                   </span>
                 )}
-                <Link
-                  to={`/sensors/${r.sensor.id}`}
-                  className="text-[22px] font-semibold leading-tight text-ink no-underline hover:underline"
-                >
-                  <bdi dir="auto" className="font-display">
-                    {r.device_name} · {r.sensor.name}
-                  </bdi>
-                </Link>
-                <p className="m-0 text-ink-muted">
-                  <bdi dir="auto">{localize(r.sensor.status_message)}</bdi>
-                </p>
+                {incident ? (
+                  <div className="grid gap-2" data-testid="ack-incident">
+                    <span className="flex flex-wrap gap-1.5">
+                      <IncidentStateTag
+                        state={incident.state}
+                        closeReason={incident.close_reason}
+                      />
+                      <IncidentKindTag kind={incident.kind} />
+                    </span>
+                    <Link
+                      to={`/device-incidents/${incident.id}`}
+                      className="text-[22px] font-semibold leading-tight text-ink no-underline hover:underline"
+                    >
+                      <bdi dir="auto" className="font-display">
+                        {r.device_name}
+                      </bdi>
+                    </Link>
+                    <p className="m-0 text-sm text-ink-muted">
+                      {t('chatAck.incidentTitle', { id: incident.id })} ·{' '}
+                      {t('di.sensorsCount', {
+                        failing: incident.failing_count,
+                        count: incident.member_count,
+                      })}
+                    </p>
+                    {!!incident.members?.length && (
+                      <ul
+                        className="m-0 grid list-none gap-1 p-0 text-sm"
+                        aria-label={t('chatAck.incidentMembers')}
+                        data-testid="ack-incident-members"
+                      >
+                        {sortMembers(incident.members.filter(isListed)).map((m) => (
+                          <li key={m.sensor_id} className="flex items-center justify-between gap-2">
+                            <bdi dir="auto" className="min-w-0 truncate">
+                              {m.sensor_name}
+                            </bdi>
+                            {m.status && <StatusBadge status={m.status} />}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : (
+                  sensor && (
+                    <>
+                      <Link
+                        to={`/sensors/${sensor.id}`}
+                        className="text-[22px] font-semibold leading-tight text-ink no-underline hover:underline"
+                      >
+                        <bdi dir="auto" className="font-display">
+                          {r.device_name} · {sensor.name}
+                        </bdi>
+                      </Link>
+                      <p className="m-0 text-ink-muted">
+                        <bdi dir="auto">{localize(sensor.status_message)}</bdi>
+                      </p>
+                    </>
+                  )
+                )}
                 {r.problem_since && (
                   <p className="m-0 text-xs text-ink-subtle">
                     {t('chatAck.since', {
@@ -116,7 +170,11 @@ export function AckPage() {
                     })}
                   </p>
                 )}
-                {!r.active && !done && <Notice>{t('chatAck.notActive')}</Notice>}
+                {!r.active && !done && (
+                  <Notice>
+                    {incident ? t('chatAck.incidentNotActive') : t('chatAck.notActive')}
+                  </Notice>
+                )}
                 {ackNow && (
                   <div className="rounded-lg bg-accent-soft px-4 py-3 text-sm">
                     <p className="mb-1 font-medium">{t('chatAck.already')}</p>
@@ -128,12 +186,16 @@ export function AckPage() {
                   <>
                     {r.can_acknowledge ? (
                       <form
+                        data-testid="ack-form"
                         className="grid gap-3"
                         onSubmit={(e) => {
                           e.preventDefault();
                           ack.mutate();
                         }}
                       >
+                        {incident && (
+                          <p className="m-0 text-xs text-ink-muted">{t('chatAck.incidentHint')}</p>
+                        )}
                         <Field label={t('chatAck.comment')}>
                           <Textarea
                             rows={2}

@@ -22,6 +22,22 @@ import { ExplainButton } from './assistant/ExplainButton';
 import { useFeature } from '../hooks/features';
 import { SeverityTag } from './kit';
 import { useEntityMenu, type EntityRef } from './treemenu/TreeContextMenu';
+import { groupingEventText } from '../lib/grouping';
+
+/** [grouping] "Incident #12" link of an event that belongs to a device incident. */
+export function EventIncidentLink({ ev }: { ev: NmEvent }) {
+  const { t } = useTranslation();
+  if (!ev.incident_id) return null;
+  return (
+    <Link
+      to={`/device-incidents/${ev.incident_id}`}
+      className="inline-flex h-[22px] items-center whitespace-nowrap rounded-full bg-accent-soft px-2 text-xs font-medium text-accent-ink hover:underline"
+      data-testid="event-incident-link"
+    >
+      {t('events.incidentLink', { id: ev.incident_id })}
+    </Link>
+  );
+}
 
 export function EventKindLabel({ kind }: { kind: NmEvent['kind'] }) {
   const { t } = useTranslation();
@@ -240,11 +256,16 @@ export function EventSource({ ev }: { ev: NmEvent }) {
   );
 }
 
-/** [if-noise] The message of an event; a flapping row is described in the UI language. */
+/**
+ * [if-noise] The message of an event; a flapping row is described in the UI language.
+ * [grouping] `notification_held` / `alert_grouped` lines are built from their columns.
+ */
 export function useEventMessage() {
   const { t } = useTranslation();
   const localize = useLocalizeMessage();
   return (ev: NmEvent): string => {
+    const grouping = groupingEventText(t, ev);
+    if (grouping !== null) return grouping;
     if (ev.kind !== 'sensor_flapping') return localize(ev.message);
     const status = ev.new_status ? t(`status.${ev.new_status}`) : '';
     return t(ev.flap_end ? 'noise.flapEnded' : 'noise.flapOngoing', {

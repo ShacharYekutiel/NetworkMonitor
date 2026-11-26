@@ -7,6 +7,7 @@ export type MenuIconKey =
   | 'home'
   | 'assistant'
   | 'events'
+  | 'deviceIncidents'
   | 'logs'
   | 'map'
   | 'flows'
@@ -53,6 +54,13 @@ export function menuSections({ isAdmin, features: f }: Ctx): MenuSection[] {
             icon: 'assistant',
           },
         { key: 'events', to: '/events', label: 'nav.events', icon: 'events', badge: 'down' },
+        // [grouping] alerts: device incidents (every user; acknowledging is for admins)
+        {
+          key: 'deviceIncidents',
+          to: '/device-incidents',
+          label: 'nav.deviceIncidents',
+          icon: 'deviceIncidents',
+        },
         ingestOn(f as Features) && { key: 'logs', to: '/logs', label: 'nav.logs', icon: 'logs' },
         { key: 'map', to: '/topology', label: 'nav.map', icon: 'map' },
         on(f.flows) && { key: 'flows', to: '/flows', label: 'nav.flows', icon: 'flows' },

@@ -22,6 +22,8 @@ import {
   type ColumnSpec,
 } from './kitTable';
 import { useEntityMenu } from './treemenu/TreeContextMenu';
+import { PendingLine, showsPending } from './alerts/PendingNotification';
+import { IncidentIcon } from './icons';
 
 const boxCls = CHECKBOX;
 
@@ -181,6 +183,18 @@ export function SensorTable({
               <StatusBadge status={s.status} />
               {s.acknowledgement && <AckBadge ack={s.acknowledgement} compact />}
               {s.in_maintenance && <MaintenanceBadge compact />}
+              {/* [grouping] a listed member of an active device incident */}
+              {s.device_incident_id ? (
+                <Link
+                  to={`/device-incidents/${s.device_incident_id}`}
+                  className="inline-flex text-accent-ink"
+                  title={t('di.covered', { id: s.device_incident_id })}
+                  aria-label={t('di.covered', { id: s.device_incident_id })}
+                  data-testid="sensor-incident-icon"
+                >
+                  <IncidentIcon size={13} />
+                </Link>
+              ) : null}
             </span>
           </td>
         );
@@ -232,7 +246,21 @@ export function SensorTable({
             title={localize(s.status_message)}
             data-testid="sensor-message"
           >
-            <StatusMessage message={s.status_message} status={s.status} deviceId={s.device_id} />
+            {/* [grouping] the held notification above the message, with its countdown */}
+            {showsPending(s) ? (
+              <span className="grid min-w-0">
+                <PendingLine pending={s.pending_notification} compact />
+                <span className="truncate">
+                  <StatusMessage
+                    message={s.status_message}
+                    status={s.status}
+                    deviceId={s.device_id}
+                  />
+                </span>
+              </span>
+            ) : (
+              <StatusMessage message={s.status_message} status={s.status} deviceId={s.device_id} />
+            )}
           </td>
         );
       case 'lastCheck':
