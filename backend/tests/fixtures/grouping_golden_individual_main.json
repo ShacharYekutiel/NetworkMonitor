@@ -1,0 +1,1222 @@
+{
+ "escalation/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Message</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.escalation",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "escalation",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] ESCALATION DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "ESCALATION: DOWN: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "up → down"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Message",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         },
+         {
+          "title": "Stage",
+          "value": "Escalation"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] ESCALATION DOWN: core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> DOWN\n<b>Previous status:</b> UP\n<b>Message:</b> Host unreachable\n<b>Time:</b> 2026-11-25T10:00:00Z\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rule:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] ESCALATION DOWN: core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "escalation/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">הודעה</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.escalation",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "escalation",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] הסלמה DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "הסלמה: תקלה: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקין → תקלה"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "הודעה",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         },
+         {
+          "title": "שלב",
+          "value": "הסלמה"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] הסלמה DOWN: core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקלה\n<b>סטטוס קודם:</b> תקין\n<b>הודעה:</b> Host unreachable\n<b>זמן:</b> 2026-11-25T10:00:00Z\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כלל:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] הסלמה DOWN: core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "problem/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Message</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "DOWN: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "up → down"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Message",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] DOWN: core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> DOWN\n<b>Previous status:</b> UP\n<b>Message:</b> Host unreachable\n<b>Time:</b> 2026-11-25T10:00:00Z\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rule:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] DOWN: core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "problem/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">הודעה</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] תקלה: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "תקלה: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקין → תקלה"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "הודעה",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] תקלה: core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקלה\n<b>סטטוס קודם:</b> תקין\n<b>הודעה:</b> Host unreachable\n<b>זמן:</b> 2026-11-25T10:00:00Z\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כלל:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] תקלה: core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "problem_maint/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Message</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": true,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] DOWN (after maintenance): core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "DOWN (after maintenance): core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "up → down"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Message",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] DOWN (after maintenance): core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> DOWN\n<b>Previous status:</b> UP\n<b>Message:</b> Host unreachable\n<b>Time:</b> 2026-11-25T10:00:00Z\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rule:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] DOWN (after maintenance): core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "problem_maint/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">הודעה</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": true,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] תקלה (לאחר תחזוקה): core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "תקלה (לאחר תחזוקה): core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקין → תקלה"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "הודעה",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] תקלה (לאחר תחזוקה): core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקלה\n<b>סטטוס קודם:</b> תקין\n<b>הודעה:</b> Host unreachable\n<b>זמן:</b> 2026-11-25T10:00:00Z\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כלל:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] תקלה (לאחר תחזוקה): core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "problem_sev/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Severity</th><td style=\"padding:4px 12px\">Critical</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Message</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "severity": "critical",
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": null
+  },
+  "subject": "[NetworkMonitor] DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "DOWN: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "up → down"
+         },
+         {
+          "title": "Severity",
+          "value": "Critical"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Message",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nSeverity: Critical\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\n",
+  "tg_html": "<b>[NetworkMonitor] DOWN: core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> DOWN\n<b>Severity:</b> Critical\n<b>Previous status:</b> UP\n<b>Message:</b> Host unreachable\n<b>Time:</b> 2026-11-25T10:00:00Z\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rule:</b> All down",
+  "tg_plain": "[NetworkMonitor] DOWN: core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nSeverity: Critical\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down"
+ },
+ "problem_sev/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">חומרה</th><td style=\"padding:4px 12px\">קריטית</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">הודעה</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "severity": "critical",
+   "stage": "problem",
+   "time": "2026-11-25T10:00:00Z",
+   "url": null
+  },
+  "subject": "[NetworkMonitor] תקלה: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "תקלה: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקין → תקלה"
+         },
+         {
+          "title": "חומרה",
+          "value": "קריטית"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "הודעה",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nחומרה: קריטית\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\n",
+  "tg_html": "<b>[NetworkMonitor] תקלה: core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקלה\n<b>חומרה:</b> קריטית\n<b>סטטוס קודם:</b> תקין\n<b>הודעה:</b> Host unreachable\n<b>זמן:</b> 2026-11-25T10:00:00Z\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כלל:</b> All down",
+  "tg_plain": "[NetworkMonitor] תקלה: core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nחומרה: קריטית\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down"
+ },
+ "recovery/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:05:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 992,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "",
+   "new_status": "up",
+   "old_status": "down",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "recovery",
+   "time": "2026-11-25T10:05:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] UP: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Good",
+        "size": "Medium",
+        "text": "RECOVERED: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "down → up"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: UP\nPrevious status: DOWN\nTime: 2026-11-25T10:05:00Z\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] UP: core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> UP\n<b>Previous status:</b> DOWN\n<b>Time:</b> 2026-11-25T10:05:00Z\n<b>Rule:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] UP: core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: UP\nPrevious status: DOWN\nTime: 2026-11-25T10:05:00Z\nRule: All down\nOpen in NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "recovery/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:05:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table><p><a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.status_changed",
+   "event_id": 992,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "",
+   "new_status": "up",
+   "old_status": "down",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "recovery",
+   "time": "2026-11-25T10:05:00Z",
+   "url": "http://netmon.local:8080/sensors/7"
+  },
+  "subject": "[NetworkMonitor] תקין: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/sensors/7"
+       }
+      ],
+      "body": [
+       {
+        "color": "Good",
+        "size": "Medium",
+        "text": "חזר לתקין: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקלה → תקין"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקין\nסטטוס קודם: תקלה\nזמן: 2026-11-25T10:05:00Z\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7\n",
+  "tg_html": "<b>[NetworkMonitor] תקין: core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקין\n<b>סטטוס קודם:</b> תקלה\n<b>זמן:</b> 2026-11-25T10:05:00Z\n<b>כלל:</b> All down\n<a href=\"http://netmon.local:8080/sensors/7\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] תקין: core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקין\nסטטוס קודם: תקלה\nזמן: 2026-11-25T10:05:00Z\nכלל: All down\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/sensors/7"
+ },
+ "reminder/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Status</th><td style=\"padding:4px 12px\">DOWN</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Previous status</th><td style=\"padding:4px 12px\">UP</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Message</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rule</th><td style=\"padding:4px 12px\">All down</td></tr></table></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.reminder",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "reminder",
+   "time": "2026-11-25T10:00:00Z",
+   "url": null
+  },
+  "subject": "[NetworkMonitor] REMINDER DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "REMINDER: DOWN: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Status",
+          "value": "up → down"
+         },
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Sensor",
+          "value": "Ping"
+         },
+         {
+          "title": "Message",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rule",
+          "value": "All down"
+         },
+         {
+          "title": "Stage",
+          "value": "Reminder"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Sensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down\n",
+  "tg_html": "<b>[NetworkMonitor] REMINDER DOWN: core-sw / Ping</b>\n<b>Sensor:</b> Ping (ping)\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n<b>Status:</b> DOWN\n<b>Previous status:</b> UP\n<b>Message:</b> Host unreachable\n<b>Time:</b> 2026-11-25T10:00:00Z\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rule:</b> All down",
+  "tg_plain": "[NetworkMonitor] REMINDER DOWN: core-sw / Ping\n\nSensor: Ping (ping)\nDevice: core-sw (10.0.0.2)\nGroup: Default\nStatus: DOWN\nPrevious status: UP\nMessage: Host unreachable\nTime: 2026-11-25T10:00:00Z\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nRule: All down"
+ },
+ "reminder/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><td style=\"padding:4px 12px\">Ping (ping)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><td style=\"padding:4px 12px\">תקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">סטטוס קודם</th><td style=\"padding:4px 12px\">תקין</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">הודעה</th><td style=\"padding:4px 12px\">Host unreachable</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:00Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כלל</th><td style=\"padding:4px 12px\">All down</td></tr></table></body></html>",
+  "payload": {
+   "ack_url": null,
+   "after_flapping": false,
+   "after_maintenance": false,
+   "device": {
+    "host": "10.0.0.2",
+    "id": 3,
+    "name": "core-sw"
+   },
+   "event": "sensor.reminder",
+   "event_id": 991,
+   "group": {
+    "id": 1,
+    "name": "Default"
+   },
+   "message": "Host unreachable",
+   "new_status": "down",
+   "old_status": "up",
+   "problem_since": "2026-11-25T10:00:00Z",
+   "rule": {
+    "id": 2,
+    "name": "All down"
+   },
+   "sensor": {
+    "id": 7,
+    "name": "Ping",
+    "type": "ping"
+   },
+   "stage": "reminder",
+   "time": "2026-11-25T10:00:00Z",
+   "url": null
+  },
+  "subject": "[NetworkMonitor] תזכורת DOWN: core-sw / Ping",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "תזכורת: תקלה: core-sw / Ping",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "סטטוס",
+          "value": "תקין → תקלה"
+         },
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "חיישן",
+          "value": "Ping"
+         },
+         {
+          "title": "הודעה",
+          "value": "Host unreachable"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כלל",
+          "value": "All down"
+         },
+         {
+          "title": "שלב",
+          "value": "תזכורת"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "חיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down\n",
+  "tg_html": "<b>[NetworkMonitor] תזכורת DOWN: core-sw / Ping</b>\n<b>חיישן:</b> Ping (ping)\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n<b>סטטוס:</b> תקלה\n<b>סטטוס קודם:</b> תקין\n<b>הודעה:</b> Host unreachable\n<b>זמן:</b> 2026-11-25T10:00:00Z\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כלל:</b> All down",
+  "tg_plain": "[NetworkMonitor] תזכורת DOWN: core-sw / Ping\n\nחיישן: Ping (ping)\nהתקן: core-sw (10.0.0.2)\nקבוצה: Default\nסטטוס: תקלה\nסטטוס קודם: תקין\nהודעה: Host unreachable\nזמן: 2026-11-25T10:00:00Z\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nכלל: All down"
+ }
+}

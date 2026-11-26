@@ -540,5 +540,7 @@ async def delete_rule(rule_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -
     )
     await session.delete(r)
     await session.commit()
+    if rt.alerts is not None:  # [grouping] members without a rule are dropped
+        await rt.alerts.members_changed(None)
     rt.config_changed("alert_rule", rule_id, "deleted")
     return Response(status_code=204)

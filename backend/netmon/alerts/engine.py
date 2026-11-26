@@ -506,9 +506,20 @@ class AlertEngine:
     # ---------------------------------------------------------------- loop
     async def recover_inflight(self) -> int:
         """Startup: rows whose send was interrupted by the previous process (marker still
-        set) are re-armed, so every notification is delivered at least once."""
+        set) are re-armed, so every notification is delivered at least once.
+
+        Only markers of the previous process: a pass of this process that is sending right
+        now (e.g. `idle()` before the loop started) is waited for, so its markers are never
+        taken for interrupted ones (an incident message would be sent twice)."""
+        while True:
+            while self._passes_in_flight:
+                await self._no_passes.wait()
+            await self._lock.acquire()
+            if not self._passes_in_flight:
+                break
+            self._lock.release()
         now = self.rt.clock.now()
-        async with self._lock:
+        try:
             async with self.rt.sessionmaker() as session:
                 n_inc = await _recover_incidents(session, now)  # [grouping] before the rows
                 res = await session.execute(
@@ -532,6 +543,8 @@ class AlertEngine:
                     {"now": now},
                 )
                 await session.commit()
+        finally:
+            self._lock.release()
         n = res.rowcount or 0
         if n:
             log.warning("Re-armed %d notification(s) interrupted by a restart", n)
@@ -1126,6 +1139,24 @@ class AlertEngine:
             return False
 
     # ---------------------------------------------------------------- [grouping]
+    async def members_changed(self, device_ids: list[int] | None = None) -> None:
+        """A rule or a sensor was deleted: the notified incidents (of the devices) evaluate
+        their members again now (a member without rows is dropped; no members -> closed)."""
+        now = self.rt.clock.now()
+        cond = "" if device_ids is None else " AND device_id = ANY(:d)"
+        async with self._lock:
+            async with self.rt.sessionmaker() as session:
+                await session.execute(
+                    text(
+                        "UPDATE device_incidents SET recovery_check_at = :now, updated_at = now() "
+                        "WHERE state IN ('notified','partially_recovered')"  # noqa: S608
+                        f"{cond}"
+                    ),
+                    {"now": now, **({} if device_ids is None else {"d": list(device_ids)})},
+                )
+                await session.commit()
+        self.notify()
+
     async def grouping_changed(self, device_ids: list[int] | set[int] | None) -> None:
         """The resolved grouping of some devices (None: all) may have changed (global switch,
         group / device override, a move in the tree): collecting incidents of devices whose
@@ -1794,11 +1825,11 @@ async def _recover_incidents(session: Any, now: datetime) -> int:
                 ),
                 {"i": i.id, "now": now},
             )
-        elif stage == "incident_update":
+        elif stage == "incident_update":  # (the update only follows "multiple problems")
             await session.execute(
                 text(
-                    "UPDATE device_incidents SET update_sent_at = NULL, update_due_at = :now "
-                    "WHERE id = :i AND update_sent_at = sending_since"
+                    "UPDATE device_incidents SET update_sent_at = NULL, update_due_at = :now, "
+                    "kind = 'multiple_problems' WHERE id = :i AND update_sent_at = sending_since"
                 ),
                 {"i": i.id, "now": now},
             )

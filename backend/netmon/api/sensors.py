@@ -586,7 +586,10 @@ async def bulk_delete(body: BulkDeleteIn, _: Admin, rt: RT, session: DB, ctx: Au
             if dev is not None and s.type not in (dev.event_sensor_optout or []):
                 dev.event_sensor_optout = [*(dev.event_sensor_optout or []), s.type]
         await session.delete(s)
+    devices = sorted({s.device_id for s in rows})
     await session.commit()
+    if rt.alerts is not None:  # [grouping] deleted members are dropped from their incidents
+        await rt.alerts.members_changed(devices)
     if rt.scheduler:
         for sensor_id in ids:
             rt.scheduler.remove(sensor_id)
@@ -711,8 +714,11 @@ async def delete_sensor(sensor_id: int, _: Admin, rt: RT, session: DB, ctx: Audi
         dev = await session.get(Device, s.device_id)
         if dev is not None and s.type not in (dev.event_sensor_optout or []):
             dev.event_sensor_optout = [*(dev.event_sensor_optout or []), s.type]
+    device_id = s.device_id
     await session.delete(s)
     await session.commit()
+    if rt.alerts is not None:  # [grouping] a deleted member is dropped from its incident
+        await rt.alerts.members_changed([device_id])
     if rt.scheduler:
         rt.scheduler.remove(sensor_id)
     rt.spawn(delete_sensor_measurements(rt, [sensor_id]))
