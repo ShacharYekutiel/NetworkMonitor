@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { OverviewMapNode } from '../api/premium';
-import { edgePath, elapsed, layoutMap, MAP_LABEL, MAP_TILE, mapIcon } from './homeMap';
+import {
+  edgePath,
+  elapsed,
+  layoutMap,
+  MAP_FIT_BELOW,
+  MAP_LABEL,
+  MAP_LABEL_HALF,
+  MAP_TILE,
+  mapFit,
+  mapIcon,
+} from './homeMap';
 
 const node = (
   id: string,
@@ -90,5 +100,41 @@ describe('home map layout', () => {
     expect(elapsed('2026-11-16T10:56:49Z', now)).toEqual({ clock: '1:03:11' });
     expect(elapsed('2026-11-10T12:00:00Z', now)).toEqual({ days: 6 });
     expect(elapsed(null, now)).toBeNull();
+  });
+});
+
+describe('[1.6.0] home map fits a phone-width hero', () => {
+  const chain = [
+    node('internet', null, { kind: 'internet', role: 'internet' }),
+    node('g1', 'internet'),
+  ];
+  const wide = [
+    node('internet', null, { kind: 'internet', role: 'internet' }),
+    ...['a', 'b', 'c', 'd', 'e'].map((id) => node(id, 'internet')),
+  ];
+
+  it('a single chain laid out at the hero width needs no scaling (264 / 294 px heroes)', () => {
+    for (const w of [264, 294]) {
+      const l = layoutMap(chain, [], { minWidth: w });
+      expect(l.width).toBe(w);
+      expect(mapFit(l, w).scale).toBe(1);
+    }
+  });
+
+  it('a wider map is scaled so the layout and its outer labels fit exactly', () => {
+    const w = 264;
+    const l = layoutMap(wide, [], { minWidth: w });
+    const { scale, span } = mapFit(l, w);
+    expect(l.width).toBe(5 * 132);
+    expect(span).toBe(l.width + 2 * (MAP_LABEL_HALF - 66)); // first leaf at 66: its label hangs out
+    expect(scale).toBeCloseTo(w / span, 6);
+    expect(span * scale).toBeLessThanOrEqual(w + 1e-9);
+  });
+
+  it('from MAP_FIT_BELOW up (desktop) and before the width is known: unchanged (scale 1)', () => {
+    const l = layoutMap(wide, [], { minWidth: 320 });
+    expect(mapFit(l, MAP_FIT_BELOW).scale).toBe(1);
+    expect(mapFit(l, 1000).scale).toBe(1);
+    expect(mapFit(l, 0).scale).toBe(1);
   });
 });

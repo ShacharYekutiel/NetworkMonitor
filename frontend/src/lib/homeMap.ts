@@ -115,6 +115,26 @@ export function layoutMap(
   };
 }
 
+/** Below this hero width (phones) the map is scaled down to fit instead of scrolling sideways. */
+export const MAP_FIT_BELOW = 600;
+/** Half the widest label under a tile (HomeMap NodeTile caption: max 160px, centred on the tile). */
+export const MAP_LABEL_HALF = 80;
+
+/**
+ * [1.6.0] The scale that fits the whole map, labels included, into a hero `width` px wide: 1 on
+ * wide screens (from MAP_FIT_BELOW up the hero keeps its sideways scroll) and when it already fits.
+ * `span` is the width that has to fit: the layout plus what a label hangs out past its edges.
+ */
+export function mapFit(layout: MapLayout, width: number): { scale: number; span: number } {
+  const xs = layout.nodes.map((p) => p.x);
+  const over = xs.length
+    ? Math.max(0, MAP_LABEL_HALF - Math.min(...xs), Math.max(...xs) + MAP_LABEL_HALF - layout.width)
+    : 0;
+  const span = layout.width + 2 * over;
+  if (width <= 0 || width >= MAP_FIT_BELOW) return { scale: 1, span };
+  return { scale: Math.min(1, width / span), span };
+}
+
 /** Parent bottom (under its caption) -> a bus line above the child -> child top, rounded corners. */
 export function edgePath(a: { x: number; y: number }, b: { x: number; y: number }): string {
   const y0 = a.y + MAP_TILE / 2 + MAP_LABEL + 6;
