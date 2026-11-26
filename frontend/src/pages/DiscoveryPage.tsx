@@ -396,6 +396,12 @@ function ProfileModal({
     m.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, profile]);
+  // [1.6.0] Opened before the tree had loaded, the target group stayed empty and Save did nothing
+  // (no request, no message): the first group becomes the default as soon as the tree is there.
+  useEffect(() => {
+    if (open && !profile && groupId === null && tree.data?.groups.length)
+      setGroupId(tree.data.groups[0].id);
+  }, [open, profile, groupId, tree.data]);
 
   const m = useMutation({
     mutationFn: (body: DiscoveryProfileInput) =>
