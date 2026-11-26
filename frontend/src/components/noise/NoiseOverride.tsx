@@ -3,6 +3,7 @@
 // applies and where it comes from, the quick-action dialog and the sensor bulk dialog.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../../api/endpoints';
 import {
@@ -30,10 +31,8 @@ import {
 import { useToast } from '../toast';
 import { Button, Card, ErrorBox, Field, Input, Modal, Select, TAG, TAG_TONE, cx } from '../ui';
 
-type TFn = (k: string, o?: Record<string, unknown>) => string;
-
 /** "On" / "Off" / "3" / "120 s" */
-function valueText(t: TFn, key: NoiseKey, value: boolean | number): string {
+function valueText(t: TFunction, key: NoiseKey, value: boolean | number): string {
   if (key === 'debounce' || key === 'flap')
     return t(value ? 'noiseOv.value.on' : 'noiseOv.value.off');
   if (key === 'debounce_min_s') return t('noiseOv.seconds', { count: Number(value) });
@@ -42,7 +41,7 @@ function valueText(t: TFn, key: NoiseKey, value: boolean | number): string {
 
 /** "set on this sensor" / "from device “sw-1”" / "global setting" */
 export function sourceText(
-  t: TFn,
+  t: TFunction,
   r: NoiseResolved<boolean | number>,
   self: NoiseLevel,
   selfId?: number,
@@ -63,7 +62,7 @@ const KEY_LABEL: Record<NoiseKey, string> = {
 };
 
 function nowHint(
-  t: TFn,
+  t: TFunction,
   eff: EffectiveEventNoise | null | undefined,
   key: NoiseKey,
   self: NoiseLevel,
