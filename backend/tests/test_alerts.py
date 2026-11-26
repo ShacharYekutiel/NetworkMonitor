@@ -227,6 +227,7 @@ async def test_alert_rules_api_and_firing(
         "repeat_every_s": None,
         "ai_note": False,  # [3b]
         "severities": [],  # [severity] [] = all
+        "grouping_mode": None,  # [grouping] null = the global mode
         "created_at": rule["created_at"],
         "updated_at": rule["updated_at"],
     }
