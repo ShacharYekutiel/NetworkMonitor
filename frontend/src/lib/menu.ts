@@ -128,7 +128,10 @@ export const MENU_PIN_KEY = 'netmon.menu.pinned';
 export const MENU_TAB_KEY = 'netmon.menu.tab';
 export type MenuTab = 'screens' | 'inventory';
 
-/** Remembered per browser; storage may be unavailable (private mode, blocked). */
+/**
+ * [1.6.0 prefs] The menu state follows the account (`menu.pinned`, `menu.tab`); this browser's
+ * old values are read once for the adoption (and signed out). Storage may be unavailable.
+ */
 export function readPinned(storage: Pick<Storage, 'getItem'> | undefined = safeStorage()): boolean {
   try {
     return storage?.getItem(MENU_PIN_KEY) === '1';
@@ -166,6 +169,29 @@ export function writeMenuTab(
     storage?.setItem(MENU_TAB_KEY, tab);
   } catch {
     /* ignore */
+  }
+}
+
+/** [1.6.0 prefs] The pre-1.6.0 browser values (undefined when this browser never chose). */
+export function legacyPinned(
+  storage: Pick<Storage, 'getItem'> | undefined = safeStorage(),
+): boolean | undefined {
+  try {
+    const v = storage?.getItem(MENU_PIN_KEY);
+    return v === '1' ? true : v === '0' ? false : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function legacyMenuTab(
+  storage: Pick<Storage, 'getItem'> | undefined = safeStorage(),
+): MenuTab | undefined {
+  try {
+    const v = storage?.getItem(MENU_TAB_KEY);
+    return v === 'inventory' || v === 'screens' ? v : undefined;
+  } catch {
+    return undefined;
   }
 }
 

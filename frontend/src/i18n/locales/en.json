@@ -49,6 +49,9 @@
     "light": "Light",
     "dark": "Dark"
   },
+  "prefs": {
+    "saveFailed": "Could not save your view settings to your account; the previous setting is back."
+  },
   "live": {
     "open": "Live",
     "connecting": "Connecting…",

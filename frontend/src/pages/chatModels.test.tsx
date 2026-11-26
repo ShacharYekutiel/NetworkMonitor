@@ -50,13 +50,30 @@ function wrap(children: ReactNode) {
   );
 }
 
-const baseRoutes: Route = (url) => {
+// [1.6.0 prefs] the account's preferences (the model choice is kept there)
+let account: Record<string, unknown> = {};
+const me = () => ({
+  user: {
+    id: 7,
+    username: 'admin',
+    role: 'admin',
+    language: 'en',
+    is_active: true,
+    preferences: { ...account },
+  },
+});
+
+const baseRoutes: Route = (url, init) => {
   if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
-  if (url.startsWith('/api/auth/me'))
-    return {
-      status: 200,
-      body: { user: { id: 7, username: 'admin', role: 'admin', language: 'en', is_active: true } },
-    };
+  if (url.startsWith('/api/auth/me') && init?.method === 'PATCH') {
+    const p = (JSON.parse(String(init.body)) as { preferences: Record<string, unknown> })
+      .preferences;
+    for (const [k, v] of Object.entries(p))
+      if (v === null) delete account[k];
+      else account[k] = v;
+    return { status: 200, body: me() };
+  }
+  if (url.startsWith('/api/auth/me')) return { status: 200, body: me() };
   if (url.startsWith('/api/settings/public'))
     return {
       status: 200,
@@ -80,6 +97,7 @@ const month = {
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   localStorage.clear();
+  account = {};
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -222,11 +240,11 @@ describe('[3b owner] model choice in the chat', () => {
           body: { error: { code: 'assistant_busy', message: 'busy', details: null } },
         };
       }
-      return baseRoutes(url);
+      return baseRoutes(url, init);
     };
   }
 
-  it('defaults to the main model, sends model_id and remembers the choice per user', async () => {
+  it('defaults to the main model, sends model_id and remembers the choice in the account', async () => {
     const asked: Record<string, unknown>[] = [];
     mockFetch(chatRoutes(asked));
     const view = render(wrap(<AssistantPage />));
@@ -237,7 +255,8 @@ describe('[3b owner] model choice in the chat', () => {
       'Claude Haiku 5.5',
     ]);
     fireEvent.change(select, { target: { value: LIGHT } });
-    await waitFor(() => expect(localStorage.getItem(chatModelKey(7))).toBe(LIGHT));
+    await waitFor(() => expect(account['assistant.chat_model']).toBe(LIGHT));
+    expect(localStorage.getItem(chatModelKey(7))).toBeNull();
     fireEvent.change(screen.getByTestId('question'), {
       target: { value: 'Which devices are down?' },
     });
@@ -254,8 +273,26 @@ describe('[3b owner] model choice in the chat', () => {
     );
   });
 
+  it("adopts this browser's pre-1.6.0 choice once into an account without one", async () => {
+    localStorage.setItem(chatModelKey(7), LIGHT);
+    mockFetch(chatRoutes([]));
+    const view = render(wrap(<AssistantPage />));
+    await waitFor(() =>
+      expect((screen.getByTestId('chat-model') as HTMLSelectElement).value).toBe(LIGHT),
+    );
+    await waitFor(() => expect(account['assistant.chat_model']).toBe(LIGHT));
+    view.unmount();
+    // the account changes elsewhere: the browser value is not read again
+    account['assistant.chat_model'] = MAIN;
+    mockFetch(chatRoutes([]));
+    render(wrap(<AssistantPage />));
+    await waitFor(() =>
+      expect((screen.getByTestId('chat-model') as HTMLSelectElement).value).toBe(MAIN),
+    );
+  });
+
   it('a remembered model that is no longer allowed falls back to the main model', async () => {
-    localStorage.setItem(chatModelKey(7), 'us.anthropic.claude-removed-v1:0');
+    account['assistant.chat_model'] = 'us.anthropic.claude-removed-v1:0';
     mockFetch(chatRoutes([]));
     render(wrap(<AssistantPage />));
     await waitFor(() =>

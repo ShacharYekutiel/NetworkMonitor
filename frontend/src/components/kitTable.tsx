@@ -1,4 +1,4 @@
-// Shared data-table behaviour (kit): movable and resizable columns remembered per browser and per
+// Shared data-table behaviour (kit): movable and resizable columns remembered per account and per
 // table, a pinned actions column at the end edge, and the "Columns" popover (show / move / reset).
 // Logical properties only, so Hebrew mirrors the edges and the drag directions.
 import {
@@ -12,15 +12,20 @@ import {
   type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAccountPref } from '../hooks/prefs';
+import { tablePrefKey } from '../lib/prefs';
 import {
   dropColumn,
   dropSide,
+  EMPTY_LAYOUT,
+  isEmptyLayout,
   isMovable,
   isResizable,
   keyResize,
   loadLayout,
   minWidthOf,
   moveColumn,
+  normalizeLayout,
   orderColumns,
   resizedWidth,
   saveLayout,
@@ -51,22 +56,40 @@ export type ColumnLayout<C extends ColumnSpec = ColumnSpec> = {
   setDrag: (d: Drag | null) => void;
 };
 
-/** Column order and widths of one table, remembered in localStorage (`netmon.table.<id>`). */
+/**
+ * Column order and widths of one table. [1.6.0 prefs] They follow the account (`table.<id>`);
+ * this browser's pre-1.6.0 choice (`netmon.table.<id>`) is adopted once.
+ */
 export function useColumnLayout<C extends ColumnSpec>(
   tableId: string,
   specs: C[],
 ): ColumnLayout<C> {
-  const [layout, setLayout] = useState<TableLayout>(() => loadLayout(tableId));
+  const [saved, save] = useAccountPref<TableLayout>(tablePrefKey(tableId), EMPTY_LAYOUT, {
+    normalize: normalizeLayout,
+    toStored: (v) => (isEmptyLayout(v) ? null : normalizeLayout(v)),
+    legacy: {
+      read: () => {
+        const l = loadLayout(tableId);
+        return isEmptyLayout(l) ? undefined : l;
+      },
+      write: (v) => saveLayout(tableId, v),
+    },
+  });
+  // a width being dragged is shown at once but saved only when the drag ends
+  const [draft, setDraft] = useState<TableLayout | null>(null);
+  const layout = draft ?? saved;
   const [drag, setDrag] = useState<Drag | null>(null);
   const latest = useRef(layout);
   latest.current = layout;
   const commit = useCallback(
     (next: TableLayout, persist = true) => {
       latest.current = next;
-      setLayout(next);
-      if (persist) saveLayout(tableId, next);
+      if (persist) {
+        setDraft(null);
+        save(next);
+      } else setDraft(next);
     },
-    [tableId],
+    [save],
   );
   const columns = useMemo(() => orderColumns(specs, layout.order), [specs, layout.order]);
   const specOf = (id: string) => specs.find((c) => c.id === id);

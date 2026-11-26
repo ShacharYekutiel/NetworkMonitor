@@ -13,6 +13,8 @@ import { endpoints } from '../api/endpoints';
 import type { Language, User } from '../api/types';
 import { setLanguage, storedLanguage } from '../i18n';
 import { writeSkip } from '../lib/sso';
+import { PrefsProvider } from './prefs';
+import { ThemeAccountSync } from './theme';
 
 export type BootState = 'loading' | 'setup' | 'anonymous' | 'authenticated' | 'error';
 
@@ -127,7 +129,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [state, user, bootError, signedIn, logout, expire],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {/* [1.6.0 prefs] the account's UI preferences (and the theme that follows them) */}
+      <PrefsProvider user={user} setUser={setUserState}>
+        <ThemeAccountSync />
+        {children}
+      </PrefsProvider>
+    </Ctx.Provider>
+  );
 }
 
 async function applyPreLoginLanguage(): Promise<void> {
