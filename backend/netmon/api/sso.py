@@ -32,7 +32,7 @@ from netmon.services import settings as settings_svc
 from netmon.services.audit import AuditCtx
 from netmon.services.auth import cookie_secure, session_token, set_session_cookie
 from netmon.services.features import require
-from netmon.services.serialize import iso, now_utc, user_out
+from netmon.services.serialize import iso, me_out, now_utc
 
 log = logging.getLogger("netmon.api.sso")
 router = APIRouter()
@@ -146,7 +146,7 @@ async def kerberos_login(request: Request, rt: RT, session: DB) -> Response:
     headers = {}
     if accepted.out_token:
         headers["WWW-Authenticate"] = "Negotiate " + base64.b64encode(accepted.out_token).decode()
-    resp = JSONResponse({"user": user_out(user)}, headers=headers)
+    resp = JSONResponse({"user": me_out(user)}, headers=headers)
     set_session_cookie(resp, session_token(rt, user, am="kerberos"), _secure(request, rt))
     return resp
 

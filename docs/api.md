@@ -17,9 +17,13 @@ Items marked **[severity]** (alert severity: levels, mapping, overrides, filters
 specified in [§ Alert severity](#severity-alert-severity).
 Items marked **[tree-move]** (moving devices and groups between groups, single and bulk) are specified in
 [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
+Items marked **[profiles]** (release 1.6.0: connection profiles for SNMP and SSH credentials) are specified in
+[§ Connection profiles](#profiles-connection-profiles).
 Items marked **[if-noise]** (sensor event debounce and flapping collapse, noisiest sensors, important-port
 criteria and per-port importance, apply-template port filters) are specified in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
+Items marked **[prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
+`preferences`) are specified in [§ Account UI preferences](#prefs-account-ui-preferences).
 Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device incidents, grouping overrides, rule
 grouping mode, incident notifications, pending-notification visibility) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
 Items marked **[existing]** (release 1.8.0: existing problems when an alert rule is created or enabled — preview, summary,
@@ -265,7 +269,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/me` | viewer | — | `200 {"user": User}` |
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
-| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he"}` (any subset) | `200 {"user": User}` |
+| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -928,6 +932,8 @@ Request:
     `snmp_credentials = null` (inherit). Otherwise the device gets its own copy of `C` with `timeout_s = 2`,
     `retries = 1`. So importing into a different group than the scan's, or after the group's credentials
     changed, or with an `snmp_port` override, gives the device its own (working) credentials.
+    **[profiles] 1.6.0:** this rule (and the profile link) applies only to items with `save_snmp: true`;
+    omitted / `false` → `snmp_credentials = null` (inherit), see [§ \[profiles\] Discovery](#profiles-discovery).
   - Apply the template (same code as apply-template; ping is never probed).
   - Set `discovery_results.imported_device_id`.
   - Broadcast one `config.changed` `{"entity":"device","action":"created"}` per device.
@@ -3391,11 +3397,257 @@ top level) and `device.move` (entity = the device with `device_id`, `changes: {"
 **WebSocket**: `config.changed` `{entity: "group" | "device", id, action: "updated"}` for every moved item, as for
 the single edits.
 
+## [profiles] Connection profiles
+
+Release 1.6.0. Table semantics, resolution order and the migration: [data-model.md § Connection profiles](data-model.md#profiles-connection-profiles-release-160).
+Work split and open questions: [connection-profiles.md](connection-profiles.md). Always available (no feature
+toggle). UI name "Connection profiles" / "פרופילי חיבור".
+
+**Backward compatibility rule.** Every change below is additive. A request that does not use the new fields
+behaves exactly as before 1.6.0 (details in [Groups and devices](#profiles-groups-and-devices)); responses only
+gain keys.
+
+### [profiles] Permissions
+| Who | Sees | Can |
+|---|---|---|
+| admin (session or admin token) | profiles with their non-secret fields, `*_set` flags, usage | create, edit, delete, test, assign, restore saved manual settings, copy into manual |
+| viewer (session or viewer token) | **only the profile id and name**, embedded in `Group` / `Device` (`snmp_profile_name`, `effective_snmp.profile_name`, …). Every `/api/connection-profiles*` endpoint → `403 forbidden` | nothing |
+
+There is no operator role (roles are `admin` and `viewer`); every non-admin follows the viewer rule. Secrets are
+write-only for **every** role, admins included ([Secret fields](#secret-fields)). A node in mode `profile` has
+`snmp_credentials` / `ssh_credentials` = `null` (also when it keeps dormant manual data, see below), so a
+viewer sees no field of the profile's data and nothing of the dormant data (a viewer still sees the non-secret
+fields of **manual** credentials, as before).
+
+### [profiles] Errors
+| HTTP | code | When |
+|---|---|---|
+| 409 | `conflict` | a profile of the same kind already has this name, case-insensitive (`details`: `[{"field": "name"}]`) |
+| 409 | `profile_in_use` | `DELETE` of a referenced profile (`details`: `[{"groups": 2, "devices": 14, "discovery_profiles": 1}]`) |
+| 422 | `profile_kind_mismatch` | a profile of the wrong kind is given (`details`: `[{"loc": ["body", "ssh_profile_id"], "expected": "ssh", "actual": "snmp"}]`) |
+| 422 | `validation_error` | unknown profile id (`loc` of the field, `msg` `"unknown profile"`); `snmp_profile_id` together with a non-null `snmp_credentials` (same for ssh); `kind` changed on PATCH; credential validation as for the manual credentials |
+| 422 | `invalid_private_key` | SSH profile key cannot be read ([3]) |
+| 502 | `snmp_error` / `ssh_error` | a profile test failed (as the device tests; `message` never contains a secret) |
+
+### [profiles] Types
+```ts
+type CredentialKind = "snmp" | "ssh";                    // future kinds are added here
+type CredentialMode = "inherit" | "profile" | "manual";
+
+type ConnectionProfile = {
+  id: number; kind: CredentialKind; name: string; description: string;
+  credentials: SnmpCredentials | SshCredentials;         // shape of `kind`; secrets null + *_set (write-only),
+                                                         // credentials_unreadable as for manual credentials
+  usage: { groups: number; devices: number; discovery_profiles: number;   // direct references
+           devices_effective: number };                  // devices whose effective credentials come from it
+                                                         // (direct or inherited through a group)
+  created_at: string; updated_at: string };
+
+type CredentialOrigin = {                                // where the effective value of one kind comes from
+  source: "self" | "group" | "default" | "none";         // self = this group/device decides itself;
+                                                         // default = built-in SNMP default; none = no SSH credentials
+  group_id: number | null; group_name: string | null;    // the ancestor that decides (source = "group")
+  mode: "profile" | "manual" | null;                     // how the deciding node defines it (null for default/none)
+  profile_id: number | null; profile_name: string | null };  // set when mode = "profile"
+
+type ProfileUsage = {
+  groups:  { id: number; name: string; path: string[] }[];         // path = ancestor names, root first
+  devices: { id: number; name: string; host: string; group_id: number; group_name: string }[];
+  discovery_profiles: { id: number; name: string }[];
+  devices_effective: number;
+  truncated: boolean };                                  // each list is cut at 1000 entries (counts in ConnectionProfile.usage)
+
+type ProfileTestResult =
+  | { ok: true; kind: "snmp"; host: string; ms: number; version: "v1" | "v2c" | "v3";
+      sys_name: string | null; sys_descr: string | null; sys_object_id: string | null }   // sys_descr ≤ 300 chars
+  | { ok: true; kind: "ssh"; host: string; ms: number;
+      steps: { step: "connect" | "host_key" | "auth" | "prompt" | "setup"; ok: boolean; detail: string; ms: number }[];
+      driver: string | null };
+```
+
+`Group` and `Device` gain (always present):
+
+```ts
+  snmp_mode: CredentialMode; snmp_profile_id: number | null; snmp_profile_name: string | null;
+  ssh_mode: CredentialMode;  ssh_profile_id: number | null;  ssh_profile_name: string | null;
+  snmp_has_saved_manual: boolean; ssh_has_saved_manual: boolean;   // Q2: dormant manual data
+  effective_snmp: CredentialOrigin; effective_ssh: CredentialOrigin;
+```
+
+- `*_profile_id` / `*_profile_name`: this node's **own** reference (null unless mode = `profile`).
+- `snmp_credentials` / `ssh_credentials`: this node's **manual** data, exactly as before; `null` in modes `inherit`
+  **and** `profile` (old clients therefore show a profile node as "inherit" — see the compatibility notes).
+- `snmp_has_saved_manual` / `ssh_has_saved_manual` (owner decision Q2): `true` only in mode `profile` when the node
+  keeps its earlier manual data dormant behind the reference (nothing of it is returned). The UI offers "switch back
+  to the saved manual settings" (request `{"K_profile_id": null}`, below). `false` in the other modes.
+- `effective_snmp` / `effective_ssh` drive the UI line "Inherited from group *X* · profile *Y*" / "Profile *Y*" /
+  "Manual" / "Built-in default (v2c, public)" / "No SSH credentials". For a group, `source: "self"` means the group
+  itself decides; the walk starts at the group.
+- `Device.effective_snmp_source` / `effective_snmp_group_id` / `effective_ssh_source` / `effective_ssh_group_id`
+  keep their meaning (`device` = the device decides itself, manual **or** profile).
+
+### [profiles] Endpoints (admin; a viewer gets `403 forbidden`)
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/connection-profiles` | Query `kind` (optional), `q` (case-insensitive literal substring of the name), `page`, `page_size` | Page of `ConnectionProfile`, sorted by `kind, lower(name)` |
+| `POST /api/connection-profiles` | `{"kind": "snmp", "name": "Core v3", "description": "", "credentials": {…}}` (`kind`, `name`, `credentials` required) | `201 ConnectionProfile`. `409 conflict`; `422`. Audit `connection_profile.create` |
+| `GET /api/connection-profiles/{id}` | — | `ConnectionProfile` |
+| `PATCH /api/connection-profiles/{id}` | subset of `name`, `description`, `credentials` (`kind` may be sent only with the current value, else `422`) | `ConnectionProfile`. `credentials` is merged over the stored object with the secret rules of its kind (omitted/null keep, `""` clears, string replaces). Takes effect for every user of the profile at its next use (no restart, no cache to clear — see the edge cases). Audit `connection_profile.update` |
+| `DELETE /api/connection-profiles/{id}` | — | `204`; `409 profile_in_use`. Audit `connection_profile.delete` |
+| `GET /api/connection-profiles/{id}/usage` | — | `ProfileUsage` ("used by") |
+| `POST /api/connection-profiles/{id}/test` | `{"device_id": 3}` **or** `{"host": "10.0.0.5"}`; optional `"credentials": <partial>` (merged over the stored profile, nothing saved — tests unsaved edits); SSH only: optional `"driver": "<id>" \| null` | `200 ProfileTestResult`; `502 snmp_error` / `ssh_error`. Audit `connection_profile.test` |
+| `POST /api/connection-profiles/test` | `{"kind": "snmp", "credentials": {…}, "device_id" \| "host": …, "driver"?: …}` — a profile not saved yet | same |
+| `POST /api/groups/{id}/credentials/{kind}/copy-from-profile` | `{"profile_id": 5}` or `{}` (= the group's own current profile) | `200 Group` in mode `manual` with a copy of the profile's data (secrets included, re-encrypted for the group); the reference is removed and dormant manual data overwritten. `422` when `{}` and the group is not in mode `profile`; `profile_kind_mismatch`. Audit `group.update` with `reason: "copy_from_profile"` |
+| `POST /api/devices/{id}/credentials/{kind}/copy-from-profile` | same | `200 Device`; same rules. Audit `device.update` with `reason: "copy_from_profile"` |
+
+`{kind}` in a path is a registered kind (`snmp`, `ssh`), else `404 not_found`.
+
+**Connection test — read-only probing only.** The system never changes a device's configuration.
+
+- Target: `device_id` (its `host`; `404` unknown) or `host` (one IPv4 / IPv6 address or hostname, the single-host
+  rules of [Scan targets](data-model.md#scan-targets); a range or CIDR → `422`). Both or neither → `422`.
+- SNMP: one GET of `sysDescr.0`, `sysObjectID.0`, `sysName.0` with the profile's credentials (its port, timeout,
+  retries; at most 30 s in total). `502 snmp_error` with the reason (timeout, authentication / decryption error,
+  `noSuchName`).
+- SSH: steps `connect`, `host_key`, `auth`, then — only when a driver is known (the device's matched driver, or
+  `driver`) — `prompt` and `setup` (the driver's session-only paging / privilege commands, e.g. `enable` with the
+  profile's enable password). **No backup or other command is sent.** Host key: against a device with a pinned key
+  the pin is enforced (a mismatch fails the step `host_key`); otherwise the fingerprint is only reported. A profile
+  test **never pins** a key. Allowed whatever the state of the `config_backup` feature. `502 ssh_error` as [3].
+- Nothing is stored (no sensor result, no host key, no config version).
+
+### [profiles] Groups and devices
+`POST` / `PATCH` of `/api/groups` and `/api/devices` accept, per kind K ∈ {`snmp`, `ssh`}, the existing
+`K_credentials` and the new `K_profile_id` (int | null). The resulting mode:
+
+| Request contains | Result |
+|---|---|
+| neither field | PATCH: unchanged. POST: `inherit` |
+| `K_profile_id: <id>` (no `K_credentials`) | `profile` → that profile (must exist: `422 validation_error`; must be of kind K: `422 profile_kind_mismatch`). The node's manual data, if any, is **kept dormant** (`K_has_saved_manual: true`); nothing of it is used while the reference exists |
+| `K_profile_id: <id>` and `K_credentials: null` | `profile` as above, and the node's manual / dormant data is **discarded** |
+| `K_profile_id: <id>` and a non-null `K_credentials` | `422 validation_error` (contradiction) |
+| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new SNMP object without `community` gets `"public"`; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
+| `K_credentials: null` (no `K_profile_id`, or `K_profile_id: null`) | `inherit`, **exactly as before**: the reference is removed **and** dormant manual data is discarded (the UI confirms when `K_has_saved_manual`) |
+| `K_profile_id: null` only | from `profile` with dormant data → `manual` with that data restored ("switch back to the saved manual settings"); from `profile` without dormant data → `inherit`; from `manual` or `inherit` → unchanged (never deletes manual data) |
+
+To keep a profile's secrets while switching to manual, use `copy-from-profile` (the client never has the secrets);
+it overwrites dormant data. Every mode switch is audited (change keys below; a discarded or restored secret appears
+only as `"***"` in `K_credentials` changes).
+
+**Compatibility notes for existing clients.** A request without the new fields behaves as before on every node;
+on a node in mode `profile` it can only do what it could do before: set manual data or inherit (both drop the
+reference). A client that always sends `snmp_credentials` (the 1.5 web UI did) turns a profile node into
+`inherit` / `manual` when it saves; the 1.6 web UI sends `K_credentials` only when the user changed that kind.
+Old clients read a profile node as `snmp_credentials: null` (inherit); new clients read `snmp_mode`.
+
+**Audit** (feature `audit`, same transaction): `group.create|update`, `device.create|update` gain the change keys
+`snmp_mode`, `snmp_profile`, `ssh_mode`, `ssh_profile` (`[old, new]`; profiles by **name**, `null` = none). The
+discarded or copied manual secrets appear only as `"***"` as before.
+
+### [profiles] Discovery
+- `ScanOptions` gains `snmp_profile_ids: number[]` (request and response; default `[]`; 0–8 distinct ids of
+  profiles of kind `snmp`; an unknown id → `422 validation_error` at `["body", "options", "snmp_profile_ids", i]`,
+  an SSH profile → `422 profile_kind_mismatch`). Profile PATCH of `options` replaces the list when the key is given.
+  A saved discovery profile that lists a connection profile makes it "in use".
+- Credential order and import rules: [data-model.md § Discovery](data-model.md#profiles-discovery).
+- `DiscoveryResult.snmp_credential` gains the value `"profile"` (a profile from `snmp_profile_ids` answered; credential
+  0 stays `"group"` even when the group's credentials come from a profile), and `DiscoveryResult` gains
+  `snmp_profile_id: number | null` and `snmp_profile_name: string | null` (the profile of the credential that answered,
+  also for `"group"`; the name is the current one, `null` when the profile was deleted since).
+- Each `ImportItem` gains `save_snmp: boolean | null` (owner decision; optional; omitted / null / `false` = **not
+  saved**: nothing is stored on the device, it inherits SNMP from the import group, so an import never overrides
+  the group's inheritance unless asked). **Contract change:** earlier releases always stored the credentials that
+  answered (2a rules); a client that wants that must now send `true`. `true`: the import rules of
+  [data-model.md § Discovery](data-model.md#profiles-discovery) (a profile that answered is linked; typed / group
+  credentials as in 2a: inherit or a manual copy). Not saved: **the device may then not answer SNMP** (and the
+  template's SNMP sensors are not created at import) when the group's effective credentials differ from the ones
+  that answered — `GET …/inheritance` below tells, and the UI shows it per host and before the import.
+- Import response `created[]` items gain `snmp_mode: "inherit" | "profile" | "manual" | null` (null when SNMP did not
+  answer) and `snmp_profile_id: number | null`.
+
+**SSH login check (owner decision Q3: opt-in, 1.6.0).** Rules, order, host-key behaviour and the operational risk:
+[data-model.md § Discovery](data-model.md#profiles-discovery). In short: only found hosts whose candidate port is
+open in this scan, one login attempt per candidate, stop at the first success, **log in and disconnect only — no
+command is ever sent**, nothing is pinned or stored about the host key. Failed logins can lock accounts or raise
+security alerts on devices: the UI shows a warning next to the SSH section.
+
+- `ScanOptions` (request and response) gains:
+  ```ts
+  ssh_profile_ids: number[];          // default []; 0–3 distinct ids of profiles of kind "ssh"
+                                      // (unknown → 422 validation_error at ["body","options","ssh_profile_ids",i];
+                                      //  an SNMP profile → 422 profile_kind_mismatch)
+  ssh_credentials: SshCredentials | null;   // request: typed credentials for the scan (the [3] SshCredentials
+                                      // input; username + password or private key required). Omitted = keep the
+                                      // stored value (discovery profile PATCH) / none; null = remove; an object
+                                      // replaces (secret rules of [3]: omitted / null keep, "" clears).
+                                      // Response: always null (write-only)
+  ssh_credentials_set: boolean;       // response only: typed SSH credentials are stored (ignored on input)
+  ssh_username: string | null;        // response only: their username (not a secret; ignored on input)
+  ```
+  SSH is attempted only when `ssh_profile_ids` is not empty or `ssh_credentials` is set; a scan without them
+  behaves exactly as before 1.6.0. A saved discovery profile listing an SSH connection profile makes it "in use"
+  (`409 profile_in_use` counts it in `discovery_profiles`).
+- `DiscoveryResult` gains `ssh_attempted: boolean`, `ssh_ok: boolean`, `ssh_credential: "profile" | "typed" | null`
+  (what logged in), `ssh_profile_id: number | null`, `ssh_profile_name: string | null` (current name, null when
+  deleted since). Never a secret.
+- Each `ImportItem` gains `save_ssh: boolean | null` (optional; omitted / null / `false` = **not saved**, the
+  device inherits SSH from the import group; owner decision as for `save_snmp`). Saved (`true`): the profile that logged in is assigned (mode `profile`), or `inherit` when the import group
+  already inherits that very profile; typed credentials (or a profile deleted since the scan) are saved as the
+  device's **manual** SSH credentials. Not saved / no login → `inherit` (as before). "Select all" is a UI matter: the
+  request carries the value per item.
+- Import response `created[]` items gain `ssh_mode: "inherit" | "profile" | "manual" | null` (null when no SSH login
+  succeeded) and `ssh_profile_id: number | null`.
+- Audit: `discovery_scan.ssh` when a scan with SSH starts (`changes`: `ssh_profile_ids` `[null, [ids]]`,
+  `ssh_typed` `[null, true|false]`); for each imported device whose SSH settings were saved, `device.update` with
+  `ssh_mode` / `ssh_profile` (or `ssh_credentials` `"***"`) and `reason: "discovery_import"`.
+
+#### `GET /api/discovery/scans/{scan_id}/inheritance?group_id=G` [profiles] (admin)
+Would a device imported into group `G` **without** saving its credentials (the import default) get the SNMP / SSH
+credential that worked in the scan? Computed server-side; never returns a secret. `group_id` is required (an unknown
+group → `422 validation_error` at `["query", "group_id"]`; unknown scan → 404). Works while the scan runs (results so
+far).
+```ts
+{
+  group_id: number;
+  snmp_origin: CredentialOrigin;   // where G's effective SNMP comes from ("self" = set on G itself)
+  ssh_origin: CredentialOrigin;    // same for SSH (source "none" when nothing in the chain has SSH)
+  items: {                         // only results with a working SNMP credential or SSH login, ordered by ip
+    result_id: number;
+    snmp: "same" | "differs" | null;   // null: SNMP did not answer
+    ssh: "same" | "differs" | null;    // null: no SSH login succeeded
+  }[];
+}
+```
+`same`: inheritance from `G` gives the device that very credential — the same connection profile (by id), or the
+same resolved credential (SNMP: every field except `timeout_s` / `retries`, port included, as the 2a comparison;
+SSH: the decrypted login — username, port, password / key / passphrase, enable password, legacy algorithms).
+Nothing needs saving. `differs`: inheritance gives something else (or nothing, or an unreadable profile): without
+`save_snmp` / `save_ssh` the device will probably not be reachable with that protocol.
+
+### [profiles] Tree move preview
+`effects[].before` / `after` of settings `snmp` and `ssh` gain `profile_id` and `profile_name` (null when the deciding
+node is manual, or for `default` / `none`). A move that changes only the profile (both groups decide by different
+profiles) is listed as a change.
+
+### [profiles] Audit actions (feature `audit`)
+`connection_profile.create`, `connection_profile.update` (`changes` per field; `name` `[old, new]` on a rename;
+a changed secret `["***", "***"]`; never a value), `connection_profile.delete`, `connection_profile.test`
+(`changes: {"target": [null, "device:3" | "host:10.0.0.5"], "ok": [null, true]}`; for an unsaved profile
+`entity_id` is null); group and device changes as above (a node switched to a profile with dormant data shows
+`K_mode: ["manual", "profile"]` and no `K_credentials` change; restoring shows `K_mode: ["profile", "manual"]`).
+There is no start-up repair (dormant data behind a reference is a normal state since owner decision Q2). Entity type `connection_profile`, entity name = the profile name.
+
+### [profiles] WebSocket
+`config.changed` `{"entity": "connection_profile", "id": 5, "action": "created" | "updated" | "deleted"}` to every
+socket (it carries no data). The client invalidates the profile queries **and** the group, device and tree
+queries (names and origins shown on group / device pages change on a rename or delete). Assigning a profile
+broadcasts `config.changed` for that group / device as for any edit.
+
 ## [if-noise] Interface sensor event noise
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:
 [data-model.md § [if-noise]](data-model.md#if-noise-interface-sensor-event-noise); upgrade:
-[production.md](production.md#interface-sensor-event-noise--behaviour-change-on-upgrade-migration-0019).
+[production.md](production.md#interface-sensor-event-noise--behaviour-change-on-upgrade-170-migration-0020).
 
 **What is (and is not) affected.** Every status change of a polled sensor is still written to `events` at once, in
 the same transaction as the sensor, and handed to the alert engine, the dependency cascade, the rollup and the AI
@@ -3422,7 +3674,7 @@ written and shown exactly as before. Changes are audited as `settings.update`. T
 sensor, device or group override (next section) wins over them, so a sensor whose override says `on` keeps its held
 rows when the global switch is turned OFF.
 
-### Overrides per sensor / device / group (migration `0020`)
+### Overrides per sensor / device / group (migration `0021`)
 Each protection is `inherit` / `on` / `off` per **sensor**, **device** and **group**, and the two debounce values can
 be overridden at each level too. The **first level that decides wins**: sensor → its device → the device's group →
 the parent groups (nearest first) → the global settings key above. `off` for a sensor means its changes are never
@@ -3530,6 +3782,75 @@ the resulting ifIndex list as `interfaces` (unchanged request contract). The def
 | `event.created` | `Event` | a shown row: at once when no protection hides it, else when its hold is over (its `time` is the real change time), a `sensor_flapping` row when an episode starts, a hidden change shown when an episode settles in another status; all |
 | `event.updated` | `Event` | a `sensor_flapping` row's count / latest status / end changed; all |
 | `sensor.severity` | as [severity] | also sent for a change whose row is hidden (its `event.created` would have carried the severity); all |
+
+## [prefs] Account UI preferences
+
+The view options of the UI are stored **in the account**, so they follow the user between computers and browsers
+(before account preferences each browser kept its own in localStorage). Data model:
+[data-model.md § [prefs]](data-model.md#prefs-userspreferences); upgrade:
+production.md, the "Upgrade and rollback" section of the release that brings `[prefs]`.
+
+**`User.preferences`** — only on the **caller's own** user object: `POST /api/setup`, `POST /api/auth/login`,
+the SSO sign-ins (Kerberos / OIDC), `GET` / `PATCH /api/auth/me` and the WebSocket `hello`. An object of the keys
+below that the account has set; a key that is absent means "not chosen": the UI uses its default. Only known keys
+with valid values are returned. **Never about another user**: `GET /api/users`, `GET` / `POST` / `PATCH
+/api/users/{id}` and every other place that serialises a user omit the field (not even the admin's own row in the
+users API carries it).
+
+```ts
+type User = { /* … */ preferences?: Record<string, unknown> };  // [prefs] own user object only
+```
+
+**`PATCH /api/auth/me` `{"preferences": {...}}`** — any role (viewers too) and any source (local, LDAP, OIDC):
+it is the caller's own account, as for `language`. Only the caller's own preferences can be changed;
+`PATCH /api/users/{id}` ignores `preferences`.
+
+- **Partial, merged key by key** in one statement: keys not in the object keep their value; a key set to `null`
+  is removed (back to the UI default; removing an absent key is a no-op). Two tabs changing different keys at
+  the same time do not overwrite each other; for the same key the last write wins. A value that is an object
+  (`tree.expanded`, `ports.columns`, `table.<id>`) is replaced as a whole, not deep-merged.
+- `"preferences": null`, `{}` or no `preferences` = no change. It can be combined with `email` / `language`.
+- **Strict validation** against a whitelist with types (one place: `backend/netmon/services/preferences.py`):
+  an unknown key or a wrong type → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, and
+  **nothing** in the request is applied. After the merge the account may hold at most 30 `table.*` keys and the
+  stored object at most 32 KiB (JSON) → else `422 validation_error`, nothing changes.
+- **Not audited**: a preference change writes no audit row (it is a view option, and a toggle per row would
+  flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
+- Response: `200 {"user": User}` with the merged `preferences`.
+
+| Key | Type | UI default (absent) | What |
+|---|---|---|---|
+| `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
+| `topology.neighbors` | boolean | `false` | topology map: show unmanaged neighbours |
+| `topology.stale` | boolean | `true` | topology map: show stale links |
+| `topology.traffic` | boolean | `false` | topology map: traffic overlay |
+| `topology.group` | integer id ≥ 1 | all groups | topology map: group filter. A group that no longer exists shows all groups (no error) and the UI removes the key |
+| `logs.live` | boolean | `false` | syslog / traps live tail (shared by both views) |
+| `sensor.history_range` | `"1h"` \| `"24h"` \| `"7d"` \| `"30d"` | `"24h"` | sensor page chart range |
+| `menu.pinned` | boolean | `false` | ☰ menu docked as a side panel |
+| `menu.tab` | `"screens"` \| `"inventory"` | `"screens"` | ☰ menu tab |
+| `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
+| `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
+| `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
+
+`col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
+
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
+`GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
+defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
+screen that uses a key in a browser, that browser's earlier localStorage value is copied into the account
+**only if the account has no value for that key**. The key is marked as adopted (localStorage
+`netmon.prefs.adopted.<user id>`) only once that `PATCH` succeeded, or at once when there is nothing to copy (the
+account already has a value, or the browser none); afterwards the browser value is never read again for that user.
+If the `PATCH` fails, the browser value stays on screen and the next page load offers it again. **Theme:** the browser also keeps the last known
+theme (`netmon.theme`) purely as a render hint, so the first paint and the login page (no account yet) have the
+right colours; once signed in the account value wins (the language works the same way with `netmon.lang`).
+
+**Kept per browser** (not preferences): the session cookie; `sessionStorage` `netmon.sso.skip` (no automatic
+Kerberos sign-in right after a logout), `netmon.kiosk.token` and `netmon.ack.token` (credentials of the NOC screen
+and of an acknowledge link); the theme / language render hints above and the adoption markers.
 
 ## [grouping] Per-device alert grouping
 

@@ -1,6 +1,6 @@
 """[if-noise] Sensor event noise (debounce, flapping collapse, noisiest sensors), the
 important-port criteria and overrides, the apply-template interface filters' data and
-migration 0019."""
+migration 0020."""
 
 from __future__ import annotations
 
@@ -545,14 +545,14 @@ async def test_apply_interfaces_carry_filter_data(rt: Runtime, admin: httpx.Asyn
     assert r2.status_code == 200 and r2.json()["items"] == r.json()["items"]
 
 
-# ------------------------------------------------------------------ migration 0019
+# ------------------------------------------------------------------ migration 0020
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
 @pytest.mark.parametrize("existing", [True, False])
-async def test_migration_0019_up_down_up(mode: str, existing: bool, rt: Runtime) -> None:
+async def test_migration_0020_up_down_up(mode: str, existing: bool, rt: Runtime) -> None:
     assert TEST_DATABASE_URL
     if mode == "timescale" and rt.settings.netmon_disable_timescale:
         pytest.skip("suite runs in forced fallback mode")
-    name = f"netmon_test_m19_{secrets.token_hex(3)}"
+    name = f"netmon_test_m20_{secrets.token_hex(3)}"
     admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     await admin.execute(f'CREATE DATABASE "{name}"')
     engine = make_engine(db_url_for(name).replace("postgresql://", "postgresql+asyncpg://"))
@@ -572,7 +572,7 @@ async def test_migration_0019_up_down_up(mode: str, existing: bool, rt: Runtime)
         return {r["column_name"] for r in rs}
 
     try:
-        await alembic("upgrade", "0018")
+        await alembic("upgrade", "0019")
         enabled = await timescale.bootstrap(engine, 90, disabled=(mode == "fallback"))
         if mode == "timescale" and not enabled:
             pytest.skip("TimescaleDB not available")
@@ -615,10 +615,10 @@ async def test_migration_0019_up_down_up(mode: str, existing: bool, rt: Runtime)
             )
         finally:
             await conn.close()
-        await alembic("downgrade", "0018")
+        await alembic("downgrade", "0019")
         conn = await asyncpg.connect(_plain(url))
         try:
-            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0018"
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0019"
             assert "noise" not in await cols(conn)
             assert await conn.fetchval("SELECT count(*) FROM events") == 1  # flapping rows gone
             assert (

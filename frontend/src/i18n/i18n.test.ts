@@ -360,7 +360,7 @@ describe('i18n', () => {
   });
 });
 
-describe('[1.6.0] one term for the template suggested for a device', () => {
+describe('[1.7.0] one term for the template suggested for a device', () => {
   // The Apply-template list said "(מומלצת)" while the device page said "תבנית מוצעת".
   const pairs: [string, string][] = [
     [he.templates.suggested, en.templates.suggested],

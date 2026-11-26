@@ -1,5 +1,7 @@
 """[if-noise] Per-sensor / per-device / per-group overrides of the sensor event noise protections.
 
+Release 1.7.0.
+
 On `groups`, `devices` and `sensors` (the same four columns on each):
 - `noise_debounce` / `noise_flap` (text NOT NULL DEFAULT 'inherit', CHECK IN ('inherit', 'on',
   'off')): the debounce / flapping collapse of the event-log rows of polled sensors.
@@ -12,8 +14,8 @@ None of the three tables is a hypertable (TimescaleDB mode or not); a constant d
 columns are catalog-only (no table rewrite). Idempotent. `downgrade()` drops the columns (every
 sensor follows the global settings again).
 
-Revision ID: 0020 (data-model "[if-noise] Overrides").
-Revises: 0019
+Revision ID: 0021 (data-model "[if-noise] Overrides").
+Revises: 0020
 Create Date: 2026-11-25
 """
 
@@ -21,8 +23,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0020"
-down_revision = "0019"
+revision = "0021"
+down_revision = "0020"
 branch_labels = None
 depends_on = None
 

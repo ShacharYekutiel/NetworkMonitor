@@ -55,13 +55,16 @@ import { SensorIncidentLine } from '../components/grouping/IncidentBits';
 import { effectiveValueMapRows, mapEnumValue } from '../lib/sensorConfig';
 import { namedValueMap, pickLang } from '../lib/valueMaps';
 import { useSensorTypes } from '../hooks/queries';
-import { useLocalState } from '../hooks/useLocalState';
+import { useAccountPref } from '../hooks/prefs';
+import { asEnum, readJson, writeJson } from '../lib/prefs';
 import { EventConditionsCard, isEventSensor } from '../components/EventConditions';
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatRelative, sensorValueText } from '../lib/format';
 import { canRun, STATUS_TEXT, statusClass } from '../lib/status';
 
 const RANGES: HistoryRange[] = ['1h', '24h', '7d', '30d'];
+
+const asHistoryRange = asEnum<HistoryRange>(['1h', '24h', '7d', '30d']);
 
 export function SensorPage() {
   const { id: idParam } = useParams();
@@ -72,7 +75,14 @@ export function SensorPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const [range, setRange] = useLocalState<HistoryRange>('netmon.historyRange', '24h');
+  // [prefs] the chart range follows the account
+  const [range, setRange] = useAccountPref<HistoryRange>('sensor.history_range', '24h', {
+    normalize: asHistoryRange,
+    legacy: {
+      read: () => asHistoryRange(readJson('netmon.historyRange')),
+      write: (v) => writeJson('netmon.historyRange', v),
+    },
+  });
   const [channel, setChannel] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);

@@ -1,4 +1,4 @@
-// [1.6.0 acceptance round] 99 — owner finding: at 591 px in Hebrew, "החלת תבנית…" from the right-click
+// [1.7.0 acceptance round] 99 — owner finding: at 591 px in Hebrew, "החלת תבנית…" from the right-click
 // menu of a device in the ☰ sheet's tree opened the dialog UNDER the sheet (aside z 51 at x 0–320 over
 // the dialog at x 24–567), hiding part of it, port options included. Now every dialog stacks above the
 // sheet, and a dialog opened from the sheet's tree closes the sheet. Checked by hit-testing: every
@@ -7,7 +7,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, defaultGroupId, loginViaApi, SCREENSHOT_DIR, treeDevice, uid } from '../lib/helpers';
+import { Api, apiAs, defaultGroupId, loginViaApi, SCREENSHOT_DIR, treeDevice, uid, setPrefs } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 
 test.describe.configure({ mode: 'serial' });
@@ -37,7 +37,7 @@ test.afterAll(async () => {
 async function sheetTree(page: Page, lang: 'en' | 'he') {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: lang } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await page.getByTestId('menu-button').click();
@@ -145,7 +145,7 @@ test('a dialog opened while the sheet stays open is still above it (z order, not
   await page.keyboard.press('Escape');
 });
 
-// [1.6.0] Keyboard focus after such a dialog: the sheet was closed first, so focus could not return to
+// [1.7.0] Keyboard focus after such a dialog: the sheet was closed first, so focus could not return to
 // its (now inert) tree item and fell to <body>. Closing the sheet now hands focus to the ☰ button that
 // opens it, and the dialog returns focus there. Dialogs opened elsewhere, and from a pinned menu,
 // still return focus to the element they were opened from.
@@ -182,7 +182,7 @@ test('pinned menu: the dialog returns focus to the tree item it was opened from'
   await page.setViewportSize({ width: 1440, height: 900 });
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: 'he' } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '1'));
+  await setPrefs(page, { 'menu.pinned': true });
   await page.reload();
   const menu = page.locator('#nm-menu');
   await expect(menu).toHaveAttribute('data-pinned', 'true');
@@ -194,13 +194,13 @@ test('pinned menu: the dialog returns focus to the tree item it was opened from'
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(treeDevice(page, dev.id)).toBeFocused();
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
 });
 
 test('a dialog opened outside the sheet (home map node) returns focus to that node', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: 'en' } });
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   const node = page.locator('[data-testid=home-map] a[data-node][href^="/groups/"]').first();
   await expect(node).toBeVisible();

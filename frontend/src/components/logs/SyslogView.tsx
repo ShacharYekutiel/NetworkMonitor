@@ -5,7 +5,7 @@ import { endpoints } from '../../api/endpoints';
 import type { SyslogMessage } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
 import { useLiveMessages } from '../../hooks/live';
-import { useLocalState } from '../../hooks/useLocalState';
+import { useLogsLive } from '../../hooks/prefs';
 import { ruleFromSyslog, type RuleForm } from '../../lib/eventRules';
 import { formatDateTime } from '../../lib/format';
 import {
@@ -211,7 +211,7 @@ export function SyslogView({ deviceId }: { deviceId?: number }) {
     emptyFilter({ deviceId: deviceId ?? null }),
   );
   const [anchor, setAnchor] = useState(() => Date.now());
-  const [live, setLive] = useLocalState('netmon.logs.live', false);
+  const [live, setLive] = useLogsLive();
   const [selected, setSelected] = useState<SyslogMessage | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleForm | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

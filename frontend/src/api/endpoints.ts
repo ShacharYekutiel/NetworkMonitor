@@ -64,6 +64,7 @@ import type {
   DiscoveryScan,
   ImportRequest,
   ImportResponse,
+  ScanInheritance,
   ScanOptionsInput,
   SnmpStorage,
   TelegramChannelConfigInput,
@@ -134,6 +135,9 @@ export const qk = {
   discoveryScan: (id: number) => ['discoveryScan', id] as const,
   /** All results of a scan (unfiltered; filters are applied client-side so WS rows merge in). */
   discoveryResults: (scanId: number) => ['discoveryResults', scanId] as const,
+  /** [profiles] keyed by the results count too: new results (WS) need a verdict */
+  scanInheritance: (scanId: number, groupId: number | null, n: number) =>
+    ['scanInheritance', scanId, groupId, n] as const,
   // [2b-1]
   maintenanceWindows: (params?: object) => ['maintenanceWindows', params ?? {}] as const,
   maintenanceWindow: (id: number) => ['maintenanceWindow', id] as const,
@@ -179,6 +183,9 @@ export type GroupInput = {
   ssh_credentials?: SshCredentialsInput | null;
   /** [if-noise] omitted keys are unchanged */
   event_noise?: Partial<EventNoiseOverride>;
+  /** [profiles] see api.md § Groups and devices (mode table) */
+  snmp_profile_id?: number | null;
+  ssh_profile_id?: number | null;
   /** [grouping] omitted keys are unchanged; a value null = inherit */
   alert_grouping?: Partial<AlertGroupingOverride>;
 };
@@ -206,6 +213,9 @@ export type DeviceInput = {
   newdev_excluded_ports?: number[];
   /** [if-noise] omitted keys are unchanged */
   event_noise?: Partial<EventNoiseOverride>;
+  /** [profiles] */
+  snmp_profile_id?: number | null;
+  ssh_profile_id?: number | null;
   /** [grouping] omitted keys are unchanged; a value null = inherit */
   alert_grouping?: Partial<AlertGroupingOverride>;
 };
@@ -405,8 +415,15 @@ export const endpoints = {
       skipAuthRedirect: true,
     }),
   me: () => api.get<{ user: User }>('/auth/me', undefined, { skipAuthRedirect: true }),
-  updateMe: (body: { email?: string | null; language?: Language }) =>
-    api.patch<{ user: User }>('/auth/me', body),
+  updateMe: (
+    body: {
+      email?: string | null;
+      language?: Language;
+      /** [prefs] merged key by key; null removes a key */
+      preferences?: Record<string, unknown>;
+    },
+    opts?: { keepalive?: boolean },
+  ) => api.patch<{ user: User }>('/auth/me', body, opts),
   login: (username: string, password: string) =>
     api.post<{ user: User }>('/auth/login', { username, password }, { skipAuthRedirect: true }),
   /** [1.4.1] ends this session server-side; `everywhere` ends every session of the user */
@@ -580,6 +597,9 @@ export const endpoints = {
   discoveryResults: allResults,
   importResults: (scanId: number, body: ImportRequest) =>
     api.post<ImportResponse>(`/discovery/scans/${scanId}/import`, body),
+  /** [profiles] per result: does the import group's inheritance give the working credential? */
+  scanInheritance: (scanId: number, groupId: number) =>
+    api.get<ScanInheritance>(`/discovery/scans/${scanId}/inheritance`, { group_id: groupId }),
 
   // settings
   settings: () => api.get<Settings>('/settings'),

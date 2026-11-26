@@ -14,7 +14,7 @@ export const ShellContext = createContext<Shell>({
 export const useShell = (): Shell => useContext(ShellContext);
 
 /**
- * [1.6.0] Before the unpinned sheet `menuId` closes (it becomes inert): if focus is inside it, move
+ * [1.7.0] Before the unpinned sheet `menuId` closes (it becomes inert): if focus is inside it, move
  * focus to the ☰ button that controls it. A dialog opened from the sheet's tree then returns focus to
  * that button when it closes, not to a tree item that can no longer take focus (which left focus on
  * <body>). Returns whether focus moved.

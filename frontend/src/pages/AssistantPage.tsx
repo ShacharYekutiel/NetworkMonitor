@@ -30,6 +30,8 @@ import {
   Loading,
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
+import { useAccountPref } from '../hooks/prefs';
+import { asModelId } from '../lib/prefs';
 import { FeatureOffNotice, useFeatures } from '../hooks/features';
 import { useLiveMessages } from '../hooks/live';
 import { useAnswerStream } from '../hooks/useAnswerStream';
@@ -264,11 +266,21 @@ export function AssistantPage() {
   const status = useAssistantStatus();
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
-  // [3b owner] model choice: remembered per user (localStorage), default = the main model
-  const [chosenModel, setChosenModel] = useState<string | null>(() => readChatModel(user?.id));
-  useEffect(() => {
-    setChosenModel(readChatModel(user?.id));
-  }, [user?.id]);
+  // [3b owner] model choice: remembered per user, default = the main model. [prefs] in the
+  // account (`assistant.chat_model`); this browser's old per-user choice is adopted once
+  const [chosenModel, setChosenModel] = useAccountPref<string | null>(
+    'assistant.chat_model',
+    null,
+    {
+      normalize: asModelId,
+      legacy: {
+        read: () => asModelId(readChatModel(user?.id)) ?? undefined,
+        write: (v) => {
+          if (v) rememberChatModel(user?.id, v);
+        },
+      },
+    },
+  );
   const [pending, setPending] = useState<string | null>(null);
   const lastQuestion = useRef('');
   const bottom = useRef<HTMLDivElement>(null);
@@ -501,7 +513,6 @@ export function AssistantPage() {
                       value={model}
                       onChange={(e) => {
                         setChosenModel(e.target.value);
-                        rememberChatModel(user?.id, e.target.value);
                       }}
                       disabled={stream.running || modelOptions.length < 2}
                       className="h-8 max-w-[14rem] cursor-pointer appearance-none truncate rounded-full border-0 bg-chip pe-8 ps-3 text-[13px] font-medium text-ink outline-none focus-visible:shadow-[0_0_0_2px_var(--focus)] disabled:cursor-default"

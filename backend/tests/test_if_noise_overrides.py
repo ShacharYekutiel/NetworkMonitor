@@ -1,6 +1,6 @@
 """[if-noise] Per-sensor / per-device / per-group overrides of the sensor event noise protections
 (debounce, flapping collapse): resolution order, every state at every level, immediate release,
-restart persistence, API / audit / bulk, and migration 0020."""
+restart persistence, API / audit / bulk, and migration 0021."""
 
 from __future__ import annotations
 
@@ -507,13 +507,13 @@ async def test_sensor_deleted_with_something_held_back(
     assert not rt.event_noise.is_flapping(x["sid"])
 
 
-# ------------------------------------------------------------------ migration 0020
+# ------------------------------------------------------------------ migration 0021
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
-async def test_migration_0020_up_down_up(mode: str, rt: Runtime) -> None:
+async def test_migration_0021_up_down_up(mode: str, rt: Runtime) -> None:
     assert TEST_DATABASE_URL
     if mode == "timescale" and rt.settings.netmon_disable_timescale:
         pytest.skip("suite runs in forced fallback mode")
-    name = f"netmon_test_m20_{secrets.token_hex(3)}"
+    name = f"netmon_test_m21_{secrets.token_hex(3)}"
     admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     await admin.execute(f'CREATE DATABASE "{name}"')
     engine = make_engine(db_url_for(name).replace("postgresql://", "postgresql+asyncpg://"))
@@ -534,7 +534,7 @@ async def test_migration_0020_up_down_up(mode: str, rt: Runtime) -> None:
 
     noise_cols = {"noise_debounce", "noise_flap", "noise_debounce_polls", "noise_debounce_min_s"}
     try:
-        await alembic("upgrade", "0019")
+        await alembic("upgrade", "0020")
         enabled = await timescale.bootstrap(engine, 90, disabled=(mode == "fallback"))
         if mode == "timescale" and not enabled:
             pytest.skip("TimescaleDB not available")
@@ -578,10 +578,10 @@ async def test_migration_0020_up_down_up(mode: str, rt: Runtime) -> None:
                 )
         finally:
             await conn.close()
-        await alembic("downgrade", "0019")
+        await alembic("downgrade", "0020")
         conn = await asyncpg.connect(_plain(url))
         try:
-            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0019"
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0020"
             for table in ("groups", "devices", "sensors"):
                 assert not noise_cols & await cols(conn, table)
             assert await conn.fetchval("SELECT count(*) FROM sensors") == 1

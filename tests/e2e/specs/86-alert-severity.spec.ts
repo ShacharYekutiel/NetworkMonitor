@@ -421,7 +421,7 @@ async function shotThemes(
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, baseURL: process.env.BASE_URL ?? 'http://localhost:8080', colorScheme: scheme, locale: 'en-US', timezoneId: 'UTC' });
     const p = await ctx.newPage();
     await p.addInitScript((s) => localStorage.setItem('netmon.theme', s), scheme);
-    await loginViaApi(p, undefined, '/');
+    await loginViaApi(p, undefined, '/', { prefs: { theme: scheme } }); // [prefs] the account's theme
     await p.request.patch('/api/auth/me', { data: { language: lang } });
     const path = typeof o.path === 'function' ? o.path(lang) : o.path;
     await p.goto(path ?? page!.url().replace(/^https?:\/\/[^/]+/, ''));
@@ -429,7 +429,7 @@ async function shotThemes(
     if (o.ready) await o.ready(p);
     await p.waitForTimeout(600);
     await p.screenshot({ path: join(SHOTS, `${name}--${th}.png`) });
-    await p.request.patch('/api/auth/me', { data: { language: 'en' } });
+    await p.request.patch('/api/auth/me', { data: { language: 'en', preferences: { theme: null } } });
     await ctx.close();
   }
 }

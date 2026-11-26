@@ -14,6 +14,7 @@ from netmon.models.discovery import (
 )
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
+from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
 from netmon.models.settings import Setting
 from netmon.models.users import ApiToken, User
 
@@ -22,6 +23,8 @@ __all__ = [
     "ApiToken",
     "AlertRuleChannel",
     "Base",
+    "ConnectionProfile",
+    "ConnectionProfileAssignment",
     "Device",
     "DeviceIncident",
     "DeviceIncidentMember",

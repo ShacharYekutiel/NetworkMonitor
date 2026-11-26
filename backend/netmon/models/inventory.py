@@ -41,7 +41,7 @@ class Group(TimestampMixin, Base):
     )
     # [3] config backup (secret fields AES-GCM encrypted, netmon.configbackup.credentials)
     ssh_credentials: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
-    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0020)
+    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0021)
     noise_debounce: Mapped[str] = mapped_column(
         Text, nullable=False, default="inherit", server_default="inherit"
     )
@@ -101,7 +101,7 @@ class Device(TimestampMixin, Base):
     newdev_excluded_ports: Mapped[list[int]] = mapped_column(
         ARRAY(Integer), nullable=False, default=list, server_default="{}"
     )
-    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0020)
+    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0021)
     noise_debounce: Mapped[str] = mapped_column(
         Text, nullable=False, default="inherit", server_default="inherit"
     )
@@ -154,7 +154,7 @@ class Sensor(TimestampMixin, Base):
     severity_warning: Mapped[str | None] = mapped_column(Text)
     # [template-switch] manual | auto | template:<id>; NULL = created before migration 0016
     origin: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0020)
+    # [if-noise] event noise overrides: inherit | on | off; values NULL = inherit (migration 0021)
     noise_debounce: Mapped[str] = mapped_column(
         Text, nullable=False, default="inherit", server_default="inherit"
     )

@@ -2,7 +2,7 @@
 // device, viewer sees only safe actions, Copy IP, Pause / Resume through the menu, Shift+F10 opens it on the
 // focused tree item, Esc closes it and focus returns to the item.
 import { expect, test, type Page } from '@playwright/test';
-import { BASE_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, treeDevice, uid, type Api, showTree } from '../lib/helpers';
+import { BASE_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, treeDevice, uid, type Api, showTree, setPrefs } from '../lib/helpers';
 import { ensureViewer } from '../lib/lab';
 
 test.describe.configure({ mode: 'serial' });
@@ -173,7 +173,7 @@ test('Hebrew: translated and mirrored (opens to the left of the pointer)', async
 
 test('tree inside the ☰ sheet (not pinned): the menu opens and its dialogs work', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await page.getByTestId('menu-button').click();
   const inv = page.locator('#nm-menu').getByRole('tab').nth(1);
@@ -242,13 +242,14 @@ test('Device page: right click a sensor row opens the sensor menu; Pause works; 
 });
 
 test('Home: right click a map node opens its menu', async ({ page }) => {
-  // A map node opens its menu once the device tree (GET /api/tree) is loaded; before that the
-  // browser's own menu stays (TreeContextMenu: "not known yet"). The map can render first.
-  const tree = page.waitForResponse((r) => r.url().endsWith('/api/tree') && r.request().method() === 'GET' && r.ok());
+  // The menu needs the group tree (GET /api/tree): until it is loaded a right click keeps the browser's own menu
+  // (TreeContextMenu: "not known yet"). With ~80 devices the map can be drawn first, and the click came too early
+  // (seen in the 1.6.0 full run). Wait for the tree as a user's click would land after it.
+  const treeLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/tree' && r.ok());
   await loginViaApi(page, undefined, '/');
+  await treeLoaded;
   const node = page.locator('a[data-node]').first();
   await expect(node).toBeVisible();
-  await tree;
   // the response is in; React Query stores it a moment later (a right click before that is a no-op)
   await expect(async () => {
     await node.click({ button: 'right' });

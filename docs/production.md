@@ -134,7 +134,7 @@ and SIEM forwarding still see every message. Migration `0018` adds three columns
 rewrite) and one empty partial index; a rollback to the previous image keeps working on the migrated database
 (its INSERT leaves the new columns at their defaults); `netmon migrate --to 0016` removes them.
 
-### Interface sensor event noise — behaviour change on upgrade (migration `0019`)
+### Interface sensor event noise — behaviour change on upgrade (1.7.0, migration `0020`)
 
 Two protections of the **event log** are **ON by default, also after an upgrade** (*Settings → General → Sensor
 event noise*; turning one off restores the old behaviour and shows what it held back):
@@ -158,24 +158,24 @@ changes (the access ports to leave out). Reports and availability use every chan
 link-down / flapping alerts, so after a template created sensors on all ports, every port could be important. The
 criteria are now a choice (*Settings → General → Important ports*: uplinks, LAGs, trunks, IRF ports, a description
 pattern, and per port "important / not important" in the port card). **An upgraded install keeps the old rule**
-(`important_port_criteria` includes `critical_sensor`, written by migration `0019`), so no alert silently stops; the
+(`important_port_criteria` includes `critical_sensor`, written by migration `0020`), so no alert silently stops; the
 card shows a notice — clear "Ports with a critical interface sensor" to alert on uplinks / trunks / LAGs only. A new
 install starts without it.
 
 **Apply template** has a port filter (VLAN include / exclude, description, port mode, LLDP/CDP neighbour) with a
 count of the ports that will / will not get sensors; the default choice is still "Important ports".
 
-Migration `0019` adds five NULL columns to `events` (no rewrite), two empty partial indexes, the table
+Migration `0020` adds five NULL columns to `events` (no rewrite), two empty partial indexes, the table
 `port_importance_overrides` and, on an existing install, the settings row above. Rollback: the previous image works
-on the migrated database (hidden rows show as ordinary rows there); `netmon migrate --to 0018` removes everything
+on the migrated database (hidden rows show as ordinary rows there); `netmon migrate --to 0019` removes everything
 (flapping rows deleted).
 
-**Per sensor / device / group (migration `0020`).** Each protection can also be set to *Inherit* / *On* / *Off* for a
+**Per sensor / device / group (migration `0021`).** Each protection can also be set to *Inherit* / *On* / *Off* for a
 single sensor, a device or a group (sensor and device forms, group form, *Noisiest sensors → Protection…*, the
 sensor bulk bar), and the debounce values too; the first level that decides wins (sensor → device → group → parent
 groups → *Settings*). The sensor / device / group page shows the effective value and where it comes from when it is
-not the global setting. Migration `0020` adds four columns to `groups`, `devices` and `sensors` (`inherit` / NULL:
-no rewrite, every sensor keeps following *Settings* after the upgrade); `netmon migrate --to 0019` removes them.
+not the global setting. Migration `0021` adds four columns to `groups`, `devices` and `sensors` (`inherit` / NULL:
+no rewrite, every sensor keeps following *Settings* after the upgrade); `netmon migrate --to 0020` removes them.
 
 ## Phase 3: flows, config backup, SSO, reports, chat acknowledge
 
@@ -622,16 +622,19 @@ tables, the new columns of `events`, `alert_state`, `alert_rules`, `groups`, `de
 the schema is then exactly the previous schema. To go back to the pre-upgrade data instead, restore the
 `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
 
-## [1.6.0] Upgrade and rollback (read before deploying)
+## [1.7.0] Upgrade and rollback (read before deploying)
 
-1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
-per-sensor / device / group overrides. Details: "Interface sensor event noise — behaviour change on upgrade" above.
+1.7.0 = 1.6.0 (connection profiles, section below) + interface sensor event noise (debounce, flapping collapse,
+important-port criteria) and its per-sensor / device / group overrides. Details: "Interface sensor event noise —
+behaviour change on upgrade" above. Also **[prefs]**: the UI view options are stored in the user's account instead of
+each browser (below).
 
-**What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019` and
-`0020` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of `events` are
-validated with one scan of that table, under its lock, during the start). The gitops deploy takes its
-`pre-deploy-<rev>-<ts>.dump` first, as for every image change. The database image (TimescaleDB) is not changed by
-1.6.0.
+**What changes on upgrade** (from 1.6.0; an install still on 1.5.1 can go straight to 1.7.0, which then runs `0019` of
+the connection profiles first, see its section below). Nothing to do before deploying. At the first start 1.7.0 runs
+migrations `0020`, `0021` and `0022` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK
+constraints of `events` are validated with one scan of that table, under its lock, during the start; `0022` adds
+`users.preferences jsonb NOT NULL DEFAULT '{}'`). The gitops deploy takes its `pre-deploy-<rev>-<ts>.dump` first, as
+for every image change. The database image (TimescaleDB 2.32.1) is not changed by 1.7.0.
 
 **Defaults: the same for new and upgraded installs** (code defaults in `netmon/services/settings.py`; no migration
 writes them):
@@ -641,15 +644,23 @@ writes them):
 - `sensor_event_flap_enabled` = on (with the existing `flap_threshold` 5 / `flap_window_min` 10 /
   `flap_quiet_min` 15 of port flapping): further changes of a flapping sensor are counted in one "flapping" event.
 - `important_port_description_pattern` = "" (off); no port marked important / not important.
-- Overrides (migration `0020`): every group, device and sensor = *Inherit* (`noise_debounce` / `noise_flap` =
+- Overrides (migration `0021`): every group, device and sensor = *Inherit* (`noise_debounce` / `noise_flap` =
   `inherit`, values NULL), so every sensor follows *Settings* after the upgrade.
 
 So the **event log** of an upgraded install changes at once (fewer rows; *Events → Show hidden changes* shows them
 all). **Alerts do not change**: notifications, the sensor's current status, reports and availability use every change
 exactly as before.
 
+**Topology map: unmanaged neighbours hidden by default.** On *Map* the checkbox "Show unmanaged neighbours" (Hebrew
+"הצגת שכנים לא מנוהלים") now starts **off**: on user-facing access switches it showed every PC. The choice is
+remembered in the user's account (**[prefs]**, below; before: per browser, `localStorage` key
+`netmon.topology.neighbors`): a new user starts with the neighbours hidden; a choice a browser already stored is
+copied into the account the first time (if the account has none), so ticked stays ticked. Nothing is
+deleted: ticking the box shows them again, and *Add link* still offers a neighbour as the second end while they are
+hidden. A rollback to 1.6.0 brings back its default (shown) only for browsers that never stored a choice.
+
 **Important ports: different for new and upgraded installs** (`important_port_criteria`):
-- **Upgraded install**: migration `0019` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
+- **Upgraded install**: migration `0020` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
   `settings` table already has a row (every install that has started once has at least `impact_backfill_version`).
   `critical_sensor` keeps the pre-upgrade link-down / port-flapping alert scope: a port with a `critical` interface
   sensor still counts as important, so **no link-down alert silently stops**. *Settings → General → Important ports*
@@ -658,31 +669,115 @@ exactly as before.
   `["uplink", "lag", "trunk", "irf"]` applies (without `critical_sensor`).
 - A value saved later in *Settings* wins in both cases; the migration never overwrites an existing key.
 
-**Verify** after the deploy: `sudo ./ops/status.sh` (1.6.0, healthy); in the app *Settings → General → Sensor event
-noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface sensor" is ticked).
+**UI preferences follow the account (migration `0022`).** The theme, the topology map options (unmanaged
+neighbours, stale links, traffic, group), the logs live tail, the sensor chart range, the ☰ menu (docked, tab), the
+inventory tree's open nodes, the port list columns, the column order / widths of the data tables and the assistant
+chat model are saved in the user's account and follow the user to every computer and browser (full list:
+[api.md § [prefs]](api.md#prefs-account-ui-preferences)). What users see:
+- Nothing is lost on upgrade: the first time a user opens a screen in a browser after the upgrade, that browser's
+  old choice is copied into the account **only if the account has none yet**; after that the browser's old value is
+  not used again. So the first browser a user opens decides; other browsers then show the same.
+- The *unmanaged neighbours* option of the topology map is now **off by default** (see above; a user who had chosen
+  it keeps it through the copy above).
+- Viewers and Active Directory / single sign-on users have their own preferences too. Changing a preference writes no
+  audit row. Kept per browser (not preferences): the sign-in session, the NOC screen and acknowledge-link tokens, and
+  the last theme / language as a hint for the first paint and the login page.
 
-**Rollback to 1.5.1.** Revert only `release.env` (as in the 1.5.1 rollback below). 1.5.1 starts on the migrated
-database without migrating (one WARNING "The database is at migration 0020, which this version does not know …
-Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored. What differs
-under 1.5.1: rows the event log hid (`events.noise` set) and the `sensor_flapping` rows show as ordinary rows, and
-the important-port criteria and overrides have no effect (1.5.1's own rule applies: critical interface sensor =
-important). Deploying 1.6.0 again later continues on the same data (no migration runs twice).
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.7.0, healthy; `alembic_version` `0022`); in the app *Settings →
+General → Sensor event noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface
+sensor" is ticked).
 
-Removing the 1.6.0 schema is optional and only possible **with the 1.6.0 image** (1.5.1 does not know `0019`/`0020`:
+**Rollback to 1.6.0.** Revert only `release.env` (as in the 1.6.0 rollback (b) below). 1.6.0 starts on the migrated
+database without migrating (one WARNING "The database is at migration 0022, which this version does not know …
+Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored; connection
+profiles and their assignments are untouched. What differs under 1.6.0: rows the event log hid (`events.noise` set)
+and the `sensor_flapping` rows show as ordinary rows, and the important-port criteria and overrides have no effect
+(1.6.0's own rule applies: critical interface sensor = important). The UI preferences go back to each browser's
+localStorage (1.7.0 left the old browser values in place, so a browser shows what it showed before the upgrade;
+choices made under 1.7.0 stay in the account and are not visible in 1.6.0). Deploying 1.7.0 again later continues on
+the same data (no migration runs twice). As with every rollback onto a newer schema, 1.6.0 skips its start-up secrets
+synchronisation ([1.4.2]) while the database is at `0022`.
+
+Removing the 1.7.0 schema is optional and only possible **with the 1.7.0 image** (1.6.0 does not know `0020`–`0022`:
 "No such revision"), with the app stopped, **before** the revert:
 ```bash
 cd /opt/netmon/deploy/production
 sudo systemctl stop netmon-gitops.timer                     # no drift repair while the app is stopped
 sudo docker compose --env-file release.env stop netmon
-sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0018
-# merge the revert of "Deploy v1.6.0 to production", then:
-sudo systemctl start netmon-gitops.timer                    # deploys 1.5.1
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0019
+# merge the revert of "Deploy v1.7.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.6.0
 ```
-`--to 0018` drops the overrides columns (`0020`), the five `events` columns, the `sensor_flapping` rows, the table
-`port_importance_overrides` and the settings row `important_port_criteria` (`0019`); the schema is then exactly the
-1.5.1 schema. Settings keys written by 1.6.0 (`sensor_event_*`, `important_port_description_pattern`) stay in
-`settings` and are ignored by 1.5.1. To go back to the pre-upgrade data instead, restore the
-`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
+`--to 0019` drops `users.preferences` (`0022`, the saved UI preferences are lost), the overrides columns (`0021`), the
+five `events` columns, the `sensor_flapping` rows, the table `port_importance_overrides` and the settings row
+`important_port_criteria` (`0020`); the schema is then exactly the 1.6.0 schema (connection profiles kept;
+`secret.key` is not needed for this step). Settings keys written by 1.7.0 (`sensor_event_*`,
+`important_port_description_pattern`) stay in `settings` and are ignored by 1.6.0. Going further back to 1.5.1 is the
+1.6.0 rollback below, done with the 1.7.0 image (`--to 0018` passes through `0019`). To go back to the pre-upgrade
+data instead, restore the `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is
+lost).
+
+## [1.6.0] Upgrade and rollback (connection profiles)
+
+1.6.0 is deployed on top of 1.5.1 with the TimescaleDB 2.32.1 database image (the production state since the db
+image change below). It changes neither the db image nor the TimescaleDB extension.
+
+**What changes on upgrade.** Nothing to do before deploying. The app image changes, so `sync.sh` takes
+`/var/backups/netmon/pre-deploy-<rev>-<ts>.dump` first (extension 2.32.1, restorable with the installed
+`ops/restore.sh` without an image change). At its first start 1.6.0 runs one migration, `0018` → `0019`: it only
+adds the tables `connection_profiles` / `connection_profile_assignments` and a few discovery columns; it changes no
+stored value, so every group and device keeps exactly its SNMP / SSH credentials ("Manual" or "Inherit"), and every
+poll is unchanged. Connection profiles have no feature toggle; only admins see *Settings → Connection profiles*.
+
+**Verify** (`cd /opt/netmon/deploy/production` on the server): `sudo ./ops/status.sh` (1.6.0, healthy) and
+```bash
+sudo docker compose --env-file release.env exec -T db psql -X -U netmon -d netmon -Atc 'SELECT version_num FROM alembic_version'   # 0019
+```
+
+**After the upgrade: devices without working SNMP settings.** Create one SNMP profile (*Settings → Connection
+profiles*), use *Test connection* against one of the devices, then choose it on the top-level group (*SNMP:
+Profile*). Every device below that group that is on "Inherit" polls with it from its next poll; nothing has to be
+restarted (step by step: [connection-profiles.md § How-to](connection-profiles.md#how-to-one-snmp-profile-for-a-group)).
+
+**Behaviour change: discovery import saves no credentials by default.** The import's "save SNMP" / "save SSH" boxes
+start unticked (owner decision), and an API client that omits `save_snmp` / `save_ssh` now gets "inherit from the
+import group" (before 1.6.0 the SNMP credentials that answered were always stored on the device). The import page
+says per host, and in a summary, when the group's inherited settings are not the ones that worked; scripts that
+import through the API and relied on the old default must send `"save_snmp": true`.
+
+**Operational note: SSH in discovery is opt-in.** A scan only tries SSH logins when SSH profiles or typed SSH
+credentials are selected for it, only on hosts whose SSH port is open, one attempt per candidate (at most 4), and it
+only logs in and disconnects. Failed logins can still lock accounts or raise security alerts on devices: choose
+candidates deliberately.
+
+**Rollback to 1.5.1** (owner decision Q1). Three ways, from the cleanest:
+- **(a) Downgrade the schema, then revert `release.env`.** The downgrade copies every profile into the groups' /
+  devices' own credentials (as "Manual"), so every device keeps working credentials under 1.5.1. It needs
+  `/data/secret.key` (in the data volume, the container has it); it stops with an error and changes nothing when a
+  profile secret cannot be decrypted.
+  ```bash
+  cd /opt/netmon/deploy/production
+  sudo systemctl stop netmon-gitops.timer                    # no deploy in between
+  sudo docker compose --env-file release.env stop netmon     # the server must be stopped
+  sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0018   # 1.6.0 image
+  # PR: git revert -m 1 <merge commit of "Deploy v1.6.0 to production">   (touches release.env only), merge
+  sudo systemctl start netmon-gitops.timer                   # deploys 1.5.1 within ~2 minutes
+  ```
+- **(b) Revert only `release.env`** (as for 1.5.1). 1.5.1 starts on the `0019` database without migrating (log
+  WARNING "…migrated by a newer release. Starting without migrating…") and ignores the new tables: a group / device
+  that uses a profile behaves there as it did before the profile was chosen when it kept its earlier manual
+  credentials (they are stored dormant), otherwise as "Inherit" — devices may then fall back to their group's or the
+  built-in credentials (the devices that got their SNMP settings only from a profile stop polling) until 1.6.0 is
+  back. Deploying 1.6.0 again restores every assignment. This is also what the automatic rollback of a failed
+  1.6.0 deploy does (no profile exists yet at that moment, so nothing changes for any device).
+- **(c) Restore the `pre-deploy-<rev>-<ts>.dump`** with `ops/restore.sh` (everything written since is lost), then
+  revert `release.env`.
+
+**`secret.key` and profiles.** Profile secrets are stored encrypted only (no plaintext copy, unlike the 1.4.2 copies
+of group / device credentials). A database restored next to a different `/data/secret.key` shows the profile in
+*Settings → Connection profiles* with "the stored secrets cannot be decrypted — enter them again", and every device
+that gets its SNMP / SSH from it fails (SNMP: timeout) until the secret is entered again in the profile (one edit
+repairs all of them; checked in QA). Keep `secret.key` with the backups ([1.4.2] `secret.key` below).
 
 ## [1.5.1] Upgrade and rollback (read before deploying)
 
@@ -698,7 +793,10 @@ afterwards in a separate one-line PR ("The database image change after 1.5.1" be
 - **The app updates the TimescaleDB extension by itself** when the db image provides a newer version: at startup,
   before its migrations, it runs `ALTER EXTENSION timescaledb UPDATE` and logs
   `TimescaleDB extension updated from X to Y` (`backend/netmon/db/timescale.py`, `update_extension`, called from
-  `Runtime.start`). With the unchanged image there is nothing to update.
+  `Runtime.start`). The running app does the same after a database restart: the lock watchdog
+  (`Runtime.check_lock`, every 30 s) re-acquires the single-instance lock on the restarted server and then runs the
+  same check, so a recreated `db` container on a newer image needs no app restart. With the unchanged image there is
+  nothing to update.
 - **Fixed ops scripts**, installed on the server by this deploy (`install_ops` in `ops/sync.sh` runs after the deploy
   is healthy; the timer runs the installed copies):
   - `ops/sync.sh` refuses a `deploy/production` change whose db image cannot load the extension version in the
@@ -770,14 +868,24 @@ PR moves the defaults of `deploy/docker-compose.yml`, `deploy/docker-compose.dev
 3. `sync.sh` sees the db image changed while the `netmon` container was not recreated, waits for `db` to be healthy and
    runs `docker compose up -d --no-deps --force-recreate netmon`. The app (1.5.1) starts, `Runtime.start` calls
    `update_extension`, which runs `ALTER EXTENSION timescaledb UPDATE` (2.31.0 → 2.32.1) before anything else.
-   Nothing else updates the extension: the running app only reconnects after the db restart, it does not re-run its
-   startup.
+   The running 1.5.1 app would also update it by itself within ~30 s of the db restart (lock watchdog, see "What
+   changes in 1.5.1"); `sync.sh` still recreates `netmon` because that does not depend on the running app's version
+   (1.5.0, rollback option (a) below, updates only at startup) and the extension is then updated before the health
+   check runs. Compose stops the old container before it starts the new one, so the two never run
+   the update at the same time (and `ALTER EXTENSION` is transactional: one interrupted by the stop is rolled back).
 4. Health check, as for every deploy. If it fails, the automatic rollback to the 1.5.1 revision keeps `db` on 2.32.1
    when the extension was already updated (notification "…The db container stays on
    timescale/timescaledb:2.32.1-pg16…"), and the change is marked bad.
 
-For the plain Docker install (`deploy/docker-compose.yml`) the `netmon` service has `depends_on: db: restart: true`,
-so `docker compose up -d` restarts the app after recreating `db` and the app updates the extension the same way.
+For the plain Docker install (`deploy/docker-compose.yml`) `docker compose up -d` recreates only `db`; the running
+app (1.5.1 or later) notices the database restart within ~30 s and updates the extension (log:
+`Advisory lock re-acquired`, then `TimescaleDB extension updated from 2.31.0 to 2.32.1`). The file deliberately has
+no `depends_on: db: restart: true`: with it, Docker Compose 2.19.0–2.20.2 fail `docker compose restart netmon`
+("service db is required by netmon but is disabled. Can be enabled by profiles []", docker/compose#10892, fixed in
+2.20.3) and Compose 2.16 and older reject the file ("Additional property restart is not allowed"). It would not
+even have helped there: before Compose 2.29.4, `up` never restarts the dependents of a recreated service (`restart:
+true` only affected `docker compose restart`), so on such a version the app was not restarted either. The app-side
+update works with every Compose version.
 
 **Verify after the image change** (`cd /opt/netmon/deploy/production` on the server):
 ```bash

@@ -1,17 +1,49 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { asEnum } from '../lib/prefs';
+import { useAccountPref, usePrefsSignedIn } from './prefs';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
-const KEY = 'netmon.theme';
+/**
+ * [prefs] The theme follows the account (`theme` preference). This browser keeps the last
+ * known value only as a render hint, so the first paint (and the login page, before there is an
+ * account) has the right colours; the account value wins once signed in.
+ */
+export const THEME_KEY = 'netmon.theme';
+export const THEME_CHOICES = ['system', 'light', 'dark'] as const;
+const asTheme = asEnum<ThemeChoice>(THEME_CHOICES);
 
-type ThemeCtx = { choice: ThemeChoice; dark: boolean; setChoice: (c: ThemeChoice) => void };
+type ThemeCtx = {
+  choice: ThemeChoice;
+  dark: boolean;
+  setChoice: (c: ThemeChoice) => void;
+  /** @internal ThemeAccountSync: apply the account value / route changes to the account */
+  bind?: (persist: ((c: ThemeChoice) => void) | null) => void;
+  apply?: (c: ThemeChoice) => void;
+};
 const Ctx = createContext<ThemeCtx | null>(null);
 
-function readChoice(): ThemeChoice {
+export function readThemeHint(): ThemeChoice | undefined {
   try {
-    const v = localStorage.getItem(KEY);
-    return v === 'light' || v === 'dark' ? v : 'system';
+    return asTheme(localStorage.getItem(THEME_KEY));
   } catch {
-    return 'system';
+    return undefined;
+  }
+}
+
+function writeThemeHint(c: ThemeChoice): void {
+  try {
+    localStorage.setItem(THEME_KEY, c);
+  } catch {
+    /* ignore */
   }
 }
 
@@ -22,8 +54,9 @@ function systemDark(): boolean {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [choice, setChoiceState] = useState<ThemeChoice>(readChoice);
+  const [choice, setChoiceState] = useState<ThemeChoice>(() => readThemeHint() ?? 'system');
   const [sys, setSys] = useState<boolean>(systemDark);
+  const persist = useRef<((c: ThemeChoice) => void) | null>(null);
 
   useEffect(() => {
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
@@ -38,15 +71,50 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
 
-  const setChoice = (c: ThemeChoice) => {
+  const apply = useCallback((c: ThemeChoice) => {
     setChoiceState(c);
-    try {
-      localStorage.setItem(KEY, c);
-    } catch {
-      /* ignore */
-    }
-  };
-  return <Ctx.Provider value={{ choice, dark, setChoice }}>{children}</Ctx.Provider>;
+    writeThemeHint(c);
+  }, []);
+  const value = useMemo<ThemeCtx>(
+    () => ({
+      choice,
+      dark,
+      setChoice: (c) => {
+        apply(c);
+        persist.current?.(c);
+      },
+      bind: (p) => {
+        persist.current = p;
+      },
+      apply,
+    }),
+    [choice, dark, apply],
+  );
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/**
+ * [prefs] Inside the auth / preferences providers: shows the account's theme once signed in
+ * (an account without one adopts this browser's old choice once) and saves a change to it.
+ */
+export function ThemeAccountSync() {
+  const theme = useContext(Ctx);
+  const [acct, setAcct] = useAccountPref<ThemeChoice>('theme', 'system', {
+    normalize: asTheme,
+    legacy: { read: readThemeHint, write: writeThemeHint },
+  });
+  const bind = theme?.bind;
+  const apply = theme?.apply;
+  useEffect(() => {
+    bind?.(setAcct);
+    return () => bind?.(null);
+  }, [bind, setAcct]);
+  // signed out the provider already shows (and keeps) this browser's hint
+  const signedIn = usePrefsSignedIn();
+  useEffect(() => {
+    if (signedIn) apply?.(acct);
+  }, [apply, acct, signedIn]);
+  return null;
 }
 
 export function useTheme(): ThemeCtx {

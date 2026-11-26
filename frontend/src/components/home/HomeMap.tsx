@@ -100,7 +100,7 @@ function NodeTile({
   n: OverviewMapNode;
   x: number;
   y: number;
-  /** [1.6.0] the room for the name and caption (labelWidths): a longer text ends in an ellipsis */
+  /** [1.7.0] the room for the name and caption (labelWidths): a longer text ends in an ellipsis */
   labelWidth?: number;
 }) {
   const { t } = useTranslation();
@@ -189,7 +189,7 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
   const [ref, width] = useWidth<HTMLDivElement>();
   // Not set up yet (BUILD.md § 6b): only the main groups in a row, no lines, a quiet hint.
   const flat = !map.configured;
-  // [1.6.0] Phones: the map is laid out for the hero's own width and scaled down to fit it (no
+  // [1.7.0] Phones: the map is laid out for the hero's own width and scaled down to fit it (no
   // node cut at the card edge, no sideways scroll inside the card); wider heroes are unchanged.
   const phone = width > 0 && width < MAP_FIT_BELOW;
   const layout = useMemo(() => {

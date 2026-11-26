@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Port } from '../../api/types';
 import { formatDateTime, formatRelative } from '../../lib/format';
+import { useAccountPref } from '../../hooks/prefs';
 import {
   COLUMN_HIDE_CLASS,
   DEFAULT_COLUMNS,
@@ -12,7 +13,11 @@ import {
   errorsDelta,
   filterPorts,
   formatSpeed,
-  loadColumns,
+  asPortColumns,
+  legacyPortColumns,
+  resolveColumns,
+  storePortColumns,
+  type StoredPortColumns,
   PHYSICAL_KINDS,
   PORT_COLUMNS,
   saveColumns,
@@ -220,12 +225,21 @@ export function PortList({
   const [query, setQuery] = useState('');
   const [physicalOnly, setPhysicalOnly] = useState(true);
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
-  const [columns, setColumnsState] = useState<PortColumn[]>(() => loadColumns());
-  const setColumns = (c: PortColumn[]) => {
-    setColumnsState(c);
-    saveColumns(c);
-  };
-  // Order and widths (netmon.table.ports); which columns show stays in netmon.ports.columns.
+  // [prefs] which columns show follows the account (`ports.columns`)
+  const [storedColumns, setStoredColumns] = useAccountPref<StoredPortColumns | null>(
+    'ports.columns',
+    null,
+    {
+      normalize: asPortColumns,
+      legacy: {
+        read: () => legacyPortColumns(),
+        write: (v) => saveColumns(resolveColumns(v ?? undefined)),
+      },
+    },
+  );
+  const columns = resolveColumns(storedColumns ?? undefined);
+  const setColumns = (c: PortColumn[]) => setStoredColumns(storePortColumns(c));
+  // Order and widths (account `table.ports`); which columns show: `ports.columns`.
   const specs = useMemo<ColumnSpec[]>(
     () => [
       { id: 'port', pin: 'start', width: 150, minWidth: 90 },

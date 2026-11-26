@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { endpoints } from '../../api/endpoints';
 import type { Trap } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
-import { useLocalState } from '../../hooks/useLocalState';
+import { useLogsLive } from '../../hooks/prefs';
 import { ruleFromTrap, type RuleForm } from '../../lib/eventRules';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import {
@@ -131,7 +131,7 @@ export function TrapsView({ deviceId }: { deviceId?: number }) {
     emptyFilter({ deviceId: deviceId ?? null }),
   );
   const [anchor, setAnchor] = useState(() => Date.now());
-  const [live, setLive] = useLocalState('netmon.logs.live', false);
+  const [live, setLive] = useLogsLive();
   const [selected, setSelected] = useState<Trap | null>(null);
   const [ruleDraft, setRuleDraft] = useState<RuleForm | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

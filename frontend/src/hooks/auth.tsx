@@ -13,6 +13,8 @@ import { endpoints } from '../api/endpoints';
 import type { Language, User } from '../api/types';
 import { setLanguage, storedLanguage } from '../i18n';
 import { writeSkip } from '../lib/sso';
+import { PrefsProvider } from './prefs';
+import { ThemeAccountSync } from './theme';
 
 export type BootState = 'loading' | 'setup' | 'anonymous' | 'authenticated' | 'error';
 
@@ -89,6 +91,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [expire]);
 
+  const keepPrefs = useCallback(
+    (u: User) =>
+      setUserState((prev) =>
+        u.preferences === undefined && prev?.id === u.id
+          ? { ...u, preferences: prev.preferences }
+          : u,
+      ),
+    [],
+  );
+
   const signedIn = useCallback((u: User) => {
     setUserState(u);
     setLanguage(u.language);
@@ -116,7 +128,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: user?.role === 'admin',
       bootError,
       signedIn,
-      setUser: setUserState,
+      // [prefs] a User from the users API carries no preferences: keep the account's
+      setUser: keepPrefs,
       logout,
       expire,
       setupRequired: () => setState('setup'),
@@ -125,9 +138,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setBootKey((k) => k + 1);
       },
     }),
-    [state, user, bootError, signedIn, logout, expire],
+    [state, user, bootError, signedIn, keepPrefs, logout, expire],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {/* [prefs] the account's UI preferences (and the theme that follows them) */}
+      <PrefsProvider user={user} setUser={setUserState}>
+        <ThemeAccountSync />
+        {children}
+      </PrefsProvider>
+    </Ctx.Provider>
+  );
 }
 
 async function applyPreLoginLanguage(): Promise<void> {

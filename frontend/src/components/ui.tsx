@@ -302,6 +302,9 @@ export function Empty({ children }: { children: ReactNode }) {
   return <div className="p-8 text-center text-[14.5px] text-ink-muted">{children}</div>;
 }
 
+/** Open dialogs, innermost last: only the top one handles Escape / Tab (nested confirmations). */
+const MODAL_STACK: object[] = [];
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -336,7 +339,7 @@ export function Modal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // [1.6.0] The element to return focus to, read while the dialog opens (render), not in the effect:
+  // [1.7.0] The element to return focus to, read while the dialog opens (render), not in the effect:
   // a field with autoFocus inside the dialog takes focus during the commit, before effects run, and
   // focus was then "returned" to that field (gone with the dialog), leaving it on <body>.
   const [opener, setOpener] = useState<{ open: boolean; el: HTMLElement | null }>({
@@ -358,7 +361,10 @@ export function Modal({
       const body = dialog.querySelector<HTMLElement>(`[data-modal-body] :is(${FOCUSABLE})`);
       (body ?? dialog).focus();
     }
+    const token = {};
+    MODAL_STACK.push(token);
     const onKey = (e: KeyboardEvent) => {
+      if (MODAL_STACK[MODAL_STACK.length - 1] !== token) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCloseRef.current();
@@ -382,6 +388,8 @@ export function Modal({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
+      const at = MODAL_STACK.indexOf(token);
+      if (at >= 0) MODAL_STACK.splice(at, 1);
       if (previous && document.contains(previous)) previous.focus();
     };
   }, [open, opener.el]);
@@ -392,7 +400,7 @@ export function Modal({
     <div
       className={cx(
         'fixed inset-0 m-0 flex bg-overlay backdrop-blur-[6px] motion-safe:animate-[nm-fade-in_.25s_ease-out]',
-        // [1.6.0] every dialog stacks above the unpinned menu sheet (z 51) and its scrim (z 50):
+        // [1.7.0] every dialog stacks above the unpinned menu sheet (z 51) and its scrim (z 50):
         // dialogs are opened from the menu's tree too (context menu, drag and drop)
         'z-[55]',
         sheet

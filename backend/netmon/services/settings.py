@@ -91,7 +91,7 @@ DEFAULTS: dict[str, Any] = {
     "event_linkdown_include_trunks": True,
     # [if-noise] sensor event noise (ON by default; netmon.services.event_noise) and the
     # important-port criteria (netmon.ports.importance; an upgraded install gets
-    # `critical_sensor` added by migration 0019, the pre-upgrade meaning)
+    # `critical_sensor` added by migration 0020, the pre-upgrade meaning)
     "sensor_event_debounce_enabled": True,
     "sensor_event_debounce_polls": 1,
     "sensor_event_debounce_min_s": 0,

@@ -4181,7 +4181,7 @@ The flapping collapse uses the same `FlapTracker` class and keys as port flappin
 instance keyed by sensor, because it must work while the `flapping` feature is OFF and covers every polled sensor
 type, not only ports.
 
-### 17.2a Overrides per sensor / device / group (migration 0020)
+### 17.2a Overrides per sensor / device / group (migration 0021)
 Each protection is `inherit` / `on` / `off` (and the debounce values NULL / a value) on `sensors`, `devices` and
 `groups`; the first level that decides wins (sensor → device → group → parent groups → global key), the same
 inheritance walk as SNMP / SSH credentials and the dependency `inherit`. The write path resolves the sensor's
@@ -4200,7 +4200,7 @@ page offers "Show hidden changes" and the "Noisiest sensors" table (`GET /api/ev
 pattern and the per-port overrides (`port_importance_overrides`) are inputs of `device_importance()`, so the ports
 API, the template apply selection, the default interface impact and the ingest link-down scope all agree. The
 pre-upgrade rule (any port with a critical interface sensor counts) is the criterion `critical_sensor`, link-down
-scope only; migration `0019` keeps it on for upgraded installs.
+scope only; migration `0020` keeps it on for upgraded installs.
 
 ### 17.5 Apply template port filters
 The interfaces endpoint returns mode, VLANs and "has an LLDP/CDP neighbour" from the stored port inventory

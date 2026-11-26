@@ -9,7 +9,7 @@ function page() {
   return (id: string) => document.getElementById(id) as HTMLElement;
 }
 
-describe('[1.6.0] focus leaves the closing menu sheet for the ☰ button', () => {
+describe('[1.7.0] focus leaves the closing menu sheet for the ☰ button', () => {
   afterEach(() => {
     document.body.innerHTML = '';
   });

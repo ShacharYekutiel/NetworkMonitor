@@ -1,4 +1,4 @@
-// [1.6.0 acceptance round] 100 — owner finding: the dashboard's network map card at 360 and 390 px cut
+// [1.7.0 acceptance round] 100 — owner finding: the dashboard's network map card at 360 and 390 px cut
 // the "Default" node at the card edge and scrolled sideways inside the card (the map was laid out at
 // least 320 px wide in a ~264 px hero). On phones the map is now laid out at the hero's width and
 // scaled down to fit: no node or label sticks out of the hero and nothing scrolls inside it, in RTL
@@ -107,7 +107,7 @@ test('desktop 1440px: unchanged (no scaling)', async ({ page }) => {
   expect(m.bad).toEqual([]);
 });
 
-// [1.6.0] owner finding: adjacent group names longer than a node's slot (132 px) overlapped each other,
+// [1.7.0] owner finding: adjacent group names longer than a node's slot (132 px) overlapped each other,
 // on desktop too. A label now never takes more than the room between its node and the nearest node of
 // its row: a long name ends in an ellipsis, the full name stays in its title and the node's accessible
 // name. Checked with ten long top-level names (wider than the hero at 1440 px, scaled on a phone).
