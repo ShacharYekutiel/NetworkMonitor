@@ -164,6 +164,8 @@ export function OverrideCard({
   testId,
   rowTestId,
   editTestId,
+  bodyId,
+  footer,
   children,
 }: {
   title: ReactNode;
@@ -176,6 +178,10 @@ export function OverrideCard({
   /** rows are `${rowTestId}-${key}` (default: testId) */
   rowTestId?: string;
   editTestId?: string;
+  /** id of the body (the target of an expand control's aria-controls) */
+  bodyId?: string;
+  /** below the hint, e.g. a "Hide details" control */
+  footer?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -190,7 +196,7 @@ export function OverrideCard({
         )
       }
     >
-      <div data-testid={testId} className="space-y-2">
+      <div data-testid={testId} className="space-y-2" id={bodyId}>
         {children}
         <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-[18px] gap-y-2 text-[14px]">
           {rows.map((row) => {
@@ -220,6 +226,7 @@ export function OverrideCard({
           })}
         </dl>
         {hint && <p className="m-0 text-xs text-ink-subtle">{hint}</p>}
+        {footer && <div className="flex justify-end">{footer}</div>}
       </div>
     </Card>
   );

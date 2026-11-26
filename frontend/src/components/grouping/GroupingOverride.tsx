@@ -1,7 +1,7 @@
 // [grouping] Group / device override of the alert grouping (Inherit / On / Off and an own value for
 // N, W, A each), with the effective value and where it is inherited from; and the card of the
 // device / group page. Built on the shared inherited-override control (InheritedOverride.tsx).
-import type { ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import type { EffectiveAlertGrouping, NoiseMode, NoiseResolved } from '../../api/types';
@@ -25,7 +25,7 @@ import {
   isolate,
   type OverrideCardRow,
 } from '../InheritedOverride';
-import { Field, Notice } from '../ui';
+import { Button, Card, Field, Notice } from '../ui';
 
 type GroupingLevel = Exclude<OverrideLevel, 'sensor'>;
 
@@ -141,8 +141,53 @@ export function GroupingOverrideFields({
 }
 
 /**
+ * Where the values of a device that overrides nothing come from: the groups in key order without
+ * repeats, then Settings ("inherited from group “Lab” and Settings › Alerts").
+ */
+export function groupingInheritedFrom(t: TFunction, eff: EffectiveAlertGrouping): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  let global = false;
+  for (const k of GROUPING_KEYS) {
+    const r = eff[k] as NoiseResolved<boolean | number>;
+    if (r.source === 'global') {
+      global = true;
+      continue;
+    }
+    const id = `${r.source}:${r.source_id}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    parts.push(
+      t(`groupingOv.summary.${r.source === 'group' ? 'group' : 'device'}`, {
+        name: isolate(r.source_name ?? `#${r.source_id}`),
+      }),
+    );
+  }
+  if (global) parts.push(t('groupingOv.summary.settings'));
+  const sources =
+    parts.length > 1
+      ? t('groupingOv.summary.and', {
+          a: parts.slice(0, -1).join(', '),
+          b: parts[parts.length - 1],
+        })
+      : (parts[0] ?? '');
+  return t('groupingOv.summary.inherited', { sources });
+}
+
+/** True when the device itself sets one of the four keys (its form has an own value). */
+export function groupingOverriddenHere(
+  eff: EffectiveAlertGrouping,
+  level: GroupingLevel,
+  selfId?: number,
+): boolean {
+  return GROUPING_KEYS.some((k) => decidedHere(eff[k], level, selfId));
+}
+
+/**
  * Device page: what applies (always: it says whether the device is grouped and what it costs);
- * group page: only when the group or a parent group decides something.
+ * group page: only when the group or a parent group decides something. A device that overrides
+ * nothing (everything inherited) starts collapsed to one line, the state and where it is
+ * inherited from, with a control that shows every row; nothing about it is stored.
  */
 export function GroupingCard({
   effective,
@@ -156,8 +201,11 @@ export function GroupingCard({
   onEdit?: () => void;
 }) {
   const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
   if (!effective) return null;
   const decided = groupingDecidedByOverride(effective);
+  const collapsible = level === 'device' && !groupingOverriddenHere(effective, level, selfId);
   if (level === 'group' && !decided.length) return null;
   const rows: OverrideCardRow[] = GROUPING_KEYS.map((k) => {
     const r = effective[k] as NoiseResolved<boolean | number>;
@@ -179,6 +227,50 @@ export function GroupingCard({
         : effective.too_few_sensors && effective.grouping.value
           ? t('groupingOv.status.tooFew', { n: effective.min_sensors.value })
           : t('groupingOv.status.off');
+  const toggle = collapsible && (
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={() => setExpanded((x) => !x)}
+      aria-expanded={expanded}
+      aria-controls={bodyId}
+      data-testid="grouping-card-expand"
+    >
+      {t(expanded ? 'groupingOv.summary.hide' : 'groupingOv.summary.show')}
+    </Button>
+  );
+  if (collapsible && !expanded) {
+    return (
+      <Card
+        title={t('groupingOv.cardTitle')}
+        actions={
+          onEdit && (
+            <Button size="sm" onClick={onEdit} data-testid="grouping-card-edit">
+              {t('noiseOv.edit')}
+            </Button>
+          )
+        }
+      >
+        <div
+          className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5"
+          data-testid="grouping-card"
+          data-collapsed="true"
+          id={bodyId}
+        >
+          <p className="m-0 min-w-0 text-[14px]" data-testid="grouping-card-summary">
+            <span data-testid="grouping-card-status" data-effective={String(effective.effective)}>
+              {status}
+            </span>
+            <span className="text-ink-muted">
+              {' · '}
+              <bdi>{groupingInheritedFrom(t, effective)}</bdi>
+            </span>
+          </p>
+          {toggle}
+        </div>
+      </Card>
+    );
+  }
   return (
     <OverrideCard
       title={t('groupingOv.cardTitle')}
@@ -189,6 +281,8 @@ export function GroupingCard({
       onEdit={onEdit}
       testId="grouping-card"
       editTestId="grouping-card-edit"
+      bodyId={collapsible ? bodyId : undefined}
+      footer={toggle || undefined}
     >
       <Notice
         tone={level === 'device' ? (effective.effective ? 'info' : 'neutral') : 'neutral'}

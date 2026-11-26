@@ -125,6 +125,105 @@ describe('[grouping] override control', () => {
 });
 
 describe('[grouping] device / group card', () => {
+  // [rel-1.8.0] a device that overrides nothing: one line, expandable, nothing stored
+  const INHERITED: EffectiveAlertGrouping = {
+    grouping: glob(true),
+    min_sensors: { value: 2, source: 'group', source_id: 4, source_name: 'Lab' },
+    window_s: glob(30),
+    join_max_age_h: { value: 12, source: 'group', source_id: 4, source_name: 'Lab' },
+    too_few_sensors: false,
+    effective: true,
+  };
+
+  it('device inheriting everything: collapsed to the state and its source, expands to every row', () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    render(
+      <Wrap>
+        <GroupingCard effective={INHERITED} level="device" selfId={9} onEdit={() => undefined} />
+      </Wrap>,
+    );
+    const card = screen.getByTestId('grouping-card');
+    expect(card.getAttribute('data-collapsed')).toBe('true');
+    expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
+      'Alerts of this device are grouped · inherited from group “⁨Lab⁩” and Settings › Alerts',
+    );
+    expect(screen.queryByTestId('grouping-card-min_sensors')).toBeNull();
+    expect(screen.getByTestId('grouping-card-edit')).toBeTruthy();
+    const expand = screen.getByTestId('grouping-card-expand');
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expect(expand.textContent).toBe('Show all options');
+    expect(expand.getAttribute('aria-controls')).toBe(card.id);
+    fireEvent.click(expand);
+    // every option, with its value and source, as for a device with overrides
+    for (const k of ['grouping', 'min_sensors', 'window_s', 'join_max_age_h']) {
+      expect(screen.getByTestId(`grouping-card-${k}`)).toBeTruthy();
+    }
+    expect(screen.getByTestId('grouping-card-min_sensors').textContent).toContain(
+      'from group “⁨Lab⁩”',
+    );
+    expect(screen.getByTestId('grouping-card').textContent).toContain(
+      'The first message about this device waits 30 s',
+    );
+    const hide = screen.getByTestId('grouping-card-expand');
+    expect(hide.getAttribute('aria-expanded')).toBe('true');
+    expect(hide.textContent).toBe('Hide options');
+    fireEvent.click(hide);
+    expect(screen.getByTestId('grouping-card').getAttribute('data-collapsed')).toBe('true');
+    expect(setItem).not.toHaveBeenCalled(); // the open / closed state is not a preference
+    setItem.mockRestore();
+  });
+
+  it('collapsed line: only Settings, not grouped, Hebrew', async () => {
+    const all: EffectiveAlertGrouping = {
+      grouping: glob(false),
+      min_sensors: glob(3),
+      window_s: glob(30),
+      join_max_age_h: glob(24),
+      too_few_sensors: false,
+      effective: false,
+    };
+    const { unmount } = render(
+      <Wrap>
+        <GroupingCard effective={all} level="device" selfId={9} />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
+      'Not grouped: one message per sensor · inherited from Settings › Alerts',
+    );
+    expect(screen.queryByTestId('grouping-card-edit')).toBeNull(); // viewer
+    unmount();
+    await act(async () => {
+      await i18n.changeLanguage('he');
+    });
+    render(
+      <Wrap>
+        <GroupingCard effective={INHERITED} level="device" selfId={9} />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
+      'התראות ההתקן מקובצות · בירושה מהקבוצה „⁨Lab⁩” והגדרות › התראות',
+    );
+    expect(screen.getByTestId('grouping-card-expand').textContent).toBe('הצגת כל האפשרויות');
+  });
+
+  it('a device with an own value is shown in full, without the collapse control', () => {
+    render(
+      <Wrap>
+        <GroupingCard
+          effective={{
+            ...INHERITED,
+            window_s: { value: 0, source: 'device', source_id: 9, source_name: 'sw' },
+          }}
+          level="device"
+          selfId={9}
+        />
+      </Wrap>,
+    );
+    expect(screen.getByTestId('grouping-card').getAttribute('data-collapsed')).toBeNull();
+    expect(screen.getByTestId('grouping-card-window_s')).toBeTruthy();
+    expect(screen.queryByTestId('grouping-card-expand')).toBeNull();
+  });
+
   it('device: grouped, with the cost of the window, and the source of each value', () => {
     render(
       <Wrap>

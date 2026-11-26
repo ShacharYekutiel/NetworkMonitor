@@ -5074,6 +5074,15 @@
       "tooFew": "Not grouped: fewer than {{n}} enabled sensors",
       "groupOn": "Devices below are grouped unless they decide otherwise",
       "groupOff": "Devices below are not grouped unless they decide otherwise"
+    },
+    "summary": {
+      "inherited": "inherited from {{sources}}",
+      "settings": "Settings › Alerts",
+      "group": "group “{{name}}”",
+      "device": "device “{{name}}”",
+      "show": "Show all options",
+      "hide": "Hide options",
+      "and": "{{a}} and {{b}}"
     }
   },
   "groupingRule": {

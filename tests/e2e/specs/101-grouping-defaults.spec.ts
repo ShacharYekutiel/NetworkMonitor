@@ -207,7 +207,19 @@ test('7 device off (device form): individual webhooks at once', async ({ page })
   const d = await suiteDevice(s, { ip: IP.sw });
   await suiteRule(s);
   await loginViaApi(page, undefined, `/devices/${d.device.id}`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).first().click();
+  // [rel-1.8.0] nothing overridden on the device: the card is one line (state + where it is inherited from),
+  // every option one click away; the open / closed state is not stored (a reload starts collapsed again)
+  const card = page.getByTestId('grouping-card');
+  await expect(card).toHaveAttribute('data-collapsed', 'true');
+  await expect(page.getByTestId('grouping-card-summary')).toHaveText(/^Alerts of this device are grouped · inherited from .*Settings › Alerts$/);
+  await expect(card.getByTestId('grouping-card-min_sensors')).toHaveCount(0);
+  await page.getByTestId('grouping-card-expand').click();
+  await expect(page.getByTestId('grouping-card-expand')).toHaveAttribute('aria-expanded', 'true');
+  for (const k of ['grouping', 'min_sensors', 'window_s', 'join_max_age_h']) await expect(page.getByTestId(`grouping-card-${k}`)).toBeVisible();
+  await expect(page.getByTestId('grouping-card-grouping')).toContainText('global setting');
+  await page.reload();
+  await expect(page.getByTestId('grouping-card')).toHaveAttribute('data-collapsed', 'true');
+  await page.getByTestId('grouping-card-edit').click();
   const dlg = page.getByRole('dialog');
   const ov = dlg.getByTestId('grouping-override');
   await expect(ov).toContainText('inherited from Settings (On)');
@@ -218,6 +230,9 @@ test('7 device off (device form): individual webhooks at once', async ({ page })
   expect(dev.alert_grouping).toMatchObject({ grouping: 'off' });
   expect(dev.effective_alert_grouping).toMatchObject({ grouping: { value: false, source: 'device' }, effective: false });
   await expect(page.getByTestId('grouping-card')).toContainText('Not grouped: one message per sensor');
+  // an own value on the device: the card shows every row, without the collapse control
+  await expect(page.getByTestId('grouping-card-grouping')).toContainText('set on this device');
+  await expect(page.getByTestId('grouping-card-expand')).toHaveCount(0);
   await kill(s, d);
   const recs = await waitHooks(d, 4, 20_000);
   expect(recs).toHaveLength(4);
