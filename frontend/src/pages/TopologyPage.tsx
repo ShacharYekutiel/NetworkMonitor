@@ -713,8 +713,10 @@ export function TopologyPage() {
   const [groupId, setGroupId] = useLocalState<number | null>('netmon.topology.group', null);
   const [includeStale, setIncludeStale] = useLocalState('netmon.topology.stale', true);
   const [showTraffic, setShowTraffic] = useLocalState('netmon.topology.traffic', false);
-  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map
-  const [showNeighbors, setShowNeighbors] = useLocalState('netmon.topology.neighbors', true);
+  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map. [1.6.0] Hidden by
+  // default (user-facing access switches showed every PC); the choice is remembered per browser,
+  // so a browser that already stored `true` keeps showing them.
+  const [showNeighbors, setShowNeighbors] = useLocalState('netmon.topology.neighbors', false);
   const [positions, setPositions] = useState<Record<string, [number, number]>>({});
   const [resetToken, setResetToken] = useState(0);
   // bumped to fit the whole picture into the canvas (first open, filter change, arrange, "Fit")
@@ -1012,8 +1014,9 @@ export function TopologyPage() {
           </Card>
         </div>
       )}
-      {isAdmin && data && (
-        <AddLinkModal open={addLink} onClose={() => setAddLink(false)} graph={data} />
+      {/* the whole graph: a link to an unmanaged neighbour can be added while they are hidden */}
+      {isAdmin && g.data && (
+        <AddLinkModal open={addLink} onClose={() => setAddLink(false)} graph={g.data} />
       )}
       {isAdmin && <SuggestModal open={suggest} onClose={() => setSuggest(false)} />}
       {isAdmin && (

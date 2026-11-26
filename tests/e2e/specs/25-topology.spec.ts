@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { Api, apiAs, loginViaApi, uid } from '../lib/helpers';
 import { collectWsFrames, ensureGroup, raw, snmpCreds, wsRegistered } from '../lib/lab';
 import { findDevice, labSwap, refreshTopology, shot2b, waitTopologyRefresh } from '../lib/lab2b';
@@ -27,6 +27,18 @@ async function ensureSnmpDevice(host: string, name: string, groupId: number): Pr
 const linkKey = (l: any) => [l.a, l.b].map((e: any) => `${e.device_id ?? 'n' + e.neighbor_id}:${e.port}:${e.if_index}`).sort().join(' <-> ');
 const devLinks = (g: any) => g.links.filter((l: any) => l.a.device_id && l.b.device_id && l.source !== 'manual');
 const mine = (g: any, ids: number[]) => g.links.filter((l: any) => ids.includes(l.a.device_id) || ids.includes(l.b.device_id));
+
+// [1.6.0] Unmanaged neighbours are hidden by default (owner: access switches showed every PC); tests
+// that look at the neighbour on the map tick the checkbox explicitly.
+const NEIGHBOURS = 'Show unmanaged neighbours';
+const probeKeys = (page: Page) =>
+  page.evaluate(() => ((window as any).__nmTopology?.()?.nodes ?? []).map((n: any) => n.key as string));
+async function showNeighbours(page: Page) {
+  const cb = page.getByRole('checkbox', { name: NEIGHBOURS });
+  await cb.check();
+  await expect(cb).toBeChecked();
+  await expect.poll(async () => (await probeKeys(page)).some((k) => k.startsWith('n:')), { timeout: 15_000 }).toBe(true);
+}
 
 let refreshMinBefore: number | null = null;
 
@@ -107,6 +119,7 @@ test('map page renders nodes and the neighbour ghost; edge panel; screenshot', a
   await expect(page.getByRole('button', { name: 'Suggest dependencies' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add link' })).toBeVisible();
   await expect(page.getByText(/Include stale/)).toBeVisible();
+  await showNeighbours(page); // the neighbour ghost (printer-3f) is drawn only when ticked
   await page.waitForTimeout(1500); // force layout settles once (layoutAnimation false) + PUT layout
   await shot2b(page, 'topology-map-en');
   // The admin's first render saves positions for every node.
@@ -116,6 +129,34 @@ test('map page renders nodes and the neighbour ghost; edge panel; screenshot', a
   await page.evaluate(() => document.documentElement.classList.add('dark'));
   await page.waitForTimeout(500);
   await shot2b(page, 'topology-map-dark-en');
+});
+
+test('[1.6.0] unmanaged neighbours: hidden in a fresh browser; ticking is remembered across a reload; Add link still offers them', async ({ page }) => {
+  expect(graph.nodes.some((n: any) => n.kind === 'neighbor'), 'the lab has a neighbour (printer-3f)').toBe(true);
+  await loginViaApi(page, undefined, '/topology');
+  await expect(page.locator('main canvas').first()).toBeVisible();
+  const cb = page.getByRole('checkbox', { name: NEIGHBOURS });
+  await expect(cb).not.toBeChecked();
+  expect(await page.evaluate(() => localStorage.getItem('netmon.topology.neighbors'))).toBeNull();
+  await expect.poll(async () => (await probeKeys(page)).some((k) => k === `d:${dev.core.id}`), { timeout: 15_000 }).toBe(true);
+  expect((await probeKeys(page)).filter((k) => k.startsWith('n:'))).toEqual([]);
+  // the Add link dialog still offers the neighbour as end B while neighbours are hidden on the map
+  await page.getByRole('button', { name: 'Add link' }).click();
+  const dlg = page.getByRole('dialog');
+  await expect(dlg.getByRole('radio', { name: 'An unmanaged neighbour' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(dlg).toBeHidden();
+  // ticked: shown and remembered in this browser, also after a reload
+  await showNeighbours(page);
+  expect(await page.evaluate(() => localStorage.getItem('netmon.topology.neighbors'))).toBe('true');
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: NEIGHBOURS })).toBeChecked();
+  await expect.poll(async () => (await probeKeys(page)).some((k) => k.startsWith('n:')), { timeout: 15_000 }).toBe(true);
+  // unticked: hidden again, also remembered
+  await page.getByRole('checkbox', { name: NEIGHBOURS }).uncheck();
+  await expect.poll(async () => (await probeKeys(page)).filter((k) => k.startsWith('n:')).length).toBe(0);
+  await page.reload();
+  await expect(page.getByRole('checkbox', { name: NEIGHBOURS })).not.toBeChecked();
 });
 
 test('"Refresh topology now" from the UI shows progress; 409 while running', async ({ page }) => {
@@ -208,6 +249,7 @@ test('stale: remote row removed + 3 refreshes -> stale (dashed in the map), Incl
   expect(hidden.links.some((l: any) => l.stale)).toBe(false);
   await loginViaApi(page, undefined, '/topology');
   await expect(page.locator('main canvas').first()).toBeVisible();
+  await showNeighbours(page); // the stale link ends at the printer neighbour
   await page.waitForTimeout(1000);
   await shot2b(page, 'topology-map-stale-en');
   expect((await raw(api, 'DELETE', '/api/topology/links')).status).toBe(422); // stale=true required

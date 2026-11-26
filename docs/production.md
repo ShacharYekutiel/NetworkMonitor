@@ -583,6 +583,13 @@ So the **event log** of an upgraded install changes at once (fewer rows; *Events
 all). **Alerts do not change**: notifications, the sensor's current status, reports and availability use every change
 exactly as before.
 
+**Topology map: unmanaged neighbours hidden by default.** On *Map* the checkbox "Show unmanaged neighbours" (Hebrew
+"הצגת שכנים לא מנוהלים") now starts **off**: on user-facing access switches it showed every PC. The choice is
+remembered per browser (`localStorage` key `netmon.topology.neighbors`), not on the server: a new browser or user
+starts with the neighbours hidden; a browser that already stored a choice keeps it (ticked stays ticked). Nothing is
+deleted: ticking the box shows them again, and *Add link* still offers a neighbour as the second end while they are
+hidden. A rollback to 1.5.1 brings back its default (shown) only for browsers that never stored a choice.
+
 **Important ports: different for new and upgraded installs** (`important_port_criteria`):
 - **Upgraded install**: migration `0019` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
   `settings` table already has a row (every install that has started once has at least `impact_backfill_version`).
