@@ -557,6 +557,68 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.6.0] Upgrade and rollback (read before deploying)
+
+1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
+per-sensor / device / group overrides. Details: "Interface sensor event noise — behaviour change on upgrade" above.
+
+**What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019` and
+`0020` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of `events` are
+validated with one scan of that table, under its lock, during the start). The gitops deploy takes its
+`pre-deploy-<rev>-<ts>.dump` first, as for every image change. The database image (TimescaleDB) is not changed by
+1.6.0.
+
+**Defaults: the same for new and upgraded installs** (code defaults in `netmon/services/settings.py`; no migration
+writes them):
+- `sensor_event_debounce_enabled` = on, `sensor_event_debounce_polls` = 1, `sensor_event_debounce_min_s` = 0: a
+  status change of a polled sensor appears in the event log one check interval later, once the next check confirmed
+  it; a one-poll blip leaves no visible row.
+- `sensor_event_flap_enabled` = on (with the existing `flap_threshold` 5 / `flap_window_min` 10 /
+  `flap_quiet_min` 15 of port flapping): further changes of a flapping sensor are counted in one "flapping" event.
+- `important_port_description_pattern` = "" (off); no port marked important / not important.
+- Overrides (migration `0020`): every group, device and sensor = *Inherit* (`noise_debounce` / `noise_flap` =
+  `inherit`, values NULL), so every sensor follows *Settings* after the upgrade.
+
+So the **event log** of an upgraded install changes at once (fewer rows; *Events → Show hidden changes* shows them
+all). **Alerts do not change**: notifications, the sensor's current status, reports and availability use every change
+exactly as before.
+
+**Important ports: different for new and upgraded installs** (`important_port_criteria`):
+- **Upgraded install**: migration `0019` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
+  `settings` table already has a row (every install that has started once has at least `impact_backfill_version`).
+  `critical_sensor` keeps the pre-upgrade link-down / port-flapping alert scope: a port with a `critical` interface
+  sensor still counts as important, so **no link-down alert silently stops**. *Settings → General → Important ports*
+  shows a notice; clearing "Ports with a critical interface sensor" is the operator's choice.
+- **New install** (empty `settings` at migration time): no row is written, the code default
+  `["uplink", "lag", "trunk", "irf"]` applies (without `critical_sensor`).
+- A value saved later in *Settings* wins in both cases; the migration never overwrites an existing key.
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.6.0, healthy); in the app *Settings → General → Sensor event
+noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface sensor" is ticked).
+
+**Rollback to 1.5.1.** Revert only `release.env` (as in the 1.5.1 rollback below). 1.5.1 starts on the migrated
+database without migrating (one WARNING "The database is at migration 0020, which this version does not know …
+Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored. What differs
+under 1.5.1: rows the event log hid (`events.noise` set) and the `sensor_flapping` rows show as ordinary rows, and
+the important-port criteria and overrides have no effect (1.5.1's own rule applies: critical interface sensor =
+important). Deploying 1.6.0 again later continues on the same data (no migration runs twice).
+
+Removing the 1.6.0 schema is optional and only possible **with the 1.6.0 image** (1.5.1 does not know `0019`/`0020`:
+"No such revision"), with the app stopped, **before** the revert:
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer                     # no drift repair while the app is stopped
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0018
+# merge the revert of "Deploy v1.6.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.5.1
+```
+`--to 0018` drops the overrides columns (`0020`), the five `events` columns, the `sensor_flapping` rows, the table
+`port_importance_overrides` and the settings row `important_port_criteria` (`0019`); the schema is then exactly the
+1.5.1 schema. Settings keys written by 1.6.0 (`sensor_event_*`, `important_port_description_pattern`) stay in
+`settings` and are ignored by 1.5.1. To go back to the pre-upgrade data instead, restore the
+`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
+
 ## [1.5.1] Upgrade and rollback (read before deploying)
 
 The TimescaleDB image upgrade is **not** part of 1.5.1. 1.5.1 installs the tools that make it safe; the image moves
