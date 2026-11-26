@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18n from '../i18n';
 import { ColumnsMenu, DataTable, labelOf, useDataTable, type DataColumn } from './kitTable';
@@ -192,6 +192,60 @@ describe('kit table columns', () => {
     expect(stored()).toBeNull();
     // the actions column is not listed (not movable)
     expect(within(menu).queryByText('Actions')).toBeNull();
+  });
+});
+
+describe('[QA 1.8.0] Columns popover inside the viewport', () => {
+  // A fixed card cannot be scrolled into view: opened under a button low on the page (device pages got
+  // taller with the 1.8.0 "Alert grouping" card) its lower items, e.g. Reset columns, were out of reach.
+  const btnRect = (top: number) => ({
+    top,
+    bottom: top + 34,
+    left: 900,
+    right: 1000,
+    width: 100,
+    height: 34,
+    x: 900,
+    y: top,
+    toJSON: () => ({}),
+  });
+  let restore: (() => void)[] = [];
+  beforeEach(() => {
+    const h = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    const sh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight');
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get: () => 500,
+    });
+    restore = [
+      () => (h ? Object.defineProperty(window, 'innerHeight', h) : undefined),
+      () =>
+        sh
+          ? Object.defineProperty(HTMLElement.prototype, 'scrollHeight', sh)
+          : Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight'),
+    ];
+  });
+  afterEach(() => {
+    restore.forEach((f) => f());
+    vi.restoreAllMocks();
+  });
+  const open = (top: number) => {
+    render(<T />);
+    const b = screen.getByRole('button', { name: 'Columns' });
+    vi.spyOn(b, 'getBoundingClientRect').mockReturnValue(btnRect(top) as DOMRect);
+    fireEvent.click(b);
+    return screen.getByTestId('columns-menu');
+  };
+  it('a button near the bottom: the card opens above it, bounded by the viewport', () => {
+    const menu = open(840); // bottom 874 of 900: 10 px below, 824 px above
+    expect(menu.style.top).toBe(`${840 - 8 - 500}px`);
+    expect(menu.style.maxHeight).toBe('824px');
+  });
+  it('a button high on the page: below it, as before', () => {
+    const menu = open(100);
+    expect(menu.style.top).toBe(`${134 + 8}px`);
+    expect(menu.style.maxHeight).toBe(`${900 - 134 - 16}px`);
   });
 });
 

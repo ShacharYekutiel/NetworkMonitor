@@ -711,19 +711,28 @@ function FloatingPopover({
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const card = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null);
   const id = useId();
   useLayoutEffect(() => {
     if (!open || !btn.current) return;
     const place = () => {
       const r = btn.current!.getBoundingClientRect();
       const w = card.current?.offsetWidth ?? 360;
+      const h = card.current?.scrollHeight ?? 0;
       const rtl = isRtl(btn.current!);
       // aligned to the button's end edge, kept inside the viewport
       const left = rtl ? r.left : r.right - w;
+      // below the button; above it when it does not fit below but fits above. Never past the
+      // viewport: a fixed card cannot be scrolled into view, so its lower items (e.g. "Reset
+      // columns") were out of reach when the button sat low on the page (QA 1.8.0)
+      const below = window.innerHeight - r.bottom - 16;
+      const above = r.top - 16;
+      const up = h > below && above > below;
+      const maxHeight = Math.max(120, up ? above : below);
       setPos({
-        top: r.bottom + 8,
+        top: up ? Math.max(8, r.top - 8 - Math.min(h, maxHeight)) : r.bottom + 8,
         left: Math.max(8, Math.min(left, window.innerWidth - w - 8)),
+        maxHeight,
       });
     };
     place();
@@ -776,7 +785,7 @@ function FloatingPopover({
             id={id}
             data-testid={testId}
             className={cx(
-              'fixed z-[65] w-[min(360px,90vw)] rounded-[20px] bg-surface p-4 text-sm text-ink shadow-[0_18px_60px_rgba(0,0,0,0.18),0_0_0_1px_var(--border)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]',
+              'fixed z-[65] w-[min(360px,90vw)] overflow-y-auto overscroll-contain rounded-[20px] bg-surface p-4 text-sm text-ink shadow-[0_18px_60px_rgba(0,0,0,0.18),0_0_0_1px_var(--border)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]',
               !pos && 'invisible',
             )}
             style={pos ?? undefined}
