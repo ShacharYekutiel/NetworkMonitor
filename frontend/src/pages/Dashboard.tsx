@@ -17,6 +17,7 @@ import {
   EditIcon,
   FlowIcon,
   FolderIcon,
+  IncidentIcon,
   LayersIcon,
   LogsIcon,
   MapIcon,
@@ -208,6 +209,18 @@ function ProblemRow({ s, now, severity }: { s: Sensor; now: number; severity?: b
         {showsPending(s) && <PendingLine pending={s.pending_notification} compact />}
       </span>
       {severity && <SeverityTag severity={s.severity} />}
+      {/* [grouping] covered by a device incident */}
+      {s.device_incident_id ? (
+        <Link
+          to={`/device-incidents/${s.device_incident_id}`}
+          className="inline-flex shrink-0 text-accent-ink"
+          title={t('di.covered', { id: s.device_incident_id })}
+          aria-label={t('di.covered', { id: s.device_incident_id })}
+          data-testid="problem-incident"
+        >
+          <IncidentIcon size={15} />
+        </Link>
+      ) : null}
       {e && (
         <span className="num shrink-0 text-[13px] font-medium text-ink-muted" dir="ltr">
           {'clock' in e ? e.clock : t('home.days', { count: e.days })}
