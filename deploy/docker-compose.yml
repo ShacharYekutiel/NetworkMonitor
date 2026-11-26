@@ -31,7 +31,7 @@ x-hardening: &hardening
 services:
   # One-shot: create the shared data volume layout and a random DB password if absent.
   init:
-    image: ${NETMON_INIT_IMAGE:-busybox:1.37}
+    image: ${NETMON_INIT_IMAGE:-busybox:1.38}
     restart: "no"
     network_mode: none
     <<: *hardening
@@ -105,8 +105,8 @@ services:
       context: ..
       dockerfile: Dockerfile
       args:
-        NODE_IMAGE: ${NETMON_NODE_IMAGE:-node:22-slim}
-        PYTHON_IMAGE: ${NETMON_PYTHON_IMAGE:-python:3.12-slim}
+        NODE_IMAGE: ${NETMON_NODE_IMAGE:-node:26-slim}
+        PYTHON_IMAGE: ${NETMON_PYTHON_IMAGE:-python:3.14-slim}
     image: ${NETMON_IMAGE:-networkmonitor:local}
     restart: unless-stopped
     # [1.4.2] non-root (uid 10001) with NO capability: unprivileged ICMP sockets (sysctl
@@ -121,6 +121,10 @@ services:
         condition: service_completed_successfully
       db:
         condition: service_healthy
+        # [1.5.1] `up -d` after a db image change recreates db only; restart the app with it,
+        # because the app applies a newer TimescaleDB (ALTER EXTENSION timescaledb UPDATE)
+        # only at startup.
+        restart: true
     environment:
       DATABASE_URL: postgresql://netmon@db:5432/netmon
       NETMON_DB_PASSWORD_FILE: /data/db_password
