@@ -314,7 +314,6 @@ export function Modal({
   closeOnBackdrop,
   testId,
   sheet,
-  aboveMenu,
 }: {
   open: boolean;
   title: ReactNode;
@@ -328,8 +327,6 @@ export function Modal({
   /** premium side panel (prototype .spanel): a 440px card floating at the end edge, instead of the
    * centred sheet; for explanations and detail cards */
   sheet?: boolean;
-  /** [tree-move] above the menu sheet (z 51): dialogs opened from the unpinned menu's tree */
-  aboveMenu?: boolean;
 }) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -382,7 +379,9 @@ export function Modal({
     <div
       className={cx(
         'fixed inset-0 m-0 flex bg-overlay backdrop-blur-[6px] motion-safe:animate-[nm-fade-in_.25s_ease-out]',
-        aboveMenu ? 'z-[55]' : 'z-50',
+        // [1.6.0] every dialog stacks above the unpinned menu sheet (z 51) and its scrim (z 50):
+        // dialogs are opened from the menu's tree too (context menu, drag and drop)
+        'z-[55]',
         sheet
           ? 'justify-end pb-3 pe-3 pt-[76px]'
           : 'items-start justify-center overflow-y-auto p-6 pt-[8vh]',

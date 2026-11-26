@@ -349,7 +349,6 @@ function MoveConfirm({
   return (
     <Modal
       open
-      aboveMenu
       testId="move-confirm"
       title={t('treeMove.confirmTitle', {
         what: describeItems(t, items),
@@ -525,7 +524,6 @@ function MovePicker({
   return (
     <Modal
       open
-      aboveMenu
       testId="move-picker"
       title={t('treeMove.pickTitle', { what: describeItems(t, refs) })}
       onClose={onClose}
