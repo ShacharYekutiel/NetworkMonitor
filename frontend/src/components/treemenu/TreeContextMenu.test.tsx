@@ -165,6 +165,20 @@ describe('ContextMenu keyboard handling', () => {
     expect(screen.getAllByRole('separator')).toHaveLength(1);
   });
 
+  it('a scroll reported right after opening (the row scrolled into view) does not close it; a later one does', async () => {
+    const { onClose } = renderMenu();
+    const list = document.createElement('div');
+    document.body.appendChild(list);
+    list.dispatchEvent(new Event('scroll')); // the delayed event of the scroll that came before
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    list.dispatchEvent(new Event('scroll'));
+    expect(onClose).toHaveBeenLastCalledWith('viewport');
+    list.remove();
+  });
+
   it('a disabled item does nothing; Esc, Tab and an outside click close', () => {
     const { onSelect, onClose, menu } = renderMenu();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Run' }));
