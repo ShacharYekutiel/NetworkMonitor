@@ -168,6 +168,11 @@ export async function ensurePortLab(api: Api, opts: { force?: boolean } = {}): P
     }
   }
 
+  // [grouping] 1.8.0 groups devices with >= 3 sensors by default: the first message waits the 30 s window and
+  // several sensors of a device become one device.incident message. The port-lab switch (interface, trap,
+  // syslog and flap sensors) is used by the 2b-3 specs that assert individual alerts of 1.7.0: it sends
+  // individually (device override Off, alert-grouping.md § Task split, QA Q3); 101-108 exercise grouping.
+  if (aos.alert_grouping?.grouping !== 'off') await api.patch(`/api/devices/${aos.id}`, { alert_grouping: { grouping: 'off' } });
   const lab: PortLab = { groupId, aos, cw, cx, arp, legacy, aos52, ap, ifSensorId: ifSensor.id, linkId: link.id };
   const fresh = !(await devicePorts(api, aos.id)).status.last_ok_at;
   if (fresh || opts.force) {

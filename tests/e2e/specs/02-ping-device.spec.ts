@@ -58,7 +58,8 @@ test('add device 127.0.0.1 with an auto ping sensor', async ({ page }) => {
   await dlg.getByLabel(/^Name/).fill(deviceName);
   await dlg.getByLabel(/^Host/).fill('127.0.0.1');
   // The group defaults to the page's group.
-  await expect(dlg.getByLabel(/^Group/)).toHaveValue(String(groupId));
+  // [grouping] the device form also has "Group alerts per device" (alert grouping override)
+  await expect(dlg.getByLabel(/^Group(?! alerts)/)).toHaveValue(String(groupId));
   // "Ping" is pre-selected in the auto sensors.
   await expect(dlg.getByRole('checkbox', { name: 'Ping' })).toBeChecked();
   await dlg.getByRole('button', { name: 'Save' }).click();

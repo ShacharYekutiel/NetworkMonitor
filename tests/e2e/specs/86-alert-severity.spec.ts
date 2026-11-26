@@ -72,6 +72,9 @@ test.beforeAll(async () => {
     name: deviceName,
     host: '127.0.0.1',
     auto_sensors: [],
+    // [grouping] 1.8.0 groups devices with >= 3 sensors by default (first message W = 30 s later); this spec
+    // tests the per-sensor severity filter of individual alerts (alert-grouping.md § Task split, QA Q3)
+    alert_grouping: { grouping: 'off' },
   });
   deviceId = d.id;
   aId = (await deadSensor(A)).id;

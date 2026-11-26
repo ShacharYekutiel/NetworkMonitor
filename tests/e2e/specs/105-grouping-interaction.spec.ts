@@ -89,7 +89,8 @@ test('26 maintenance: nothing sent, sensors show the maintenance hold; window en
 test('27 dependency: child of an up parent -> "waiting for the parent device" until the re-check, then the window, one grouped message', async ({ page }) => {
   test.setTimeout(180_000);
   const parent = await suiteDevice(s, { ip: IP.parent, sensors: ['ping'], name: `qa27-parent-${Date.now().toString(36)}` });
-  await api.patch(`/api/sensors/${parent.s.ping.id}`, { interval_s: 30 });
+  // the hold lasts the parent's dependency-sensor interval + its timeout (= the interval up to 120 s): 2 x 15 s
+  await api.patch(`/api/sensors/${parent.s.ping.id}`, { interval_s: 15 });
   const d = await suiteDevice(s, {
     ip: IP.sw, grouping: { window_s: 10 },
     extra: { dependency: { mode: 'device', device_id: parent.device.id, sensor_id: parent.s.ping.id } },
@@ -113,13 +114,13 @@ test('27 dependency: child of an up parent -> "waiting for the parent device" un
   expect(dep).toHaveLength(1);
   expect(dep[0].message).toMatch(new RegExp(`^Notification held: waiting for parent device "${parent.name}" to be re-checked, due `));
   // then the window
-  await expect(line).toHaveAttribute('data-reason', 'grouping_window', { timeout: 60_000 });
+  await expect(line).toHaveAttribute('data-reason', 'grouping_window', { timeout: 90_000 });
   await expect(line).toContainText(/Notification held \(collecting other failing sensors of this device\) — will be sent in \d+ s/);
   const recs = await waitHooks(d, 1, 60_000);
   const p = incidentHooks(recs, 'incident_problem');
   expect(p).toHaveLength(1);
   expect(sensorHooks(recs)).toEqual([]);
-  expect(p[0].time - t0).toBeGreaterThanOrEqual(30 + 10 - 2);
+  expect(p[0].time - t0).toBeGreaterThanOrEqual(2 * 15 + 10 - 2);
   await expect(page.getByTestId('pending-notification')).toHaveCount(0, { timeout: 15_000 });
 });
 
@@ -155,7 +156,11 @@ test('29 port flapping: the interface sensor shows "port flapping"; its message 
     default_language: st0.default_language,
   };
   const py = existsSync(PY) ? PY : 'python3';
-  const agent: ChildProcess = spawn(py, [join(SIM_DIR, 'snmp_agent.py'), '--host', FLAP_IP, '--port', '1161', '--data', join(SIM_DIR, 'ports', 'arubaos')], { stdio: 'ignore' });
+  const agent: ChildProcess = spawn(py, [join(SIM_DIR, 'snmp_agent.py'), '--host', FLAP_IP, '--port', '1161', '--data', join(SIM_DIR, 'ports', 'arubaos')], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let agentOut = '';
+  agent.stdout?.on('data', (b) => (agentOut += String(b)));
+  // snmpsim indexes its records before it answers (slow on a loaded runner): wait for READY like run.sh
+  await expect.poll(() => agentOut.includes('READY'), { timeout: 90_000, message: 'snmp agent 127.0.0.185 READY' }).toBe(true);
   const teams = await teamsChannel(api);
   const hook = await webhookChannel(api, `${s.hook}-flap`);
   const block = (op: '-I' | '-D') =>
@@ -181,7 +186,7 @@ test('29 port flapping: the interface sensor shows "port flapping"; its message 
       s.rules.push(r);
       block('-D');
       await checkNow(api, [sen.id]);
-      await waitStatuses(api, [sen.id], 'up', 30_000);
+      await waitStatuses(api, [sen.id], 'up', 60_000);
       for (let i = 0; i < 6; i++) {
         sendTrap({ from: FLAP_IP, oid: OID.linkDown, varbinds: linkVarbinds(ifIndex, false) });
         sendTrap({ from: FLAP_IP, oid: OID.linkUp, varbinds: linkVarbinds(ifIndex, true) });

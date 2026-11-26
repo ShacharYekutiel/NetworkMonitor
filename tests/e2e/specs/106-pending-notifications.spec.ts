@@ -70,7 +70,8 @@ test('32+33 rule delay countdown, then the window line; two notification_held ev
   // 33: the delay ends -> the window line
   await expect(line).toHaveAttribute('data-reason', 'grouping_window', { timeout: 30_000 });
   await expect(line).toContainText(/^Notification held \(collecting other failing sensors of this device\) — will be sent in \d+ s$/);
-  expect(secondsIn(await line.innerText())).toBeLessThanOrEqual(10);
+  // the countdown rounds up and the browser's clock is not the server's: W (10 s) + 1
+  expect(secondsIn(await line.innerText())).toBeLessThanOrEqual(11);
   const held = (await api.get(`/api/events?sensor_id=${d.s.http.id}&kind=notification_held&noise=include`)).items.reverse();
   expect(held.map((e: any) => e.hold_reason)).toEqual(['rule_delay', 'grouping_window']);
   expect(held[0].message).toMatch(new RegExp(`^Notification held: rule delay of 20 s \\(rule "${rule.name}"\\), due \\d\\d:\\d\\d:\\d\\d$`));

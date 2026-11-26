@@ -33,6 +33,11 @@ test.afterEach(async () => {
   if (s) await testCleanup(s);
 });
 test.afterAll(async () => {
+  // unlink the Telegram accounts test 24 linked (spec 60 expects the admin to have exactly its own link)
+  const links = await raw(api, 'GET', '/api/chat-links?all=true');
+  for (const l of links.body?.items ?? []) {
+    if (['@qa_grp_admin', '@qa_grp_viewer'].includes(l.display)) await raw(api, 'DELETE', `/api/chat-links/${l.id}`);
+  }
   await raw(api, 'PUT', '/api/settings', { feature_chat_ack_enabled: chatAckBefore, public_base_url: baseBefore });
   await suiteTeardown(s);
 });
