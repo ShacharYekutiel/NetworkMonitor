@@ -587,8 +587,9 @@ exactly as before.
 
 **Topology map: unmanaged neighbours hidden by default.** On *Map* the checkbox "Show unmanaged neighbours" (Hebrew
 "הצגת שכנים לא מנוהלים") now starts **off**: on user-facing access switches it showed every PC. The choice is
-remembered per browser (`localStorage` key `netmon.topology.neighbors`), not on the server: a new browser or user
-starts with the neighbours hidden; a browser that already stored a choice keeps it (ticked stays ticked). Nothing is
+remembered in the user's account (**[1.6.0 prefs]**, below; before: per browser, `localStorage` key
+`netmon.topology.neighbors`): a new user starts with the neighbours hidden; a choice a browser already stored is
+copied into the account the first time (if the account has none), so ticked stays ticked. Nothing is
 deleted: ticking the box shows them again, and *Add link* still offers a neighbour as the second end while they are
 hidden. A rollback to 1.5.1 brings back its default (shown) only for browsers that never stored a choice.
 
@@ -610,8 +611,8 @@ chat model are saved in the user's account and follow the user to every computer
 - Nothing is lost on upgrade: the first time a user opens a screen in a browser after the upgrade, that browser's
   old choice is copied into the account **only if the account has none yet**; after that the browser's old value is
   not used again. So the first browser a user opens decides; other browsers then show the same.
-- The *unmanaged neighbours* option of the topology map is now **off by default** (a user who had chosen it keeps
-  it through the copy above).
+- The *unmanaged neighbours* option of the topology map is now **off by default** (see above; a user who had chosen
+  it keeps it through the copy above).
 - Viewers and Active Directory / single sign-on users have their own preferences too. Changing a preference writes no
   audit row. Kept per browser (not preferences): the sign-in session, the NOC screen and acknowledge-link tokens, and
   the last theme / language as a hint for the first paint and the login page.
