@@ -268,6 +268,12 @@ export function DeviceFormModal({
     setNoise(noiseFormFrom(device?.event_noise));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, device, groupId]);
+  // Opened before the tree had loaded, the target group stayed empty and Save stayed disabled:
+  // the first group becomes the default as soon as the tree is there (as the discovery profile).
+  useEffect(() => {
+    if (open && group === null && !device && groupId === undefined && tree?.groups.length)
+      setGroup(tree.groups[0].id);
+  }, [open, group, device, groupId, tree]);
 
   const m = useMutation({
     mutationFn: (body: DeviceInput) =>
