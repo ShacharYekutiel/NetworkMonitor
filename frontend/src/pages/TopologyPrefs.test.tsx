@@ -1,4 +1,4 @@
-// [1.6.0 prefs] The topology map's view options follow the account.
+// [prefs] The topology map's view options follow the account.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -101,7 +101,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe('[1.6.0 prefs] topology view options', () => {
+describe('[prefs] topology view options', () => {
   it('defaults: neighbours off, stale on, traffic off, all groups', async () => {
     renderPage();
     await waitFor(() => expect(box(i18n.t('topology.includeStale'))).toBeChecked());

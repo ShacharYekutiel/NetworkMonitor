@@ -704,7 +704,7 @@ function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void })
   );
 }
 
-/** A topology view option: the account value, adopting the pre-1.6.0 `netmon.<key>` once. */
+/** A topology view option: the account value, adopting the earlier per-browser `netmon.<key>` once. */
 function topologyPref<T>(key: PrefKey, normalize: (v: unknown) => T | undefined) {
   return {
     normalize,
@@ -722,7 +722,7 @@ export function TopologyPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  // [1.6.0 prefs] the view options follow the account (adopting this browser's old ones once)
+  // [prefs] the view options follow the account (adopting this browser's old ones once)
   const [storedGroupId, setGroupId] = useAccountPref<number | null>(
     'topology.group',
     null,
@@ -768,7 +768,7 @@ export function TopologyPage() {
     );
     return m;
   }, [tree.data]);
-  // [1.6.0 prefs] a saved group that no longer exists means "all groups" (and is forgotten);
+  // [prefs] a saved group that no longer exists means "all groups" (and is forgotten);
   // until the tree is known the map waits rather than asking for a group that may be gone
   const groupGone = storedGroupId !== null && !!tree.data && !groups.has(storedGroupId);
   const groupId = groupGone ? null : storedGroupId;

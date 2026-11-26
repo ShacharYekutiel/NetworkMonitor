@@ -1,4 +1,4 @@
-// [1.6.0 prefs] Per-account UI preferences (docs/api.md "[1.6.0 prefs]").
+// [prefs] Per-account UI preferences (docs/api.md "[prefs]").
 //
 // The account (`user.preferences` of the auth context, from GET /api/auth/me) is the source of
 // truth. A change shows at once (optimistic overlay), quick changes are coalesced into one
@@ -39,8 +39,11 @@ type PrefsCtx = {
   userId: number | null;
   /** the account value with the not yet confirmed local changes on top (undefined = not set) */
   get: (key: string) => unknown;
-  /** null / undefined removes the key */
-  set: (key: string, v: unknown) => void;
+  /**
+   * null / undefined removes the key. `onSaved(ok)` is called once the request that carries this
+   * change has answered (the adoption marks a key only after it reached the account).
+   */
+  set: (key: string, v: unknown, onSaved?: (ok: boolean) => void) => void;
 };
 
 const Ctx = createContext<PrefsCtx | null>(null);
@@ -67,6 +70,9 @@ export function PrefsProvider({
   });
   const overlayRef = useRef<Overlay>({});
   const queue = useRef<Record<string, unknown>>({});
+  const callbacks = useRef<((ok: boolean) => void)[]>([]);
+  // at most one failure toast per page session (a failing server must not flood the screen)
+  const failureShown = useRef(false);
   const inflight = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const seq = useRef(0);
@@ -84,6 +90,7 @@ export function PrefsProvider({
     uidRef.current = userId;
     clearTimeout(timer.current);
     queue.current = {};
+    callbacks.current = [];
     overlayRef.current = {};
   }
 
@@ -99,6 +106,9 @@ export function PrefsProvider({
     const keys = Object.keys(batch);
     if (!keys.length) return;
     queue.current = {};
+    const done = callbacks.current;
+    callbacks.current = [];
+    const report = (ok: boolean) => done.forEach((cb) => cb(ok));
     const sent = Object.fromEntries(keys.map((k) => [k, overlayRef.current[k]?.seq]));
     const uid = uidRef.current;
     // drop the overlay of the keys this request settled (unless changed again since)
@@ -115,10 +125,14 @@ export function PrefsProvider({
         if (uidRef.current !== uid) return;
         setUser(r.user);
         settle();
+        report(true);
       })
       .catch(() => {
         if (uidRef.current !== uid) return;
         settle(); // back to the account value
+        report(false);
+        if (failureShown.current) return;
+        failureShown.current = true;
         toast.push('error', t('prefs.saveFailed'));
       })
       .finally(() => {
@@ -167,8 +181,9 @@ export function PrefsProvider({
     () => ({
       userId,
       get: (key) => (key in overlay ? overlay[key].v : prefs?.[key]),
-      set: (key, v) => {
+      set: (key, v, onSaved) => {
         if (uidRef.current === null) return;
+        if (onSaved) callbacks.current.push(onSaved);
         const stored = v === undefined ? null : v;
         putOverlay({
           ...overlayRef.current,
@@ -195,7 +210,7 @@ export type PrefOptions<T> = {
   /** what is sent to the account; null removes the key (default: the value itself) */
   toStored?: (v: T) => unknown;
   /**
-   * The value releases before 1.6.0 kept in this browser: adopted once into an account that has
+   * The value releases before account preferences kept in this browser: adopted once into an account that has
    * none (per browser and user), never read again afterwards while signed in. Signed out, it is
    * the value shown (and `write` keeps it).
    */
@@ -243,11 +258,17 @@ export function useAccountPref<T>(
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
 
+  // the adoption: marked only once the account has the value (or needs none); a failed request
+  // keeps showing the browser value, and the next page load offers it again
   useEffect(() => {
-    if (!signedIn || !legacy) return;
-    if (!markAdopted(userId, key)) return;
-    if (accountRef.current === undefined && candidate !== undefined)
-      ctx.set(key, toStored ? toStored(candidate) : candidate);
+    if (!signedIn || !legacy || readAdopted(userId).includes(key)) return;
+    if (accountRef.current !== undefined || candidate === undefined) {
+      markAdopted(userId, key);
+      return;
+    }
+    ctx.set(key, toStored ? toStored(candidate) : candidate, (ok) => {
+      if (ok) markAdopted(userId, key);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and key
   }, [signedIn, userId, key]);
 

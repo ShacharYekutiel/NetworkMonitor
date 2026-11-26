@@ -13,7 +13,7 @@ import { useAccountPref, usePrefsSignedIn } from './prefs';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
 /**
- * [1.6.0 prefs] The theme follows the account (`theme` preference). This browser keeps the last
+ * [prefs] The theme follows the account (`theme` preference). This browser keeps the last
  * known value only as a render hint, so the first paint (and the login page, before there is an
  * account) has the right colours; the account value wins once signed in.
  */
@@ -94,7 +94,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 
 /**
- * [1.6.0 prefs] Inside the auth / preferences providers: shows the account's theme once signed in
+ * [prefs] Inside the auth / preferences providers: shows the account's theme once signed in
  * (an account without one adopts this browser's old choice once) and saves a change to it.
  */
 export function ThemeAccountSync() {

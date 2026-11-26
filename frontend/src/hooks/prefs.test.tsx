@@ -1,5 +1,5 @@
-// [1.6.0 prefs] useAccountPref: optimistic update, coalesced PATCH, rollback, one-time adoption
-// of the browser's pre-1.6.0 value, convergence on focus, signed-out fallback, theme hint.
+// [prefs] useAccountPref: optimistic update, coalesced PATCH, rollback, one-time adoption
+// of the browser's earlier per-browser value, convergence on focus, signed-out fallback, theme hint.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import i18n from '../i18n';
 import { ToastProvider } from '../components/toast';
 import { adoptedKey, asBool, readJson, writeJson } from '../lib/prefs';
-import { AuthProvider } from './auth';
+import { AuthProvider, useAuth } from './auth';
 import { useAccountPref, useLogsLive } from './prefs';
 import { THEME_KEY, ThemeProvider, useTheme } from './theme';
 
@@ -139,7 +139,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('[1.6.0 prefs] useAccountPref', () => {
+describe('[prefs] useAccountPref', () => {
   it('shows the defaults of an empty account and sends nothing', async () => {
     await mount();
     expect(text('stale')).toBe('true');
@@ -236,6 +236,71 @@ describe('[1.6.0 prefs] useAccountPref', () => {
     expect(text('live')).toBe('false');
     await new Promise((r) => setTimeout(r, 400));
     expect(patches()).toEqual([]);
+  });
+
+  it('a failed adoption keeps the browser value, is not marked and is offered again', async () => {
+    localStorage.setItem('netmon.topology.stale', 'false');
+    failPatch = true;
+    const view = await mount();
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(text('stale')).toBe('false'); // still the browser value, not the default
+    expect(readJson(adoptedKey(7))).not.toContain('topology.stale');
+    expect(account).toEqual({});
+    view.unmount();
+    // the next page load offers it again, and this time it lands
+    failPatch = false;
+    calls = [];
+    await mount();
+    expect(text('stale')).toBe('false');
+    await waitFor(() => expect(account).toEqual({ 'topology.stale': false }));
+    await waitFor(() => expect(readJson(adoptedKey(7))).toContain('topology.stale'));
+  });
+
+  it('shows at most one failure toast per session', async () => {
+    await mount();
+    failPatch = true;
+    fireEvent.click(screen.getByText('traffic'));
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByRole('status')).toHaveLength(1));
+    fireEvent.click(screen.getByText('stale'));
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(text('stale')).toBe('true');
+  });
+
+  it('a User without preferences (users API) keeps the account preferences', async () => {
+    account = { 'topology.traffic': true };
+    function SetFromUsersApi() {
+      const { user, setUser } = useAuth();
+      return (
+        <button
+          onClick={() => {
+            const { preferences: _drop, ...rest } = user!;
+            void _drop;
+            setUser({ ...rest, email: 'x@y.zz' });
+          }}
+        >
+          users-api
+        </button>
+      );
+    }
+    render(
+      wrap(
+        <>
+          <Probe />
+          <SetFromUsersApi />
+        </>,
+      ),
+    );
+    await waitFor(() => expect(text('traffic')).toBe('true'));
+    fireEvent.click(screen.getByText('users-api'));
+    expect(text('traffic')).toBe('true');
   });
 
   it('an account value wins over the browser value (nothing adopted)', async () => {

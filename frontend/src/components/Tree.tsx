@@ -406,7 +406,7 @@ export function TreeNav() {
 function TreeNavInner() {
   const { t } = useTranslation();
   const { data, isLoading, error } = useTree();
-  // [1.6.0 prefs] open / closed nodes follow the account (`tree.expanded`, capped)
+  // [prefs] open / closed nodes follow the account (`tree.expanded`, capped)
   const [expanded, setExpanded] = useAccountPref<Expanded>('tree.expanded', NONE_EXPANDED, {
     normalize: asTreeExpanded,
     toStored: (v) => asTreeExpanded(v) ?? null,

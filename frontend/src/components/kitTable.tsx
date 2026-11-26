@@ -57,8 +57,8 @@ export type ColumnLayout<C extends ColumnSpec = ColumnSpec> = {
 };
 
 /**
- * Column order and widths of one table. [1.6.0 prefs] They follow the account (`table.<id>`);
- * this browser's pre-1.6.0 choice (`netmon.table.<id>`) is adopted once.
+ * Column order and widths of one table. [prefs] They follow the account (`table.<id>`);
+ * this browser's earlier choice (`netmon.table.<id>`) is adopted once.
  */
 export function useColumnLayout<C extends ColumnSpec>(
   tableId: string,

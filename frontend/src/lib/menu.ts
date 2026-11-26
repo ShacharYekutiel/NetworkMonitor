@@ -129,7 +129,7 @@ export const MENU_TAB_KEY = 'netmon.menu.tab';
 export type MenuTab = 'screens' | 'inventory';
 
 /**
- * [1.6.0 prefs] The menu state follows the account (`menu.pinned`, `menu.tab`); this browser's
+ * [prefs] The menu state follows the account (`menu.pinned`, `menu.tab`); this browser's
  * old values are read once for the adoption (and signed out). Storage may be unavailable.
  */
 export function readPinned(storage: Pick<Storage, 'getItem'> | undefined = safeStorage()): boolean {
@@ -172,7 +172,7 @@ export function writeMenuTab(
   }
 }
 
-/** [1.6.0 prefs] The pre-1.6.0 browser values (undefined when this browser never chose). */
+/** [prefs] The earlier per-browser browser values (undefined when this browser never chose). */
 export function legacyPinned(
   storage: Pick<Storage, 'getItem'> | undefined = safeStorage(),
 ): boolean | undefined {

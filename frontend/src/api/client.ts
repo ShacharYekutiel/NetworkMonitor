@@ -105,7 +105,7 @@ export type RequestOptions = {
   signal?: AbortSignal;
   /** Do not trigger the global 401 handler (used by the boot sequence and login). */
   skipAuthRedirect?: boolean;
-  /** [1.6.0 prefs] the request outlives the page (sent while it unloads) */
+  /** [prefs] the request outlives the page (sent while it unloads) */
   keepalive?: boolean;
 };
 

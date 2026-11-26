@@ -1,5 +1,5 @@
-// [1.6.0 prefs] Per-account UI preferences: the keys the frontend uses, and the per-browser
-// one-time adoption of the values that releases before 1.6.0 kept in localStorage.
+// [prefs] Per-account UI preferences: the keys the frontend uses, and the per-browser
+// one-time adoption of the values that releases before account preferences kept in localStorage.
 //
 // The server-side whitelist (types, caps) is backend/netmon/services/preferences.py; a new key
 // needs an entry there. The hook and the provider are in hooks/prefs.tsx.

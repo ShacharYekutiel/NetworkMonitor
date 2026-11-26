@@ -1,4 +1,4 @@
-// [1.6.0 prefs] pure helpers: adoption marker, value normalizers, table / port-column values.
+// [prefs] pure helpers: adoption marker, value normalizers, table / port-column values.
 import { describe, expect, it } from 'vitest';
 import {
   adoptedKey,
@@ -31,7 +31,7 @@ function memStore() {
   };
 }
 
-describe('[1.6.0 prefs] adoption marker', () => {
+describe('[prefs] adoption marker', () => {
   it('marks a key once per user', () => {
     const s = memStore();
     expect(markAdopted(7, 'theme', s)).toBe(true);
@@ -45,7 +45,7 @@ describe('[1.6.0 prefs] adoption marker', () => {
   });
 });
 
-describe('[1.6.0 prefs] normalizers', () => {
+describe('[prefs] normalizers', () => {
   it('ids, enums and model ids', () => {
     expect(asId(3)).toBe(3);
     expect(asId(null)).toBeNull();
@@ -83,7 +83,7 @@ describe('[1.6.0 prefs] normalizers', () => {
     expect(isEmptyLayout(normalizeLayout('x'))).toBe(true);
   });
 
-  it('port columns: stored shape, new defaults added once, pre-1.6.0 keys', () => {
+  it('port columns: stored shape, new defaults added once, earlier per-browser keys', () => {
     expect(asPortColumns({ shown: ['vlan', 'nope'], known: PORT_COLUMNS })).toEqual({
       shown: ['vlan'],
       known: PORT_COLUMNS,

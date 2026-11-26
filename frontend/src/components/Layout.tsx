@@ -40,7 +40,7 @@ export function Layout() {
   useSensorTypes(); // [1.3.1] named value maps for enum value texts everywhere
   const location = useLocation();
   const navType = useNavigationType();
-  // [1.6.0 prefs] docked / sheet and the tab follow the account
+  // [prefs] docked / sheet and the tab follow the account
   const [pinned, setPinnedState] = useAccountPref('menu.pinned', false, {
     normalize: asBool,
     legacy: { read: () => legacyPinned(), write: (p) => writePinned(p) },

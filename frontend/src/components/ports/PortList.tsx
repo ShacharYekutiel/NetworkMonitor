@@ -225,7 +225,7 @@ export function PortList({
   const [query, setQuery] = useState('');
   const [physicalOnly, setPhysicalOnly] = useState(true);
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
-  // [1.6.0 prefs] which columns show follows the account (`ports.columns`)
+  // [prefs] which columns show follows the account (`ports.columns`)
   const [storedColumns, setStoredColumns] = useAccountPref<StoredPortColumns | null>(
     'ports.columns',
     null,

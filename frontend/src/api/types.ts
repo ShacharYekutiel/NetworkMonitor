@@ -89,10 +89,10 @@ export type User = {
   source?: UserSource;
   display_name?: string | null;
   ldap_synced_at?: string | null;
-  /** [1.6.0 prefs] UI preferences of the account (keys: lib/prefs.ts; absent on older servers) */
+  /** [prefs] UI preferences of the account (keys: lib/prefs.ts; absent on older servers) */
   preferences?: Preferences;
 };
-/** [1.6.0 prefs] partial object; a key set to null in a PATCH removes it */
+/** [prefs] partial object; a key set to null in a PATCH removes it */
 export type Preferences = Record<string, unknown>;
 /** [2b-3] */
 export type UserSource = 'local' | 'ldap' | 'oidc'; // [3] oidc

@@ -415,7 +415,7 @@ export function saveColumns(
 }
 
 /**
- * [1.6.0 prefs] The column choice as the account keeps it (`ports.columns`): the shown columns
+ * [prefs] The column choice as the account keeps it (`ports.columns`): the shown columns
  * and the columns that existed when it was saved (a new default column is added once).
  */
 export type StoredPortColumns = { shown: PortColumn[]; known: PortColumn[] };
@@ -439,7 +439,7 @@ export function storePortColumns(cols: PortColumn[]): StoredPortColumns {
   return { shown: normalizeColumns(cols) ?? DEFAULT_COLUMNS, known: [...PORT_COLUMNS] };
 }
 
-/** This browser's pre-1.6.0 choice (undefined when it never made one). */
+/** This browser's earlier per-browser choice (undefined when it never made one). */
 export function legacyPortColumns(
   storage: Pick<Storage, 'getItem'> | null = safeStorage(),
 ): StoredPortColumns | undefined {

@@ -383,7 +383,7 @@ export const endpoints = {
     body: {
       email?: string | null;
       language?: Language;
-      /** [1.6.0 prefs] merged key by key; null removes a key */
+      /** [prefs] merged key by key; null removes a key */
       preferences?: Record<string, unknown>;
     },
     opts?: { keepalive?: boolean },

@@ -50,7 +50,7 @@ function wrap(children: ReactNode) {
   );
 }
 
-// [1.6.0 prefs] the account's preferences (the model choice is kept there)
+// [prefs] the account's preferences (the model choice is kept there)
 let account: Record<string, unknown> = {};
 const me = () => ({
   user: {
@@ -273,7 +273,7 @@ describe('[3b owner] model choice in the chat', () => {
     );
   });
 
-  it("adopts this browser's pre-1.6.0 choice once into an account without one", async () => {
+  it("adopts this browser's earlier choice once into an account without one", async () => {
     localStorage.setItem(chatModelKey(7), LIGHT);
     mockFetch(chatRoutes([]));
     const view = render(wrap(<AssistantPage />));

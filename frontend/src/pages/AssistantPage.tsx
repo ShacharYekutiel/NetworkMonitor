@@ -266,7 +266,7 @@ export function AssistantPage() {
   const status = useAssistantStatus();
   const { user } = useAuth();
   const [question, setQuestion] = useState('');
-  // [3b owner] model choice: remembered per user, default = the main model. [1.6.0 prefs] in the
+  // [3b owner] model choice: remembered per user, default = the main model. [prefs] in the
   // account (`assistant.chat_model`); this browser's old per-user choice is adopted once
   const [chosenModel, setChosenModel] = useAccountPref<string | null>(
     'assistant.chat_model',

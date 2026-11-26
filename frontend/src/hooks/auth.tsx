@@ -91,6 +91,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [expire]);
 
+  const keepPrefs = useCallback(
+    (u: User) =>
+      setUserState((prev) =>
+        u.preferences === undefined && prev?.id === u.id
+          ? { ...u, preferences: prev.preferences }
+          : u,
+      ),
+    [],
+  );
+
   const signedIn = useCallback((u: User) => {
     setUserState(u);
     setLanguage(u.language);
@@ -118,7 +128,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: user?.role === 'admin',
       bootError,
       signedIn,
-      setUser: setUserState,
+      // [prefs] a User from the users API carries no preferences: keep the account's
+      setUser: keepPrefs,
       logout,
       expire,
       setupRequired: () => setState('setup'),
@@ -127,11 +138,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setBootKey((k) => k + 1);
       },
     }),
-    [state, user, bootError, signedIn, logout, expire],
+    [state, user, bootError, signedIn, keepPrefs, logout, expire],
   );
   return (
     <Ctx.Provider value={value}>
-      {/* [1.6.0 prefs] the account's UI preferences (and the theme that follows them) */}
+      {/* [prefs] the account's UI preferences (and the theme that follows them) */}
       <PrefsProvider user={user} setUser={setUserState}>
         <ThemeAccountSync />
         {children}

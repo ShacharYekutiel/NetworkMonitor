@@ -1,5 +1,5 @@
 // Data tables: column order and widths chosen by the user (drag a header, drag its edge), kept per
-// account (1.6.0; before: per browser) and per table. Pure helpers (unit-tested in tableLayout.test.ts); the hook and the header
+// account (before: per browser) and per table. Pure helpers (unit-tested in tableLayout.test.ts); the hook and the header
 // cells live in components/kitTable.tsx.
 
 export type ColumnSpec = {
@@ -50,7 +50,7 @@ export function isResizable(c: ColumnSpec): boolean {
   return !c.fixed;
 }
 
-/** [1.6.0 prefs] Column ids and widths the account accepts (backend services/preferences.py). */
+/** [prefs] Column ids and widths the account accepts (backend services/preferences.py). */
 const COLUMN_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/;
 export const MAX_LAYOUT_COLUMNS = 40;
 export const MAX_COLUMN_WIDTH = 4000;

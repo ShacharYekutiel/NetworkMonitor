@@ -69,7 +69,7 @@ export function SensorPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  // [1.6.0 prefs] the chart range follows the account
+  // [prefs] the chart range follows the account
   const [range, setRange] = useAccountPref<HistoryRange>('sensor.history_range', '24h', {
     normalize: asHistoryRange,
     legacy: {
