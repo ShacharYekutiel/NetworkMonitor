@@ -5,9 +5,12 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { MapStatus, OverviewMap, OverviewMapNode } from '../../api/premium';
 import {
+  labelWidths,
   layoutMap,
   mapFit,
+  MAP_CAPTION_MAX,
   MAP_FIT_BELOW,
+  MAP_NAME_MAX,
   MAP_TILE,
   mapIcon,
   type MapIconKey,
@@ -88,13 +91,25 @@ export function nodeWords(n: OverviewMapNode, t: TFunction): { name: string; sub
   return { name, subtitle: n.subtitle };
 }
 
-function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
+function NodeTile({
+  n,
+  x,
+  y,
+  labelWidth = MAP_CAPTION_MAX,
+}: {
+  n: OverviewMapNode;
+  x: number;
+  y: number;
+  /** [1.6.0] the room for the name and caption (labelWidths): a longer text ends in an ellipsis */
+  labelWidth?: number;
+}) {
   const { t } = useTranslation();
   const menu = useEntityMenu();
   const Icon = ICON[mapIcon(n)];
   const bad = n.status !== 'up' && n.status !== 'unknown' && !!n.problem;
   const { name, subtitle } = nodeWords(n, t);
   const latin = !/[\u0590-\u05FF]/.test(name);
+  const caption = (bad ? n.problem : subtitle) || '';
   const body = (
     <>
       <span
@@ -107,15 +122,19 @@ function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
       </span>
       <b
         dir={latin ? 'ltr' : undefined}
-        className="max-w-[150px] truncate text-sm font-semibold leading-5 [font-family:var(--font-display)]"
+        title={name}
+        style={{ maxWidth: Math.min(MAP_NAME_MAX, labelWidth) }}
+        className="truncate text-sm font-semibold leading-5 [font-family:var(--font-display)]"
       >
         {name}
       </b>
       <small
         className={cx(
-          'inline-flex max-w-[160px] items-center gap-[5px] truncate text-xs leading-4',
+          'inline-flex items-center gap-[5px] truncate text-xs leading-4',
           bad ? 'text-ink' : 'text-ink-muted',
         )}
+        style={{ maxWidth: labelWidth }}
+        title={caption || undefined}
       >
         {bad && (
           <i
@@ -124,14 +143,15 @@ function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
           />
         )}
         <span className="truncate" dir="auto">
-          {bad ? n.problem : subtitle}
+          {caption}
         </span>
       </small>
     </>
   );
   const cls =
     'group absolute grid -translate-x-1/2 justify-items-center gap-[3px] text-ink no-underline focus-visible:outline-offset-4';
-  const label = `${name}: ${(bad ? n.problem : subtitle) || ''} (${t(`status.${n.status}`)})`;
+  // the full name and caption, also where the visible label is shortened
+  const label = `${name}: ${caption} (${t(`status.${n.status}`)})`;
   const style = { left: x, top: y - MAP_TILE / 2 };
   if (n.ref)
     return (
@@ -182,6 +202,7 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
     return layoutMap(leaves, [], { minWidth, top: 150 });
   }, [map, width, flat, phone]);
   const { scale } = mapFit(layout, width);
+  const widths = useMemo(() => labelWidths(layout.nodes), [layout]);
   return (
     <div
       ref={ref}
@@ -262,7 +283,7 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
           ))}
         </svg>
         {layout.nodes.map((p) => (
-          <NodeTile key={p.node.id} n={p.node} x={p.x} y={p.y} />
+          <NodeTile key={p.node.id} n={p.node} x={p.x} y={p.y} labelWidth={widths.get(p.node.id)} />
         ))}
       </div>
     </div>

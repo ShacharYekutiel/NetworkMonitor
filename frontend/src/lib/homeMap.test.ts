@@ -3,10 +3,14 @@ import type { OverviewMapNode } from '../api/premium';
 import {
   edgePath,
   elapsed,
+  labelWidths,
   layoutMap,
+  MAP_CAPTION_MAX,
   MAP_FIT_BELOW,
   MAP_LABEL,
+  MAP_LABEL_GAP,
   MAP_LABEL_HALF,
+  MAP_NAME_MAX,
   MAP_TILE,
   mapFit,
   mapIcon,
@@ -136,5 +140,62 @@ describe('[1.6.0] home map fits a phone-width hero', () => {
     expect(mapFit(l, MAP_FIT_BELOW).scale).toBe(1);
     expect(mapFit(l, 1000).scale).toBe(1);
     expect(mapFit(l, 0).scale).toBe(1);
+  });
+});
+
+describe('[1.6.0] label widths: adjacent labels never overlap', () => {
+  const overlaps = (l: ReturnType<typeof layoutMap>, w: Map<string, number>) => {
+    const bad: string[] = [];
+    for (const a of l.nodes)
+      for (const b of l.nodes) {
+        if (a === b || a.y !== b.y) continue;
+        const half = (p: typeof a) => w.get(p.node.id)! / 2;
+        if (Math.abs(a.x - b.x) < half(a) + half(b) + MAP_LABEL_GAP - 0.01)
+          bad.push(`${a.node.id}/${b.node.id}`);
+      }
+    return bad;
+  };
+
+  it('narrows the labels of a full row (132 px slots) and keeps them apart', () => {
+    const leaves = Array.from({ length: 12 }, (_, i) => node(`g${i}`, 'root'));
+    const l = layoutMap([node('root', null), ...leaves], [], { minWidth: 1040 });
+    const w = labelWidths(l.nodes);
+    expect(w.get('g0')).toBe(132 - MAP_LABEL_GAP);
+    expect(Math.min(MAP_NAME_MAX, w.get('g0')!)).toBeLessThan(MAP_NAME_MAX);
+    expect(overlaps(l, w)).toEqual([]);
+    // a node alone in its row keeps the full width
+    expect(w.get('root')).toBe(MAP_CAPTION_MAX);
+  });
+
+  it('keeps the full width where there is room, and on phones (scaled layouts) too', () => {
+    const three = layoutMap([node('r', null), node('a', 'r'), node('b', 'r'), node('c', 'r')], [], {
+      minWidth: 1040,
+    });
+    const w3 = labelWidths(three.nodes);
+    expect(w3.get('a')).toBe(MAP_CAPTION_MAX);
+    expect(overlaps(three, w3)).toEqual([]);
+    const phone = layoutMap(
+      Array.from({ length: 5 }, (_, i) => node(`p${i}`, null)),
+      [],
+      { minWidth: 300 },
+    );
+    const wp = labelWidths(phone.nodes);
+    expect(overlaps(phone, wp)).toEqual([]);
+    expect(Math.max(...wp.values())).toBeLessThanOrEqual(132);
+  });
+
+  it('separates rows: deeper rows and uneven trees are measured per row', () => {
+    const nodes = [
+      node('r', null),
+      node('a', 'r'),
+      node('b', 'r'),
+      ...Array.from({ length: 6 }, (_, i) => node(`a${i}`, 'a')),
+      node('b0', 'b'),
+    ];
+    const l = layoutMap(nodes, [], { minWidth: 600 });
+    const w = labelWidths(l.nodes);
+    expect(overlaps(l, w)).toEqual([]);
+    expect(w.get('r')).toBe(MAP_CAPTION_MAX);
+    for (const v of w.values()) expect(v).toBeGreaterThanOrEqual(MAP_TILE);
   });
 });

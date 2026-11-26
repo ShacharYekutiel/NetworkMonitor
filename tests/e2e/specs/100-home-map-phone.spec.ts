@@ -106,3 +106,77 @@ test('desktop 1440px: unchanged (no scaling)', async ({ page }) => {
   expect(m.fit).toBeNull();
   expect(m.bad).toEqual([]);
 });
+
+// [1.6.0] owner finding: adjacent group names longer than a node's slot (132 px) overlapped each other,
+// on desktop too. A label now never takes more than the room between its node and the nearest node of
+// its row: a long name ends in an ellipsis, the full name stays in its title and the node's accessible
+// name. Checked with ten long top-level names (wider than the hero at 1440 px, scaled on a phone).
+const LONG = {
+  he: (i: number) => `קבוצת מתגי הגישה בקומה ${i + 1} של הבניין הראשי`,
+  en: (i: number) => `Access switches floor ${i + 1} of the main building`,
+};
+
+/** Label boxes (name, caption) of different nodes in a row that intersect; truncated names without a title. */
+async function labelClashes(page: Page) {
+  return page.evaluate(() => {
+    const hero = document.querySelector('[data-testid=home-map]') as HTMLElement;
+    const boxes = [...hero.querySelectorAll('[data-node]')].flatMap((n) =>
+      [...n.querySelectorAll(':scope > b, :scope > small')].map((el) => ({
+        id: n.getAttribute('data-node')!,
+        text: el.textContent!.trim(),
+        r: el.getBoundingClientRect(),
+        cut: (el as HTMLElement).scrollWidth > (el as HTMLElement).clientWidth + 1,
+        title: el.getAttribute('title'),
+        label: n.getAttribute('aria-label') ?? '',
+      })),
+    );
+    const clash: string[] = [];
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i];
+        const b = boxes[j];
+        if (a.id === b.id) continue;
+        const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (x > 0.5 && y > 0.5) clash.push(`"${a.text.slice(0, 24)}" x "${b.text.slice(0, 24)}" (${Math.round(x)}px)`);
+      }
+    const untitled = boxes
+      .filter((b) => b.cut && (b.title !== b.text || !b.label.includes(b.text)))
+      .map((b) => `${b.id} "${b.text.slice(0, 24)}" title=${b.title}`);
+    const cut = boxes.filter((b) => b.cut).length;
+    return { clash, untitled, cut, names: boxes.length };
+  });
+}
+
+test('long group names never overlap (he + en, desktop and phone); full name in the title', async ({ page }) => {
+  const made: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    const name = `${i % 2 ? LONG.en(i) : LONG.he(i)} ${uid('').slice(1)}`;
+    made.push((await admin.post('/api/groups', { name, parent_id: null })).id);
+  }
+  extra.push(...made);
+  for (const [width, lang] of [
+    [1440, 'he'],
+    [1440, 'en'],
+    [1024, 'he'],
+    [390, 'he'],
+    [360, 'en'],
+  ] as const) {
+    const map = await home(page, width, lang);
+    if (lang === 'he' && (width === 1440 || width === 390)) {
+      mkdirSync(SHOT_DIR, { recursive: true });
+      await map.screenshot({ path: join(SHOT_DIR, `he-${width}-long-names.png`) });
+    }
+    const r = await labelClashes(page);
+    expect(r.names, `labels at ${width} ${lang}`).toBeGreaterThan(20);
+    expect(r.clash, `overlapping labels at ${width} ${lang}`).toEqual([]);
+    expect(r.cut, `long names are shortened at ${width} ${lang}`).toBeGreaterThan(0);
+    expect(r.untitled, `shortened names keep the full name at ${width} ${lang}`).toEqual([]);
+    if (width < 600) {
+      const m = await measure(page);
+      expect(m.bad, `cut at ${width} ${lang}`).toEqual([]);
+    }
+  }
+  for (const id of made) await admin.del(`/api/groups/${id}`);
+  extra.splice(extra.indexOf(made[0]), made.length);
+});
