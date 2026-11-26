@@ -58,8 +58,9 @@ export function Layout() {
         if (t) setTab(t);
         if (!readPinned()) setOpen(true);
       },
+      closeMenu: close,
     }),
-    [setTab],
+    [setTab, close],
   );
 
   // A page change closes the sheet (a pinned menu stays).

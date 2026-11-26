@@ -50,7 +50,7 @@ export function Drawer({
   if (!open) return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex justify-end pb-3 pe-3 pt-[76px] max-sm:p-2 max-sm:pt-16"
+      className="fixed inset-0 z-[55] flex justify-end pb-3 pe-3 pt-[76px] max-sm:p-2 max-sm:pt-16"
       data-testid={testId}
     >
       <div
