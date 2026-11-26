@@ -5,7 +5,7 @@ import { useSensorTypes } from '../hooks/queries';
 import { readMenuTab, readPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
 import { GlobalMaintenanceBanner } from './Maintenance';
 import { MenuPanel } from './shell/MenuPanel';
-import { ShellContext } from './shell/shellContext';
+import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
 import { cx } from './ui';
@@ -58,7 +58,12 @@ export function Layout() {
         if (t) setTab(t);
         if (!readPinned()) setOpen(true);
       },
-      closeMenu: close,
+      closeMenu: () => {
+        // a pinned menu stays (and keeps its focus); the sheet hands focus to the ☰ button first
+        if (readPinned()) return;
+        focusMenuButton(MENU_ID);
+        close();
+      },
     }),
     [setTab, close],
   );
