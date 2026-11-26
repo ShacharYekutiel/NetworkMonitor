@@ -166,6 +166,48 @@ async def test_09_single_sensor_gets_todays_payload_w_later(
     ]  # fmt: skip
 
 
+async def test_09b_released_payload_equals_the_ungrouped_one(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """QA 1.8.0 (E2E spec 108 test 45): a row released at the decision was held (due_at NULL),
+    so the pass did not claim it; its payload must still carry its status-change event
+    (`old_status`, the event's `time` and `message`) exactly as the same alert without grouping."""
+    mail = await channel(admin, "mail")
+    _, ids = await lab(admin)
+    await rule(admin, [mail])
+    await all_up(rt, clock, ids)
+    await feed(rt, clock, ids["HTTP"], DOWN)
+    [ev] = [
+        e
+        for e in await events(rt, "status_change")
+        if e["sensor_id"] == ids["HTTP"] and e["new_status"] == "down"
+    ]
+    await tick(rt, clock, 30)
+    [(_, held)] = box.items
+    box.clear()
+    # the same failure on the same device with grouping off: today's flow, sent at once
+    await feed(rt, clock, ids["HTTP"], UP)
+    await tick(rt, clock, 1)
+    box.clear()
+    await settings(admin, alert_grouping_enabled=False)
+    await feed(rt, clock, ids["HTTP"], DOWN)
+    [ev2] = [
+        e
+        for e in await events(rt, "status_change")
+        if e["sensor_id"] == ids["HTTP"] and e["new_status"] == "down" and e["id"] != ev["id"]
+    ]
+    [(_, off)] = box.items
+    assert held["old_status"] == off["old_status"] == "up"
+    assert held["message"] == off["message"] == "Host unreachable"
+    assert held["event_id"] == ev["id"] and off["event_id"] == ev2["id"]
+    assert held["time"] == ev["time"].strftime("%Y-%m-%dT%H:%M:%SZ")
+    strip = ("event_id", "time", "problem_since")
+    assert {k: v for k, v in held.items() if k not in strip} == {
+        k: v for k, v in off.items() if k not in strip
+    }
+    assert list(held) == list(off)
+
+
 async def test_10_member_recovers_within_window(
     rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
 ) -> None:
@@ -1145,3 +1187,47 @@ async def test_36c_one_member_stays_down_partial_once_and_consistent(
     await feed(rt, clock, ids["CPU"], UP)
     await tick(rt, clock, 40)
     assert box.stages() == ["incident_recovery"]
+
+
+async def test_33b_member_up_handed_to_alerts_after_the_final_no_individual_recovery(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """QA 1.8.0 (E2E: every member of a grouped incident recovered in the same second -> the
+    final message, then an individual RECOVERED for one member). `persist` commits the sensor's
+    new status first and hands the change to the alert engine afterwards; a pass in between
+    reads the member as recovered (sensor status) while its row is still `down`, sends the final
+    and closes the incident. The change then turns the row `up`; the next pass must not send an
+    individual recovery to the incident channels the final message already told (G5)."""
+    from netmon.poller.processor import persist
+
+    ids, mail, tg = await _grouped_t1(rt, admin, clock, box)
+    await tick(rt, clock, 60)
+    await feed(rt, clock, ids["Ping"], UP)
+    assert box.items == []
+    held: list[tuple[Any, Any]] = []
+    orig = rt.alerts.on_status_change
+
+    def defer(data: Any, t: Any) -> None:
+        if data.get("sensor_id") == ids["HTTP"]:
+            held.append((data, t))
+        else:
+            orig(data, t)
+
+    rt.alerts.on_status_change = defer  # type: ignore[method-assign]
+    try:
+        await persist(rt, ids["HTTP"], UP, 1.0, clock.now())  # sensor committed `up`
+    finally:
+        rt.alerts.on_status_change = orig  # type: ignore[method-assign]
+    assert len(held) == 1
+    # the last other member goes up before HTTP's change reaches the engine: its recovery
+    # evaluation reads HTTP's sensor as up -> the final, the incident closes
+    await feed(rt, clock, ids["Port1"], UP)
+    assert sorted(box.stages()) == ["incident_recovery", "incident_recovery"], box.log()
+    [inc] = await incidents(rt)
+    assert inc["state"] == "recovered"
+    box.clear()
+    orig(*held[0])  # the change reaches the engine now
+    await rt.drain()
+    await tick(rt, clock, 1)
+    assert box.items == [], box.log()
+    assert await state(rt, ids["HTTP"]) == []

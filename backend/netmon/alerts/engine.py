@@ -184,6 +184,35 @@ class _Plan:
     delete_after: bool = False
 
 
+async def _load_events(session: Any, events: dict[int, dict[str, Any]], ids: list[Any]) -> None:
+    """The status-change events of the rows to plan (their payload's `old_status`, `time`,
+    `message`), added to `events` (ids already there are skipped)."""
+    want = sorted({int(i) for i in ids if i is not None and int(i) not in events})
+    if not want:
+        return
+    for e in await session.execute(
+        text(
+            "SELECT id, time, sensor_id, device_id, group_id, sensor_name, "
+            "device_name, old_status, new_status, message, severity FROM events "
+            "WHERE id = ANY(:ids)"
+        ),
+        {"ids": want},
+    ):
+        events[e.id] = {
+            "id": e.id,
+            "time": iso(e.time),
+            "sensor_id": e.sensor_id,
+            "device_id": e.device_id,
+            "group_id": e.group_id,
+            "sensor_name": e.sensor_name,
+            "device_name": e.device_name,
+            "old_status": e.old_status,
+            "new_status": e.new_status,
+            "message": e.message,
+            "severity": e.severity,
+        }
+
+
 class AlertEngine:
     def __init__(self, rt: Runtime) -> None:
         self.rt = rt
@@ -725,30 +754,8 @@ class AlertEngine:
                 ]
             if not rows and not due_devices:
                 return None
-            event_ids = [r.event_id for r in rows if r.event_id is not None]
             events: dict[int, dict[str, Any]] = {}
-            if event_ids:
-                for e in await session.execute(
-                    text(
-                        "SELECT id, time, sensor_id, device_id, group_id, sensor_name, "
-                        "device_name, old_status, new_status, message, severity FROM events "
-                        "WHERE id = ANY(:ids)"
-                    ),
-                    {"ids": event_ids},
-                ):
-                    events[e.id] = {
-                        "id": e.id,
-                        "time": iso(e.time),
-                        "sensor_id": e.sensor_id,
-                        "device_id": e.device_id,
-                        "group_id": e.group_id,
-                        "sensor_name": e.sensor_name,
-                        "device_name": e.device_name,
-                        "old_status": e.old_status,
-                        "new_status": e.new_status,
-                        "message": e.message,
-                        "severity": e.severity,
-                    }
+            await _load_events(session, events, [r.event_id for r in rows])
             cfg = await settings_svc.get_all(session)
             from netmon.services import severity as severity_svc
 
@@ -817,6 +824,10 @@ class AlertEngine:
                     await ctx.evaluate_update(inc)
                 for inc in ctx.due_recoveries():
                     await ctx.evaluate_recovery(inc)
+            # released rows were held (due_at NULL), so they were not claimed above: their
+            # status-change events are loaded now, or today's payload would lose `old_status`,
+            # the event's `time` and `message` (1.7.0 payload, alert-grouping.md test 45)
+            await _load_events(session, events, [r.event_id for r, _ in ctx.extra])
             for r, d in ctx.extra:  # released below the threshold: today's individual send
                 rows.append(r)
                 plans.append(

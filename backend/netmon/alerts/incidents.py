@@ -267,6 +267,9 @@ class GroupCtx:
         self._esc_planned: dict[int, set[int]] = {}
         self._rem_planned: dict[int, set[int]] = {}
         self._handover: dict[int, list[Member]] = {}
+        # incident channels of members of incidents that are no longer loaded (closed), for
+        # claimed recovery rows that still point at them: (incident id, sensor id) -> channels
+        self._closed_member_channels: dict[tuple[int, int], list[int]] = {}
 
     # ---------------------------------------------------------------- loading
     async def load(self, device_ids: set[int]) -> None:
@@ -330,6 +333,32 @@ class GroupCtx:
 
     async def load_rows(self, claimed: dict[tuple[int, int], Any]) -> None:
         """The alert_state rows of the loaded incidents (claimed rows are shared objects)."""
+        # A recovery row can become due only after its incident closed: the final evaluation
+        # reads the sensors' statuses, so a member whose `up` committed after the pass claimed its
+        # rows is counted recovered and the incident closes, and its row is claimed by the next
+        # pass. Its incident channels were told by the final message (G5: the individual recovery
+        # goes only to the other notified channels), so they are looked up for closed incidents.
+        gone = sorted(
+            {
+                (int(r.incident_id), int(r.sensor_id))
+                for r in claimed.values()
+                if getattr(r, "incident_id", None) is not None
+                and r.status == "up"
+                and int(r.incident_id) not in self.incidents
+            }
+        )
+        if gone:
+            for m in await self.session.execute(
+                text(
+                    "SELECT incident_id, sensor_id, incident_channel_ids "
+                    "FROM device_incident_members WHERE (incident_id, sensor_id) IN "
+                    "(SELECT * FROM unnest(CAST(:i AS bigint[]), CAST(:s AS integer[])))"
+                ),
+                {"i": [g[0] for g in gone], "s": [g[1] for g in gone]},
+            ):
+                self._closed_member_channels[(int(m.incident_id), int(m.sensor_id))] = [
+                    int(c) for c in (m.incident_channel_ids or [])
+                ]
         if not self.incidents:
             return
         for r in await self.session.execute(
@@ -1204,9 +1233,13 @@ class GroupCtx:
     def recovery_channels(self, r: Any) -> list[int] | None:
         """A due recovery row of a member: its individual recovery goes only to the channels
         that are not incident channels of the member (None = today's: every notified one)."""
-        inc = self.incidents.get(int(getattr(r, "incident_id", 0) or 0))
+        iid = int(getattr(r, "incident_id", 0) or 0)
+        inc = self.incidents.get(iid)
         if inc is None:
-            return None
+            closed = self._closed_member_channels.get((iid, int(r.sensor_id)))
+            if closed is None:
+                return None
+            return [int(c) for c in (r.notified_channel_ids or []) if int(c) not in closed]
         m = inc.members.get(int(r.sensor_id))
         if m is None:
             return None
