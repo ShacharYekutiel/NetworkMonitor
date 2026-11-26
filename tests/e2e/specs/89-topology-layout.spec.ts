@@ -20,7 +20,7 @@ const keys: string[] = [];
 const unlinked: string[] = [];
 
 async function openMap(page: Page, user = ADMIN) {
-  // [1.6.0 prefs] the group filter is an account preference
+  // [prefs] the group filter is an account preference
   await loginViaApi(page, user, '/topology', { prefs: { 'topology.group': groupId } });
   await expect(page.locator('main canvas').first()).toBeVisible();
   await expect.poll(async () => (await probe(page))?.nodes.length ?? 0, { timeout: 15_000 }).toBe(keys.length);

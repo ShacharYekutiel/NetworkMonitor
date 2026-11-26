@@ -4,7 +4,7 @@ import { T, ensurePortLab, openPorts, shot2b2, type PortLab } from '../lib/lab2b
 
 // [2b-2] (c) Port list (architecture.md §11.5): default columns, sticky Port column, "Physical ports only",
 // one filter across all texts + MACs in any notation + IP/hostname/vendor/neighbour/alias, column chooser
-// persisted in the account (`ports.columns`, 1.6.0; before: localStorage) across a reload, row click -> modal.
+// persisted in the account (`ports.columns`; before: localStorage) across a reload, row click -> modal.
 // default mode: a failure does not hide the results of the later tests (state is re-derived per test)
 test.describe.configure({ mode: 'default' });
 
@@ -26,7 +26,7 @@ async function expectFilter(page: Page, q: string, want: string[]): Promise<void
 
 test('default columns, physical-only toggle, connected texts', async ({ page }) => {
   await loginViaApi(page);
-  await setPrefs(page, { 'ports.columns': null }); // [1.6.0 prefs] the choice is in the account
+  await setPrefs(page, { 'ports.columns': null }); // [prefs] the choice is in the account
   await openPorts(page, lab.aos.id, 'list');
   const heads = (await list(page).locator('thead th').allInnerTexts()).map((s) => s.trim().toLowerCase());
   // [1.3] the "Connected" default column became "IP" + "Name / neighbor" (api.md [1.3] Ports, architecture § 14.4)
@@ -101,7 +101,7 @@ test('column chooser: Alias + IP + Vendor persist after a reload (account)', asy
   const H = (c: string) => T(`ports.col.${c}`).toLowerCase();
   expect(await heads()).toEqual(expect.arrayContaining([H('alias'), H('ip'), H('vendor')]));
   expect(await heads()).not.toContain(H('rxtx'));
-  // [1.6.0 prefs] saved in the account (debounced)
+  // [prefs] saved in the account (debounced)
   await expect.poll(async () => ((await getPrefs(page))['ports.columns'] as { shown?: string[] } | undefined)?.shown ?? []).toContain('vendor');
   const stored = ((await getPrefs(page))['ports.columns'] as { shown: string[] }).shown;
   expect(stored).toEqual(expect.arrayContaining(['alias', 'ip', 'vendor']));

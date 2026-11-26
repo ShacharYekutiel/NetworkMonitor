@@ -173,7 +173,7 @@ test('Hebrew: translated and mirrored (opens to the left of the pointer)', async
 
 test('tree inside the ☰ sheet (not pinned): the menu opens and its dialogs work', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
-  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await page.getByTestId('menu-button').click();
   const inv = page.locator('#nm-menu').getByRole('tab').nth(1);

@@ -81,7 +81,7 @@ test('columns: drag a header to move it, drag an edge to resize; both survive a 
     await admin.post('/api/sensors', { device_id: dev.id, type: 'ping', name: n, interval_s: 60, config: { count: 1 } });
   }
   await loginViaApi(page, undefined, `/devices/${dev.id}?tab=sensors`);
-  await setPrefs(page, { 'table.sensors': null }); // [1.6.0 prefs] the layout is in the account
+  await setPrefs(page, { 'table.sensors': null }); // [prefs] the layout is in the account
   await page.reload();
   await expect(head(page, 'type')).toBeVisible();
   expect(await heads(page)).toEqual(['select', 'status', 'name', 'type', 'value', 'message', 'lastCheck', 'actions']);

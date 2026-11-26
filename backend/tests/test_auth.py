@@ -43,7 +43,7 @@ async def test_setup_flow(client: httpx.AsyncClient) -> None:
         "source",
         "display_name",
         "ldap_synced_at",
-        # [1.6.0 prefs]
+        # [prefs]
         "preferences",
     }
     assert user["source"] == "local"

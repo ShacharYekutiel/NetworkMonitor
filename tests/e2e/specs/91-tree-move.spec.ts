@@ -185,7 +185,7 @@ test('a group moves with its content; it cannot go into its own child', async ({
 
 test('keyboard only, in the ☰ sheet: Shift+F10 → Move to… → pick → confirm', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
-  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await page.getByTestId('menu-button').click();
   const inv = page.locator('#nm-menu').getByRole('tab').nth(1);

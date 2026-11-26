@@ -37,7 +37,7 @@ test.afterAll(async () => {
 async function sheetTree(page: Page, lang: 'en' | 'he') {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: lang } });
-  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await page.getByTestId('menu-button').click();
@@ -194,13 +194,13 @@ test('pinned menu: the dialog returns focus to the tree item it was opened from'
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(treeDevice(page, dev.id)).toBeFocused();
-  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
 });
 
 test('a dialog opened outside the sheet (home map node) returns focus to that node', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
   await page.request.patch('/api/auth/me', { data: { language: 'en' } });
-  await setPrefs(page, { 'menu.pinned': false }); // [1.6.0 prefs] in the account
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   const node = page.locator('[data-testid=home-map] a[data-node][href^="/groups/"]').first();
   await expect(node).toBeVisible();

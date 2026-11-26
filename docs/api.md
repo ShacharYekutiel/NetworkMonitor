@@ -20,8 +20,8 @@ Items marked **[tree-move]** (moving devices and groups between groups, single a
 Items marked **[if-noise]** (sensor event debounce and flapping collapse, noisiest sensors, important-port
 criteria and per-port importance, apply-template port filters) are specified in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
-Items marked **[1.6.0 prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
-`preferences`) are specified in [§ Account UI preferences](#160-prefs-account-ui-preferences).
+Items marked **[prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
+`preferences`) are specified in [§ Account UI preferences](#prefs-account-ui-preferences).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -263,7 +263,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/me` | viewer | — | `200 {"user": User}` |
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
-| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[1.6.0 prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#160-prefs-account-ui-preferences)) | `200 {"user": User}` |
+| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -3529,19 +3529,22 @@ the resulting ifIndex list as `interfaces` (unchanged request contract). The def
 | `event.updated` | `Event` | a `sensor_flapping` row's count / latest status / end changed; all |
 | `sensor.severity` | as [severity] | also sent for a change whose row is hidden (its `event.created` would have carried the severity); all |
 
-## [1.6.0 prefs] Account UI preferences
+## [prefs] Account UI preferences
 
 The view options of the UI are stored **in the account**, so they follow the user between computers and browsers
-(before 1.6.0 each browser kept its own in localStorage). Data model:
-[data-model.md § [1.6.0 prefs]](data-model.md#160-prefs-userspreferences); upgrade:
-[production.md § [1.6.0] Upgrade and rollback](production.md#160-upgrade-and-rollback-read-before-deploying).
+(before account preferences each browser kept its own in localStorage). Data model:
+[data-model.md § [prefs]](data-model.md#prefs-userspreferences); upgrade:
+production.md, the "Upgrade and rollback" section of the release that brings `[prefs]`.
 
-**`User.preferences`** (every response that carries a `User`: login, `GET/PATCH /api/auth/me`, the WebSocket
-hello, the users API): an object of the keys below that the account has set. A key that is absent means "not
-chosen": the UI uses its default. Only known keys with valid values are returned.
+**`User.preferences`** — only on the **caller's own** user object: `POST /api/setup`, `POST /api/auth/login`,
+the SSO sign-ins (Kerberos / OIDC), `GET` / `PATCH /api/auth/me` and the WebSocket `hello`. An object of the keys
+below that the account has set; a key that is absent means "not chosen": the UI uses its default. Only known keys
+with valid values are returned. **Never about another user**: `GET /api/users`, `GET` / `POST` / `PATCH
+/api/users/{id}` and every other place that serialises a user omit the field (not even the admin's own row in the
+users API carries it).
 
 ```ts
-type User = { /* … */ preferences: Record<string, unknown> };  // [1.6.0 prefs]
+type User = { /* … */ preferences?: Record<string, unknown> };  // [prefs] own user object only
 ```
 
 **`PATCH /api/auth/me` `{"preferences": {...}}`** — any role (viewers too) and any source (local, LDAP, OIDC):
@@ -3580,12 +3583,14 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
 
 **UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
-a failed request puts the previous value back with a toast. A window that regains focus re-reads
+a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
 `GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
 defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
-screen that uses a key in a browser, that browser's pre-1.6.0 localStorage value is copied into the account
-**only if the account has no value for that key**; afterwards the browser value is never read again for that user
-(remembered in localStorage `netmon.prefs.adopted.<user id>`). **Theme:** the browser also keeps the last known
+screen that uses a key in a browser, that browser's earlier localStorage value is copied into the account
+**only if the account has no value for that key**. The key is marked as adopted (localStorage
+`netmon.prefs.adopted.<user id>`) only once that `PATCH` succeeded, or at once when there is nothing to copy (the
+account already has a value, or the browser none); afterwards the browser value is never read again for that user.
+If the `PATCH` fails, the browser value stays on screen and the next page load offers it again. **Theme:** the browser also keeps the last known
 theme (`netmon.theme`) purely as a render hint, so the first paint and the login page (no account yet) have the
 right colours; once signed in the account value wins (the language works the same way with `netmon.lang`).
 

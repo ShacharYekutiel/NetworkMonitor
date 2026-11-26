@@ -559,9 +559,14 @@ Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
 ## [1.6.0] Upgrade and rollback (read before deploying)
 
+> **Release order changed:** this package (interface sensor event noise, account UI preferences, map / drawer fixes)
+> will be released as **1.7.0**, after the connection-profiles release ships as 1.6.0 (migration
+> `0019_connection_profiles`). Its migrations are then renumbered to follow `0019` (noise `0020` / `0021`, preferences
+> `0022`) and this section is retagged; the version and migration numbers below are the pre-renumbering ones.
+
 1.6.0 = 1.5.1 + interface sensor event noise (debounce, flapping collapse, important-port criteria) and its
 per-sensor / device / group overrides. Details: "Interface sensor event noise — behaviour change on upgrade" above.
-Also **[1.6.0 prefs]**: the UI view options are stored in the user's account instead of each browser (below).
+Also **[prefs]**: the UI view options are stored in the user's account instead of each browser (below).
 
 **What changes on upgrade.** Nothing to do before deploying. At the first start 1.6.0 runs migrations `0019`,
 `0020` and `0021` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK constraints of
@@ -587,7 +592,7 @@ exactly as before.
 
 **Topology map: unmanaged neighbours hidden by default.** On *Map* the checkbox "Show unmanaged neighbours" (Hebrew
 "הצגת שכנים לא מנוהלים") now starts **off**: on user-facing access switches it showed every PC. The choice is
-remembered in the user's account (**[1.6.0 prefs]**, below; before: per browser, `localStorage` key
+remembered in the user's account (**[prefs]**, below; before: per browser, `localStorage` key
 `netmon.topology.neighbors`): a new user starts with the neighbours hidden; a choice a browser already stored is
 copied into the account the first time (if the account has none), so ticked stays ticked. Nothing is
 deleted: ticking the box shows them again, and *Add link* still offers a neighbour as the second end while they are
@@ -607,7 +612,7 @@ hidden. A rollback to 1.5.1 brings back its default (shown) only for browsers th
 neighbours, stale links, traffic, group), the logs live tail, the sensor chart range, the ☰ menu (docked, tab), the
 inventory tree's open nodes, the port list columns, the column order / widths of the data tables and the assistant
 chat model are saved in the user's account and follow the user to every computer and browser (full list:
-[api.md § [1.6.0 prefs]](api.md#160-prefs-account-ui-preferences)). What users see:
+[api.md § [prefs]](api.md#prefs-account-ui-preferences)). What users see:
 - Nothing is lost on upgrade: the first time a user opens a screen in a browser after the upgrade, that browser's
   old choice is copied into the account **only if the account has none yet**; after that the browser's old value is
   not used again. So the first browser a user opens decides; other browsers then show the same.

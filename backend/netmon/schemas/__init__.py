@@ -91,7 +91,7 @@ class LoginIn(_In):
 class MePatch(_In):
     email: str | None = None
     language: Language | None = None
-    # [1.6.0 prefs] partial object merged key by key (null removes a key); whitelist and types in
+    # [prefs] partial object merged key by key (null removes a key); whitelist and types in
     # services/preferences.py. `preferences: null` = no change.
     preferences: dict[str, Any] | None = None
 

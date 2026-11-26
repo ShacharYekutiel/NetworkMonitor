@@ -3,7 +3,7 @@ import { apiAs, defaultGroupId, getPrefs, loginViaApi, uid, type Api } from '../
 import { featureOn } from '../lib/lab2b3';
 import { T } from '../lib/lab2b2';
 
-// [1.6.0 prefs] The UI preferences follow the account (docs/api.md [1.6.0 prefs]): a viewer sets the
+// [prefs] The UI preferences follow the account (docs/api.md [prefs]): a viewer sets the
 // topology options, the theme, the logs live tail and a table preference in one browser; a second,
 // fresh browser context (empty localStorage) signed in as the same user shows the same; another user
 // keeps the defaults.

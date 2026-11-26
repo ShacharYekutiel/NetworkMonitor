@@ -1,4 +1,4 @@
-"""[1.6.0 prefs] Per-account UI preferences (`users.preferences`, `PATCH /api/auth/me`).
+"""[prefs] Per-account UI preferences (`users.preferences`, `PATCH /api/auth/me`).
 
 This module is the single place that defines which keys exist and what they hold:
 

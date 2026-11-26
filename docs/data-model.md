@@ -24,8 +24,8 @@ Sections marked **[severity]** (alert severity: levels, mapping, overrides, rule
 Sections marked **[if-noise]** (sensor event debounce / flapping, important-port criteria and overrides) are in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0019` and `0020` (per sensor /
 device / group overrides of the two protections).
-Sections marked **[1.6.0 prefs]** (UI preferences stored in the account) are in
-[§ users.preferences](#160-prefs-userspreferences), migration `0021`.
+Sections marked **[prefs]** (UI preferences stored in the account) are in
+[§ users.preferences](#prefs-userspreferences), migration `0021`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -68,7 +68,7 @@ migrations own the schema.
 | password_hash | text | NOT NULL (argon2id, argon2-cffi defaults) |
 | role | text | NOT NULL CHECK in role, DEFAULT `viewer` |
 | language | text | NOT NULL CHECK in language, DEFAULT `en` |
-| preferences **[1.6.0 prefs]** | jsonb | NOT NULL DEFAULT `'{}'` — the account's UI preferences, see [§ [1.6.0 prefs]](#160-prefs-userspreferences) |
+| preferences **[prefs]** | jsonb | NOT NULL DEFAULT `'{}'` — the account's UI preferences, see [§ [prefs]](#prefs-userspreferences) |
 | is_active | boolean | NOT NULL DEFAULT true |
 | token_version | integer | NOT NULL DEFAULT 0. Incremented on password change, role change, deactivation and logout-all. JWTs carry it. |
 | last_login_at | timestamptz | NULL |
@@ -4797,10 +4797,10 @@ DDL, identical in TimescaleDB and plain PostgreSQL mode (`events` is a plain tab
 rows become ordinary shown rows for the older release) and restores the kind check. An older release on the upgraded
 database keeps working (its INSERT leaves the new columns NULL = shown).
 
-# **[1.6.0 prefs]** `users.preferences`
+# **[prefs]** `users.preferences`
 
 Migration `0021_user_preferences` (down_revision `0020`). API:
-[api.md § [1.6.0 prefs]](api.md#160-prefs-account-ui-preferences).
+[api.md § [prefs]](api.md#prefs-account-ui-preferences).
 
 | Column | Type | Constraints |
 |---|---|---|
@@ -4814,12 +4814,13 @@ Migration `0021_user_preferences` (down_revision `0020`). API:
   `null` (a `null` in a PATCH removes the key). The full key list: api.md.
 - Written only by `PATCH /api/auth/me` as one `UPDATE users SET preferences = (preferences || $set) - $remove`
   (merge per key, atomic). No audit row. `updated_at` changes with it.
-- Read through `serialize.user_out`, which returns only known keys with valid values: a key dropped from the
+- Returned only to the user themself through `serialize.me_out` (`user_out`, used for anyone else, omits it),
+  which returns only known keys with valid values: a key dropped from the
   whitelist by a later release, or a hand-edited row, is ignored (and stays until removed).
 - `users` is not a hypertable in either mode (TimescaleDB or `NETMON_DISABLE_TIMESCALE=1`); adding the column
   with a constant default is catalog-only (no table rewrite). Migration idempotent (`ADD COLUMN IF NOT EXISTS`).
   `downgrade()` drops the column (the saved preferences are lost; the UI shows its defaults, and an older UI reads
-  the browsers' old localStorage values again, which 1.6.0 left in place).
-- Release numbering: 1.7.0 (currently `0021_connection_profiles`) and 1.8.0 (currently `0022_alert_grouping`) are
-  renumbered after this revision when the releases are integrated.
+  the browsers' old localStorage values again, which this release left in place).
+- Numbering: the connection-profiles release ships first with `0019_connection_profiles`; when it is integrated
+  this branch's revisions are renumbered to follow it (noise `0020` / `0021`, this one `0022`).
 

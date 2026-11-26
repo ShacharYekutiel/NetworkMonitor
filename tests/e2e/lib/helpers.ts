@@ -68,10 +68,10 @@ export async function ensureSetup(api: Api): Promise<void> {
   }
 }
 
-// ---------------------------------------------------------------- [1.6.0 prefs] account preferences
+// ---------------------------------------------------------------- [prefs] account preferences
 /**
- * The UI preferences live in the account (docs/api.md [1.6.0 prefs]), so they would carry over from
- * one test to the next (before 1.6.0 each test's fresh browser context started with defaults, and
+ * The UI preferences live in the account (docs/api.md [prefs]), so they would carry over from
+ * one test to the next (before account preferences each test's fresh browser context started with defaults, and
  * kept its choices while the test went on). `loginViaApi` on a page that has not been anywhere yet
  * therefore clears them first, so a test starts as it did; `keepPrefs` skips that.
  */
@@ -98,7 +98,7 @@ export async function resetPrefs(req: APIRequestContext | Page): Promise<void> {
 
 /**
  * Logs the page's browser context in through the API (shares the cookie jar), then opens `path`.
- * [1.6.0 prefs] On a fresh page the account's UI preferences start empty unless `keepPrefs`;
+ * [prefs] On a fresh page the account's UI preferences start empty unless `keepPrefs`;
  * `prefs` are then set before the page opens.
  */
 export async function loginViaApi(
@@ -172,7 +172,7 @@ export async function showTree(page: Page) {
 }
 
 /**
- * [1.6.0 prefs] Unlike `loginViaApi` this does not clear the account's UI preferences (an extra
+ * [prefs] Unlike `loginViaApi` this does not clear the account's UI preferences (an extra
  * sign-in would show up in the audit log, the sessions list and the login throttle).
  */
 export async function loginViaUi(page: Page, user = ADMIN): Promise<void> {

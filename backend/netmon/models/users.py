@@ -20,7 +20,7 @@ class User(TimestampMixin, Base):
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     role: Mapped[str] = mapped_column(Text, nullable=False, default="viewer")
     language: Mapped[str] = mapped_column(Text, nullable=False, default="en")
-    # [1.6.0 prefs] UI preferences of the account (whitelist: services/preferences.py)
+    # [prefs] UI preferences of the account (whitelist: services/preferences.py)
     preferences: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )

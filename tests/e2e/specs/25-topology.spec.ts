@@ -137,7 +137,7 @@ test('[1.6.0] unmanaged neighbours: hidden for a fresh account; ticking is remem
   await expect(page.locator('main canvas').first()).toBeVisible();
   const cb = page.getByRole('checkbox', { name: NEIGHBOURS });
   await expect(cb).not.toBeChecked();
-  expect((await getPrefs(page))['topology.neighbors']).toBeUndefined(); // [1.6.0 prefs] in the account
+  expect((await getPrefs(page))['topology.neighbors']).toBeUndefined(); // [prefs] in the account
   await expect.poll(async () => (await probeKeys(page)).some((k) => k === `d:${dev.core.id}`), { timeout: 15_000 }).toBe(true);
   expect((await probeKeys(page)).filter((k) => k.startsWith('n:'))).toEqual([]);
   // the Add link dialog still offers the neighbour as end B while neighbours are hidden on the map
