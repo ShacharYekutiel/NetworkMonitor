@@ -253,7 +253,7 @@
       "default": "built-in default (v2c, public)"
     },
     "communityDefaultHint": "Empty = \"public\"",
-    "inheritedFrom": "inherited from group",
+    "inheritedFrom": "Inherited from group",
     "defaultWarning": "this device uses the built-in default (v2c, community “public”) and has SNMP sensors. Set SNMP credentials on the device or on its group.",
     "unreadable": "Stored credentials cannot be decrypted — enter them again."
   },

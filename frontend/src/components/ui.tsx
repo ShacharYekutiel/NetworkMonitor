@@ -339,7 +339,7 @@ export function Modal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  // [1.6.0] The element to return focus to, read while the dialog opens (render), not in the effect:
+  // [1.7.0] The element to return focus to, read while the dialog opens (render), not in the effect:
   // a field with autoFocus inside the dialog takes focus during the commit, before effects run, and
   // focus was then "returned" to that field (gone with the dialog), leaving it on <body>.
   const [opener, setOpener] = useState<{ open: boolean; el: HTMLElement | null }>({
@@ -400,7 +400,7 @@ export function Modal({
     <div
       className={cx(
         'fixed inset-0 m-0 flex bg-overlay backdrop-blur-[6px] motion-safe:animate-[nm-fade-in_.25s_ease-out]',
-        // [1.6.0] every dialog stacks above the unpinned menu sheet (z 51) and its scrim (z 50):
+        // [1.7.0] every dialog stacks above the unpinned menu sheet (z 51) and its scrim (z 50):
         // dialogs are opened from the menu's tree too (context menu, drag and drop)
         'z-[55]',
         sheet

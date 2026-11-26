@@ -3643,7 +3643,7 @@ broadcasts `config.changed` for that group / device as for any edit.
 
 Improvements of existing behaviour (no feature toggle). Data model and algorithm:
 [data-model.md § [if-noise]](data-model.md#if-noise-interface-sensor-event-noise); upgrade:
-[production.md](production.md#interface-sensor-event-noise--behaviour-change-on-upgrade-migration-0019).
+[production.md](production.md#interface-sensor-event-noise--behaviour-change-on-upgrade-170-migration-0020).
 
 **What is (and is not) affected.** Every status change of a polled sensor is still written to `events` at once, in
 the same transaction as the sensor, and handed to the alert engine, the dependency cascade, the rollup and the AI
@@ -3670,7 +3670,7 @@ written and shown exactly as before. Changes are audited as `settings.update`. T
 sensor, device or group override (next section) wins over them, so a sensor whose override says `on` keeps its held
 rows when the global switch is turned OFF.
 
-### Overrides per sensor / device / group (migration `0020`)
+### Overrides per sensor / device / group (migration `0021`)
 Each protection is `inherit` / `on` / `off` per **sensor**, **device** and **group**, and the two debounce values can
 be overridden at each level too. The **first level that decides wins**: sensor → its device → the device's group →
 the parent groups (nearest first) → the global settings key above. `off` for a sensor means its changes are never

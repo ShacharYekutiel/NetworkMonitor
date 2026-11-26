@@ -23,11 +23,11 @@ Sections marked **[severity]** (alert severity: levels, mapping, overrides, rule
 [§ Alert severity](#severity-alert-severity), migration `0015`.
 Sections marked **[profiles]** (release 1.6.0: connection profiles for SNMP and SSH credentials) are in
 [§ Connection profiles](#profiles-connection-profiles-release-160), migration `0019`.
-Sections marked **[if-noise]** (sensor event debounce / flapping, important-port criteria and overrides) are in
-[§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0019` and `0020` (per sensor /
-device / group overrides of the two protections).
-Sections marked **[prefs]** (UI preferences stored in the account) are in
-[§ users.preferences](#prefs-userspreferences), migration `0021`.
+Sections marked **[if-noise]** (release 1.7.0: sensor event debounce / flapping, important-port criteria and
+overrides) are in [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0020` and
+`0021` (per sensor / device / group overrides of the two protections).
+Sections marked **[prefs]** (release 1.7.0: UI preferences stored in the account) are in
+[§ users.preferences](#prefs-userspreferences), migration `0022`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -4871,8 +4871,8 @@ row. The foreign key `fk_cpa_profile_kind` (RESTRICT) is the last safety net for
 
 ## [profiles] Migration (`0019`)
 File `backend/netmon/migrations/versions/0019_connection_profiles.py`, `revision = "0019"`,
-`down_revision = "0018"` (release 1.6.0 ships directly on 1.5.1; the interface-noise migrations follow it in a later
-release and are numbered after `0019`). Tests read the head and the down revision from the scripts. Plain DDL, identical in TimescaleDB and plain PostgreSQL mode (no
+`down_revision = "0018"` (release 1.6.0 ships directly on 1.5.1; the interface-noise and preferences migrations of
+1.7.0 follow it as `0020`–`0022`). Tests read the head and the down revision from the scripts. Plain DDL, identical in TimescaleDB and plain PostgreSQL mode (no
 hypertable is touched; `discovery_results` is a plain table), idempotent (`IF NOT EXISTS`, constraints dropped and
 re-added).
 
@@ -4972,7 +4972,7 @@ port inventory nor counted critical sensors keeps "every port important" (import
 
 **Upgrade.** Before, the link-down scope always added ports with a critical interface sensor, so after a template
 created sensors on every port of a device without port inventory (impact `critical` there) every port became
-important. Migration `0019` writes `important_port_criteria = ["uplink","lag","trunk","irf","critical_sensor"]` on an
+important. Migration `0020` writes `important_port_criteria = ["uplink","lag","trunk","irf","critical_sensor"]` on an
 **existing** install (any `settings` row present): nothing that alerted before stops alerting; the Settings card
 shows a notice to clear `critical_sensor`. A fresh install uses the code default without it.
 
@@ -4992,7 +4992,7 @@ shows a notice to clear `critical_sensor`. A fresh install uses the code default
 | `sensor_event_debounce_polls` | int | 1 | 1–10 |
 | `sensor_event_debounce_min_s` | int | 0 | 0–3600 |
 | `sensor_event_flap_enabled` | bool | **true** | flapping collapse of polled-sensor event rows |
-| `important_port_criteria` | list | `["uplink","lag","trunk","irf"]` | subset of `uplink`, `lag`, `trunk`, `irf`, `critical_sensor`; an upgraded install gets `critical_sensor` added by migration `0019` |
+| `important_port_criteria` | list | `["uplink","lag","trunk","irf"]` | subset of `uplink`, `lag`, `trunk`, `irf`, `critical_sensor`; an upgraded install gets `critical_sensor` added by migration `0020` |
 | `important_port_description_pattern` | str | `""` | ≤ 200, RE2 |
 
 A change of the first four re-reads `rt.event_noise` (OFF shows the pending rows / settles the episodes of every
@@ -5000,7 +5000,7 @@ sensor whose effective value is now OFF — an override `on` keeps it; see Overr
 the ingest's cached important-port sets. The first four are the global values of the per-sensor / device / group
 overrides below.
 
-## [if-noise] Overrides (`groups`, `devices`, `sensors`; migration `0020`)
+## [if-noise] Overrides (`groups`, `devices`, `sensors`; migration `0021`)
 | Column (on each of the three tables) | Type | Meaning |
 |---|---|---|
 | `noise_debounce` | text NOT NULL DEFAULT `'inherit'` CHECK IN (`inherit`,`on`,`off`) | debounce of the sensor's event-log rows |
@@ -5029,15 +5029,16 @@ a device moved to another group, a group's parent changed, `POST /api/tree/move`
 OFF → the open episode is settled (`flap_end`, reconcile) and the tracker forgets the sensor. Deleted sensors are
 dropped from memory. The overrides live in the tables, so a restart applies them as before it.
 
-## [if-noise] Migration (`0020`)
-File `backend/netmon/migrations/versions/0020_noise_overrides.py`, `revision = "0020"`, `down_revision = "0019"`.
+## [if-noise] Migration (`0021`)
+File `backend/netmon/migrations/versions/0021_noise_overrides.py`, `revision = "0021"`, `down_revision = "0020"`.
 `upgrade()` adds the four columns with their CHECK constraints to `groups`, `devices` and `sensors` (constant
 default / NULL: catalog only, no rewrite; none of the three is a hypertable, identical in TimescaleDB and plain
 PostgreSQL mode); idempotent. `downgrade()` drops them (every sensor follows the global settings again). Existing rows
 get `inherit`, so nothing changes until an override is set.
 
-## [if-noise] Migration (`0019`)
-File `backend/netmon/migrations/versions/0019_event_noise.py`, `revision = "0019"`, `down_revision = "0018"`. Plain
+## [if-noise] Migration (`0020`)
+File `backend/netmon/migrations/versions/0020_event_noise.py`, `revision = "0020"`, `down_revision = "0019"`
+(`0019_connection_profiles`, release 1.6.0). Plain
 DDL, identical in TimescaleDB and plain PostgreSQL mode (`events` is a plain table in both), idempotent.
 `upgrade()`: `events_kind_check` with `sensor_flapping`; `events.noise` (+ `events_noise_check`), `noise_until`,
 `flap_count`, `flap_last`, `flap_end` (NULL defaults: catalog only); the two partial indexes;
@@ -5048,7 +5049,7 @@ database keeps working (its INSERT leaves the new columns NULL = shown).
 
 # **[prefs]** `users.preferences`
 
-Migration `0021_user_preferences` (down_revision `0020`). API:
+Migration `0022_user_preferences` (down_revision `0021`). API:
 [api.md § [prefs]](api.md#prefs-account-ui-preferences).
 
 | Column | Type | Constraints |
@@ -5070,6 +5071,6 @@ Migration `0021_user_preferences` (down_revision `0020`). API:
   with a constant default is catalog-only (no table rewrite). Migration idempotent (`ADD COLUMN IF NOT EXISTS`).
   `downgrade()` drops the column (the saved preferences are lost; the UI shows its defaults, and an older UI reads
   the browsers' old localStorage values again, which this release left in place).
-- Numbering: the connection-profiles release ships first with `0019_connection_profiles`; when it is integrated
-  this branch's revisions are renumbered to follow it (noise `0020` / `0021`, this one `0022`).
+- Numbering: the connection-profiles release shipped first (1.6.0, `0019_connection_profiles`); the noise
+  revisions follow it as `0020` / `0021` and this one is `0022` (release 1.7.0).
 

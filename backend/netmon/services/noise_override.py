@@ -1,5 +1,5 @@
 """[if-noise] Per-sensor / per-device / per-group overrides of the sensor event noise protections
-(migration 0020, data-model "[if-noise] Overrides"): the pure resolution sensor -> device ->
+(migration 0021, data-model "[if-noise] Overrides"): the pure resolution sensor -> device ->
 group -> parent groups -> global settings, and its loaders. No imports of the services layer, so
 `services.status` (the inventory) can use it."""
 

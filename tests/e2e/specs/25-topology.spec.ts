@@ -28,7 +28,7 @@ const linkKey = (l: any) => [l.a, l.b].map((e: any) => `${e.device_id ?? 'n' + e
 const devLinks = (g: any) => g.links.filter((l: any) => l.a.device_id && l.b.device_id && l.source !== 'manual');
 const mine = (g: any, ids: number[]) => g.links.filter((l: any) => ids.includes(l.a.device_id) || ids.includes(l.b.device_id));
 
-// [1.6.0] Unmanaged neighbours are hidden by default (owner: access switches showed every PC); tests
+// [1.7.0] Unmanaged neighbours are hidden by default (owner: access switches showed every PC); tests
 // that look at the neighbour on the map tick the checkbox explicitly.
 const NEIGHBOURS = 'Show unmanaged neighbours';
 const probeKeys = (page: Page) =>
@@ -131,7 +131,7 @@ test('map page renders nodes and the neighbour ghost; edge panel; screenshot', a
   await shot2b(page, 'topology-map-dark-en');
 });
 
-test('[1.6.0] unmanaged neighbours: hidden for a fresh account; ticking is remembered across a reload; Add link still offers them', async ({ page }) => {
+test('[1.7.0] unmanaged neighbours: hidden for a fresh account; ticking is remembered across a reload; Add link still offers them', async ({ page }) => {
   expect(graph.nodes.some((n: any) => n.kind === 'neighbor'), 'the lab has a neighbour (printer-3f)').toBe(true);
   await loginViaApi(page, undefined, '/topology');
   await expect(page.locator('main canvas').first()).toBeVisible();

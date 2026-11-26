@@ -469,7 +469,7 @@ describe('Tree inside the shell provider (the ☰ menu)', () => {
   });
 });
 
-describe('[1.6.0] dialogs opened from the menu sheet close the sheet', () => {
+describe('[1.7.0] dialogs opened from the menu sheet close the sheet', () => {
   function renderInShell() {
     const closeMenu = vi.fn();
     render(

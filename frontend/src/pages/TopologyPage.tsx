@@ -738,7 +738,7 @@ export function TopologyPage() {
     false,
     topologyPref('topology.traffic', asBool),
   );
-  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map. [1.6.0] Hidden by
+  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map. [1.7.0] Hidden by
   // default (user-facing access switches showed every PC); the choice follows the account.
   const [showNeighbors, setShowNeighbors] = useAccountPref(
     'topology.neighbors',

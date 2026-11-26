@@ -1,5 +1,5 @@
 """[prefs] Per-account UI preferences: `users.preferences`, `PATCH /api/auth/me`
-merge semantics, whitelist validation, every role / source, isolation, no audit, migration 0021."""
+merge semantics, whitelist validation, every role / source, isolation, no audit, migration 0022."""
 
 from __future__ import annotations
 
@@ -329,14 +329,14 @@ async def test_every_key_roundtrips(viewer: httpx.AsyncClient) -> None:
     assert r.json()["user"]["preferences"] == {}
 
 
-# ------------------------------------------------------------------ migration 0021
+# ------------------------------------------------------------------ migration 0022
 @_requires_db
 @pytest.mark.parametrize("mode", ["timescale", "fallback"])
-async def test_migration_0021_up_down_up(mode: str, rt: Runtime) -> None:
+async def test_migration_0022_up_down_up(mode: str, rt: Runtime) -> None:
     assert TEST_DATABASE_URL
     if mode == "timescale" and rt.settings.netmon_disable_timescale:
         pytest.skip("suite runs in forced fallback mode")
-    name = f"netmon_test_m21_{secrets.token_hex(3)}"
+    name = f"netmon_test_m22_{secrets.token_hex(3)}"
     admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     await admin.execute(f'CREATE DATABASE "{name}"')
     engine = make_engine(db_url_for(name).replace("postgresql://", "postgresql+asyncpg://"))
@@ -358,7 +358,7 @@ async def test_migration_0021_up_down_up(mode: str, rt: Runtime) -> None:
         )
 
     try:
-        await alembic("upgrade", "0020")
+        await alembic("upgrade", "0021")
         enabled = await timescale.bootstrap(engine, 90, disabled=(mode == "fallback"))
         if mode == "timescale" and not enabled:
             pytest.skip("TimescaleDB not available")
@@ -395,10 +395,10 @@ async def test_migration_0021_up_down_up(mode: str, rt: Runtime) -> None:
             )
         finally:
             await conn.close()
-        await alembic("downgrade", "0020")
+        await alembic("downgrade", "0021")
         conn = await asyncpg.connect(_plain(url))
         try:
-            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0020"
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0021"
             assert not await has_col(conn)
             assert await conn.fetchval("SELECT count(*) FROM users") == 2
         finally:

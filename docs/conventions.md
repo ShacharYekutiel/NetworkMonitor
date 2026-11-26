@@ -291,7 +291,7 @@ both Timescale mode and fallback mode, and on Windows paths (no POSIX-only calls
 - Pydantic models (`extra="forbid"`): `ConnectionProfileIn`, `ConnectionProfilePatch`, `ProfileTestIn`,
   `ProfileTestNewIn`, `CopyFromProfileIn`; group/device create/PATCH gain `snmp_profile_id`, `ssh_profile_id`;
   `ScanOptions` gains `snmp_profile_ids`.
-- Migration `0019`: `down_revision = "0018"` (1.6.0 ships directly on 1.5.1; the interface-noise migrations follow it later and are renumbered after `0019`).
+- Migration `0019`: `down_revision = "0018"` (1.6.0 ships directly on 1.5.1; the interface-noise and preferences migrations of 1.7.0 follow it as `0020`–`0022`).
 - Existing test changes allowed in 1.6.0 (contract changes on purpose): `test_migrations.py` (head `0019`),
   `Group` / `Device` shape tests (new keys), `DiscoveryResult` / `ScanOptions` / import-response shape tests (new
   keys, `snmp_credential` value `"profile"`), tree-move preview shape (`profile_id` / `profile_name`), audit action

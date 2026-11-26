@@ -567,7 +567,7 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
     run(entry, target);
   };
 
-  // [1.6.0] A dialog opened from the menu sheet's tree closes the sheet (a pinned menu stays): the
+  // [1.7.0] A dialog opened from the menu sheet's tree closes the sheet (a pinned menu stays): the
   // dialog gets the whole window, and the sheet is not left open behind it.
   const openDialog = (d: Dialog) => {
     shell.closeMenu();

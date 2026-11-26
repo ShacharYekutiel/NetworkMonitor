@@ -107,7 +107,7 @@ describe('home map layout', () => {
   });
 });
 
-describe('[1.6.0] home map fits a phone-width hero', () => {
+describe('[1.7.0] home map fits a phone-width hero', () => {
   const chain = [
     node('internet', null, { kind: 'internet', role: 'internet' }),
     node('g1', 'internet'),
@@ -143,7 +143,7 @@ describe('[1.6.0] home map fits a phone-width hero', () => {
   });
 });
 
-describe('[1.6.0] label widths: adjacent labels never overlap', () => {
+describe('[1.7.0] label widths: adjacent labels never overlap', () => {
   const overlaps = (l: ReturnType<typeof layoutMap>, w: Map<string, number>) => {
     const bad: string[] = [];
     for (const a of l.nodes)

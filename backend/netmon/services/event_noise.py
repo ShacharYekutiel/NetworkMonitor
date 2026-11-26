@@ -24,7 +24,7 @@ and broadcast in real time. What changes is whether the row is *shown*:
 Transitions from `unknown` / `paused` / no status (first check, resume, restart) are never
 debounced or counted. Both switches OFF: rows are written and shown exactly as before.
 
-**Overrides** (migration 0020): each protection is `inherit` / `on` / `off` per sensor, device and
+**Overrides** (migration 0021): each protection is `inherit` / `on` / `off` per sensor, device and
 group, and the debounce values (polls, min seconds) can be set at each level too (NULL =
 inherit). The first level that decides wins: sensor -> device -> its group -> parent groups ->
 the global settings key (pure `resolve`). Every decision of the write path uses the sensor's

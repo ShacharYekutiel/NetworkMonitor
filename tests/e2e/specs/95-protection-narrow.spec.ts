@@ -16,7 +16,7 @@ import { SRC, featureOn, marker, sendSyslog, waitReceivers } from '../lib/lab2b3
 // row (an unknown sender, so the badge shows) every field and the button must be in view, uncut,
 // and the button must not overlap any text.
 //
-// [1.6.0 acceptance round] The second wide table, "by source" (protection-sources, 140 + 4 × 130 px),
+// [1.7.0 acceptance round] The second wide table, "by source" (protection-sources, 140 + 4 × 130 px),
 // still scrolled sideways inside its card at narrow widths: it now shows cards below its width too.
 // Every source card shows all five fields whole, inside its card and the viewport; where the table
 // is shown it does not scroll sideways.

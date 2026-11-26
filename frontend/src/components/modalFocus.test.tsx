@@ -18,7 +18,7 @@ function Harness({ autoFocus }: { autoFocus: boolean }) {
   );
 }
 
-describe('[1.6.0] Modal returns focus to the element it was opened from', () => {
+describe('[1.7.0] Modal returns focus to the element it was opened from', () => {
   it.each([true, false])('with a field that has autoFocus: %s', (autoFocus) => {
     render(<Harness autoFocus={autoFocus} />);
     const opener = screen.getByRole('button', { name: 'opener' });

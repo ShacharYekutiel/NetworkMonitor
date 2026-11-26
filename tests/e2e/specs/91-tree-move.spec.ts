@@ -207,7 +207,7 @@ test('keyboard only, in the ☰ sheet: Shift+F10 → Move to… → pick → con
   await page.keyboard.press('Space');
   await page.keyboard.press('Enter');
   await expect(confirmDlg(page).getByRole('heading')).toHaveText('Move 1 device to qa91 Alpha child?');
-  // [1.6.0] "Move to…" from the sheet's tree closed the sheet (the dialog gets the window); Escape
+  // [1.7.0] "Move to…" from the sheet's tree closed the sheet (the dialog gets the window); Escape
   // closes the dialog and nothing moves. Open the sheet again for the second try.
   await expect(page.locator('#nm-menu')).not.toHaveAttribute('data-open', 'true');
   await page.keyboard.press('Escape');

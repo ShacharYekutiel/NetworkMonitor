@@ -1,4 +1,4 @@
-// [1.6.0 acceptance round] 99 — owner finding: at 591 px in Hebrew, "החלת תבנית…" from the right-click
+// [1.7.0 acceptance round] 99 — owner finding: at 591 px in Hebrew, "החלת תבנית…" from the right-click
 // menu of a device in the ☰ sheet's tree opened the dialog UNDER the sheet (aside z 51 at x 0–320 over
 // the dialog at x 24–567), hiding part of it, port options included. Now every dialog stacks above the
 // sheet, and a dialog opened from the sheet's tree closes the sheet. Checked by hit-testing: every
@@ -145,7 +145,7 @@ test('a dialog opened while the sheet stays open is still above it (z order, not
   await page.keyboard.press('Escape');
 });
 
-// [1.6.0] Keyboard focus after such a dialog: the sheet was closed first, so focus could not return to
+// [1.7.0] Keyboard focus after such a dialog: the sheet was closed first, so focus could not return to
 // its (now inert) tree item and fell to <body>. Closing the sheet now hands focus to the ☰ button that
 // opens it, and the dialog returns focus there. Dialogs opened elsewhere, and from a pinned menu,
 // still return focus to the element they were opened from.

@@ -122,7 +122,7 @@ export const MAP_CAPTION_MAX = 160;
 export const MAP_LABEL_GAP = 10;
 
 /**
- * [1.6.0] The width the label (name and caption) of each node may take: at most the room between
+ * [1.7.0] The width the label (name and caption) of each node may take: at most the room between
  * the node and its nearest neighbour in the same row, less a gap, so two adjacent labels (each
  * centred on its tile) never overlap; a longer name is shortened with an ellipsis by the tile. Nodes
  * of one row share their `y`. Layout coordinates: on phones the whole map is scaled, labels with it.
@@ -152,7 +152,7 @@ export const MAP_FIT_BELOW = 600;
 export const MAP_LABEL_HALF = MAP_CAPTION_MAX / 2;
 
 /**
- * [1.6.0] The scale that fits the whole map, labels included, into a hero `width` px wide: 1 on
+ * [1.7.0] The scale that fits the whole map, labels included, into a hero `width` px wide: 1 on
  * wide screens (from MAP_FIT_BELOW up the hero keeps its sideways scroll) and when it already fits.
  * `span` is the width that has to fit: the layout plus what a label hangs out past its edges.
  */

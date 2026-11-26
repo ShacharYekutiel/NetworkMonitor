@@ -1,4 +1,4 @@
-"""[if-noise] Interface sensor event noise.
+"""[if-noise] Interface sensor event noise (release 1.7.0).
 
 - `events.noise` (text NULL: NULL = shown in the event log, `pending` = a status change still
   inside its debounce hold, `debounced` = a change that reverted within the hold, `flapping` = a
@@ -18,8 +18,11 @@ are catalog-only. Idempotent. `downgrade()` deletes the `sensor_flapping` rows, 
 columns (hidden rows become visible to an older release), the overrides table and the settings
 row `important_port_criteria` (a re-upgrade decides again).
 
-Revision ID: 0019 (data-model "[if-noise] Migration").
-Revises: 0018
+Revision ID: 0020 (data-model "[if-noise] Migration (`0020`)").
+Revises: 0019 (connection profiles, head of release 1.6.0).
+
+Numbering: planned as 0019 directly on 1.5.1; renumbered when the connection-profiles release
+shipped first as 1.6.0 with `0019_connection_profiles` (noise 0020 / 0021, preferences 0022).
 Create Date: 2026-11-24
 """
 
@@ -27,8 +30,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0019"
-down_revision = "0018"
+revision = "0020"
+down_revision = "0019"
 branch_labels = None
 depends_on = None
 

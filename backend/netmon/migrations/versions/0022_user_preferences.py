@@ -1,4 +1,4 @@
-"""[prefs] Per-account UI preferences.
+"""[prefs] Per-account UI preferences (release 1.7.0).
 
 `users.preferences` (jsonb NOT NULL DEFAULT '{}'): the UI preferences of the account (theme,
 topology map options, table layouts, ...), so they follow the user between computers and
@@ -11,12 +11,11 @@ column with a constant default is catalog-only (no table rewrite). Idempotent. `
 the column (the saved options are lost; an older UI reads the browsers' old localStorage values
 again).
 
-Numbering: the connection-profiles release ships first with `0019_connection_profiles`; at
-integration this branch's revisions are renumbered to follow it (noise 0020 / 0021, this one 0022,
-down_revision chained accordingly).
+Numbering: the connection-profiles release shipped first (1.6.0, `0019_connection_profiles`);
+the noise revisions follow it as 0020 / 0021 and this one is 0022.
 
-Revision ID: 0021 (data-model "[prefs] users.preferences").
-Revises: 0020
+Revision ID: 0022 (data-model "[prefs] users.preferences").
+Revises: 0021
 Create Date: 2026-11-26
 """
 
@@ -24,8 +23,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0021"
-down_revision = "0020"
+revision = "0022"
+down_revision = "0021"
 branch_labels = None
 depends_on = None
 
