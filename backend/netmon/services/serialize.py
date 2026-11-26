@@ -50,9 +50,14 @@ def user_out(u: Any) -> dict[str, Any]:
         "source": getattr(u, "source", None) or "local",
         "display_name": getattr(u, "display_name", None),
         "ldap_synced_at": iso(getattr(u, "ldap_synced_at", None)),
-        # [1.6.0 prefs]
-        "preferences": _prefs_clean(getattr(u, "preferences", None)),
     }
+
+
+def me_out(u: Any) -> dict[str, Any]:
+    """[prefs] The caller's own `User`: with `preferences`. Only for responses about the
+    signed-in user (login, setup, SSO, GET/PATCH /api/auth/me, the WebSocket hello); the users API
+    and anything else about another user use `user_out`, which never carries them."""
+    return {**user_out(u), "preferences": _prefs_clean(getattr(u, "preferences", None))}
 
 
 def snmp_out(

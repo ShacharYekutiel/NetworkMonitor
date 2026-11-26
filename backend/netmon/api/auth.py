@@ -51,7 +51,7 @@ from netmon.services.auth import (
     set_session_cookie,
     verify_password,
 )
-from netmon.services.serialize import iso, now_utc, page, user_out
+from netmon.services.serialize import iso, me_out, now_utc, page, user_out
 
 router = APIRouter()
 
@@ -67,7 +67,7 @@ def _client_ip(request: Request, rt: RT) -> str:
 
 
 def _login_response(request: Request, rt: RT, user: User, status: int = 200) -> JSONResponse:
-    resp = JSONResponse({"user": user_out(user)}, status_code=status)
+    resp = JSONResponse({"user": me_out(user)}, status_code=status)
     set_session_cookie(resp, session_token(rt, user), _secure(request, rt))
     return resp
 
@@ -483,7 +483,7 @@ async def end_session(
 
 @router.get("/api/auth/me")
 async def me(user: Viewer) -> dict:
-    return {"user": user_out(user)}
+    return {"user": me_out(user)}
 
 
 def _ldap_managed(what: str) -> ApiError:
@@ -506,7 +506,7 @@ async def patch_me(body: MePatch, user: Viewer, session: DB, ctx: Audit) -> dict
     if changes:
         await audit.record(session, ctx, "user.update", _user_entity(user), changes)
     if body.preferences:
-        # [1.6.0 prefs] merged in one statement (two tabs toggling different keys at once do not
+        # [prefs] merged in one statement (two tabs toggling different keys at once do not
         # overwrite each other); not audited (a UI view option, not account data)
         to_set, to_remove = preferences_svc.split_patch(body.preferences)
         merged = await session.scalar(
@@ -525,7 +525,7 @@ async def patch_me(body: MePatch, user: Viewer, session: DB, ctx: Audit) -> dict
             raise validation_error(["body", "preferences"], err)
     await session.commit()
     await session.refresh(user)
-    return {"user": user_out(user)}
+    return {"user": me_out(user)}
 
 
 @router.post("/api/auth/change-password", status_code=204)

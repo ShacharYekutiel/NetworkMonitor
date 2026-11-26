@@ -1,4 +1,4 @@
-"""[1.6.0 prefs] Per-account UI preferences: `users.preferences`, `PATCH /api/auth/me`
+"""[prefs] Per-account UI preferences: `users.preferences`, `PATCH /api/auth/me`
 merge semantics, whitelist validation, every role / source, isolation, no audit, migration 0021."""
 
 from __future__ import annotations
@@ -141,9 +141,9 @@ async def test_default_empty_and_merge_semantics(admin: httpx.AsyncClient) -> No
     )
     u = r.json()["user"]
     assert u["language"] == "en" and u["preferences"]["topology.traffic"] is True
-    # login response and the users list carry it too
-    users = (await admin.get("/api/users")).json()["items"]
-    assert users[0]["preferences"]["topology.traffic"] is True
+    # the login response carries the caller's own preferences
+    r = await admin.post("/api/auth/login", json={"username": "admin", "password": "S3cret-pass"})
+    assert r.json()["user"]["preferences"]["topology.traffic"] is True
 
 
 @_requires_db
@@ -191,6 +191,49 @@ async def test_viewer_sets_own_and_users_are_isolated(
     r = await admin.patch(f"/api/users/{vid}", json={"preferences": {"topology.stale": False}})
     assert r.status_code == 200
     assert await _prefs(viewer) == {"topology.neighbors": True, "topology.group": 3}
+
+
+@_requires_db
+async def test_never_returned_about_another_user(
+    admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+) -> None:
+    await _patch(viewer, {"theme": "dark"})
+    await _patch(admin, {"theme": "light"})
+    users = (await admin.get("/api/users")).json()["items"]
+    assert users and all("preferences" not in u for u in users)
+    vid = next(u["id"] for u in users if u["username"] == "viewer")
+    aid = next(u["id"] for u in users if u["username"] == "admin")
+    for uid in (vid, aid):  # not even the admin's own row: the users API never carries them
+        r = await admin.get(f"/api/users/{uid}")
+        assert r.status_code == 200 and "preferences" not in r.json()
+        r = await admin.patch(f"/api/users/{uid}", json={"language": "en"})
+        assert r.status_code == 200 and "preferences" not in r.json()
+    r = await admin.post(
+        "/api/users", json={"username": "third", "password": "third-pass", "role": "viewer"}
+    )
+    assert r.status_code == 201 and "preferences" not in r.json()
+    # the caller's own user object has them
+    assert (await viewer.get("/api/auth/me")).json()["user"]["preferences"] == {"theme": "dark"}
+
+
+def test_serializers() -> None:
+    from types import SimpleNamespace
+
+    from netmon.services.serialize import me_out, user_out
+
+    u = SimpleNamespace(
+        id=1,
+        username="a",
+        email=None,
+        role="viewer",
+        language="en",
+        is_active=True,
+        last_login_at=None,
+        created_at=None,
+        preferences={"theme": "dark", "gone": 1},
+    )
+    assert "preferences" not in user_out(u)
+    assert me_out(u) == {**user_out(u), "preferences": {"theme": "dark"}}  # also the WS hello
 
 
 @_requires_db
