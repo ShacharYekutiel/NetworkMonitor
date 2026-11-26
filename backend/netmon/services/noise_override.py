@@ -11,7 +11,11 @@ from typing import Any
 
 from sqlalchemy import text
 
-MODES = ("inherit", "on", "off")
+from netmon.services import inherited
+from netmon.services.inherited import MODES, Level, Resolved
+
+__all__ = ["MODES", "Effective", "Level", "Resolved", "resolve"]
+
 # override key -> column (on groups, devices and sensors) and the global settings key
 OVERRIDE_KEYS = ("debounce", "flap", "debounce_polls", "debounce_min_s")
 COLUMNS = {
@@ -25,6 +29,12 @@ GLOBAL_KEYS = {
     "flap": "sensor_event_flap_enabled",
     "debounce_polls": "sensor_event_debounce_polls",
     "debounce_min_s": "sensor_event_debounce_min_s",
+}
+KEY_KINDS = {
+    "debounce": inherited.MODE,
+    "flap": inherited.MODE,
+    "debounce_polls": inherited.VALUE,
+    "debounce_min_s": inherited.VALUE,
 }
 GLOBAL_DEFAULTS = {"debounce": True, "flap": True, "debounce_polls": 1, "debounce_min_s": 0}
 
@@ -80,30 +90,6 @@ def audit_values(obj: Any) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class Level:
-    kind: str  # sensor | device | group
-    id: int
-    name: str | None
-    override: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class Resolved:
-    value: Any
-    source: str  # sensor | device | group | global
-    source_id: int | None = None
-    source_name: str | None = None
-
-    def out(self) -> dict[str, Any]:
-        return {
-            "value": self.value,
-            "source": self.source,
-            "source_id": self.source_id,
-            "source_name": self.source_name,
-        }
-
-
-@dataclass(frozen=True)
 class Effective:
     debounce: Resolved
     flap: Resolved
@@ -117,34 +103,14 @@ class Effective:
 def resolve(levels: list[Level], glob: dict[str, Any]) -> Effective:
     """`levels` most specific first (sensor, device, group, parent groups ...). A mode key is
     decided by the first level that says `on` / `off`, a value key by the first non-NULL value;
-    else the global settings value (`glob` keyed by OVERRIDE_KEYS)."""
-    got: dict[str, Resolved] = {}
-    for key in OVERRIDE_KEYS:
-        for lv in levels:
-            v = lv.override.get(key)
-            if key in ("debounce", "flap"):
-                if v in ("on", "off"):
-                    got[key] = Resolved(v == "on", lv.kind, lv.id, lv.name)
-                    break
-            elif v is not None:
-                got[key] = Resolved(int(v), lv.kind, lv.id, lv.name)
-                break
-        else:
-            got[key] = Resolved(glob[key], "global")
-    return Effective(**got)
+    else the global settings value (`glob` keyed by OVERRIDE_KEYS). The algorithm is the shared
+    `netmon.services.inherited.resolve` (1.8.0)."""
+    return Effective(**inherited.resolve(levels, KEY_KINDS, glob))
 
 
 def group_levels(groups: dict[int, dict[str, Any]], group_id: int | None) -> list[Level]:
     """`groups`: id -> {"parent_id", "name", "noise": override}; the chain from `group_id` up."""
-    out: list[Level] = []
-    seen: set[int] = set()
-    cur = group_id
-    while cur is not None and cur in groups and cur not in seen:
-        seen.add(cur)
-        g = groups[cur]
-        out.append(Level("group", cur, g.get("name"), g.get("noise") or {}))
-        cur = g.get("parent_id")
-    return out
+    return inherited.group_levels(groups, group_id, "noise")
 
 
 def inv_levels(
