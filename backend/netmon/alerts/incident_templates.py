@@ -286,7 +286,7 @@ def _also(p: dict[str, Any], lang: str) -> str | None:
     other = _inc(p).get("other_problems") or []
     if not other:
         return None
-    return ", ".join(f"{o['name']} ({_status(o.get('status'), 'en')})" for o in other)
+    return ", ".join(f"{o['name']} ({_status(o.get('status'), lang)})" for o in other)
 
 
 def _rules(p: dict[str, Any]) -> str:

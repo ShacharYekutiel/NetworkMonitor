@@ -663,9 +663,9 @@ class AlertEngine:
                         await session.commit()
                 if sent_events:
                     events_svc.published(self.rt, sent_events)
+                await self._after_commit(log_, inc_ids)  # (idle() waits for it too)
             finally:
                 self._pass_end()
-            await self._after_commit(log_, inc_ids)
         return n_claimed
 
     def _pass_begin(self) -> None:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 GroupingOverrideMode = Literal["inherit", "on", "off"]
 
@@ -31,11 +31,13 @@ class AlertGroupingIn(BaseModel):
     window_s: int | None = Field(default=None, ge=0, le=300)
     join_max_age_h: int | None = Field(default=None, ge=0, le=720)
 
-    @model_validator(mode="after")
-    def _mode_not_null(self) -> AlertGroupingIn:
-        if "grouping" in self.model_fields_set and self.grouping is None:
+    @field_validator("grouping")
+    @classmethod
+    def _mode_not_null(cls, v: str | None) -> str | None:
+        # runs only for a given value: an explicit null is invalid (loc ... "grouping")
+        if v is None:
             raise ValueError("grouping must be one of 'inherit', 'on', 'off'")
-        return self
+        return v
 
     def changes(self) -> dict[str, Any]:
         return {k: getattr(self, k) for k in self.model_fields_set}
