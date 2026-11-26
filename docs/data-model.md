@@ -21,6 +21,8 @@ Sections marked **[1.3.1]** (IRF ports are important, named value maps, IRF role
 [§ Release 1.3.1](#131-release-131-additions), migration `0009`.
 Sections marked **[severity]** (alert severity: levels, mapping, overrides, rule severities) are in
 [§ Alert severity](#severity-alert-severity), migration `0015`.
+Sections marked **[profiles]** (release 1.6.0: connection profiles for SNMP and SSH credentials) are in
+[§ Connection profiles](#profiles-connection-profiles-release-160), migration `0019`.
 Sections marked **[if-noise]** (sensor event debounce / flapping, important-port criteria and overrides) are in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise), migrations `0019` and `0020` (per sensor /
 device / group overrides of the two protections).
@@ -2329,7 +2331,7 @@ Match: `requires_snmp`, `enterprises [12356]`. FORTINET-FORTIGATE-MIB `1.3.6.1.4
 | 3 | `CPU` (gauge, probe) | fgSysCpuUsage `1.3.6.1.4.1.12356.101.4.1.3.0`, `%`, 80/95 | high |
 | 4 | `Memory` (gauge, probe) | fgSysMemUsage `…101.4.1.4.0`, `%`, 85/95 | high |
 | 5 | `Sessions` (gauge, probe) | fgSysSesCount `…101.4.1.8.0`, unit `sessions` | high |
-| 6 | `Disk` (gauge, probe) | fgSysDiskUsage `…101.4.1.6.0` `percent_of_oid` fgSysDiskCapacity `…101.4.1.7.0`, `%`, 85/95 (capacity 0 → no value) | high |
+| 6 | `Disk` (gauge, probe) | fgSysDiskUsage `…101.4.1.6.0` `percent_of_oid` fgSysDiskCapacity `…101.4.1.6.0`, `%`, 85/95 (capacity 0 → no value) | high |
 | 7 | `HA mode` (enum, probe) | fgHaSystemMode `1.3.6.1.4.1.12356.101.13.1.1.0`, `{1 up standalone, 2 up active-active, 3 up active-passive}` | high |
 | 8 | `HA sync {label}` (`snmp_table`) | walk fgHaStatsSyncStatus `1.3.6.1.4.1.12356.101.13.2.1.1.12`, label fgHaStatsHostname `…13.2.1.1.11`, enum `{0 warning unsynchronized, 1 up synchronized}`, max 8 | medium |
 | 9 | `VPN tunnels up` (`snmp_walk_count`, probe) | fgVpnTunEntStatus `1.3.6.1.4.1.12356.101.12.2.2.1.20`, `count_values [2]` (down(1), up(2)), `unmatched` warning_max 0 | medium |
@@ -4647,6 +4649,253 @@ repeat_count integer NOT NULL DEFAULT 1, last_seen timestamptz NULL, filter_rule
 defaults: catalog only, no rewrite of the existing rows); the partial index. `downgrade()`: drops the index, the
 three columns (repeat counts are lost, every row stays) and the table. An older release on the upgraded database
 keeps working: its INSERT leaves the new columns at their defaults.
+
+# **[profiles]** Connection profiles (release 1.6.0)
+
+API: [api.md § Connection profiles](api.md#profiles-connection-profiles). Work split, edge cases and open questions:
+[connection-profiles.md](connection-profiles.md). UI name: "Connection profiles" / "פרופילי חיבור" (never "templates":
+that word belongs to the sensor/device templates). No feature toggle (owner decision). Code:
+`netmon.services.conn_profiles`.
+
+A **connection profile** is a named, globally defined credential set of one **kind** (`snmp` or `ssh` in 1.6.0).
+Every group and device chooses, **per kind**, one of three **modes**:
+
+| Mode | Stored as | Meaning |
+|---|---|---|
+| `inherit` | no assignment row and `<kind>_credentials` NULL | as before 1.6.0: take the parent's |
+| `profile` | a `connection_profile_assignments` row for (node, kind); `<kind>_credentials` NULL **or the node's earlier manual data, kept dormant** | a **reference**: the profile's current data is used, so editing the profile takes effect everywhere at once. Dormant manual data is never used while the reference exists; it comes back when the node leaves the profile for manual (owner decision Q2) |
+| `manual` | `<kind>_credentials` NOT NULL (the existing jsonb, unchanged form); no assignment row | as before 1.6.0: the node's own data |
+
+A profile reference inherits down the tree exactly like manual data: a group in mode `profile` gives that profile
+to every descendant group and device that is in mode `inherit`.
+
+## [profiles] Kinds (code registry, not a table)
+`netmon.services.conn_profiles.KINDS` maps a kind to: the API input model, the stored form (merge / seal / open),
+the response serializer, the node column (`groups.<column>` / `devices.<column>`), the "nothing found" fallback and
+the connection test. 1.6.0 registers:
+
+| kind | Node column | Credential shape (stored form and validation unchanged) | Fallback at the end of the chain |
+|---|---|---|---|
+| `snmp` | `snmp_credentials` | [SNMP credentials](#snmp-credentials-jsonb-in-groupssnmp_credentials--devicessnmp_credentials) | the built-in default (`v2c`, community `public`), source `default` |
+| `ssh` | `ssh_credentials` | [[3] SSH credentials](#3-ssh-credentials-jsonb-in-groupsssh_credentials--devicesssh_credentials) | none (source `none`) |
+
+A future kind (e.g. `wmi`, `http_auth`) is added by registering it in `KINDS` (plus its own node column for the
+manual mode, as every credential kind has today). The two profile tables below need **no** change: `kind` is
+checked by format in the database and by the registry in the API.
+
+## [profiles] `connection_profiles`
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| kind | text | NOT NULL, `CHECK (kind ~ '^[a-z][a-z0-9_]{1,31}$')`. The API accepts only registered kinds. **Immutable** after create. |
+| name | varchar(128) | NOT NULL (trimmed, 1–128). Unique index `ux_connection_profiles_name (kind, lower(name))`: unique **per kind**, case-insensitive (an SNMP and an SSH profile may both be called "Core") |
+| description | text | NOT NULL DEFAULT '' (≤ 1000 characters, API-checked) |
+| data | jsonb | NOT NULL. The credential object in the stored form of its kind (below) |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+`UNIQUE (id, kind)` (constraint `uq_connection_profiles_id_kind`): the target of the composite foreign key below.
+
+**Stored form of `data`** — "encrypted the same way as today", with the same helpers as the node columns:
+
+- `snmp`: the [1.4.2] storage form (`netmon.services.secretbox`, `seal_snmp` / `open_snmp`) with owner
+  `conn_profile:<id>` (AAD `netmon/secret/conn_profile:<id>/<field>`). **Encrypted copies only, never a plaintext
+  copy**, whatever `secrets_plaintext_removed` says: no older release reads this table, so the 1.4.2 plaintext
+  transition does not apply. As for every sealed row, the row is inserted without secrets and sealed after the
+  flush (the id is part of the AAD).
+- `ssh`: the [3] form exactly (`username`, `port`, `legacy_algorithms`, `password_enc`, `private_key_enc`,
+  `passphrase_enc`, `enable_password_enc`; AAD `b"ssh.<field>"`), written by `configbackup.credentials.merge`, so
+  the config-backup code decrypts profile and manual SSH data with one function.
+- Validation of a profile's credentials is exactly the validation of the manual credentials of that kind
+  (SNMP: `api/common.py` v3 rules, a new object without `community` gets `"public"`; SSH: username required, a
+  password or a private key required, the key must parse).
+- A secret that cannot be decrypted (database restored on a server with another `secret.key`) reads as not set,
+  as for manual credentials: the profile reports `credentials_unreadable: true`; devices using it **do not** fall
+  back to the default community (same rule as [1.4.2]); SSH devices using it are not eligible for config backup
+  (`no_credentials`). Re-entering the secret in the profile repairs every device that uses it.
+
+## [profiles] `connection_profile_assignments`
+One row per (node, kind) in mode `profile`.
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| kind | text | NOT NULL |
+| profile_id | integer | NOT NULL, index `ix_cpa_profile (profile_id)` |
+| group_id | integer | NULL, FK `groups.id` ON DELETE CASCADE |
+| device_id | integer | NULL, FK `devices.id` ON DELETE CASCADE |
+| created_at | timestamptz | NOT NULL DEFAULT now() |
+
+- `CHECK (num_nonnulls(group_id, device_id) = 1)` (`ck_cpa_one_owner`).
+- `FOREIGN KEY (profile_id, kind) REFERENCES connection_profiles (id, kind) ON DELETE RESTRICT`
+  (`fk_cpa_profile_kind`): a node can never reference a profile of another kind (**kind mismatch is impossible
+  in the database**, the API answers `422 profile_kind_mismatch` before that), and a referenced profile can never
+  be deleted (the API answers `409 profile_in_use` before that).
+- `UNIQUE (group_id, kind)` (`ux_cpa_group`) and `UNIQUE (device_id, kind)` (`ux_cpa_device`): one reference per
+  node and kind (NULLs are distinct, so the two constraints do not collide).
+- Deleting a group or device deletes its rows (cascade, also for whole subtrees).
+
+**Dormant manual data** (owner decision Q2, changed after the first contract): choosing a profile on a node in
+mode `manual` **keeps** its `<kind>_credentials` unchanged (dormant, still encrypted as before, covered by
+`secrets rekey` and `transform_all` like any node column). An assignment row therefore decides the mode, whatever
+the column holds. Writes (every API write, same transaction):
+
+- set a profile → insert / update the assignment row; the column is left as it is (dormant), unless the request
+  also says `K_credentials: null`, which clears it;
+- leave the profile for manual **restoring** the dormant data → delete the assignment row (the column becomes
+  active again);
+- set new manual data → write the column, delete the assignment row;
+- inherit → delete the assignment row **and** set the column to NULL (dormant data is discarded);
+- copy into manual (`copy-from-profile`) → the column is overwritten with a copy of the profile, the assignment
+  row deleted.
+
+## [profiles] Resolution (pure `netmon.services.conn_profiles.resolve(kind, chain, profiles)`)
+`chain` = the device, then its group, its parent group, … up to the root (the group chain is walked at most 100
+deep, as today; a group's own effective value starts the chain at that group). Each element carries the node's
+`<kind>_credentials` (stored form) and its assignment's `profile_id` (or NULL).
+
+1. Walk the chain from the device upward. At each node:
+   1. an assignment row exists → use the profile's current `data` (decrypted with the profile's owner);
+      source = this node, mode `profile`, `profile_id`. Stop. (The node's column, if set, is dormant manual data
+      and is not used.)
+   2. else `<kind>_credentials` NOT NULL → use it (decrypted with the node's owner); source = this node, mode
+      `manual`. Stop.
+   3. else (mode `inherit`) → go to the parent.
+2. Nothing found → the kind's fallback (SNMP: built-in default, source `default`; SSH: none, source `none`).
+3. SNMP result as today: `{**DEFAULT_SNMP, **data}`, always plaintext, used only in memory.
+
+**Both present on one node** is a normal state: mode `profile` with dormant manual data (rule 1.1). There is no
+start-up repair. Readers that collect "every credential object" (the trap receiver's known communities and v3
+users) ignore dormant data: only active data (manual nodes and profiles) counts.
+
+**Origin** (what the UI shows, computed with the same walk, `netmon.services.conn_profiles.origin`): the deciding
+node (`self` / an ancestor group / `default` / `none`), its mode and its profile id and name (API field
+`effective_snmp` / `effective_ssh`, see api.md). The existing `Device.effective_snmp_source` / `effective_ssh_source`
+keep their meaning: `device` = the device decides itself (manual **or** profile), `group` = an ancestor decides.
+
+Every reader of credentials goes through this one function: the poller (`services.sensors.effective_credentials`
+→ `build_context`), SNMP interface enumeration, template apply and interface selection, port inventory
+(`ports/runner`), topology refresh, the config-backup sysObjectID probe and `configbackup.service.load_contexts`,
+the trap receiver's v3 users and known communities (`ingest.pipeline.rebuild_sources`), discovery (group
+credentials) and import, the tree-move preview, the assistant's template-draft walk. A reader that resolves from a
+preloaded inventory (`services.status.Inventory`, topology, ingest) loads the assignment rows and the profiles in
+the same pass (one query each), never per device.
+
+## [profiles] Deleting a profile
+A profile is **in use** while any of these reference it: an assignment row (group or device, direct reference),
+or a saved discovery profile whose `options.snmp_profile_ids` or `options.ssh_profile_ids` contains its id. A profile in use cannot be deleted
+(`409 profile_in_use`, with the counts); the "used by" list is `GET /api/connection-profiles/{id}/usage`.
+Devices that only **inherit** the profile through a group are not direct uses (removing the group's reference
+removes theirs) but are counted (`devices_effective`) so the UI can say how many devices an edit affects.
+
+Not a use: a finished or running discovery scan (it keeps its own sealed snapshot of the credentials), audit rows
+(they hold the name as text).
+
+Race-free check: `DELETE` locks the profile row (`SELECT … FOR UPDATE`), counts the uses, then deletes; every write
+that adds a use (assignment, discovery profile `snmp_profile_ids` / `ssh_profile_ids`) first takes `SELECT … FOR SHARE` on the profile
+row. The foreign key `fk_cpa_profile_kind` (RESTRICT) is the last safety net for assignments.
+
+## [profiles] Discovery
+- **Scan options** gain `snmp_profile_ids` (int[], default `[]`, 0–8 distinct ids, each an existing profile of
+  kind `snmp`). Stored in `discovery_profiles.options` and in `discovery_scans.options` (ids only, no secrets).
+- **Credential order** (replaces the 2a order; stops at the first that answers): 1) the target group's effective
+  SNMP credentials (now profile-aware), 2) each profile of `snmp_profile_ids` in the given order — skipped when it
+  is the profile that already supplied 1) —, 3) each `extra_communities` entry (v2c), 4) each `extra_v3` entry.
+  All attempts use `snmp_port` when set (else the credential's own port), `timeout_s = snmp_timeout_s`,
+  `retries = 0`. At most 17 attempts per host (1 + 8 + 5 + 3), still within the 25 s SNMP budget per host.
+- **Snapshot:** each entry of `discovery_scans.credentials` (internal, sealed as today) gains `"_profile_id"`
+  (int | null; for entry 0 the profile the group's effective credentials came from, if any) and `"_origin"`
+  (`group` | `profile` | `extra`). Profiles are read **once when the scan starts**; editing or deleting a profile
+  later does not change a running scan.
+- **`discovery_results` gains** `snmp_profile_id integer NULL` (no FK: a snapshot; the profile may be deleted
+  later): the `_profile_id` of the credential that answered.
+- **Import** (`netmon.discovery.importer`, pure decision `snmp_choice(C, index, G, G_origin, profile_now,
+  port_used)`), for an item whose SNMP answered and whose `save_snmp` is `true` (owner decision for 1.6.0: per
+  item, omitted / null / `false` → `inherit`, nothing stored, the device may then not answer SNMP; whether it would
+  is reported by `inheritance()` below). `C` = the credential that answered, `P` = its `_profile_id`,
+  `G` = the import group's current effective credentials and `G_origin` their origin:
+  1. `index = 0` and `C` equals `G` (the 2a comparison: every field except `timeout_s` / `retries`) → `inherit`
+     (unchanged 2a rule).
+  2. `P` is not NULL and `G_origin` is profile `P` (the import group already inherits that profile) → `inherit`.
+  3. `P` is not NULL, profile `P` still exists with kind `snmp`, and the port used for `C` equals the profile's
+     current port (no `snmp_port` override, or an override equal to it) → mode `profile`, an assignment row
+     device → `P`. **This is the "linked to the profile that worked".**
+  4. Otherwise → mode `manual`, a copy of `C` with `timeout_s = 2`, `retries = 1` (the 2a rule; covers a deleted
+     profile and a port override).
+- **SSH login check (owner decision Q3, opt-in).** Scan options gain `ssh_profile_ids` (int[], default `[]`, 0–3
+  distinct ids of profiles of kind `ssh`) and `ssh_credentials` (typed SSH credentials for this scan / discovery
+  profile, the [3] input object; default none). A scan with neither behaves exactly as before. Otherwise, for every
+  **found** host, after the probes and before the result is stored:
+  - candidates in order: each profile of `ssh_profile_ids`, then the typed credentials; at most 4;
+  - a candidate is tried only when its own port is among the host's `open_ports` of this scan (so TCP probing must
+    be on and its port in `tcp_ports`; 22 is a default port); otherwise it is skipped (not an attempt);
+  - **one** login attempt per candidate, stop at the first success; each attempt is the session engine's
+    connect → host key → auth, then disconnect (`run_session(driver=None, commands=False)`): no shell, no prompt,
+    **no command** of any kind; at most 20 s per attempt; at most 4 hosts in SSH at a time per scan;
+  - host keys: every presented key is accepted for this check and **nothing is stored or pinned** (discovered
+    hosts are usually not devices yet). The existing config-backup flow pins the key at a device's first backup or
+    device SSH test (TOFU), as before;
+  - snapshot: the candidates are copied into `discovery_scans.ssh_candidates` (jsonb list, internal, never
+    returned) **once when the scan starts**: `{"_profile_id": int | null, "_origin": "profile" | "typed", ...the
+    [3] stored form}` (secrets stay encrypted with the [3] AAD `ssh.<field>`; covered by `netmon secrets rekey`).
+  - **Operational risk:** a failed SSH login can lock an account or raise a security alert on the device. Hence
+    opt-in, at most 4 candidates, one attempt each, only on hosts whose SSH port is open; the UI shows a warning.
+- **`discovery_results` gains** `ssh_attempted boolean NOT NULL DEFAULT false` (at least one candidate was tried),
+  `ssh_ok boolean NOT NULL DEFAULT false`, `ssh_credential text NULL` (`profile` | `typed`, the candidate that
+  logged in) and `ssh_profile_id integer NULL` (no FK, snapshot). Never a secret.
+- **Saved discovery profiles:** `options.ssh_profile_ids` is stored as is (ids); `options.ssh_credentials` in the
+  [3] stored form (encrypted; covered by `netmon secrets rekey`). Listing an SSH profile makes it "in use", like
+  `snmp_profile_ids`.
+- **Import of SSH** (pure decision `netmon.discovery.importer.ssh_choice(save, ssh_ok, candidate, G_origin,
+  profile_now)`): `save` = the item's `save_ssh` (omitted / null = false, owner decision for 1.6.0). Not saved, or no login succeeded → `inherit` (as before). Else, with `C` the candidate that
+  logged in and `P` its `_profile_id`:
+  1. `P` set and the import group's effective SSH already comes from profile `P` → `inherit`;
+  2. `P` set and profile `P` still exists with kind `ssh` → mode `profile` (assignment device → `P`);
+  3. otherwise (typed credentials, or the profile was deleted since) → mode `manual`, a copy of `C`'s stored form.
+  Each SSH assignment / manual save is audited (`device.update`, `reason: "discovery_import"`).
+- **Inheritance check** (`netmon.discovery.importer.inheritance(scan, group)`, api.md `GET …/inheritance`; pure
+  helpers `snmp_inherits_same` / `ssh_inherits_same`): per result, `same` when the import group's effective
+  credential comes from the profile that worked (`_profile_id`) or equals the credential that worked (SNMP: the 2a
+  comparison; SSH: the decrypted login), else `differs`. Read-only.
+
+## [profiles] Secrets tooling, backup and restore
+- `pg_dump` / `ops/restore.sh` / the daily backup cover the two tables like any other. A restore on a server with a
+  different `secret.key` behaves as described above (`credentials_unreadable`).
+- `netmon secrets rekey` (`services/rekey.py`) re-encrypts `connection_profiles.data` (SNMP owner
+  `conn_profile:<id>`, SSH `ssh.<field>`).
+- `secretbox.transform_all` (start-up, `remove-plaintext`, `restore-plaintext`, the 0012 downgrade): profile rows
+  are always kept **encrypted-only**; `keep_plaintext=None` (the 1.4.1 form) leaves them untouched (1.4.1 has no
+  such table).
+- The audit log never contains a profile secret: the secret fields are masked by the existing
+  `services.audit.redact` (`community`, `v3_*_key`, `*_enc`, …); profile audits record the non-secret fields and
+  `"***"` for a changed secret.
+
+## [profiles] Migration (`0019`)
+File `backend/netmon/migrations/versions/0019_connection_profiles.py`, `revision = "0019"`,
+`down_revision = "0018"` (release 1.6.0 ships directly on 1.5.1; the interface-noise migrations follow it in a later
+release and are numbered after `0019`). Tests read the head and the down revision from the scripts. Plain DDL, identical in TimescaleDB and plain PostgreSQL mode (no
+hypertable is touched; `discovery_results` is a plain table), idempotent (`IF NOT EXISTS`, constraints dropped and
+re-added).
+
+- `upgrade()`: `CREATE TABLE connection_profiles` (+ `uq_connection_profiles_id_kind`,
+  `ux_connection_profiles_name`, the kind check); `CREATE TABLE connection_profile_assignments` (+ the FKs, checks,
+  unique constraints, `ix_cpa_profile`); `ALTER TABLE discovery_results ADD COLUMN IF NOT EXISTS snmp_profile_id
+  integer NULL`; `discovery_results.ssh_attempted` / `ssh_ok` (boolean NOT NULL DEFAULT false), `ssh_credential`
+  (text NULL), `ssh_profile_id` (integer NULL); `discovery_scans.ssh_candidates` (jsonb NOT NULL DEFAULT '[]').
+  **No data is changed**: every existing group and device stays `manual` (credentials set) or
+  `inherit` (NULL), and every effective credential is byte-identical.
+- `downgrade()`: needs `secret.key` (passed like 0012) only when an assignment exists. For every assignment row the
+  profile's data (the node's effective value) is **materialised** into the node's column, overwriting dormant
+  manual data there (SNMP re-sealed for the node owner in the current secrets form; SSH copied as is), so the node
+  keeps working credentials as `manual`;
+  then the column, the assignments and the profiles are dropped. A profile secret that cannot be decrypted stops the
+  downgrade with an error, nothing changed. Discovery profiles lose `snmp_profile_ids`, `ssh_profile_ids` and
+  `ssh_credentials` (the 1.5 options model rejects unknown keys, so the keys are removed from
+  `discovery_profiles.options` and `discovery_scans.options`); the new result / scan columns are dropped.
+- **Container rollback without downgrade** (an older image on the migrated database; owner decision Q1: accepted,
+  documented): the older release ignores both tables, so a node in mode `profile` behaves there as its column
+  says: with dormant manual data it uses that data (the node's settings before the profile was chosen), without
+  it as `inherit`. When 1.6 is back, the reference decides again (an edit of the manual data made by the older
+  release stays dormant). See [connection-profiles.md](connection-profiles.md#owner-decisions).
 
 ---
 

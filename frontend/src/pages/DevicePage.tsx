@@ -1,3 +1,5 @@
+import { originText } from '../lib/credentials';
+import { useSnmpOriginVersion } from '../hooks/snmpOriginVersion';
 import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -308,6 +310,11 @@ export function DevicePage() {
       navigate(device.data ? `/groups/${device.data.group_id}` : '/');
     },
   });
+  // [profiles] hooks before the early returns
+  const snmpVersion = useSnmpOriginVersion(
+    device.data?.effective_snmp,
+    device.data?.snmp_credentials,
+  );
 
   if (device.isLoading) return <Loading />;
   if (device.error || !device.data) return <ErrorBox error={device.error} />;
@@ -427,7 +434,12 @@ export function DevicePage() {
           {!d.enabled && <span className="text-ink-muted">{t('devices.disabledNote')}</span>}
           <StatusCountPills counts={d.status_counts} />
           <NewDevicesBadge device={d} />
-          <SnmpSourceLine device={d} sensors={sensors.data?.items ?? []} />
+          {/* [if-noise] + [profiles] where the effective SNMP credentials come from (group link,
+              profile, version; a warning for the built-in default while SNMP sensors use it) */}
+          <SnmpSourceLine device={d} sensors={sensors.data?.items ?? []} version={snmpVersion} />
+          <span className="text-xs text-ink-muted" data-testid="device-ssh-origin">
+            SSH: <bdi>{originText(d.effective_ssh, t)}</bdi>
+          </span>
         </div>
         <div className="mt-3">
           <StatusBar counts={d.status_counts} />

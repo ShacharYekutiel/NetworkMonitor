@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type {
+  CredentialOrigin,
   DeviceClass,
   DeviceTemplate,
   DiscoveryResult,
@@ -19,6 +20,7 @@ import {
 } from '../components/discovery/Badges';
 import { GroupSelect } from '../components/EntityForms';
 import {
+  AlertIcon,
   CheckIcon,
   ChevronIcon,
   SearchIcon,
@@ -71,6 +73,20 @@ import {
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatNumber, formatRelative } from '../lib/format';
 import { importRows, retryIds, templateName, type ImportRow } from '../lib/templates';
+import {
+  inheritCounts,
+  inheritHint,
+  inheritIndex,
+  NO_SAVE,
+  saveFields,
+  saveWhereNeeded,
+  setOne,
+  type InheritIndex,
+  type SaveKind,
+  type SaveOn,
+} from '../lib/importSave';
+import { originText } from '../lib/credentials';
+import { SaveCheckbox, SaveHeaderCheckbox } from '../components/discovery/ImportSave';
 
 const POLL_MS = 2000;
 
@@ -228,6 +244,12 @@ function FilterBar({
 
 type RowEdit = { template?: string; name?: string };
 
+// [profiles] the "save SNMP" / "save SSH" columns stay narrow: the header label wraps above its
+// select-all box (the full wording is the box's accessible name and the label's tooltip), so the
+// results table fits a 1280 px window without sideways scrolling.
+const SAVE_TH = cx(th, 'w-[4.75rem] text-center align-bottom');
+const SAVE_TD = cx(td, 'w-[4.75rem] text-center');
+
 function StateCell({ r }: { r: DiscoveryResult }) {
   const { t } = useTranslation();
   const deviceId = r.imported_device_id ?? r.existing_device_id;
@@ -257,6 +279,10 @@ function ResultRow({
   edit,
   onEdit,
   disabled,
+  sshChecked,
+  save,
+  onSave,
+  inherit,
 }: {
   r: DiscoveryResult;
   templates: DeviceTemplate[];
@@ -265,6 +291,12 @@ function ResultRow({
   edit: RowEdit;
   onEdit: (e: RowEdit) => void;
   disabled: boolean;
+  /** [profiles] */
+  sshChecked: boolean;
+  save: SaveOn;
+  onSave: (kind: SaveKind, on: boolean) => void;
+  /** server verdicts: does inheriting from the import group give what worked? */
+  inherit: InheritIndex;
 }) {
   const { t } = useTranslation();
   const existing = isExisting(r);
@@ -310,7 +342,7 @@ function ResultRow({
             </button>
           )}
         </td>
-        <td className={`${td} w-[15rem] min-w-[9rem] max-w-[15rem]`}>
+        <td className={`${td} w-[12rem] min-w-[9rem] max-w-[12rem]`}>
           {existing ? (
             <bdi dir="auto" className="font-medium">
               {resultDisplayName(r)}
@@ -328,7 +360,7 @@ function ResultRow({
           )}
           {r.sys_descr ? (
             <TruncLtr
-              className="mt-0.5 max-w-[15rem] text-[11px] text-ink-muted"
+              className="mt-0.5 max-w-[12rem] text-[11px] text-ink-muted"
               title={r.sys_descr}
             >
               {r.sys_descr}
@@ -337,7 +369,7 @@ function ResultRow({
             summary && (
               <div
                 dir="auto"
-                className="mt-0.5 max-w-[15rem] truncate text-[11px] text-ink-muted"
+                className="mt-0.5 max-w-[12rem] truncate text-[11px] text-ink-muted"
                 title={summary}
               >
                 {summary}
@@ -358,12 +390,12 @@ function ResultRow({
           </div>
         </td>
         <td className={`${td} min-w-[10rem]`}>
-          <ReachabilityChips r={r} />
+          <ReachabilityChips r={r} sshChecked={sshChecked} />
         </td>
         <td className={td}>
           <StateCell r={r} />
         </td>
-        <td className={`${td} min-w-[12rem]`}>
+        <td className={`${td} min-w-[10.5rem]`}>
           {existing ? (
             <span className="text-xs">—</span>
           ) : (
@@ -377,11 +409,37 @@ function ResultRow({
             />
           )}
         </td>
+        <td className={SAVE_TD}>
+          {!existing && (
+            <SaveCheckbox
+              r={r}
+              kind="snmp"
+              save={save}
+              onSave={onSave}
+              disabled={disabled}
+              hint={inheritHint(save, r, 'snmp', inherit)}
+            />
+          )}
+        </td>
+        {sshChecked && (
+          <td className={SAVE_TD}>
+            {!existing && (
+              <SaveCheckbox
+                r={r}
+                kind="ssh"
+                save={save}
+                onSave={onSave}
+                disabled={disabled}
+                hint={inheritHint(save, r, 'ssh', inherit)}
+              />
+            )}
+          </td>
+        )}
       </tr>
       {fp && fpOpen && (
         <tr className={cx(selected && 'bg-accent-soft')}>
           <td className={td} />
-          <td className={td} colSpan={6}>
+          <td className={td} colSpan={sshChecked ? 8 : 7}>
             <FingerprintView fp={fp} />
           </td>
         </tr>
@@ -399,6 +457,10 @@ function ResultCard({
   edit,
   onEdit,
   disabled,
+  sshChecked,
+  save,
+  onSave,
+  inherit,
 }: Parameters<typeof ResultRow>[0]) {
   const { t } = useTranslation();
   const existing = isExisting(r);
@@ -432,7 +494,7 @@ function ResultCard({
               </span>
             )}
             <ConfidenceChip confidence={r.confidence} by={r.classified_by} />
-            <ReachabilityChips r={r} />
+            <ReachabilityChips r={r} sshChecked={sshChecked} />
           </div>
           {hasFingerprint(r.fingerprint) && (
             <details className="mt-1.5 min-w-0">
@@ -470,18 +532,151 @@ function ResultCard({
             dir="auto"
             aria-label={t('discovery.deviceName', { ip: r.ip })}
           />
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            <SaveCheckbox
+              r={r}
+              kind="snmp"
+              save={save}
+              onSave={onSave}
+              disabled={disabled}
+              withLabel
+              hint={inheritHint(save, r, 'snmp', inherit)}
+            />
+            {sshChecked && (
+              <SaveCheckbox
+                r={r}
+                kind="ssh"
+                save={save}
+                onSave={onSave}
+                disabled={disabled}
+                withLabel
+                hint={inheritHint(save, r, 'ssh', inherit)}
+              />
+            )}
+          </div>
         </div>
       )}
     </li>
   );
 }
 
+/** [profiles] What the import stored for SNMP / SSH on a created device. */
+function CredSaved({
+  row,
+  results,
+}: {
+  row: Extract<ImportRow, { kind: 'created' }>;
+  results: DiscoveryResult[];
+}) {
+  const { t } = useTranslation();
+  const r = results.find((x) => x.id === row.result_id);
+  const parts: string[] = [];
+  if (row.snmp_mode)
+    parts.push(
+      t(`discovery.importSnmp.${row.snmp_mode}`, {
+        name: r?.snmp_profile_name ?? `#${row.snmp_profile_id ?? ''}`,
+      }),
+    );
+  if (row.ssh_mode)
+    parts.push(
+      t(`discovery.importSsh.${row.ssh_mode}`, {
+        name: r?.ssh_profile_name ?? `#${row.ssh_profile_id ?? ''}`,
+      }),
+    );
+  if (!parts.length) return null;
+  return (
+    <span className="basis-full text-xs text-ink-muted" data-testid="import-cred-saved">
+      <bdi>{parts.join(' · ')}</bdi>
+    </span>
+  );
+}
+
+/**
+ * [profiles] Before the import: per kind, how many selected hosts will NOT get the credential
+ * that worked through the import group's inheritance (unticked box, server verdict "differs"),
+ * with a one-click "save for these hosts", and how many need nothing (verdict "same").
+ */
+function InheritSummary({
+  chosen,
+  save,
+  inherit,
+  origins,
+  sshChecked,
+  onChange,
+  disabled,
+}: {
+  chosen: DiscoveryResult[];
+  save: SaveOn;
+  inherit: InheritIndex;
+  origins: Record<SaveKind, CredentialOrigin> | null;
+  sshChecked: boolean;
+  onChange: (next: SaveOn) => void;
+  disabled: boolean;
+}) {
+  const { t } = useTranslation();
+  const kinds: SaveKind[] = sshChecked ? ['snmp', 'ssh'] : ['snmp'];
+  const lines = kinds.flatMap((kind) => {
+    const K = kind === 'snmp' ? 'Snmp' : 'Ssh';
+    const c = inheritCounts(save, chosen, kind, inherit);
+    const origin = origins ? originText(origins[kind], t) : '';
+    const out = [];
+    if (c.risk)
+      out.push(
+        <li
+          key={`${kind}-risk`}
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-status-warning"
+          data-testid={`inherit-summary-${kind}-risk`}
+        >
+          <AlertIcon size={14} className="shrink-0" />
+          <span className="font-medium">
+            {t(`discovery.inherit.risk${K}`, { count: c.risk })}{' '}
+            <span className="font-normal">{t('discovery.inherit.groupGives', { origin })}</span>
+          </span>
+          <Button
+            size="sm"
+            onClick={() => onChange(saveWhereNeeded(save, chosen, kind, inherit))}
+            disabled={disabled}
+            data-testid={`inherit-save-needed-${kind}`}
+          >
+            {t(`discovery.inherit.saveNeeded${K}`, { count: c.risk })}
+          </Button>
+        </li>,
+      );
+    if (c.same)
+      out.push(
+        <li
+          key={`${kind}-same`}
+          className="flex items-center gap-2 text-ink-muted"
+          data-testid={`inherit-summary-${kind}-same`}
+        >
+          <CheckIcon size={14} className="shrink-0" />
+          {t(`discovery.inherit.same${K}`, { count: c.same })}
+        </li>,
+      );
+    if (c.unknown && !c.risk && !c.same)
+      out.push(
+        <li key={`${kind}-unknown`} className="text-ink-muted">
+          {t(`discovery.inherit.unknown${K}`)}
+        </li>,
+      );
+    return out;
+  });
+  if (!lines.length) return null;
+  return (
+    <ul className="w-full space-y-1 text-xs" data-testid="inherit-summary" aria-live="polite">
+      {lines}
+    </ul>
+  );
+}
+
 function ImportSummary({
   rows,
   templates,
+  results,
 }: {
   rows: ImportRow[];
   templates: DeviceTemplate[] | undefined;
+  results: DiscoveryResult[];
 }) {
   const { t, i18n } = useTranslation();
   const created = rows.filter((r) => r.kind === 'created').length;
@@ -518,6 +713,7 @@ function ImportSummary({
                       {templateName(templates, row.template_id, i18n.language)} ·{' '}
                       {t('discovery.sensorsCreated', { count: row.sensors_created })}
                     </span>
+                    <CredSaved row={row} results={results} />
                   </>
                 )}
                 {row.kind === 'error' && row.retry && (
@@ -587,6 +783,8 @@ export function ScanPage() {
   const [edits, setEdits] = useState<Record<number, RowEdit>>({});
   const [groupId, setGroupId] = useState<number | null>(null);
   const [summary, setSummary] = useState<ImportRow[] | null>(null);
+  // [profiles] hosts whose working SNMP / SSH settings ARE saved on import (none by default)
+  const [saveOn, setSaveOn] = useState<SaveOn>(NO_SAVE);
   const [importFailed, setImportFailed] = useState<unknown>(null);
   const [cancelAsk, setCancelAsk] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
@@ -606,6 +804,21 @@ export function ScanPage() {
   const allSelected = selectable.length > 0 && selectable.every((r) => selected.has(r.id));
   // Drop selections that became non-selectable (e.g. imported meanwhile).
   const chosen = all.filter((r) => selected.has(r.id) && !isExisting(r));
+  // [profiles] does the import group's inheritance give what worked? (server-side comparison)
+  const inheritQ = useQuery({
+    queryKey: qk.scanInheritance(id, groupId, all.length),
+    queryFn: () => endpoints.scanInheritance(id, groupId as number),
+    enabled: groupId !== null && all.some((r) => r.snmp_ok || r.ssh_ok),
+    placeholderData: keepPreviousData,
+  });
+  const inherit = useMemo(
+    () => inheritIndex(inheritQ.data?.group_id === groupId ? inheritQ.data : undefined),
+    [inheritQ.data, groupId],
+  );
+  const origins =
+    inheritQ.data && inheritQ.data.group_id === groupId
+      ? { snmp: inheritQ.data.snmp_origin, ssh: inheritQ.data.ssh_origin }
+      : null;
 
   const cancel = useMutation({
     mutationFn: () => endpoints.cancelScan(id),
@@ -665,6 +878,7 @@ export function ScanPage() {
   if (scan.isLoading) return <Loading />;
   if (scan.error || !scan.data) return <ErrorBox error={scan.error} />;
   const s = scan.data;
+  const sshChecked = !!(s.options.ssh_profile_ids?.length || s.options.ssh_credentials_set);
 
   const startImport = () =>
     doImport.mutate(
@@ -672,6 +886,7 @@ export function ScanPage() {
         result_id: r.id,
         template_id: edits[r.id]?.template ?? r.suggested_template,
         name: edits[r.id]?.name?.trim() || null,
+        ...saveFields(saveOn, r),
       })),
     );
   const setRowSelected = (rid: number, v: boolean) =>
@@ -689,6 +904,10 @@ export function ScanPage() {
     edit: edits[r.id] ?? {},
     onEdit: (e: RowEdit) => setEdits((x) => ({ ...x, [r.id]: e })),
     disabled: doImport.isPending,
+    sshChecked,
+    save: saveOn,
+    onSave: (kind: SaveKind, on: boolean) => setSaveOn((o) => setOne(o, r.id, kind, on)),
+    inherit,
   });
 
   return (
@@ -781,6 +1000,26 @@ export function ScanPage() {
                     <th className={th}>{t('discovery.reachability')}</th>
                     <th className={th}>{t('common.status')}</th>
                     <th className={th}>{t('templates.template')}</th>
+                    <th className={SAVE_TH}>
+                      <SaveHeaderCheckbox
+                        rows={selectable}
+                        kind="snmp"
+                        save={saveOn}
+                        onChange={setSaveOn}
+                        disabled={doImport.isPending}
+                      />
+                    </th>
+                    {sshChecked && (
+                      <th className={SAVE_TH}>
+                        <SaveHeaderCheckbox
+                          rows={selectable}
+                          kind="ssh"
+                          save={saveOn}
+                          onChange={setSaveOn}
+                          disabled={doImport.isPending}
+                        />
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -808,6 +1047,26 @@ export function ScanPage() {
                     })
                   }
                 />
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+                  <SaveHeaderCheckbox
+                    rows={selectable}
+                    kind="snmp"
+                    save={saveOn}
+                    onChange={setSaveOn}
+                    disabled={doImport.isPending}
+                    withLabel
+                  />
+                  {sshChecked && (
+                    <SaveHeaderCheckbox
+                      rows={selectable}
+                      kind="ssh"
+                      save={saveOn}
+                      onChange={setSaveOn}
+                      disabled={doImport.isPending}
+                      withLabel
+                    />
+                  )}
+                </div>
               </div>
               <ul className="divide-y divide-line">
                 {visible.map((r) => (
@@ -819,6 +1078,17 @@ export function ScanPage() {
         )}
         {all.length > 0 && (
           <div className="sticky bottom-0 flex flex-wrap items-end gap-3 border-t border-line bg-surface px-5 py-4">
+            {chosen.length > 0 && (
+              <InheritSummary
+                chosen={chosen}
+                save={saveOn}
+                inherit={inherit}
+                origins={origins}
+                sshChecked={sshChecked}
+                onChange={setSaveOn}
+                disabled={doImport.isPending}
+              />
+            )}
             <Field label={t('discovery.importGroup')} className="w-full sm:w-64">
               <GroupSelect value={groupId} onChange={setGroupId} />
             </Field>
@@ -856,7 +1126,7 @@ export function ScanPage() {
           </Button>
         }
       >
-        {summary && <ImportSummary rows={summary} templates={templates.data} />}
+        {summary && <ImportSummary rows={summary} templates={templates.data} results={all} />}
       </Modal>
       <ConfirmDialog
         open={cancelAsk}

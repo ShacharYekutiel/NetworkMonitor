@@ -352,7 +352,7 @@ function ScansList() {
   );
 }
 
-function ProfileModal({
+export function ProfileModal({
   open,
   onClose,
   profile,
@@ -396,8 +396,9 @@ function ProfileModal({
     m.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, profile]);
-  // [1.6.0] Opened before the tree had loaded, the target group stayed empty and Save did nothing
-  // (no request, no message): the first group becomes the default as soon as the tree is there.
+  // The dialog can open before the tree has loaded: the select then shows the first group while
+  // the state stayed null, and Save did nothing (no request, no message; seen as an E2E spec 15
+  // failure). A new profile takes the first group once the tree is there, as the "New scan" card does.
   useEffect(() => {
     if (open && !profile && groupId === null && tree.data?.groups.length)
       setGroupId(tree.data.groups[0].id);
@@ -474,7 +475,9 @@ function ProfileModal({
           <legend className="float-start mb-2 w-full p-0 text-[13.5px] font-semibold text-ink">
             {t('discovery.schedule')}
           </legend>
-          <div className="space-y-3">
+          {/* clear the floated legend: the grid below is its own formatting context and would
+              otherwise be laid out beside the full-width float, squeezed to a sliver */}
+          <div className="clear-both space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label={t('discovery.runs')} hint={t('discovery.scheduleHint')}>
                 <Select

@@ -22,6 +22,20 @@ GROUP_KEYS = {
     "event_noise",  # [if-noise] overrides
     "effective_event_noise",
 }
+# [profiles] Group and Device gain the connection-profile keys (contract change, 1.6.0)
+PROFILE_KEYS = {
+    "snmp_mode",
+    "snmp_profile_id",
+    "snmp_profile_name",
+    "ssh_mode",
+    "ssh_profile_id",
+    "ssh_profile_name",
+    "snmp_has_saved_manual",
+    "ssh_has_saved_manual",
+    "effective_snmp",
+    "effective_ssh",
+}
+GROUP_KEYS |= PROFILE_KEYS
 DEVICE_KEYS = {
     "id",
     "group_id",
@@ -61,7 +75,7 @@ DEVICE_KEYS = {
     "newdev_excluded_ports",
     "event_noise",  # [if-noise] overrides
     "effective_event_noise",
-}
+} | PROFILE_KEYS
 SENSOR_KEYS = {
     "id",
     "device_id",
