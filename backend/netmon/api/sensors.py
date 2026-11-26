@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Query, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 
 from netmon.api.common import csv_list, merge_snmp
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
@@ -413,17 +413,20 @@ async def patch_sensor(
     return await _out1(rt, session, s, d)
 
 
+def _locked_sensors(ids: list[int]) -> Select[tuple[Sensor]]:
+    """`SELECT ... FOR UPDATE` of the sensors of a bulk operation, locked in ascending id
+    order: two concurrent bulk operations on overlapping sets then wait for each other
+    instead of deadlocking (without ORDER BY the lock order is the scan's row order)."""
+    return select(Sensor).where(Sensor.id.in_(ids)).order_by(Sensor.id).with_for_update()
+
+
 # ---------------------------------------------------------------- [1.3] bulk impact
 @router.post("/api/sensors/bulk-impact")
 async def bulk_impact(body: BulkImpactIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     """Set the impact of up to 1000 sensors (one `sensor.update` audit row per changed
     sensor). Unknown ids -> 422 (nothing changed)."""
     ids = sorted(set(body.sensor_ids))
-    rows = (
-        (await session.execute(select(Sensor).where(Sensor.id.in_(ids)).with_for_update()))
-        .scalars()
-        .all()
-    )
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
         raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
@@ -467,11 +470,7 @@ async def bulk_severity(body: BulkSeverityIn, _: Admin, rt: RT, session: DB, ctx
     if not keys:
         raise validation_error(["body"], "give severity_down and/or severity_warning")
     ids = sorted(set(body.sensor_ids))
-    rows = (
-        (await session.execute(select(Sensor).where(Sensor.id.in_(ids)).with_for_update()))
-        .scalars()
-        .all()
-    )
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
         raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
@@ -505,11 +504,7 @@ async def bulk_event_noise(
     value; one `sensor.update` audit row per changed sensor). Event sensors (trap / syslog /
     ...) are skipped: the protections only apply to polled sensors. Unknown ids -> 422."""
     ids = sorted(set(body.sensor_ids))
-    rows = (
-        (await session.execute(select(Sensor).where(Sensor.id.in_(ids)).with_for_update()))
-        .scalars()
-        .all()
-    )
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
         raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
@@ -545,11 +540,7 @@ async def bulk_delete(body: BulkDeleteIn, _: Admin, rt: RT, session: DB, ctx: Au
     """Delete up to 1000 sensors with their history, in one transaction (one `sensor.delete`
     audit row per sensor, as the single DELETE). Unknown ids -> 422 (nothing deleted)."""
     ids = sorted(set(body.sensor_ids))
-    rows = (
-        (await session.execute(select(Sensor).where(Sensor.id.in_(ids)).with_for_update()))
-        .scalars()
-        .all()
-    )
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})
     if missing:
         raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
