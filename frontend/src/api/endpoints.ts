@@ -77,6 +77,9 @@ import type {
   NmEvent,
   NoisySensorsResponse,
   EventNoiseOverride,
+  AlertGroupingOverride,
+  DeviceIncident,
+  HoldReason,
   NotificationChannel,
   Page,
   Port,
@@ -111,6 +114,9 @@ export const qk = {
   sensor: (id: number) => ['sensor', id] as const,
   sensors: (params?: object) => ['sensors', params ?? {}] as const,
   history: (id: number, range: HistoryRange) => ['history', id, range] as const,
+  /** [grouping] */
+  deviceIncidents: (params?: object) => ['device-incidents', params ?? {}] as const,
+  deviceIncident: (id: number) => ['device-incident', id] as const,
   events: (params?: object) => ['events', params ?? {}] as const,
   snmpInterfaces: (deviceId: number) => ['snmpInterfaces', deviceId] as const,
   channels: ['notificationChannels'] as const,
@@ -170,6 +176,8 @@ export type GroupInput = {
   ssh_credentials?: SshCredentialsInput | null;
   /** [if-noise] omitted keys are unchanged */
   event_noise?: Partial<EventNoiseOverride>;
+  /** [grouping] omitted keys are unchanged; a value null = inherit */
+  alert_grouping?: Partial<AlertGroupingOverride>;
 };
 
 export type DeviceInput = {
@@ -195,6 +203,8 @@ export type DeviceInput = {
   newdev_excluded_ports?: number[];
   /** [if-noise] omitted keys are unchanged */
   event_noise?: Partial<EventNoiseOverride>;
+  /** [grouping] omitted keys are unchanged; a value null = inherit */
+  alert_grouping?: Partial<AlertGroupingOverride>;
 };
 
 export type SensorInput = {
@@ -231,6 +241,9 @@ export type EventQuery = {
   sort?: 'time' | 'severity';
   /** [if-noise] hide (default) | include | only: debounced / flapping changes */
   noise?: 'hide' | 'include' | 'only';
+  /** [grouping] */
+  incident_id?: number;
+  hold_reason?: HoldReason;
   page?: number;
   page_size?: number;
 };
@@ -349,8 +362,18 @@ export type AlertRuleInput = Partial<
     | 'repeat_every_s'
     | 'ai_note'
     | 'severities'
+    | 'grouping_mode'
   >
 >;
+
+/** [grouping] GET /api/device-incidents */
+export type DeviceIncidentQuery = {
+  state?: 'active' | 'closed' | 'all';
+  device_id?: number;
+  group_id?: number;
+  page?: number;
+  page_size?: number;
+};
 
 export type MaintenanceQuery = {
   scope?: string;
@@ -547,6 +570,14 @@ export const endpoints = {
     api.post<{ updated: number[] }>('/devices/dependencies', { items }),
   identifyDevice: (id: number) => api.post<DeviceIdentity>(`/devices/${id}/identify`),
 
+  // [grouping] device incidents
+  deviceIncidents: (q: DeviceIncidentQuery = {}) =>
+    api.get<Page<DeviceIncident>>('/device-incidents', q),
+  deviceIncident: (id: number) => api.get<DeviceIncident>(`/device-incidents/${id}`),
+  acknowledgeDeviceIncident: (id: number, comment: string) =>
+    api.post<DeviceIncident>(`/device-incidents/${id}/acknowledge`, comment ? { comment } : {}),
+  unacknowledgeDeviceIncident: (id: number) =>
+    api.del<DeviceIncident>(`/device-incidents/${id}/acknowledge`),
   // [2b-1] acknowledge
   acknowledge: (id: number, comment: string) =>
     api.post<Sensor>(`/sensors/${id}/acknowledge`, comment ? { comment } : {}),

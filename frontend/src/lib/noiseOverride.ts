@@ -6,10 +6,11 @@ import type {
   NoiseMode,
   NoiseResolved,
 } from '../api/types';
+import { parseOverrideInt, type OverrideLevel } from './inherited';
 
 export const NOISE_KEYS = ['debounce', 'flap', 'debounce_polls', 'debounce_min_s'] as const;
 export type NoiseKey = (typeof NOISE_KEYS)[number];
-export type NoiseLevel = 'sensor' | 'device' | 'group';
+export type NoiseLevel = OverrideLevel;
 
 export const INHERIT_ALL: EventNoiseOverride = {
   debounce: 'inherit',
@@ -31,13 +32,7 @@ export function noiseFormFrom(ov?: EventNoiseOverride | null): NoiseForm {
   };
 }
 
-function parseInt0(v: string, min: number, max: number): number | null | 'invalid' {
-  const s = v.trim();
-  if (s === '') return null;
-  if (!/^\d+$/.test(s)) return 'invalid';
-  const n = Number(s);
-  return n >= min && n <= max ? n : 'invalid';
-}
+const parseInt0 = parseOverrideInt;
 
 export function noiseFormErrors(f: NoiseForm): { polls: boolean; minS: boolean } {
   return {

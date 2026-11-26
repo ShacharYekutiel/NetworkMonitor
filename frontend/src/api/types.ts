@@ -153,6 +153,128 @@ export type EffectiveEventNoise = {
   debounce_min_s: NoiseResolved<number>;
 };
 
+// ---------------------------------------------------------------------------
+// [grouping] Per-device alert grouping and pending notifications (release 1.8.0, api.md
+// "[grouping]")
+
+/** [grouping] identical to [if-noise] `NoiseResolved` (one type; grouping never uses "sensor") */
+export type Resolved<T> = NoiseResolved<T>;
+/** [grouping] `alert_grouping` of a group / device: "inherit" / null = the next level decides */
+export type AlertGroupingOverride = {
+  grouping: NoiseMode;
+  min_sensors: number | null;
+  window_s: number | null;
+  join_max_age_h: number | null;
+};
+export type EffectiveAlertGrouping = {
+  grouping: Resolved<boolean>;
+  min_sensors: Resolved<number>;
+  window_s: Resolved<number>;
+  join_max_age_h: Resolved<number>;
+  /** devices only: fewer enabled, non-paused sensors than N */
+  too_few_sensors: boolean;
+  effective: boolean;
+};
+export type GroupingMode = 'wait' | 'immediate';
+export const GROUPING_MODES: GroupingMode[] = ['wait', 'immediate'];
+export type DeviceIncidentState =
+  'open' | 'growing' | 'notified' | 'partially_recovered' | 'recovered' | 'released';
+export const DEVICE_INCIDENT_STATES: DeviceIncidentState[] = [
+  'open',
+  'growing',
+  'notified',
+  'partially_recovered',
+  'recovered',
+  'released',
+];
+export type DeviceIncidentKind = 'probably_down' | 'multiple_problems';
+export type DeviceIncidentCloseReason =
+  'recovered' | 'below_threshold' | 'maintenance' | 'no_members' | 'grouping_off';
+export type DeviceIncidentRef = {
+  id: number;
+  state: DeviceIncidentState;
+  kind: DeviceIncidentKind | null;
+  member_count: number;
+  failing_count: number;
+};
+export type DeviceIncidentRole = 'held' | 'immediate' | 'grouped' | 'joined' | 'released' | 'left';
+export type DeviceIncidentMember = {
+  sensor_id: number;
+  sensor_name: string;
+  sensor_type: string;
+  exists: boolean;
+  role: DeviceIncidentRole;
+  status: Status | null;
+  problem_status: 'down' | 'warning';
+  joined_at: string;
+  problem_since: string;
+  event_id: number | null;
+  recovered_at: string | null;
+  handed_over_to: number | null;
+  incident_channel_ids: number[];
+  acknowledged: boolean;
+  acked_via_incident: boolean;
+  severity: Severity | null;
+};
+export type DeviceIncident = {
+  id: number;
+  device_id: number;
+  device_name: string;
+  group_id: number;
+  group_name: string;
+  state: DeviceIncidentState;
+  active: boolean;
+  accepting: boolean;
+  joins_until: string | null;
+  kind: DeviceIncidentKind | null;
+  close_reason: DeviceIncidentCloseReason | null;
+  min_sensors: number;
+  window_s: number;
+  join_max_age_h: number;
+  opened_at: string;
+  decide_at: string | null;
+  notified_at: string | null;
+  update_sent_at: string | null;
+  partial_sent_at: string | null;
+  closed_at: string | null;
+  problem_since: string;
+  member_count: number;
+  failing_count: number;
+  recovered_count: number;
+  acknowledgement: { by: string | null; at: string; comment: string } | null;
+  severity: Severity | null;
+  notified_channel_ids: number[];
+  /** detail endpoint only */
+  members?: DeviceIncidentMember[];
+  /** detail endpoint only: events with this incident_id, newest first */
+  messages?: NmEvent[];
+};
+export type HoldReason =
+  'rule_delay' | 'dependency' | 'grouping_window' | 'maintenance' | 'flapping';
+export const HOLD_REASONS: HoldReason[] = [
+  'rule_delay',
+  'dependency',
+  'grouping_window',
+  'maintenance',
+  'flapping',
+];
+export type PendingNotification = {
+  reason: HoldReason;
+  since: string;
+  /** end of this hold; null = unknown */
+  until: string | null;
+  /** false for flapping (earliest possible end) */
+  until_exact: boolean;
+  next: 'send' | 'grouping_window' | 'join_incident';
+  /** estimate of the message time; null for join_incident / unknown */
+  expected_send_at: string | null;
+  rules: { id: number; name: string }[];
+  incident_id: number | null;
+  maintenance_window: { id: number; name: string } | null;
+};
+/** GET /api/sensors/{id} `pending_notifications`: one per held rule row */
+export type RulePendingNotification = PendingNotification & { rule_id: number; rule_name: string };
+
 export type Group = {
   id: number;
   parent_id: number | null;
@@ -169,6 +291,9 @@ export type Group = {
   /** [if-noise] */
   event_noise?: EventNoiseOverride;
   effective_event_noise?: EffectiveEventNoise | null;
+  /** [grouping] */
+  alert_grouping?: AlertGroupingOverride;
+  effective_alert_grouping?: EffectiveAlertGrouping | null;
   created_at: string;
   updated_at: string;
 };
@@ -215,6 +340,11 @@ export type Device = {
   /** [if-noise] */
   event_noise?: EventNoiseOverride;
   effective_event_noise?: EffectiveEventNoise | null;
+  /** [grouping] */
+  alert_grouping?: AlertGroupingOverride;
+  effective_alert_grouping?: EffectiveAlertGrouping | null;
+  /** [grouping] the accepting incident, else the newest active one */
+  active_device_incident?: DeviceIncidentRef | null;
   created_at: string;
   updated_at: string;
 };
@@ -312,6 +442,12 @@ export type Sensor = {
   /** [if-noise] own overrides; the effective values (null where the server does not resolve them) */
   event_noise?: EventNoiseOverride;
   effective_event_noise?: EffectiveEventNoise | null;
+  /** [grouping] the active device incident the sensor is a listed member of */
+  device_incident_id?: number | null;
+  /** [grouping] the held problem notification (earliest expected send) */
+  pending_notification?: PendingNotification | null;
+  /** [grouping] GET /api/sensors/{id} only: every held rule row */
+  pending_notifications?: RulePendingNotification[];
   created_at: string;
   updated_at: string;
 };
@@ -331,7 +467,9 @@ export type EventKind =
   | 'port_change' // [2b-3]
   | 'config_change' // [3]
   | 'new_device'
-  | 'sensor_flapping'; // [if-noise] one row per flapping episode of a polled sensor
+  | 'sensor_flapping' // [if-noise] one row per flapping episode of a polled sensor
+  | 'alert_grouped' // [grouping] absorbed into a device incident (no separate message)
+  | 'notification_held'; // [grouping] a problem notification is held (why, until when)
 export const EVENT_KINDS: EventKind[] = [
   'status_change',
   'notification',
@@ -344,6 +482,8 @@ export const EVENT_KINDS: EventKind[] = [
   'config_change',
   'new_device',
   'sensor_flapping',
+  'alert_grouped',
+  'notification_held',
 ];
 
 /** [if-noise] null = shown in the event log; the others are hidden by default */
@@ -371,6 +511,12 @@ export type NmEvent = {
   flap_count?: number | null;
   flap_last?: string | null;
   flap_end?: string | null;
+  /** [grouping] alert_grouped, notification_held (window), incident messages and acks */
+  incident_id?: number | null;
+  /** [grouping] notification_held only */
+  hold_reason?: HoldReason | null;
+  hold_until?: string | null;
+  cause_event_id?: number | null;
 };
 
 /** [if-noise] GET /api/events/noisy-sensors */
@@ -452,6 +598,8 @@ export type TreeSensor = {
   last_check_at: string | null;
   /** [2b-1] */
   acknowledged: boolean;
+  /** [grouping] */
+  pending_notification?: PendingNotification | null;
 };
 export type TreeDevice = {
   id: number;
@@ -465,6 +613,8 @@ export type TreeDevice = {
   /** [2b-1] effective parent device */
   parent_device_id: number | null;
   sensors: TreeSensor[];
+  /** [grouping] the device's accepting (else newest active) device incident */
+  incident?: DeviceIncidentRef | null;
 };
 export type TreeGroup = {
   id: number;
@@ -686,6 +836,8 @@ export type AlertRule = {
   ai_note?: boolean;
   /** [severity] the severities the rule applies to, in level order; [] = all */
   severities?: Severity[];
+  /** [grouping] null = the global alert_grouping_mode */
+  grouping_mode?: GroupingMode | null;
   created_at: string;
   updated_at: string;
 };
@@ -740,6 +892,18 @@ export type Settings = {
   important_port_criteria?: ImportantCriterion[];
   /** [if-noise] RE2 pattern on the port description (ifAlias); "" = off */
   important_port_description_pattern?: string;
+  /** [grouping] per-device alert grouping (ON by default) */
+  alert_grouping_enabled?: boolean;
+  /** [grouping] N: 2–50 */
+  alert_grouping_min_sensors?: number;
+  /** [grouping] W: 0–300 s (0 = no wait) */
+  alert_grouping_window_s?: number;
+  /** [grouping] A: 0–720 h (0 = no limit) */
+  alert_grouping_join_max_age_h?: number;
+  /** [grouping] mode of rules without their own grouping_mode */
+  alert_grouping_mode?: GroupingMode;
+  /** [grouping] write notification_held events (ON by default) */
+  alert_hold_events_enabled?: boolean;
 } & Partial<Settings2b3> &
   Partial<Settings3> &
   Partial<Settings3b>;
@@ -899,7 +1063,14 @@ export type WsMessage =
     }
   | { type: 'incident.update'; ts: string; data: { incident: Incident } }
   | { type: 'digest.ready'; ts: string; data: { day: string; status: string } }
-  | { type: 'walk.update'; ts: string; data: { walk: SnmpWalk } };
+  | { type: 'walk.update'; ts: string; data: { walk: SnmpWalk } }
+  // [grouping]
+  | { type: 'device_incident.updated'; ts: string; data: DeviceIncident }
+  | {
+      type: 'sensor.pending';
+      ts: string;
+      data: { id: number; device_id: number; pending_notification: PendingNotification | null };
+    };
 
 // ---------------------------------------------------------------------------
 // [2a] Discovery, device templates, snmp storage

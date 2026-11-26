@@ -41,7 +41,7 @@ export function AckBadge({ ack, compact }: { ack: Acknowledgement; compact?: boo
 }
 
 /** Who/when/comment of an acknowledgement, for detail views. */
-export function AckDetails({ ack }: { ack: Acknowledgement }) {
+export function AckDetails({ ack }: { ack: Pick<Acknowledgement, 'by' | 'at' | 'comment'> }) {
   const { t } = useTranslation();
   return (
     <span className="text-xs text-ink-muted">
