@@ -43,7 +43,8 @@ test('down interface sensor on a non-important port: impact warning by default -
 
   await loginViaApi(page, undefined, `/devices/${dev.id}?tab=sensors`);
   await expect(statusDot(page.getByRole('heading', { level: 1 }), 'Warning')).toBeVisible({ timeout: 30_000 });
-  const sensorRow = page.getByRole('row').filter({ has: page.getByRole('link', { name: 'qa13 port 6' }) });
+  // the sensor list's row (the device page's event rows link the sensor too, with a "Down" cell of their own)
+  const sensorRow = page.getByTestId('sensor-table').getByRole('row').filter({ has: page.getByRole('link', { name: 'qa13 port 6' }) });
   await expect(sensorRow.getByTestId('impact-tag')).toHaveText(T('impact.tag.warning'));
   await expect(sensorRow.getByRole('cell', { name: 'Down', exact: true })).toBeVisible(); // the sensor itself stays down
   await showTree(page);

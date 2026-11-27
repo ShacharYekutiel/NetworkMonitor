@@ -177,6 +177,7 @@ test('(b) summary: one rule.existing_problems webhook per channel, after a confi
 test('(c) notify as new: one device incident for the grouped device, an individual alert for the other', async ({
   page,
 }) => {
+  test.setTimeout(180_000);
   await loginViaApi(page, undefined, '/notifications');
   await clearWebhookRecords();
   const name = `ex-notify-${tag}`;
@@ -220,9 +221,13 @@ test('(c) notify as new: one device incident for the grouped device, an individu
     expect(h.body.stage).toBe('incident_problem');
     expect(h.body.incident.sensors.map((s: any) => s.id).sort()).toEqual([...sw.sensors].sort());
   }
-  // no individual message for the grouped device's sensors; the total is what the preview said
+  // no individual message for the grouped device's sensors; the total is what the preview said. In a full run the
+  // rule (global) also covers other specs' down devices: their incident messages come after the default 30 s
+  // collection window (this spec's devices use 0), so wait for the total, then make sure nothing more follows
   expect(got.filter((h) => sw.sensors.includes(h.body.sensor?.id))).toEqual([]);
-  expect(got.length).toBe(p.notify.messages);
+  await expect.poll(async () => (await hooks()).length, { timeout: 75_000 }).toBeGreaterThanOrEqual(p.notify.messages);
+  await page.waitForTimeout(3000);
+  expect((await hooks()).length).toBe(p.notify.messages);
   // the engine now handles them: a second look finds nothing left to notify
   const again = await api.get(`/api/alert-rules/${id}/existing-problems`);
   expect(again.sensor_count).toBe(0);

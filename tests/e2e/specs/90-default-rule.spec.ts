@@ -88,6 +88,24 @@ async function fillChannel(page: Page, name: string, lang: 'en' | 'he' = 'en') {
   return dlg;
 }
 
+/**
+ * [existing] 1.8.0: a default rule created while sensors already fail asks about those problems ("Do nothing" is
+ * preselected). The answer is the API's count for the new rule: a dialog when it is > 0, none when it is 0.
+ */
+async function answerExistingProblems(page: Page, ruleId: number) {
+  const n = (await api.get(`/api/alert-rules/${ruleId}/existing-problems`)).sensor_count;
+  const ex = page.getByTestId('existing-dialog');
+  if (n === 0) {
+    await page.waitForTimeout(1000);
+    await expect(ex).toHaveCount(0);
+    return;
+  }
+  await expect(ex).toBeVisible();
+  await expect(ex.getByTestId('existing-choice-none')).toBeChecked();
+  await page.getByTestId('existing-done').click();
+  await expect(ex).toHaveCount(0);
+}
+
 function expectDefaultRule(rule: any, channelIds: number[], lang: 'en' | 'he' = 'en') {
   expect(rule).toMatchObject({
     name: T('rules.defaultRule.name', {}, lang),
@@ -137,6 +155,7 @@ test('no rule: the create-channel dialog offers the default rule (checked) and c
   const rules = await allRules();
   expect(rules).toHaveLength(1);
   expectDefaultRule(rules[0], [ch.id]);
+  await answerExistingProblems(page, rules[0].id);
   // an ordinary rule on the page
   const row = page.getByTestId('rule-row').filter({ hasText: T('rules.defaultRule.name') });
   await expect(row).toBeVisible();
@@ -223,6 +242,7 @@ test('channels but no enabled rule: the banner names the enabled channels and cr
     enabled.map((c: any) => c.id),
   );
   expect(made[0].channel_ids).not.toContain(offId);
+  await answerExistingProblems(page, made[0].id);
   await page.context().close();
 });
 
@@ -253,6 +273,7 @@ test('Hebrew: the banner, the dialog option and the rule name are in Hebrew (RTL
   const rules = await allRules();
   expect(rules).toHaveLength(1);
   expectDefaultRule(rules[0], [ch.id], 'he');
+  await answerExistingProblems(page, rules[0].id);
   await expect(page.getByTestId('rule-row').filter({ hasText: T('rules.defaultRule.name', {}, 'he') })).toBeVisible();
   await page.context().close();
 });
