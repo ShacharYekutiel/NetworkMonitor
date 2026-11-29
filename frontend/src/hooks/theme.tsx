@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -83,7 +84,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const dark = choice === 'dark' || (choice === 'system' && sys);
-  useEffect(() => {
+  // before paint: a frame with the previous theme's class must never show (e.g. after sign-out)
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
 
@@ -143,6 +145,16 @@ export function ThemeAccountSync() {
     }
   }, [signedIn, show]);
   return null;
+}
+
+/**
+ * [1.7.0] For the auth provider: back to the system theme, called in the same state update as
+ * the sign-out, so no render after it (the login page) shows the previous account's theme.
+ * A no-op outside the ThemeProvider.
+ */
+export function useResetTheme(): () => void {
+  const show = useContext(Ctx)?.show;
+  return useCallback(() => show?.('system'), [show]);
 }
 
 export function useTheme(): ThemeCtx {

@@ -15,7 +15,7 @@ import { setLanguage, storedLanguage } from '../i18n';
 import { clearSignedInCache } from '../lib/prefs';
 import { writeSkip } from '../lib/sso';
 import { PrefsProvider } from './prefs';
-import { ThemeAccountSync } from './theme';
+import { ThemeAccountSync, useResetTheme } from './theme';
 
 export type BootState = 'loading' | 'setup' | 'anonymous' | 'authenticated' | 'error';
 
@@ -49,6 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [bootError, setBootError] = useState<unknown>(null);
   const [bootKey, setBootKey] = useState(0);
   const [loggedOut, setLoggedOut] = useState(false);
+  const resetTheme = useResetTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -90,10 +91,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const expire = useCallback(() => {
     // [1.7.0] what this browser cached for the account (the theme paint hint) goes with it
     clearSignedInCache();
+    // the previous account's theme goes in the same update as the account (no render shows it)
+    resetTheme();
     setUserState(null);
     qc.clear();
     setState((s) => (s === 'setup' ? s : 'anonymous'));
-  }, [qc]);
+  }, [qc, resetTheme]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => expire());
