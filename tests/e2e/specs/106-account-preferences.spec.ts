@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { apiAs, defaultGroupId, getPrefs, loginViaApi, uid, type Api } from '../lib/helpers';
+import { ADMIN, apiAs, defaultGroupId, getPrefs, loginViaApi, setPrefs, uid, type Api } from '../lib/helpers';
 import { publicFeatures, setFeatures } from '../lib/lab2b3';
 import { T } from '../lib/lab2b2';
 
@@ -15,6 +15,7 @@ let deviceId = 0;
 let syslogWas: boolean | null = null;
 const userA = { username: uid('prefs106a'), password: 'Prefs-pass-106' };
 const userB = { username: uid('prefs106b'), password: 'Prefs-pass-106' };
+const userC = { username: uid('prefs106c'), password: 'Prefs-pass-106' }; // [1.7.0] created empty, never signed in
 
 const box = (page: Page, key: string) => page.locator('main').getByRole('checkbox', { name: T(key) });
 const sensorHeads = (page: Page) =>
@@ -34,7 +35,7 @@ test.beforeAll(async () => {
   // the live tail needs the syslog feature; put it back afterwards (spec 38 checks a fresh install)
   syslogWas = (await publicFeatures(admin)).syslog;
   if (!syslogWas) await setFeatures(admin, { syslog: true });
-  for (const u of [userA, userB]) await admin.post('/api/users', { ...u, email: null, role: 'viewer', language: 'en' });
+  for (const u of [userA, userB, userC]) await admin.post('/api/users', { ...u, email: null, role: 'viewer', language: 'en' });
   const root = await defaultGroupId(admin);
   const g = await admin.post('/api/groups', { name: uid('prefs106-group'), parent_id: root });
   groupId = g.id;
@@ -46,7 +47,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (syslogWas === false) await setFeatures(admin, { syslog: false });
   for (const u of (await admin.get('/api/users?page_size=1000')).items)
-    if (u.username === userA.username || u.username === userB.username) await admin.del(`/api/users/${u.id}`);
+    if ([userA, userB, userC].some((x) => x.username === u.username)) await admin.del(`/api/users/${u.id}`);
   await admin.del(`/api/devices/${deviceId}`).catch(() => undefined);
   await admin.del(`/api/groups/${groupId}`).catch(() => undefined);
 });
@@ -143,4 +144,39 @@ test('a stored group that no longer exists falls back to all groups without an e
   await expect(page.locator('main').getByRole('combobox').first()).toHaveValue('');
   await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
   await expect.poll(async () => (await getPrefs(page))['topology.group']).toBeUndefined();
+});
+
+test('[1.7.0] two users, one browser: logout clears the cached theme and the page; the next account inherits nothing', async ({ page }) => {
+  // the admin works with a dark theme on an admin-only page
+  await loginViaApi(page, ADMIN, '/');
+  const adminPrefs = await getPrefs(page);
+  await setPrefs(page, { theme: 'dark' });
+  await page.goto('/settings');
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  expect(await page.evaluate(() => localStorage.getItem('netmon.theme.hint'))).toBe('dark');
+  try {
+    // sign out through the UI
+    await page.getByRole('button', { name: new RegExp(ADMIN.username) }).click();
+    await page.getByRole('menuitem', { name: T('nav.logout') }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    // the login page uses the system theme; nothing of the admin is cached in the browser
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    expect(await page.evaluate(() => [localStorage.getItem('netmon.theme.hint'), localStorage.getItem('netmon.theme')])).toEqual([null, null]);
+    await page.reload();
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+
+    // a brand-new viewer signs in in the same browser
+    await page.getByLabel(T('login.username')).fill(userC.username);
+    await page.getByLabel(T('login.password')).fill(userC.password);
+    await page.getByRole('button', { name: T('login.submit') }).click();
+    // the dashboard, not the admin's last page (the viewer has no access to /settings)
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.locator('main').getByRole('alert')).toHaveCount(0);
+    await expect(page.locator('html')).not.toHaveClass(/dark/);
+    // give a (wrong) adoption PATCH time to happen: the account stays empty
+    await page.waitForTimeout(1500);
+    expect(await getPrefs(page)).toEqual({});
+  } finally {
+    await admin.patch('/api/auth/me', { preferences: { theme: adminPrefs.theme ?? null } });
+  }
 });

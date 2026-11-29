@@ -25,10 +25,13 @@ import type { User } from '../api/types';
 import { useToast } from '../components/toast';
 import {
   asBool,
+  claimAdoption,
   markAdopted,
+  mayAdopt,
   PREF_DEBOUNCE_MS,
   readAdopted,
   readJson,
+  removeLegacy,
   writeJson,
   type PrefKey,
 } from '../lib/prefs';
@@ -210,11 +213,14 @@ export type PrefOptions<T> = {
   /** what is sent to the account; null removes the key (default: the value itself) */
   toStored?: (v: T) => unknown;
   /**
-   * The value releases before account preferences kept in this browser: adopted once into an account that has
-   * none (per browser and user), never read again afterwards while signed in. Signed out, it is
-   * the value shown (and `write` keeps it).
+   * The value releases before account preferences kept in this browser. [1.7.0] Adopted at most
+   * once per browser, into the first account that signs in after the upgrade (when that account
+   * has none), then removed from the browser; no other account ever reads it. `perUser`: the
+   * legacy value was already kept per user (only that user's own copy is read). Without the
+   * provider (a standalone component) it is the value shown and `write` keeps it; signed out
+   * inside the app nothing is written to the browser.
    */
-  legacy?: { read: () => T | undefined; write?: (v: T) => void };
+  legacy?: { read: () => T | undefined; write?: (v: T) => void; perUser?: boolean };
 };
 
 /** One preference of the signed-in account (see the file comment). */
@@ -240,10 +246,15 @@ export function useAccountPref<T>(
     if (!signedIn) setLocal(optsRef.current.legacy?.read() ?? defRef.current);
   }, [signedIn]);
 
-  // signed in: the old browser value, if this browser has not offered it to this account yet
+  // signed in: the old browser value, if this account may adopt it and has not yet
   const candidate = useMemo(
     () =>
-      userId !== null && legacy && !readAdopted(userId).includes(key) ? legacy.read() : undefined,
+      userId !== null &&
+      legacy &&
+      !readAdopted(userId).includes(key) &&
+      (legacy.perUser || mayAdopt(userId))
+        ? legacy.read()
+        : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and key
     [userId, key],
   );
@@ -261,13 +272,23 @@ export function useAccountPref<T>(
   // the adoption: marked only once the account has the value (or needs none); a failed request
   // keeps showing the browser value, and the next page load offers it again
   useEffect(() => {
-    if (!signedIn || !legacy || readAdopted(userId).includes(key)) return;
-    if (accountRef.current !== undefined || candidate === undefined) {
+    if (!signedIn || !legacy) return;
+    if (readAdopted(userId).includes(key)) {
+      if (legacy.perUser || mayAdopt(userId)) removeLegacy(key, userId); // left by 1.6.0
+      return;
+    }
+    // [1.7.0] another account owns this browser's old values: never read, never written
+    if (!legacy.perUser && !claimAdoption(userId)) return;
+    const adopted = () => {
       markAdopted(userId, key);
+      removeLegacy(key, userId);
+    };
+    if (accountRef.current !== undefined || candidate === undefined) {
+      adopted();
       return;
     }
     ctx.set(key, toStored ? toStored(candidate) : candidate, (ok) => {
-      if (ok) markAdopted(userId, key);
+      if (ok) adopted();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and key
   }, [signedIn, userId, key]);
@@ -282,7 +303,9 @@ export function useAccountPref<T>(
       if (signedIn && c) c.set(key, o.toStored ? o.toStored(next) : next);
       else {
         setLocal(next);
-        o.legacy?.write?.(next);
+        // [1.7.0] only standalone (no provider): inside the app, a value chosen while signed
+        // out must not become a "legacy" value that an account would adopt later
+        if (!c) o.legacy?.write?.(next);
       }
     },
     [signedIn, key],

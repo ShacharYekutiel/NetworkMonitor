@@ -48,7 +48,7 @@ function NotFound() {
 }
 
 export function AppRoutes() {
-  const { state, bootError, retry } = useAuth();
+  const { state, bootError, retry, loggedOut } = useAuth();
   const location = useLocation();
   const { t } = useTranslation();
 
@@ -79,7 +79,13 @@ export function AppRoutes() {
         <Route
           path="*"
           element={
-            <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+            // [1.7.0] after a logout the next account starts on the dashboard, not on the page
+            // the previous one was on; an expired session returns to where it was
+            <Navigate
+              to="/login"
+              replace
+              state={loggedOut ? null : { from: location.pathname + location.search }}
+            />
           }
         />
       </Routes>
