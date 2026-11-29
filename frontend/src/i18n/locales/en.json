@@ -4964,6 +4964,24 @@
     "copyDone": "Copied from profile {{profile}}",
     "newNodeCopyHint": "Copy into manual is available after the first save."
   },
+  "connTest": {
+    "snmp": {
+      "timeout": "SNMP test failed: no answer from the device before the timeout. Check that the device is reachable, that SNMP is enabled on it, and the port, version and community (a v1/v2c agent does not answer a wrong community).",
+      "auth": "SNMP test failed: the device rejected the credentials. Check the v3 user name, security level, protocols and keys.",
+      "unreachable": "SNMP test failed: the device cannot be reached (no route to it, the connection was refused, or the name does not resolve)."
+    },
+    "ssh": {
+      "timeout": "SSH test failed: no answer from the device before the timeout. Check the address, the port and any firewall on the way.",
+      "login_timeout": "SSH test failed: the device answered, but the login did not complete in time.",
+      "unreachable": "SSH test failed: the connection was refused or the device cannot be reached. Check the address and the port, and that SSH is enabled on the device.",
+      "auth": "SSH test failed: the device rejected the credentials. Check the user name and the password or private key.",
+      "enable": "SSH test failed: the login succeeded, but the enable password was rejected.",
+      "private_key": "SSH test failed: the private key cannot be read (wrong format or passphrase).",
+      "host_key": "SSH test failed: the device's host key differs from the pinned key. Check and accept the new key on the device page if the change is expected.",
+      "no_credentials": "SSH test failed: the saved credentials cannot be decrypted (the server's secret key changed). Enter them again.",
+      "prompt_timeout": "SSH test failed: the login succeeded, but the device did not show a command prompt in time."
+    }
+  },
   "profiles": {
     "title": "Connection profiles",
     "intro": "Named SNMP and SSH credential sets. A group or device can use a profile instead of its own credentials; a change to the profile applies everywhere it is used, at the next check.",

@@ -15,6 +15,7 @@ import { ModeRadios } from '../CredentialModePicker';
 import { DriverSelect, SshTestView } from '../configbackup/SshEditor';
 import { CheckIcon } from '../icons';
 import { Button, ErrorBox, Field, Input, KeyValue, Ltr, Modal, TruncLtr } from '../ui';
+import { connTestErrorMessage } from '../../lib/connTestError';
 
 type TargetKind = 'device' | 'host';
 
@@ -176,7 +177,7 @@ export function ProfileTestDialog({
             />
           </Field>
         )}
-        <ErrorBox error={test.error} />
+        <ErrorBox error={test.error} format={connTestErrorMessage} />
         {test.data && <ProfileTestResultView r={test.data} />}
       </div>
     </Modal>

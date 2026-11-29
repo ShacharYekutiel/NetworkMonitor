@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { ChevronIcon, XIcon } from './icons';
 import { CHECKBOX } from './kit';
 import { errorMessage, type ErrorContext } from '../lib/errors';
@@ -259,10 +260,13 @@ export function ErrorBox({
   error,
   className,
   context,
+  format,
 }: {
   error: unknown;
   className?: string;
   context?: ErrorContext;
+  /** [1.7.0] a custom translation of the error (e.g. `connTestErrorMessage`) */
+  format?: (t: TFunction, error: unknown) => string;
 }) {
   const { t } = useTranslation();
   if (!error) return null;
@@ -271,7 +275,7 @@ export function ErrorBox({
       role="alert"
       className={cx('rounded-lg bg-status-down-soft px-4 py-3 text-[14.5px] text-ink', className)}
     >
-      {errorMessage(t, error, context)}
+      {format ? format(t, error) : errorMessage(t, error, context)}
     </div>
   );
 }
