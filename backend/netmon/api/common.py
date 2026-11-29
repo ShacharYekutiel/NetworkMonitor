@@ -155,9 +155,23 @@ async def apply_credentials(
                     secretbox.open_snmp(column, node_type, node.id) if current == "manual" else None
                 )
                 new = merge_snmp(body.snmp_credentials, stored)
-                if current == "manual" and new == stored:
+                # an unreadable secret reads as None: an explicit "" clear of it is a change
+                clears = any(
+                    getattr(body.snmp_credentials, f, None) == "" for f in secretbox.SNMP_FIELDS
+                )
+                if current == "manual" and new == stored and not clears:
                     return column  # unchanged credentials re-sent by a form: no-op
-                return secretbox.seal_snmp(new, node_type, node.id)
+                sealed = secretbox.seal_snmp(new, node_type, node.id)
+                if current != "manual":
+                    return sealed
+                # [1.7.0] a secret that cannot be decrypted stays until the user enters one
+                return secretbox.keep_unreadable(
+                    sealed,
+                    column,
+                    secretbox.SNMP_FIELDS,
+                    secretbox.snmp_owner(node_type, node.id),
+                    lambda f: getattr(body.snmp_credentials, f, None),
+                )
             stored_ssh = column if current == "manual" else None
             new_ssh = ssh_merge(getattr(body, f"{kind}_credentials"), stored_ssh, secret_key)
             return column if new_ssh == stored_ssh else new_ssh

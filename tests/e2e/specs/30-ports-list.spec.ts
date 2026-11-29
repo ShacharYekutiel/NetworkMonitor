@@ -29,8 +29,9 @@ test('default columns, physical-only toggle, connected texts', async ({ page }) 
   await setPrefs(page, { 'ports.columns': null }); // [prefs] the choice is in the account
   await openPorts(page, lab.aos.id, 'list');
   const heads = (await list(page).locator('thead th').allInnerTexts()).map((s) => s.trim().toLowerCase());
-  // [1.3] the "Connected" default column became "IP" + "Name / neighbor" (api.md [1.3] Ports, architecture § 14.4)
-  expect(heads).toEqual(['port', 'status', 'connIp', 'connName', 'vlan', 'mode', 'speed', 'poe', 'rxtx'].map((c) => T(`ports.col.${c}`).toLowerCase()));
+  // [1.3] the "Connected" default column became "IP" + "Name / neighbor" (api.md [1.3] Ports, architecture § 14.4);
+  // [1.7.0] "Important" (port importance) follows Status
+  expect(heads).toEqual(['port', 'status', 'important', 'connIp', 'connName', 'vlan', 'mode', 'speed', 'poe', 'rxtx'].map((c) => T(`ports.col.${c}`).toLowerCase()));
   // physical + lag by default: 1-10 + Trk1, not DEFAULT_VLAN
   expect(await firstCells(page)).toEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Trk1']);
   await list(page).getByRole('checkbox', { name: T('ports.physicalOnly') }).uncheck();
@@ -113,10 +114,27 @@ test('column chooser: Alias + IP + Vendor persist after a reload (account)', asy
   const r1 = bodyRows(page).first();
   await expect(r1).toContainText('Reception PC');
   await expect(r1).toContainText(/VMware/i);
-  // a stored choice of unknown columns -> defaults, no crash ([1.3] 9 headers: Port + 8 default columns incl. IP and Name / neighbor)
+  // a stored choice of unknown columns -> defaults, no crash ([1.3] Port + the default columns incl. IP and
+  // Name / neighbor; [1.7.0] + Important: 10 headers)
   await setPrefs(page, { 'ports.columns': { shown: ['oops'], known: ['oops'] } });
   await page.reload();
-  await expect(list(page).locator('thead th')).toHaveCount(9);
+  await expect(list(page).locator('thead th')).toHaveCount(10);
+  // [1.7.0] a choice saved before the Important column existed (1.6.0: it knew every other column) restores
+  // exactly, with Important added once; hidden again, it stays hidden after a reload
+  const before170 = ['status', 'connected', 'connIp', 'connName', 'vlan', 'mode', 'speed', 'poe', 'rxtx', 'alias', 'duplex', 'mac', 'ip', 'hostname', 'vendor', 'errors', 'lastChange', 'ifIndex', 'kind'];
+  await setPrefs(page, { 'ports.columns': { shown: ['alias', 'ip', 'vendor'], known: before170 } });
+  await page.reload();
+  await expect(list(page).locator('thead th')).toHaveCount(5);
+  expect(await heads()).toEqual(['port', 'important', 'alias', 'ip', 'vendor'].map(H));
+  await list(page).getByRole('button', { name: T('ports.columns') }).click();
+  await page.getByTestId('column-chooser').getByRole('checkbox', { name: T('ports.col.important') }).uncheck();
+  await page.keyboard.press('Escape');
+  // saved once the account's choice knows the new column (the stored "shown" was already the same list)
+  await expect.poll(async () => ((await getPrefs(page))['ports.columns'] as { known?: string[] } | undefined)?.known ?? []).toContain('important');
+  expect(((await getPrefs(page))['ports.columns'] as { shown: string[] }).shown).toEqual(['alias', 'ip', 'vendor']);
+  await page.reload();
+  await expect(list(page).locator('thead th')).toHaveCount(4);
+  expect(await heads()).toEqual(['port', 'alias', 'ip', 'vendor'].map(H));
   await setPrefs(page, { 'ports.columns': null });
 });
 

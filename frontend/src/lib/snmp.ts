@@ -16,6 +16,11 @@ export type SnmpFormState = {
   community: string;
   community_set: boolean;
   community_clear: boolean;
+  /**
+   * [1.7.0] the stored secrets cannot be decrypted (`credentials_unreadable`): something is
+   * stored although `community_set` is false, so nothing is sent unless the user enters a value
+   */
+  unreadable: boolean;
   v3_username: string;
   v3_security_level: SnmpSecurityLevel;
   v3_auth_protocol: SnmpAuthProtocol;
@@ -36,6 +41,7 @@ export function snmpFormFrom(c: SnmpCredentials | null): SnmpFormState {
     community: '',
     community_set: c?.community_set ?? false,
     community_clear: false,
+    unreadable: c?.credentials_unreadable ?? false,
     v3_username: c?.v3_username ?? '',
     v3_security_level: c?.v3_security_level ?? 'authPriv',
     v3_auth_protocol: c?.v3_auth_protocol ?? 'SHA',
@@ -64,11 +70,13 @@ export function snmpFormToInput(f: SnmpFormState): SnmpCredentialsInput | null {
     v3_priv_protocol: null,
   };
   // community is write-only too: empty keeps the stored value; with nothing stored, "public".
+  // [1.7.0] An unreadable stored community counts as stored: an untouched (or partly edited)
+  // save never replaces it with "public"; only a typed value or "clear" changes it.
   if (f.version === 'v3') {
     if (f.community_set) out.community = '';
   } else if (f.community_clear) out.community = '';
   else if (f.community) out.community = f.community;
-  else if (!f.community_set) out.community = 'public';
+  else if (!f.community_set && !f.unreadable) out.community = 'public';
   if (f.version === 'v3') {
     out.v3_username = f.v3_username || null;
     out.v3_security_level = f.v3_security_level;

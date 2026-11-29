@@ -382,6 +382,87 @@ async def test_unreadable_after_key_change(rt: Runtime, admin: httpx.AsyncClient
     assert (await device_creds(rt, d["id"]))["community"] == "fixed"
 
 
+async def test_unreadable_secret_kept_until_reentered(
+    rt: Runtime, admin: httpx.AsyncClient
+) -> None:
+    """[1.7.0] An SNMP secret that cannot be decrypted (key changed) is never replaced or dropped
+    by a save that does not set it (e.g. only the port changed): before, opening it gave None and
+    the save stored no community, so polling fell back to "public". Typing a value replaces it,
+    "" clears it."""
+    other = secrets.token_urlsafe(32)
+    p = await profile(admin, "snmp", "unreadable keep", snmp_creds())
+    d = await make_device(admin, name="unreadable-dev", snmp_credentials=snmp_creds())
+    rows = (
+        ("connection_profiles", "data", p["id"], secretbox.conn_profile_owner(p["id"])),
+        ("devices", "snmp_credentials", d["id"], secretbox.snmp_owner("device", d["id"])),
+    )
+    async with rt.sessionmaker() as session:
+        for table, col, row_id, owner in rows:
+            sealed = secretbox.seal_with(
+                other, {**snmp_creds(), "community": "lost"}, secretbox.SNMP_FIELDS, owner, False
+            )
+            await session.execute(
+                text(f"UPDATE {table} SET {col} = CAST(:d AS jsonb) WHERE id = :i"),
+                {"d": json.dumps(sealed), "i": row_id},
+            )
+        await session.commit()
+
+    async def stored(table: str, col: str, row_id: int) -> dict[str, Any]:
+        async with rt.sessionmaker() as session:
+            return (
+                await session.execute(
+                    text(f"SELECT {col} FROM {table} WHERE id = :i"), {"i": row_id}
+                )
+            ).scalar_one()
+
+    before = [await stored(t, c, i) for t, c, i, _ in rows]
+    # a port change only (what the forms send: no community)
+    r = await admin.patch(
+        f"/api/connection-profiles/{p['id']}", json={"credentials": {"port": 2161}}
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["credentials"]["port"] == 2161
+    assert r.json()["credentials"]["credentials_unreadable"] is True
+    r = await admin.patch(
+        f"/api/devices/{d['id']}",
+        json={"snmp_credentials": {"version": "v2c", "port": 2161, "timeout_s": 1, "retries": 0}},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["snmp_credentials"]["port"] == 2161
+    assert r.json()["snmp_credentials"]["credentials_unreadable"] is True
+    after = [await stored(t, c, i) for t, c, i, _ in rows]
+    for b, a in zip(before, after, strict=True):
+        assert a["community_enc"] == b["community_enc"] and "community" not in a
+    # never the "public" fallback while unreadable
+    assert (await device_creds(rt, d["id"]))["community"] is None
+    # an entered value replaces it; "" clears it
+    r = await admin.patch(
+        f"/api/devices/{d['id']}", json={"snmp_credentials": {"version": "v2c", "community": "new"}}
+    )
+    assert r.json()["snmp_credentials"]["credentials_unreadable"] is False
+    assert r.json()["snmp_credentials"]["community_set"] is True
+    r = await admin.patch(
+        f"/api/connection-profiles/{p['id']}", json={"credentials": {"community": ""}}
+    )
+    got = r.json()["credentials"]
+    assert got["credentials_unreadable"] is False and got["community_set"] is False
+    # the same on a device whose community is unreadable again
+    async with rt.sessionmaker() as session:
+        sealed = secretbox.seal_with(
+            other, {**snmp_creds(), "community": "lost"}, secretbox.SNMP_FIELDS, rows[1][3], False
+        )
+        await session.execute(
+            text("UPDATE devices SET snmp_credentials = CAST(:d AS jsonb) WHERE id = :i"),
+            {"d": json.dumps(sealed), "i": d["id"]},
+        )
+        await session.commit()
+    r = await admin.patch(
+        f"/api/devices/{d['id']}", json={"snmp_credentials": {"version": "v2c", "community": ""}}
+    )
+    got = r.json()["snmp_credentials"]
+    assert got["credentials_unreadable"] is False and got["community_set"] is False
+
+
 async def test_permissions(app: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient) -> None:
     p = await profile(admin, "snmp", "Viewer test", snmp_creds())
     g = await group(admin, "G", snmp_profile_id=p["id"])
