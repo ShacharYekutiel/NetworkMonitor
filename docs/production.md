@@ -514,6 +514,68 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.6.0] Upgrade and rollback (connection profiles)
+
+1.6.0 is deployed on top of 1.5.1 with the TimescaleDB 2.32.1 database image (the production state since the db
+image change below). It changes neither the db image nor the TimescaleDB extension.
+
+**What changes on upgrade.** Nothing to do before deploying. The app image changes, so `sync.sh` takes
+`/var/backups/netmon/pre-deploy-<rev>-<ts>.dump` first (extension 2.32.1, restorable with the installed
+`ops/restore.sh` without an image change). At its first start 1.6.0 runs one migration, `0018` → `0019`: it only
+adds the tables `connection_profiles` / `connection_profile_assignments` and a few discovery columns; it changes no
+stored value, so every group and device keeps exactly its SNMP / SSH credentials ("Manual" or "Inherit"), and every
+poll is unchanged. Connection profiles have no feature toggle; only admins see *Settings → Connection profiles*.
+
+**Verify** (`cd /opt/netmon/deploy/production` on the server): `sudo ./ops/status.sh` (1.6.0, healthy) and
+```bash
+sudo docker compose --env-file release.env exec -T db psql -X -U netmon -d netmon -Atc 'SELECT version_num FROM alembic_version'   # 0019
+```
+
+**After the upgrade: devices without working SNMP settings.** Create one SNMP profile (*Settings → Connection
+profiles*), use *Test connection* against one of the devices, then choose it on the top-level group (*SNMP:
+Profile*). Every device below that group that is on "Inherit" polls with it from its next poll; nothing has to be
+restarted (step by step: [connection-profiles.md § How-to](connection-profiles.md#how-to-one-snmp-profile-for-a-group)).
+
+**Behaviour change: discovery import saves no credentials by default.** The import's "save SNMP" / "save SSH" boxes
+start unticked (owner decision), and an API client that omits `save_snmp` / `save_ssh` now gets "inherit from the
+import group" (before 1.6.0 the SNMP credentials that answered were always stored on the device). The import page
+says per host, and in a summary, when the group's inherited settings are not the ones that worked; scripts that
+import through the API and relied on the old default must send `"save_snmp": true`.
+
+**Operational note: SSH in discovery is opt-in.** A scan only tries SSH logins when SSH profiles or typed SSH
+credentials are selected for it, only on hosts whose SSH port is open, one attempt per candidate (at most 4), and it
+only logs in and disconnects. Failed logins can still lock accounts or raise security alerts on devices: choose
+candidates deliberately.
+
+**Rollback to 1.5.1** (owner decision Q1). Three ways, from the cleanest:
+- **(a) Downgrade the schema, then revert `release.env`.** The downgrade copies every profile into the groups' /
+  devices' own credentials (as "Manual"), so every device keeps working credentials under 1.5.1. It needs
+  `/data/secret.key` (in the data volume, the container has it); it stops with an error and changes nothing when a
+  profile secret cannot be decrypted.
+  ```bash
+  cd /opt/netmon/deploy/production
+  sudo systemctl stop netmon-gitops.timer                    # no deploy in between
+  sudo docker compose --env-file release.env stop netmon     # the server must be stopped
+  sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0018   # 1.6.0 image
+  # PR: git revert -m 1 <merge commit of "Deploy v1.6.0 to production">   (touches release.env only), merge
+  sudo systemctl start netmon-gitops.timer                   # deploys 1.5.1 within ~2 minutes
+  ```
+- **(b) Revert only `release.env`** (as for 1.5.1). 1.5.1 starts on the `0019` database without migrating (log
+  WARNING "…migrated by a newer release. Starting without migrating…") and ignores the new tables: a group / device
+  that uses a profile behaves there as it did before the profile was chosen when it kept its earlier manual
+  credentials (they are stored dormant), otherwise as "Inherit" — devices may then fall back to their group's or the
+  built-in credentials (the devices that got their SNMP settings only from a profile stop polling) until 1.6.0 is
+  back. Deploying 1.6.0 again restores every assignment. This is also what the automatic rollback of a failed
+  1.6.0 deploy does (no profile exists yet at that moment, so nothing changes for any device).
+- **(c) Restore the `pre-deploy-<rev>-<ts>.dump`** with `ops/restore.sh` (everything written since is lost), then
+  revert `release.env`.
+
+**`secret.key` and profiles.** Profile secrets are stored encrypted only (no plaintext copy, unlike the 1.4.2 copies
+of group / device credentials). A database restored next to a different `/data/secret.key` shows the profile in
+*Settings → Connection profiles* with "the stored secrets cannot be decrypted — enter them again", and every device
+that gets its SNMP / SSH from it fails (SNMP: timeout) until the secret is entered again in the profile (one edit
+repairs all of them; checked in QA). Keep `secret.key` with the backups ([1.4.2] `secret.key` below).
+
 ## [1.5.1] Upgrade and rollback (read before deploying)
 
 The TimescaleDB image upgrade is **not** part of 1.5.1. 1.5.1 installs the tools that make it safe; the image moves
