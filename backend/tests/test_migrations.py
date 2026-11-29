@@ -816,5 +816,61 @@ async def test_migration_0019_connection_profiles(mode: str, rt) -> None:  # typ
     finally:
         secretbox.restore(saved)
         await engine.dispose()
+
+
+@requires_db
+async def test_180_script_directory_starts_on_phase4_head(  # type: ignore[no-untyped-def]
+    tmp_path, caplog, monkeypatch
+) -> None:
+    """[4] Container rollback to 1.8.0 (architecture § 15.1.9, rule R1): the database is at the
+    1.9.0 head (0025, AWS connections), the image only knows the scripts up to 1.8.0's 0024.
+    Simulated with a copy of the migration scripts without every revision after 0024: it must
+    start without migrating."""
+    import logging
+    import shutil
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from netmon.db import migrate
+
+    real = ScriptDirectory.from_config(migrate._alembic_config())  # noqa: SLF001
+    known_180 = {r.revision for r in real.iterate_revisions("0024", "base")}
+    later = [r for r in real.walk_revisions() if r.revision not in known_180]
+    assert later, "1.9.0 adds revisions after 0024"
+    scripts = tmp_path / "migrations"
+    shutil.copytree(str(real.dir), scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    for r in later:
+        (scripts / "versions" / Path(r.path).name).unlink()
+
+    def config_180() -> Config:
+        cfg = Config()
+        cfg.set_main_option("script_location", str(scripts))
+        return cfg
+
+    name = f"netmon_test_{secrets.token_hex(4)}_rb180"
+    admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    try:
+        await admin.execute(f'CREATE DATABASE "{name}"')
+        engine = make_engine(db_url_for(name).replace("postgresql://", "postgresql+asyncpg://"))
+        try:
+            await run_migrations(engine, secret_key=secrets.token_urlsafe(64))
+            async with engine.begin() as conn:
+                assert (
+                    await conn.execute(text("SELECT version_num FROM alembic_version"))
+                ).scalar_one() == HEAD
+            monkeypatch.setattr(migrate, "_alembic_config", config_180)
+            assert ScriptDirectory.from_config(config_180()).get_current_head() == "0024"
+            with caplog.at_level(logging.WARNING, logger="netmon.db.migrate"):
+                await run_migrations(engine)  # must not raise
+            assert HEAD in caplog.text and "newer release" in caplog.text
+            async with engine.begin() as conn:
+                assert (
+                    await conn.execute(text("SELECT version_num FROM alembic_version"))
+                ).scalar_one() == HEAD
+        finally:
+            await engine.dispose()
+    finally:
         await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await admin.close()
