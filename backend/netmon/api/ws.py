@@ -9,7 +9,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from netmon.api.errors import ApiError
 from netmon.services.auth import COOKIE_NAME
-from netmon.services.serialize import user_out
+from netmon.services.serialize import me_out
 
 log = logging.getLogger("netmon.ws")
 router = APIRouter()
@@ -45,7 +45,7 @@ async def websocket(ws: WebSocket) -> None:
 
     hello = make_message(
         "hello",
-        {"user": user_out(user), "version": rt.version, "timescale": rt.timescale_enabled},
+        {"user": me_out(user), "version": rt.version, "timescale": rt.timescale_enabled},
     )
     client = rt.hub.register(
         ws, first=hello, user_id=user.id, is_admin=user.role == "admin", sid=claims.get("sid")

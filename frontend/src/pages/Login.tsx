@@ -6,6 +6,7 @@ import { endpoints3 } from '../api/endpoints3';
 import { parseError } from '../api/client';
 import type { User } from '../api/types';
 import { useAuth } from '../hooks/auth';
+import { landingPath } from '../lib/landing';
 import { Button, ErrorBox, Field, Input, Spinner } from '../components/ui';
 import { DesktopIcon } from '../components/icons';
 import { AUTH_SSO, AUTH_WIDE, AuthOr, AuthShell } from './AuthShell';
@@ -40,7 +41,7 @@ export function LoginPage() {
     (u: User) => {
       writeSkip(store(), false);
       signedIn(u);
-      navigate(from && from !== '/login' ? from : '/', { replace: true });
+      navigate(landingPath(from, u.role), { replace: true });
     },
     [signedIn, navigate, from],
   );

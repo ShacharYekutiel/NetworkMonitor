@@ -15,6 +15,11 @@ import { SRC, featureOn, marker, sendSyslog, waitReceivers } from '../lib/lab2b3
 // (no sideways scroll under the sticky column) and each source is a card below that. With a real
 // row (an unknown sender, so the badge shows) every field and the button must be in view, uncut,
 // and the button must not overlap any text.
+//
+// [1.7.0 acceptance round] The second wide table, "by source" (protection-sources, 140 + 4 × 130 px),
+// still scrolled sideways inside its card at narrow widths: it now shows cards below its width too.
+// Every source card shows all five fields whole, inside its card and the viewport; where the table
+// is shown it does not scroll sideways.
 test.describe.configure({ mode: 'default' });
 
 let admin: Api;
@@ -104,7 +109,8 @@ for (const width of [1440, 1024, 800, 590, 390, 360]) {
     await loginViaApi(page, undefined, '/logs?tab=protection');
     await setLang(page, 'he');
     try {
-      await expect(page.getByTestId('protection-sources')).toBeVisible();
+      const sources = page.getByTestId('protection-sources').or(page.getByTestId('protection-sources-cards'));
+      await expect(sources).toBeVisible();
       const o = await horizontalOverflow(page);
       expect(o.scrollWidth - o.clientWidth, `page overflow at ${width}`).toBeLessThanOrEqual(1);
       const out = await page.evaluate(() => {
@@ -114,7 +120,8 @@ for (const width of [1440, 1024, 800, 590, 390, 360]) {
         const items = [
           ...summary.querySelectorAll(':scope > div > div'),
           ...summary.querySelectorAll('[data-testid=protection-counters] > div'),
-          document.querySelector('[data-testid=protection-sources]')!.parentElement!, // its scroller
+          // the table's scroller, or the cards' box
+          document.querySelector('[data-testid=protection-sources], [data-testid=protection-sources-cards]')!.parentElement!,
         ];
         for (const el of items) {
           const r = el.getBoundingClientRect();
@@ -124,6 +131,36 @@ for (const width of [1440, 1024, 800, 590, 390, 360]) {
         return bad;
       });
       expect(out, `clipped at ${width}`).toEqual([]);
+
+      // ---- by source: cards below the table's width, never a sideways scroll
+      const src = await page.evaluate(() => {
+        const cards = document.querySelector('[data-testid=protection-sources-cards]');
+        const table = document.querySelector('[data-testid=protection-sources]');
+        const card = document.querySelector('[data-testid=protection-summary]')!.closest('section')!.getBoundingClientRect();
+        const bad: string[] = [];
+        if (cards) {
+          const items = [...cards.querySelectorAll('[data-testid=protection-sources-card]')];
+          if (!items.length) bad.push('no source cards');
+          for (const it of items) {
+            const dds = [...it.querySelectorAll('dd')];
+            if (dds.length !== 5) bad.push(`${dds.length} fields, want 5`);
+            for (const el of [it, ...dds, ...it.querySelectorAll('dt')]) {
+              const r = el.getBoundingClientRect();
+              const h = el as HTMLElement;
+              if (r.left < card.left - 0.5 || r.right > card.right + 0.5)
+                bad.push(`"${h.textContent!.trim().slice(0, 30)}" outside the card: ${Math.round(r.left)}..${Math.round(r.right)}`);
+              if (h.scrollWidth > h.clientWidth + 1) bad.push(`"${h.textContent!.trim().slice(0, 30)}" cut`);
+            }
+          }
+          return { layout: 'cards', bad };
+        }
+        const sc = table!.parentElement as HTMLElement;
+        if (sc.scrollWidth > sc.clientWidth + 1) bad.push(`table scrolls sideways: ${sc.scrollWidth} > ${sc.clientWidth}`);
+        return { layout: 'table', bad };
+      });
+      if (width <= 590) expect(src.layout, `by source: cards at ${width}`).toBe('cards');
+      if (width >= 1024) expect(src.layout, `by source: table at ${width}`).toBe('table');
+      expect(src.bad, `by source at ${width}`).toEqual([]);
 
       // ---- busiest sources: the unknown sender's row
       await expect(page.getByTestId('talker-create-rule').first()).toBeVisible();

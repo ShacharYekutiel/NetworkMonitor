@@ -352,3 +352,20 @@ describe('i18n', () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe('[1.7.0] one term for the template suggested for a device', () => {
+  // The Apply-template list said "(מומלצת)" while the device page said "תבנית מוצעת".
+  const pairs: [string, string][] = [
+    [he.templates.suggested, en.templates.suggested],
+    [he.templates.matches, en.templates.matches],
+    [he.templates.matchNone, en.templates.matchNone],
+    [he.identify.suggested, en.identify.suggested],
+    [he.identify.applySuggested, en.identify.applySuggested],
+  ];
+  it.each(pairs)('he "%s" says מוצעת, en "%s" says suggested', (h, e) => {
+    expect(h).toMatch(/מוצעת/);
+    expect(h).not.toMatch(/מומלצ/);
+    expect(e.toLowerCase()).toContain('suggested');
+    expect(e.toLowerCase()).not.toContain('recommended');
+  });
+});

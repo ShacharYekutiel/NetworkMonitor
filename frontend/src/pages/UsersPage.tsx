@@ -19,6 +19,7 @@ import {
   Input,
   Loading,
   Modal,
+  ModalActions,
   Notice,
   PageHeader,
   Select,
@@ -158,7 +159,7 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
         )}
         {user && <Checkbox label={t('users.active')} checked={active} onChange={setActive} />}
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="submit"
@@ -168,7 +169,7 @@ function UserModal({ open, onClose, user }: { open: boolean; onClose: () => void
           >
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

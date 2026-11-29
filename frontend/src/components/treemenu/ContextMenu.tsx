@@ -74,8 +74,18 @@ export function ContextMenu({
     const onPointer = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) onCloseRef.current('outside');
     };
+    // A scroll that happened while the menu was being opened (the right-clicked row, partly
+    // hidden in a long list, is scrolled into view when it takes focus) is reported a frame
+    // later; it must not close the menu it led to. Scrolls count once two frames have passed.
+    let scrollArmed = false;
+    const later =
+      typeof requestAnimationFrame === 'function'
+        ? (f: () => void) => requestAnimationFrame(f)
+        : (f: () => void) => setTimeout(f, 16);
+    let cancelled = false;
+    later(() => later(() => !cancelled && (scrollArmed = true)));
     const onViewport = (e: Event) => {
-      if (e.type === 'scroll' && ref.current?.contains(e.target as Node)) return;
+      if (e.type === 'scroll' && (!scrollArmed || ref.current?.contains(e.target as Node))) return;
       onCloseRef.current('viewport');
     };
     document.addEventListener('mousedown', onPointer, true);
@@ -84,6 +94,7 @@ export function ContextMenu({
     window.addEventListener('blur', onViewport);
     document.addEventListener('scroll', onViewport, true);
     return () => {
+      cancelled = true;
       document.removeEventListener('mousedown', onPointer, true);
       document.removeEventListener('touchstart', onPointer, true);
       window.removeEventListener('resize', onViewport);

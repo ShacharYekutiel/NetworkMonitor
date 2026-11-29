@@ -2,7 +2,7 @@
 // device, viewer sees only safe actions, Copy IP, Pause / Resume through the menu, Shift+F10 opens it on the
 // focused tree item, Esc closes it and focus returns to the item.
 import { expect, test, type Page } from '@playwright/test';
-import { BASE_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, treeDevice, uid, type Api, showTree } from '../lib/helpers';
+import { BASE_URL, VIEWER, apiAs, defaultGroupId, loginViaApi, treeDevice, uid, type Api, showTree, setPrefs } from '../lib/helpers';
 import { ensureViewer } from '../lib/lab';
 
 test.describe.configure({ mode: 'serial' });
@@ -173,7 +173,7 @@ test('Hebrew: translated and mirrored (opens to the left of the pointer)', async
 
 test('tree inside the ☰ sheet (not pinned): the menu opens and its dialogs work', async ({ page }) => {
   await loginViaApi(page, undefined, '/');
-  await page.evaluate(() => localStorage.setItem('netmon.menu.pinned', '0'));
+  await setPrefs(page, { 'menu.pinned': false }); // [prefs] in the account
   await page.reload();
   await page.getByTestId('menu-button').click();
   const inv = page.locator('#nm-menu').getByRole('tab').nth(1);
@@ -242,8 +242,11 @@ test('Home: right click a map node opens its menu', async ({ page }) => {
   await treeLoaded;
   const node = page.locator('a[data-node]').first();
   await expect(node).toBeVisible();
-  await node.click({ button: 'right' });
-  await expect(menu(page)).toBeVisible();
+  // the response is in; React Query stores it a moment later (a right click before that is a no-op)
+  await expect(async () => {
+    await node.click({ button: 'right' });
+    await expect(menu(page)).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
   await expect(menu(page).getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);

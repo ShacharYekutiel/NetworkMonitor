@@ -49,6 +49,9 @@
     "light": "Light",
     "dark": "Dark"
   },
+  "prefs": {
+    "saveFailed": "Could not save your view settings to your account; the previous setting is back."
+  },
   "live": {
     "open": "Live",
     "connecting": "Connecting…",
@@ -250,6 +253,8 @@
       "default": "built-in default (v2c, public)"
     },
     "communityDefaultHint": "Empty = \"public\"",
+    "inheritedFrom": "Inherited from group",
+    "defaultWarning": "this device uses the built-in default (v2c, community “public”) and has SNMP sensors. Set SNMP credentials on the device or on its group.",
     "unreadable": "Stored credentials cannot be decrypted — enter them again."
   },
   "secret": {
@@ -368,7 +373,8 @@
     "notification_sent": "Notification sent",
     "port_change": "Port change",
     "config_change": "Configuration change",
-    "new_device": "New device"
+    "new_device": "New device",
+    "sensor_flapping": "Sensor flapping"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",
@@ -935,6 +941,7 @@
     "silent": "Silent (no notification sound)"
   },
   "templates": {
+    "choosePlaceholder": "Choose a template…",
     "title": "Device templates",
     "subtitle": "Built-in sets of sensors. Applying a template adds only what is missing.",
     "none": "No templates.",
@@ -1660,7 +1667,8 @@
       "ifIndex": "ifIndex",
       "kind": "Kind",
       "connIp": "Connected IP",
-      "connName": "Name / neighbor"
+      "connName": "Name / neighbor",
+      "important": "Important"
     },
     "filter": "Filter ports",
     "filterPlaceholder": "Filter: port, alias, MAC, IP, hostname, vendor, neighbour…",
@@ -1788,12 +1796,14 @@
       "all": "All",
       "up": "Connected",
       "problem": "Problems",
-      "free": "Free"
+      "free": "Free",
+      "important": "Important"
     },
     "lagState": {
       "down": "LAG down",
       "degraded": "LAG degraded"
-    }
+    },
+    "importantWhy": "Important because"
   },
   "health": {
     "cpu": "CPU",
@@ -3554,7 +3564,7 @@
     },
     "hint": {
       "none": "No interface sensors are created.",
-      "important": "Uplinks, LAGs, trunks and IRF ports only (recommended).",
+      "important": "The ports marked important in Settings → Important ports (recommended): by default uplinks, LAGs, trunks and IRF ports.",
       "all": "An interface sensor for every port the template matches.",
       "choose": "Pick the ports yourself."
     },
@@ -3562,7 +3572,9 @@
       "uplink": "Uplink",
       "lag": "LAG",
       "trunk": "Trunk",
-      "irf": "IRF port"
+      "irf": "IRF port",
+      "description": "Description",
+      "marked": "Marked"
     },
     "hasSensor": "monitored",
     "hasSensorTitle": "This port already has an interface sensor",
@@ -4746,6 +4758,173 @@
       "done": "Cleanup finished. Rows deleted: {{n}}."
     }
   },
+  "noise": {
+    "title": "Sensor event noise",
+    "intro": "Status changes of polled sensors (ping, interfaces, SNMP, HTTP…) can flood the event log when a port or host keeps going up and down. These protections only decide which rows the event log shows: the sensor's current status updates immediately, and alerts are sent exactly as their rules say (a rule's delay still applies).",
+    "debounce": "Record a change only after it holds",
+    "debounceHint": "A change that reverts before the next check leaves no row in the event log (for example, one failed ping that recovers on the next poll).",
+    "polls": "Checks to wait",
+    "pollsHint": "1–10. A change back within this many checks is not recorded.",
+    "pollsErr": "Enter 1–10",
+    "minS": "Minimum hold (seconds)",
+    "minSHint": "0–3600. 0 = only the number of checks counts.",
+    "minSErr": "Enter 0–3600",
+    "example": "With a 60-second check interval, a change is recorded after about {{c}} seconds, once the next checks confirmed it; a change back within {{s}} seconds is not recorded.",
+    "flap": "Collapse flapping sensors into one event",
+    "flapHint": "A sensor that changes status {{n}} times within {{w}} minutes is flapping: its further changes are counted in one “flapping” event instead of a row each, until it stays quiet for {{q}} minutes.",
+    "sharedHint": "The same flapping definition is used for port flapping alerts.",
+    "alertsNote": "To see which sensors cause most of the changes:",
+    "noisyLink": "Noisiest sensors",
+    "showHidden": "Show hidden changes",
+    "hidden": {
+      "pending": "Waiting to hold",
+      "debounced": "Reverted quickly",
+      "flapping": "Part of flapping"
+    },
+    "flapTitle_one": "Flapping · {{count}} change",
+    "flapTitle_other": "Flapping · {{count}} changes",
+    "flapOngoing": "Keeps changing status ({{count}} changes so far), now {{status}}.",
+    "flapEnded": "Stopped flapping after {{count}} changes, now {{status}}."
+  },
+  "noisy": {
+    "title": "Noisiest sensors",
+    "show": "Noisiest sensors",
+    "intro": "The sensors with the most status changes, including changes hidden from the log. Access ports that go up and down with a PC usually top this list: leave them out when applying a template, or delete their sensors.",
+    "range": "Period",
+    "hours": {
+      "24": "24 hours",
+      "168": "7 days",
+      "720": "30 days"
+    },
+    "none": "No status changes in this period.",
+    "total_one": "{{count}} status change in total",
+    "total_other": "{{count}} status changes in total",
+    "sensor": "Sensor",
+    "changes": "Changes",
+    "hidden": "Hidden",
+    "share": "Share",
+    "status": "Status",
+    "flapping": "Flapping"
+  },
+  "noiseOv": {
+    "title": "Event log noise protection",
+    "intro": {
+      "sensor": "Override the global setting for this sensor only. “Inherit” follows the device, then its groups, then Settings.",
+      "device": "Applies to all sensors of this device that inherit. “Inherit” follows the group, its parent groups, then Settings.",
+      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Settings."
+    },
+    "mode": {
+      "inherit": "Inherit",
+      "on": "On",
+      "off": "Off"
+    },
+    "value": {
+      "on": "On",
+      "off": "Off"
+    },
+    "seconds_one": "{{count}} second",
+    "seconds_other": "{{count}} seconds",
+    "inheritValue": "Inherit ({{value}})",
+    "valueHint": "Empty = inherit.",
+    "now": "Now: {{value}} · {{source}}",
+    "source": {
+      "global": "global setting",
+      "sensor": "from sensor “{{name}}”",
+      "device": "from device “{{name}}”",
+      "group": "from group “{{name}}”",
+      "self": {
+        "sensor": "set on this sensor",
+        "device": "set on this device",
+        "group": "set on this group"
+      }
+    },
+    "key": {
+      "debounce": "Wait until a change holds",
+      "flap": "Collapse flapping",
+      "polls": "Checks to wait",
+      "minS": "Minimum hold"
+    },
+    "cardTitle": "Event log noise protection",
+    "cardHint": "A custom setting applies here instead of the global one (Settings › General › Sensor event noise).",
+    "edit": "Change…",
+    "tag": "Custom",
+    "column": "Protection",
+    "customTitle": "Debounce: {{debounce}} · Collapse flapping: {{flap}}",
+    "quick": "Protection…",
+    "quickLabel": "Noise protection for {{name}}",
+    "modalTitle": "Noise protection · {{name}}",
+    "bulk": {
+      "action": "Noise protection…",
+      "title_one": "Noise protection for 1 sensor",
+      "title_other": "Noise protection for {{count}} sensors",
+      "leave": "Leave unchanged",
+      "set": "Custom value",
+      "hint": "Event sensors (traps, syslog…) are skipped: the protection applies to polled sensors only.",
+      "pickOne": "Change at least one setting.",
+      "done_one": "Noise protection updated for 1 sensor.",
+      "done_other": "Noise protection updated for {{count}} sensors."
+    }
+  },
+  "importantPorts": {
+    "title": "Important ports",
+    "intro": "Important ports get link-down and flapping alerts when “Important ports only” is chosen, and are selected by default when a template creates interface sensors. Having an interface sensor no longer makes a port important by itself.",
+    "legacyNotice": "Ports with a critical interface sensor still count as important, as before the upgrade. After a template was applied to all ports, every port may count as important; clear this option to alert on uplinks, trunks and LAGs only.",
+    "criterion": {
+      "uplink": "Uplinks",
+      "lag": "LAGs and their member ports",
+      "trunk": "Trunk ports",
+      "irf": "IRF ports",
+      "critical_sensor": "Ports with a critical interface sensor (as before the upgrade)"
+    },
+    "hint": {
+      "uplink": "A switch, router or access point is connected (LLDP/CDP), or many MAC addresses are seen.",
+      "lag": "Link aggregation groups and the ports in them.",
+      "trunk": "Ports in trunk mode that carry several tagged VLANs.",
+      "irf": "The stacking ports of an HPE Comware IRF stack.",
+      "critical_sensor": "Link-down alerts only: any port whose interface sensor has impact “critical”."
+    },
+    "pattern": "Port description pattern",
+    "patternHint": "Ports whose description (ifAlias) matches this regular expression are important, e.g. uplink|server. Not case-sensitive; empty = off.",
+    "patternErr": "Not a supported regular expression (no backreferences or lookaround), at most 200 characters.",
+    "marksHint": "A single port can be marked important or not important in its port card (the device's Ports tab)."
+  },
+  "applyFilter": {
+    "title": "Filter ports",
+    "intro": "Choose the ports to monitor by VLAN, description, port mode or network neighbour, for example to leave out user (access) ports.",
+    "noData": "This device has no port inventory, so its VLANs, port modes and neighbours are unknown; only the description filter works.",
+    "includeVlans": "Only ports in VLANs",
+    "excludeVlans": "Leave out ports in VLANs",
+    "vlanErr": "VLAN numbers 1–4094 separated by commas; ranges like 100-110.",
+    "descrInclude": "Description matches",
+    "descrExclude": "Description does not match",
+    "regexErr": "Invalid regular expression",
+    "mode": "Port mode",
+    "modes": {
+      "any": "Any",
+      "access": "Access only",
+      "trunk": "Trunk only"
+    },
+    "neighbor": "Network neighbour (LLDP/CDP)",
+    "neighbors": {
+      "any": "Any",
+      "with": "With a neighbour",
+      "without": "Without a neighbour"
+    },
+    "select_one": "Select the matching port ({{count}})",
+    "select_other": "Select the {{count}} matching ports",
+    "reset": "Clear filter",
+    "preview": "Will get an interface sensor: {{will}} · Will not: {{wont}}"
+  },
+  "portImportance": {
+    "title": "Important port",
+    "auto": "Automatic",
+    "important": "Important",
+    "not": "Not important",
+    "autoImportant": "Important by the settings: {{reasons}}",
+    "autoNot": "Not important by the settings.",
+    "hint": "Important ports get link-down and flapping alerts under “Important ports only” and are selected by default when a template is applied. Nothing is changed on the device.",
+    "saved": "Port importance saved"
+  },
   "credMode": {
     "label": "Credentials",
     "groupLabel": "{{kind}} credentials of this group",
@@ -4763,7 +4942,9 @@
       "selfProfile": "Profile {{profile}}",
       "selfManual": "Manual",
       "groupProfile": "Inherited from group {{group}} · profile {{profile}}",
-      "groupManual": "Inherited from group {{group}} · manual"
+      "groupManual": "Inherited from group {{group}} · manual",
+      "profileSuffix": "profile {{profile}}",
+      "manualSuffix": "manual"
     },
     "profileLabel": "Connection profile",
     "chooseProfile": "Choose a profile…",
@@ -4786,6 +4967,24 @@
     "copyConfirmAction": "Copy and replace",
     "copyDone": "Copied from profile {{profile}}",
     "newNodeCopyHint": "Copy into manual is available after the first save."
+  },
+  "connTest": {
+    "snmp": {
+      "timeout": "SNMP test failed: no answer from the device before the timeout. Check that the device is reachable, that SNMP is enabled on it, and the port, version and community (a v1/v2c agent does not answer a wrong community).",
+      "auth": "SNMP test failed: the device rejected the credentials. Check the v3 user name, security level, protocols and keys.",
+      "unreachable": "SNMP test failed: the device cannot be reached (no route to it, the connection was refused, or the name does not resolve)."
+    },
+    "ssh": {
+      "timeout": "SSH test failed: no answer from the device before the timeout. Check the address, the port and any firewall on the way.",
+      "login_timeout": "SSH test failed: the device answered, but the login did not complete in time.",
+      "unreachable": "SSH test failed: the connection was refused or the device cannot be reached. Check the address and the port, and that SSH is enabled on the device.",
+      "auth": "SSH test failed: the device rejected the credentials. Check the user name and the password or private key.",
+      "enable": "SSH test failed: the login succeeded, but the enable password was rejected.",
+      "private_key": "SSH test failed: the private key cannot be read (wrong format or passphrase).",
+      "host_key": "SSH test failed: the device's host key differs from the pinned key. Check and accept the new key on the device page if the change is expected.",
+      "no_credentials": "SSH test failed: the saved credentials cannot be decrypted (the server's secret key changed). Enter them again.",
+      "prompt_timeout": "SSH test failed: the login succeeded, but the device did not show a command prompt in time."
+    }
   },
   "profiles": {
     "title": "Connection profiles",

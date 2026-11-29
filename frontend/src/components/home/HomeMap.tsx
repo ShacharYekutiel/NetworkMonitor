@@ -4,7 +4,17 @@ import { useEntityMenu } from '../treemenu/TreeContextMenu';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { MapStatus, OverviewMap, OverviewMapNode } from '../../api/premium';
-import { layoutMap, MAP_TILE, mapIcon, type MapIconKey } from '../../lib/homeMap';
+import {
+  labelWidths,
+  layoutMap,
+  mapFit,
+  MAP_CAPTION_MAX,
+  MAP_FIT_BELOW,
+  MAP_NAME_MAX,
+  MAP_TILE,
+  mapIcon,
+  type MapIconKey,
+} from '../../lib/homeMap';
 import {
   BoltIcon,
   BranchIcon,
@@ -81,13 +91,25 @@ export function nodeWords(n: OverviewMapNode, t: TFunction): { name: string; sub
   return { name, subtitle: n.subtitle };
 }
 
-function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
+function NodeTile({
+  n,
+  x,
+  y,
+  labelWidth = MAP_CAPTION_MAX,
+}: {
+  n: OverviewMapNode;
+  x: number;
+  y: number;
+  /** [1.7.0] the room for the name and caption (labelWidths): a longer text ends in an ellipsis */
+  labelWidth?: number;
+}) {
   const { t } = useTranslation();
   const menu = useEntityMenu();
   const Icon = ICON[mapIcon(n)];
   const bad = n.status !== 'up' && n.status !== 'unknown' && !!n.problem;
   const { name, subtitle } = nodeWords(n, t);
   const latin = !/[\u0590-\u05FF]/.test(name);
+  const caption = (bad ? n.problem : subtitle) || '';
   const body = (
     <>
       <span
@@ -100,15 +122,19 @@ function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
       </span>
       <b
         dir={latin ? 'ltr' : undefined}
-        className="max-w-[150px] truncate text-sm font-semibold leading-5 [font-family:var(--font-display)]"
+        title={name}
+        style={{ maxWidth: Math.min(MAP_NAME_MAX, labelWidth) }}
+        className="truncate text-sm font-semibold leading-5 [font-family:var(--font-display)]"
       >
         {name}
       </b>
       <small
         className={cx(
-          'inline-flex max-w-[160px] items-center gap-[5px] truncate text-xs leading-4',
+          'inline-flex items-center gap-[5px] truncate text-xs leading-4',
           bad ? 'text-ink' : 'text-ink-muted',
         )}
+        style={{ maxWidth: labelWidth }}
+        title={caption || undefined}
       >
         {bad && (
           <i
@@ -117,14 +143,15 @@ function NodeTile({ n, x, y }: { n: OverviewMapNode; x: number; y: number }) {
           />
         )}
         <span className="truncate" dir="auto">
-          {bad ? n.problem : subtitle}
+          {caption}
         </span>
       </small>
     </>
   );
   const cls =
     'group absolute grid -translate-x-1/2 justify-items-center gap-[3px] text-ink no-underline focus-visible:outline-offset-4';
-  const label = `${name}: ${(bad ? n.problem : subtitle) || ''} (${t(`status.${n.status}`)})`;
+  // the full name and caption, also where the visible label is shortened
+  const label = `${name}: ${caption} (${t(`status.${n.status}`)})`;
   const style = { left: x, top: y - MAP_TILE / 2 };
   if (n.ref)
     return (
@@ -162,24 +189,50 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
   const [ref, width] = useWidth<HTMLDivElement>();
   // Not set up yet (BUILD.md § 6b): only the main groups in a row, no lines, a quiet hint.
   const flat = !map.configured;
+  // [1.7.0] Phones: the map is laid out for the hero's own width and scaled down to fit it (no
+  // node cut at the card edge, no sideways scroll inside the card); wider heroes are unchanged.
+  const phone = width > 0 && width < MAP_FIT_BELOW;
   const layout = useMemo(() => {
-    const minWidth = Math.max(320, Math.min(width, 1040));
+    const minWidth = phone ? width : Math.max(320, Math.min(width, 1040));
     if (!flat) return layoutMap(map.nodes, map.links, { minWidth });
     const parents = new Set(map.nodes.map((n) => n.parent_id));
     const leaves = map.nodes
       .filter((n) => !parents.has(n.id) && n.kind !== 'internet')
       .map((n) => ({ ...n, parent_id: null }));
     return layoutMap(leaves, [], { minWidth, top: 150 });
-  }, [map, width, flat]);
+  }, [map, width, flat, phone]);
+  const { scale } = mapFit(layout, width);
+  const widths = useMemo(() => labelWidths(layout.nodes), [layout]);
   return (
     <div
       ref={ref}
       role="figure"
       aria-label={t('home.map.label')}
       data-testid="home-map"
-      className="relative overflow-x-auto [scrollbar-width:thin]"
+      data-fit={phone ? scale.toFixed(3) : undefined}
+      className={cx(
+        'relative',
+        phone ? 'overflow-hidden' : 'overflow-x-auto [scrollbar-width:thin]',
+      )}
+      style={phone ? { height: Math.ceil(layout.height * scale) } : undefined}
     >
-      <div className="relative mx-auto" style={{ width: layout.width, height: layout.height }}>
+      <div
+        className={cx('relative', !phone && 'mx-auto')}
+        style={
+          phone
+            ? {
+                // physical left / translate: the node coordinates are physical too (RTL included)
+                position: 'absolute',
+                top: 0,
+                left: '50%',
+                width: layout.width,
+                height: layout.height,
+                transform: `translateX(-50%) scale(${scale})`,
+                transformOrigin: 'top center',
+              }
+            : { width: layout.width, height: layout.height }
+        }
+      >
         {flat && (
           <div className="absolute inset-x-0 top-2 mx-auto grid max-w-[460px] justify-items-center gap-2 text-center text-ink-muted">
             <b className="text-[17px] font-semibold text-ink">{t('home.map.notSet')}</b>
@@ -230,7 +283,7 @@ export function HomeMap({ map, onSetup }: { map: OverviewMap; onSetup?: () => vo
           ))}
         </svg>
         {layout.nodes.map((p) => (
-          <NodeTile key={p.node.id} n={p.node} x={p.x} y={p.y} />
+          <NodeTile key={p.node.id} n={p.node} x={p.x} y={p.y} labelWidth={widths.get(p.node.id)} />
         ))}
       </div>
     </div>

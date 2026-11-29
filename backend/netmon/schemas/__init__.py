@@ -13,6 +13,11 @@ from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
+from netmon.schemas.noise import (  # noqa: F401 - re-exported
+    BulkEventNoiseIn,
+    EventNoiseIn,
+    NoiseSettingsMixin,
+)
 from netmon.schemas.phase3 import (
     ConfigBackupSettingsMixin,
     NewdevSettingsMixin,
@@ -86,8 +91,18 @@ class LoginIn(_In):
 class MePatch(_In):
     email: str | None = None
     language: Language | None = None
+    # [prefs] partial object merged key by key (null removes a key); whitelist and types in
+    # services/preferences.py. `preferences: null` = no change.
+    preferences: dict[str, Any] | None = None
 
     _e = field_validator("email")(lambda cls, v: _email(v))
+
+    @field_validator("preferences", mode="before")
+    @classmethod
+    def _prefs(cls, v: Any) -> Any:
+        from netmon.services.preferences import validate_patch
+
+        return None if v is None else validate_patch(v)
 
 
 class LogoutIn(_In):
@@ -192,6 +207,7 @@ class GroupCreate(_In):
     sort_order: int = 0
     dependency: DependencyIn | None = None
     ssh_credentials: SshCredentialsIn | None = None  # [3]
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
 
@@ -204,6 +220,7 @@ class GroupPatch(_In):
     sort_order: int | None = None
     dependency: DependencyIn | None = None
     ssh_credentials: SshCredentialsIn | None = None  # [3] null = inherit
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
 
@@ -266,6 +283,7 @@ class DeviceCreate(_In):
     config_backup: InventoryMode = "auto"
     config_backup_driver: str | None = Field(default=None, max_length=64)
     newdev_excluded_ports: list[int] = Field(default_factory=list, max_length=256)
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
 
@@ -291,6 +309,7 @@ class DevicePatch(_In):
     config_backup: InventoryMode | None = None
     config_backup_driver: str | None = Field(default=None, max_length=64)  # null = auto
     newdev_excluded_ports: list[int] | None = Field(default=None, max_length=256)
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
 
@@ -326,6 +345,7 @@ class SensorCreate(_In):
     # [severity] optional overrides (null = the mapping / event rule decides)
     severity_down: Severity | None = None
     severity_warning: Severity | None = None
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
 
 
 class SensorPatch(_In):
@@ -339,6 +359,7 @@ class SensorPatch(_In):
     impact: Impact | None = None  # [1.3]
     severity_down: Severity | None = None  # [severity] null clears the override
     severity_warning: Severity | None = None
+    event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
 
 
 class BulkImpactIn(_In):
@@ -625,6 +646,7 @@ class SettingsPut(
     Phase3CSettingsMixin,  # [3] reports / chat ack
     Phase3bSettingsMixin,  # [3b] assistant toggles and scalar keys
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
+    NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)

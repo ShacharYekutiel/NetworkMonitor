@@ -44,7 +44,8 @@ import {
 import { OptionCard } from '../components/kit';
 import { useAuth } from '../hooks/auth';
 import { useTree } from '../hooks/queries';
-import { useLocalState } from '../hooks/useLocalState';
+import { useAccountPref } from '../hooks/prefs';
+import { asBool, asId, readJson, writeJson, type PrefKey } from '../lib/prefs';
 import { useTheme } from '../hooks/theme';
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatRelative, formatValue } from '../lib/format';
@@ -703,6 +704,17 @@ function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void })
   );
 }
 
+/** A topology view option: the account value, adopting the earlier per-browser `netmon.<key>` once. */
+function topologyPref<T>(key: PrefKey, normalize: (v: unknown) => T | undefined) {
+  return {
+    normalize,
+    legacy: {
+      read: () => normalize(readJson(`netmon.${key}`)),
+      write: (v: T) => writeJson(`netmon.${key}`, v),
+    },
+  };
+}
+
 export function TopologyPage() {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
@@ -710,11 +722,29 @@ export function TopologyPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
-  const [groupId, setGroupId] = useLocalState<number | null>('netmon.topology.group', null);
-  const [includeStale, setIncludeStale] = useLocalState('netmon.topology.stale', true);
-  const [showTraffic, setShowTraffic] = useLocalState('netmon.topology.traffic', false);
-  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map
-  const [showNeighbors, setShowNeighbors] = useLocalState('netmon.topology.neighbors', true);
+  // [prefs] the view options follow the account (adopting this browser's old ones once)
+  const [storedGroupId, setGroupId] = useAccountPref<number | null>(
+    'topology.group',
+    null,
+    topologyPref('topology.group', asId),
+  );
+  const [includeStale, setIncludeStale] = useAccountPref(
+    'topology.stale',
+    true,
+    topologyPref('topology.stale', asBool),
+  );
+  const [showTraffic, setShowTraffic] = useAccountPref(
+    'topology.traffic',
+    false,
+    topologyPref('topology.traffic', asBool),
+  );
+  // [2b-2] unmanaged LLDP neighbours (servers, phones…) can crowd the map. [1.7.0] Hidden by
+  // default (user-facing access switches showed every PC); the choice follows the account.
+  const [showNeighbors, setShowNeighbors] = useAccountPref(
+    'topology.neighbors',
+    false,
+    topologyPref('topology.neighbors', asBool),
+  );
   const [positions, setPositions] = useState<Record<string, [number, number]>>({});
   const [resetToken, setResetToken] = useState(0);
   // bumped to fit the whole picture into the canvas (first open, filter change, arrange, "Fit")
@@ -729,17 +759,6 @@ export function TopologyPage() {
   const [resetting, setResetting] = useState(false);
   const [addDevice, setAddDevice] = useState<TopologyNeighborNode | null>(null);
 
-  const query = { group_id: groupId ?? undefined, include_stale: includeStale };
-  const g = useQuery({
-    queryKey: qk.topology(query),
-    queryFn: () => endpoints.topology(query),
-    placeholderData: keepPreviousData,
-  });
-  // A different filter is a different node set: start from the stored layout again.
-  useEffect(() => {
-    setPositions({});
-    setFitToken((x) => x + 1);
-  }, [groupId, includeStale, showNeighbors]);
   // Group names and tree order: unlinked devices are arranged (and captioned) by group.
   const tree = useTree();
   const groups = useMemo(() => {
@@ -749,6 +768,27 @@ export function TopologyPage() {
     );
     return m;
   }, [tree.data]);
+  // [prefs] a saved group that no longer exists means "all groups" (and is forgotten);
+  // until the tree is known the map waits rather than asking for a group that may be gone
+  const groupGone = storedGroupId !== null && !!tree.data && !groups.has(storedGroupId);
+  const groupId = groupGone ? null : storedGroupId;
+  const groupKnown = storedGroupId === null || !!tree.data || !!tree.error;
+  useEffect(() => {
+    if (groupGone) setGroupId(null);
+  }, [groupGone, setGroupId]);
+
+  const query = { group_id: groupId ?? undefined, include_stale: includeStale };
+  const g = useQuery({
+    queryKey: qk.topology(query),
+    queryFn: () => endpoints.topology(query),
+    placeholderData: keepPreviousData,
+    enabled: groupKnown,
+  });
+  // A different filter is a different node set: start from the stored layout again.
+  useEffect(() => {
+    setPositions({});
+    setFitToken((x) => x + 1);
+  }, [groupId, includeStale, showNeighbors]);
 
   const save = useMutation({
     mutationFn: (p: LayoutPosition[]) => endpoints.saveLayout(p),
@@ -1012,8 +1052,9 @@ export function TopologyPage() {
           </Card>
         </div>
       )}
-      {isAdmin && data && (
-        <AddLinkModal open={addLink} onClose={() => setAddLink(false)} graph={data} />
+      {/* the whole graph: a link to an unmanaged neighbour can be added while they are hidden */}
+      {isAdmin && g.data && (
+        <AddLinkModal open={addLink} onClose={() => setAddLink(false)} graph={g.data} />
       )}
       {isAdmin && <SuggestModal open={suggest} onClose={() => setSuggest(false)} />}
       {isAdmin && (

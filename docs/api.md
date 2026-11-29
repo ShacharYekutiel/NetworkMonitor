@@ -19,6 +19,11 @@ Items marked **[tree-move]** (moving devices and groups between groups, single a
 [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
 Items marked **[profiles]** (release 1.6.0: connection profiles for SNMP and SSH credentials) are specified in
 [§ Connection profiles](#profiles-connection-profiles).
+Items marked **[if-noise]** (sensor event debounce and flapping collapse, noisiest sensors, important-port
+criteria and per-port importance, apply-template port filters) are specified in
+[§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
+Items marked **[prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
+`preferences`) are specified in [§ Account UI preferences](#prefs-account-ui-preferences).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -109,7 +114,8 @@ included).
   - any other string → replace it.
 - The `*_set` keys are ignored on input.
 - A new credentials object (create, or switching from inherit) without `community` gets the default
-  `"public"`.
+  `"public"` — **[1.7.0]** for v1/v2c only: a v3 object has no community and always reports
+  `community_set: false` (a `"public"` stored by older versions is ignored).
 - **HTTP sensor headers:** `config.headers` of `http` sensors is returned with real values to admins only.
   Viewers get the header names with every value replaced by `"********"`.
 
@@ -260,7 +266,7 @@ sets the session cookie. Response `201`: `{"user": User}`.
 | `GET /api/auth/me` | viewer | — | `200 {"user": User}` |
 | `GET /api/auth/sessions` **[premium]** | viewer (browser session only) | — | `200 {"items": BrowserSession[]}`: the caller's signed-in browsers. See [§ Signed-in browsers](#premium-signed-in-browsers). |
 | `DELETE /api/auth/sessions/{id}` **[premium]** | viewer (browser session only) | — | `204`. Ends that session of the caller; `404 not_found` for an unknown or another user's id. |
-| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he"}` (any subset) | `200 {"user": User}` |
+| `PATCH /api/auth/me` | viewer | `{"email": "...", "language": "he", "preferences": {...}}` (any subset; **[prefs]** `preferences` is a partial object merged key by key, see [§ Account UI preferences](#prefs-account-ui-preferences)) | `200 {"user": User}` |
 | `POST /api/auth/change-password` | viewer | `{"current_password":"...","new_password":"..."}` | `204`. Increments `token_version` and re-issues the cookie. Wrong current password: `401 invalid_credentials`. |
 
 ### Users (admin)
@@ -3517,7 +3523,7 @@ type ProfileTestResult =
 | `K_profile_id: <id>` (no `K_credentials`) | `profile` → that profile (must exist: `422 validation_error`; must be of kind K: `422 profile_kind_mismatch`). The node's manual data, if any, is **kept dormant** (`K_has_saved_manual: true`); nothing of it is used while the reference exists |
 | `K_profile_id: <id>` and `K_credentials: null` | `profile` as above, and the node's manual / dormant data is **discarded** |
 | `K_profile_id: <id>` and a non-null `K_credentials` | `422 validation_error` (contradiction) |
-| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new SNMP object without `community` gets `"public"`; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
+| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new v1/v2c SNMP object without `community` gets `"public"`, a v3 one none; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
 | `K_credentials: null` (no `K_profile_id`, or `K_profile_id: null`) | `inherit`, **exactly as before**: the reference is removed **and** dormant manual data is discarded (the UI confirms when `K_has_saved_manual`) |
 | `K_profile_id: null` only | from `profile` with dormant data → `manual` with that data restored ("switch back to the saved manual settings"); from `profile` without dormant data → `inherit`; from `manual` or `inherit` → unchanged (never deletes manual data) |
 
@@ -3633,3 +3639,213 @@ There is no start-up repair (dormant data behind a reference is a normal state s
 socket (it carries no data). The client invalidates the profile queries **and** the group, device and tree
 queries (names and origins shown on group / device pages change on a rename or delete). Assigning a profile
 broadcasts `config.changed` for that group / device as for any edit.
+
+## [if-noise] Interface sensor event noise
+
+Improvements of existing behaviour (no feature toggle). Data model and algorithm:
+[data-model.md § [if-noise]](data-model.md#if-noise-interface-sensor-event-noise); upgrade:
+[production.md](production.md#interface-sensor-event-noise--behaviour-change-on-upgrade-170-migration-0020).
+
+**What is (and is not) affected.** Every status change of a polled sensor is still written to `events` at once, in
+the same transaction as the sensor, and handed to the alert engine, the dependency cascade, the rollup and the AI
+correlation at once. `sensor.update` (current status) is broadcast at once. What the two protections change is
+whether the row is **shown** in the event log (`GET /api/events`, a sensor's / device's events, the dashboard's
+recent events, the device timeline, the NOC screen) and when its `event.created` is sent. **Alert timing does not
+change**: a rule with `delay_s` 0 sends the DOWN as soon as the check fails, also for a change that is later hidden;
+a rule's own delay (and the port-flapping hold-down of 2b-3) is what keeps short blips from notifying, as before.
+
+### Settings keys (`GET/PUT /api/settings`, admin; ON by default — an upgrade changes behaviour)
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sensor_event_debounce_enabled` | bool | **true** | a status change is shown only after the next check(s) confirmed it; a change back before that hides both rows |
+| `sensor_event_debounce_polls` | int 1–10 | 1 | confirming checks needed; the hold = (polls + ½) × the sensor's interval (a change back within it is a blip; a change no check confirms is shown after the hold + check timeout + 5 s). With 1, one failed check that recovers on the next check leaves no row, and a real change is shown after the next check |
+| `sensor_event_debounce_min_s` | int 0–3600 | 0 | the hold is at least this many seconds (0 = only the polls count) |
+| `sensor_event_flap_enabled` | bool | **true** | a sensor with ≥ `flap_threshold` changes within `flap_window_min` is flapping: further changes are collapsed into one `sensor_flapping` event until it is quiet for `flap_quiet_min` |
+| `flap_threshold` / `flap_window_min` / `flap_quiet_min` | as [2b-3] | 5 / 10 / 15 | **one definition of flapping**, shared with port flapping; now also returned and writable outside the `flapping` feature |
+| `important_port_criteria` | `("uplink"\|"lag"\|"trunk"\|"irf"\|"critical_sensor")[]` | `["uplink","lag","trunk","irf"]` (an **upgraded** install: + `"critical_sensor"`) | which port properties make a port important; any subset (also `[]`); returned in canonical order without duplicates; other values → 422 |
+| `important_port_description_pattern` | string ≤ 200 | `""` | RE2 regular expression, case-insensitive, on the port description (`ifAlias`); a match makes the port important; `""` = off; backreferences / lookaround → 422 |
+
+Turning `sensor_event_debounce_enabled` OFF shows every row still in its hold at once (`event.created` each);
+turning `sensor_event_flap_enabled` OFF closes every open flapping episode (as when it settles). Both OFF: rows are
+written and shown exactly as before. Changes are audited as `settings.update`. These are the **global** values: a
+sensor, device or group override (next section) wins over them, so a sensor whose override says `on` keeps its held
+rows when the global switch is turned OFF.
+
+### Overrides per sensor / device / group (migration `0021`)
+Each protection is `inherit` / `on` / `off` per **sensor**, **device** and **group**, and the two debounce values can
+be overridden at each level too. The **first level that decides wins**: sensor → its device → the device's group →
+the parent groups (nearest first) → the global settings key above. `off` for a sensor means its changes are never
+pending / debounced / collapsed even while the global switch is ON; `on` means it is protected even while the global
+switch is OFF. Event sensors (trap / syslog / port_flap / config_backup / new_mac) are never affected.
+
+```ts
+type EventNoiseOverride = {           // stored on the item itself
+  debounce: "inherit" | "on" | "off"; // sensor_event_debounce_enabled
+  flap: "inherit" | "on" | "off";     // sensor_event_flap_enabled
+  debounce_polls: number | null;      // 1–10, null = inherit (sensor_event_debounce_polls)
+  debounce_min_s: number | null };    // 0–3600, null = inherit (sensor_event_debounce_min_s)
+type Resolved<T> = { value: T; source: "sensor" | "device" | "group" | "global";
+  source_id: number | null;           // the deciding sensor / device / group (null for global)
+  source_name: string | null };
+type EffectiveEventNoise = { debounce: Resolved<boolean>; flap: Resolved<boolean>;
+  debounce_polls: Resolved<number>; debounce_min_s: Resolved<number> };
+```
+- `Sensor`, `Device`, `Group` gain `event_noise: EventNoiseOverride` (default all `inherit` / null) and
+  `effective_event_noise: EffectiveEventNoise | null`. `effective_event_noise` is set by the sensor endpoints
+  (`GET /api/sensors`, `GET/POST/PATCH /api/sensors/{id}`, acknowledge), the device endpoints (`GET /api/devices`,
+  `GET/POST/PATCH /api/devices/{id}`) and the group endpoints (`GET /api/groups`, `GET/POST/PATCH /api/groups/{id}`);
+  it is `null` where a sensor is embedded elsewhere (dashboard, ports, ingest, chat acknowledge).
+- **Write**: `event_noise` in `POST`/`PATCH /api/sensors`, `/api/devices`, `/api/groups` — an object with any of the
+  four keys; an omitted key keeps the stored value; `debounce` / `flap` null or another value → 422; the values
+  outside their range → 422; unknown keys → 422. Event sensors ignore it (as their other polled-only fields). Audited
+  in `sensor.update` / `device.update` / `group.update` as `noise_debounce`, `noise_flap`, `noise_debounce_polls`,
+  `noise_debounce_min_s`.
+- `POST /api/sensors/bulk-event-noise` (admin) — `{"sensor_ids": [..1000], "event_noise": {…at least one key}}`;
+  omitted keys keep each sensor's value; event sensors are skipped; unknown ids → 422 (nothing changed). Returns
+  `{"updated": n}` (sensors that changed); one `sensor.update` audit row per changed sensor.
+- `GET /api/events/noisy-sensors` items gain `event_noise` (the sensor's own) and `effective_event_noise`.
+- **Takes effect at once**: every status change resolves the sensor's effective values. A change of an override, of a
+  device's group, of a group's parent (also `POST /api/tree/move`) or of the global keys releases at once what a
+  protection that is now OFF for a sensor was holding back — its `pending` rows are shown (`event.created` each), its
+  open flapping episode is settled — exactly as turning the global switch OFF does. Turning a protection ON never
+  hides rows that are already shown. Stored in the database: survives a restart.
+
+### Events
+`Event` gains (`GET /api/events`, `GET /api/sensors/{id}/events`, WebSocket):
+```ts
+type Event = { /* as before */
+  kind: /* as before */ | "sensor_flapping";
+  noise: "pending" | "debounced" | "flapping" | null;   // null = shown in the event log
+  flap_count: number | null;     // sensor_flapping: changes in the episode
+  flap_last: string | null;      // sensor_flapping: the last change
+  flap_end: string | null };     // sensor_flapping: when it settled (null = still flapping)
+```
+- `status_change` rows: `noise` `pending` (in its hold, shown when the hold is over), `debounced` (reverted within
+  the hold, never shown by default), `flapping` (collapsed into the sensor's `sensor_flapping` row).
+- `sensor_flapping` rows (one per episode, `noise` null): `sensor_*` / `device_*` as the sensor, `old_status` null,
+  `new_status` = the sensor's latest status, `time` = the change that started the episode, message
+  `"<sensor> is flapping (<n> changes, threshold window <w> min), now <status>"`, when settled
+  `"<sensor> stopped flapping after <n> changes, now <status>"` (the UI shows its own text from the fields).
+
+Query parameter **`noise`** on `GET /api/events` and `GET /api/sensors/{id}/events`: `hide` (default — rows with
+a non-null `noise` are left out, also from `total`), `include` (every row), `only` (only those rows); any other
+value → 422.
+
+`GET /api/events/noisy-sensors` (viewer) — `hours` 1–720 (24), `limit` 1–100 (20):
+```json
+{"hours": 24, "total_changes": 18140, "items": [{"sensor_id": 7, "sensor_name": "GE1/0/12", "sensor_type":
+ "snmp_interface", "status": "up", "device_id": 3, "device_name": "sw-floor2", "changes": 412, "shown": 6,
+ "hidden": 406, "last_change": "2026-11-24T10:02:00Z", "flapping": true,
+ "event_noise": {"debounce": "inherit", "flap": "inherit", "debounce_polls": null, "debounce_min_s": null},
+ "effective_event_noise": {"debounce": {"value": true, "source": "global", "source_id": null, "source_name": null},
+  "flap": {…}, "debounce_polls": {…}, "debounce_min_s": {…}}}]}
+```
+The sensors with the most `status_change` rows in the period (shown and hidden), noisiest first; `hidden` counts
+`debounced` + `flapping`; `flapping` = an open episode.
+
+### Important ports and per-port importance
+`Port` (`GET /api/devices/{id}/ports`, port detail) — `important_reasons` may also hold `"description"` (the
+description pattern matches) and `"marked"` (the user marked it important); it lists only the reasons that
+**count** under `important_port_criteria`, and `important` = any. New `importance_override: boolean | null`.
+
+`PUT /api/devices/{id}/ports/{if_index}/importance` (admin) — `{"important": true | false | null}`: `true` the port
+is always important, `false` never (also not for link-down / flapping alerts, whatever the criteria), `null` back
+to the criteria. Stored in `port_importance_overrides`, never sent to the device. Returns the `Port`; `404` unknown
+device or port (needs a port inventory row); `422` a missing or non-boolean value. Audit `switch_port.update`
+(`changes: {"importance_override": [old, new]}`); WebSocket `ports.updated`.
+
+Where importance is used: the link-down / flapping scope `important` (ingest `PortInfo`), the apply-template
+default selection (`interfaces: "important"`) and `/apply-template/interfaces`, and the default impact of a new
+interface sensor. `critical_sensor` (ports whose `snmp_interface` sensor has impact `critical`) applies to the
+link-down / flapping scope only — it was the pre-upgrade meaning that made every port with a sensor important.
+
+### Apply template: port filter data
+`GET /api/devices/{id}/apply-template/interfaces` items gain (from the stored port inventory; `null` when the list
+comes from a live SNMP enumeration because the device has no port inventory):
+```ts
+{ mode: "access" | "trunk" | null; pvid: number | null; untagged_vlans: number[] | null;
+  tagged_vlans: number[] | null; has_neighbor: boolean | null }   // an LLDP/CDP neighbour on the port
+```
+New query parameter `refresh` (bool, default `true`): `false` never starts the bounded port inventory run of a
+device without inventory (the dialog's preview count for "Important ports" / "All ports" uses it; "Choose ports"
+keeps the 1.3 behaviour). `important` / `reasons` follow the criteria and overrides above. The dialog filters on these client-side (VLAN
+include / exclude lists, description include / exclude regular expressions, port mode, has a neighbour) and sends
+the resulting ifIndex list as `interfaces` (unchanged request contract). The default choice stays
+`"important"`; "All ports" and a manual list remain available.
+
+### WebSocket
+| type | data | When / who |
+|---|---|---|
+| `event.created` | `Event` | a shown row: at once when no protection hides it, else when its hold is over (its `time` is the real change time), a `sensor_flapping` row when an episode starts, a hidden change shown when an episode settles in another status; all |
+| `event.updated` | `Event` | a `sensor_flapping` row's count / latest status / end changed; all |
+| `sensor.severity` | as [severity] | also sent for a change whose row is hidden (its `event.created` would have carried the severity); all |
+
+## [prefs] Account UI preferences
+
+The view options of the UI are stored **in the account**, so they follow the user between computers and browsers
+(before account preferences each browser kept its own in localStorage). Data model:
+[data-model.md § [prefs]](data-model.md#prefs-userspreferences); upgrade:
+production.md, the "Upgrade and rollback" section of the release that brings `[prefs]`.
+
+**`User.preferences`** — only on the **caller's own** user object: `POST /api/setup`, `POST /api/auth/login`,
+the SSO sign-ins (Kerberos / OIDC), `GET` / `PATCH /api/auth/me` and the WebSocket `hello`. An object of the keys
+below that the account has set; a key that is absent means "not chosen": the UI uses its default. Only known keys
+with valid values are returned. **Never about another user**: `GET /api/users`, `GET` / `POST` / `PATCH
+/api/users/{id}` and every other place that serialises a user omit the field (not even the admin's own row in the
+users API carries it).
+
+```ts
+type User = { /* … */ preferences?: Record<string, unknown> };  // [prefs] own user object only
+```
+
+**`PATCH /api/auth/me` `{"preferences": {...}}`** — any role (viewers too) and any source (local, LDAP, OIDC):
+it is the caller's own account, as for `language`. Only the caller's own preferences can be changed;
+`PATCH /api/users/{id}` ignores `preferences`.
+
+- **Partial, merged key by key** in one statement: keys not in the object keep their value; a key set to `null`
+  is removed (back to the UI default; removing an absent key is a no-op). Two tabs changing different keys at
+  the same time do not overwrite each other; for the same key the last write wins. A value that is an object
+  (`tree.expanded`, `ports.columns`, `table.<id>`) is replaced as a whole, not deep-merged.
+- `"preferences": null`, `{}` or no `preferences` = no change. It can be combined with `email` / `language`.
+- **Strict validation** against a whitelist with types (one place: `backend/netmon/services/preferences.py`):
+  an unknown key or a wrong type → `422 validation_error`, `details[].loc` = `["body", "preferences"]`, and
+  **nothing** in the request is applied. After the merge the account may hold at most 30 `table.*` keys and the
+  stored object at most 32 KiB (JSON) → else `422 validation_error`, nothing changes.
+- **Not audited**: a preference change writes no audit row (it is a view option, and a toggle per row would
+  flood the audit log). `email` / `language` changes in the same request are still audited as `user.update`.
+- Response: `200 {"user": User}` with the merged `preferences`.
+
+| Key | Type | UI default (absent) | What |
+|---|---|---|---|
+| `theme` | `"system"` \| `"light"` \| `"dark"` | `"system"` | colour scheme |
+| `topology.neighbors` | boolean | `false` | topology map: show unmanaged neighbours |
+| `topology.stale` | boolean | `true` | topology map: show stale links |
+| `topology.traffic` | boolean | `false` | topology map: traffic overlay |
+| `topology.group` | integer id ≥ 1 | all groups | topology map: group filter. A group that no longer exists shows all groups (no error) and the UI removes the key |
+| `logs.live` | boolean | `false` | syslog / traps live tail (shared by both views) |
+| `sensor.history_range` | `"1h"` \| `"24h"` \| `"7d"` \| `"30d"` | `"24h"` | sensor page chart range |
+| `menu.pinned` | boolean | `false` | ☰ menu docked as a side panel |
+| `menu.tab` | `"screens"` \| `"inventory"` | `"screens"` | ☰ menu tab |
+| `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
+| `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
+| `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
+
+`col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
+
+**UI behaviour.** A change shows at once; quick changes are sent as one `PATCH` (one request in flight at a time);
+a failed request puts the previous value back, with at most one failure toast per page session. A window that regains focus re-reads
+`GET /api/auth/me`, so two browsers converge. Preferences never block rendering: a failed request leaves the
+defaults / the last known values. **One-time adoption per browser:** the first time a signed-in user opens a
+screen that uses a key in a browser, that browser's earlier localStorage value is copied into the account
+**only if the account has no value for that key**. The key is marked as adopted (localStorage
+`netmon.prefs.adopted.<user id>`) only once that `PATCH` succeeded, or at once when there is nothing to copy (the
+account already has a value, or the browser none); afterwards the browser value is never read again for that user.
+If the `PATCH` fails, the browser value stays on screen and the next page load offers it again. **Theme:** the browser also keeps the last known
+theme (`netmon.theme`) purely as a render hint, so the first paint and the login page (no account yet) have the
+right colours; once signed in the account value wins (the language works the same way with `netmon.lang`).
+
+**Kept per browser** (not preferences): the session cookie; `sessionStorage` `netmon.sso.skip` (no automatic
+Kerberos sign-in right after a logout), `netmon.kiosk.token` and `netmon.ack.token` (credentials of the NOC screen
+and of an acknowledge link); the theme / language render hints above and the adoption markers.
+

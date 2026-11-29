@@ -134,6 +134,49 @@ and SIEM forwarding still see every message. Migration `0018` adds three columns
 rewrite) and one empty partial index; a rollback to the previous image keeps working on the migrated database
 (its INSERT leaves the new columns at their defaults); `netmon migrate --to 0016` removes them.
 
+### Interface sensor event noise — behaviour change on upgrade (1.7.0, migration `0020`)
+
+Two protections of the **event log** are **ON by default, also after an upgrade** (*Settings → General → Sensor
+event noise*; turning one off restores the old behaviour and shows what it held back):
+
+- **Record a change only after it holds** (`sensor_event_debounce_enabled`, `sensor_event_debounce_polls` = 1,
+  `sensor_event_debounce_min_s` = 0): a status change of a polled sensor (ping, interface, SNMP, HTTP, …) appears in
+  the event log once the next check confirmed it (one check interval later), with its real time. A change back
+  before that (one failed poll that recovers on the next poll) leaves no row in the log.
+- **Collapse flapping sensors** (`sensor_event_flap_enabled`; `flap_threshold` 5 changes within `flap_window_min`
+  10 min, settled after `flap_quiet_min` 15 min — the same definition as port flapping): further changes of a
+  flapping sensor are counted in one "flapping" event instead of a row each; when it settles the log ends in the
+  sensor's real status.
+
+**Not changed:** the sensor's current status (real time), and **alerts** — they are sent exactly as before (a rule's
+`delay_s` and the port-flapping hold-down are still what keep blips out of notifications). Every change is still
+stored: *Events → Show hidden changes* shows them, and *Events → Noisiest sensors* lists the sensors with the most
+changes (the access ports to leave out). Reports and availability use every change. Anything that reads the
+`events` table directly sees the new `noise` column (NULL = shown).
+
+**Important ports only.** Before, a port with a critical interface sensor always counted as important for
+link-down / flapping alerts, so after a template created sensors on all ports, every port could be important. The
+criteria are now a choice (*Settings → General → Important ports*: uplinks, LAGs, trunks, IRF ports, a description
+pattern, and per port "important / not important" in the port card). **An upgraded install keeps the old rule**
+(`important_port_criteria` includes `critical_sensor`, written by migration `0020`), so no alert silently stops; the
+card shows a notice — clear "Ports with a critical interface sensor" to alert on uplinks / trunks / LAGs only. A new
+install starts without it.
+
+**Apply template** has a port filter (VLAN include / exclude, description, port mode, LLDP/CDP neighbour) with a
+count of the ports that will / will not get sensors; the default choice is still "Important ports".
+
+Migration `0020` adds five NULL columns to `events` (no rewrite), two empty partial indexes, the table
+`port_importance_overrides` and, on an existing install, the settings row above. Rollback: the previous image works
+on the migrated database (hidden rows show as ordinary rows there); `netmon migrate --to 0019` removes everything
+(flapping rows deleted).
+
+**Per sensor / device / group (migration `0021`).** Each protection can also be set to *Inherit* / *On* / *Off* for a
+single sensor, a device or a group (sensor and device forms, group form, *Noisiest sensors → Protection…*, the
+sensor bulk bar), and the debounce values too; the first level that decides wins (sensor → device → group → parent
+groups → *Settings*). The sensor / device / group page shows the effective value and where it comes from when it is
+not the global setting. Migration `0021` adds four columns to `groups`, `devices` and `sensors` (`inherit` / NULL:
+no rewrite, every sensor keeps following *Settings* after the upgrade); `netmon migrate --to 0020` removes them.
+
 ## Phase 3: flows, config backup, SSO, reports, chat acknowledge
 
 Everything new is **off** after the upgrade and is turned on in *Settings → Features*. The only server-side items are
@@ -513,6 +556,101 @@ minor > warning > info:
   on are classified when it is turned on; their history stays without a severity.
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
+
+## [1.7.0] Upgrade and rollback (read before deploying)
+
+1.7.0 = 1.6.0 (connection profiles, section below) + interface sensor event noise (debounce, flapping collapse,
+important-port criteria) and its per-sensor / device / group overrides. Details: "Interface sensor event noise —
+behaviour change on upgrade" above. Also **[prefs]**: the UI view options are stored in the user's account instead of
+each browser (below).
+
+**What changes on upgrade** (from 1.6.0; an install still on 1.5.1 can go straight to 1.7.0, which then runs `0019` of
+the connection profiles first, see its section below). Nothing to do before deploying. At the first start 1.7.0 runs
+migrations `0020`, `0021` and `0022` (plain DDL with NULL / constant defaults: no table rewrite; the two new CHECK
+constraints of `events` are validated with one scan of that table, under its lock, during the start; `0022` adds
+`users.preferences jsonb NOT NULL DEFAULT '{}'`). The gitops deploy takes its `pre-deploy-<rev>-<ts>.dump` first, as
+for every image change. The database image (TimescaleDB 2.32.1) is not changed by 1.7.0.
+
+**Defaults: the same for new and upgraded installs** (code defaults in `netmon/services/settings.py`; no migration
+writes them):
+- `sensor_event_debounce_enabled` = on, `sensor_event_debounce_polls` = 1, `sensor_event_debounce_min_s` = 0: a
+  status change of a polled sensor appears in the event log one check interval later, once the next check confirmed
+  it; a one-poll blip leaves no visible row.
+- `sensor_event_flap_enabled` = on (with the existing `flap_threshold` 5 / `flap_window_min` 10 /
+  `flap_quiet_min` 15 of port flapping): further changes of a flapping sensor are counted in one "flapping" event.
+- `important_port_description_pattern` = "" (off); no port marked important / not important.
+- Overrides (migration `0021`): every group, device and sensor = *Inherit* (`noise_debounce` / `noise_flap` =
+  `inherit`, values NULL), so every sensor follows *Settings* after the upgrade.
+
+So the **event log** of an upgraded install changes at once (fewer rows; *Events → Show hidden changes* shows them
+all). **Alerts do not change**: notifications, the sensor's current status, reports and availability use every change
+exactly as before.
+
+**Topology map: unmanaged neighbours hidden by default.** On *Map* the checkbox "Show unmanaged neighbours" (Hebrew
+"הצגת שכנים לא מנוהלים") now starts **off**: on user-facing access switches it showed every PC. The choice is
+remembered in the user's account (**[prefs]**, below; before: per browser, `localStorage` key
+`netmon.topology.neighbors`): a new user starts with the neighbours hidden; a choice a browser already stored is
+copied into the account the first time (if the account has none), so ticked stays ticked. Nothing is
+deleted: ticking the box shows them again, and *Add link* still offers a neighbour as the second end while they are
+hidden. A rollback to 1.6.0 brings back its default (shown) only for browsers that never stored a choice.
+
+**Important ports: different for new and upgraded installs** (`important_port_criteria`):
+- **Upgraded install**: migration `0020` writes `["uplink", "lag", "trunk", "irf", "critical_sensor"]` when the
+  `settings` table already has a row (every install that has started once has at least `impact_backfill_version`).
+  `critical_sensor` keeps the pre-upgrade link-down / port-flapping alert scope: a port with a `critical` interface
+  sensor still counts as important, so **no link-down alert silently stops**. *Settings → General → Important ports*
+  shows a notice; clearing "Ports with a critical interface sensor" is the operator's choice.
+- **New install** (empty `settings` at migration time): no row is written, the code default
+  `["uplink", "lag", "trunk", "irf"]` applies (without `critical_sensor`).
+- A value saved later in *Settings* wins in both cases; the migration never overwrites an existing key.
+
+**UI preferences follow the account (migration `0022`).** The theme, the topology map options (unmanaged
+neighbours, stale links, traffic, group), the logs live tail, the sensor chart range, the ☰ menu (docked, tab), the
+inventory tree's open nodes, the port list columns, the column order / widths of the data tables and the assistant
+chat model are saved in the user's account and follow the user to every computer and browser (full list:
+[api.md § [prefs]](api.md#prefs-account-ui-preferences)). What users see:
+- Nothing is lost on upgrade: the first time a user opens a screen in a browser after the upgrade, that browser's
+  old choice is copied into the account **only if the account has none yet**; after that the browser's old value is
+  not used again. So the first browser a user opens decides; other browsers then show the same.
+- The *unmanaged neighbours* option of the topology map is now **off by default** (see above; a user who had chosen
+  it keeps it through the copy above).
+- Viewers and Active Directory / single sign-on users have their own preferences too. Changing a preference writes no
+  audit row. Kept per browser (not preferences): the sign-in session, the NOC screen and acknowledge-link tokens, and
+  the last theme / language as a hint for the first paint and the login page.
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.7.0, healthy; `alembic_version` `0022`); in the app *Settings →
+General → Sensor event noise* (both on) and *Important ports* (on an upgraded install "Ports with a critical interface
+sensor" is ticked).
+
+**Rollback to 1.6.0.** Revert only `release.env` (as in the 1.6.0 rollback (b) below). 1.6.0 starts on the migrated
+database without migrating (one WARNING "The database is at migration 0022, which this version does not know …
+Starting without migrating") and works on it: the new columns are NULL / have defaults and are ignored; connection
+profiles and their assignments are untouched. What differs under 1.6.0: rows the event log hid (`events.noise` set)
+and the `sensor_flapping` rows show as ordinary rows, and the important-port criteria and overrides have no effect
+(1.6.0's own rule applies: critical interface sensor = important). The UI preferences go back to each browser's
+localStorage (1.7.0 left the old browser values in place, so a browser shows what it showed before the upgrade;
+choices made under 1.7.0 stay in the account and are not visible in 1.6.0). Deploying 1.7.0 again later continues on
+the same data (no migration runs twice). As with every rollback onto a newer schema, 1.6.0 skips its start-up secrets
+synchronisation ([1.4.2]) while the database is at `0022`.
+
+Removing the 1.7.0 schema is optional and only possible **with the 1.7.0 image** (1.6.0 does not know `0020`–`0022`:
+"No such revision"), with the app stopped, **before** the revert:
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer                     # no drift repair while the app is stopped
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0019
+# merge the revert of "Deploy v1.7.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.6.0
+```
+`--to 0019` drops `users.preferences` (`0022`, the saved UI preferences are lost), the overrides columns (`0021`), the
+five `events` columns, the `sensor_flapping` rows, the table `port_importance_overrides` and the settings row
+`important_port_criteria` (`0020`); the schema is then exactly the 1.6.0 schema (connection profiles kept;
+`secret.key` is not needed for this step). Settings keys written by 1.7.0 (`sensor_event_*`,
+`important_port_description_pattern`) stay in `settings` and are ignored by 1.6.0. Going further back to 1.5.1 is the
+1.6.0 rollback below, done with the 1.7.0 image (`--to 0018` passes through `0019`). To go back to the pre-upgrade
+data instead, restore the `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is
+lost).
 
 ## [1.6.0] Upgrade and rollback (connection profiles)
 

@@ -20,8 +20,8 @@ const keys: string[] = [];
 const unlinked: string[] = [];
 
 async function openMap(page: Page, user = ADMIN) {
-  await page.addInitScript((g) => localStorage.setItem('netmon.topology.group', JSON.stringify(g)), groupId);
-  await loginViaApi(page, user, '/topology');
+  // [prefs] the group filter is an account preference
+  await loginViaApi(page, user, '/topology', { prefs: { 'topology.group': groupId } });
   await expect(page.locator('main canvas').first()).toBeVisible();
   await expect.poll(async () => (await probe(page))?.nodes.length ?? 0, { timeout: 15_000 }).toBe(keys.length);
 }

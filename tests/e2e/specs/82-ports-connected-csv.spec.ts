@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { Api, apiAs, loginViaApi } from '../lib/helpers';
+import { Api, apiAs, loginViaApi, setPrefs } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { T, devicePorts, ensurePortLab, openPorts, portOf, type PortLab } from '../lib/lab2b2';
 import { shot13 } from '../lib/lab13';
@@ -24,14 +24,15 @@ test.beforeAll(async () => {
   lab = await ensurePortLab(admin);
 });
 
-test.afterEach(async ({ page }) => {
-  await page.evaluate(() => { try { localStorage.removeItem('netmon.ports.columns'); localStorage.removeItem('netmon.ports.columns.known'); } catch { /* */ } }).catch(() => {});
+test.afterEach(async () => {
+  await setPrefs(admin.ctx, { 'ports.columns': null }); // [prefs] in the account
 });
 
 test('API: important / reasons, connected {count, first}, neighbour name + mgmt address', async () => {
   const aos = await devicePorts(admin, lab.aos.id);
   const p1 = portOf(aos, 1);
-  expect(p1).toMatchObject({ important: false, important_reasons: [] });
+  // [if-noise] an access port; the shared port lab marks it important explicitly (lib/lab2b2 ensurePortLab)
+  expect(p1).toMatchObject({ important: true, important_reasons: ['marked'], importance_override: true });
   expect(p1.connected).toMatchObject({ count: 1, first: { mac: '00:50:56:01:00:01', ip: '10.0.0.11', hostname: 'pc-reception.lan' } });
   const p2 = portOf(aos, 2);
   expect(p2.connected.count).toBe(2);
@@ -52,7 +53,9 @@ test('API: important / reasons, connected {count, first}, neighbour name + mgmt 
 
 test('list view: IP and Name / neighbor columns by default (also for a stored pre-1.3 column choice)', async ({ page }) => {
   await loginViaApi(page);
-  // a column choice saved by 1.2 (no "known" key): the new default columns are added once
+  // a column choice saved by 1.2 (no "known" key) in this browser: adopted into the account once
+  // ([prefs]) and the new default columns are added once
+  await setPrefs(page, { 'ports.columns': null });
   await page.evaluate(() => {
     localStorage.setItem('netmon.ports.columns', JSON.stringify(['status', 'vlan', 'connected']));
     localStorage.removeItem('netmon.ports.columns.known');

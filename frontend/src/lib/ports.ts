@@ -315,6 +315,7 @@ export function filterPorts(
 
 export type PortColumn =
   | 'status'
+  | 'important' // [1.7.0]
   | 'connected'
   | 'connIp' // [1.3]
   | 'connName' // [1.3]
@@ -336,6 +337,7 @@ export type PortColumn =
 /** Every choosable column in display order (Port is always shown first and sticky). */
 export const PORT_COLUMNS: PortColumn[] = [
   'status',
+  'important',
   'connected',
   'connIp',
   'connName',
@@ -357,6 +359,7 @@ export const PORT_COLUMNS: PortColumn[] = [
 ];
 export const DEFAULT_COLUMNS: PortColumn[] = [
   'status',
+  'important',
   'connIp',
   'connName',
   'vlan',
@@ -369,7 +372,9 @@ export const COLUMNS_KEY = 'netmon.ports.columns';
 /** [1.3] the columns that existed when the choice was saved (new default columns are added once) */
 export const COLUMNS_KNOWN_KEY = 'netmon.ports.columns.known';
 /** Columns of releases before 1.3 (stored choices without COLUMNS_KNOWN_KEY). */
-const LEGACY_COLUMNS: PortColumn[] = PORT_COLUMNS.filter((c) => c !== 'connIp' && c !== 'connName');
+const LEGACY_COLUMNS: PortColumn[] = PORT_COLUMNS.filter(
+  (c) => c !== 'connIp' && c !== 'connName' && c !== 'important',
+);
 
 /** [1.3] Hidden on narrow screens (the IP is shown in the Name cell there). */
 export const COLUMN_HIDE_CLASS: Partial<Record<PortColumn, string>> = {
@@ -411,6 +416,48 @@ export function saveColumns(
     storage?.setItem(COLUMNS_KNOWN_KEY, JSON.stringify(PORT_COLUMNS));
   } catch {
     /* storage blocked or full: the choice lasts for this page only */
+  }
+}
+
+/**
+ * [prefs] The column choice as the account keeps it (`ports.columns`): the shown columns
+ * and the columns that existed when it was saved (a new default column is added once).
+ */
+export type StoredPortColumns = { shown: PortColumn[]; known: PortColumn[] };
+
+export function asPortColumns(v: unknown): StoredPortColumns | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const o = v as { shown?: unknown; known?: unknown };
+  const shown = normalizeColumns(o.shown);
+  const known = normalizeColumns(o.known);
+  return shown && known ? { shown, known } : undefined;
+}
+
+/** The columns to show for a stored choice (none = the built-in set). */
+export function resolveColumns(s: StoredPortColumns | undefined): PortColumn[] {
+  if (!s) return DEFAULT_COLUMNS;
+  const added = DEFAULT_COLUMNS.filter((c) => !s.known.includes(c));
+  return added.length ? (normalizeColumns([...s.shown, ...added]) ?? s.shown) : s.shown;
+}
+
+export function storePortColumns(cols: PortColumn[]): StoredPortColumns {
+  return { shown: normalizeColumns(cols) ?? DEFAULT_COLUMNS, known: [...PORT_COLUMNS] };
+}
+
+/** This browser's earlier per-browser choice (undefined when it never made one). */
+export function legacyPortColumns(
+  storage: Pick<Storage, 'getItem'> | null = safeStorage(),
+): StoredPortColumns | undefined {
+  try {
+    const raw = storage?.getItem(COLUMNS_KEY);
+    if (!raw) return undefined;
+    const shown = normalizeColumns(JSON.parse(raw));
+    if (!shown) return undefined;
+    const knownRaw = storage?.getItem(COLUMNS_KNOWN_KEY);
+    const known = (knownRaw ? normalizeColumns(JSON.parse(knownRaw)) : null) ?? LEGACY_COLUMNS;
+    return { shown, known };
+  } catch {
+    return undefined;
   }
 }
 

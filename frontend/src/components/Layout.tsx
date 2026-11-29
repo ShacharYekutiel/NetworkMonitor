@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { DOCK_MIN_WIDTH, useMinWidth } from '../hooks/media';
 import { useSensorTypes } from '../hooks/queries';
-import { readMenuTab, readPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
+import { useAccountPref } from '../hooks/prefs';
+import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
+import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
 import { MenuPanel } from './shell/MenuPanel';
-import { ShellContext } from './shell/shellContext';
+import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
 import { cx } from './ui';
@@ -23,6 +26,7 @@ export function isTreePage(pathname: string): boolean {
 }
 
 const MENU_ID = 'nm-menu';
+const asMenuTab = asEnum<MenuTab>(['screens', 'inventory']);
 
 function reducedMotion(): boolean {
   return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -37,29 +41,48 @@ export function Layout() {
   useSensorTypes(); // [1.3.1] named value maps for enum value texts everywhere
   const location = useLocation();
   const navType = useNavigationType();
-  const [pinned, setPinnedState] = useState(readPinned);
+  // [prefs] docked / sheet and the tab follow the account
+  const [pinnedPref, setPinnedState] = useAccountPref('menu.pinned', false, {
+    normalize: asBool,
+    legacy: { read: () => legacyPinned(), write: (p) => writePinned(p) },
+  });
+  // [1.7.0] below the tablet breakpoint the menu is always the drawer: a docked menu would leave
+  // the page a narrow strip. The preference itself is kept (and applies again on a wide screen).
+  const canDock = useMinWidth(DOCK_MIN_WIDTH);
+  const pinned = pinnedPref && canDock;
+  const pinnedRef = useRef(pinned);
+  pinnedRef.current = pinned;
   const [open, setOpen] = useState(false);
-  const [tab, setTabState] = useState<MenuTab>(readMenuTab);
+  const [tab, setTabState] = useAccountPref<MenuTab>('menu.tab', 'screens', {
+    normalize: asMenuTab,
+    legacy: { read: () => legacyMenuTab(), write: (t) => writeMenuTab(t) },
+  });
 
-  const setPinned = useCallback((p: boolean) => {
-    setPinnedState(p);
-    writePinned(p);
-    if (!p) setOpen(false);
-  }, []);
-  const setTab = useCallback((t: MenuTab) => {
-    setTabState(t);
-    writeMenuTab(t);
-  }, []);
+  const setPinned = useCallback(
+    (p: boolean) => {
+      pinnedRef.current = p;
+      setPinnedState(p);
+      if (!p) setOpen(false);
+    },
+    [setPinnedState],
+  );
+  const setTab = setTabState;
   const close = useCallback(() => setOpen(false), []);
 
   const shell = useMemo(
     () => ({
       openMenu: (t?: MenuTab) => {
         if (t) setTab(t);
-        if (!readPinned()) setOpen(true);
+        if (!pinnedRef.current) setOpen(true);
+      },
+      closeMenu: () => {
+        // a pinned menu stays (and keeps its focus); the sheet hands focus to the ☰ button first
+        if (pinnedRef.current) return;
+        focusMenuButton(MENU_ID);
+        close();
       },
     }),
-    [setTab],
+    [setTab, close],
   );
 
   // A page change closes the sheet (a pinned menu stays).
@@ -110,6 +133,7 @@ export function Layout() {
               tab={tab}
               onTab={setTab}
               onPin={setPinned}
+              canPin={canDock}
               onClose={close}
             />
           )}
@@ -153,6 +177,7 @@ export function Layout() {
                 tab={tab}
                 onTab={setTab}
                 onPin={setPinned}
+                canPin={canDock}
                 onClose={close}
               />
             </>

@@ -58,6 +58,7 @@ import {
 import { MaintenanceWindowModal } from '../Maintenance';
 import { AddSensorModal, EditSensorModal } from '../SensorForms';
 import { ApplyTemplateModal } from '../Templates';
+import { useShell } from '../shell/shellContext';
 import { useToast } from '../toast';
 import { ConfirmDialog, cx } from '../ui';
 import { ContextMenu, type CloseReason, type ContextMenuEntry } from './ContextMenu';
@@ -369,6 +370,7 @@ export function TreeMenuProvider({ children }: { children: ReactNode }) {
 function TreeMenuProviderInner({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
   const mover = useTreeMove();
+  const shell = useShell();
   const { isAdmin } = useAuth();
   const { features } = useFeatures();
   const sensorTypes = useSensorTypes();
@@ -565,23 +567,35 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
     run(entry, target);
   };
 
+  // [1.7.0] A dialog opened from the menu sheet's tree closes the sheet (a pinned menu stays): the
+  // dialog gets the whole window, and the sheet is not left open behind it.
+  const openDialog = (d: Dialog) => {
+    shell.closeMenu();
+    setDialog(d);
+  };
+
   const run = (entry: TreeMenuItem, target: TreeMenuTarget) => {
     const a = entry.action;
     if (a === 'open') return navigate(targetPath(target));
-    if (a === 'moveSelected' && mover) return mover.openPicker(selectedRefs(mover.selection));
-    if (a === 'moveTo' && mover && target.kind !== 'sensor')
+    if (a === 'moveSelected' && mover) {
+      shell.closeMenu();
+      return mover.openPicker(selectedRefs(mover.selection));
+    }
+    if (a === 'moveTo' && mover && target.kind !== 'sensor') {
+      shell.closeMenu();
       return mover.openPicker([
         target.kind === 'group'
           ? { kind: 'group', id: target.group.id }
           : { kind: 'device', id: target.device.id },
       ]);
+    }
     if (target.kind === 'group') {
       const g = target.group;
       switch (a) {
         case 'addDevice':
-          return setDialog({ kind: 'addDevice', groupId: g.id });
+          return openDialog({ kind: 'addDevice', groupId: g.id });
         case 'addSubgroup':
-          return setDialog({ kind: 'addSubgroup', groupId: g.id });
+          return openDialog({ kind: 'addSubgroup', groupId: g.id });
         case 'pauseAll':
         case 'resumeAll': {
           const enable = a === 'resumeAll';
@@ -598,14 +612,14 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
           return;
         }
         case 'maintenance':
-          return setDialog({ kind: 'maintenance', scope: 'group', id: g.id, name: g.name });
+          return openDialog({ kind: 'maintenance', scope: 'group', id: g.id, name: g.name });
         case 'discovery':
           if (entry.arg !== undefined) runDiscovery.mutate(entry.arg);
           return;
         case 'edit':
-          return setDialog({ kind: 'editGroup', groupId: g.id });
+          return openDialog({ kind: 'editGroup', groupId: g.id });
         case 'delete':
-          return setDialog({
+          return openDialog({
             kind: 'deleteGroup',
             groupId: g.id,
             name: g.name,
@@ -628,9 +642,9 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
         case 'tabConfig':
           return navigate(`/devices/${d.id}?tab=config`);
         case 'addSensor':
-          return setDialog({ kind: 'addSensor', deviceId: d.id });
+          return openDialog({ kind: 'addSensor', deviceId: d.id });
         case 'applyTemplate':
-          return setDialog({ kind: 'applyTemplate', deviceId: d.id });
+          return openDialog({ kind: 'applyTemplate', deviceId: d.id });
         case 'runAll': {
           const list = runnableSensors(d, isPassive);
           void runBulk(
@@ -645,9 +659,9 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
         case 'resume':
           return deviceEnabled.mutate({ id: d.id, enabled: a === 'resume' });
         case 'maintenance':
-          return setDialog({ kind: 'maintenance', scope: 'device', id: d.id, name: d.name });
+          return openDialog({ kind: 'maintenance', scope: 'device', id: d.id, name: d.name });
         case 'explain':
-          if (entry.arg !== undefined) setDialog({ kind: 'explain', sensorId: entry.arg });
+          if (entry.arg !== undefined) openDialog({ kind: 'explain', sensorId: entry.arg });
           return;
         case 'copyIp':
         case 'copyName':
@@ -657,9 +671,9 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
           );
           return;
         case 'edit':
-          return setDialog({ kind: 'editDevice', deviceId: d.id });
+          return openDialog({ kind: 'editDevice', deviceId: d.id });
         case 'delete':
-          return setDialog({
+          return openDialog({
             kind: 'deleteDevice',
             deviceId: d.id,
             name: d.name,
@@ -676,16 +690,16 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
       case 'resume':
         return sensorEnabled.mutate({ id: s.id, enabled: a === 'resume' });
       case 'acknowledge':
-        return setDialog({
+        return openDialog({
           kind: 'ack',
           sensor: { id: s.id, name: s.name, device_name: target.device.name },
         });
       case 'explain':
-        return setDialog({ kind: 'explain', sensorId: s.id });
+        return openDialog({ kind: 'explain', sensorId: s.id });
       case 'edit':
-        return setDialog({ kind: 'editSensor', sensorId: s.id });
+        return openDialog({ kind: 'editSensor', sensorId: s.id });
       case 'delete':
-        return setDialog({
+        return openDialog({
           kind: 'deleteSensor',
           sensorId: s.id,
           name: s.name,

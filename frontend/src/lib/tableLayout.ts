@@ -1,5 +1,5 @@
 // Data tables: column order and widths chosen by the user (drag a header, drag its edge), kept per
-// browser and per table. Pure helpers (unit-tested in tableLayout.test.ts); the hook and the header
+// account (before: per browser) and per table. Pure helpers (unit-tested in tableLayout.test.ts); the hook and the header
 // cells live in components/kitTable.tsx.
 
 export type ColumnSpec = {
@@ -50,18 +50,38 @@ export function isResizable(c: ColumnSpec): boolean {
   return !c.fixed;
 }
 
+/** [prefs] Column ids and widths the account accepts (backend services/preferences.py). */
+const COLUMN_ID = /^[A-Za-z][A-Za-z0-9_.-]{0,47}$/;
+export const MAX_LAYOUT_COLUMNS = 40;
+export const MAX_COLUMN_WIDTH = 4000;
+
+/** A layout from the account or storage; anything malformed reads as "no choice". */
+export function normalizeLayout(raw: unknown): TableLayout {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return EMPTY_LAYOUT;
+  const v = raw as Partial<Record<keyof TableLayout, unknown>>;
+  const order = Array.isArray(v.order)
+    ? v.order
+        .filter((x): x is string => typeof x === 'string' && COLUMN_ID.test(x))
+        .slice(0, MAX_LAYOUT_COLUMNS)
+    : [];
+  const widths: Record<string, number> = {};
+  if (v.widths && typeof v.widths === 'object')
+    for (const [k, w] of Object.entries(v.widths).slice(0, MAX_LAYOUT_COLUMNS))
+      if (COLUMN_ID.test(k) && typeof w === 'number' && Number.isFinite(w) && w > 0)
+        widths[k] = Math.min(MAX_COLUMN_WIDTH, Math.max(24, Math.round(w)));
+  return { order, widths };
+}
+
+export function isEmptyLayout(l: TableLayout): boolean {
+  return !l.order.length && !Object.keys(l.widths).length;
+}
+
 /** Reads a stored layout; anything malformed reads as "no choice". */
 export function loadLayout(tableId: string, storage: Store | null = safeStorage()): TableLayout {
   try {
     const raw = storage?.getItem(layoutKey(tableId));
     if (!raw) return EMPTY_LAYOUT;
-    const v = JSON.parse(raw) as Partial<TableLayout>;
-    const order = Array.isArray(v.order) ? v.order.filter((x) => typeof x === 'string') : [];
-    const widths: Record<string, number> = {};
-    if (v.widths && typeof v.widths === 'object')
-      for (const [k, w] of Object.entries(v.widths))
-        if (typeof w === 'number' && Number.isFinite(w) && w > 0) widths[k] = Math.round(w);
-    return { order, widths };
+    return normalizeLayout(JSON.parse(raw));
   } catch {
     return EMPTY_LAYOUT;
   }

@@ -31,6 +31,7 @@ import {
   Input,
   Loading,
   Modal,
+  ModalActions,
   Notice,
   PageHeader,
   Select,
@@ -397,11 +398,12 @@ export function ProfileModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, profile]);
   // The dialog can open before the tree has loaded: the select then shows the first group while
-  // the state stayed null, and Save did nothing (seen as an E2E spec 15 failure). Take the first
-  // group once it is there, as the "New scan" card does.
+  // the state stayed null, and Save did nothing (no request, no message; seen as an E2E spec 15
+  // failure). A new profile takes the first group once the tree is there, as the "New scan" card does.
   useEffect(() => {
-    if (open && groupId === null && tree.data?.groups.length) setGroupId(tree.data.groups[0].id);
-  }, [open, groupId, tree.data]);
+    if (open && !profile && groupId === null && tree.data?.groups.length)
+      setGroupId(tree.data.groups[0].id);
+  }, [open, profile, groupId, tree.data]);
 
   const m = useMutation({
     mutationFn: (body: DiscoveryProfileInput) =>
@@ -534,12 +536,12 @@ export function ProfileModal({
           </div>
         </fieldset>
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

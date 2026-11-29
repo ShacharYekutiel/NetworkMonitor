@@ -7,7 +7,8 @@ from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import Text, cast, func, select, text, update
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.exc import IntegrityError
 
 from netmon.api.common import commit_or_conflict
@@ -23,7 +24,7 @@ from netmon.api.deps import (
     feature_on,
     request_audit_ctx,
 )
-from netmon.api.errors import ApiError, not_found
+from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.models import Group, User
 from netmon.schemas import (
     ChangePasswordIn,
@@ -35,6 +36,7 @@ from netmon.schemas import (
     UserPatch,
 )
 from netmon.services import audit
+from netmon.services import preferences as preferences_svc
 from netmon.services import security as security_svc
 from netmon.services import sessions as sessions_svc
 from netmon.services import settings as settings_svc
@@ -49,7 +51,7 @@ from netmon.services.auth import (
     set_session_cookie,
     verify_password,
 )
-from netmon.services.serialize import iso, now_utc, page, user_out
+from netmon.services.serialize import iso, me_out, now_utc, page, user_out
 
 router = APIRouter()
 
@@ -65,7 +67,7 @@ def _client_ip(request: Request, rt: RT) -> str:
 
 
 def _login_response(request: Request, rt: RT, user: User, status: int = 200) -> JSONResponse:
-    resp = JSONResponse({"user": user_out(user)}, status_code=status)
+    resp = JSONResponse({"user": me_out(user)}, status_code=status)
     set_session_cookie(resp, session_token(rt, user), _secure(request, rt))
     return resp
 
@@ -481,7 +483,7 @@ async def end_session(
 
 @router.get("/api/auth/me")
 async def me(user: Viewer) -> dict:
-    return {"user": user_out(user)}
+    return {"user": me_out(user)}
 
 
 def _ldap_managed(what: str) -> ApiError:
@@ -503,9 +505,27 @@ async def patch_me(body: MePatch, user: Viewer, session: DB, ctx: Audit) -> dict
     changes = audit.diff(before, _user_values(user))
     if changes:
         await audit.record(session, ctx, "user.update", _user_entity(user), changes)
+    if body.preferences:
+        # [prefs] merged in one statement (two tabs toggling different keys at once do not
+        # overwrite each other); not audited (a UI view option, not account data)
+        to_set, to_remove = preferences_svc.split_patch(body.preferences)
+        merged = await session.scalar(
+            update(User)
+            .where(User.id == user.id)
+            .values(
+                preferences=User.preferences.op("||")(cast(to_set, JSONB)).op("-")(
+                    cast(to_remove, ARRAY(Text))
+                )
+            )
+            .returning(User.preferences)
+            .execution_options(synchronize_session=False)
+        )
+        if err := preferences_svc.validate_stored(merged or {}):
+            await session.rollback()
+            raise validation_error(["body", "preferences"], err)
     await session.commit()
     await session.refresh(user)
-    return {"user": user_out(user)}
+    return {"user": me_out(user)}
 
 
 @router.post("/api/auth/change-password", status_code=204)

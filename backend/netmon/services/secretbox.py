@@ -135,6 +135,31 @@ def open_with(key: str | None, obj: Any, fields: Iterable[str], owner: str) -> t
     return out, unreadable
 
 
+def keep_unreadable(
+    new: Any, old: Any, fields: Iterable[str], owner: str, given: Callable[[str], Any]
+) -> Any:
+    """[1.7.0] `new` (a sealed object about to be stored over `old`) keeps every encrypted secret
+    of `old` that cannot be decrypted with the current key and that the request did not set
+    (`given(field)` is None): opening it gave None, and storing that would silently drop the
+    secret (an undecryptable community would become the "public" default). Only a value the
+    user enters (or an explicit "" clear) replaces it."""
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return new
+    out = dict(new)
+    for f in fields:
+        enc = old.get(f + ENC)
+        if not enc or f in old or given(f) is not None:
+            continue
+        if not _empty(out.get(f)) or out.get(f + ENC):
+            continue
+        try:
+            _dec(_KEY, enc, owner, f)
+        except crypto.DecryptError:
+            out[f + ENC] = enc
+            out.pop(f, None)
+    return out
+
+
 def seal_with(key: str, obj: Any, fields: Iterable[str], owner: str, keep_plaintext: bool) -> Any:
     """Plain object -> stored object: every non-empty secret field gets its encrypted copy;
     the plaintext field is kept (`keep_plaintext`, the 1.4.2 default) or removed."""

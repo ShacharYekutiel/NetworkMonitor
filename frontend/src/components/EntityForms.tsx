@@ -22,8 +22,20 @@ import {
   dependencyToInput,
   useDeviceNames,
 } from './Dependency';
+import { NoiseOverrideFields } from './noise/NoiseOverride';
+import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
 import { useToast } from './toast';
-import { Button, Checkbox, ErrorBox, Field, Input, Modal, Select, Textarea } from './ui';
+import {
+  Button,
+  Checkbox,
+  ErrorBox,
+  Field,
+  Input,
+  Modal,
+  ModalActions,
+  Select,
+  Textarea,
+} from './ui';
 
 export function GroupSelect({
   value,
@@ -79,10 +91,13 @@ export function GroupFormModal({
   const [sortOrder, setSortOrder] = useState('0');
   const [dep, setDep] = useState<DependencyInput>(dependencyInputFrom(null));
   const creds = useNodeCredentials(group, open);
+  const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
+  const noiseErr = noiseFormErrors(noise);
   const deviceName = useDeviceNames();
 
   useEffect(() => {
     if (!open) return;
+    setNoise(noiseFormFrom(group?.event_noise));
     setDep(dependencyInputFrom(group?.dependency));
     setName(group?.name ?? '');
     setParent(group ? group.parent_id : (parentId ?? null));
@@ -120,6 +135,9 @@ export function GroupFormModal({
       // [profiles] a kind is sent only when the user changed it (api.md § Groups and devices)
       ...creds.patch(),
     };
+    if (noiseErr.polls || noiseErr.minS) return;
+    const eventNoise = noiseFormToInput(noise, group?.event_noise); // [if-noise] only changes
+    if (eventNoise) body.event_noise = eventNoise;
     m.mutate(body);
   };
 
@@ -160,18 +178,30 @@ export function GroupFormModal({
           <SshCredentialsPicker state={creds} forGroup nodeName={group?.name ?? name} />
         </SshSection>
         <DependencyEditor value={dep} onChange={setDep} forGroup />
+        <NoiseOverrideFields
+          value={noise}
+          onChange={setNoise}
+          level="group"
+          selfId={group?.id}
+          effective={group?.effective_event_noise}
+        />
         <ErrorBox error={m.error} context={{ deviceName }} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="submit"
             variant="primary"
             busy={m.isPending}
-            disabled={(dep.mode === 'device' && dep.device_id === null) || !creds.valid}
+            disabled={
+              (dep.mode === 'device' && dep.device_id === null) ||
+              !creds.valid ||
+              noiseErr.polls ||
+              noiseErr.minS
+            }
           >
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
@@ -213,6 +243,8 @@ export function DeviceFormModal({
   const [sources, setSources] = useState('');
   const [backupMode, setBackupMode] = useState<BackupMode>('auto');
   const [driver, setDriver] = useState('');
+  const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
+  const noiseErr = noiseFormErrors(noise);
   const { features } = useFeatures();
   const showSources = features.traps || features.syslog;
   const srcList = parseList(sources);
@@ -234,8 +266,15 @@ export function DeviceFormModal({
     setSources((device?.source_addresses ?? []).join('\n'));
     setBackupMode(device?.config_backup ?? 'auto');
     setDriver(device?.config_backup_driver ?? '');
+    setNoise(noiseFormFrom(device?.event_noise));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, device, groupId]);
+  // Opened before the tree had loaded, the target group stayed empty and Save stayed disabled:
+  // the first group becomes the default as soon as the tree is there (as the discovery profile).
+  useEffect(() => {
+    if (open && group === null && !device && groupId === undefined && tree?.groups.length)
+      setGroup(tree.groups[0].id);
+  }, [open, group, device, groupId, tree]);
 
   const m = useMutation({
     mutationFn: (body: DeviceInput) =>
@@ -274,6 +313,10 @@ export function DeviceFormModal({
     if (backupMode !== (device?.config_backup ?? 'auto')) body.config_backup = backupMode;
     if ((driver || null) !== (device?.config_backup_driver ?? null))
       body.config_backup_driver = driver || null;
+    // [if-noise] event-log noise protection: only the keys that changed
+    if (noiseErr.polls || noiseErr.minS) return;
+    const eventNoise = noiseFormToInput(noise, device?.event_noise);
+    if (eventNoise) body.event_noise = eventNoise;
     // [2b-3] sent only while traps/syslog are on (the field is hidden otherwise)
     if (showSources) {
       if (srcErr) return;
@@ -379,6 +422,13 @@ export function DeviceFormModal({
             ))}
           </ul>
         )}
+        <NoiseOverrideFields
+          value={noise}
+          onChange={setNoise}
+          level="device"
+          selfId={device?.id}
+          effective={device?.effective_event_noise}
+        />
         <InventoryFields
           device={device}
           portInventory={portInv}
@@ -404,7 +454,7 @@ export function DeviceFormModal({
           </fieldset>
         )}
         <ErrorBox error={m.error} context={{ deviceName }} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="submit"
@@ -414,12 +464,14 @@ export function DeviceFormModal({
               group === null ||
               (dep.mode === 'device' && dep.device_id === null) ||
               (showSources && srcErr) ||
-              !creds.valid
+              !creds.valid ||
+              noiseErr.polls ||
+              noiseErr.minS
             }
           >
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

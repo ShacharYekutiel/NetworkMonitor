@@ -76,8 +76,11 @@ import type {
   HistoryRange,
   Language,
   NmEvent,
+  NoisySensorsResponse,
+  EventNoiseOverride,
   NotificationChannel,
   Page,
+  Port,
   Role,
   Sensor,
   SensorType,
@@ -169,6 +172,8 @@ export type GroupInput = {
   dependency?: DependencyInput;
   /** [3] null = inherit */
   ssh_credentials?: SshCredentialsInput | null;
+  /** [if-noise] omitted keys are unchanged */
+  event_noise?: Partial<EventNoiseOverride>;
   /** [profiles] see api.md § Groups and devices (mode table) */
   snmp_profile_id?: number | null;
   ssh_profile_id?: number | null;
@@ -195,6 +200,8 @@ export type DeviceInput = {
   config_backup?: BackupMode;
   config_backup_driver?: string | null;
   newdev_excluded_ports?: number[];
+  /** [if-noise] omitted keys are unchanged */
+  event_noise?: Partial<EventNoiseOverride>;
   /** [profiles] */
   snmp_profile_id?: number | null;
   ssh_profile_id?: number | null;
@@ -214,6 +221,8 @@ export type SensorInput = {
   /** [severity] overrides (null clears) */
   severity_down?: Severity | null;
   severity_warning?: Severity | null;
+  /** [if-noise] omitted keys are unchanged */
+  event_noise?: Partial<EventNoiseOverride>;
 };
 
 export type EventQuery = {
@@ -230,6 +239,8 @@ export type EventQuery = {
   severity?: string;
   /** [severity] time (default) | severity */
   sort?: 'time' | 'severity';
+  /** [if-noise] hide (default) | include | only: debounced / flapping changes */
+  noise?: 'hide' | 'include' | 'only';
   page?: number;
   page_size?: number;
 };
@@ -378,8 +389,15 @@ export const endpoints = {
       skipAuthRedirect: true,
     }),
   me: () => api.get<{ user: User }>('/auth/me', undefined, { skipAuthRedirect: true }),
-  updateMe: (body: { email?: string | null; language?: Language }) =>
-    api.patch<{ user: User }>('/auth/me', body),
+  updateMe: (
+    body: {
+      email?: string | null;
+      language?: Language;
+      /** [prefs] merged key by key; null removes a key */
+      preferences?: Record<string, unknown>;
+    },
+    opts?: { keepalive?: boolean },
+  ) => api.patch<{ user: User }>('/auth/me', body, opts),
   login: (username: string, password: string) =>
     api.post<{ user: User }>('/auth/login', { username, password }, { skipAuthRedirect: true }),
   /** [1.4.1] ends this session server-side; `everywhere` ends every session of the user */
@@ -462,6 +480,14 @@ export const endpoints = {
 
   // events
   events: (q: EventQuery) => api.get<Page<NmEvent>>('/events', q),
+  /** [if-noise] sensors with the most status changes */
+  bulkEventNoise: (sensor_ids: number[], event_noise: Partial<EventNoiseOverride>) =>
+    api.post<{ updated: number }>('/sensors/bulk-event-noise', { sensor_ids, event_noise }),
+  noisySensors: (hours: number) =>
+    api.get<NoisySensorsResponse>('/events/noisy-sensors', { hours, limit: 20 }),
+  /** [if-noise] true / false = the user's choice, null = back to the criteria */
+  setPortImportance: (deviceId: number, ifIndex: number, important: boolean | null) =>
+    api.put<Port>(`/devices/${deviceId}/ports/${ifIndex}/importance`, { important }),
 
   // notifications
   channels: () => api.get<Page<NotificationChannel>>('/notification-channels', { page_size: 1000 }),
@@ -492,10 +518,11 @@ export const endpoints = {
   ) =>
     api.post<ApplyTemplateResult>(`/devices/${deviceId}/apply-template`, { template_id, ...opts }),
   /** [1.3] interfaces an snmp_interfaces entry would cover, with importance */
-  applyTemplateInterfaces: (deviceId: number, template_id: string) =>
-    api.get<ApplyInterfacesResponse>(`/devices/${deviceId}/apply-template/interfaces`, {
-      template_id,
-    }),
+  applyTemplateInterfaces: (deviceId: number, template_id: string, refresh = true) =>
+    api.get<ApplyInterfacesResponse>(
+      `/devices/${deviceId}/apply-template/interfaces`,
+      refresh ? { template_id } : { template_id, refresh: false },
+    ),
   /** [template-switch] the device's sensors this template replaces */
   applyTemplateReplaces: (deviceId: number, template_id: string) =>
     api.get<ReplaceCandidatesResponse>(`/devices/${deviceId}/apply-template/replaces`, {

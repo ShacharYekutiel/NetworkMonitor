@@ -1,7 +1,8 @@
 // [profiles] Upgrade check for release 1.6.0 (docs/connection-profiles.md § QA scenario 11 and the downgrade
 // materialisation; data-model.md § [profiles] Migration 0019). The running database is taken DOWN to the 1.5
-// head (0018: `netmon migrate --to 0018` with the server stopped) and the restart upgrades it to 0019 again,
-// exactly as an operator's upgrade does. Existing manual and inherited credentials must behave the same afterwards
+// head (0018: `netmon migrate --to 0018` with the server stopped) and the restart upgrades it to the head again,
+// exactly as an operator's upgrade does. Since 1.7.0 the way down also passes the noise / preferences revisions
+// (0022 -> 0019) and the way up re-applies them (an "existing install" upgrade of 0020). Existing manual and inherited credentials must behave the same afterwards
 // (a device polled through its group's manual SNMP still polls), and nodes that referenced a profile before the
 // downgrade keep working credentials as "manual" (the profile's value wins over dormant manual data).
 //

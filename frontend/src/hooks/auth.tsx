@@ -12,7 +12,10 @@ import { setUnauthorizedHandler, isApiError } from '../api/client';
 import { endpoints } from '../api/endpoints';
 import type { Language, User } from '../api/types';
 import { setLanguage, storedLanguage } from '../i18n';
+import { clearSignedInCache } from '../lib/prefs';
 import { writeSkip } from '../lib/sso';
+import { PrefsProvider } from './prefs';
+import { ThemeAccountSync } from './theme';
 
 export type BootState = 'loading' | 'setup' | 'anonymous' | 'authenticated' | 'error';
 
@@ -28,6 +31,11 @@ type AuthCtx = {
   logout: (everywhere?: boolean) => Promise<void>;
   /** Session expired or was revoked. */
   expire: () => void;
+  /**
+   * [1.7.0] Signed out by the user (logout): the login page must not send the next account
+   * back to the page the previous one was on (it may not even have access to it).
+   */
+  loggedOut: boolean;
   setupRequired: () => void;
   retry: () => void;
 };
@@ -40,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [bootError, setBootError] = useState<unknown>(null);
   const [bootKey, setBootKey] = useState(0);
+  const [loggedOut, setLoggedOut] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -79,6 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [bootKey]);
 
   const expire = useCallback(() => {
+    // [1.7.0] what this browser cached for the account (the theme paint hint) goes with it
+    clearSignedInCache();
     setUserState(null);
     qc.clear();
     setState((s) => (s === 'setup' ? s : 'anonymous'));
@@ -89,7 +100,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(null);
   }, [expire]);
 
+  const keepPrefs = useCallback(
+    (u: User) =>
+      setUserState((prev) =>
+        u.preferences === undefined && prev?.id === u.id
+          ? { ...u, preferences: prev.preferences }
+          : u,
+      ),
+    [],
+  );
+
   const signedIn = useCallback((u: User) => {
+    setLoggedOut(false);
     setUserState(u);
     setLanguage(u.language);
     setState('authenticated');
@@ -104,6 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         /* ignore */
       }
+      setLoggedOut(true);
       expire();
     },
     [expire],
@@ -116,18 +139,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isAdmin: user?.role === 'admin',
       bootError,
       signedIn,
-      setUser: setUserState,
+      // [prefs] a User from the users API carries no preferences: keep the account's
+      setUser: keepPrefs,
       logout,
       expire,
+      loggedOut,
       setupRequired: () => setState('setup'),
       retry: () => {
         setState('loading');
         setBootKey((k) => k + 1);
       },
     }),
-    [state, user, bootError, signedIn, logout, expire],
+    [state, user, bootError, signedIn, keepPrefs, logout, expire, loggedOut],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {/* [prefs] the account's UI preferences (and the theme that follows them) */}
+      <PrefsProvider user={user} setUser={setUserState}>
+        <ThemeAccountSync />
+        {children}
+      </PrefsProvider>
+    </Ctx.Provider>
+  );
 }
 
 async function applyPreLoginLanguage(): Promise<void> {

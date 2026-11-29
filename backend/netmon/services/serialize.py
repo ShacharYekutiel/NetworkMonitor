@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netmon.poller.sensor_types import SENSOR_TYPES
+from netmon.services.preferences import clean as _prefs_clean
 from netmon.services.status import Inventory, empty_counts
 
 SNMP_FIELDS = [
@@ -52,6 +53,13 @@ def user_out(u: Any) -> dict[str, Any]:
     }
 
 
+def me_out(u: Any) -> dict[str, Any]:
+    """[prefs] The caller's own `User`: with `preferences`. Only for responses about the
+    signed-in user (login, setup, SSO, GET/PATCH /api/auth/me, the WebSocket hello); the users API
+    and anything else about another user use `user_out`, which never carries them."""
+    return {**user_out(u), "preferences": _prefs_clean(getattr(u, "preferences", None))}
+
+
 def snmp_out(
     creds: dict[str, Any] | None, kind: str | None = None, row_id: int | None = None
 ) -> dict[str, Any] | None:
@@ -66,13 +74,16 @@ def snmp_out(
         return bool(creds.get(name) or creds.get(name + secretbox.ENC))
 
     unreadable = bool(kind) and secretbox.snmp_unreadable(creds, kind or "", row_id)
+    version = creds.get("version", "v2c")
     return {
-        "version": creds.get("version", "v2c"),
+        "version": version,
         "port": creds.get("port", 161),
         "timeout_s": creds.get("timeout_s", 2),
         "retries": creds.get("retries", 1),
         "community": None,
-        "community_set": is_set("community") and not unreadable,
+        # [1.7.0] v3 has no community: a value stored by older versions (the "public"
+        # default) is dormant and never reported as set.
+        "community_set": version != "v3" and is_set("community") and not unreadable,
         "v3_username": creds.get("v3_username"),
         "v3_security_level": creds.get("v3_security_level"),
         "v3_auth_protocol": creds.get("v3_auth_protocol"),
@@ -130,7 +141,9 @@ def _own_creds(kind: str, node_type: str, node: Any, inv: Inventory | None) -> A
     return getattr(node, KINDS[kind].column, None)
 
 
-def group_out(g: Any, inv: Inventory | None) -> dict[str, Any]:
+def group_out(
+    g: Any, inv: Inventory | None, noise_glob: dict[str, Any] | None = None
+) -> dict[str, Any]:
     from netmon.services.dependencies import dependency_out
 
     return {
@@ -147,12 +160,15 @@ def group_out(g: Any, inv: Inventory | None) -> dict[str, Any]:
         if inv
         else empty_counts(),
         "dependency": dependency_out(inv or Inventory(), g),
+        **noise_out(g, inv, noise_glob, group_id=g.id),
         "created_at": iso(g.created_at),
         "updated_at": iso(g.updated_at),
     }
 
 
-def device_out(d: Any, inv: Inventory, maint: Any = None) -> dict[str, Any]:
+def device_out(
+    d: Any, inv: Inventory, maint: Any = None, noise_glob: dict[str, Any] | None = None
+) -> dict[str, Any]:
     from netmon.services.dependencies import dependency_out, effective_dependency_out
 
     source, gid = inv.effective_snmp(d.id) if d.id in inv.devices else ("default", None)
@@ -181,9 +197,31 @@ def device_out(d: Any, inv: Inventory, maint: Any = None) -> dict[str, Any]:
         **inventory_flags_out(d, inv),
         **source_addresses_out(d, inv),
         **phase3_device_out(d, inv),
+        **noise_out(d, inv, noise_glob, device_id=d.id),
         "created_at": iso(d.created_at),
         "updated_at": iso(d.updated_at),
     }
+
+
+def noise_out(
+    obj: Any,
+    inv: Inventory | None,
+    glob: dict[str, Any] | None,
+    *,
+    device_id: int | None = None,
+    group_id: int | None = None,
+) -> dict[str, Any]:
+    """[if-noise] `event_noise` (the row's own overrides) and `effective_event_noise` (what
+    applies and which level decided; null without the global values or the inventory)."""
+    from netmon.services.noise_override import inv_levels, override_of, resolve
+
+    eff = None
+    if glob is not None and inv is not None:
+        if device_id is not None and device_id in inv.devices:
+            eff = resolve(inv_levels(inv, device_id=device_id), glob).out()
+        elif group_id is not None and group_id in inv.groups:
+            eff = resolve(inv_levels(inv, group_id=group_id), glob).out()
+    return {"event_noise": override_of(obj), "effective_event_noise": eff}
 
 
 def _ssh_out(stored: Any) -> dict[str, Any] | None:
@@ -287,7 +325,10 @@ def sensor_out(
     group_id: int,
     reveal_secrets: bool = True,
     in_maintenance: bool = False,
+    effective_noise: Any = None,
 ) -> dict[str, Any]:
+    from netmon.services.noise_override import override_of
+
     tdef = SENSOR_TYPES.get(s.type)
     return {
         "id": s.id,
@@ -313,6 +354,9 @@ def sensor_out(
         "severity": getattr(s, "severity", None),
         "severity_down": getattr(s, "severity_down", None),
         "severity_warning": getattr(s, "severity_warning", None),
+        # [if-noise] own overrides and (sensor endpoints) the effective values with their source
+        "event_noise": override_of(s),
+        "effective_event_noise": effective_noise.out() if effective_noise is not None else None,
         "created_at": iso(s.created_at),
         "updated_at": iso(s.updated_at),
     }
@@ -333,6 +377,11 @@ def event_out(e: Any) -> dict[str, Any]:
         "message": e.message,
         "in_maintenance": bool(getattr(e, "in_maintenance", False)),
         "severity": getattr(e, "severity", None),  # [severity]
+        # [if-noise] null = shown in the event log; pending / debounced / flapping = hidden
+        "noise": getattr(e, "noise", None),
+        "flap_count": getattr(e, "flap_count", None),
+        "flap_last": iso(getattr(e, "flap_last", None)),
+        "flap_end": iso(getattr(e, "flap_end", None)),
     }
 
 

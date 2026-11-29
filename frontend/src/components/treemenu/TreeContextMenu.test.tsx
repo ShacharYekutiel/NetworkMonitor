@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import i18n, { setLanguage } from '../../i18n';
 import { AuthProvider } from '../../hooks/auth';
 import { ThemeProvider } from '../../hooks/theme';
+import { ShellContext } from '../shell/shellContext';
 import { ToastProvider } from '../toast';
 import { TreeNav } from '../Tree';
 import { ContextMenu } from './ContextMenu';
@@ -80,6 +81,7 @@ function mockFetch() {
       patches.push({ url, body: JSON.parse(String(init.body)) });
       return json(200, { ...TREE.groups[0].devices[0], enabled: false, group_id: 1 });
     }
+    if (url === '/api/devices/3') return json(200, { ...TREE.groups[0].devices[0], group_id: 1 });
     return json(404, { error: { code: 'not_found', message: 'nf', details: null } });
   });
   vi.stubGlobal('fetch', fn);
@@ -161,6 +163,20 @@ describe('ContextMenu keyboard handling', () => {
     fireEvent.keyDown(menu, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledWith('edit');
     expect(screen.getAllByRole('separator')).toHaveLength(1);
+  });
+
+  it('a scroll reported right after opening (the row scrolled into view) does not close it; a later one does', async () => {
+    const { onClose } = renderMenu();
+    const list = document.createElement('div');
+    document.body.appendChild(list);
+    list.dispatchEvent(new Event('scroll')); // the delayed event of the scroll that came before
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 120));
+    });
+    list.dispatchEvent(new Event('scroll'));
+    expect(onClose).toHaveBeenLastCalledWith('viewport');
+    list.remove();
   });
 
   it('a disabled item does nothing; Esc, Tab and an outside click close', () => {
@@ -450,5 +466,57 @@ describe('Tree inside the shell provider (the ☰ menu)', () => {
     fireEvent.contextMenu(link, { clientX: 5, clientY: 5 });
     expect(screen.getAllByRole('menu')).toHaveLength(1);
     unmount();
+  });
+});
+
+describe('[1.7.0] dialogs opened from the menu sheet close the sheet', () => {
+  function renderInShell() {
+    const closeMenu = vi.fn();
+    render(
+      wrap(
+        <ShellContext.Provider value={{ openMenu: () => undefined, closeMenu }}>
+          <TreeMenuProvider>
+            <TreeNav />
+          </TreeMenuProvider>
+        </ShellContext.Provider>,
+      ),
+    );
+    return closeMenu;
+  }
+  async function pick(name: string) {
+    const link = await deviceLink();
+    fireEvent.contextMenu(link, { clientX: 5, clientY: 5 });
+    fireEvent.click(await screen.findByRole('menuitem', { name }));
+  }
+
+  it.each(['Apply template…', 'Add sensor…', 'Maintenance window…', 'Edit…', 'Delete…'])(
+    '%s closes the sheet; the dialog stacks above it (z 55 > 51)',
+    async (name) => {
+      const closeMenu = renderInShell();
+      await pick(name);
+      expect(closeMenu).toHaveBeenCalledTimes(1);
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog.parentElement?.className).toContain('z-[55]');
+    },
+  );
+
+  it('Move to… closes the sheet and opens the picker above it', async () => {
+    const closeMenu = renderInShell();
+    await pick('Move to…');
+    expect(closeMenu).toHaveBeenCalledTimes(1);
+    const picker = await screen.findByTestId('move-picker');
+    expect(picker.parentElement?.className).toContain('z-[55]');
+  });
+
+  it('actions without a dialog (Pause, Copy name) keep the sheet open', async () => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn(async () => undefined) },
+      configurable: true,
+    });
+    const closeMenu = renderInShell();
+    await pick('Pause');
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await pick('Copy name');
+    expect(closeMenu).not.toHaveBeenCalled();
   });
 });

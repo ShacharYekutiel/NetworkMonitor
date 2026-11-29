@@ -192,7 +192,14 @@ describe('[1.3] C. ports: IP and Name/neighbor columns, CSV', () => {
 
   it('new default columns are added once to a pre-1.3 stored choice', () => {
     localStorage.setItem(COLUMNS_KEY, JSON.stringify(['status', 'connected', 'vlan']));
-    expect(loadColumns()).toEqual(['status', 'connected', 'connIp', 'connName', 'vlan']);
+    expect(loadColumns()).toEqual([
+      'status',
+      'important',
+      'connected',
+      'connIp',
+      'connName',
+      'vlan',
+    ]);
     saveColumns(['status', 'vlan']);
     expect(localStorage.getItem(COLUMNS_KNOWN_KEY)).toBeTruthy();
     expect(loadColumns()).toEqual(['status', 'vlan']);

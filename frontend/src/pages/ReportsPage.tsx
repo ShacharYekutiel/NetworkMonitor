@@ -35,6 +35,7 @@ import {
   Input,
   Loading,
   Modal,
+  ModalActions,
   PageHeader,
   Select,
   TAG,
@@ -400,7 +401,7 @@ function ReportModal({
           </ul>
         )}
         <ErrorBox error={m.error ?? preview.error} />
-        <div className="flex flex-wrap justify-end gap-2">
+        <ModalActions className="flex flex-wrap justify-end gap-2">
           <Button
             className="me-auto"
             busy={preview.isPending}
@@ -413,7 +414,7 @@ function ReportModal({
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

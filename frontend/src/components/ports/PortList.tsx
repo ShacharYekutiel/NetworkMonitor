@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Port } from '../../api/types';
 import { formatDateTime, formatRelative } from '../../lib/format';
+import { useAccountPref } from '../../hooks/prefs';
 import {
   COLUMN_HIDE_CLASS,
   DEFAULT_COLUMNS,
@@ -12,7 +13,11 @@ import {
   errorsDelta,
   filterPorts,
   formatSpeed,
-  loadColumns,
+  asPortColumns,
+  legacyPortColumns,
+  resolveColumns,
+  storePortColumns,
+  type StoredPortColumns,
   PHYSICAL_KINDS,
   PORT_COLUMNS,
   saveColumns,
@@ -45,6 +50,7 @@ const stickyCell = 'sticky start-0 z-10 bg-surface';
 /** Default widths of the port columns (px); the user's widths win. */
 const PORT_COL_WIDTH: Partial<Record<PortColumn, number>> = {
   status: 130,
+  important: 120,
   connected: 190,
   connIp: 130,
   connName: 190,
@@ -72,9 +78,10 @@ const COL_HIDE_CLASS: Partial<Record<PortColumn, string>> = {
   rxtx: 'hidden md:table-column',
 };
 
-type StateFilter = 'all' | 'up' | 'problem' | 'free';
-const STATE_FILTERS: StateFilter[] = ['all', 'up', 'problem', 'free'];
+type StateFilter = 'all' | 'up' | 'problem' | 'free' | 'important';
+const STATE_FILTERS: StateFilter[] = ['all', 'up', 'problem', 'free', 'important'];
 function stateMatch(p: Port, f: StateFilter): boolean {
+  if (f === 'important') return p.important === true; // [1.7.0]
   if (f === 'up') return p.state === 'up';
   if (f === 'problem') return p.alert;
   if (f === 'free') return p.state !== 'up' && !p.alert;
@@ -220,12 +227,21 @@ export function PortList({
   const [query, setQuery] = useState('');
   const [physicalOnly, setPhysicalOnly] = useState(true);
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
-  const [columns, setColumnsState] = useState<PortColumn[]>(() => loadColumns());
-  const setColumns = (c: PortColumn[]) => {
-    setColumnsState(c);
-    saveColumns(c);
-  };
-  // Order and widths (netmon.table.ports); which columns show stays in netmon.ports.columns.
+  // [prefs] which columns show follows the account (`ports.columns`)
+  const [storedColumns, setStoredColumns] = useAccountPref<StoredPortColumns | null>(
+    'ports.columns',
+    null,
+    {
+      normalize: asPortColumns,
+      legacy: {
+        read: () => legacyPortColumns(),
+        write: (v) => saveColumns(resolveColumns(v ?? undefined)),
+      },
+    },
+  );
+  const columns = resolveColumns(storedColumns ?? undefined);
+  const setColumns = (c: PortColumn[]) => setStoredColumns(storePortColumns(c));
+  // Order and widths (account `table.ports`); which columns show: `ports.columns`.
   const specs = useMemo<ColumnSpec[]>(
     () => [
       { id: 'port', pin: 'start', width: 150, minWidth: 90 },
@@ -248,7 +264,7 @@ export function PortList({
     [base, query, stateFilter, t],
   );
   const counts = useMemo(() => {
-    const c: Record<StateFilter, number> = { all: 0, up: 0, problem: 0, free: 0 };
+    const c: Record<StateFilter, number> = { all: 0, up: 0, problem: 0, free: 0, important: 0 };
     for (const p of base) for (const f of STATE_FILTERS) if (stateMatch(p, f)) c[f] += 1;
     return c;
   }, [base]);
@@ -296,6 +312,23 @@ export function PortList({
                 <span className="sr-only">{t('ports.alert')}</span>
               </span>
             )}
+          </span>
+        );
+      }
+      case 'important': {
+        // [1.7.0] the port's importance (link-down alerts, template defaults) and why
+        if (!p.important) return <span className="text-ink-subtle">—</span>;
+        const why = (p.important_reasons ?? []).map((r) =>
+          t(`applyPorts.reason.${r}`, { defaultValue: r }),
+        );
+        return (
+          <span
+            className={cx(TAG, TAG_TONE.accent, 'h-6 text-[12px] font-medium')}
+            title={why.length ? `${t('ports.importantWhy')}: ${why.join(', ')}` : undefined}
+            data-testid="port-important"
+          >
+            {t('portImportance.important')}
+            {why.length > 0 && <span className="sr-only">: {why.join(', ')}</span>}
           </span>
         );
       }

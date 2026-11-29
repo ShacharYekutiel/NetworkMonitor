@@ -3,7 +3,8 @@ import { NavLink } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { TreeDevice, TreeGroup, TreeSensor } from '../api/types';
 import { useTree } from '../hooks/queries';
-import { useLocalState } from '../hooks/useLocalState';
+import { useAccountPref } from '../hooks/prefs';
+import { asTreeExpanded, readJson, writeJson } from '../lib/prefs';
 import { formatValue } from '../lib/format';
 import {
   ancestors,
@@ -34,6 +35,8 @@ import { Button, cx, ErrorBox, Input, Spinner, Value } from './ui';
 import { useLocalizeMessage } from '../hooks/localize';
 
 type Expanded = Record<string, boolean>;
+const NONE_EXPANDED: Expanded = {};
+const TREE_LEGACY_KEY = 'netmon.treeExpanded';
 
 const rowBase =
   'group flex h-8 min-w-0 items-center gap-2 whitespace-nowrap rounded-[10px] px-2 text-[14px] text-ink hover:bg-surface-hover';
@@ -403,7 +406,15 @@ export function TreeNav() {
 function TreeNavInner() {
   const { t } = useTranslation();
   const { data, isLoading, error } = useTree();
-  const [expanded, setExpanded] = useLocalState<Expanded>('netmon.treeExpanded', {});
+  // [prefs] open / closed nodes follow the account (`tree.expanded`, capped)
+  const [expanded, setExpanded] = useAccountPref<Expanded>('tree.expanded', NONE_EXPANDED, {
+    normalize: asTreeExpanded,
+    toStored: (v) => asTreeExpanded(v) ?? null,
+    legacy: {
+      read: () => asTreeExpanded(readJson(TREE_LEGACY_KEY)),
+      write: (v) => writeJson(TREE_LEGACY_KEY, v),
+    },
+  });
   const [q, setQ] = useState('');
   const query = q.trim().toLowerCase();
   const groups = useMemo(() => filterGroups(data?.groups ?? [], query), [data, query]);
