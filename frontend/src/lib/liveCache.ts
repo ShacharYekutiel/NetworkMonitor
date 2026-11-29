@@ -428,6 +428,13 @@ export function applyLiveMessage(
       applyPendingToCache(qc, msg.data.id, msg.data.pending_notification);
       // the sensor page's per-rule list is not in the message
       batch.add(qk.sensor(msg.data.id));
+      // A list request already in flight (the failure that started the hold also refetches the
+      // sensors: severity, device incident) may have been answered before the hold's commit and
+      // would overwrite the patch above with "no hold" for the whole delay: refetch the places
+      // that show the line once more (invalidation cancels such a request and asks again).
+      batch.add(['sensors']);
+      batch.add(qk.dashboard);
+      batch.add(qk.tree);
       break;
     }
     // [grouping] a device incident opened / changed / closed: lists, detail, the device (banner),
