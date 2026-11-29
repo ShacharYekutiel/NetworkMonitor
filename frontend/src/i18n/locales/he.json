@@ -1706,7 +1706,8 @@
       "ifIndex": "ifIndex",
       "kind": "סוג",
       "connIp": "IP מחובר",
-      "connName": "שם / שכן"
+      "connName": "שם / שכן",
+      "important": "חשוב"
     },
     "filter": "סינון פורטים",
     "filterPlaceholder": "סינון: פורט, כינוי, MAC, IP, שם מארח, יצרן, שכן…",
@@ -1836,12 +1837,14 @@
       "all": "הכול",
       "up": "מחוברים",
       "problem": "בעיות",
-      "free": "פנויים"
+      "free": "פנויים",
+      "important": "חשובים"
     },
     "lagState": {
       "down": "LAG למטה",
       "degraded": "LAG פגוע"
-    }
+    },
+    "importantWhy": "חשוב בגלל"
   },
   "health": {
     "cpu": "מעבד",

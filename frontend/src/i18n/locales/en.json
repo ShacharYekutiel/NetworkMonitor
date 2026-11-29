@@ -1667,7 +1667,8 @@
       "ifIndex": "ifIndex",
       "kind": "Kind",
       "connIp": "Connected IP",
-      "connName": "Name / neighbor"
+      "connName": "Name / neighbor",
+      "important": "Important"
     },
     "filter": "Filter ports",
     "filterPlaceholder": "Filter: port, alias, MAC, IP, hostname, vendor, neighbour…",
@@ -1795,12 +1796,14 @@
       "all": "All",
       "up": "Connected",
       "problem": "Problems",
-      "free": "Free"
+      "free": "Free",
+      "important": "Important"
     },
     "lagState": {
       "down": "LAG down",
       "degraded": "LAG degraded"
-    }
+    },
+    "importantWhy": "Important because"
   },
   "health": {
     "cpu": "CPU",

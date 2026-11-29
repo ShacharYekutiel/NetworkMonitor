@@ -315,6 +315,7 @@ export function filterPorts(
 
 export type PortColumn =
   | 'status'
+  | 'important' // [1.7.0]
   | 'connected'
   | 'connIp' // [1.3]
   | 'connName' // [1.3]
@@ -336,6 +337,7 @@ export type PortColumn =
 /** Every choosable column in display order (Port is always shown first and sticky). */
 export const PORT_COLUMNS: PortColumn[] = [
   'status',
+  'important',
   'connected',
   'connIp',
   'connName',
@@ -357,6 +359,7 @@ export const PORT_COLUMNS: PortColumn[] = [
 ];
 export const DEFAULT_COLUMNS: PortColumn[] = [
   'status',
+  'important',
   'connIp',
   'connName',
   'vlan',
@@ -369,7 +372,9 @@ export const COLUMNS_KEY = 'netmon.ports.columns';
 /** [1.3] the columns that existed when the choice was saved (new default columns are added once) */
 export const COLUMNS_KNOWN_KEY = 'netmon.ports.columns.known';
 /** Columns of releases before 1.3 (stored choices without COLUMNS_KNOWN_KEY). */
-const LEGACY_COLUMNS: PortColumn[] = PORT_COLUMNS.filter((c) => c !== 'connIp' && c !== 'connName');
+const LEGACY_COLUMNS: PortColumn[] = PORT_COLUMNS.filter(
+  (c) => c !== 'connIp' && c !== 'connName' && c !== 'important',
+);
 
 /** [1.3] Hidden on narrow screens (the IP is shown in the Name cell there). */
 export const COLUMN_HIDE_CLASS: Partial<Record<PortColumn, string>> = {
