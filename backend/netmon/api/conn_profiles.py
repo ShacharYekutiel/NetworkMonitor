@@ -25,7 +25,7 @@ from netmon.schemas import (
     ProfileTestIn,
     ProfileTestNewIn,
 )
-from netmon.services import audit, conn_profiles
+from netmon.services import audit, conn_profiles, secretbox
 from netmon.services.serialize import page
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -191,8 +191,22 @@ async def patch_profile(
         pending = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
         new = sp.store(pending, p.id)
         if p.kind == "snmp":
+            # [1.7.0] a secret that cannot be decrypted stays until the user enters one
+            new = secretbox.keep_unreadable(
+                new,
+                p.data,
+                secretbox.SNMP_FIELDS,
+                secretbox.conn_profile_owner(p.id),
+                lambda f: getattr(incoming, f, None),
+            )
             old_plain = sp.audit_view(p.data, p.id)
-            if pending != old_plain:  # unchanged values re-sent by a form: no rewrite
+            # an unreadable secret reads as None, so an explicit "" clear of it changes no
+            # plain value: it still has to reach the stored data
+            cleared = any(
+                (p.data or {}).get(f + secretbox.ENC) and not new.get(f + secretbox.ENC)
+                for f in secretbox.SNMP_FIELDS
+            )
+            if pending != old_plain or cleared:  # unchanged values re-sent: no rewrite
                 p.data = new
         elif new != p.data:
             p.data = new

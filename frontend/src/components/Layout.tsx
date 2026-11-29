@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigationType } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { DOCK_MIN_WIDTH, useMinWidth } from '../hooks/media';
 import { useSensorTypes } from '../hooks/queries';
 import { useAccountPref } from '../hooks/prefs';
 import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
@@ -41,10 +42,14 @@ export function Layout() {
   const location = useLocation();
   const navType = useNavigationType();
   // [prefs] docked / sheet and the tab follow the account
-  const [pinned, setPinnedState] = useAccountPref('menu.pinned', false, {
+  const [pinnedPref, setPinnedState] = useAccountPref('menu.pinned', false, {
     normalize: asBool,
     legacy: { read: () => legacyPinned(), write: (p) => writePinned(p) },
   });
+  // [1.7.0] below the tablet breakpoint the menu is always the drawer: a docked menu would leave
+  // the page a narrow strip. The preference itself is kept (and applies again on a wide screen).
+  const canDock = useMinWidth(DOCK_MIN_WIDTH);
+  const pinned = pinnedPref && canDock;
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const [open, setOpen] = useState(false);
@@ -128,6 +133,7 @@ export function Layout() {
               tab={tab}
               onTab={setTab}
               onPin={setPinned}
+              canPin={canDock}
               onClose={close}
             />
           )}
@@ -171,6 +177,7 @@ export function Layout() {
                 tab={tab}
                 onTab={setTab}
                 onPin={setPinned}
+                canPin={canDock}
                 onClose={close}
               />
             </>

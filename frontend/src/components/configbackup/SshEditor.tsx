@@ -13,6 +13,7 @@ import { useFeatures } from '../../hooks/features';
 import { sshFormErrors, type SecretState, type SshForm } from '../../lib/configBackup';
 import { CheckIcon, XIcon } from '../icons';
 import { Button, Checkbox, ErrorBox, Field, Input, Select, Textarea } from '../ui';
+import { connTestErrorMessage } from '../../lib/connTestError';
 
 export function Secret({
   label,
@@ -289,7 +290,7 @@ export function SshSection({
               </Button>
               <span className="text-xs text-ink-muted">{t('ssh.testHint')}</span>
             </div>
-            <ErrorBox error={test.error} />
+            <ErrorBox error={test.error} format={connTestErrorMessage} />
             {result && <SshTestView r={result} />}
           </div>
         )}

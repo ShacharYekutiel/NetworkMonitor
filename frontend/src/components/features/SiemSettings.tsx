@@ -19,6 +19,7 @@ import {
   FieldGroup,
   Input,
   Modal,
+  ModalActions,
   Notice,
   Select,
   Table,
@@ -199,7 +200,7 @@ function TargetModal({
         </div>
         {v.protocol === 'tls' && !v.tls_verify && <Notice>{t('siem.tlsVerifyOff')}</Notice>}
         {v.protocol === 'udp' && <p className="text-xs text-ink-muted">{t('siem.udpHint')}</p>}
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <ModalActions className="flex flex-wrap items-center justify-end gap-2">
           <span className="me-auto">
             <TestButton
               body={() => ({ target: full() })}
@@ -210,7 +211,7 @@ function TargetModal({
           <Button type="submit" variant="primary">
             {t('siem.apply')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

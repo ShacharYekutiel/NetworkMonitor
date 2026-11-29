@@ -278,6 +278,7 @@ export function AssistantPage() {
         write: (v) => {
           if (v) rememberChatModel(user?.id, v);
         },
+        perUser: true, // the old choice was kept per user already
       },
     },
   );

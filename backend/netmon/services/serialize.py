@@ -74,13 +74,16 @@ def snmp_out(
         return bool(creds.get(name) or creds.get(name + secretbox.ENC))
 
     unreadable = bool(kind) and secretbox.snmp_unreadable(creds, kind or "", row_id)
+    version = creds.get("version", "v2c")
     return {
-        "version": creds.get("version", "v2c"),
+        "version": version,
         "port": creds.get("port", 161),
         "timeout_s": creds.get("timeout_s", 2),
         "retries": creds.get("retries", 1),
         "community": None,
-        "community_set": is_set("community") and not unreadable,
+        # [1.7.0] v3 has no community: a value stored by older versions (the "public"
+        # default) is dormant and never reported as set.
+        "community_set": version != "v3" and is_set("community") and not unreadable,
         "v3_username": creds.get("v3_username"),
         "v3_security_level": creds.get("v3_security_level"),
         "v3_auth_protocol": creds.get("v3_auth_protocol"),

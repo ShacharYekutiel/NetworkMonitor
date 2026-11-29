@@ -263,10 +263,20 @@ export function applyLiveMessage(
       qc.setQueryData(qk3.deviceConfig(device_id), status);
       batch.add(['config-backups']);
       batch.add(qk3.backupRunner);
+      // [1.7.0] a finished attempt may have stored a version: the device's FIRST version (result
+      // "ok", shown as "Changed") comes without `config_backup.changed` (api.md: non-initial
+      // only), so the versions list, the diffs against the latest and the search refresh here
+      if (!status.running) {
+        batch.add(['config-versions', device_id]);
+        batch.add(['config-diff', device_id]);
+        batch.add(['config-backups-search']);
+      }
       break;
     }
     case 'config_backup.changed':
       batch.add(['config-versions', msg.data.device_id]);
+      batch.add(['config-diff', msg.data.device_id]);
+      batch.add(['config-backups-search']);
       batch.add(qk3.deviceConfig(msg.data.device_id));
       batch.add(['timeline', msg.data.device_id]);
       break;

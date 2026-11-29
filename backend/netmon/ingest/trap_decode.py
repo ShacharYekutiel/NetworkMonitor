@@ -1,4 +1,4 @@
-"""[2b-3] Trap decoding: v1 / v2c messages with pysnmp's low-level `proto.api` (no engine),
+"""[2b-3] Trap decoding of v1 / v2c messages with pysnmp's low-level `proto.api` (no engine),
 varbind rendering, the RFC 3584 v1 -> v2 conversion, the summary text and the cleartext v3
 header (architecture section 12.2.3).
 

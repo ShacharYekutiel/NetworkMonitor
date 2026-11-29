@@ -4741,6 +4741,8 @@ One row per (node, kind) in mode `profile`.
 - `UNIQUE (group_id, kind)` (`ux_cpa_group`) and `UNIQUE (device_id, kind)` (`ux_cpa_device`): one reference per
   node and kind (NULLs are distinct, so the two constraints do not collide).
 - Deleting a group or device deletes its rows (cascade, also for whole subtrees).
+- **[1.7.0]** A group / device update that changes only its reference or mode (rows here, the node row itself
+  unchanged) still sets the node's `updated_at`; a request that changes nothing does not.
 
 **Dormant manual data** (owner decision Q2, changed after the first contract): choosing a profile on a node in
 mode `manual` **keeps** its `<kind>_credentials` unchanged (dormant, still encrypted as before, covered by

@@ -149,7 +149,12 @@ describe('[1.3] B. apply template: ports', () => {
     const calls = routes();
     render(
       <Wrap>
-        <ApplyTemplateModal open onClose={() => undefined} device={device} />
+        <ApplyTemplateModal
+          open
+          onClose={() => undefined}
+          device={device}
+          initialTemplate="comware"
+        />
       </Wrap>,
     );
     const section = await screen.findByTestId('apply-ports');
@@ -178,7 +183,12 @@ describe('[1.3] B. apply template: ports', () => {
     const calls = routes('missing');
     render(
       <Wrap>
-        <ApplyTemplateModal open onClose={() => undefined} device={device} />
+        <ApplyTemplateModal
+          open
+          onClose={() => undefined}
+          device={device}
+          initialTemplate="comware"
+        />
       </Wrap>,
     );
     const section = await screen.findByTestId('apply-ports');
@@ -245,7 +255,12 @@ describe('[1.3] B. apply template: ports', () => {
     });
     render(
       <Wrap>
-        <ApplyTemplateModal open onClose={() => undefined} device={device} />
+        <ApplyTemplateModal
+          open
+          onClose={() => undefined}
+          device={device}
+          initialTemplate="comware"
+        />
       </Wrap>,
     );
     const section = await screen.findByTestId('apply-ports');

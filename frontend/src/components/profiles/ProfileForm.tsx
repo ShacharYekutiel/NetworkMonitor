@@ -18,7 +18,17 @@ import { ModeRadios } from '../CredentialModePicker';
 import { SnmpFields } from '../SnmpEditor';
 import { SshFields } from '../configbackup/SshEditor';
 import { useToast } from '../toast';
-import { Button, ErrorBox, Field, FieldGroup, Input, Modal, Notice, Textarea } from '../ui';
+import {
+  Button,
+  ErrorBox,
+  Field,
+  FieldGroup,
+  Input,
+  Modal,
+  ModalActions,
+  Notice,
+  Textarea,
+} from '../ui';
 import { ProfileTestDialog } from './ProfileTestDialog';
 
 /** The request value of the credential form of a kind. */
@@ -210,12 +220,12 @@ export function ProfileForm({
           </div>
         </fieldset>
         {!nameTaken && <ErrorBox error={save.error} />}
-        <div className="flex flex-wrap justify-end gap-2">
+        <ModalActions className="flex flex-wrap justify-end gap-2">
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={save.isPending} disabled={!valid}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
       <ProfileTestDialog
         open={testing}

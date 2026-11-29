@@ -31,6 +31,7 @@ import {
   Input,
   Ltr,
   Modal,
+  ModalActions,
   Textarea,
 } from './ui';
 
@@ -467,12 +468,12 @@ export function MaintenanceWindowModal({
           <OccurrenceList items={preview} />
         </div>
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
