@@ -892,8 +892,13 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
           <bdi dir="ltr" className="font-display">
             {s.model_id}
           </bdi>
-          {' · '}
-          {t(`assistant.settings.auth.${s.auth_mode}`, { defaultValue: s.auth_mode })}
+          {s.connection && (
+            <>
+              {' · '}
+              <bdi>{s.connection.name ?? '—'}</bdi>
+              {s.connection.auth_mode && ` (${t(`aws.auth.${s.connection.auth_mode}`)})`}
+            </>
+          )}
         </span>
         {s.state_error && <span className="text-sm text-status-down">{err(s.state_error)}</span>}
       </span>
@@ -1207,7 +1212,7 @@ export function AssistantSettingsTab({ settings }: { settings: Settings }) {
       </div>
       <div id="as-kb">
         <KnowledgeCard
-          assistantKey={`${s.auth_mode}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
+          assistantKey={`${s.connection_id ?? ''}|${JSON.stringify(s.access)}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
         />
       </div>
     </div>

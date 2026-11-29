@@ -184,6 +184,8 @@ export function OptionCard({
   onChange,
   title,
   hint,
+  extra,
+  testId,
 }: {
   name: string;
   value: string;
@@ -191,6 +193,10 @@ export function OptionCard({
   onChange: (v: string) => void;
   title: ReactNode;
   hint?: ReactNode;
+  /** [4] a tag next to the title (e.g. "Recommended"), not part of the radio's name */
+  extra?: ReactNode;
+  /** `data-testid` of the radio input */
+  testId?: string;
 }) {
   const id = useId();
   return (
@@ -209,11 +215,15 @@ export function OptionCard({
         aria-labelledby={`${id}-t`}
         aria-describedby={hint ? `${id}-h` : undefined}
         className={cx(RADIO, 'mt-0.5')}
+        data-testid={testId}
       />
-      <span className="grid gap-0.5">
-        <b id={`${id}-t`} className="font-semibold">
-          {title}
-        </b>
+      <span className="grid min-w-0 gap-0.5">
+        <span className="flex flex-wrap items-center gap-2">
+          <b id={`${id}-t`} className="font-semibold">
+            {title}
+          </b>
+          {extra}
+        </span>
         {hint && (
           <span id={`${id}-h`} className="text-[13.5px] text-ink-muted">
             {hint}
