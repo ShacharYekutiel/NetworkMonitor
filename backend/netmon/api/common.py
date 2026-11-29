@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -172,4 +173,9 @@ async def apply_credentials(
             manual_value=manual_value,
         ):
             changed.add(kind)
+    if changed and not create:
+        # [1.7.0] a change of the profile reference / mode alone (connection_profile_assignments,
+        # written with SQL) leaves the ORM row clean: the group / device changed all the same.
+        # The callers commit and refresh the row before answering.
+        node.updated_at = func.now()
     return changed

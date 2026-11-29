@@ -292,6 +292,59 @@ async def test_v3_reports_no_community(rt: Runtime, admin: httpx.AsyncClient) ->
     assert snmp_out({"version": "v2c", "community": "public"})["community_set"] is True  # type: ignore[index]
 
 
+async def test_reference_change_bumps_updated_at(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    """[1.7.0] A change of the profile reference / mode alone (connection_profile_assignments)
+    bumps the group's / device's updated_at; a request that changes nothing does not."""
+    from datetime import UTC, datetime
+
+    old = datetime(2001, 1, 1, tzinfo=UTC)
+
+    async def reset(table: str, row_id: int) -> None:
+        async with rt.sessionmaker() as s:
+            await s.execute(
+                text(f"UPDATE {table} SET updated_at = :t WHERE id = :i"), {"t": old, "i": row_id}
+            )
+            await s.commit()
+
+    async def bumped(table: str, row_id: int) -> bool:
+        async with rt.sessionmaker() as s:
+            v = (
+                await s.execute(
+                    text(f"SELECT updated_at FROM {table} WHERE id = :i"), {"i": row_id}
+                )
+            ).scalar_one()
+        return v.year > 2001
+
+    async def patch(path: str, body: dict[str, Any]) -> None:
+        r = await admin.patch(path, json=body)
+        assert r.status_code == 200, r.text
+
+    a = await profile(admin, "snmp", "upd A", snmp_creds())
+    b = await profile(admin, "snmp", "upd B", snmp_creds(port=2161))
+    g = await group(admin, "upd group")
+    gp = f"/api/groups/{g['id']}"
+    for body, want in (
+        ({"snmp_profile_id": a["id"]}, True),  # inherit -> profile
+        ({"snmp_profile_id": a["id"]}, False),  # the same profile again
+        ({"snmp_profile_id": b["id"]}, True),  # profile A -> B
+        ({"snmp_profile_id": None}, True),  # profile -> inherit (column already NULL)
+        ({"ssh_profile_id": None}, False),  # inherit -> inherit: nothing changes
+    ):
+        await reset("groups", g["id"])
+        await patch(gp, body)
+        assert await bumped("groups", g["id"]) is want, body
+    d = await make_device(admin, name="upd-dev", snmp_credentials=snmp_creds())
+    dp = f"/api/devices/{d['id']}"
+    await reset("devices", d["id"])
+    await patch(dp, {"snmp_profile_id": a["id"]})  # manual -> profile (manual data kept dormant)
+    assert await bumped("devices", d["id"])
+    await reset("devices", d["id"])
+    await patch(dp, {"snmp_profile_id": None})  # back to the dormant manual data (manual_restore)
+    got = (await admin.get(dp)).json()
+    assert got["snmp_mode"] == "manual", got
+    assert await bumped("devices", d["id"])
+
+
 async def test_unreadable_after_key_change(rt: Runtime, admin: httpx.AsyncClient) -> None:
     p = await profile(admin, "snmp", "K", snmp_creds())
     s = await profile(admin, "ssh", "S", {"username": "u", "password": "p"})
