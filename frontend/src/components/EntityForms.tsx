@@ -25,7 +25,17 @@ import {
 import { NoiseOverrideFields } from './noise/NoiseOverride';
 import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
 import { useToast } from './toast';
-import { Button, Checkbox, ErrorBox, Field, Input, Modal, Select, Textarea } from './ui';
+import {
+  Button,
+  Checkbox,
+  ErrorBox,
+  Field,
+  Input,
+  Modal,
+  ModalActions,
+  Select,
+  Textarea,
+} from './ui';
 
 export function GroupSelect({
   value,
@@ -176,7 +186,7 @@ export function GroupFormModal({
           effective={group?.effective_event_noise}
         />
         <ErrorBox error={m.error} context={{ deviceName }} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="submit"
@@ -191,7 +201,7 @@ export function GroupFormModal({
           >
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
@@ -444,7 +454,7 @@ export function DeviceFormModal({
           </fieldset>
         )}
         <ErrorBox error={m.error} context={{ deviceName }} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             type="submit"
@@ -461,7 +471,7 @@ export function DeviceFormModal({
           >
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

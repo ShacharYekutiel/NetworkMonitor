@@ -21,6 +21,7 @@ import {
   Input,
   Loading,
   Modal,
+  ModalActions,
   PageHeader,
   SegmentedControl,
   Select,
@@ -474,12 +475,12 @@ function ExporterModal({ e, onClose }: { e: FlowExporter | null; onClose: () => 
           />
         </FieldGroup>
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending} disabled={!!err}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

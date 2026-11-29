@@ -433,12 +433,15 @@ export function Modal({
           sheet
             ? 'flex h-full max-w-[min(440px,94vw)] flex-col motion-safe:animate-[nm-panel-in_.5s_cubic-bezier(.32,.72,0,1)]'
             : cx(
+                // [1.7.0] never taller than the viewport (below the 8vh top gap and the 24px
+                // bottom padding): the body scrolls, header and footer stay visible
+                'flex max-h-[calc(100dvh-8vh-1.5rem)] flex-col',
                 'motion-safe:animate-[nm-pop-in_.45s_cubic-bezier(.32,.72,0,1)]',
                 wide ? 'max-w-[760px]' : 'max-w-[560px]',
               ),
         )}
       >
-        <header className="flex items-center justify-between gap-3 px-[26px] pb-2 pt-6">
+        <header className="flex shrink-0 items-center justify-between gap-3 px-[26px] pb-2 pt-6">
           <h3
             id={titleId}
             className="min-w-0 text-2xl font-semibold leading-tight tracking-[-0.02em]"
@@ -454,24 +457,47 @@ export function Modal({
             <XIcon size={16} />
           </button>
         </header>
-        <div
-          data-modal-body
-          className={cx(
-            'overflow-y-auto px-[26px] pb-4 pt-2',
-            sheet ? 'min-h-0 flex-1' : 'max-h-[70vh]',
-          )}
-        >
+        <div data-modal-body className="min-h-0 flex-1 overflow-y-auto px-[26px] pb-4 pt-2">
           {children}
         </div>
         {footer && (
           // actions at the bottom start, primary first (prototype .mfoot)
-          <footer className="flex flex-row-reverse flex-wrap justify-end gap-2.5 px-[26px] pb-[22px] pt-1">
+          <footer
+            data-modal-footer
+            className="flex shrink-0 flex-row-reverse flex-wrap justify-end gap-2.5 px-[26px] pb-[22px] pt-1"
+          >
             {footer}
           </footer>
         )}
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * [1.7.0] The action row (Save / Cancel …) of a form inside a `Modal` body: the last child of the
+ * form, it sticks to the bottom of the scrolling body, so the actions stay visible on long forms
+ * (submit and Enter keep working, as the row stays inside the <form>). With short content it
+ * simply ends the form. The padding mirrors the body's, so the bar covers the scrolled content.
+ */
+export function ModalActions({
+  children,
+  className = 'flex justify-end gap-2',
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-modal-actions
+      className={cx(
+        'sticky bottom-0 z-[1] -mx-[26px] -mb-4 border-t border-line bg-surface px-[26px] pb-4 pt-3',
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 

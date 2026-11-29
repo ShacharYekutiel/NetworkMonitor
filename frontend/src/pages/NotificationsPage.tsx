@@ -49,6 +49,7 @@ import {
   Loading,
   Ltr,
   Modal,
+  ModalActions,
   Notice,
   PageHeader,
   Select,
@@ -507,7 +508,7 @@ function ChannelModal({
             {testResult.ok ? t('channels.testSent') : testResult.message}
           </Notice>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
+        <ModalActions className="flex flex-wrap justify-end gap-2">
           {channel && (
             <Button
               className="me-auto"
@@ -522,7 +523,7 @@ function ChannelModal({
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
@@ -849,12 +850,12 @@ function RuleModal({
         )}
         <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending} disabled={!valid}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

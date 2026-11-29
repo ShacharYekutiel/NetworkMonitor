@@ -40,6 +40,7 @@ import {
   FieldGroup,
   Input,
   Modal,
+  ModalActions,
   Notice,
   Select,
   Textarea,
@@ -604,7 +605,7 @@ export function RuleEditorModal({
         {testResult && <TestResults r={testResult} />}
         <ErrorBox error={save.error ?? test.error ?? reset.error} />
         {touched && invalid && <Notice>{t('eventRules.fixErrors')}</Notice>}
-        <div className="flex flex-wrap justify-end gap-2">
+        <ModalActions className="flex flex-wrap justify-end gap-2">
           <Button
             className={cx('me-auto', draft && 'ring-2 ring-status-warning')}
             busy={test.isPending}
@@ -623,7 +624,7 @@ export function RuleEditorModal({
           <Button type="submit" variant="primary" busy={save.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
