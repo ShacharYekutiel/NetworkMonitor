@@ -66,6 +66,7 @@ export function MenuPanel({
   tab,
   onTab,
   onPin,
+  canPin = true,
   onClose,
 }: {
   id: string;
@@ -74,6 +75,8 @@ export function MenuPanel({
   tab: MenuTab;
   onTab: (t: MenuTab) => void;
   onPin: (p: boolean) => void;
+  /** [1.7.0] false below the tablet breakpoint: the menu cannot dock there (no pin button) */
+  canPin?: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -139,24 +142,26 @@ export function MenuPanel({
         >
           {t('nav.allScreens')}
         </h2>
-        <button
-          type="button"
-          onClick={() => onPin(!pinned)}
-          aria-pressed={pinned}
-          aria-label={pinned ? t('nav.unpin') : t('nav.pin')}
-          title={pinned ? t('nav.unpin') : t('nav.pin')}
-          data-testid="menu-pin"
-          className={cx(
-            'inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors',
-            pinned ? 'bg-accent text-accent-on' : 'text-ink-muted hover:bg-chip hover:text-ink',
-          )}
-        >
-          {pinned ? (
-            <LockIcon size={18} strokeWidth={1.8} />
-          ) : (
-            <UnlockIcon size={18} strokeWidth={1.8} />
-          )}
-        </button>
+        {canPin && (
+          <button
+            type="button"
+            onClick={() => onPin(!pinned)}
+            aria-pressed={pinned}
+            aria-label={pinned ? t('nav.unpin') : t('nav.pin')}
+            title={pinned ? t('nav.unpin') : t('nav.pin')}
+            data-testid="menu-pin"
+            className={cx(
+              'inline-flex h-9 w-9 items-center justify-center rounded-full transition-colors',
+              pinned ? 'bg-accent text-accent-on' : 'text-ink-muted hover:bg-chip hover:text-ink',
+            )}
+          >
+            {pinned ? (
+              <LockIcon size={18} strokeWidth={1.8} />
+            ) : (
+              <UnlockIcon size={18} strokeWidth={1.8} />
+            )}
+          </button>
+        )}
         {!pinned && (
           <button
             type="button"
