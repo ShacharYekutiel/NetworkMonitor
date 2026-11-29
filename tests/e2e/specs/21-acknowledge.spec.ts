@@ -97,7 +97,7 @@ test('unacknowledge -> reminders resume and the escalation that never fired is r
   // The problem was acked before its escalation fired, so escalation_due_at = now + escalation_after_s.
   await loginViaApi(page, undefined, `/sensors/${dev.sensor.id}`);
   await page.getByRole('button', { name: 'Unacknowledge' }).click();
-  await expect(page.getByRole('button', { name: 'Acknowledge' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Acknowledge', exact: true })).toBeVisible();
   const ev = (await api.get(`/api/events?kind=acknowledge&sensor_id=${dev.sensor.id}`)).items;
   expect(ev[0].message).toBe('Acknowledgement removed by admin');
   // escalation_due_at = now(+400) + 60 -> due at +460; next_reminder_at = now(+400) + 300 -> due at +700.
