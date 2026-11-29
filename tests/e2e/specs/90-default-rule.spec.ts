@@ -81,7 +81,10 @@ async function shot(page: Page, name: string) {
 /** Opens "Add channel" and fills a webhook channel (not saved). */
 async function fillChannel(page: Page, name: string, lang: 'en' | 'he' = 'en') {
   await page.getByRole('button', { name: T('channels.add', {}, lang) }).first().click();
-  const dlg = page.getByRole('dialog');
+  // the channel dialog by its title: after Save the "existing problems" dialog of the new default rule
+  // can open right away (sensors already failing), so "a dialog" is not "this dialog"
+  const dlg = page.getByRole('dialog', { name: T('channels.add', {}, lang), exact: true });
+  await expect(dlg).toBeVisible();
   await dlg.getByLabel(new RegExp(`^${T('common.name', {}, lang)}`)).fill(name);
   await dlg.getByLabel(T('channels.type', {}, lang)).selectOption('webhook');
   await dlg.getByRole('textbox', { name: new RegExp(`^${T('channels.url', {}, lang)}`) }).fill(`${WEBHOOK_URL}/hook`);
