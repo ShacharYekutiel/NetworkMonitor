@@ -657,6 +657,7 @@
     "unauthenticated": "פג תוקף ההתחברות. יש להתחבר מחדש.",
     "invalid_credentials": "שם המשתמש או הסיסמה שגויים.",
     "forbidden": "אין לך הרשאה לפעולה זו.",
+    "backToDashboard": "חזרה ללוח הבקרה",
     "setup_required": "ההתקנה הראשונית עדיין לא הושלמה.",
     "not_found": "לא נמצא.",
     "conflict": "השם הזה כבר קיים.",

@@ -640,6 +640,7 @@
     "unauthenticated": "Your session has expired. Please sign in again.",
     "invalid_credentials": "Wrong username or password.",
     "forbidden": "You do not have permission for this action.",
+    "backToDashboard": "Back to the dashboard",
     "setup_required": "Setup has not been completed yet.",
     "not_found": "Not found.",
     "conflict": "That name already exists.",
