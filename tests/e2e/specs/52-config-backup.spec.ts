@@ -107,6 +107,34 @@ test('"Back up all" in the UI: every device stores an initial version equal to t
   await shot3(page, '52-config-backups');
 });
 
+test('[1.7.0] manual backup in the UI: the new version row appears without a reload (this tab and a second one)', async ({ page, context }) => {
+  // owner finding (1.6.0): "Last result" turned to Changed live, the versions list only after a reload. The
+  // first version of a device comes with config_backup.update alone (no config_backup.changed).
+  test.setTimeout(120_000);
+  const g = await ensureGroupNamed(api, GROUP, { ssh_credentials: sshCreds() });
+  const dev = await ensureDeviceAt(api, g.id, SSH.cx.ip, `qa3-${SSH.cx.name}`, { config_backup_driver: SSH.cx.driver, config_backup: 'auto' });
+  expect(await versions(api, dev.id), 'a device without versions (the first-version path)').toEqual([]);
+  const open = async (p: typeof page) => {
+    await p.goto(`/devices/${dev.id}`);
+    await p.getByRole('tab', { name: tx('devices.tab.config', /configuration/i) }).click();
+    await expect(p.getByText(tx('configBackup.noVersions', /no versions stored yet/i)).first()).toBeVisible({ timeout: 20_000 });
+  };
+  await loginViaApi(page, undefined, `/devices/${dev.id}`);
+  await open(page);
+  const other = await context.newPage(); // a second tab of the same browser
+  await open(other);
+  await page.getByRole('button', { name: tx('configBackup.backupNow', /back up now/i) }).click();
+  for (const p of [page, other]) {
+    const rows = p.getByTestId('config-versions').locator('tbody tr');
+    await expect(rows, 'the new version row, no reload').toHaveCount(1, { timeout: 60_000 });
+    await expect(p.getByText(tx('configBackup.noVersions', /no versions stored yet/i))).toHaveCount(0);
+  }
+  const v = await versions(api, dev.id);
+  expect(v).toHaveLength(1);
+  await expect(page.getByTestId('config-versions').locator('tbody tr').first()).toContainText(String(v[0].version_no));
+  await other.close();
+});
+
 test('second run unchanged (volatile lines ignored), then a change -> version 2 with +/- and a diff', async ({ page }) => {
   test.setTimeout(180_000);
   const id = ids[SSH.aos.name];
