@@ -254,6 +254,44 @@ async def test_crud_names_kind_secrets(
         assert MARK not in blob
 
 
+async def test_v3_reports_no_community(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    """[1.7.0] An SNMP v3 object entered without a community reports `community_set: false`
+    (profiles, group and device manual credentials); nothing stores the v2c "public" default
+    for it, and a "public" stored by older versions is never reported as set. A new v2c object
+    still gets the default."""
+    from netmon.services.serialize import snmp_out
+
+    p = await profile(admin, "snmp", "v3 only", v3_creds())
+    assert p["credentials"]["version"] == "v3"
+    assert p["credentials"]["community_set"] is False and p["credentials"]["v3_auth_key_set"]
+    got = (await admin.get(f"/api/connection-profiles/{p['id']}")).json()
+    assert got["credentials"]["community_set"] is False
+    async with rt.sessionmaker() as s:
+        data = (
+            await s.execute(
+                text("SELECT data FROM connection_profiles WHERE id = :i"), {"i": p["id"]}
+            )
+        ).scalar_one()
+    assert not data.get("community") and not data.get("community" + secretbox.ENC)
+    # a PATCH that re-sends the v3 form (no community) keeps it unset
+    r = await admin.patch(
+        f"/api/connection-profiles/{p['id']}", json={"credentials": v3_creds(port=2161)}
+    )
+    assert r.status_code == 200 and r.json()["credentials"]["community_set"] is False
+    # group / device manual v3 credentials
+    g = await group(admin, "v3 group", snmp_credentials=v3_creds())
+    assert g["snmp_credentials"]["community_set"] is False
+    d = await make_device(admin, name="v3dev", snmp_credentials=v3_creds())
+    assert d["snmp_credentials"]["community_set"] is False
+    d2 = await make_device(admin, name="v2dev", snmp_credentials={"version": "v2c"})
+    assert d2["snmp_credentials"]["community_set"] is True  # v1/v2c default "public"
+    r = await admin.patch(f"/api/devices/{d2['id']}", json={"snmp_credentials": v3_creds()})
+    assert r.status_code == 200 and r.json()["snmp_credentials"]["community_set"] is False
+    # data stored by an older version (v3 with the "public" default)
+    assert snmp_out({"version": "v3", "community": "public"})["community_set"] is False  # type: ignore[index]
+    assert snmp_out({"version": "v2c", "community": "public"})["community_set"] is True  # type: ignore[index]
+
+
 async def test_unreadable_after_key_change(rt: Runtime, admin: httpx.AsyncClient) -> None:
     p = await profile(admin, "snmp", "K", snmp_creds())
     s = await profile(admin, "ssh", "S", {"username": "u", "password": "p"})

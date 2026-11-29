@@ -31,8 +31,15 @@ def merge_snmp(
     stored = stored or {}
     for key in SECRET_SNMP:
         data[key] = merge_secret(data.get(key), stored.get(key))
-    if data.get("community") is None and incoming.community is None and not stored:
-        data["community"] = "public"  # new credentials object: data-model default
+    if (
+        data.get("community") is None
+        and incoming.community is None
+        and not stored
+        and data.get("version") != "v3"
+    ):
+        # New v1/v2c credentials object: data-model default. [1.7.0] Not for v3, which has
+        # no community (a stored "public" made a v3 object report `community_set: true`).
+        data["community"] = "public"
     if data["version"] == "v3":
         errors = []
         if not data.get("v3_username"):

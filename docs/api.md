@@ -114,7 +114,8 @@ included).
   - any other string → replace it.
 - The `*_set` keys are ignored on input.
 - A new credentials object (create, or switching from inherit) without `community` gets the default
-  `"public"`.
+  `"public"` — **[1.7.0]** for v1/v2c only: a v3 object has no community and always reports
+  `community_set: false` (a `"public"` stored by older versions is ignored).
 - **HTTP sensor headers:** `config.headers` of `http` sensors is returned with real values to admins only.
   Viewers get the header names with every value replaced by `"********"`.
 
@@ -3522,7 +3523,7 @@ type ProfileTestResult =
 | `K_profile_id: <id>` (no `K_credentials`) | `profile` → that profile (must exist: `422 validation_error`; must be of kind K: `422 profile_kind_mismatch`). The node's manual data, if any, is **kept dormant** (`K_has_saved_manual: true`); nothing of it is used while the reference exists |
 | `K_profile_id: <id>` and `K_credentials: null` | `profile` as above, and the node's manual / dormant data is **discarded** |
 | `K_profile_id: <id>` and a non-null `K_credentials` | `422 validation_error` (contradiction) |
-| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new SNMP object without `community` gets `"public"`; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
+| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new v1/v2c SNMP object without `community` gets `"public"`, a v3 one none; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
 | `K_credentials: null` (no `K_profile_id`, or `K_profile_id: null`) | `inherit`, **exactly as before**: the reference is removed **and** dormant manual data is discarded (the UI confirms when `K_has_saved_manual`) |
 | `K_profile_id: null` only | from `profile` with dormant data → `manual` with that data restored ("switch back to the saved manual settings"); from `profile` without dormant data → `inherit`; from `manual` or `inherit` → unchanged (never deletes manual data) |
 
