@@ -819,7 +819,9 @@ afterwards in a separate one-line PR ("The database image change after 1.5.1" be
   `Runtime.start`). The running app does the same after a database restart: the lock watchdog
   (`Runtime.check_lock`, every 30 s) re-acquires the single-instance lock on the restarted server and then runs the
   same check, so a recreated `db` container on a newer image needs no app restart. With the unchanged image there is
-  nothing to update.
+  nothing to update. Another client (psql, a backup) connected during the few seconds of that update can get
+  `FATAL: extension "timescaledb" version mismatch` once and should simply reconnect; the app itself discards its
+  pooled connections around the update and checks each one before use (`pool_pre_ping`).
 - **Fixed ops scripts**, installed on the server by this deploy (`install_ops` in `ops/sync.sh` runs after the deploy
   is healthy; the timer runs the installed copies):
   - `ops/sync.sh` refuses a `deploy/production` change whose db image cannot load the extension version in the
