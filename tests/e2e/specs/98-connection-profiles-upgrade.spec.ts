@@ -2,7 +2,8 @@
 // materialisation; data-model.md § [profiles] Migration 0019). The running database is taken DOWN to the 1.5
 // head (0018: `netmon migrate --to 0018` with the server stopped) and the restart upgrades it to the head again,
 // exactly as an operator's upgrade does. Since 1.7.0 the way down also passes the noise / preferences revisions
-// (0022 -> 0019) and the way up re-applies them (an "existing install" upgrade of 0020). Existing manual and inherited credentials must behave the same afterwards
+// (0022 -> 0019) and the way up re-applies them (an "existing install" upgrade of 0020); since 1.9.0 it also passes
+// 0025 (AWS connections; NETMON_FORCE_DOWNGRADE=1, see below). Existing manual and inherited credentials must behave the same afterwards
 // (a device polled through its group's manual SNMP still polls), and nodes that referenced a profile before the
 // downgrade keep working credentials as "manual" (the profile's value wins over dormant manual data).
 //
@@ -82,7 +83,14 @@ test('11: manual / inherited credentials and profile references survive the 0019
 
   // down to the 1.5 head, then the restart upgrades again (serve runs the migrations)
   const { execFileSync } = await import('node:child_process');
-  execFileSync(RESTART, ['--to', '0018'], { stdio: 'pipe', timeout: 120_000 });
+  // [1.9.0] the way down also passes 0025 (shared AWS connections), which refuses while connections other than the
+  // migrated "Default" exist (the earlier assistant / AWS specs created some): the operator's documented override
+  // (docs/production.md [1.9.0]) — the connections are dropped, the assistant keeps its mirrored legacy keys
+  execFileSync(RESTART, ['--to', '0018'], {
+    stdio: 'pipe',
+    timeout: 120_000,
+    env: { ...process.env, NETMON_FORCE_DOWNGRADE: '1' },
+  });
   admin = await apiAs();
 
   // manual and inherited nodes: byte-identical views, and they still poll
