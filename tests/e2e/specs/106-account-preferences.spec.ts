@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, apiAs, defaultGroupId, getPrefs, loginViaApi, setPrefs, uid, type Api } from '../lib/helpers';
 import { publicFeatures, setFeatures } from '../lib/lab2b3';
@@ -13,9 +14,11 @@ let admin: Api;
 let groupId = 0;
 let deviceId = 0;
 let syslogWas: boolean | null = null;
-const userA = { username: uid('prefs106a'), password: 'Prefs-pass-106' };
-const userB = { username: uid('prefs106b'), password: 'Prefs-pass-106' };
-const userC = { username: uid('prefs106c'), password: 'Prefs-pass-106' }; // [1.7.0] created empty, never signed in
+// User names from node:crypto (CodeQL flags Math.random next to credentials).
+const name = (prefix: string) => `${prefix}${randomUUID().replace(/-/g, '').slice(0, 10)}`;
+const userA = { username: name('prefs106a'), password: 'Prefs-pass-106' };
+const userB = { username: name('prefs106b'), password: 'Prefs-pass-106' };
+const userC = { username: name('prefs106c'), password: 'Prefs-pass-106' }; // [1.7.0] created empty, never signed in
 
 const box = (page: Page, key: string) => page.locator('main').getByRole('checkbox', { name: T(key) });
 const sensorHeads = (page: Page) =>
