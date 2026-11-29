@@ -557,6 +557,100 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.9.0] Upgrade and rollback (read before deploying)
+
+1.9.0 = 1.8.0 (section below) + **shared AWS connections** (phase 4, PR 4-0a): the AWS authentication of the
+assistant moves to *Settings → AWS*, where any number of connections can be kept (one is the default), and the
+assistant can reach Bedrock through **one role hop** (`sts:AssumeRole` into another account, e.g. Roles Anywhere in
+a network account → the Bedrock account). Design: [architecture.md § 15.1](architecture.md#spec-4-0a) (release notes
+§ 15.1.17); tables: data-model.md § [4] "AWS connections"; API: api.md § [4] "Shared AWS connections". The upgrade
+is from **1.8.0** (`alembic_version` `0024`); an older install goes straight to 1.9.0, which runs the earlier
+migrations first. No new feature toggle, no new container, port or host change.
+
+**What changes on upgrade.** Nothing to do before deploying. The gitops deploy takes its
+`pre-deploy-<rev>-<ts>.dump` first, as always. At the first start 1.9.0 runs migration `0025_phase4_aws_connections`:
+
+- it creates the table `aws_connections`; when the assistant settings hold any AWS authentication (Roles Anywhere
+  ARNs or certificate, a pending CSR, an access key, or the default chain), it adds the connection **"Default"**
+  from them — the encrypted secrets (secret access key, session token, the certificate's private key, the CSR key)
+  are copied **as they are** (same `secret.key`, same encryption context), the Roles Anywhere endpoint becomes an
+  endpoint override, the proxy settings move to the connection — and points the assistant at it, used directly.
+  The assistant keeps answering; nothing has to be entered again. Without any AWS authentication no connection is
+  created (the assistant stays "not configured", as before).
+- the assistant's old authentication keys are **kept** in its settings (for the rollback, below) and mirrored from
+  "Default" while the assistant uses "Default" directly.
+
+What the admin sees: a new tab *Settings → AWS* (list, editor, certificate card with CSR / PKCS#7 upload and copy
+between connections, *Expected IAM policies*, *Test* per hop with hints that name the value to fix); on *Settings →
+Assistant* the authentication fields and the certificate card are replaced by the card *AWS access* (connection,
+*Use the connection directly* / *Assume a role* with role ARN and ExternalId / *Another role of the same Roles
+Anywhere profile*). Changing the connection or the access while the assistant is ON needs a passing *Test* first
+(as every connection change of the assistant); *Set as default* while the ON assistant uses "the default connection"
+also runs a Test first. API changes: `GET /api/assistant/settings` no longer returns the authentication fields
+(they are under `GET /api/aws/connections`); sending one of them to `PUT /api/assistant/settings`, `/test` or `/models`
+answers `422 validation_error` "moved to Settings → AWS"; `/api/assistant/cert*` are removed (the certificate is
+`/api/aws/connections/{id}/cert*`); `GET /api/assistant/status` gains `aws` (the live chain, no secrets). API tokens
+cannot reach `/api/aws/*` (session only, like `/api/assistant*`). `netmon secrets rekey` re-encrypts the connection
+secrets too.
+
+Network: nothing new while the assistant uses a connection directly. A role hop needs `sts.<region>.amazonaws.com`
+(through the proxy, or an interface VPC endpoint entered as endpoint override `(sts, <region>)` of the connection).
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.9.0, healthy; `alembic_version` `0025`); *Settings → AWS*
+lists "Default" (Default tag, used by the assistant); its *Test* is green (`identity` may warn `sts_unreachable` when
+STS is not reachable — harmless while nothing uses a hop); the assistant answers a question.
+
+**Rollback to 1.8.0.** Revert only `release.env` as for the earlier releases. 1.8.0 starts on the migrated database
+without migrating (one WARNING "The database is at migration 0025, which this version does not know … Starting
+without migrating") and reads the assistant's **old authentication keys**:
+
+- while the assistant uses **"Default" directly**, every change made in 1.9.0 to "Default" (keys, certificate, CSR,
+  proxy, Roles Anywhere endpoint, region) was written to those keys in the same transaction (the legacy mirror), so
+  1.8.0's assistant works with the current setup;
+- once the assistant was moved to **another connection or to a role hop**, the mirror stops and 1.8.0 finds the
+  **last mirrored state** — the old setup (e.g. Roles Anywhere in the Bedrock account), which works only as long as
+  those AWS resources still exist (do not remove the old trust anchor / profile / role while a rollback may be
+  needed — architecture § 15.1.9, step 7). The other connections are invisible to 1.8.0;
+- alerts, polling and everything else are not affected by any of this.
+
+As with every rollback onto a newer schema, 1.8.0 skips its start-up secrets synchronisation ([1.4.2]) while the
+database is at `0025`, and `netmon secrets` of 1.8.0 refuses ("this version does not know" the revision). Deploying
+1.9.0 again later continues on the same data.
+
+Removing the 1.9.0 schema is optional and only possible **with the 1.9.0 image**, app stopped, **before** the revert:
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0024
+# merge the revert of "Deploy v1.9.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.8.0
+```
+`--to 0024` removes `connection_id` / `access` from the assistant settings and drops `aws_connections`; the old keys
+(the mirror) stay, so 1.8.0's assistant works as described above and the schema is exactly the 1.8.0 schema. It is
+**refused** while a connection other than the migrated "Default" exists or the assistant uses another connection or a
+hop ("P4-1 downgrade refused …"): move the assistant back to "Default" / *Use the connection directly* and delete the
+other connections first, or set `NETMON_FORCE_DOWNGRADE=1` (`-e NETMON_FORCE_DOWNGRADE=1` on the `run`) to drop them
+anyway — the assistant then has the last mirrored setup. Going further back is the 1.8.0 rollback below, done with the
+1.9.0 image (`--to 0022` passes through `0024`). To go back to the pre-upgrade data instead, restore the
+`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh`.
+
+**Owner acceptance on real AWS** (cannot be verified in CI or the E2E lab, which use the STS / Roles Anywhere /
+Bedrock mocks; full text: architecture § 15.1.12). Layout: Roles Anywhere in the network account → `sts:AssumeRole`
+into the Bedrock account, reached from the 1.8.0 layout (Roles Anywhere in the Bedrock account) without downtime.
+
+| # | Check | Pass when |
+|---|---|---|
+| A1 | Deploy 1.9.0 | the assistant answers without any admin action; *Settings → AWS* shows "Default" (Roles Anywhere, Bedrock account); its Test is green (`identity` may warn `sts_unreachable` — note it) |
+| A2 | *Expected IAM policies* of "Default" | the trust policy shown matches the one in the Bedrock account (trust anchor ARN once; CN equals the certificate CN) |
+| A3 | Add "Network account" (copy certificate, new ARNs), Test | `credentials` and `identity` green, account = network account |
+| A4 | Assistant → *AWS access* → "Network account", *Assume a role*, Bedrock role ARN, ExternalId; Test; Save; ask | steps `credentials`, `identity`, `hop`, `hop_identity`, `endpoint`, `converse` green; the answer arrives; status shows the chain |
+| A5 | Wait 65 minutes, ask again | the answer arrives; status shows a refreshed hop (`last_refresh` < 60 min, new `expires_at`) |
+| A6 | Negative (restore after each): remove `sts:SetSourceIdentity` from the Bedrock role trust policy; a wrong ExternalId; remove `sts:AssumeRole` from the base role's permissions | the Test fails at `hop` each time, with the hints `set_source_identity`; `external_id` / `trust_policy`; `caller_policy` and the concrete ARNs |
+| A7 | Record the working policies | the Bedrock role trust policy has **no** `sts:TagSession` and the hop works; `aws:SourceIdentity` equals `CN=<certificate CN>` |
+| A8 | *Set as default* "Network account"; after some days delete "Default" | the assistant is unaffected |
+| A9 | (optional, after A8, before removing the old AWS resources) container rollback drill to 1.8.0 on a test machine with a copy of the database | 1.8.0 starts and its assistant answers with the old Bedrock-account setup |
+
 ## [1.8.0] Upgrade and rollback (read before deploying)
 
 1.8.0 = 1.7.0 (section below) + per-device alert grouping with pending-notification visibility, and "existing
@@ -1089,3 +1183,80 @@ read-only root filesystem and have resource limits (table: architecture.md § 16
   - Block force pushes and deletions; include administrators (no bypass) or keep the bypass list empty.
   - Optional: require signed commits / signed tags (`v*` tag protection), restrict who may push `v*` tags (a tag
     publishes an image and opens the deploy PR).
+
+## Phase 4: AWS connections, cloud view, high availability, backups to S3, traffic capture
+
+PR 4-0a (shared AWS connections) ships in **release 1.9.0** (section [1.9.0] above); the rest is planned
+(contract only). Everything new is **off** after the upgrade. Contract:
+[architecture.md § 15](architecture.md#15-phase-4-aws-cloud-view-and-vpc-flow-logs-high-availability-monitoring-depth-s3-backups-traffic-capture).
+A single server without `node.env` stays a single node exactly as today. With the HA PRs every server sees one `db`
+restart (new PostgreSQL flags: `wal_log_hints=on`, replication slots, `ssl`, hba file — needed only for HA, harmless
+otherwise).
+
+### AWS (connections, cloud inventory, VPC Flow Logs, S3) — no server change
+- The AWS authentication of the assistant (IAM Roles Anywhere with the PKI certificate, or the access key)
+  becomes the connection "Default" in *Settings → AWS* automatically (1.9.0, migration `0025`; the encrypted values
+  are copied as they are). The assistant keeps working. The old settings stay in place and are kept in sync while
+  the assistant uses "Default" directly, so a container rollback to 1.8.0 still finds them (details: [1.9.0]).
+- Supported layouts: Roles Anywhere in the network account with one `sts:AssumeRole` hop into the Bedrock account
+  (the owner's target), Roles Anywhere in the Bedrock account (as deployed for 1.4.0), a single account, access keys
+  or an instance role. The move between layouts has no downtime: architecture § 15.1.9; the owner's acceptance
+  checklist on real AWS: § 15.1.12. *Settings → AWS → Expected IAM policies* shows the exact trust and permission
+  policies for the values entered (trust anchor ARN once, the certificate's CN and issuer CN, the source identity
+  `CN=<CN>` for the second hop; `sts:SetSourceIdentity` on both sides of the hop, no `sts:TagSession` needed there).
+- Certificate from the internal CA (AD CS): *Generate CSR* in the connection's certificate card, submit it with
+  `certreq -submit -attrib "CertificateTemplate:<template name>" netmonitor.csr netmonitor.cer` — the template
+  **name**, not its display name (error 0x80094800 otherwise) — and upload the issued `.cer` / `.p7b` without a key.
+  Use a CN without spaces (e.g. `netmonitor.example.net`): it becomes the session's source identity.
+- Policies and Terraform examples: `deploy/production/aws/` (`render-policies.py`, `terraform/network-base`,
+  `terraform/bedrock-base`, `terraform/single-account`; added by PR 4-0b). The renderer needs the issuer CN and the
+  certificate CN as arguments (no organisation-specific defaults).
+- Network: `sts.<region>.amazonaws.com` is a new required host when a consumer uses a role hop. Interface VPC endpoints (`sts`, `ec2`,
+  `logs`, `monitoring`, `s3`, `rolesanywhere`, `bedrock-runtime`) are entered per (service, region) in *Settings →
+  AWS*; otherwise the outbound proxy (`/etc/netmon-gitops/app.env`). `ops/assistant-net.sh check` covers the new
+  hosts.
+- Cost: reading flow logs from S3 costs a few LIST / GET requests and the transfer of the compressed bytes. What AWS
+  charges for *delivering* flow logs (S3 vs CloudWatch Logs, text vs Parquet) is decided where the flow log is
+  created.
+
+### High availability (two nodes + witness)
+- **Files:** `deploy/production/nodes/<node>.env` (in git, static identity, no secrets) and on each server
+  `/etc/netmon-gitops/node.env` with `NETMON_NODE=<node>` (`ops/bootstrap.sh --node office1`). `sync.sh` then uses
+  `--env-file release.env --env-file nodes/<node>.env`. Both nodes always deploy the same `release.env`.
+- **Order** (`ops/ha-gate.sh`, called by `sync.sh`): a new **netmon** image deploys on the **active** node first and
+  on the standby after the active is healthy on it; a new **db** image deploys on the **standby** first. PostgreSQL
+  major upgrades are manual (`check-release.sh` refuses them while `nodes/*.env` exist unless
+  `NETMON_ALLOW_PG_MAJOR=1`).
+- **Join a standby:** on the active node *Settings → High availability → Prepare pairing* (one-time code), then on
+  the standby host `sudo /opt/netmon/deploy/production/ops/ha-join.sh --primary office1.example.net --code …`
+  (copies `secret.key`, the DB and replication passwords and the HA certificates, runs `pg_basebackup`).
+- **Firewall:** `ops/ha-firewall.sh` opens 5432/tcp on the node address to the peer only; Caddy serves
+  `/api/ha/peer/*` and `/api/ha/pair` to the peer address only.
+- **Rejoin after a failover:** automatic (`HA_AUTO_REJOIN=1`): the timer runs `ops/ha-rejoin.sh` (exports the
+  divergent audit rows to `/var/backups/netmon/ha/`, then `pg_rewind`); `ops/ha-rejoin.sh --rebuild` by hand if
+  rewind is impossible.
+- **Backups:** `backup.sh` dumps the DB only on the active node; the standby archives its data volume only.
+- **Witness:** `deploy/witness/` (compose + `witness.cfn.yaml`), a `t4g.nano` in a separate VPC, port 8443 from the two
+  nodes and the proxy egress; alerts through SNS, e-mail (SMTP), Teams or Telegram; the witness may also run on any
+  Docker host outside AWS. It runs the same image version.
+- **DNS:** recommended — the active node updates `netmonitor.example.net` in AD by secure dynamic update (GSS-TSIG)
+  with the dedicated account `svc-netmon-dns` that has Write on that record only (architecture § 15.11.4);
+  the other method: CNAME to a Route 53 private zone record updated by the active node (does not resolve from the
+  office during a DX outage; architecture § 15.3.9). Both nodes' certificates must contain `netmonitor.example.net` and the node names.
+- **Devices** send traps/syslog/flows to **both** node addresses and allow SNMP from both; the system never changes
+  device configuration — the `/ha` page lists which devices already send to the standby.
+- **Status:** `ops/status.sh` (role, epoch, lag, witness, spool) and `ops/ha-status.sh` (JSON).
+
+### Backups to S3
+In-app (`s3_backup`, AWS S3): daily `pg_dump` streamed to S3 at 02:47, retention by S3 lifecycle or in the app,
+restore from the UI (maintenance mode, safety dump, database swap, restart), optional export of config versions to
+the same bucket. The host backups of `backup.sh` stay; `secret.key` is
+uploaded only wrapped with a passphrase (option). Bucket: versioning (+ Object Lock) recommended.
+
+### Traffic capture add-on (optional)
+Enable with `COMPOSE_PROFILES=capture` and `NETMON_CAPTURE_IFACES=ens224` (the mirror NIC, no IP) in the node's role
+file; `release.env` pins `NETMON_CAPTURE_IMAGE` (same version). Services: `capture-agent` (host network,
+`NET_RAW`/`NET_ADMIN`, only the listed interfaces) and `capture-decoder` (tshark, no network, no capabilities).
+ERSPAN/GRE mirrors from switches are configured by hand, once. On-device capture (Comware `packet-capture`, Check
+Point `tcpdump`) needs no add-on for download; on Comware a custom user role allowing only the capture commands may
+be needed (README example).
