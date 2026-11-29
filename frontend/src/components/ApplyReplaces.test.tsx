@@ -103,7 +103,12 @@ async function clickApply(templateId: string) {
 
 const modal = () => (
   <Wrap>
-    <ApplyTemplateModal open onClose={() => undefined} device={device} />
+    <ApplyTemplateModal
+      open
+      onClose={() => undefined}
+      device={device}
+      initialTemplate="hpe_comware"
+    />
   </Wrap>
 );
 

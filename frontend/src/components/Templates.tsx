@@ -85,6 +85,7 @@ export function TemplateSelect({
   className,
   suggested,
   ariaLabel,
+  placeholder,
 }: {
   templates: DeviceTemplate[];
   value: string;
@@ -92,6 +93,8 @@ export function TemplateSelect({
   className?: string;
   suggested?: string;
   ariaLabel?: string;
+  /** [1.7.0] shown (not choosable) while nothing is chosen (`value` "") */
+  placeholder?: string;
 }) {
   const { t, i18n } = useTranslation();
   const known = templates.some((x) => x.id === value);
@@ -102,6 +105,11 @@ export function TemplateSelect({
       className={className}
       aria-label={ariaLabel ?? t('templates.template')}
     >
+      {placeholder && !value && (
+        <option value="" disabled>
+          {placeholder}
+        </option>
+      )}
       {!known && value && <option value={value}>{value}</option>}
       {templates.map((tpl) => (
         <option key={tpl.id} value={tpl.id}>
@@ -275,9 +283,10 @@ export function ApplyTemplateModal({
   useEffect(() => {
     if (id || !templates.data?.length) return;
     // Opened without a template (the device page's "Apply template", the tree menu): the
-    // suggested template when there is one, not just the first of the list.
+    // suggested template when there is one. [1.7.0] Without a suggestion nothing is preselected
+    // (the first of the list is an arbitrary guess): the admin chooses, Apply waits for it.
     const suggested = templates.data.find((x) => x.id === suggestion);
-    setId((suggested ?? templates.data[0]).id);
+    if (suggested) setId(suggested.id);
   }, [templates.data, id, suggestion]);
 
   const apply = useMutation({
@@ -340,6 +349,7 @@ export function ApplyTemplateModal({
                 value={id}
                 onChange={setId}
                 suggested={suggestion}
+                placeholder={t('templates.choosePlaceholder')}
               />
             </Field>
           )}

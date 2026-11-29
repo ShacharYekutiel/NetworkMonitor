@@ -1,7 +1,7 @@
 // [1.5.1] Acceptance finding: "Apply template" on an HPE Comware device preselected the first
 // template of the list (OPNsense) although the device page suggests "HPE Comware switch". Opened
 // without a template, the dialog preselects the device's suggested template; the caller's
-// template still wins, and the first template is the fallback only without a usable suggestion.
+// template still wins. [1.7.0] Without a usable suggestion nothing is preselected (owner finding).
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
@@ -77,21 +77,31 @@ describe('ApplyTemplateModal preselection', () => {
     await waitFor(() => expect(select().value).toBe('linux'));
   });
 
-  it('falls back to the first template without a (known) suggestion', async () => {
+  it('[1.7.0] without a (known) suggestion nothing is preselected; Apply waits for a choice', async () => {
     routes();
+    const apply = () => screen.getByRole('button', { name: 'Apply' });
     const { unmount } = render(
       <Wrap>
         <ApplyTemplateModal open onClose={() => undefined} device={device(null)} />
       </Wrap>,
     );
-    await waitFor(() => expect(select().value).toBe('opnsense'));
+    await waitFor(() => expect(select().options.length).toBe(TEMPLATES.length + 1));
+    expect(select().value).toBe('');
+    expect(select().selectedOptions[0].textContent).toBe('Choose a template…');
+    expect(select().selectedOptions[0].disabled).toBe(true);
+    expect(apply()).toBeDisabled();
+    fireEvent.change(select(), { target: { value: 'linux' } });
+    expect(select().value).toBe('linux');
+    expect(apply()).toBeEnabled();
     unmount();
     render(
       <Wrap>
         <ApplyTemplateModal open onClose={() => undefined} device={device('gone')} />
       </Wrap>,
     );
-    await waitFor(() => expect(select().value).toBe('opnsense'));
+    await waitFor(() => expect(select().options.length).toBe(TEMPLATES.length + 1));
+    expect(select().value).toBe('');
+    expect(apply()).toBeDisabled();
   });
 
   it('starts from the suggestion again on every opening', async () => {

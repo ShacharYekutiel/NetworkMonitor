@@ -941,6 +941,7 @@
     "silent": "Silent (no notification sound)"
   },
   "templates": {
+    "choosePlaceholder": "Choose a template…",
     "title": "Device templates",
     "subtitle": "Built-in sets of sensors. Applying a template adds only what is missing.",
     "none": "No templates.",
