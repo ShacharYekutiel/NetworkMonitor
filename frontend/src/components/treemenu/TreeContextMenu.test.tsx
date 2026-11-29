@@ -428,6 +428,58 @@ describe('Context menu on rows outside the tree (useEntityMenu)', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  // Rows of a page are drawn before GET /api/tree answers (by far on a large install): a right click
+  // then showed the browser's own menu and no menu ever opened (E2E 79, full runs).
+  function slowTree() {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const base = mockFetch();
+    const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/tree')) await gate;
+      return base(input, init);
+    });
+    vi.stubGlobal('fetch', fn);
+    return () => act(() => release());
+  }
+
+  it('a right click before the tree has loaded opens the menu once it is in (no browser menu)', async () => {
+    const release = slowTree();
+    view();
+    const row = await screen.findByText('core-sw row');
+    expect(fire(row).defaultPrevented).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+    await release();
+    const m = await screen.findByRole('menu', { name: 'Device core-sw' });
+    expect(m.style.left).toBe('20px');
+    expect(menuItems()).toContain('Copy IP address');
+  });
+
+  it('a click before the tree is in drops that right click; then an unknown entity keeps the browser menu', async () => {
+    const release = slowTree();
+    view();
+    const row = await screen.findByText('core-sw row');
+    expect(fire(row).defaultPrevented).toBe(true);
+    fireEvent.mouseDown(document.body);
+    await release();
+    // tree loaded (an id it does not know keeps the browser menu); the dropped click opened nothing
+    await waitFor(() => expect(fire(screen.getByText('gone')).defaultPrevented).toBe(false));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(fire(row).defaultPrevented).toBe(true);
+    expect(screen.getByRole('menu', { name: 'Device core-sw' })).toBeInTheDocument();
+  });
+
+  it('Shift+F10 before the tree has loaded opens the menu once it is in', async () => {
+    const release = slowTree();
+    view();
+    const link = (await screen.findByText('Ping row')).closest('a')!;
+    link.focus();
+    fireEvent.keyDown(link, { key: 'F10', shiftKey: true });
+    await release();
+    expect(await screen.findByRole('menu', { name: 'Sensor Ping' })).toBeInTheDocument();
+  });
+
   it('Shift+F10 on a link in a row opens the menu; Esc returns focus to that link', async () => {
     view();
     const link = (await screen.findByText('Ping row')).closest('a')!;

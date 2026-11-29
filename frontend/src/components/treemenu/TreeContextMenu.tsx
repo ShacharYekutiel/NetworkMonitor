@@ -4,6 +4,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -72,6 +73,13 @@ type TreeMenuApi = {
   isOpen: () => boolean;
   /** the tree node of an entity shown elsewhere (null while the tree is loading / unknown id) */
   resolve: (ref: EntityRef) => TreeMenuTarget | null;
+  /**
+   * While the group tree is still loading (rows of a page are often drawn before GET /api/tree
+   * answers, by far on a large install): opens the menu of `ref` once the tree is in, unless the
+   * user clicks, types, scrolls or leaves the page first. Returns false when the tree is loaded
+   * (an unknown entity: the browser menu stays).
+   */
+  openWhenLoaded: (ref: EntityRef, anchor: Point, opener: HTMLElement | null) => boolean;
 };
 const Ctx = createContext<TreeMenuApi | null>(null);
 
@@ -122,7 +130,8 @@ type MenuProps = {
  * (or a link / button inside a row) has focus (the menu then opens under the item). One factory
  * serves any number of rows (one touch at a time).
  */
-function useMenuFactory(): ((get: () => TreeMenuTarget | null) => MenuProps) | null {
+function useMenuFactory():
+  ((get: () => TreeMenuTarget | null, ref?: EntityRef) => MenuProps) | null {
   const api = useTreeMenu();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStart = useRef<Point | null>(null);
@@ -138,7 +147,13 @@ function useMenuFactory(): ((get: () => TreeMenuTarget | null) => MenuProps) | n
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
   };
-  return (get) => ({
+  /** `ref` of a row outside the tree whose target is not known yet: open once the tree is in */
+  const later = (ref: EntityRef | undefined, anchor: Point, el: HTMLElement, viaOther = false) => {
+    if (!ref || !api.openWhenLoaded(ref, anchor, el)) return false;
+    openedAt.current = viaOther ? Date.now() : 0;
+    return true;
+  };
+  return (get, ref) => ({
     'aria-keyshortcuts': 'Shift+F10',
     onContextMenu: (e) => {
       const pointer = e.clientX !== 0 || e.clientY !== 0;
@@ -149,29 +164,30 @@ function useMenuFactory(): ((get: () => TreeMenuTarget | null) => MenuProps) | n
         e.stopPropagation();
         return;
       }
-      const target = get();
-      if (!target) return; // not known yet: the browser menu stays
-      e.preventDefault();
-      e.stopPropagation(); // an inner item (a device link in a sensor row) wins over the row
       const el = e.currentTarget;
       const focused = e.target instanceof HTMLElement ? e.target : el;
-      fire(
-        target,
-        pointer
-          ? { x: e.clientX, y: e.clientY }
-          : keyboardAnchor(el.getBoundingClientRect(), documentRtl()),
-        focused.closest<HTMLElement>('a, button, [tabindex]') ?? el,
-      );
+      const anchor = pointer
+        ? { x: e.clientX, y: e.clientY }
+        : keyboardAnchor(el.getBoundingClientRect(), documentRtl());
+      const opener = focused.closest<HTMLElement>('a, button, [tabindex]') ?? el;
+      const target = get();
+      // tree still loading: the menu opens when it is in (no browser menu in between);
+      // an entity the loaded tree does not know keeps the browser menu
+      if (!target && !later(ref, anchor, opener)) return;
+      e.preventDefault();
+      e.stopPropagation(); // an inner item (a device link in a sensor row) wins over the row
+      if (target) fire(target, anchor, opener);
     },
     onKeyDown: (e) => {
       if (!isMenuKey(e) || keepsNativeMenu(e.target)) return;
-      const target = get();
-      if (!target) return;
-      e.preventDefault();
-      e.stopPropagation();
       const el = e.currentTarget;
       const focused = e.target instanceof HTMLElement ? e.target : el;
-      fire(target, keyboardAnchor(el.getBoundingClientRect(), documentRtl()), focused, true);
+      const anchor = keyboardAnchor(el.getBoundingClientRect(), documentRtl());
+      const target = get();
+      if (!target && !later(ref, anchor, focused, true)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (target) fire(target, anchor, focused, true);
     },
     onTouchStart: (e) => {
       cancel();
@@ -184,9 +200,9 @@ function useMenuFactory(): ((get: () => TreeMenuTarget | null) => MenuProps) | n
       timer.current = setTimeout(() => {
         timer.current = null;
         const target = get();
-        if (!target) return;
+        if (target) fire(target, p, el, true);
+        else if (!later(ref, p, el, true)) return;
         longPressed.current = true;
-        fire(target, p, el, true);
       }, LONG_PRESS_MS);
     },
     onTouchMove: (e) => {
@@ -229,7 +245,7 @@ export function useTreeItemMenu(target: TreeMenuTarget): MenuProps {
 export function useEntityMenu(): (ref: EntityRef | null | undefined) => MenuProps {
   const factory = useMenuFactory();
   const api = useTreeMenu();
-  return (ref) => (factory && api && ref ? factory(() => api.resolve(ref)) : {});
+  return (ref) => (factory && api && ref ? factory(() => api.resolve(ref), ref) : {});
 }
 
 type Dialog =
@@ -405,9 +421,54 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
     },
     [qc, tree.data],
   );
+  // A right click on a row drawn before the tree answered: remembered and opened when the tree is
+  // in (the browser menu was prevented). Dropped on any later click, key, scroll or page change.
+  const pending = useRef<{ ref: EntityRef; anchor: Point; opener: HTMLElement | null } | null>(
+    null,
+  );
+  const treeData = qc.getQueryData<{ groups: TreeGroup[] }>(qk.tree) ?? tree.data;
+  const openWhenLoaded = useCallback(
+    (ref: EntityRef, anchor: Point, opener: HTMLElement | null): boolean => {
+      if (qc.getQueryData(qk.tree)) return false;
+      pending.current = { ref, anchor, opener };
+      // a failed load opens nothing; the tree's own query reports it
+      qc.prefetchQuery({ queryKey: qk.tree, queryFn: endpoints.tree }).catch(() => undefined);
+      return true;
+    },
+    [qc],
+  );
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || !treeData) return;
+    pending.current = null;
+    const target = resolve(p.ref);
+    if (target && (!p.opener || p.opener.isConnected)) open(target, p.anchor, p.opener);
+  }, [treeData, resolve, open]);
+  useEffect(() => {
+    pending.current = null;
+  }, [location.pathname]);
+  useEffect(() => {
+    const drop = () => {
+      pending.current = null;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!isMenuKey(e)) drop();
+    };
+    // registered once; the right click that set `pending` has already passed its mousedown
+    document.addEventListener('mousedown', drop, true);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('wheel', drop, { capture: true, passive: true });
+    document.addEventListener('touchmove', drop, { capture: true, passive: true });
+    return () => {
+      document.removeEventListener('mousedown', drop, true);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('wheel', drop, true);
+      document.removeEventListener('touchmove', drop, true);
+    };
+  }, []);
   const ctxValue = useMemo<TreeMenuApi>(
-    () => ({ open, isOpen: () => menuOpen.current, resolve }),
-    [open, resolve],
+    () => ({ open, isOpen: () => menuOpen.current, resolve, openWhenLoaded }),
+    [open, resolve, openWhenLoaded],
   );
 
   // Discovery profiles of the group (admins; only fetched while a group menu is open).
