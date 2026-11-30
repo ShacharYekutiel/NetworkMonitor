@@ -851,3 +851,58 @@ async def test_migration_0025_up_down_with_rows(mode: str, rt: Runtime) -> None:
         await engine.dispose()
         await adm.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await adm.close()
+
+
+@requires_db
+@pytest.mark.parametrize("grouped", [True, False])
+async def test_selected_rule_wins_the_channel_dedupe(
+    grouped: bool, rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """A problem sent to a channel that a mode-all rule and a selected rule share is sent once,
+    by the selected rule (its escalation follows), the same on the ungrouped path and when the
+    row is released from a device incident (G2.5, `claim_key` = CLAIM_ORDER)."""
+    from netmon.alerts.incidents import claim_key
+
+    if not grouped:
+        await settings(admin, alert_grouping_enabled=False)
+    mail, esc = await channel(admin, "mail"), await channel(admin, "esc")
+    _, ids = await lab(admin)  # five sensors: a device incident collects
+    # the global rule has the lower id (rule id alone would let it win)
+    await rule(admin, [mail], name="Everything")
+    await rule(
+        admin,
+        [mail],
+        name="Ports",
+        scope=sc(sensor_ids=[ids["Port1"]]),
+        escalation_after_s=60,
+        escalation_channel_ids=[esc],
+    )
+    await all_up(rt, clock, ids)
+    await feed(rt, clock, ids["Port1"], DOWN)
+    if grouped:
+        assert box.items == []  # held for the window
+        [inc] = await q(rt, "SELECT * FROM device_incidents")
+        await tick(rt, clock, 31)
+        [inc] = await q(rt, "SELECT * FROM device_incidents WHERE id = :i", i=inc["id"])
+        assert inc["close_reason"] == "below_threshold", inc
+    else:
+        await tick(rt, clock, 1)
+    assert [(c, p["stage"], p["rule"]["name"]) for c, p in box.items] == [
+        ("mail", "problem", "Ports")
+    ]
+    box.clear()
+    await tick(rt, clock, 61)
+    assert [(c, p["stage"], p["rule"]["name"]) for c, p in box.items] == [
+        ("esc", "escalation", "Ports")
+    ]
+    # the Python order is the SQL order: selected scopes first, then rule id, then sensor id
+    rows = [
+        type("R", (), {"rule_all": a, "rule_id": rid, "sensor_id": sid})()
+        for a, rid, sid in ((True, 1, 5), (False, 2, 9), (False, 2, 3), (True, 1, 2))
+    ]
+    assert [(r.rule_id, r.sensor_id) for r in sorted(rows, key=claim_key)] == [
+        (2, 3),
+        (2, 9),
+        (1, 2),
+        (1, 5),
+    ]

@@ -90,19 +90,16 @@ ROW_SELECT = """
 
 
 # the order in which the engine claims due rows; also the send order of rows of one pass
-# (docs/data-model.md "[grouping] Send order")
-# [scope] 1.7.0 `r.sensor_id NULLS LAST`: rules with a chosen scope (then) before rules for all
-# sensors (a specific rule wins the per-channel dedupe)
+# (docs/data-model.md "[grouping] Send order"): rules with a chosen scope (`selected`) before rules
+# for all sensors, so the more specific rule wins the per-channel dedupe; then rule id, sensor id
 CLAIM_ORDER = "(r.scope_mode = 'all'), s.rule_id, s.sensor_id"
 
 
 def claim_key(r: Any) -> tuple[int, int, int]:
-    """CLAIM_ORDER in Python (global rules first, then rule id, then sensor id).
-
-    [scope] Kept exactly as in 1.7.0 (`rule_sensor_id is None` -> 0): note that this puts rules
-    for all sensors first, the opposite of CLAIM_ORDER's first key."""
+    """CLAIM_ORDER in Python (rows released by an incident): `selected` rules first (False < True
+    as in SQL), then rule id, then sensor id."""
     return (
-        0 if getattr(r, "rule_all", True) else 1,
+        1 if getattr(r, "rule_all", True) else 0,
         int(r.rule_id),
         int(r.sensor_id),
     )

@@ -5766,10 +5766,10 @@ the window ends → rows re-armed → I opens, held for W (`notification_held`, 
 ## [grouping] Send order
 
 Messages of one alert-loop pass to the **same channel** are sent one after the other (the next starts when the
-previous one returned), in this order: the claimed due rows in the claim order (rows of global rules first, then
-by rule id, then sensor id: `ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id`; **[scope]** since `0025`
-`ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id`, the same order: note that the SQL puts the rules with a
-chosen scope — 1.7.0: sensor-specific rules — first, which is the order the engine has always used), then the rows released by
+previous one returned), in this order: the claimed due rows in the claim order (rows of rules with a chosen
+scope first — 1.7.0: sensor-specific rules — then rules for all sensors, then by rule id, then sensor id:
+`ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id`; 1.7.0: `r.sensor_id NULLS LAST`, the same order; so the
+more specific rule wins the per-channel dedupe, on the ungrouped path and for rows released by an incident alike), then the rows released by
 an incident decision of the pass (incidents by id, their rows in the same claim order), then the incident messages
 (incidents by id, in planning order: decision, update, recovery evaluation; escalations / reminders with the row
 that triggered them). Different channels are sent concurrently (at most 16 at a time); the relative order of
@@ -5972,7 +5972,7 @@ Two implementations of this one rule, kept equal by tests (`tests/test_rule_scop
 | Per-device grouping | a `selected` rule matching several sensors of a device takes part exactly like a global rule (rows per sensor, incidents per device) |
 | Scope change of an existing rule | rows of sensors that leave the scope are no longer "active": a never-notified row is dropped when due, no escalation / reminder follows, a notified problem still gets its recovery (as in 1.7.0 when `sensor_id` was changed); a sensor that newly enters the scope is notified on its next status change, or via the existing-problems action ([existing], api.md § [scope]) |
 | Existing problems | "covered now" uses the scope; the draft preview accepts `scope` and `rule_id` (the edited rule's live rows count as `already_handled`) |
-| Claim / send order | `ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id` (identical to 1.7.0's `r.sensor_id NULLS LAST`) |
+| Claim / send order | `ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id` (identical to 1.7.0's `r.sensor_id NULLS LAST`); rows released by a device incident use the same order (`claim_key`): a `selected` rule wins the per-channel dedupe over a rule for all sensors |
 | Audit | `alert_rule.create/update/delete` carry `scope` instead of `sensor_id` |
 
 ## [scope] Migration (`0025`)
