@@ -2455,7 +2455,7 @@ flag (part of `assistant`), no migration.
   prompt asks the model to write `[Download](nm:<table_ref>)` under a Markdown table built from that result, or to
   call `export_table` when the user asks for a file; the web chat turns the link (and each `export_table` step)
   into a download control. `table/…` links have no SPA route and are not listed in `sources`.
-- **Tables as shown.** A Markdown table of the answer with no data link right above or below it gets a control
+- **Tables as shown.** A Markdown table of the answer with no data link directly under it gets a control
   labelled "as shown in the chat"; the file holds those cells (plain numbers become numbers) and says so.
 
 | Endpoint | Query | Response |

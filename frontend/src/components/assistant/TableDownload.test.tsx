@@ -91,6 +91,17 @@ describe('[1.8.0] export URLs and Markdown slots', () => {
     expect(slots[0].dataset.ref).toBe('table/12/3');
     expect(slots[1].dataset.index).toBe('1'); // the second table of the answer
     expect(box.textContent).not.toContain('Download'); // the label is replaced by the control
+    // a link between two tables belongs to the table above it only
+    const adj = document.createElement('div');
+    adj.innerHTML = renderAnswer(
+      '| A |\n|---|\n| 1 |\n\n[Download](nm:table/12/3)\n\n| K |\n|---|\n| x |\n',
+      { exportMessageId: 12 },
+    );
+    expect(
+      Array.from(adj.querySelectorAll<HTMLElement>('[data-nm-export]')).map(
+        (x) => x.dataset.nmExport,
+      ),
+    ).toEqual(['data', 'shown']);
     // streaming: no "as shown" slots yet, and a table ref no tool issued is plain text
     const live = renderAnswer(md, { allowedRefs: new Set(['device/1']) });
     expect(live).not.toContain('data-nm-export');

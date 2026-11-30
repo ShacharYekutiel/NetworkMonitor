@@ -132,7 +132,7 @@ const hasTableLink = (t: Tok) =>
   t?.type === 'inline' && !!t.children?.some((c) => c?.type === 'nm_table');
 
 // [1.8.0] Markdown tables: count them in document order (the server's index) and add an "as
-// shown" download slot after each one that has no data link right above or below it.
+// shown" download slot after each one that has no data link right below it.
 md.core.ruler.push('nm_tables', (state) => {
   const env = state.env as Env;
   if (env.exportMessageId == null) return true;
@@ -143,7 +143,9 @@ md.core.ruler.push('nm_tables', (state) => {
     const k = index++;
     let j = i;
     while (j < toks.length && toks[j].type !== 'table_close') j++;
-    const bound = hasTableLink(toks[j + 2]) || hasTableLink(toks[i - 2]);
+    // the data link is written directly under its table (system prompt); one link binds one
+    // table, so a table right after a link paragraph still gets its own "as shown" control
+    const bound = hasTableLink(toks[j + 2]);
     if (!bound && j < toks.length) {
       const slot = new state.Token('nm_shown_export', '', 0);
       slot.block = true;
