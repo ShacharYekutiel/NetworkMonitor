@@ -14,6 +14,7 @@ import {
   httpTarget,
   loginViaApi,
   markDocument,
+  pickRuleSensor,
   statusDot,
   treeDevice,
   treeSensor,
@@ -108,9 +109,8 @@ test('create an alert rule for the HTTP sensor (down + up)', async ({ page }) =>
   await page.getByRole('button', { name: 'Add rule' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(ruleName);
-  const scope = dlg.getByLabel('Applies to');
-  await expect(scope.locator('option', { hasText: sensorName })).toHaveCount(1);
-  await scope.selectOption({ label: `${deviceName} / ${sensorName}` });
+  // [scope] 1.8.0: one specific sensor through the searchable picker
+  await pickRuleSensor(dlg, deviceName, sensorName);
 
   // Defaults: Down + Up. Clicking one status checkbox must toggle only that one.
   const down = checkboxByText(dlg, 'Down');

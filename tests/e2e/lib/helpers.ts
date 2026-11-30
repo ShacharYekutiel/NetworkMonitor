@@ -1,4 +1,4 @@
-import { expect, request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request as pwRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -284,4 +284,19 @@ export function checkboxByText(scope: ReturnType<Page['locator']>, text: string 
     .last()
     .locator('input[type=checkbox]')
     .last();
+}
+
+// ---------------------------------------------------------------- [scope] alert-rule form (1.8.0)
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * Rule dialog (English UI): "Applies to" → "Selected sensors" with one specific sensor, found with the
+ * searchable sensors picker ("device / sensor"). Replaces the 1.7.0 single select.
+ */
+export async function pickRuleSensor(dlg: Locator, deviceName: string, sensorName: string): Promise<void> {
+  await dlg.getByRole('radio', { name: 'Selected sensors', exact: true }).check();
+  const box = dlg.getByRole('combobox', { name: 'Specific sensors', exact: true });
+  await box.fill(`${deviceName} ${sensorName}`);
+  await dlg.getByRole('option', { name: new RegExp(`^${reEsc(deviceName)} / ${reEsc(sensorName)}( |$)`) }).click();
+  await box.press('Escape');
+  await expect(dlg.getByTestId('scope-sensors-chip')).toHaveText(`${deviceName} / ${sensorName}`);
 }

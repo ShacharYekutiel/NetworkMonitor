@@ -12,6 +12,7 @@ import {
   expectSameDocument,
   loginViaApi,
   markDocument,
+  pickRuleSensor,
   uid,
   waitForSensor,
   webhookRecords,
@@ -229,7 +230,7 @@ test('an alert rule limited to Critical does not notify for a Warning-level aler
   const dlg = page.getByRole('dialog');
   const critName = uid('qa-sev critical only');
   await dlg.getByLabel(/^Name/).fill(critName);
-  await dlg.getByRole('combobox', { name: new RegExp(`^${T('rules.scope')}`) }).selectOption({ label: `${deviceName} / ${B}` });
+  await pickRuleSensor(dlg, deviceName, B); // [scope] 1.8.0
   const sev = dlg.getByTestId('rule-severities');
   await expect(dlg.getByText(T('severity.rule.hint'))).toBeVisible();
   await sev.getByLabel(T('severity.level.critical')).check();

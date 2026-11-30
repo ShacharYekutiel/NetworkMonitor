@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, pickRuleSensor, uid } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import {
   canRestartBackend,
@@ -53,7 +53,7 @@ test('alert rule form: Escalation section (minutes in the UI, seconds in the API
   const dlg = page.getByRole('dialog');
   const name = uid('Esc rule');
   await dlg.getByLabel(/^Name/).fill(name);
-  await dlg.getByLabel('Applies to').selectOption({ label: `${dev.device.name} / ${dev.sensor.name}` });
+  await pickRuleSensor(dlg, dev.device.name, dev.sensor.name); // [scope] 1.8.0
   await dlg.getByRole('checkbox', { name: new RegExp((await api.get(`/api/notification-channels/${primary}`)).name) }).first().check();
   await dlg.getByRole('button', { name: /Escalation and reminders/ }).click();
   await dlg.getByRole('checkbox', { name: /Escalate if not acknowledged/ }).check();
