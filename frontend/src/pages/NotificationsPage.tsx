@@ -11,6 +11,7 @@ import type { RuleDraft } from '../api/types';
 import { endpoints, qk, type AlertRuleInput, type ChannelInput } from '../api/endpoints';
 import type {
   AlertRule,
+  AlertRuleScope,
   EmailChannelConfig,
   NotificationChannel,
   NotificationType,
@@ -65,6 +66,13 @@ import { ChatAckFields } from '../components/chatack/ChannelAckFields';
 import type { TeamsChannelConfig, TeamsChannelConfigInput } from '../api/types';
 import { isLegacyTeamsHost, teamsUrlError, urlHost } from '../lib/teams';
 import { defaultRuleInput, noActiveRule, offerDefaultRuleWithChannel } from '../lib/defaultRule';
+import {
+  RuleScopeField,
+  RuleScopeSummary,
+  useScopeData,
+  useScopePreview,
+} from '../components/alerts/RuleScope';
+import { ALL_SCOPE, countMatches, scopeFromRule, scopeToInput } from '../lib/ruleScope';
 import {
   ExistingProblemsDialog,
   ExistingProblemsField,
@@ -561,13 +569,12 @@ function RuleModal({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const sensors = useQuery({
-    queryKey: qk.sensors({}),
-    queryFn: () => endpoints.sensors(),
-    enabled: open,
-  });
   const [name, setName] = useState('');
-  const [sensorId, setSensorId] = useState<number | null>(null);
+  // [1.8.0] the rule's sensors: all, or a chosen set (types, groups, devices, specific sensors)
+  const [scope, setScope] = useState<AlertRuleScope>(ALL_SCOPE);
+  const scopePreview = useScopePreview(scope, open);
+  const scopeData = useScopeData();
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [statuses, setStatuses] = useState<AlertRule['on_statuses']>(['down', 'up']);
   const [delay, setDelay] = useState('0');
   const [enabled, setEnabled] = useState(true);
@@ -589,7 +596,8 @@ function RuleModal({
     const f = alertDraftToForm(d.draft ?? {});
     setDraft(d);
     if (f.name !== undefined) setName(f.name);
-    if (f.sensor_id !== undefined) setSensorId(f.sensor_id);
+    if (f.scope) setScope(scopeFromRule({ sensor_id: null, scope: f.scope }));
+    else if (f.sensor_id !== undefined) setScope(scopeFromRule({ sensor_id: f.sensor_id }));
     if (f.on_statuses?.length) setStatuses(f.on_statuses);
     if (f.delay_s !== undefined) setDelay(String(f.delay_s));
     if (f.enabled !== undefined) setEnabled(f.enabled);
@@ -613,7 +621,8 @@ function RuleModal({
     setEsc(ef);
     setEscOpen(ef.escalate || ef.remind);
     setName(rule?.name ?? '');
-    setSensorId(rule?.sensor_id ?? null);
+    setScope(rule ? scopeFromRule(rule) : ALL_SCOPE);
+    setConfirmEmpty(false);
     setStatuses(rule?.on_statuses ?? ['down', 'up']);
     setDelay(String(rule?.delay_s ?? 0));
     setEnabled(rule?.enabled ?? true);
@@ -641,12 +650,16 @@ function RuleModal({
   const escErrors = escResult.errors;
   const valid =
     name.trim() && statuses.length > 0 && channelIds.length > 0 && !Object.keys(escErrors).length;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!valid) return;
+  const scopeInput = scopeToInput(scope);
+  // [1.8.0] a chosen set that matches nothing is saved only after a confirmation (the server's
+  // count when it answered for this scope, else the same rule on the tree)
+  const matchesNothing =
+    scope.mode === 'selected' &&
+    (scopePreview.currentCount ?? countMatches(scope, scopeData.sensors)) === 0;
+  const save = () =>
     m.mutate({
       name: name.trim(),
-      sensor_id: sensorId,
+      scope: scopeInput,
       on_statuses: statuses,
       delay_s: delayS,
       enabled,
@@ -656,12 +669,17 @@ function RuleModal({
       ...(severityOn ? { severities } : {}),
       grouping_mode: groupingMode,
     });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    if (matchesNothing) setConfirmEmpty(true);
+    else save();
   };
   // [existing] the draft the preview evaluates (only for a new, enabled rule)
   const existingDraft: AlertRuleInput | null =
     !rule && open && enabled
       ? {
-          sensor_id: sensorId,
+          scope: scopeInput,
           on_statuses: statuses,
           channel_ids: channelIds,
           ...escResult.body,
@@ -686,19 +704,7 @@ function RuleModal({
             autoFocus
           />
         </Field>
-        <Field label={t('rules.scope')}>
-          <Select
-            value={sensorId === null ? '' : String(sensorId)}
-            onChange={(e) => setSensorId(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">{t('rules.global')}</option>
-            {sensors.data?.items.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.device_name} / {s.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <RuleScopeField value={scope} onChange={setScope} preview={scopePreview} />
         <FieldGroup label={t('rules.onStatuses')} hint={t('rules.onStatusesHint')}>
           <div className="flex gap-4">
             {RULE_STATUSES.map((s) => (
@@ -901,6 +907,28 @@ function RuleModal({
           </Button>
         </ModalActions>
       </form>
+      <Modal
+        open={confirmEmpty}
+        onClose={() => setConfirmEmpty(false)}
+        title={t('ruleScope.confirmTitle')}
+        testId="scope-confirm"
+        footer={
+          <>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConfirmEmpty(false);
+                save();
+              }}
+            >
+              {t('ruleScope.confirmSave')}
+            </Button>
+            <Button onClick={() => setConfirmEmpty(false)}>{t('ruleScope.confirmBack')}</Button>
+          </>
+        }
+      >
+        <p className="m-0 text-sm">{t('ruleScope.confirmText')}</p>
+      </Modal>
     </Modal>
   );
 }
@@ -1304,9 +1332,7 @@ export function NotificationsPage() {
                     <>
                       <bdi dir="auto">{r.name}</bdi>
                       <span className="ms-2 text-[13px] font-normal text-ink-muted">
-                        {r.sensor_id === null
-                          ? t('rules.global')
-                          : (r.sensor_name ?? `#${r.sensor_id}`)}
+                        <RuleScopeSummary rule={r} />
                       </span>
                     </>
                   }

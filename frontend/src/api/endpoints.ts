@@ -46,6 +46,8 @@ import type {
   TopologyLinkInput,
   TopologyRefresh,
   AlertRule,
+  AlertRuleScope,
+  ScopePreview,
   ApplyTemplateResult,
   ApplyTemplateRequest,
   ApplyInterfacesResponse,
@@ -125,6 +127,8 @@ export const qk = {
   alertRules: (params?: object) => ['alertRules', params ?? {}] as const,
   existingProblems: (ruleId: number) => ['alertRules', 'existing', ruleId] as const,
   existingProblemsDraft: (body: object) => ['existingProblemsDraft', body] as const,
+  /** [1.8.0] */
+  scopePreview: (scope: object) => ['alertRules', 'scopePreview', scope] as const,
   settings: ['settings'] as const,
   users: ['users'] as const,
   // [2a]
@@ -376,6 +380,7 @@ export type AlertRuleInput = Partial<
     | 'ai_note'
     | 'severities'
     | 'grouping_mode'
+    | 'scope'
   >
 >;
 
@@ -531,6 +536,9 @@ export const endpoints = {
   updateAlertRule: (id: number, body: AlertRuleInput) =>
     api.patch<AlertRule>(`/alert-rules/${id}`, body),
   deleteAlertRule: (id: number) => api.del(`/alert-rules/${id}`),
+  /** [1.8.0] how many sensors a scope matches, and the first matches */
+  alertRuleScopePreview: (scope: AlertRuleScope) =>
+    api.post<ScopePreview>('/alert-rules/scope-preview', { scope }),
   // [existing] existing problems on rule create / enable
   existingProblemsDraft: (body: AlertRuleInput, page_size = 20) =>
     api.post<ExistingProblemsPreview>('/alert-rules/existing-problems/preview', body, {

@@ -924,11 +924,48 @@ export type NotificationChannel = {
   updated_at: string;
 };
 
+/**
+ * [1.8.0] Which sensors an alert rule covers. `all`: every sensor. `selected`: a sensor in
+ * `sensor_ids`, or one that passes the filters: (no types, or its type listed) AND (no groups and
+ * no devices, or under one of the groups at any depth, or on one of the devices); the filters
+ * count only when at least one of types / groups / devices is set. Selected with everything empty
+ * matches nothing.
+ */
+export type AlertRuleScopeMode = 'all' | 'selected';
+export type AlertRuleScope = {
+  mode: AlertRuleScopeMode;
+  sensor_ids: number[];
+  sensor_types: SensorType[];
+  group_ids: number[];
+  device_ids: number[];
+};
+/** [1.8.0] One sensor of a scope preview. */
+export type ScopePreviewItem = {
+  sensor_id: number;
+  sensor_name: string;
+  sensor_type: SensorType;
+  device_id: number;
+  device_name: string;
+};
+/** [1.8.0] POST /api/alert-rules/scope-preview */
+export type ScopePreview = {
+  matched_sensor_count: number;
+  /** the first matches (≤ 50), ordered by device name, sensor name */
+  items: ScopePreviewItem[];
+};
+
 export type AlertRule = {
   id: number;
   name: string;
+  /** [1.8.0] legacy: set only when the scope is exactly one sensor (else null) */
   sensor_id: number | null;
   sensor_name: string | null;
+  /** [1.8.0] absent on servers before 1.8.0 (derive from sensor_id) */
+  scope?: AlertRuleScope;
+  /** [1.8.0] how many sensors the scope matches now */
+  matched_sensor_count?: number;
+  /** [1.8.0] a selected scope that matches nothing (e.g. its sensors were deleted) */
+  scope_empty?: boolean;
   on_statuses: ('down' | 'warning' | 'up')[];
   delay_s: number;
   enabled: boolean;
