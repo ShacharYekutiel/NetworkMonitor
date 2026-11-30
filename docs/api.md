@@ -4459,8 +4459,10 @@ changes nothing on the rule.
 
 ### [scope] Audit, WebSocket, assistant
 
-- Audit (feature `audit`): `alert_rule.create|update|delete` carry `scope` (the `RuleScope` object) in place of
-  `sensor_id`. A reference removed by a deletion of a sensor / device / group is not audited on the rule (the
+- Audit (feature `audit`): `alert_rule.create|update|delete` carry the scope in place of `sensor_id`, flattened
+  like every nested audit value: `scope.mode`, `scope.sensor_ids`, `scope.sensor_types`, `scope.group_ids`,
+  `scope.device_ids` (e.g. `{"scope.sensor_ids": [[4], []], "scope.device_ids": [[], [2]]}`); a PATCH that leaves
+  the scope as it was records nothing for it. A reference removed by a deletion of a sensor / device / group is not audited on the rule (the
   deletion itself is audited).
 - WebSocket: unchanged (`config.changed` with `entity: "alert_rule"` on writes).
 - Assistant: the rule draft (`propose_alert_rule`) accepts `scope` with the same validation.

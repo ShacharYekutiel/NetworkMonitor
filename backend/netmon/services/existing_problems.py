@@ -30,8 +30,7 @@ from netmon.api.errors import ApiError, not_found
 from netmon.services import alert_grouping as grouping
 from netmon.services import audit as audit_svc
 from netmon.services import events as events_svc
-from netmon.services import rule_scope
-from netmon.services import secretbox
+from netmon.services import rule_scope, secretbox
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso
 

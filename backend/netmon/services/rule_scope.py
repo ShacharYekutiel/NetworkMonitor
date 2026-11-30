@@ -62,11 +62,7 @@ class Scope:
     @property
     def legacy_sensor_id(self) -> int | None:
         """api.md: `sensor_id` = N when the scope is exactly one specific sensor."""
-        if (
-            self.mode == "selected"
-            and len(self.sensor_ids) == 1
-            and not self.has_filter
-        ):
+        if self.mode == "selected" and len(self.sensor_ids) == 1 and not self.has_filter:
             return int(self.sensor_ids[0])
         return None
 
@@ -123,9 +119,7 @@ async def validate(session: Any, scope: Scope, *, allow_empty: bool = False) -> 
     if scope.mode == "all" and not scope.lists_empty:
         raise validation_error(loc, "mode all takes no sensors, types, groups or devices")
     if scope.empty and not allow_empty:
-        raise validation_error(
-            loc, "select at least one sensor, sensor type, group or device"
-        )
+        raise validation_error(loc, "select at least one sensor, sensor type, group or device")
     bad_types = [t for t in scope.sensor_types if t not in SENSOR_TYPES]
     if bad_types:
         raise validation_error([*loc, "sensor_types"], f"unknown sensor type(s): {bad_types}")
@@ -214,11 +208,14 @@ _SOURCES_STORED = """
         SELECT id, scope_sensor_types FROM alert_rules
         WHERE id = ANY(CAST(:sc_ids AS integer[])) AND scope_mode = 'selected'),
     sc_sensors(rule_id, sensor_id) AS (
-        SELECT x.rule_id, x.sensor_id FROM alert_rule_sensors x JOIN sc_rules ON sc_rules.id = x.rule_id),
+        SELECT x.rule_id, x.sensor_id FROM alert_rule_sensors x
+        JOIN sc_rules ON sc_rules.id = x.rule_id),
     sc_groups(rule_id, group_id) AS (
-        SELECT x.rule_id, x.group_id FROM alert_rule_groups x JOIN sc_rules ON sc_rules.id = x.rule_id),
+        SELECT x.rule_id, x.group_id FROM alert_rule_groups x
+        JOIN sc_rules ON sc_rules.id = x.rule_id),
     sc_devices(rule_id, device_id) AS (
-        SELECT x.rule_id, x.device_id FROM alert_rule_devices x JOIN sc_rules ON sc_rules.id = x.rule_id),
+        SELECT x.rule_id, x.device_id FROM alert_rule_devices x
+        JOIN sc_rules ON sc_rules.id = x.rule_id),
 """
 _SOURCES_DRAFT = """
     sc_rules(id, types) AS (

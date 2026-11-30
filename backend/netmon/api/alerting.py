@@ -254,9 +254,7 @@ async def _rules_out(session: DB, rows: list[AlertRule]) -> list[dict]:
     """[scope] scopes and matched counts for a page of rules in a few queries."""
     scopes = await rule_scope.load(session, [r.id for r in rows])
     counts = await rule_scope.counts(session, scopes)
-    return [
-        await _rule_out(session, r, scopes.get(r.id), counts.get(r.id, 0)) for r in rows
-    ]
+    return [await _rule_out(session, r, scopes.get(r.id), counts.get(r.id, 0)) for r in rows]
 
 
 async def _rule_out(
@@ -314,11 +312,11 @@ async def _check_refs(
     *,
     allow_empty_scope: bool = False,
 ) -> None:
-    """`sensor_id`: a legacy input checked only when no `scope` was given ([scope])."""
+    """`sensor_id`: the legacy input (pass it only when no `scope` was given, [scope])."""
+    if sensor_id is not None and await session.get(Sensor, sensor_id) is None:
+        raise validation_error(["body", "sensor_id"], "sensor does not exist")
     if scope is not None:
         await rule_scope.validate(session, scope, allow_empty=allow_empty_scope)
-    elif sensor_id is not None and await session.get(Sensor, sensor_id) is None:
-        raise validation_error(["body", "sensor_id"], "sensor does not exist")
     if channel_ids is not None:
         found = set(
             (
@@ -330,6 +328,14 @@ async def _check_refs(
         missing = [c for c in channel_ids if c not in found]
         if missing:
             raise validation_error(["body", "channel_ids"], f"unknown channel id(s): {missing}")
+
+
+def _legacy_sensor_id(body: Any) -> int | None:
+    """[scope] The legacy `sensor_id` input: only when the body has no `scope` (which wins)."""
+    fields = body.model_fields_set
+    if "scope" in fields or "sensor_id" not in fields:
+        return None
+    return body.sensor_id  # type: ignore[no-any-return]
 
 
 def _dedupe(values: list[Any]) -> list[Any]:
@@ -408,9 +414,7 @@ async def list_rules(_: Admin, session: DB, pg: Page, sensor_id: str | None = No
     return page(await _rules_out(session, list(rows)), total, pg.page, pg.page_size)
 
 
-def _rule_values(
-    r: AlertRule, channel_ids: list[int], scope: rule_scope.Scope
-) -> dict[str, Any]:
+def _rule_values(r: AlertRule, channel_ids: list[int], scope: rule_scope.Scope) -> dict[str, Any]:
     return {
         "name": r.name,
         "scope": scope.out(),  # [scope] in place of the 1.7.0 `sensor_id`
@@ -458,7 +462,7 @@ async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx:
     channel_ids = _dedupe(body.channel_ids)
     scope = rule_scope.from_request(body, None)
     assert scope is not None
-    await _check_refs(session, body.sensor_id, channel_ids, scope)
+    await _check_refs(session, _legacy_sensor_id(body), channel_ids, scope)
     esc_ids = _dedupe(body.escalation_channel_ids)
     await _check_escalation(
         session,
@@ -532,9 +536,7 @@ async def patch_rule(
     if "on_statuses" in fields and body.on_statuses is None:
         raise validation_error(["body", "on_statuses"], "must be a non-empty list")
     new_scope = rule_scope.from_request(body, set(fields))  # [scope] None = unchanged
-    await _check_refs(
-        session, body.sensor_id if "sensor_id" in fields else None, channel_ids, new_scope
-    )
+    await _check_refs(session, _legacy_sensor_id(body), channel_ids, new_scope)
     if "name" in fields and body.name:
         r.name = body.name.strip()
     if body.on_statuses is not None:
@@ -624,7 +626,7 @@ async def existing_problems_draft_preview(
     channel_ids = _dedupe(body.channel_ids)
     scope = rule_scope.from_request(body, None)  # [scope] `scope` wins over `sensor_id`
     assert scope is not None
-    await _check_refs(session, body.sensor_id, channel_ids, scope, allow_empty_scope=True)
+    await _check_refs(session, _legacy_sensor_id(body), channel_ids, scope, allow_empty_scope=True)
     if body.rule_id is not None and await session.get(AlertRule, body.rule_id) is None:
         raise not_found("Alert rule")
     spec = ep.Spec(

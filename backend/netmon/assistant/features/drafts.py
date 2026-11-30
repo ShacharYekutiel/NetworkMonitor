@@ -280,14 +280,12 @@ async def validate(session: Any, kind: str, draft: dict[str, Any]) -> list[dict[
     try:
         if kind == "alert_rule":
             from netmon.api import alerting
-
             from netmon.services import rule_scope
 
             channel_ids = list(dict.fromkeys(body.channel_ids))
             scope = rule_scope.from_request(body, None)  # [scope] same rules as the API
-            await alerting._check_refs(  # noqa: SLF001
-                session, body.sensor_id, channel_ids, scope
-            )
+            legacy = alerting._legacy_sensor_id(body)  # noqa: SLF001
+            await alerting._check_refs(session, legacy, channel_ids, scope)  # noqa: SLF001
             await alerting._check_escalation(  # noqa: SLF001
                 session,
                 list(body.on_statuses),
