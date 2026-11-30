@@ -1362,15 +1362,16 @@ export function NotificationsPage() {
                     )
                   }
                   onClick={() => setSelId(r.id)}
-                  title={
+                  title={<bdi dir="auto">{r.name}</bdi>}
+                  subtitle={
                     <>
-                      <bdi dir="auto">{r.name}</bdi>
-                      <span className="ms-2 text-[13px] font-normal text-ink-muted">
+                      {/* [1.8.0] the scope on its own line, so it is never cut off */}
+                      <span className="block text-ink">
                         <RuleScopeSummary rule={r} />
                       </span>
+                      <span className="block">{ruleSummary(t, r, chName, severityOn)}</span>
                     </>
                   }
-                  subtitle={ruleSummary(t, r, chName, severityOn)}
                   end={
                     <>
                       <Button
