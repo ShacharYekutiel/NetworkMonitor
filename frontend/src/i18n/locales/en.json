@@ -3721,7 +3721,28 @@
       "key_file_mode": "The private key file on the host is readable by other users.",
       "temporary_credentials": "Temporary credentials (session token) expire after a few hours — fine for a trial; for the server use an IAM user key, Roles Anywhere or the default chain."
     },
+    "export": {
+      "group": "Download table",
+      "format": "File format",
+      "fmt": {
+        "xlsx": "Excel (.xlsx)",
+        "csv": "CSV"
+      },
+      "download": "Download",
+      "fullData": "Full data from the system",
+      "asShown": "As shown in the chat",
+      "cardTitle": "Your file is ready",
+      "capped": "The file was capped at 5,000 rows. Narrow the question to get the rest.",
+      "failed": "The file could not be created. {{message}}",
+      "error": {
+        "feature_disabled": "The data behind this table is turned off.",
+        "not_found": "This table is no longer available.",
+        "export_timeout": "Building the file took too long. Try a narrower question.",
+        "export_unavailable": "This table can no longer be rebuilt."
+      }
+    },
     "tool": {
+      "export_table": "Preparing the file…",
       "generic": "Running {{tool}}…",
       "search_devices": "Searching devices…",
       "get_device": "Reading the device…",
