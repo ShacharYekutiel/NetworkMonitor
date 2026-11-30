@@ -224,7 +224,8 @@ export function ExistingProblemsField({
   value,
   onChange,
 }: {
-  draft: AlertRuleInput | null;
+  /** [scope] with `rule_id` when an enabled rule's scope is edited */
+  draft: (AlertRuleInput & { rule_id?: number }) | null;
   value: ExistingChoice;
   onChange: (v: ExistingChoice) => void;
 }) {
@@ -236,7 +237,7 @@ export function ExistingProblemsField({
     (body.channel_ids ?? []).length > 0;
   const q = useQuery({
     queryKey: qk.existingProblemsDraft(body ?? {}),
-    queryFn: () => endpoints.existingProblemsDraft(body as AlertRuleInput),
+    queryFn: () => endpoints.existingProblemsDraft(body as AlertRuleInput & { rule_id?: number }),
     enabled: ready,
     placeholderData: keepPreviousData,
   });
@@ -308,7 +309,8 @@ export function ExistingProblemsDialog({
   onEnable,
 }: {
   rule: AlertRule;
-  mode: 'created' | 'enable';
+  /** [scope] `updated`: an enabled rule's scope was changed (the dialog runs the chosen action) */
+  mode: 'created' | 'enable' | 'updated';
   initialChoice?: ExistingChoice;
   onClose: () => void;
   /** `enable`: turns the rule on (before an action, or alone for "do nothing") */
@@ -326,7 +328,7 @@ export function ExistingProblemsDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [changed, setChanged] = useState(false);
-  const [enabledDone, setEnabledDone] = useState(mode === 'created');
+  const [enabledDone, setEnabledDone] = useState(mode !== 'enable');
   const q = useQuery({
     queryKey: qk.existingProblems(rule.id),
     queryFn: () => endpoints.existingProblems(rule.id),
@@ -389,7 +391,9 @@ export function ExistingProblemsDialog({
   const title =
     mode === 'enable'
       ? t('existing.enableTitle', { name: rule.name })
-      : t('existing.createdTitle', { name: rule.name });
+      : mode === 'updated'
+        ? t('existing.updatedTitle', { name: rule.name })
+        : t('existing.createdTitle', { name: rule.name });
   const maxChannel = p?.notify.channels.reduce<ExistingProblemsChannelEstimate | null>(
     (a, c) => (a && a.messages >= c.messages ? a : c),
     null,

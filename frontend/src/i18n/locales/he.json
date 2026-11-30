@@ -5376,7 +5376,8 @@
     "escalation": "אם לא יאושר טיפול תוך {{duration}}: {{messages}}",
     "escalationMessages_one": "הודעת הסלמה אחת",
     "escalationMessages_two": "עד 2 הודעות הסלמה",
-    "escalationMessages_other": "עד {{count}} הודעות הסלמה"
+    "escalationMessages_other": "עד {{count}} הודעות הסלמה",
+    "updatedTitle": "הכלל „{{name}}” נשמר"
   },
   "credMode": {
     "label": "פרטי התחברות",
@@ -5577,6 +5578,7 @@
       "more_one": "עוד אחד",
       "more_two": "עוד 2",
       "more_other": "עוד {{count}}"
-    }
+    },
+    "noChoice": "בחרו לפחות סוג חיישן, קבוצה, התקן או חיישן אחד, או עברו ל\"כל החיישנים\"."
   }
 }

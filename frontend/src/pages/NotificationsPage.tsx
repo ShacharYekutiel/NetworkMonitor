@@ -72,7 +72,13 @@ import {
   useScopeData,
   useScopePreview,
 } from '../components/alerts/RuleScope';
-import { ALL_SCOPE, countMatches, scopeFromRule, scopeToInput } from '../lib/ruleScope';
+import {
+  ALL_SCOPE,
+  countMatches,
+  scopeFromRule,
+  scopeHasNoChoice,
+  scopeToInput,
+} from '../lib/ruleScope';
 import {
   ExistingProblemsDialog,
   ExistingProblemsField,
@@ -558,6 +564,7 @@ function RuleModal({
   rule,
   channels,
   onCreated,
+  onScopeChanged,
 }: {
   open: boolean;
   onClose: () => void;
@@ -565,6 +572,9 @@ function RuleModal({
   channels: NotificationChannel[];
   /** [existing] a new rule was saved with the user's choice about existing problems */
   onCreated?: (rule: AlertRule, choice: ExistingChoice) => void;
+  /** [scope] an enabled rule's scope was changed and the user chose an action for the sensors it
+   * newly covers that already fail */
+  onScopeChanged?: (rule: AlertRule, choice: ExistingChoice) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -575,6 +585,7 @@ function RuleModal({
   const scopePreview = useScopePreview(scope, open);
   const scopeData = useScopeData();
   const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [showNoChoice, setShowNoChoice] = useState(false);
   const [statuses, setStatuses] = useState<AlertRule['on_statuses']>(['down', 'up']);
   const [delay, setDelay] = useState('0');
   const [enabled, setEnabled] = useState(true);
@@ -623,6 +634,7 @@ function RuleModal({
     setName(rule?.name ?? '');
     setScope(rule ? scopeFromRule(rule) : ALL_SCOPE);
     setConfirmEmpty(false);
+    setShowNoChoice(false);
     setStatuses(rule?.on_statuses ?? ['down', 'up']);
     setDelay(String(rule?.delay_s ?? 0));
     setEnabled(rule?.enabled ?? true);
@@ -642,6 +654,8 @@ function RuleModal({
       toast.push('success', t('common.saved'));
       onClose();
       if (!rule && saved.enabled) onCreated?.(saved, existingChoice);
+      else if (rule && scopeChanged && saved.enabled && existingChoice !== 'none')
+        onScopeChanged?.(saved, existingChoice);
     },
   });
 
@@ -651,6 +665,10 @@ function RuleModal({
   const valid =
     name.trim() && statuses.length > 0 && channelIds.length > 0 && !Object.keys(escErrors).length;
   const scopeInput = scopeToInput(scope);
+  const scopeChanged =
+    !!rule && JSON.stringify(scopeInput) !== JSON.stringify(scopeToInput(scopeFromRule(rule)));
+  // the server refuses a selected scope with nothing chosen
+  const noChoice = scopeHasNoChoice(scope);
   // [1.8.0] a chosen set that matches nothing is saved only after a confirmation (the server's
   // count when it answered for this scope, else the same rule on the tree)
   const matchesNothing =
@@ -672,13 +690,16 @@ function RuleModal({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!valid) return;
+    if (noChoice) return setShowNoChoice(true);
     if (matchesNothing) setConfirmEmpty(true);
     else save();
   };
-  // [existing] the draft the preview evaluates (only for a new, enabled rule)
-  const existingDraft: AlertRuleInput | null =
-    !rule && open && enabled
+  // [existing] the draft the preview evaluates: a new, enabled rule, or ([scope]) an enabled rule
+  // whose scope changes (with rule_id: only the sensors it does not handle yet)
+  const existingDraft: (AlertRuleInput & { rule_id?: number }) | null =
+    open && enabled && (!rule || (rule.enabled && scopeChanged))
       ? {
+          ...(rule ? { rule_id: rule.id } : {}),
           scope: scopeInput,
           on_statuses: statuses,
           channel_ids: channelIds,
@@ -892,7 +913,7 @@ function RuleModal({
           </div>
         )}
         <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
-        {!rule && (
+        {existingDraft && (
           <ExistingProblemsField
             draft={existingDraft}
             value={existingChoice}
@@ -900,7 +921,16 @@ function RuleModal({
           />
         )}
         <ErrorBox error={m.error} />
-        <ModalActions>
+        <ModalActions className="flex flex-wrap items-center justify-end gap-2">
+          {showNoChoice && noChoice && (
+            <p
+              role="alert"
+              className="m-0 me-auto basis-full text-[13px] text-status-down sm:basis-auto"
+              data-testid="scope-no-choice"
+            >
+              {t('ruleScope.noChoice')}
+            </p>
+          )}
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending} disabled={!valid}>
             {t('common.save')}
@@ -985,6 +1015,10 @@ function RuleFlowCard({ rule, chName }: { rule: AlertRule; chName: (id: number) 
       bodyClassName="px-[22px] pb-3 pt-1"
     >
       <div data-testid="rule-flow">
+        <p className="m-0 pb-2 text-sm" data-testid="rule-flow-scope">
+          <span className="text-ink-muted">{t('rules.scope')}: </span>
+          <RuleScopeSummary rule={rule} />
+        </p>
         <Timeline label={t('notifications.flowTitle', { name: rule.name })}>
           <TimelineEntry
             time={formatDurationCol(0)}
@@ -1047,7 +1081,7 @@ export function NotificationsPage() {
   // [existing] the dialog about sensors already in a problem (after create / before enable)
   const [existing, setExisting] = useState<{
     rule: AlertRule;
-    mode: 'created' | 'enable';
+    mode: 'created' | 'enable' | 'updated';
     choice: ExistingChoice;
   } | null>(null);
   const existingCount = async (r: AlertRule): Promise<number> =>
@@ -1387,6 +1421,7 @@ export function NotificationsPage() {
         onCreated={(r, choice) =>
           choice !== 'none' && setExisting({ rule: r, mode: 'created', choice })
         }
+        onScopeChanged={(r, choice) => setExisting({ rule: r, mode: 'updated', choice })}
       />
       {existing && (
         <ExistingProblemsDialog

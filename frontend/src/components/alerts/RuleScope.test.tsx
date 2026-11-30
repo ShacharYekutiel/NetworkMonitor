@@ -121,14 +121,19 @@ function routes(rules: AlertRule[], preview: (scope: AlertRuleScope) => number):
         status: 200,
         body: {
           matched_sensor_count: n,
-          items: n
+          scope_empty: !n,
+          truncated: n > 1,
+          sensors: n
             ? [
                 {
                   sensor_id: 101,
                   sensor_name: 'Backup',
                   sensor_type: 'config_backup',
+                  status: 'up',
                   device_id: 10,
                   device_name: 'sw-core',
+                  group_id: 1,
+                  group_name: 'Switches',
                 },
               ]
             : [],
@@ -290,6 +295,29 @@ describe('[1.8.0] rule scope on the notifications page', () => {
     });
     fireEvent.click(within(dialog).getByRole('checkbox', { name: /ops/ }));
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Selected sensors' }));
+    // nothing chosen: the server would refuse it, the form says why and sends nothing
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect((await within(dialog).findByTestId('scope-no-choice')).textContent).toMatch(
+      'Choose at least one sensor type, group, device or sensor',
+    );
+    // a choice the server says matches nothing: a confirmation first
+    fireEvent.click(
+      within(await within(dialog).findByTestId('scope-types')).getByRole('checkbox', {
+        name: /Ping/,
+      }),
+    );
+    await waitFor(
+      () =>
+        expect(
+          calls.some(
+            (c) =>
+              c.url.startsWith('/api/alert-rules/scope-preview') &&
+              (c.body as { scope: AlertRuleScope }).scope.sensor_types.includes('ping'),
+          ),
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+    await within(dialog).findByTestId('scope-empty');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     const confirm = await screen.findByTestId('scope-confirm');
     expect(confirm.textContent).toMatch('Save a rule that matches no sensors?');
@@ -298,6 +326,35 @@ describe('[1.8.0] rule scope on the notifications page', () => {
     await waitFor(() =>
       expect(calls.some((c) => c.method === 'POST' && c.url === '/api/alert-rules')).toBe(true),
     );
+  });
+
+  it('editing the scope of an enabled rule previews existing problems with rule_id', async () => {
+    const calls = mockFetch(
+      routes([rule({ id: 4, name: 'Old', sensor_id: 120, sensor_name: 'Ping' })], () => 2),
+    );
+    page();
+    const row = await screen.findByTestId('rule-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    const types = await within(dialog).findByTestId('scope-types');
+    fireEvent.click(within(types).getByRole('checkbox', { name: /Configuration backup/ }));
+    await waitFor(
+      () =>
+        expect(
+          calls.some((c) => c.url.startsWith('/api/alert-rules/existing-problems/preview')),
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+    const body = calls.find((c) => c.url.startsWith('/api/alert-rules/existing-problems/preview'))!
+      .body as { rule_id: number; scope: AlertRuleScope };
+    expect(body.rule_id).toBe(4);
+    expect(body.scope).toEqual({
+      mode: 'selected',
+      sensor_ids: [120],
+      sensor_types: ['config_backup'],
+      group_ids: [],
+      device_ids: [],
+    });
   });
 
   it('Hebrew: the scope section reads in Hebrew', async () => {

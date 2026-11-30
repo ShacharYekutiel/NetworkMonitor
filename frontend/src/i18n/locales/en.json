@@ -5272,7 +5272,8 @@
     "clearFilter": "Show all problems",
     "escalation": "If not acknowledged within {{duration}}: {{messages}}",
     "escalationMessages_one": "{{count}} escalation message",
-    "escalationMessages_other": "up to {{count}} escalation messages"
+    "escalationMessages_other": "up to {{count}} escalation messages",
+    "updatedTitle": "Rule “{{name}}” saved"
   },
   "credMode": {
     "label": "Credentials",
@@ -5464,6 +5465,7 @@
       "or": " or ",
       "more_one": "1 more",
       "more_other": "{{count}} more"
-    }
+    },
+    "noChoice": "Choose at least one sensor type, group, device or sensor, or switch to All sensors."
   }
 }

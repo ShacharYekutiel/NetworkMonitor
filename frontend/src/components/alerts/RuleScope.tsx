@@ -21,6 +21,7 @@ import {
 } from '../../lib/ruleScope';
 import { allDevices, flattenGroups } from '../../lib/tree';
 import { ChevronIcon } from '../icons';
+import { StatusDot } from '../Status';
 import { CHECKBOX, OptionCard, ToggleChip } from '../kit';
 import { SearchMultiPicker, type PickerOption } from '../SearchMultiPicker';
 import { cx, ErrorBox, FieldGroup, Input, Notice, Spinner, TAG, TAG_TONE } from '../ui';
@@ -188,7 +189,9 @@ export function useScopePreview(scope: AlertRuleScope, enabled = true): ScopePre
     enabled: enabled && !none,
     placeholderData: keepPreviousData,
   });
-  const data: ScopePreview | undefined = none ? { matched_sensor_count: 0, items: [] } : q.data;
+  const data: ScopePreview | undefined = none
+    ? { matched_sensor_count: 0, scope_empty: true, sensors: [], truncated: false }
+    : q.data;
   const current = JSON.stringify(input) === JSON.stringify(body);
   const settled = none || (q.isSuccess && !q.isPlaceholderData && !q.isFetching);
   return {
@@ -228,7 +231,7 @@ function ScopePreviewBox({
           {t('ruleScope.appliesTo', { count })}
         </span>
         {loading && <Spinner />}
-        {!!data?.items.length && (
+        {!!data?.sensors.length && (
           <button
             type="button"
             className="ms-auto inline-flex items-center gap-1 text-[13px] font-medium text-accent-ink hover:underline"
@@ -245,15 +248,16 @@ function ScopePreviewBox({
           </button>
         )}
       </div>
-      {list && data && data.items.length > 0 && (
+      {list && data && data.sensors.length > 0 && (
         <>
           <ul
             className="m-0 mt-2 max-h-52 list-none space-y-0.5 overflow-y-auto p-0 text-[13px]"
             data-testid="scope-preview-list"
             aria-label={t('ruleScope.previewList')}
           >
-            {data.items.map((it) => (
-              <li key={it.sensor_id} className="flex min-w-0 items-baseline gap-2">
+            {data.sensors.map((it) => (
+              <li key={it.sensor_id} className="flex min-w-0 items-center gap-2">
+                <StatusDot status={it.status} />
                 <bdi dir="auto" className="min-w-0 truncate">
                   {it.device_name} / {it.sensor_name}
                 </bdi>
@@ -263,9 +267,9 @@ function ScopePreviewBox({
               </li>
             ))}
           </ul>
-          {data.matched_sensor_count > data.items.length && (
+          {data.matched_sensor_count > data.sensors.length && (
             <p className="m-0 mt-1 text-xs text-ink-muted">
-              {t('ruleScope.andMore', { count: data.matched_sensor_count - data.items.length })}
+              {t('ruleScope.andMore', { count: data.matched_sensor_count - data.sensors.length })}
             </p>
           )}
         </>

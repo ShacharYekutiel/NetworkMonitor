@@ -940,18 +940,25 @@ export type AlertRuleScope = {
   device_ids: number[];
 };
 /** [1.8.0] One sensor of a scope preview. */
-export type ScopePreviewItem = {
+export type ScopePreviewSensor = {
   sensor_id: number;
   sensor_name: string;
   sensor_type: SensorType;
+  status: Status;
   device_id: number;
   device_name: string;
+  group_id: number;
+  group_name: string;
 };
 /** [1.8.0] POST /api/alert-rules/scope-preview */
 export type ScopePreview = {
   matched_sensor_count: number;
-  /** the first matches (≤ 50), ordered by device name, sensor name */
-  items: ScopePreviewItem[];
+  /** mode selected with every list empty */
+  scope_empty: boolean;
+  /** the first `limit` matches (default 50), by device name, sensor name */
+  sensors: ScopePreviewSensor[];
+  /** matched_sensor_count > sensors.length */
+  truncated: boolean;
 };
 
 export type AlertRule = {
@@ -960,11 +967,12 @@ export type AlertRule = {
   /** [1.8.0] legacy: set only when the scope is exactly one sensor (else null) */
   sensor_id: number | null;
   sensor_name: string | null;
-  /** [1.8.0] absent on servers before 1.8.0 (derive from sensor_id) */
+  /** [1.8.0] always sent by a 1.8.0 server (optional: a rule draft or an older server derive it
+   * from sensor_id) */
   scope?: AlertRuleScope;
   /** [1.8.0] how many sensors the scope matches now */
   matched_sensor_count?: number;
-  /** [1.8.0] a selected scope that matches nothing (e.g. its sensors were deleted) */
+  /** [1.8.0] mode selected with every list empty (its sensors / devices / groups were deleted) */
   scope_empty?: boolean;
   on_statuses: ('down' | 'warning' | 'up')[];
   delay_s: number;

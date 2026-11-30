@@ -540,7 +540,8 @@ export const endpoints = {
   alertRuleScopePreview: (scope: AlertRuleScope) =>
     api.post<ScopePreview>('/alert-rules/scope-preview', { scope }),
   // [existing] existing problems on rule create / enable
-  existingProblemsDraft: (body: AlertRuleInput, page_size = 20) =>
+  /** [scope] `rule_id`: the stored rule being edited (its live notifications count as handled) */
+  existingProblemsDraft: (body: AlertRuleInput & { rule_id?: number }, page_size = 20) =>
     api.post<ExistingProblemsPreview>('/alert-rules/existing-problems/preview', body, {
       query: { page_size },
     }),
