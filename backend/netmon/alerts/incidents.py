@@ -69,7 +69,9 @@ MEMBER_COLUMNS = (
 # the columns of an alert_state row as the engine plans it (claim and incident rows)
 ROW_SELECT = """
     SELECT s.*, r.name AS rule_name, r.enabled AS rule_enabled,
-           r.on_statuses, r.sensor_id AS rule_sensor_id, r.delay_s,
+           r.on_statuses, r.delay_s,
+           (r.scope_mode = 'all') AS rule_all,
+           (r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) AS rule_covers,
            r.escalation_after_s, r.escalation_channel_ids, r.repeat_every_s,
            r.grouping_mode,
            COALESCE((SELECT array_agg(rc.channel_id ORDER BY rc.channel_id)
@@ -89,13 +91,18 @@ ROW_SELECT = """
 
 # the order in which the engine claims due rows; also the send order of rows of one pass
 # (docs/data-model.md "[grouping] Send order")
-CLAIM_ORDER = "r.sensor_id NULLS LAST, s.rule_id, s.sensor_id"
+# [scope] 1.7.0 `r.sensor_id NULLS LAST`: rules with a chosen scope (then) before rules for all
+# sensors (a specific rule wins the per-channel dedupe)
+CLAIM_ORDER = "(r.scope_mode = 'all'), s.rule_id, s.sensor_id"
 
 
 def claim_key(r: Any) -> tuple[int, int, int]:
-    """CLAIM_ORDER in Python (global rules first, then rule id, then sensor id)."""
+    """CLAIM_ORDER in Python (global rules first, then rule id, then sensor id).
+
+    [scope] Kept exactly as in 1.7.0 (`rule_sensor_id is None` -> 0): note that this puts rules
+    for all sensors first, the opposite of CLAIM_ORDER's first key."""
     return (
-        0 if getattr(r, "rule_sensor_id", None) is None else 1,
+        0 if getattr(r, "rule_all", True) else 1,
         int(r.rule_id),
         int(r.sensor_id),
     )
@@ -109,7 +116,7 @@ def active(r: Any) -> bool:
     """The rule is enabled and matches the sensor, whose status is a problem it notifies."""
     return (
         bool(r.rule_enabled)
-        and r.rule_sensor_id in (None, r.sensor_id)
+        and bool(r.rule_covers)  # [scope]
         and r.sensor_status in PROBLEM
         and r.sensor_status in list(r.on_statuses or [])
     )

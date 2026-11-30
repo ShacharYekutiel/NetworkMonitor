@@ -25,11 +25,12 @@ from netmon.schemas import (
     ExistingProblemsDraft,
     NotificationChannelCreate,
     NotificationChannelPatch,
+    ScopePreviewIn,
     TeamsConfig,
     TelegramConfig,
     WebhookConfig,
 )
-from netmon.services import audit, secretbox
+from netmon.services import audit, rule_scope, secretbox
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso, notification_channel_out, now_utc, page
 
@@ -249,7 +250,23 @@ async def test_channel(channel_id: int, _: Admin, rt: RT, session: DB) -> dict:
 
 
 # ---------------------------------------------------------------- alert rules
-async def _rule_out(session: DB, r: AlertRule) -> dict:
+async def _rules_out(session: DB, rows: list[AlertRule]) -> list[dict]:
+    """[scope] scopes and matched counts for a page of rules in a few queries."""
+    scopes = await rule_scope.load(session, [r.id for r in rows])
+    counts = await rule_scope.counts(session, scopes)
+    return [
+        await _rule_out(session, r, scopes.get(r.id), counts.get(r.id, 0)) for r in rows
+    ]
+
+
+async def _rule_out(
+    session: DB, r: AlertRule, scope: rule_scope.Scope | None = None, count: int | None = None
+) -> dict:
+    if scope is None:
+        scope = (await rule_scope.load(session, [r.id])).get(r.id) or rule_scope.Scope()
+    if count is None:
+        count = (await rule_scope.counts(session, {r.id: scope})).get(r.id, 0)
+    legacy = scope.legacy_sensor_id
     chans = (
         (
             await session.execute(
@@ -262,15 +279,18 @@ async def _rule_out(session: DB, r: AlertRule) -> dict:
         .all()
     )
     sensor_name = None
-    if r.sensor_id is not None:
+    if legacy is not None:
         sensor_name = (
-            await session.execute(select(Sensor.name).where(Sensor.id == r.sensor_id))
+            await session.execute(select(Sensor.name).where(Sensor.id == legacy))
         ).scalar_one_or_none()
     return {
         "id": r.id,
         "name": r.name,
-        "sensor_id": r.sensor_id,
+        "sensor_id": legacy,  # [scope] legacy: the one specific sensor, else null
         "sensor_name": sensor_name,
+        "scope": scope.out(),  # [scope]
+        "scope_empty": scope.empty,
+        "matched_sensor_count": int(count),
         "on_statuses": list(r.on_statuses),
         "delay_s": r.delay_s,
         "enabled": r.enabled,
@@ -286,8 +306,18 @@ async def _rule_out(session: DB, r: AlertRule) -> dict:
     }
 
 
-async def _check_refs(session: DB, sensor_id: int | None, channel_ids: list[int] | None) -> None:
-    if sensor_id is not None and await session.get(Sensor, sensor_id) is None:
+async def _check_refs(
+    session: DB,
+    sensor_id: int | None,
+    channel_ids: list[int] | None,
+    scope: rule_scope.Scope | None = None,
+    *,
+    allow_empty_scope: bool = False,
+) -> None:
+    """`sensor_id`: a legacy input checked only when no `scope` was given ([scope])."""
+    if scope is not None:
+        await rule_scope.validate(session, scope, allow_empty=allow_empty_scope)
+    elif sensor_id is not None and await session.get(Sensor, sensor_id) is None:
         raise validation_error(["body", "sensor_id"], "sensor does not exist")
     if channel_ids is not None:
         found = set(
@@ -352,14 +382,19 @@ async def list_rules(_: Admin, session: DB, pg: Page, sensor_id: str | None = No
     stmt = select(AlertRule)
     if sensor_id is not None:
         if sensor_id == "global":
-            stmt = stmt.where(AlertRule.sensor_id.is_(None))
+            stmt = stmt.where(AlertRule.scope_mode == "all")
         else:
             try:
-                stmt = stmt.where(AlertRule.sensor_id == int(sensor_id))
+                sid = int(sensor_id)
             except ValueError as exc:
                 raise validation_error(
                     ["query", "sensor_id"], "must be an integer or 'global'"
                 ) from exc
+            # [scope] the selected rules whose scope matches the sensor now
+            stmt = stmt.where(
+                AlertRule.scope_mode == "selected",
+                func.alert_rule_covers(AlertRule.id, sid),
+            )
     total = (await session.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     rows = (
         (
@@ -370,13 +405,15 @@ async def list_rules(_: Admin, session: DB, pg: Page, sensor_id: str | None = No
         .scalars()
         .all()
     )
-    return page([await _rule_out(session, r) for r in rows], total, pg.page, pg.page_size)
+    return page(await _rules_out(session, list(rows)), total, pg.page, pg.page_size)
 
 
-def _rule_values(r: AlertRule, channel_ids: list[int]) -> dict[str, Any]:
+def _rule_values(
+    r: AlertRule, channel_ids: list[int], scope: rule_scope.Scope
+) -> dict[str, Any]:
     return {
         "name": r.name,
-        "sensor_id": r.sensor_id,
+        "scope": scope.out(),  # [scope] in place of the 1.7.0 `sensor_id`
         "on_statuses": list(r.on_statuses or []),
         "delay_s": r.delay_s,
         "enabled": r.enabled,
@@ -398,6 +435,10 @@ def _severities(values: Any) -> list[str]:
     return [lvl for lvl in LEVELS if lvl in got]
 
 
+async def _rule_scope(session: DB, rule_id: int) -> rule_scope.Scope:
+    return (await rule_scope.load(session, [rule_id])).get(rule_id) or rule_scope.Scope()
+
+
 async def _rule_channel_ids(session: DB, rule_id: int) -> list[int]:
     return list(
         (
@@ -415,7 +456,9 @@ def _rule_entity(r: AlertRule) -> audit.Entity:
 @router.post("/api/alert-rules", status_code=201)
 async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     channel_ids = _dedupe(body.channel_ids)
-    await _check_refs(session, body.sensor_id, channel_ids)
+    scope = rule_scope.from_request(body, None)
+    assert scope is not None
+    await _check_refs(session, body.sensor_id, channel_ids, scope)
     esc_ids = _dedupe(body.escalation_channel_ids)
     await _check_escalation(
         session,
@@ -428,7 +471,6 @@ async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx:
     )
     r = AlertRule(
         name=body.name.strip(),
-        sensor_id=body.sensor_id,
         on_statuses=_dedupe(list(body.on_statuses)),
         delay_s=body.delay_s,
         enabled=body.enabled,
@@ -441,6 +483,7 @@ async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx:
     )
     session.add(r)
     await session.flush()
+    await rule_scope.save(session, r.id, scope)  # [scope]
     for cid in channel_ids:
         session.add(AlertRuleChannel(rule_id=r.id, channel_id=cid))
     await audit.record(
@@ -448,12 +491,20 @@ async def create_rule(body: AlertRuleCreate, _: Admin, rt: RT, session: DB, ctx:
         ctx,
         "alert_rule.create",
         _rule_entity(r),
-        audit.created(_rule_values(r, channel_ids)),
+        audit.created(_rule_values(r, channel_ids, scope)),
     )
     await commit_or_conflict(session)
     await session.refresh(r)
     rt.config_changed("alert_rule", r.id, "created")
     return await _rule_out(session, r)
+
+
+@router.post("/api/alert-rules/scope-preview")
+async def scope_preview(body: ScopePreviewIn, _: Admin, session: DB) -> dict:
+    """[scope] What an unsaved scope matches now (an empty `selected` scope previews 0)."""
+    scope = rule_scope.Scope.of_input(body.scope)
+    await rule_scope.validate(session, scope, allow_empty=True)
+    return await rule_scope.preview(session, scope, body.limit)
 
 
 @router.get("/api/alert-rules/{rule_id}")
@@ -472,18 +523,20 @@ async def patch_rule(
     if r is None:
         raise not_found("Alert rule")
     old_channels = await _rule_channel_ids(session, r.id)
-    before = _rule_values(r, old_channels)
+    old_scope = await _rule_scope(session, r.id)
+    before = _rule_values(r, old_channels, old_scope)
     fields = body.model_fields_set
     channel_ids = _dedupe(body.channel_ids) if body.channel_ids is not None else None
     if "channel_ids" in fields and body.channel_ids is None:
         raise validation_error(["body", "channel_ids"], "must be a non-empty list")
     if "on_statuses" in fields and body.on_statuses is None:
         raise validation_error(["body", "on_statuses"], "must be a non-empty list")
-    await _check_refs(session, body.sensor_id if "sensor_id" in fields else None, channel_ids)
+    new_scope = rule_scope.from_request(body, set(fields))  # [scope] None = unchanged
+    await _check_refs(
+        session, body.sensor_id if "sensor_id" in fields else None, channel_ids, new_scope
+    )
     if "name" in fields and body.name:
         r.name = body.name.strip()
-    if "sensor_id" in fields:
-        r.sensor_id = body.sensor_id
     if body.on_statuses is not None:
         r.on_statuses = _dedupe(list(body.on_statuses))
     if body.delay_s is not None:
@@ -517,8 +570,15 @@ async def patch_rule(
         await session.execute(delete(AlertRuleChannel).where(AlertRuleChannel.rule_id == r.id))
         for cid in channel_ids:
             session.add(AlertRuleChannel(rule_id=r.id, channel_id=cid))
+    scope = old_scope
+    if new_scope is not None and new_scope.out() != old_scope.out():
+        await session.flush()
+        await rule_scope.save(session, r.id, new_scope)
+        scope = new_scope
+        r.updated_at = now_utc()  # the scope lives in other tables
     changes = audit.diff(
-        before, _rule_values(r, channel_ids if channel_ids is not None else old_channels)
+        before,
+        _rule_values(r, channel_ids if channel_ids is not None else old_channels, scope),
     )
     if changes:
         await audit.record(session, ctx, "alert_rule.update", _rule_entity(r), changes)
@@ -538,7 +598,11 @@ async def delete_rule(rule_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -
         ctx,
         "alert_rule.delete",
         _rule_entity(r),
-        audit.deleted(_rule_values(r, await _rule_channel_ids(session, r.id))),
+        audit.deleted(
+            _rule_values(
+                r, await _rule_channel_ids(session, r.id), await _rule_scope(session, r.id)
+            )
+        ),
     )
     await session.delete(r)
     await session.commit()
@@ -558,11 +622,15 @@ async def existing_problems_draft_preview(
     from netmon.services import existing_problems as ep
 
     channel_ids = _dedupe(body.channel_ids)
-    await _check_refs(session, body.sensor_id, channel_ids)
+    scope = rule_scope.from_request(body, None)  # [scope] `scope` wins over `sensor_id`
+    assert scope is not None
+    await _check_refs(session, body.sensor_id, channel_ids, scope, allow_empty_scope=True)
+    if body.rule_id is not None and await session.get(AlertRule, body.rule_id) is None:
+        raise not_found("Alert rule")
     spec = ep.Spec(
-        id=None,
+        id=body.rule_id,  # [scope] an edit: the rule's live rows are `already_handled`
         name=(body.name or "").strip(),
-        sensor_id=body.sensor_id,
+        scope=scope,
         on_statuses=_dedupe(list(body.on_statuses)),
         severities=_severities(body.severities),
         channel_ids=channel_ids,

@@ -458,7 +458,9 @@ class AlertEngine:
                             SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at,
                                    s.escalation_due_at, s.primary_sent_at,
                                    se.status AS sensor_status, se.ack_at, se.device_id,
-                                   r.enabled, r.on_statuses, r.sensor_id AS rule_sensor_id,
+                                   r.enabled, r.on_statuses,
+                                   (r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id))
+                                       AS rule_covers,
                                    r.escalation_after_s, r.escalation_channel_ids
                             FROM alert_state s JOIN sensors se ON se.id = s.sensor_id
                             JOIN alert_rules r ON r.id = s.rule_id
@@ -472,7 +474,7 @@ class AlertEngine:
                 for r in rows:
                     if maint is not None and maint.in_maintenance(r.device_id):
                         continue
-                    active = _active(r.enabled, r.on_statuses, r.rule_sensor_id, r)
+                    active = _active(r.enabled, r.on_statuses, r.rule_covers, r)
                     if active and r.ack_at is None:
                         esc = None
                         if (
@@ -530,7 +532,8 @@ class AlertEngine:
                             "SELECT s.rule_id, s.sensor_id, s.due_at, s.escalated_at, "
                             "s.escalation_due_at, s.primary_sent_at, se.status AS sensor_status, "
                             "se.ack_at, se.device_id, r.enabled, r.on_statuses, "
-                            "r.sensor_id AS rule_sensor_id, r.escalation_after_s, "
+                            "(r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) "
+                            "AS rule_covers, r.escalation_after_s, "
                             "r.escalation_channel_ids FROM alert_state s "
                             "JOIN sensors se ON se.id = s.sensor_id "
                             "JOIN alert_rules r ON r.id = s.rule_id "
@@ -543,7 +546,7 @@ class AlertEngine:
                 n = 0
                 for r in rows:
                     key = {"r": r.rule_id, "s": r.sensor_id}
-                    active = _active(r.enabled, r.on_statuses, r.rule_sensor_id, r)
+                    active = _active(r.enabled, r.on_statuses, r.rule_covers, r)
                     in_maint = bool(maint is not None and maint.in_maintenance(r.device_id))
                     if active and r.ack_at is None and not in_maint:
                         esc = None
@@ -956,7 +959,7 @@ class AlertEngine:
             return p  # held for the incident's decision (written by the incident planner)
         if getattr(r, "incident_hold", False) and r.status in PROBLEM:
             return p  # held: no escalation / reminder before the grouped message
-        active = _active(r.rule_enabled, r.on_statuses, r.rule_sensor_id, r)
+        active = _active(r.rule_enabled, r.on_statuses, r.rule_covers, r)
         acked = r.ack_at is not None
         notified = list(r.notified_channel_ids or [])
         rule_chans = list(r.rule_channels or [])
@@ -1314,7 +1317,7 @@ def _problem_branch(r: Any, now: datetime, in_maint: bool, in_flap: bool) -> str
         return None
     if getattr(r, "incident_hold", False):
         return None
-    if not _active(r.rule_enabled, r.on_statuses, r.rule_sensor_id, r):
+    if not _active(r.rule_enabled, r.on_statuses, r.rule_covers, r):
         return "inactive"
     if r.ack_at is not None:
         return "acked"
@@ -1366,12 +1369,13 @@ async def _notification_sent_events(
     return out
 
 
-def _active(enabled: bool, on_statuses: Any, rule_sensor_id: int | None, r: Any) -> bool:
-    """Still active: the rule is enabled and matches the sensor, and the sensor's current
-    status is down/warning and in the rule's statuses."""
+def _active(enabled: bool, on_statuses: Any, covers: Any, r: Any) -> bool:
+    """Still active: the rule is enabled and matches the sensor (`covers`: its scope covers
+    the sensor now, [scope]), and the sensor's current status is down/warning and in the
+    rule's statuses."""
     return (
         bool(enabled)
-        and rule_sensor_id in (None, r.sensor_id)
+        and bool(covers)
         and r.sensor_status in PROBLEM
         and r.sensor_status in list(on_statuses or [])
     )
@@ -1532,7 +1536,8 @@ async def apply_event(
             await session.execute(
                 text(
                     "SELECT id, name, delay_s, escalation_after_s, escalation_channel_ids "
-                    "FROM alert_rules WHERE enabled AND (sensor_id IS NULL OR sensor_id = :s) "
+                    "FROM alert_rules WHERE enabled "
+                    "AND (scope_mode = 'all' OR alert_rule_covers(id, :s)) "
                     "AND :st = ANY(on_statuses) AND (CAST(:sev AS text) IS NULL "
                     "OR cardinality(severities) = 0 OR CAST(:sev AS text) = ANY(severities))"
                 ),
@@ -1830,7 +1835,8 @@ async def _incident_hooks(
         await session.execute(
             text(
                 "SELECT max(delay_s) FROM alert_rules WHERE enabled "
-                "AND (sensor_id IS NULL OR sensor_id = :s) AND 'down' = ANY(on_statuses)"
+                "AND (scope_mode = 'all' OR alert_rule_covers(id, :s)) "
+                "AND 'down' = ANY(on_statuses)"
             ),
             {"s": sid},
         )

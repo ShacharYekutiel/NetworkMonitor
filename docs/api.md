@@ -4453,8 +4453,8 @@ changes nothing on the rule.
   previews with `rule_id` + the new scope before saving, and after the `PATCH` the chosen action is executed with
   `POST /api/alert-rules/{id}/existing-problems` (which uses the stored, new scope). Sensors the rule already
   notified keep their state (no second message); sensors that leave the scope are no longer notified (their
-  never-notified rows are dropped by the engine, a notified problem still gets its recovery — as for a rule that
-  is disabled).
+  never-notified rows are dropped by the engine, no escalation or reminder follows; a problem already notified still
+  gets its recovery message — exactly as in 1.7.0 when a rule's `sensor_id` was changed).
 - `GET /api/alert-rules/{id}/existing-problems` and `GET /api/sensors?alert_rule_id=` use the rule's scope.
 
 ### [scope] Audit, WebSocket, assistant

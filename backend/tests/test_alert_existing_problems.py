@@ -759,7 +759,7 @@ async def test_viewer_forbidden(
 
 # ------------------------------------------------------------------ templates
 def _payload(lang_devices: int = 2) -> dict[str, Any]:
-    spec = ep.Spec(id=4, name="All", sensor_id=None, on_statuses=["down", "warning"])
+    spec = ep.Spec(id=4, name="All", on_statuses=["down", "warning"])
     from types import SimpleNamespace
 
     ex = []

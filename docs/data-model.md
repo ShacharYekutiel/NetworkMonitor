@@ -33,6 +33,9 @@ are in [§ Per-device alert grouping](#grouping-per-device-alert-grouping-releas
 Sections marked **[existing]** (existing problems when an alert rule is created or enabled, release 1.8.0) are in
 [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable-release-180), migration
 `0024`.
+Sections marked **[scope]** (multi-sensor alert rule scope, release 1.8.0: all sensors, or chosen sensors / sensor
+types / groups / devices) are in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope-release-180), migration
+`0025`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -237,7 +240,7 @@ Indexes: `(time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`.
 |---|---|---|
 | id | integer | PK |
 | name | varchar(128) | NOT NULL |
-| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. |
+| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. **[scope] Dropped in `0025`**: replaced by `scope_mode` and `alert_rule_sensors` (see [§ [scope]](#scope-multi-sensor-rule-scope-release-180)). |
 | on_statuses | text[] | NOT NULL, non-empty, subset of {`down`,`warning`,`up`} |
 | delay_s | integer | NOT NULL DEFAULT 0, CHECK `0 <= delay_s <= 86400` |
 | enabled | boolean | NOT NULL DEFAULT true |
@@ -5764,7 +5767,9 @@ the window ends → rows re-armed → I opens, held for W (`notification_held`, 
 
 Messages of one alert-loop pass to the **same channel** are sent one after the other (the next starts when the
 previous one returned), in this order: the claimed due rows in the claim order (rows of global rules first, then
-by rule id, then sensor id: `ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id`), then the rows released by
+by rule id, then sensor id: `ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id`; **[scope]** since `0025`
+`ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id`, the same order: note that the SQL puts the rules with a
+chosen scope — 1.7.0: sensor-specific rules — first, which is the order the engine has always used), then the rows released by
 an incident decision of the pass (incidents by id, their rows in the same claim order), then the incident messages
 (incidents by id, in planning order: decision, update, recovery evaluation; escalations / reminders with the row
 that triggered them). Different channels are sent concurrently (at most 16 at a time); the relative order of
@@ -5837,7 +5842,7 @@ Decisions D1–D10, behaviour and texts: [alert-existing-problems.md](alert-exis
 
 | Term | Meaning |
 |---|---|
-| **covered now** by rule R | sensor S whose current status a `status_change` to that status would match R with (the `apply_event` query): `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR = S.id`, and while `alert_severity` is ON `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity = ANY(R.severities)`. `R.enabled` is ignored (preview of a disabled rule = "if enabled now"). |
+| **covered now** by rule R | sensor S whose current status a `status_change` to that status would match R with (the `apply_event` query): `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR = S.id` (**[scope]**: R's scope matches S, `alert_rule_covers(R, S)`), and while `alert_severity` is ON `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity = ANY(R.severities)`. `R.enabled` is ignored (preview of a disabled rule = "if enabled now"). |
 | **live row** | an `alert_state` row (R, S) with status down / warning and any of: `cardinality(notified_channel_ids) > 0`, `primary_sent_at`, `due_at`, `incident_hold`, `maintenance_suppressed`, `flap_suppressed`, `sending_since` younger than 600 s. The engine already handles S for R. |
 | **existing problem** of R | a sensor covered now by R without a live row of R (no row, a `suspended` / `up` row being replaced, or a *dead* problem row: never notified, nothing pending). |
 
@@ -5901,3 +5906,86 @@ File `backend/netmon/migrations/versions/0024_rule_existing_problems.py`, `revis
 EXISTS alert_rule_existing_actions` with its index. `downgrade()`: `DROP TABLE IF EXISTS`. Plain DDL, identical in
 TimescaleDB and plain PostgreSQL mode, no settings rows, no change to `events_kind_check` (the rows use the existing
 kinds `notification_sent`, `notification`, `system`).
+
+# **[scope]** Multi-sensor rule scope (release 1.8.0)
+
+API: [api.md § [scope]](api.md#scope-multi-sensor-rule-scope). A rule applies to all sensors (`all`) or to a chosen
+set (`selected`): specific sensors, plus an optional filter by sensor type, group (any depth below it) and device.
+
+## [scope] Tables (migration `0025`)
+
+`alert_rules` gains:
+
+| Column | Type | Constraints |
+|---|---|---|
+| scope_mode | text | NOT NULL DEFAULT `'all'`, CHECK `IN ('all','selected')` |
+| scope_sensor_types | text[] | NOT NULL DEFAULT `'{}'`; sensor `type` values (validated by the API against the sensor types) |
+
+`alert_rules.sensor_id` is **dropped**. Three reference tables (each PK `(rule_id, <ref>)`, an index on `<ref>`):
+
+| Table | Columns |
+|---|---|
+| `alert_rule_sensors` | rule_id integer FK `alert_rules.id` ON DELETE CASCADE; sensor_id integer FK `sensors.id` ON DELETE CASCADE |
+| `alert_rule_groups` | rule_id …; group_id integer FK `groups.id` ON DELETE CASCADE |
+| `alert_rule_devices` | rule_id …; device_id integer FK `devices.id` ON DELETE CASCADE |
+
+A row in these tables is ignored while `scope_mode = 'all'` (the API never writes one then).
+
+**Deletions.** Deleting a sensor / device / group removes only its reference rows (the cascade of a group or device
+delete removes the rows of everything below it too). `scope_mode` never changes, so a `selected` rule is never
+widened; when its last reference goes it matches nothing and the API reads `scope_empty: true`. The rule itself is
+kept (1.7.0 deleted a sensor-specific rule with its sensor). The rule's `alert_state` rows of a deleted sensor
+cascade as before.
+
+## [scope] Matching
+
+Sensor S (type T, device D in group G) matches rule R when `R.scope_mode = 'all'`, or
+
+    S ∈ R.sensors
+    OR ( (R.scope_sensor_types ≠ {} OR R.groups ≠ ∅ OR R.devices ≠ ∅)
+         AND (R.scope_sensor_types = {} OR T ∈ R.scope_sensor_types)
+         AND ( (R.groups = ∅ AND R.devices = ∅) OR D ∈ R.devices OR (G or an ancestor of G) ∈ R.groups ) )
+
+A `selected` scope with nothing in it matches nothing. Evaluated live (moves, new sensors and devices follow).
+
+Two implementations of this one rule, kept equal by tests (`tests/test_rule_scope.py`):
+
+- **`alert_rule_covers(rule_id integer, sensor_id integer) RETURNS boolean`** (SQL, `STABLE`, migration `0025`) with
+  `alert_rule_group_chain(group_id integer) RETURNS integer[]` (the group and its ancestors, one recursive walk). It
+  replaces `R.sensor_id IS NULL OR R.sensor_id = S.id` everywhere the engine matches: the `status_change` rule query
+  of `apply_event`, the "still active" check of due rows (claim, incidents, maintenance end, flapping end), the
+  dependency-delay query. Callers write `(r.scope_mode = 'all' OR alert_rule_covers(r.id, s))` so a global rule
+  costs nothing; for a `selected` rule it is a few index lookups plus one ancestry walk (only when the rule has
+  groups). There is no in-memory tree cache in the engine; grouping and maintenance resolve ancestry per query too.
+- **`rule_scope.matches_cte`** (`backend/netmon/services/rule_scope.py`): set-based, all sensors of one or many
+  stored scopes or of an unsaved draft (group descendants expanded once, then devices, then sensors). Used for
+  `matched_sensor_count`, `POST /api/alert-rules/scope-preview`, existing problems (`candidates`, D1) and
+  `GET /api/sensors?alert_rule_id=`.
+
+`matched_sensor_count` counts every matching sensor (also paused / disabled ones).
+
+## [scope] Composition
+
+| Feature | With a scope |
+|---|---|
+| Rule fields (statuses, delay, severities, escalation, reminders, ai_note, channels) | unchanged, per (rule, sensor) row as for a global rule |
+| Per-device grouping | a `selected` rule matching several sensors of a device takes part exactly like a global rule (rows per sensor, incidents per device) |
+| Scope change of an existing rule | rows of sensors that leave the scope are no longer "active": a never-notified row is dropped when due, no escalation / reminder follows, a notified problem still gets its recovery (as in 1.7.0 when `sensor_id` was changed); a sensor that newly enters the scope is notified on its next status change, or via the existing-problems action ([existing], api.md § [scope]) |
+| Existing problems | "covered now" uses the scope; the draft preview accepts `scope` and `rule_id` (the edited rule's live rows count as `already_handled`) |
+| Claim / send order | `ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id` (identical to 1.7.0's `r.sensor_id NULLS LAST`) |
+| Audit | `alert_rule.create/update/delete` carry `scope` instead of `sensor_id` |
+
+## [scope] Migration (`0025`)
+
+File `backend/netmon/migrations/versions/0025_rule_scope.py`, `revision = "0025"`, `down_revision = "0024"`. Plain
+DDL, identical in TimescaleDB and plain PostgreSQL mode, idempotent, no settings rows.
+
+- `upgrade()`: the two columns (+ CHECK), the three tables with indexes; then — only while `alert_rules.sensor_id`
+  exists — every rule with `sensor_id` N gets `scope_mode = 'selected'` and the row `(rule, N)` in
+  `alert_rule_sensors`, rules with NULL stay `all`; `sensor_id` is dropped; the two functions are created. No
+  behaviour change.
+- `downgrade()`: `sensor_id` is added back; a rule whose scope is exactly one sensor gets that `sensor_id`; every
+  other `selected` rule (several sensors, types, groups, devices, or nothing left) **cannot be represented** and is
+  **disabled**, its name truncated to 102 characters and suffixed ` [scope lost in downgrade]` — never widened to
+  all sensors (an older release reads `sensor_id` NULL as global). `all` rules are unchanged. Then the functions,
+  tables and columns are dropped.

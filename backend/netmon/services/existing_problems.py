@@ -30,6 +30,7 @@ from netmon.api.errors import ApiError, not_found
 from netmon.services import alert_grouping as grouping
 from netmon.services import audit as audit_svc
 from netmon.services import events as events_svc
+from netmon.services import rule_scope
 from netmon.services import secretbox
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso
@@ -62,8 +63,8 @@ class Spec:
 
     id: int | None
     name: str
-    sensor_id: int | None
     on_statuses: list[str]
+    scope: rule_scope.Scope = field(default_factory=rule_scope.Scope)  # [scope]
     severities: list[str] = field(default_factory=list)
     channel_ids: list[int] = field(default_factory=list)
     escalation_after_s: int | None = None
@@ -85,7 +86,7 @@ async def spec_of_rule(session: Any, rule_id: int, *, lock: bool = False) -> Spe
     r = (
         await session.execute(
             text(
-                "SELECT id, name, sensor_id, on_statuses, severities, escalation_after_s, "
+                "SELECT id, name, on_statuses, severities, escalation_after_s, "
                 "escalation_channel_ids, repeat_every_s, grouping_mode, enabled, "
                 "COALESCE((SELECT array_agg(rc.channel_id ORDER BY rc.channel_id) "
                 "FROM alert_rule_channels rc WHERE rc.rule_id = r.id), '{}') AS channel_ids "
@@ -96,10 +97,11 @@ async def spec_of_rule(session: Any, rule_id: int, *, lock: bool = False) -> Spe
     ).first()
     if r is None:
         return None
+    scope = (await rule_scope.load(session, [int(r.id)])).get(int(r.id)) or rule_scope.Scope()
     return Spec(
         id=int(r.id),
         name=str(r.name),
-        sensor_id=r.sensor_id,
+        scope=scope,
         on_statuses=list(r.on_statuses or []),
         severities=list(r.severities or []),
         channel_ids=[int(c) for c in r.channel_ids or []],
@@ -128,10 +130,13 @@ async def candidates(
     if not sts:
         return Found([], 0)
     sev_on = severity_svc.enabled(rt)
+    # [scope] the rule's scope (stored or draft), set-based
+    cte, in_scope, scope_params = rule_scope.sensor_filter(spec.scope)
     rows = (
         await session.execute(
             text(
-                f"""
+                cte
+                + f"""
                 SELECT se.id, se.name, se.type, se.status, se.status_message, se.ack_at,
                        se.severity, se.last_status_change_at, se.device_id,
                        d.name AS dname, d.host AS dhost, g.id AS gid, g.name AS gname,
@@ -142,7 +147,7 @@ async def candidates(
                 LEFT JOIN alert_state st ON st.rule_id = CAST(:rid AS integer)
                      AND st.sensor_id = se.id
                 WHERE se.status = ANY(CAST(:sts AS text[]))
-                  AND (CAST(:sid AS integer) IS NULL OR se.id = CAST(:sid AS integer))
+                  AND {in_scope}
                   AND (NOT CAST(:sevon AS boolean)
                        OR cardinality(CAST(:sevs AS text[])) = 0
                        OR se.severity IS NULL OR se.severity = ANY(CAST(:sevs AS text[])))
@@ -152,7 +157,7 @@ async def candidates(
             {
                 "rid": spec.id,
                 "sts": sts,
-                "sid": spec.sensor_id,
+                **scope_params,
                 "sevon": sev_on,
                 "sevs": list(spec.severities or []),
                 "stale": now - timedelta(seconds=STALE_S),
