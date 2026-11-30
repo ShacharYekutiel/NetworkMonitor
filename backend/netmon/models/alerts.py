@@ -25,8 +25,12 @@ class AlertRule(TimestampMixin, Base):
 
     id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(128), nullable=False)
-    sensor_id: Mapped[int | None] = mapped_column(
-        ForeignKey("sensors.id", ondelete="CASCADE"), nullable=True
+    # [scope] all | selected (migration 0025; the 1.7.0 `sensor_id` became alert_rule_sensors)
+    scope_mode: Mapped[str] = mapped_column(
+        Text, nullable=False, default="all", server_default="all"
+    )
+    scope_sensor_types: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default="{}"
     )
     on_statuses: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
     delay_s: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -53,6 +57,45 @@ class AlertRuleChannel(Base):
     )
     channel_id: Mapped[int] = mapped_column(
         ForeignKey("notification_channels.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class AlertRuleSensor(Base):
+    """[scope] A sensor chosen in a rule's scope."""
+
+    __tablename__ = "alert_rule_sensors"
+
+    rule_id: Mapped[int] = mapped_column(
+        ForeignKey("alert_rules.id", ondelete="CASCADE"), primary_key=True
+    )
+    sensor_id: Mapped[int] = mapped_column(
+        ForeignKey("sensors.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class AlertRuleGroup(Base):
+    """[scope] A group (and everything below it) chosen in a rule's scope."""
+
+    __tablename__ = "alert_rule_groups"
+
+    rule_id: Mapped[int] = mapped_column(
+        ForeignKey("alert_rules.id", ondelete="CASCADE"), primary_key=True
+    )
+    group_id: Mapped[int] = mapped_column(
+        ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class AlertRuleDevice(Base):
+    """[scope] A device (all its sensors) chosen in a rule's scope."""
+
+    __tablename__ = "alert_rule_devices"
+
+    rule_id: Mapped[int] = mapped_column(
+        ForeignKey("alert_rules.id", ondelete="CASCADE"), primary_key=True
+    )
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
     )
 
 

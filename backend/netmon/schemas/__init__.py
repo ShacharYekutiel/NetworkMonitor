@@ -510,9 +510,27 @@ class TeamsConfig(BaseModel):
         return v
 
 
+class RuleScopeIn(_In):
+    """[scope] api.md `RuleScope` (missing lists = [])."""
+
+    mode: Literal["all", "selected"]
+    sensor_ids: list[int] = Field(default_factory=list, max_length=10000)
+    sensor_types: list[str] = Field(default_factory=list, max_length=50)
+    group_ids: list[int] = Field(default_factory=list, max_length=1000)
+    device_ids: list[int] = Field(default_factory=list, max_length=10000)
+
+
+class ScopePreviewIn(_In):
+    """[scope] `POST /api/alert-rules/scope-preview`."""
+
+    scope: RuleScopeIn
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 class AlertRuleCreate(_In):
     name: str = Field(min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] None = from `sensor_id`
     on_statuses: list[Literal["down", "warning", "up"]] = Field(min_length=1)
     delay_s: int = Field(default=0, ge=0, le=86400)
     enabled: bool = True
@@ -527,7 +545,8 @@ class AlertRuleCreate(_In):
 
 class AlertRulePatch(_In):
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] replaces the whole scope; null -> 422
     on_statuses: list[Literal["down", "warning", "up"]] | None = Field(default=None, min_length=1)
     delay_s: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool | None = None
@@ -546,6 +565,8 @@ class ExistingProblemsDraft(_In):
 
     name: str | None = None
     sensor_id: int | None = None
+    scope: RuleScopeIn | None = None  # [scope] as in a create; wins over `sensor_id`
+    rule_id: int | None = None  # [scope] the stored rule being edited (its live rows count)
     on_statuses: list[Literal["down", "warning", "up"]] = Field(default_factory=list)
     channel_ids: list[int] = Field(default_factory=list, max_length=100)
     escalation_after_s: int | None = Field(default=None, ge=60, le=604800)
