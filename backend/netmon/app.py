@@ -19,6 +19,7 @@ from netmon import __version__
 from netmon.api import (  # [3]
     alerting,
     assistant_chat,  # [3b] ask / conversations (developer B)
+    assistant_export,  # [1.8.0] assistant tables as Excel / CSV files
     assistant_features,  # [3b] AI features (developer C)
     assistant_settings,  # [3b]
     audit,
@@ -260,6 +261,7 @@ def create_app(
         kiosk.router,  # [3]
         chatack.router,  # [3]
         assistant_chat.router,  # [3b]
+        assistant_export.router,  # [1.8.0]
         assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
         assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
         timeline.router,

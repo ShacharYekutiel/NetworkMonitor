@@ -311,7 +311,8 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
         "config_search": [{"text": "password"}, {"text": "cipher"}, {"text": MARK}],
         "list_notification_channels": [{}],
     }  # fmt: skip
-    assert set(broad) | {"search_knowledge"} == set(tools.ORDER)
+    # export_table returns no data of its own (a download_ready status for a table_ref)
+    assert set(broad) | {"search_knowledge", "export_table"} == set(tools.ORDER)
     for name, arg_list in broad.items():
         for args in arg_list:
             g = gate("rule_draft" if name == "list_notification_channels" else "ask", **ALL_ON)

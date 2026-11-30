@@ -153,9 +153,10 @@ def test_given_widths_and_rtl_flag():
     assert float(col.get("width")) == 33
     assert p["xl/workbook.xml"].find("m:sheets/m:sheet", NS).get("name") == "נתונים"
     ltr = parts(xlsx.workbook([xlsx.Sheet("S", [["a"]])]))
-    assert ltr["xl/worksheets/sheet1.xml"].find("m:sheetViews/m:sheetView", NS).get(
-        "rightToLeft"
-    ) is None
+    assert (
+        ltr["xl/worksheets/sheet1.xml"].find("m:sheetViews/m:sheetView", NS).get("rightToLeft")
+        is None
+    )
 
 
 def test_sheet_names_sanitized_and_unique():

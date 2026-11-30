@@ -100,9 +100,7 @@ def xml_text(value: str) -> str:
 
 def xml_attr(value: str) -> str:
     s = _ILLEGAL.sub("", value).replace("\r", " ").replace("\n", " ").replace("\t", " ")
-    return (
-        s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
-    )
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
 def needs_guard(value: str) -> bool:
@@ -197,7 +195,9 @@ def _cell(ref: str, value: Any, *, bold: bool, wrap: bool) -> str:
     else:
         style = S_DEFAULT
     s = f' s="{style}"' if style else ""
-    return f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{xml_text(text)}</t></is></c>'
+    return (
+        f'<c r="{ref}" t="inlineStr"{s}><is><t xml:space="preserve">{xml_text(text)}</t></is></c>'
+    )
 
 
 # --------------------------------------------------------------------------- parts
@@ -230,7 +230,9 @@ def _sheet_xml(sheet: Sheet, selected: bool) -> tuple[str, str | None]:
         parts.append("<cols>")
         for i in range(ncols):
             w = widths[i] if i < len(widths) else 10.0
-            parts.append(f'<col min="{i + 1}" max="{i + 1}" width="{float(w):.2f}" customWidth="1"/>')
+            parts.append(
+                f'<col min="{i + 1}" max="{i + 1}" width="{float(w):.2f}" customWidth="1"/>'
+            )
         parts.append("</cols>")
     parts.append("<sheetData>")
     bold_cols = set(sheet.bold_columns)
