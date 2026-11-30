@@ -28,6 +28,8 @@ Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device in
 grouping mode, incident notifications, pending-notification visibility) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
 Items marked **[existing]** (release 1.8.0: existing problems when an alert rule is created or enabled — preview, summary,
 notify as new) are specified in [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable).
+Items marked **[scope]** (release 1.8.0: a rule's scope — all sensors, or chosen sensors / sensor types / groups /
+devices; scope preview) are specified in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -531,6 +533,9 @@ The `AlertRule` shape:
 ```
 
 `channel_ids` must be non-empty, and each id must exist (otherwise `422`).
+
+**[scope]** `sensor_id` is kept for compatibility; a rule's coverage is its `scope` (all sensors, or chosen sensors /
+types / groups / devices), see [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
 
 ### Settings
 
@@ -4313,3 +4318,149 @@ link. Unknown id → empty page.
 | 409 | `flood_confirmation_required` | `notify` over the threshold without `confirm_flood` |
 | 409 | `preview_changed` | the estimate exceeds `expected_messages` |
 | 422 | `too_many_problems` | `notify` with more than 10 000 existing problems |
+
+## [scope] Multi-sensor rule scope
+
+Release 1.8.0. Tables and matching SQL: [data-model.md § [scope]](data-model.md#scope-multi-sensor-rule-scope-release-180).
+A rule applies to **all sensors** or to a **chosen set**: specific sensors, and/or a filter by sensor type, group
+(any depth below it) and device. Every endpoint below is **admin** only, like rule editing (`403 forbidden` for
+viewers; API tokens follow the 2b-3 rules).
+
+### [scope] Types
+
+```ts
+type RuleScopeMode = "all" | "selected";
+
+interface RuleScope {
+  mode: RuleScopeMode;
+  sensor_ids: number[];      // specific sensors
+  sensor_types: SensorType[]; // the `type` values of the sensors API (GET /api/sensor-types)
+  group_ids: number[];       // a group covers every device below it, at any depth
+  device_ids: number[];      // a device covers all its sensors
+}
+
+// AlertRule: additive fields (read)
+interface AlertRule {
+  // ... existing fields ...
+  scope: RuleScope;              // always present; lists sorted ascending (types alphabetically)
+  scope_empty: boolean;          // mode "selected" and every list empty: the rule matches nothing
+                                 // (its sensors / devices / groups were deleted). The UI warns.
+  matched_sensor_count: number;  // sensors the scope matches now (every sensor, also paused / disabled ones)
+  sensor_id: number | null;      // legacy: N when the scope is exactly {selected, sensor_ids [N]}, else null
+  sensor_name: string | null;    // legacy: the name of that sensor, else null
+}
+
+interface ScopePreviewSensor {
+  sensor_id: number; sensor_name: string; sensor_type: SensorType; status: Status;
+  device_id: number; device_name: string; group_id: number; group_name: string;
+}
+
+interface ScopePreview {
+  matched_sensor_count: number;
+  scope_empty: boolean;
+  sensors: ScopePreviewSensor[];   // the first `limit` matches: device name, sensor name, sensor id
+  truncated: boolean;              // matched_sensor_count > sensors.length
+}
+```
+
+**Matching.** `mode: "all"`: every sensor (the 1.7.0 global rule). `mode: "selected"`: a sensor matches when
+
+- it is in `sensor_ids`, **or**
+- at least one of `sensor_types` / `group_ids` / `device_ids` is non-empty, and
+  (`sensor_types` empty or the sensor's type is listed) **and**
+  (`group_ids` and `device_ids` both empty, or the sensor's device is in `device_ids`, or the device's group or any of
+  its ancestors is in `group_ids`).
+
+So "all `config_backup` sensors" = `{selected, sensor_types: ["config_backup"]}`, "everything in group 3" =
+`{selected, group_ids: [3]}`, "backup sensors in group 3" = both lists, "these 12 sensors" = `sensor_ids`, and mixes
+work (the explicit sensors are added to what the filter matches). A `selected` scope with every list empty matches
+**nothing** — never everything. Membership is evaluated live: a sensor created in a covered group or device, or a
+device moved into a covered group, is covered from then on; one moved out is no longer covered.
+
+The scope decides which sensors a rule applies to; every other rule field (statuses, delay, severities, escalation,
+reminders, grouping mode, channels) is unchanged and applies per sensor, as for a global rule. A rule matching several
+sensors of one device takes part in per-device alert grouping exactly like a global rule.
+
+### [scope] Writing a scope
+
+`POST /api/alert-rules` and `PATCH /api/alert-rules/{id}` accept `scope: RuleScope` (missing lists = `[]`;
+duplicates removed). `PATCH` with `scope` replaces the whole scope.
+
+| Input | Meaning |
+|---|---|
+| `scope` given | it wins; a `sensor_id` in the same body is ignored |
+| no `scope`, `sensor_id: N` | `{selected, sensor_ids: [N]}` (1.7.0 clients) |
+| no `scope`, `sensor_id: null` or absent (create) | `{all}` |
+| PATCH without `scope` and without `sensor_id` | scope unchanged |
+
+Validation (`422 validation_error`, `loc` as shown):
+
+- `mode: "all"` with any non-empty list → `["body","scope"]` "mode all takes no sensors, types, groups or devices"
+  (rejected, not ignored).
+- `mode: "selected"` with every list empty → `["body","scope"]` "select at least one sensor, sensor type, group or
+  device" (create and PATCH; a scope that *became* empty through deletions is kept, see below).
+- unknown ids → `["body","scope","sensor_ids" | "group_ids" | "device_ids"]` "unknown sensor id(s): [7, 9]";
+  unknown type → `["body","scope","sensor_types"]` "unknown sensor type(s): [...]".
+- `PATCH` with `"scope": null` → `["body","scope"]`.
+- Size limits: `sensor_ids` ≤ 10 000, `device_ids` ≤ 10 000, `group_ids` ≤ 1 000, `sensor_types` ≤ 50 (`422`).
+- `sensor_id: N` of an unknown sensor (legacy input) → `["body","sensor_id"]` "sensor does not exist" (as before).
+
+### [scope] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/alert-rules` | admin | query `sensor_id`: `global` = rules with `mode: "all"`; an integer N = the `selected` rules whose scope matches sensor N now (by id, type, device or group; **changed**: 1.7.0 matched only `sensor_id == N`) | Page of `AlertRule` |
+| `POST /api/alert-rules/scope-preview` | admin | `{"scope": RuleScope, "limit": 50}` (`limit` 1-200, default 50) | `200 ScopePreview`. Same validation as a rule write, except that an empty `selected` scope is allowed here (`matched_sensor_count: 0`, `scope_empty: true`), so the form can preview while the user edits |
+
+Example:
+
+```json
+POST /api/alert-rules
+{ "name": "Backup failed", "on_statuses": ["down","up"], "delay_s": 0, "channel_ids": [1],
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] } }
+→ 201
+{ "id": 9, "name": "Backup failed", "sensor_id": null, "sensor_name": null,
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] },
+  "scope_empty": false, "matched_sensor_count": 12, "on_statuses": ["down","up"], "...": "..." }
+
+POST /api/alert-rules/scope-preview
+{ "scope": { "mode": "selected", "sensor_types": ["config_backup"], "group_ids": [3] } }
+→ 200
+{ "matched_sensor_count": 12, "scope_empty": false, "truncated": false,
+  "sensors": [ { "sensor_id": 41, "sensor_name": "Config backup", "sensor_type": "config_backup",
+                 "status": "up", "device_id": 5, "device_name": "access-sw-1", "group_id": 3,
+                 "group_name": "Branch A" } ] }
+```
+
+### [scope] Deletions
+
+When a sensor, device or group named in a scope is deleted, the reference is removed (the rule's other references
+stay). A rule is **never** widened by a deletion: a `selected` rule whose every reference is gone is kept, matches
+nothing and reads `scope_empty: true` (it is not deleted). **Changed:** in 1.7.0 deleting the one sensor of a
+single-sensor rule deleted the rule. Deleting a sensor that a rule matches through a type / group / device filter
+changes nothing on the rule.
+
+### [scope] Existing problems ([existing]) on a scope change
+
+- `POST /api/alert-rules/existing-problems/preview` accepts `scope` (and the legacy `sensor_id`, same rules as a
+  rule write; an empty `selected` scope previews 0) and an optional `rule_id`: the stored rule being edited. With
+  `rule_id`, the rule's live `alert_state` rows count as `already_handled` (exactly as for the stored rule), so the
+  preview of an **edit** shows only sensors the rule does not already handle — in practice the sensors the new scope
+  newly covers. `rule_id` of an unknown rule → `404`.
+- The edit form of an **enabled** rule whose scope (or legacy `sensor_id`) changes behaves like the create form: it
+  previews with `rule_id` + the new scope before saving, and after the `PATCH` the chosen action is executed with
+  `POST /api/alert-rules/{id}/existing-problems` (which uses the stored, new scope). Sensors the rule already
+  notified keep their state (no second message); sensors that leave the scope are no longer notified (their
+  never-notified rows are dropped by the engine, a notified problem still gets its recovery — as for a rule that
+  is disabled).
+- `GET /api/alert-rules/{id}/existing-problems` and `GET /api/sensors?alert_rule_id=` use the rule's scope.
+
+### [scope] Audit, WebSocket, assistant
+
+- Audit (feature `audit`): `alert_rule.create|update|delete` carry `scope` (the `RuleScope` object) in place of
+  `sensor_id`. A reference removed by a deletion of a sensor / device / group is not audited on the rule (the
+  deletion itself is audited).
+- WebSocket: unchanged (`config.changed` with `entity: "alert_rule"` on writes).
+- Assistant: the rule draft (`propose_alert_rule`) accepts `scope` with the same validation.
