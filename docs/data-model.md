@@ -6193,7 +6193,8 @@ What changes while the sensor's device is in an open run:
 
 1. **Hold.** A new problem row (or the `up` of a notified row, when the rule notifies `up`) gets
    `hold_reason = 'backup_run'`, `backup_run_id`, `hold_since` = the change, `due_at` = `hold_until` = the run's
-   deadline (escalation timers are moved to at least the deadline). A change within the problem keeps the hold.
+   deadline + 60 s (`RUN_HOLD_SLACK_S`: the runner ends the run at the deadline and releases the rows with its final
+   counts first; escalation timers are moved to at least that time). A change within the problem keeps the hold.
    A never-notified held problem that recovers before the run ends is dropped (nothing sent, send log
    `problem_not_notified`) — a failure fixed by a retry inside the run is never announced.
 2. **Release** (`AlertEngine.release_backup_run`, when the run ends): after the pending status changes are applied,

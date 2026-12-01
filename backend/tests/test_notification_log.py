@@ -103,6 +103,32 @@ def test_classify_error_classes() -> None:
         (_raised(WebhookError, ssl.SSLError(1, "CERTIFICATE_VERIFY_FAILED")), "tls", None),
         (_raised(WebhookError, ConnectionRefusedError(111, "refused")), "connection_refused", None),
         (_raised(WebhookError, httpx.ConnectError("reset", request=req)), "connection", None),
+        # asyncio says "Connect call failed" for every connect error: the errno decides
+        (
+            _raised(WebhookError, OSError(113, "Connect call failed ('10.0.0.9', 443)")),
+            "unreachable",
+            None,
+        ),
+        (
+            _raised(WebhookError, OSError(101, "Connect call failed ('10.0.0.9', 443)")),
+            "unreachable",
+            None,
+        ),
+        (
+            _raised(WebhookError, OSError(111, "Connect call failed ('10.0.0.9', 443)")),
+            "connection_refused",
+            None,
+        ),
+        (
+            WebhookError("Multiple exceptions: [Errno 113] Connect call failed ('10.0.0.9', 443)"),
+            "unreachable",
+            None,
+        ),
+        (
+            WebhookError("Multiple exceptions: [Errno 111] Connect call failed ('::1', 80)"),
+            "connection_refused",
+            None,
+        ),
         (SmtpError("SMTP server is not configured"), "not_configured", None),
         (TelegramError("No bot token configured"), "not_configured", None),
         (WebhookError("Invalid webhook URL: bad"), "invalid_config", None),

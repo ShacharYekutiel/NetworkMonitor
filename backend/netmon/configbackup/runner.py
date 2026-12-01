@@ -43,6 +43,7 @@ PRIORITY = {"manual": 0, "event": 1, "retry": 1, "schedule": 2}
 LAST_MATCHED_EVERY = timedelta(minutes=1)
 RUN_GRACE_S = 300.0  # [backup-report] slack after the last attempt's timeout
 RUN_TRIGGERS = ("schedule", "manual")
+RUN_HOLD_SLACK_S = 60.0  # held rows fall due this long after the run's deadline
 
 
 @dataclass
@@ -238,10 +239,14 @@ class ConfigBackupRunner:
 
     # ---------------------------------------------------------------- [backup-report] runs
     def run_for(self, device_id: int) -> tuple[int, datetime] | None:
-        """The open run of a device: (run id, deadline), else None."""
+        """The open run of a device: (run id, hold until), else None. Held rows fall due
+        RUN_HOLD_SLACK_S after the deadline, so the runner ends the run (and releases them with
+        its final counts) first; the slack only matters when no runner releases them."""
         rid = self._run_of.get(device_id)
         run = self._runs.get(rid) if rid is not None else None
-        return (run.id, run.deadline) if run is not None else None
+        if run is None:
+            return None
+        return run.id, run.deadline + timedelta(seconds=RUN_HOLD_SLACK_S)
 
     def _report_on(self) -> bool:
         return bool(self.cfg.get("config_backup_run_report", True)) and self.rt.alerts is not None
@@ -283,12 +288,12 @@ class ConfigBackupRunner:
         return run
 
     async def start_manual(self, device_ids: list[int]) -> tuple[int, list[int]]:
-        """A manual run over several devices: one report (run_now for one device: none)."""
+        """A manual run over several devices: one report (run_now for one device: none).
+        Devices whose backup is running right now are in the run too: their follow-up attempt
+        (merged by run_now) is the one the run waits for."""
         if len(device_ids) > 1:
             now = self.rt.clock.now()
-            await self.start_run(
-                "manual", {d: now for d in device_ids if d not in self._running}, now
-            )
+            await self.start_run("manual", dict.fromkeys(device_ids, now), now)
         return self.run_now(device_ids, "manual")
 
     async def _attempted(self, device_id: int, trigger: str, failed: bool) -> None:
@@ -296,6 +301,8 @@ class ConfigBackupRunner:
         run = self._runs.get(rid) if rid is not None else None
         if run is None or trigger not in RUN_TRIGGERS or device_id not in run.pending:
             return
+        if self._rerun.get(device_id) in RUN_TRIGGERS:
+            return  # a follow-up attempt is queued (pressed again meanwhile): the run waits for it
         run.pending.discard(device_id)
         run.attempted += 1
         run.failed += int(failed)
@@ -882,7 +889,7 @@ class ConfigBackupRunner:
                 source="backup_failed",
                 key="",
                 status="warning",
-                message=f"Configuration backup failed {failures} times: {code}: {message}"[:500],
+                message=failed_message(failures, code, message),
             )
         self._broadcast_status(c, row)
         return row
@@ -1012,6 +1019,13 @@ class ConfigBackupRunner:
             c.status = row
         self._broadcast(c, running=False)
         self.rt.config_changed("config_backup", c.id, "updated")
+
+
+def failed_message(failures: int, code: str, message: str) -> str:
+    """The `backup_failed` condition text (frozen into the status-change event, so the alert
+    names the failure that changed the status)."""
+    times = "" if failures <= 1 else f" {failures} times in a row"
+    return f"Configuration backup failed{times}: {code}: {message}"[:500]
 
 
 def _reason_text(reason: str) -> str:

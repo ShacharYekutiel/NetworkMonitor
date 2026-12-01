@@ -21,7 +21,7 @@ from netmon.alerts import backup_report
 from netmon.clock import FakeClock
 from netmon.configbackup.runner import run_deadline
 from netmon.runtime import Runtime
-from tests.conftest import make_device, requires_db
+from tests.conftest import make_device, make_sensor, requires_db
 from tests.grouping_helpers import Box, channel, q, settings, tick
 from tests.test_2b3_ingest import features
 
@@ -610,3 +610,253 @@ async def test_device_incident_does_not_swallow_the_backup_failure(
     assert sorted(s["id"] for s in inc["incident"]["sensors"]) == sorted(pings.values())
     rep = next(p for _, p in box.items if p["stage"] == "backup_run_report")
     assert sorted(d["id"] for d in rep["devices"]) == sorted([int(dev["id"]), int(other["id"])])
+
+
+async def _real_devices(admin: httpx.AsyncClient, ports: list[int]) -> list[int]:
+    out = []
+    for i, port in enumerate(ports):
+        d = await make_device(
+            admin, name=f"real-{i}", host="127.0.0.1", config_backup_driver="hpe_comware",
+            ssh_credentials={"username": "u", "password": "p", "port": port},
+        )  # fmt: skip
+        out.append(int(d["id"]))
+    return out
+
+
+async def _wait_runner(rt: Runtime, timeout: float = 30.0) -> None:
+    cb = rt.configbackup
+    for _ in range(int(timeout / 0.05)):
+        if not cb._runs and not cb._running and not cb._queued:  # noqa: SLF001
+            break
+        await asyncio.sleep(0.05)
+    await rt.drain()
+
+
+async def test_real_attempts_back_up_all_empty_body_one_report(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """Regression (owner's test on 99f6306): the real attempt() (connection refused), grouping
+    ON (defaults), "Back up all" = POST /api/config-backups/run with an empty body."""
+    await features(admin, config_backup=True)
+    mail = await channel(admin, "teams-ish")
+    ids = await _real_devices(admin, [1, 1, 1])  # nothing listens on port 1: refused
+    await rt.configbackup.sync_sensors()
+    r = await admin.post(
+        "/api/alert-rules",
+        json={
+            "name": "Backups",
+            "on_statuses": ["down", "warning", "up"],
+            "delay_s": 0,
+            "channel_ids": [mail],
+            "scope": {"mode": "selected", "sensor_types": ["config_backup"]},
+        },
+    )
+    assert r.status_code == 201
+    r = await admin.post("/api/config-backups/run", json={})
+    assert r.status_code == 202 and r.json()["queued"] == 3, r.text
+    await _wait_runner(rt)
+    await tick(rt, clock, 60)
+    log_rows = [
+        (x["outcome"], x["stage"], x["reason"], x["sensor_name"], x["device_name"])
+        for x in await _log(rt)
+    ]
+    assert len(box.items) == 1, (box.log(), log_rows)
+    p = box.items[0][1]
+    assert p["stage"] == "backup_run_report" and p["count"] == 3, p
+    assert {x["code"] for x in p["reasons"]} == {"connect_refused"}
+    assert sorted(d["id"] for d in p["devices"]) == sorted(ids)
+
+
+async def test_real_attempts_threshold_toggled_second_press_one_report(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """The owner's sequence: threshold 2, "Back up all" (no alert yet), threshold back to 1,
+    "Back up all" again: the second failure of each device is announced in ONE report."""
+    from tests.grouping_helpers import UP, feed
+
+    await features(admin, config_backup=True)
+    mail = await channel(admin, "teams-ish")
+    ids = await _real_devices(admin, [1, 1, 1])
+    for did in ids:  # real switches have more sensors: grouping is involved
+        for n in ("Ping", "Port1"):
+            s = await make_sensor(admin, did, "ping", name=n)
+            await feed(rt, clock, int(s["id"]), UP)
+    await rt.configbackup.sync_sensors()
+    r = await admin.post(
+        "/api/alert-rules",
+        json={
+            "name": "Backups",
+            "on_statuses": ["down", "warning", "up"],
+            "delay_s": 0,
+            "channel_ids": [mail],
+            "scope": {"mode": "selected", "sensor_types": ["config_backup"]},
+        },
+    )
+    assert r.status_code == 201
+    await settings(admin, config_backup_fail_threshold=2)
+    assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+    await _wait_runner(rt)
+    await tick(rt, clock, 60)
+    assert box.items == []
+    await settings(admin, config_backup_fail_threshold=1)
+    assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+    await _wait_runner(rt)
+    await tick(rt, clock, 60)
+    log_rows = [(x["outcome"], x["stage"], x["reason"], x["device_name"]) for x in await _log(rt)]
+    assert len(box.items) == 1, (box.log(), log_rows)
+    assert box.items[0][1]["stage"] == "backup_run_report"
+
+
+async def _rule_for_backups(admin: httpx.AsyncClient, chan: int) -> None:
+    r = await admin.post(
+        "/api/alert-rules",
+        json={
+            "name": "Backups",
+            "on_statuses": ["down", "warning", "up"],
+            "delay_s": 0,
+            "channel_ids": [chan],
+            "scope": {"mode": "selected", "sensor_types": ["config_backup"]},
+        },
+    )
+    assert r.status_code == 201
+
+
+async def test_real_attempts_pressed_again_while_running_one_report(
+    rt: Runtime,
+    admin: httpx.AsyncClient,
+    clock: FakeClock,
+    box: Box,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression of the owner's defect: "Back up all" pressed again while the first backups
+    (slow real switches) are still running. run_now merges the second press into the running
+    attempts (a follow-up attempt each); the run used to end after the first attempts and the
+    follow-ups - the ones that reached the threshold of 2 - were sent one by one (3 messages
+    "failed 2 times", each held 30 s by per-device grouping)."""
+    from netmon.configbackup import runner as runner_mod
+
+    real = runner_mod.run_session
+
+    async def slow(*a: Any, **kw: Any) -> Any:
+        await asyncio.sleep(0.4)  # a real switch takes a while to refuse / answer
+        return await real(*a, **kw)
+
+    monkeypatch.setattr(runner_mod, "run_session", slow)
+    await features(admin, config_backup=True)
+    await settings(admin, config_backup_fail_threshold=2)
+    mail = await channel(admin, "teams-ish")
+    ids = await _real_devices(admin, [1, 1, 1])
+    await rt.configbackup.sync_sensors()
+    await _rule_for_backups(admin, mail)
+    assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+    await asyncio.sleep(0.1)
+    assert rt.configbackup.running_count == 3
+    r = await admin.post("/api/config-backups/run", json={})  # pressed again
+    assert r.status_code == 202 and r.json()["queued"] == 3
+    await _wait_runner(rt)
+    await tick(rt, clock, 60)
+    log_rows = [(x["outcome"], x["stage"], x["reason"], x["device_name"]) for x in await _log(rt)]
+    assert len(box.items) == 1, (box.log(), log_rows)
+    p = box.items[0][1]
+    assert p["stage"] == "backup_run_report" and p["count"] == 3
+    assert sorted(d["id"] for d in p["devices"]) == sorted(ids)
+    st = await q(rt, "SELECT consecutive_failures FROM config_backup_status")
+    assert [x["consecutive_failures"] for x in st] == [2, 2, 2]
+
+
+async def test_real_attempts_mixed_refused_and_slow_timeouts_one_report(
+    rt: Runtime,
+    admin: httpx.AsyncClient,
+    clock: FakeClock,
+    box: Box,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two devices refuse at once, two accept the TCP connection and never answer (login
+    timeout): the run waits for the slow ones and sends one report with both reasons."""
+    from netmon.configbackup import session as session_mod
+
+    monkeypatch.setattr(session_mod, "LOGIN_TIMEOUT_S", 1.5)
+    monkeypatch.setattr(session_mod, "CONNECT_TIMEOUT_S", 1.5)
+    silent: list[asyncio.StreamWriter] = []
+
+    async def mute(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        silent.append(writer)  # accept, never send the SSH banner
+
+    server = await asyncio.start_server(mute, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        await features(admin, config_backup=True)
+        mail = await channel(admin, "teams-ish")
+        ids = await _real_devices(admin, [1, 1, port, port])
+        await rt.configbackup.sync_sensors()
+        await _rule_for_backups(admin, mail)
+        assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+        await _wait_runner(rt, 60)
+        await tick(rt, clock, 60)
+    finally:
+        server.close()
+        for w in silent:
+            w.close()
+    log_rows = [(x["outcome"], x["stage"], x["reason"], x["device_name"]) for x in await _log(rt)]
+    assert len(box.items) == 1, (box.log(), log_rows)
+    p = box.items[0][1]
+    assert p["count"] == 4 and sorted(d["id"] for d in p["devices"]) == sorted(ids)
+    assert {x["code"]: x["count"] for x in p["reasons"]} == {
+        "connect_refused": 2,
+        "connect_timeout": 2,
+    }
+    assert {x["stage"] for x in await _log(rt, outcome="sent")} == {"backup_run_report"}
+    assert len(await _log(rt, reason="in_backup_run_report")) == 4
+
+
+async def test_real_path_single_failures_then_back_up_all_one_recovery_then_one_report(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """The owner's re-test with the real SSH path (asyncssh simulator): three single-device
+    "Back up now" failures are sent one by one (not a run); repairing the port and pressing
+    "Back up all" (empty body) sends ONE consolidated recovery; breaking it again and
+    pressing "Back up all" once sends ONE report."""
+    from tests.ssh_sim import Sim
+
+    sim = await Sim().start()
+    try:
+        await features(admin, config_backup=True)
+        await settings(admin, alert_grouping_enabled=False)
+        mail = await channel(admin, "teams-ish")
+        ids = await _real_devices(admin, [1, 1, 1])  # wrong port: refused
+        await rt.configbackup.sync_sensors()
+        await _rule_for_backups(admin, mail)
+
+        async def port(p: int) -> None:
+            for did in ids:
+                r = await admin.patch(
+                    f"/api/devices/{did}",
+                    json={"ssh_credentials": {"username": "netmon", "password": "pw", "port": p}},
+                )
+                assert r.status_code == 200, r.text
+
+        for did in ids:  # "Back up now" on each switch
+            r = await admin.post(f"/api/devices/{did}/config/backup")
+            assert r.status_code == 202, r.text
+            await _wait_runner(rt)
+        assert [p["stage"] for _, p in box.items] == ["problem"] * 3
+        # the text is the one of the change (first failure), not of a later attempt
+        assert all(
+            p["message"].startswith("Configuration backup failed: connect_refused: ")
+            for _, p in box.items
+        ), [p["message"] for _, p in box.items]
+        box.clear()
+        await port(sim.port)
+        assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+        await _wait_runner(rt, 60)
+        await tick(rt, clock, 60)
+        assert [(p["stage"], p["count"]) for _, p in box.items] == [("backup_run_recovery", 3)]
+        box.clear()
+        await port(1)
+        assert (await admin.post("/api/config-backups/run", json={})).status_code == 202
+        await _wait_runner(rt, 60)
+        await tick(rt, clock, 60)
+        assert [(p["stage"], p["count"]) for _, p in box.items] == [("backup_run_report", 3)]
+        assert {x["code"] for x in box.items[0][1]["reasons"]} == {"connect_refused"}
+    finally:
+        sim.stop()

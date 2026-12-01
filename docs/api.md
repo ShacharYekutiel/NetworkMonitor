@@ -4580,8 +4580,10 @@ type NotificationLogErrorClass =  // failed rows only (null otherwise)
   | "timeout"             // no answer in time (HTTP or SMTP)
   | "dns"                 // the host name does not resolve
   | "tls"                 // TLS handshake / certificate error
-  | "connection_refused"  // the target refused the connection
-  | "connection"          // any other network error (reset, unreachable network, proxy)
+  | "connection_refused"  // the target refused the connection (ECONNREFUSED only)
+  | "unreachable"         // no route to the host / the network is unreachable (EHOSTUNREACH, ENETUNREACH,
+                          // EHOSTDOWN); asyncio's "Connect call failed" text alone decides nothing, its errno does
+  | "connection"          // any other network error (reset, proxy, ...)
   | "http_4xx"            // the target answered 4xx (except 401 / 403 / 429)
   | "http_5xx"            // the target answered 5xx
   | "rate_limited"        // HTTP 429 / Telegram "Too Many Requests"

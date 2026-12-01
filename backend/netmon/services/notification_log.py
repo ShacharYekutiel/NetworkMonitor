@@ -83,6 +83,7 @@ ERROR_CLASSES = (
     "dns",
     "tls",
     "connection_refused",
+    "unreachable",
     "connection",
     "http_4xx",
     "http_5xx",
@@ -248,6 +249,16 @@ def failure_event_text(channel_name: Any, error: Any, secrets: Iterable[str] = (
 
 # ---------------------------------------------------------------- error classes
 _HTTP = re.compile(r"\bHTTP (\d{3})\b")
+_ERRNO = re.compile(r"\[errno (\d+)\]")
+REFUSED_ERRNOS = {errno.ECONNREFUSED, 10061}  # 10061: WSAECONNREFUSED
+UNREACHABLE_ERRNOS = {
+    errno.EHOSTUNREACH,
+    errno.ENETUNREACH,
+    getattr(errno, "EHOSTDOWN", -1),
+    10065,  # WSAEHOSTUNREACH
+    10051,  # WSAENETUNREACH
+}
+_UNREACHABLE = ("no route to host", "network is unreachable", "host is unreachable")
 _DNS = (
     "name or service not known",
     "nodename nor servname",
@@ -339,13 +350,18 @@ def classify(exc: BaseException) -> tuple[str, str | None]:
         return "tls", status
     if any(isinstance(e, socket.gaierror) for e in chain) or any(w in msgs for w in _DNS):
         return "dns", status
+    # errno from the exceptions or from asyncio's text ("[Errno 113] Connect call failed ...":
+    # asyncio writes "Connect call failed" for every connect error, so only the errno decides)
+    errnos = {e.errno for e in chain if isinstance(e, OSError) and e.errno is not None}
+    errnos |= {int(x) for x in _ERRNO.findall(msgs)}
     if (
         any(isinstance(e, ConnectionRefusedError) for e in chain)
-        or any(isinstance(e, OSError) and e.errno in (errno.ECONNREFUSED, 10061) for e in chain)
+        or errnos & REFUSED_ERRNOS
         or "connection refused" in msgs
-        or "connect call failed" in msgs
     ):
         return "connection_refused", status
+    if errnos & UNREACHABLE_ERRNOS or any(w in msgs for w in _UNREACHABLE):
+        return "unreachable", status
     if "not configured" in msgs or "no bot token" in msgs or "url configured" in msgs:
         return "not_configured", status
     if "invalid" in msgs and "url" in msgs:
