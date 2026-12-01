@@ -221,10 +221,15 @@ def build_card(payload: dict[str, Any], lang: str) -> dict[str, Any]:
             while _size(out) > MAX_CARD_BYTES and len(body) > 2:
                 body.pop()
         return out
-    if payload.get("event") == "rule.existing_problems":  # [existing] the summary card
-        from netmon.alerts import existing_templates
+    if payload.get("event") in ("rule.existing_problems", "config_backup.run_report"):
+        # [existing] the summary card / [backup-report] the run report card
+        from netmon.alerts import backup_report, existing_templates
 
-        out = existing_templates.teams_card(payload, lang)
+        out = (
+            existing_templates.teams_card(payload, lang)
+            if payload["event"] == "rule.existing_problems"
+            else backup_report.teams_card(payload, lang)
+        )
         if _size(out) > MAX_CARD_BYTES:
             body = out["attachments"][0]["content"]["body"]
             while _size(out) > MAX_CARD_BYTES and len(body) > 2:

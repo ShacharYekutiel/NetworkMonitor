@@ -47,6 +47,8 @@ STAGES = (
     "incident_update",
     "incident_partial_recovery",
     "incident_recovery",
+    "backup_run_report",  # [backup-report] one message per (rule, channel) of a backup run
+    "backup_run_recovery",
     "test",
     "existing_problems",
     "discovery",
@@ -74,6 +76,7 @@ REASONS = (
     "problem_not_notified",
     "channel_disabled",
     "channel_deleted",
+    "in_backup_run_report",  # [backup-report] folded into its run's report
 )
 ERROR_CLASSES = (
     "timeout",

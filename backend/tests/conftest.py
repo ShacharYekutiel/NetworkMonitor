@@ -43,6 +43,7 @@ TABLES = (
     "device_incident_members, device_incidents, "  # [grouping]
     "alert_rule_existing_actions, "  # [existing]
     "notification_log, "  # [notif-log]
+    "config_backup_runs, "  # [backup-report]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "

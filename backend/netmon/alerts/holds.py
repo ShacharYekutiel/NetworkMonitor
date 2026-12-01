@@ -22,7 +22,7 @@ from sqlalchemy import text
 
 from netmon.services.serialize import iso
 
-REASONS = ("rule_delay", "dependency", "grouping_window", "maintenance", "flapping")
+REASONS = ("rule_delay", "dependency", "grouping_window", "maintenance", "flapping", "backup_run")
 EXACT = ("rule_delay", "dependency", "grouping_window")
 
 # Internal kill switch of the whole bookkeeping (columns, events, WS). Never turned off in
@@ -325,7 +325,7 @@ async def pending_for(
             nxt = "join_incident"
             inc_id = int(inc.id)
         elif (
-            r.hold_reason != "grouping_window"
+            r.hold_reason not in ("grouping_window", "backup_run")  # [backup-report] no incident
             and e is not None
             and e.effective
             and e.w > 0

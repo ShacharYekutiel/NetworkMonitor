@@ -325,9 +325,20 @@ class AlertEngine:
             return
         if event.get("new_status") == event.get("old_status"):
             return
-        self._spawn(self._handle(event, time))
+        # [backup-report] the device's open backup run at the change (the run may end before
+        # the change is applied: its release waits for this task)
+        run = None
+        cb = getattr(self.rt, "configbackup", None)
+        if cb is not None and hasattr(cb, "run_for") and event.get("device_id") is not None:
+            run = cb.run_for(int(event["device_id"]))
+        self._spawn(self._handle(event, time, run))
 
-    async def _handle(self, event: dict[str, Any], time: datetime | None) -> None:
+    async def _handle(
+        self,
+        event: dict[str, Any],
+        time: datetime | None,
+        run: tuple[int, datetime] | None = None,
+    ) -> None:
         from netmon.services import dependencies
 
         t = time or _parse(event.get("time")) or now_utc()
@@ -346,6 +357,7 @@ class AlertEngine:
                     cfg = await settings_svc.get_all(session)
                     log_ = holds.HoldLog(cfg, t)
                     notif: list[nlog_svc.Entry] = []  # [notif-log] buffered, see _claim
+                    backup_run = await self._backup_run_of(session, event, run)
                     changed = await apply_event(
                         session,
                         event,
@@ -355,6 +367,7 @@ class AlertEngine:
                         parent_name=parent_name,
                         notif=notif,
                         unmatched=bool(cfg.get("notification_log_unmatched", True)),
+                        backup_run=backup_run,
                     )
                     held = await log_.write(session)
                     await session.commit()
@@ -368,6 +381,57 @@ class AlertEngine:
             log.exception("Cannot update alert state for event %s", event.get("id"))
         await self._after_commit(log_, changed)
         self.notify()
+
+    async def _backup_run_of(
+        self, session: Any, event: dict[str, Any], run: tuple[int, datetime] | None
+    ) -> tuple[int, datetime] | None:
+        """[backup-report] `run` when the event is a change of a `config_backup` sensor (its
+        device was in that open backup run at the change: the notification joins the report)."""
+        if run is None:
+            return None
+        stype = (
+            await session.execute(
+                text("SELECT type FROM sensors WHERE id = :s"), {"s": event["sensor_id"]}
+            )
+        ).scalar()
+        return run if stype == "config_backup" else None
+
+    async def release_backup_run(self, run_id: int) -> int:
+        """[backup-report] The run ended: its held rows become due together (per rule: the
+        latest held change + the rule's delay, at the earliest now), so one pass sends one
+        report per (rule, channel). Waits for status changes still being applied."""
+        while pending := [t for t in self._tasks if not t.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
+        now = self.rt.clock.now()
+        async with self._lock:
+            async with self.rt.sessionmaker() as session:
+                res = await session.execute(
+                    text(
+                        """
+                        UPDATE alert_state s SET
+                            due_at = GREATEST(CAST(:now AS timestamptz),
+                                              x.mx + make_interval(secs => r.delay_s)),
+                            hold_reason = NULL, hold_since = NULL, hold_until = NULL,
+                            updated_at = now()
+                        FROM (SELECT rule_id, max(hold_since) AS mx FROM alert_state
+                              WHERE backup_run_id = :run AND hold_reason = 'backup_run'
+                              GROUP BY rule_id) x, alert_rules r
+                        WHERE s.backup_run_id = :run AND s.hold_reason = 'backup_run'
+                          AND x.rule_id = s.rule_id AND r.id = s.rule_id
+                        RETURNING s.sensor_id
+                        """
+                    ),
+                    {"now": now, "run": int(run_id)},
+                )
+                touched = {int(x[0]) for x in res}
+                await session.commit()
+        if touched:
+            log_ = holds.HoldLog(None)
+            for sid in touched:
+                log_.touch(sid, None)
+            await self._after_commit(log_, set())
+        self.notify()
+        return len(touched)
 
     async def _after_commit(self, log_: holds.HoldLog | None, incident_ids: set[int]) -> None:
         """[grouping] WS `sensor.pending` / `device_incident.updated` after a commit."""
@@ -911,7 +975,7 @@ class AlertEngine:
                 return v is not None and v <= now
 
             for r in rows:
-                if _problem_branch(r, now, *flags(r)) == "send":
+                if _problem_branch(r, now, *flags(r)) == "send" and not _in_run(r):
                     ctx.note_sendable(r)
             extra: dict[tuple[int, int], dict[str, Any]] = {}
             for r in rows:  # [grouping] G1 / G3 / G4 / G5 per row (in today's order)
@@ -921,6 +985,7 @@ class AlertEngine:
                     r.status in PROBLEM
                     and due(r.due_at)
                     and _problem_branch(r, now, *flags(r)) == "send"
+                    and not _in_run(r)  # [backup-report] the run report, never a device incident
                 ):
                     d = await ctx.g1(r)
                     x["directive"] = d
@@ -1005,7 +1070,9 @@ class AlertEngine:
                 },
             )
             told_rules: set[int] = set()
-            for p in plans:
+            for p, r in zip(plans, rows, strict=True):
+                if _in_run(r) and any(s.stage.startswith(("problem", "recovery")) for s in p.sends):
+                    p.updates["backup_run_id"] = None  # [backup-report] the report is planned
                 if p.event_id is not None:
                     for rid, chans in told.get((int(p.sensor_id), int(p.event_id)), {}).items():
                         if rid != p.rule_id:
@@ -1025,6 +1092,9 @@ class AlertEngine:
                     )
                 )
             written += await log_.write(session)
+            run_ids = sorted({int(r.backup_run_id) for r in rows if _in_run(r)})
+            if run_ids:  # [backup-report] the runs and the devices' last errors (2 queries)
+                cfg = {**cfg, **await _run_meta(session, run_ids, rows)}
             if told_rules:  # [notif-log] names of the rules that already told a channel
                 cfg = {
                     **cfg,
@@ -1308,6 +1378,9 @@ class AlertEngine:
     ) -> None:
         sl = sendlog if sendlog is not None else _SendLog({}, self.rt.clock.now())
         jobs: dict[tuple[Any, ...], tuple[dict[str, Any], dict[str, Any], Any]] = {}
+        # [backup-report] (run, rule, stage, channel) -> its members (key, plan, send, row)
+        agg: dict[tuple[int, int, str, int], list[tuple[Any, ...]]] = {}
+        agg_of: dict[tuple[Any, ...], list[tuple[Any, ...]]] = {}
         for p, r in zip(plans, rows, strict=True):
             for s in p.sends:
                 ref = r.event_id if r.event_id is not None else iso(r.problem_since)
@@ -1330,7 +1403,7 @@ class AlertEngine:
                             other_rule_name=(cfg.get("_told_names") or {}).get(other),
                         )
                         continue
-                    if key in jobs:
+                    if key in jobs or key in agg_of:
                         o = sl.owner.get(key)
                         orow = o[3] if o is not None and o[0] == "plan" else None
                         sl.skip_row(
@@ -1348,8 +1421,15 @@ class AlertEngine:
                             r, s, cid, "already_attempted", cfg, previous_ok=self._sent[key]
                         )
                         continue
-                    jobs[key] = (channels[cid], s.payload, r)
                     sl.owner[key] = ("plan", p, s, r)
+                    base = s.stage.split(":", 1)[0]
+                    if _in_run(r) and base in ("problem", "recovery"):  # [backup-report]
+                        g = agg.setdefault((int(r.backup_run_id), int(p.rule_id), base, cid), [])
+                        g.append((key, p, s, r))
+                        agg_of[key] = g
+                        continue
+                    jobs[key] = (channels[cid], s.payload, r)
+        run_jobs = self._run_report_jobs(agg, jobs, channels, cfg, sl)
         for isend in isends or []:  # [grouping] one payload per channel
             ref_row = _IncRef(isend)
             for cid, ipayload in isend.payloads.items():
@@ -1397,6 +1477,9 @@ class AlertEngine:
                 templates.DISPLAY_TZ.reset(token)
             for key, ok in results.items():
                 self._sent[key] = ok
+            for ckey, mkeys in run_jobs.items():  # [backup-report] the members share the result
+                for mk in mkeys:
+                    self._sent[mk] = bool(results.get(ckey, self._sent.get(ckey, False)))
             while len(self._sent) > 20000:
                 self._sent.popitem(last=False)
         for p in plans:
@@ -1410,6 +1493,45 @@ class AlertEngine:
                 ai.after_alert_sends(plans, rows, channels, receipts)
             except Exception:  # noqa: BLE001 - the alert is already delivered
                 log.exception("Queuing AI notes failed")
+
+    def _run_report_jobs(
+        self,
+        agg: dict[tuple[int, int, str, int], list[tuple[Any, ...]]],
+        jobs: dict[tuple[Any, ...], tuple[dict[str, Any], dict[str, Any], Any]],
+        channels: dict[int, dict[str, Any]],
+        cfg: dict[str, Any],
+        sl: _SendLog,
+    ) -> dict[tuple[Any, ...], list[tuple[Any, ...]]]:
+        """[backup-report] One job per (run, rule, stage, channel) with 2+ devices (one device:
+        its own message). Returns combined key -> member keys."""
+        from netmon.alerts import backup_report
+
+        out: dict[tuple[Any, ...], list[tuple[Any, ...]]] = {}
+        for (run_id, rule_id, base, cid), group in agg.items():
+            if len(group) == 1:
+                key, _p, s, r = group[0]
+                jobs[key] = (channels[cid], s.payload, r)
+                continue
+            stage = "backup_run_report" if base == "problem" else "backup_run_recovery"
+            ckey = ("backup_run", run_id, rule_id, stage, cid)
+            mkeys = [m[0] for m in group]
+            out[ckey] = mkeys
+            first = group[0][3]
+            payload = backup_report.build_payload(
+                [(m[3], m[2].payload) for m in group],
+                stage=stage,
+                run=(cfg.get("_runs") or {}).get(run_id),
+                status=cfg.get("_cb_status") or {},
+                rule=(rule_id, str(first.rule_name)),
+                public_base_url=cfg.get("public_base_url"),
+                now=sl.now,
+                sev_on=bool(cfg.get("_severity_on")),
+            )
+            sl.run_report(ckey, group, payload, cfg)
+            if ckey in self._sent:
+                continue  # already attempted by this process: the members share its result
+            jobs[ckey] = (channels[cid], payload, _RunRef())
+        return out
 
     async def _send_one(
         self,
@@ -1536,6 +1658,16 @@ class _IncRef:
         self.gid = (s.names or {}).get("group_id")
 
 
+class _RunRef:
+    """[backup-report] The `r` of a run report job (failure event fields)."""
+
+    sensor_id = None
+    sname = None
+    device_id = None
+    dname = None
+    gid = None
+
+
 class _SendLog:
     """[notif-log] The log rows of one pass's send phase: channel-level skips found while the
     jobs are built, and one `sent` / `failed` row per attempt (written with the results)."""
@@ -1601,6 +1733,20 @@ class _SendLog:
             )
         )
 
+    def run_report(
+        self,
+        ckey: tuple[Any, ...],
+        group: list[tuple[Any, ...]],
+        payload: dict[str, Any],
+        cfg: dict[str, Any],
+    ) -> None:
+        """[backup-report] the members' rows (`in_backup_run_report`) and the report's owner."""
+        cid = int(ckey[-1])
+        run_id, stage = int(ckey[1]), str(ckey[3])
+        for _key, _p, s, r in group:
+            self.skip_row(r, s, cid, "in_backup_run_report", cfg, run_id=run_id, report=stage)
+        self.owner[ckey] = ("run", payload, group, None)
+
     def skip_incident(
         self, isend: incidents.IncSend, cid: int, reason: str, cfg: dict[str, Any], **detail: Any
     ) -> None:
@@ -1640,6 +1786,25 @@ class _SendLog:
                 base = self._row(r, s, cfg)
                 stage = s.stage.split(":", 1)[0]
                 detail = dict(s.detail or {})
+            elif kind == "run":  # [backup-report] one row per (rule, channel) report
+                payload, group = a, b
+                first = group[0][3]
+                base = {
+                    "rule_id": int(first.rule_id),
+                    "rule_name": first.rule_name,
+                    **nlog_svc.payload_fields(payload),
+                }
+                stage = str(payload["stage"])
+                detail = {
+                    "run_id": (payload.get("run") or {}).get("id"),
+                    "device_count": payload.get("count"),
+                    "attempted": (payload.get("run") or {}).get("attempted"),
+                    "device_ids": [d["id"] for d in payload.get("devices") or []][
+                        : nlog_svc.MAX_IDS
+                    ],
+                    "sensor_ids": [int(m[3].sensor_id) for m in group][: nlog_svc.MAX_IDS],
+                    "reasons": {x["code"]: x["count"] for x in payload.get("reasons") or []},
+                }
             else:
                 isend = a
                 base = self._inc(isend, cid)
@@ -1658,6 +1823,38 @@ class _SendLog:
                 )
             )
         return out
+
+
+def _in_run(r: Any) -> bool:
+    """[backup-report] A config_backup row whose notification belongs to a run report."""
+    return getattr(r, "backup_run_id", None) is not None and getattr(r, "stype", None) == (
+        "config_backup"
+    )
+
+
+async def _run_meta(session: Any, run_ids: list[int], rows: list[Any]) -> dict[str, Any]:
+    runs = {
+        int(x.id): dict(x._mapping)
+        for x in await session.execute(
+            text(
+                "SELECT id, kind, started_at, ended_at, device_count, attempted, failed "
+                "FROM config_backup_runs WHERE id = ANY(:i)"
+            ),
+            {"i": run_ids},
+        )
+    }
+    dids = sorted({int(r.device_id) for r in rows if _in_run(r)})
+    status = {
+        int(x.device_id): (x.last_error, x.last_message)
+        for x in await session.execute(
+            text(
+                "SELECT device_id, last_error, last_message FROM config_backup_status "
+                "WHERE device_id = ANY(:d)"
+            ),
+            {"d": dids},
+        )
+    }
+    return {"_runs": runs, "_cb_status": status}
 
 
 def _problem_branch(r: Any, now: datetime, in_maint: bool, in_flap: bool) -> str | None:
@@ -1827,6 +2024,7 @@ async def apply_event(
     parent_name: str | None = None,
     notif: list[nlog_svc.Entry] | None = None,
     unmatched: bool = True,
+    backup_run: tuple[int, datetime] | None = None,
 ) -> set[int]:
     """The `status_change` table of docs/data-model.md: upsert/suspend/delete the sensor's
     alert_state rows for event E (sensor X, new status S, time t).
@@ -1852,7 +2050,7 @@ async def apply_event(
             await session.execute(
                 text(
                     "SELECT s.rule_id, s.status, cardinality(s.notified_channel_ids) AS n, "
-                    "s.due_at, s.primary_sent_at, "
+                    "s.due_at, s.primary_sent_at, s.backup_run_id, "
                     "s.escalated_at, s.escalation_due_at, s.problem_since, s.sending_since, "
                     "s.incident_id, s.incident_hold, s.hold_reason, s.hold_since, "
                     "r.name AS rule_name, "
@@ -1970,13 +2168,19 @@ async def apply_event(
                 esc = None
                 if rule.escalation_after_s and list(rule.escalation_channel_ids or []):
                     esc = t + timedelta(seconds=int(rule.escalation_after_s))
+                run_id = None
+                if backup_run is not None:  # [backup-report] held for the run report
+                    run_id, deadline = backup_run
+                    due, reason = max(due, deadline), "backup_run"
+                    if esc is not None:
+                        esc = max(esc, deadline)
                 await session.execute(
                     text(
                         """
                         INSERT INTO alert_state (rule_id, sensor_id, status, event_id,
                             problem_since, due_at, escalation_due_at, severity,
-                            hold_reason, hold_since, hold_until)
-                        VALUES (:r, :s, :st, :e, :t, :due, :esc, :sev, :hr, :hs, :hu)
+                            hold_reason, hold_since, hold_until, backup_run_id)
+                        VALUES (:r, :s, :st, :e, :t, :due, :esc, :sev, :hr, :hs, :hu, :br)
                         ON CONFLICT (rule_id, sensor_id) DO UPDATE SET
                             status = EXCLUDED.status, event_id = EXCLUDED.event_id,
                             severity = EXCLUDED.severity,
@@ -1987,6 +2191,7 @@ async def apply_event(
                             maintenance_suppressed = false, flap_suppressed = false,
                             incident_hold = false, hold_reason = EXCLUDED.hold_reason,
                             hold_since = EXCLUDED.hold_since, hold_until = EXCLUDED.hold_until,
+                            backup_run_id = EXCLUDED.backup_run_id,
                             updated_at = now()
                         """
                     ),
@@ -2002,14 +2207,19 @@ async def apply_event(
                         "hr": reason,
                         "hs": t if reason else None,
                         "hu": due if reason else None,
+                        "br": run_id,
                     },
                 )
-                if reason is not None:
+                if reason == "backup_run":
+                    if hold_log is not None:
+                        hold_log.touch(sid, event.get("device_id"))
+                elif reason is not None:
                     held(rule, reason, due)
                 elif row is not None and row.hold_reason is not None and hold_log is not None:
                     hold_log.touch(sid, event.get("device_id"))
-            elif row.incident_hold:
-                # [grouping] held for a collecting incident: stays held (the decision sends it
+            elif row.incident_hold or row.hold_reason == "backup_run":
+                # [grouping] held for a collecting incident ([backup-report] or for the run
+                # report): stays held (the decision sends it
                 # with the current status); the hold columns are unchanged
                 await session.execute(
                     text(
@@ -2122,6 +2332,31 @@ async def apply_event(
                     skip("problem_not_notified", "recovery", ref)
             await session.execute(
                 text("DELETE FROM alert_state WHERE rule_id = :r AND sensor_id = :s"), key
+            )
+        elif (
+            status == "up"
+            and backup_run is not None
+            and row.enabled
+            and "up" in list(row.on_statuses or [])
+        ):
+            # [backup-report] the recovery joins the run's report (held until the run ends)
+            run_id, deadline = backup_run
+            await session.execute(
+                text(
+                    "UPDATE alert_state SET status = 'up', event_id = :e, due_at = :due, "
+                    "escalation_due_at = NULL, next_reminder_at = NULL, "
+                    "maintenance_suppressed = false, incident_hold = false, "
+                    "hold_reason = 'backup_run', hold_since = :t, hold_until = :due, "
+                    "backup_run_id = :br, updated_at = now() "
+                    "WHERE rule_id = :r AND sensor_id = :s"
+                ),
+                {
+                    **key,
+                    "e": eid,
+                    "t": t,
+                    "due": max(t + timedelta(seconds=int(row.delay_s or 0)), deadline),
+                    "br": run_id,
+                },
             )
         elif status == "up":
             if not (row.enabled and "up" in list(row.on_statuses or [])):

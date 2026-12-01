@@ -136,7 +136,8 @@ async def run_backups(body: BackupRunIn, _: Admin, rt: RT, session: DB, ctx: Aud
     ctxs = await service.load_contexts(session, rt.secret_key, body.device_ids, with_status=False)
     ids = [c.id for c in ctxs if c.eligible[0]]
     r = _runner(rt)
-    queued, merged = r.run_now(ids, "manual") if r is not None else (0, [])
+    # [backup-report] several devices: one run, one report
+    queued, merged = await r.start_manual(ids) if r is not None else (0, [])
     await audit.record(
         session,
         ctx,

@@ -38,6 +38,8 @@ types / groups / devices) are in [§ Multi-sensor rule scope](#scope-multi-senso
 `0025`.
 Sections marked **[notif-log]** (the notification send log, release 1.8.0) are in
 [§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
+Sections marked **[backup-report]** (one report per configuration backup run, release 1.8.0) are in
+[§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -3595,7 +3597,8 @@ length ≠ 41 → `invalid`.
 | `config_backup_max_versions` | int | 100 | 2–1000 |
 | `config_backup_min_versions` | int | 10 | 1–100, ≤ max |
 | `config_backup_retention_days` | int | 365 | 7–3650 |
-| `config_backup_fail_threshold` | int | 2 | 1–10 |
+| `config_backup_fail_threshold` | int | 1 (**1.8.0**; was 2 — an install that never saved it follows the new default) | 1–10 |
+| `config_backup_run_report` | bool | true | **[backup-report]** one report per backup run (false: one message per device, as 1.7.0) |
 | `config_change_alert` | bool | false | condition `config_changed` on changes |
 | `config_change_clear_min` | int | 60 | 5–10080 |
 | `flow_max_records_per_s` | int | 10000 | 1000–50000 |
@@ -6136,3 +6139,89 @@ sensor** changes status at all, before the engine.
   then). A crash loses at most the buffered rows since the last pass; a failed log write is logged and never fails a
   send (savepoint).
 - WebSocket: one admin-only `notification_log.created` per written batch.
+
+---
+
+# [backup-report] One report per configuration backup run (release 1.8.0)
+
+API: [api.md § [backup-report]](api.md#backup-report-one-report-per-configuration-backup-run). Code:
+`netmon/configbackup/runner.py` (runs), `netmon/alerts/engine.py` (hold, release, aggregation),
+`netmon/alerts/backup_report.py` (payload and texts).
+
+## [backup-report] What a run is
+
+- **Scheduled run:** the devices queued by one `schedule_pass` (the daily pass, staggered over
+  `config_backup_window_min`). The run is over when every one of them had its **first** attempt (trigger `schedule`);
+  the 15-minute automatic retries (`retry`) are not part of it: a retry that fails later changes nothing (the device
+  is already in the report and in a problem), a retry that succeeds is a recovery (sent at once, or in the report of
+  the run the device is in at that time).
+- **Manual run:** `POST /api/config-backups/run` over **two or more** devices (also the "back up all / a group"
+  actions, which call it with a list). A single-device "run now" (`POST /api/devices/{id}/config/backup`) and the
+  syslog / trap triggered backups are not runs: their failure is sent at once with its reason, as before.
+- A device is in at most one open run; one already in an open run is not added to a newer one.
+- **Deadline (the cap):** `run_deadline` = the later of the last device's due time and `ceil(n / concurrency) ×
+  config_backup_timeout_s` after the start, **plus one `config_backup_timeout_s` and 300 s**. At the deadline the run
+  ends whatever is still pending (logged as a warning), so one stuck device never holds the report longer.
+- A run of fewer than two devices, or with `config_backup_run_report` false, or without the alert engine, is not
+  opened (devices report one by one).
+
+## [backup-report] `config_backup_runs` and `alert_state.backup_run_id` (migration `0027`)
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| kind | text NOT NULL | `schedule` \| `manual` |
+| started_at, deadline | timestamptz NOT NULL | |
+| device_count | integer NOT NULL DEFAULT 0 | devices in the run |
+| attempted, failed | integer NOT NULL DEFAULT 0 | written when the run ends |
+| ended_at | timestamptz NULL | set when it ends (all attempted, deadline, or a restart) |
+
+`alert_state.backup_run_id` bigint NULL, FK `config_backup_runs.id` ON DELETE SET NULL. `hold_reason` (alert_state and
+events) gains `backup_run`. Plain tables in both modes. Downgrade: held rows lose the hold (their `due_at`, the
+deadline, stays: they are sent one by one), the column, the table and the hold reason go.
+
+## [backup-report] Engine
+
+The report goes **through the alert rules**: the runner records each attempt exactly as before (status row and the
+`backup_failed` / `host_key` condition of the device's passive `config_backup` sensor, threshold
+`config_backup_fail_threshold`), the sensor's status change reaches the engine, and `apply_event` creates / updates
+the per-(rule, sensor) `alert_state` rows of the matching rules as always (enabled, scope, `on_statuses`, severity).
+What changes while the sensor's device is in an open run:
+
+1. **Hold.** A new problem row (or the `up` of a notified row, when the rule notifies `up`) gets
+   `hold_reason = 'backup_run'`, `backup_run_id`, `hold_since` = the change, `due_at` = `hold_until` = the run's
+   deadline (escalation timers are moved to at least the deadline). A change within the problem keeps the hold.
+   A never-notified held problem that recovers before the run ends is dropped (nothing sent, send log
+   `problem_not_notified`) — a failure fixed by a retry inside the run is never announced.
+2. **Release** (`AlertEngine.release_backup_run`, when the run ends): after the pending status changes are applied,
+   every held row of the run becomes due at `GREATEST(now, latest hold_since of its rule + the rule's delay_s)` —
+   so all rows of one rule fall due together, in one pass (a rule's delay still applies, measured from the last
+   failure of the run).
+3. **Pass.** The rows are planned exactly as individual rows: acknowledged, maintenance, port flapping, inactive
+   rule, disabled / deleted channel and the cross-rule "same event, same channel → once" dedupe (the specific rule
+   wins, claim order) are decided per row and per channel as for any notification. Rows of a run **bypass per-device
+   grouping (G1)**: a held device incident never collects, joins or duplicates them; the backup failure is reported
+   only in the run report (other sensors of the device group as usual).
+4. **Aggregation** (`_send_all`): the problem (or recovery) sends of rows of one run are grouped by (run, rule,
+   stage, channel). A group of **two or more** devices becomes **one** message (`event: "config_backup.run_report"`,
+   stage `backup_run_report` / `backup_run_recovery`) listing only that group's devices; a group of one is the normal
+   single-device message. The message's result is applied to every member row, so `notified_channel_ids`,
+   `primary_sent_at`, reminders, escalation, recovery and "existing problems" continue exactly as if each row had sent
+   its own message, and nothing is sent twice. `backup_run_id` is cleared when the send is planned.
+5. **Restart.** Held rows are persisted with `due_at` = the deadline. At the next start the runner ends every run of
+   the previous process (`ended_at`) and releases it at once, so the report is sent once with what was recorded; if
+   the runner does not start (feature off), the rows fall due at the deadline and are aggregated by `backup_run_id`
+   in that pass. A report interrupted while being sent is re-armed like any row (at-least-once; then per row).
+6. A report with more than `BATCH` (500) due rows in one pass is split over passes (one message per pass and
+   channel).
+
+Not aggregated: escalations and reminders of the rows (individual, as before), AI notes (`after_alert_sends` sees no
+receipt of a combined message), the chat-acknowledge button (a report has no single sensor).
+
+## [backup-report] Send log
+
+One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report` / `backup_run_recovery`,
+`detail`: `run_id`, `device_count`, `attempted`, `device_ids` and `sensor_ids` (≤ 50), `reasons` (code → count).
+Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
+`detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
+the log.

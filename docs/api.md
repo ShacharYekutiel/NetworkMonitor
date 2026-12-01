@@ -33,6 +33,8 @@ devices; scope preview) are specified in [§ Multi-sensor rule scope](#scope-mul
 Items marked **[notif-log]** (release 1.8.0: the notification send log — every delivery attempt and every decision
 not to send, per channel; summary; channel last send / last error) are specified in
 [§ Notification send log](#notif-log-notification-send-log).
+Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
+backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -3993,7 +3995,9 @@ type DeviceIncidentMember = {
   acknowledged: boolean; acked_via_incident: boolean;
   severity: Severity | null };
 
-type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping";
+type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping"
+  | "backup_run";  // [backup-report] held for its configuration backup run's report (until = the run's deadline,
+                   // until_exact false; next "send")
 type PendingNotification = {
   reason: HoldReason;
   since: string;                                          // when this hold began
@@ -4536,7 +4540,9 @@ type NotificationLogStage =
   | "discovery"          // [2a] new hosts found by a discovery profile
   | "report"             // [3] a report delivered to a channel target
   | "digest"             // [3b] the daily syslog digest to a channel target
-  | "ai_note";           // [3b] the AI note follow-up to an alert message
+  | "ai_note"            // [3b] the AI note follow-up to an alert message
+  // [backup-report] one message per (rule, channel) for a configuration backup run
+  | "backup_run_report" | "backup_run_recovery";
 
 type NotificationLogReason =   // skipped rows only (null on sent / failed)
   | "no_matching_rule"         // no alert rule covers the sensor at all (see "Volume")
@@ -4566,7 +4572,9 @@ type NotificationLogReason =   // skipped rows only (null on sent / failed)
   | "problem_not_notified"     // a recovery that is not sent because its problem was never sent (it was skipped
                                // for one of the reasons above)
   | "channel_disabled"         // the channel is disabled
-  | "channel_deleted";         // the channel no longer exists (e.g. an escalation / report / digest target)
+  | "channel_deleted"          // the channel no longer exists (e.g. an escalation / report / digest target)
+  | "in_backup_run_report";    // [backup-report] folded into its backup run's report (detail.run_id, detail.report:
+                               // the report's stage); the report is the backup_run_* row of the same rule and channel
 
 type NotificationLogErrorClass =  // failed rows only (null otherwise)
   | "timeout"             // no answer in time (HTTP or SMTP)
@@ -4727,3 +4735,68 @@ the response is unchanged (the `502` error message is the same redacted text as 
 ### [notif-log] Audit
 
 Reading the log is not audited. The settings keys are audited as `settings.update`.
+
+## [backup-report] One report per configuration backup run
+
+Release 1.8.0. Data model and engine rules:
+[data-model.md § [backup-report]](data-model.md#backup-report-one-report-per-configuration-backup-run-release-180).
+
+### [backup-report] Settings keys (`GET/PUT /api/settings`, admin; next to the other `config_backup_*` keys)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `config_backup_fail_threshold` | int 1–10 | **1** (**changed**, was 2) | consecutive failed attempts before the `backup_failed` condition (and its alert). An upgraded install that never saved the key now alerts on the first failure |
+| `config_backup_run_report` | bool | **true** | the failures (and later the recoveries) of one backup run are sent as **one message per rule and channel** when the run ends; false = one message per device as in 1.7.0. A change applies to runs that start afterwards |
+
+### [backup-report] Behaviour
+
+- A **run** is a scheduled backup pass, or `POST /api/config-backups/run` with two or more devices (response
+  unchanged). A single-device backup (`POST /api/devices/{id}/config/backup`) and the syslog / trap triggered
+  backups are sent at once, as before.
+- When the run ends (every device had its first attempt, or its deadline: data-model "Deadline"), each rule that
+  matches the failed devices' `config_backup` sensors sends, per channel, **one** message listing only its devices,
+  grouped by reason. A rule / channel with **one** failed device in the run sends the normal single-device message.
+  Everything the rules decide still applies per device (enabled, scope, statuses, severities, delay, acknowledge,
+  maintenance, flapping, disabled channels, the cross-rule dedupe where the specific rule wins). Recoveries in a later
+  run: one "backup is OK again on N devices" message per rule and channel.
+- While a run is open the failed devices' sensors show `pending_notification.reason = "backup_run"`.
+
+### [backup-report] Message (webhook body; the input of the email / Telegram / Teams texts)
+
+```json
+{ "event": "config_backup.run_report", "stage": "backup_run_report",
+  "time": "2026-12-01T03:05:00Z", "old_status": null, "new_status": "warning",
+  "message": "Configuration backup failed on 7 of 120 devices",
+  "rule": { "id": 3, "name": "Backups" }, "sensor": null, "device": null, "group": null,
+  "event_id": null, "problem_since": null, "after_maintenance": false, "after_flapping": false, "ack_url": null,
+  "url": "https://nm.example/config-backups?result=failed",
+  "run": { "id": 41, "kind": "schedule", "started_at": "...", "ended_at": "...", "attempted": 120, "failed": 7 },
+  "count": 7,
+  "reasons": [ { "code": "auth_failed", "text": "Authentication failed", "count": 4,
+                 "devices": [ { "id": 11, "name": "SW-A1" } ] } ],
+  "devices": [ { "id": 11, "name": "SW-A1", "sensor_id": 90, "status": "warning", "reason": "auth_failed",
+                 "message": "Authentication failed for user backup" } ],
+  "devices_truncated": 0 }
+```
+
+- `stage`: `backup_run_report` (failures) or `backup_run_recovery` (`new_status` "up", `reasons` [], every device
+  `status` "up", `reason` null, `url` without the filter).
+- `new_status`: `down` when a listed device is down (host key changed), else `warning`. `severity` (the worst listed
+  one) is present only while the feature `alert_severity` is ON, as in every payload.
+- `reasons`: sorted by count (desc), then code; `devices` ≤ 200 per reason; the top-level `devices` ≤ 200 sorted by
+  name, `devices_truncated` = the rest.
+- Reason codes and texts (en; he in the UI and messages): `auth_failed` "Authentication failed", `connect_timeout`
+  "No answer from the device", `connect_refused` "Connection refused", `host_key_changed` "Host key changed",
+  `prompt_timeout` "The device stopped answering during the backup", `command_error` "The device rejected a backup
+  command", `too_large` "The configuration is too large", `no_credentials` "No SSH credentials", `no_driver` "No
+  backup driver for this device type", `internal` "Internal error", `cancelled` "Cancelled", anything else `other`
+  "Other error".
+- `url`: the Configuration backups page (`/config-backups?result=failed` for failures); null without
+  `public_base_url`.
+
+**Texts.** Email subject `[NetworkMonitor] BACKUP FAILED: 7 of 120 devices (rule "Backups")` / `[NetworkMonitor]
+BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the headline, one line per reason
+`Authentication failed (4): SW-A1, SW-A2, SW-B7, SW-C3` (≤ 20 names, then "and N more"), the rule, the run and the
+link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
+(≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
+as every alert message.

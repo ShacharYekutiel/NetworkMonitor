@@ -598,6 +598,18 @@ defaults:
 - "Same event, same channel → once" across rules (a global and a sensor rule on one channel) is now decided from the
   stored alert state, so it also holds when the second rule's message falls due after a restart (1.7.0 could send it
   twice then).
+- **Configuration backup: alert on the first failure.** `config_backup_fail_threshold` now defaults to **1** (was 2).
+  An upgraded install that never saved the setting now raises the `backup_failed` condition (and alerts) on the
+  first failed attempt; an install that saved a value keeps it. Settings → Configuration backup.
+- **Configuration backup: one report per run** (`config_backup_run_report`, ON by default, also after an upgrade).
+  The failures of a scheduled backup pass (or of a manual run over several devices) are announced in one message per
+  rule and channel ("Configuration backup failed on 7 of 120 devices", grouped by reason) when the run ends, instead
+  of one message per device; the recoveries of a later run likewise ("backup is OK again on N devices"). A run's
+  report waits at most until the later of its last device's due time and the queue time, plus one backup timeout
+  and 5 minutes. Turn the setting off for the 1.7.0 behaviour (one message per device). Migration `0027` (table
+  `config_backup_runs`, `alert_state.backup_run_id`); its downgrade sends held notifications one by one.
+- **Notification send log** (migration `0026`): every delivery attempt and every decision not to send is logged
+  (Notifications → Send log, admins); kept 30 days (`notification_log_retention_days`).
 
 Nothing in 1.8.0 talks to a monitored device. The UI preferences of 1.7.0 stay in the account; 1.8.0 adds none (its
 new tables remember column order and widths in the account like every other table).

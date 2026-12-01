@@ -110,7 +110,10 @@ DEFAULTS: dict[str, Any] = {
     "config_backup_max_versions": 100,
     "config_backup_min_versions": 10,
     "config_backup_retention_days": 365,
-    "config_backup_fail_threshold": 2,
+    # [backup-report] 1.8.0: alert on the first failed backup (was 2; an install that never
+    # saved the key follows the new default); one report per backup run (ON)
+    "config_backup_fail_threshold": 1,
+    "config_backup_run_report": True,
     "config_change_alert": False,
     "config_change_clear_min": 60,
     # [3] new-device alerts (newdev_learning_until: set by the first ON, read-only in the API)
@@ -165,6 +168,7 @@ CONFIG_BACKUP_KEYS = (
     "config_backup_min_versions",
     "config_backup_retention_days",
     "config_backup_fail_threshold",
+    "config_backup_run_report",  # [backup-report]
     "config_change_alert",
     "config_change_clear_min",
 )
