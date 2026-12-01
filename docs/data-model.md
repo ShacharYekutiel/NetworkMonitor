@@ -6177,7 +6177,8 @@ API: [api.md § [backup-report]](api.md#backup-report-one-report-per-configurati
 | ended_at | timestamptz NULL | set when it ends (all attempted, deadline, or a restart) |
 
 `alert_state.backup_run_id` bigint NULL, FK `config_backup_runs.id` ON DELETE SET NULL. `hold_reason` (alert_state and
-events) gains `backup_run`. Plain tables in both modes. Downgrade: held rows lose the hold (their `due_at`, the
+events) gains `backup_run`. Plain tables in both modes. Ended runs are deleted by the retention job after
+`event_retention_days` (a row still pointing at one gets `backup_run_id` NULL). Downgrade: held rows lose the hold (their `due_at`, the
 deadline, stays: they are sent one by one), the column, the table and the hold reason go.
 
 ## [backup-report] Engine
