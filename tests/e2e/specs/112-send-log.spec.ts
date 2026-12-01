@@ -331,5 +331,3 @@ test('5 Hebrew at 390 px: cards, reasons in Hebrew, no horizontal scroll (light 
   });
   expect(me.user.preferences['notifications.tab']).toBe('log');
 });
-  expect(await getPrefs((await apiAs()).ctx as never)).toBeTruthy();
-});
