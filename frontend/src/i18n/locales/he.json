@@ -60,7 +60,7 @@
   "nav": {
     "dashboard": "לוח בקרה",
     "events": "אירועים",
-    "notifications": "ערוצי התראה",
+    "notifications": "התראות",
     "settings": "הגדרות",
     "users": "משתמשים",
     "account": "החשבון שלי",
@@ -99,7 +99,7 @@
       "find": "חיפוש",
       "maintenance": "תחזוקה",
       "reports": "דוחות",
-      "notifications": "ערוצי התראה",
+      "notifications": "התראות",
       "settings": "הגדרות",
       "users": "משתמשים",
       "audit": "ביקורת",
@@ -404,7 +404,7 @@
     "next": "העמוד הבא"
   },
   "notifications": {
-    "title": "ערוצי התראה",
+    "title": "התראות",
     "subtitle": "ערוצים מעבירים · כללים מחליטים מי מקבל מה ומתי",
     "afterDelay": "אחרי {{d}}",
     "now": "מיד",
@@ -2063,7 +2063,7 @@
       "logs": "יומנים ואירועים",
       "network": "רשת",
       "access": "גישה",
-      "notifications": "ערוצי התראה",
+      "notifications": "התראות",
       "assistant": "עוזר (AI)"
     },
     "backupBuiltinTitle": "להפעיל את הכללים המובנים לזיהוי שינוי תצורה?",
