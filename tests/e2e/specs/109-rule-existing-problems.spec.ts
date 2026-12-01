@@ -5,12 +5,17 @@ import {
   clearWebhookRecords,
   defaultGroupId,
   loginViaApi,
+  pickRuleSensor,
   uid,
   waitForSensor,
   webhookRecords,
   WEBHOOK_URL,
 } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+const SHOT_DIR = process.env.SENDLOG_SHOT_DIR ?? join(__dirname, '..', 'test-results', 'screenshots', 'existing');
 
 // [existing] 109 — existing problems when an alert rule is created (release 1.8.0,
 // docs/alert-existing-problems.md): sensors already down when a rule is created are shown in the rule
@@ -139,6 +144,44 @@ test('preview: the form shows the existing problems and the three choices, "do n
   const id = await ruleId(name);
   await page.waitForTimeout(4000);
   expect(await hooks()).toEqual([]); // (a): nothing sent
+  await dropRule(id);
+});
+
+test('custom scope (one chosen down sensor, one channel): the block shows 1 sensor and the choices, nothing sent', async ({
+  page,
+}) => {
+  // tester round 1.8.0: "Add rule" with a custom scope, enabled, one webhook channel, over failing sensors
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
+  await clearWebhookRecords();
+  await page.getByRole('button', { name: T('rules.add') }).first().click();
+  const dlg = page.getByRole('dialog');
+  const name = `ex-custom-${tag}`;
+  await dlg.getByLabel(new RegExp(`^${T('common.name')}`)).fill(name);
+  await pickRuleSensor(dlg, devices[1].name, 'closed-0');
+  // nothing is asked before a channel is chosen (the rule could not send anything)
+  await expect(dlg.getByTestId('existing-problems')).toHaveCount(0);
+  await dlg.getByLabel(`${chNames[0]} (${T('channels.webhook')})`).check();
+  const block = dlg.getByTestId('existing-problems');
+  await expect(block).toBeVisible();
+  await expect(dlg.getByTestId('existing-headline')).toHaveText(
+    T('existing.headline', {
+      sensors: T('existing.sensors', { count: 1 }),
+      devices: T('existing.devices', { count: 1 }),
+    }),
+  );
+  await expect(dlg.getByTestId('existing-choice-none')).toBeChecked();
+  await expect(dlg.getByTestId('existing-choice-summary')).toBeVisible();
+  await expect(dlg.getByTestId('existing-choice-notify')).toBeVisible();
+  await dlg.getByTestId('existing-choices').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(500);
+  mkdirSync(SHOT_DIR, { recursive: true });
+  await page.screenshot({ path: join(SHOT_DIR, 'existing-block.png') });
+  await dlg.getByRole('button', { name: T('common.save') }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const id = await ruleId(name);
+  await page.waitForTimeout(4000);
+  expect(await hooks()).toEqual([]); // "do nothing" (the default) sends nothing
   await dropRule(id);
 });
 
