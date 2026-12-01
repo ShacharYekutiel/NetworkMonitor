@@ -42,6 +42,7 @@ TABLES = (
     "alert_state, alert_rule_channels, alert_rules, notification_channels, events, "
     "device_incident_members, device_incidents, "  # [grouping]
     "alert_rule_existing_actions, "  # [existing]
+    "notification_log, "  # [notif-log]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "

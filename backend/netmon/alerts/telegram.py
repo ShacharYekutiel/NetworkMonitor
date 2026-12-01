@@ -8,6 +8,7 @@ from typing import Any
 import httpx
 
 from netmon import __version__
+from netmon.services.notification_log import note_transport
 from netmon.tlsutil import client_ssl_context
 
 log = logging.getLogger("netmon.alerts.telegram")
@@ -74,12 +75,14 @@ async def send_telegram(
         raise TelegramError("Telegram request timed out") from None
     except Exception as exc:  # noqa: BLE001
         raise TelegramError(scrub(str(exc) or type(exc).__name__, token)) from None
+    note_transport(f"HTTP {resp.status_code}")  # [notif-log] replaced by "ok" on success
     try:
         data = resp.json()
     except ValueError:
         data = None
     if isinstance(data, dict):
         if data.get("ok") is True and resp.status_code == 200:
+            note_transport("ok")  # [notif-log]
             result = data.get("result")
             return result if isinstance(result, dict) else None
         if data.get("ok") is False or "description" in data:

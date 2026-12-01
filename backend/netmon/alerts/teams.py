@@ -14,6 +14,7 @@ import httpx
 from netmon import __version__
 from netmon.alerts import templates
 from netmon.tlsutil import httpx_verify
+from netmon.services.notification_log import note_transport
 from netmon.util.egress import EgressBlocked, guarded_client
 
 log = logging.getLogger("netmon.alerts.teams")
@@ -309,6 +310,7 @@ async def send_teams(config: dict[str, Any], body: dict[str, Any]) -> None:
         ) from None
     except (ValueError, TypeError) as exc:
         raise TeamsError(_scrub(f"Invalid Teams webhook URL: {exc}", url)) from None
+    note_transport(f"HTTP {resp.status_code}")  # [notif-log]
     if not (200 <= resp.status_code < 300):
         text = _scrub(resp.text[:200], url)
         raise TeamsError(f"HTTP {resp.status_code}: {text}".strip())

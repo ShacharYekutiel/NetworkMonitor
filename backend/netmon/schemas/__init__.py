@@ -723,6 +723,9 @@ class SettingsPut(
     ldap: LdapSettingsIn | None = None
     audit_retention_days: int | None = Field(default=None, ge=30, le=3650)
     feature_alert_severity_enabled: bool | None = None  # [severity]
+    # [notif-log] notification send log
+    notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
+    notification_log_unmatched: bool | None = None
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

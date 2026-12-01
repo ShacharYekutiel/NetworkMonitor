@@ -86,6 +86,15 @@ async def run_once(rt: Runtime) -> dict[str, int]:
     out.update(await _run_2b3_auth(rt))
     out.update(await _run_2b3_ingest(rt, cfg))
     out.update(await _run_3_config_newdev(rt))
+    # [notif-log] the notification send log (`notification_log_retention_days`, 1-365)
+    try:
+        from netmon.services import notification_log
+
+        out["notification_log"] = await notification_log.purge_old(
+            rt, int(cfg.get("notification_log_retention_days") or 30)
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("Notification log retention failed")
     # [3] flow rollup (fallback mode) and retention, whether or not `flows` is ON
     from netmon.flows import settings as flow_settings
     from netmon.flows import storage as flow_storage

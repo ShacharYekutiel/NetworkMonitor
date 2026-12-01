@@ -6,6 +6,7 @@ import httpx
 
 from netmon import __version__
 from netmon.tlsutil import httpx_verify
+from netmon.services.notification_log import note_transport
 from netmon.util.egress import EgressBlocked, guarded_client
 
 
@@ -33,5 +34,6 @@ async def send_webhook(config: dict[str, Any], payload: dict[str, Any]) -> None:
         raise WebhookError(str(exc) or type(exc).__name__) from exc
     except (httpx.InvalidURL, ValueError, KeyError, TypeError) as exc:
         raise WebhookError(f"Invalid webhook URL: {exc}") from exc
+    note_transport(f"HTTP {resp.status_code}")  # [notif-log]
     if not (200 <= resp.status_code < 300):
         raise WebhookError(f"Webhook returned HTTP {resp.status_code}")
