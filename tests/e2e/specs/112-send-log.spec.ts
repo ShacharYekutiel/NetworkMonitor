@@ -175,15 +175,15 @@ test('1 the rule fires: Sent and Failed rows per channel, the disabled rule is N
   // details of the failed row: attempt, retry, the readable error, still no token
   await failed.getByTestId('sendlog-open').click();
   const drawer = page.getByTestId('sendlog-drawer');
-  await expect(drawer.getByTestId('sendlog-detail-errorclass')).toHaveText(T('sendLog.errorClass.connection_refused'));
-  await expect(drawer.getByTestId('sendlog-detail-retry')).toHaveText('No');
-  await expect(drawer.getByTestId('sendlog-detail-error')).not.toBeEmpty();
+  await expect(drawer.getByTestId('sendlog-detail-errorclass').locator('dd')).toHaveText(T('sendLog.errorClass.connection_refused'));
+  await expect(drawer.getByTestId('sendlog-detail-retry').locator('dd')).toHaveText('No');
+  await expect(drawer.getByTestId('sendlog-detail-error').locator('dd')).not.toBeEmpty();
   await noSecret(page, 'failed row details');
   await shot(page, 'failed-row-details-en');
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
   await skipped.getByTestId('sendlog-open').click();
-  await expect(drawer.getByTestId('sendlog-detail-reason')).toHaveText(T('sendLog.reason.rule_disabled'));
+  await expect(drawer.getByTestId('sendlog-detail-reason').locator('dd')).toHaveText(T('sendLog.reason.rule_disabled'));
   await shot(page, 'not-sent-row-details-en');
   await page.keyboard.press('Escape');
 
@@ -293,7 +293,7 @@ test('4 recovery, the sensor page link, the four tabs in en and he (light / dark
   await expect(ph.getByTestId('sendlog-row').first()).toBeVisible();
   await shot(ph, 'log-he-light-desktop');
   await ph.getByTestId('sendlog-row').filter({ has: ph.locator('[data-outcome="failed"]') }).first().getByTestId('sendlog-open').click();
-  await expect(ph.getByTestId('sendlog-detail-errorclass')).toHaveText(T('sendLog.errorClass.connection_refused', {}, 'he'));
+  await expect(ph.getByTestId('sendlog-detail-errorclass').locator('dd')).toHaveText(T('sendLog.errorClass.connection_refused', {}, 'he'));
   await shot(ph, 'failed-row-details-he');
   await ph.context().close();
 });
@@ -312,7 +312,7 @@ test('5 Hebrew at 390 px: cards, reasons in Hebrew, no horizontal scroll (light 
     await shot(p, `log-he-${dark ? 'dark' : 'light'}-390`);
     if (!dark) {
       await cards.filter({ hasText: T('sendLog.outcome.skipped', {}, 'he') }).first().getByTestId('sendlog-open').click();
-      await expect(p.getByTestId('sendlog-detail-reason')).toHaveText(T('sendLog.reason.rule_disabled', {}, 'he'));
+      await expect(p.getByTestId('sendlog-detail-reason').locator('dd')).toHaveText(T('sendLog.reason.rule_disabled', {}, 'he'));
       await shot(p, 'not-sent-row-details-he-390');
     }
     await p.context().close();
