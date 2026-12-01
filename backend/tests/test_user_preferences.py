@@ -68,6 +68,7 @@ def test_whitelist_validation() -> None:
         "tree.expanded": {"g1": False, "d22": True},
         "ports.columns": {"shown": ["status", "connIp"], "known": ["status", "connIp", "vlan"]},
         "assistant.chat_model": "anthropic.claude-sonnet-4-5:0",
+        "notification_log.view": {"hidden": ["detail"], "sort": {"col": "time", "dir": "desc"}},
         "table.sensors": {"order": ["name", "status"], "widths": {"name": 240}},
         "table.syslog-top-talkers": {"widths": {}},
     }
@@ -87,6 +88,15 @@ def test_whitelist_validation() -> None:
         {"assistant.chat_model": ""},
         {"assistant.chat_model": "x" * 201},
         {"assistant.chat_model": "a b"},
+        {"notification_log.view": []},
+        {"notification_log.view": {"other": 1}},
+        {"notification_log.view": {"hidden": "time"}},
+        {"notification_log.view": {"hidden": ["c"] * 41}},
+        {"notification_log.view": {"hidden": ["a b"]}},
+        {"notification_log.view": {"sort": {"col": "time"}}},
+        {"notification_log.view": {"sort": {"col": "time", "dir": "up"}}},
+        {"notification_log.view": {"sort": {"col": "1x", "dir": "asc"}}},
+        {"notification_log.view": {"sort": {"col": "time", "dir": "asc", "x": 1}}},
         {"table.Sensors": {}},
         {"table.": {}},
         {"table.sensors": {"order": "name"}},
@@ -317,6 +327,7 @@ async def test_every_key_roundtrips(viewer: httpx.AsyncClient) -> None:
         "tree.expanded": {"g1": False, "d2": True},
         "ports.columns": {"shown": ["status"], "known": ["status", "vlan"]},
         "assistant.chat_model": "model-a",
+        "notification_log.view": {"hidden": ["rule"], "sort": {"col": "channel", "dir": "asc"}},
         "table.events": {"order": ["time"], "widths": {"time": 180}},
     }
     r = await _patch(viewer, full)

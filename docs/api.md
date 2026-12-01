@@ -30,6 +30,9 @@ Items marked **[existing]** (release 1.8.0: existing problems when an alert rule
 notify as new) are specified in [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable).
 Items marked **[scope]** (release 1.8.0: a rule's scope — all sensors, or chosen sensors / sensor types / groups /
 devices; scope preview) are specified in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
+Items marked **[notif-log]** (release 1.8.0: the notification send log — every delivery attempt and every decision
+not to send, per channel; summary; channel last send / last error) are specified in
+[§ Notification send log](#notif-log-notification-send-log).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -3873,6 +3876,7 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 | `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
 | `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
 | `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `notification_log.view` | `{"hidden"?: [col] (≤ 40), "sort"?: {"col": col, "dir": "asc" \| "desc"}}` | every column shown, newest first | **[notif-log]** notification send log: hidden columns and sort |
 | `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
@@ -4501,3 +4505,223 @@ changes nothing on the rule.
   deletion itself is audited).
 - WebSocket: unchanged (`config.changed` with `entity: "alert_rule"` on writes).
 - Assistant: the rule draft (`propose_alert_rule`) accepts `scope` with the same validation.
+
+## [notif-log] Notification send log
+
+Release 1.8.0. Table, volume rules and decision points:
+[data-model.md § [notif-log]](data-model.md#notif-log-notification-send-log-release-180).
+One row per **delivery attempt** to one channel (`sent` / `failed`) and per **decision not to send** (`skipped`), so
+"the system sent it and it did not arrive" can be told apart from "the system did not send at all". The existing
+`notification_sent` / `notification` events are unchanged (the device timeline and the incident detail use them).
+
+**Permissions.** Every endpoint below is **admin** only, exactly like the notification channels page
+(`GET /api/notification-channels` is admin): a viewer gets `403 forbidden` (the UI hides the section on 403). API
+tokens follow the 2b-3 rules (an admin token may read it). No feature toggle: the log is always on.
+
+### [notif-log] Types
+
+```ts
+type NotificationLogOutcome = "sent" | "failed" | "skipped";
+
+type NotificationLogStage =
+  // individual sensor notifications of the alert engine
+  | "problem" | "recovery" | "escalation" | "reminder"
+  // [grouping] device incident messages (one per channel)
+  | "incident_problem" | "incident_summary" | "incident_escalation" | "incident_reminder"
+  | "incident_update" | "incident_partial_recovery" | "incident_recovery"
+  // other senders that go through notification channels
+  | "test"               // POST /api/notification-channels/{id}/test
+  | "existing_problems"  // [existing] the "send one summary" action
+  | "discovery"          // [2a] new hosts found by a discovery profile
+  | "report"             // [3] a report delivered to a channel target
+  | "digest"             // [3b] the daily syslog digest to a channel target
+  | "ai_note";           // [3b] the AI note follow-up to an alert message
+
+type NotificationLogReason =   // skipped rows only (null on sent / failed)
+  | "no_matching_rule"         // no alert rule covers the sensor at all (see "Volume")
+  | "rule_disabled"            // a rule covers the sensor but is disabled
+  | "status_not_in_rule"       // the rule does not notify this status (on_statuses), also when the status changed
+                               // to one the rule does not notify before the send was due
+  | "severity_filtered"        // [severity] the rule's `severities` exclude the event's severity
+  | "not_in_rule_scope"        // [scope] the rule no longer covers the sensor when the send was due
+  | "rule_has_no_channels"     // the rule matched but has no channel for this stage
+  | "acknowledged"             // the problem (or the device incident) was acknowledged
+  | "maintenance"              // the device is in a maintenance window (re-sent once after it, "after maintenance")
+  | "flapping"                 // [2b-3] port flapping hold-down (re-sent once when it settles)
+  | "dependency_parent_down"   // [2b-1] the parent device is down: the sensor became `unreachable`, its problem is
+                               // never sent
+  | "held_by_grouping"         // [grouping] held for the device incident's decision (detail: incident_id, until);
+                               // the end is a later row: incident_* sent rows (grouped) or problem rows with
+                               // detail.released_from_incident (released), or a skipped row with its reason
+  | "joined_incident"          // [grouping] the device incident already told this channel: no separate message
+  | "covered_by_incident"      // [grouping] the individual recovery is not sent to this channel: the incident's
+                               // recovery message covers it
+  | "dedupe_same_channel"      // another rule already sent this problem to this channel (detail: other_rule_id,
+                               // other_rule_name)
+  | "already_attempted"        // this exact message was already attempted on this channel by this process
+                               // (detail.previous_ok); never sent twice
+  | "delay_not_elapsed_then_recovered"  // the sensor recovered before the rule's delay was over: neither the
+                               // problem nor the recovery is sent
+  | "problem_not_notified"     // a recovery that is not sent because its problem was never sent (it was skipped
+                               // for one of the reasons above)
+  | "channel_disabled"         // the channel is disabled
+  | "channel_deleted";         // the channel no longer exists (e.g. an escalation / report / digest target)
+
+type NotificationLogErrorClass =  // failed rows only (null otherwise)
+  | "timeout"             // no answer in time (HTTP or SMTP)
+  | "dns"                 // the host name does not resolve
+  | "tls"                 // TLS handshake / certificate error
+  | "connection_refused"  // the target refused the connection
+  | "connection"          // any other network error (reset, unreachable network, proxy)
+  | "http_4xx"            // the target answered 4xx (except 401 / 403 / 429)
+  | "http_5xx"            // the target answered 5xx
+  | "rate_limited"        // HTTP 429 / Telegram "Too Many Requests"
+  | "auth"                // HTTP 401 / 403, Telegram "Unauthorized", SMTP authentication failed (535 …)
+  | "smtp_rejected"       // the mail server refused the sender, a recipient or the message
+  | "egress_blocked"      // [1.4.1] the egress filter blocked the target address
+  | "not_configured"      // SMTP server / from address / bot token / Teams URL missing
+  | "invalid_config"      // e.g. an invalid webhook URL
+  | "other";
+
+interface NotificationLogRef { id: number | null; name: string }          // name: snapshot at the time
+interface NotificationLogChannel { id: number | null; name: string; type: "email" | "webhook" | "telegram" | "teams" }
+
+interface NotificationLogEntry {
+  id: number;
+  time: string;                       // ISO; the decision / attempt time (engine clock)
+  outcome: NotificationLogOutcome;
+  stage: NotificationLogStage;
+  reason: NotificationLogReason | null;
+  channel: NotificationLogChannel | null;   // null: a decision that is not about one channel (e.g. no rule)
+  rule: NotificationLogRef | null;          // null: incident messages (detail.rules), test, report, ...
+  sensor: NotificationLogRef | null;
+  device: NotificationLogRef | null;
+  old_status: Status | null;
+  new_status: Status | null;
+  severity: Severity | null;          // [severity] null while the feature is OFF
+  duration_ms: number | null;         // sent / failed: how long the attempt took
+  transport_status: string | null;    // sent / failed when the target answered: "HTTP 204", "HTTP 500" (webhook,
+                                      // Teams), "ok" / "HTTP 401" (Telegram), "250" / "550" (SMTP reply code)
+  error_class: NotificationLogErrorClass | null;
+  error: string | null;               // failed: short, redacted error text (≤ 300 chars)
+  attempt: number;                    // 1 (the engine does not retry a failed send today)
+  will_retry: boolean;                // false today (reserved for retries)
+  incident_id: number | null;         // [grouping] the device incident, when one is involved
+  detail: Record<string, unknown> | null;
+}
+```
+
+**Snapshots.** `channel`, `rule`, `sensor` and `device` names (and the channel type) are copied into the row when
+it is written, so a row keeps them after the channel / rule / sensor / device is deleted or renamed. On read, the
+`id` of a reference that **no longer exists** is returned as `null` (the name stays); the filters below still
+match the stored id.
+
+**`detail`** (all keys optional; unknown keys may be added later, the UI ignores them):
+
+| Key | On |
+|---|---|
+| `after_maintenance`, `after_flapping` (bool) | `problem`: the problem re-sent after a maintenance window / flapping |
+| `reminder` (int) | `reminder`: its number |
+| `incident_id`, `until` (ISO), `window_s` | `held_by_grouping` |
+| `released_from_incident` (int), `release_reason` | a `problem` row of a held sensor released by its incident (`below_threshold`, `grouping_off`) |
+| `sensor_count`, `sensor_ids` (≤ 50), `rules` (`[{id, name}]`, ≤ 20) | `incident_*` rows |
+| `other_rule_id`, `other_rule_name` | `dedupe_same_channel` |
+| `window`, `until` | `maintenance` (window name and end, when known) |
+| `rule_statuses` / `rule_severities` | `status_not_in_rule` / `severity_filtered` |
+| `parent` | `dependency_parent_down` (the parent device's name, when known) |
+| `previous_ok` | `already_attempted` |
+| `subject` | email sends: the subject line (no body is ever stored) |
+| `report_id`, `report_name`, `run_id` | `report` |
+| `request_id`, `sensor_count`, `device_count` | `existing_problems` |
+| `scan_id`, `host_count` | `discovery` |
+| `event_id` | engine rows: the status-change event the decision is about |
+
+**Never stored:** webhook / Teams URLs, bot tokens, header values, SMTP passwords, message bodies. Error texts are
+redacted before they are stored: every URL is reduced to `scheme://host/…` (the path and query, which often carry a
+token, are dropped), the channel's own secrets (URL, bot token, header values, SMTP password) are replaced by
+`<secret removed>`, and the generic secret patterns of the assistant redaction (`key=…`, `token …`, PEM, long
+base64) are applied; the text is cut to 300 characters.
+
+### [notif-log] Endpoints (admin)
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/notification-log` | query below | Page of `NotificationLogEntry`, newest first (`time` desc, `id` desc) |
+| `GET /api/notification-log/summary` | `hours` 1–720 (default 24) | `NotificationLogSummary` |
+
+`GET /api/notification-log` query parameters (all optional, combined with AND):
+
+| Param | Meaning |
+|---|---|
+| `outcome` | csv of `sent`, `failed`, `skipped` |
+| `stage` | csv of `NotificationLogStage` |
+| `reason` | csv of `NotificationLogReason` |
+| `channel_id`, `rule_id`, `device_id`, `sensor_id`, `incident_id` | integer: rows with that stored id |
+| `from`, `to` | ISO timestamps: `time >= from`, `time < to` |
+| `q` | text (≤ 200 chars), case-insensitive substring of the channel, rule, sensor or device name, or of the error |
+| `page`, `page_size` | standard pagination (page_size 1–1000, default 100) |
+
+An unknown `outcome` / `stage` / `reason` value, a non-integer id, an invalid timestamp or `from` > `to` →
+`422 validation_error` (`loc` `["query", <param>]`).
+
+```ts
+interface NotificationLogSummary {
+  hours: number;
+  since: string;                                  // now - hours
+  counts: { sent: number; failed: number; skipped: number };
+  skipped_by_reason: Partial<Record<NotificationLogReason, number>>;
+  channels: {                                     // every existing channel (also with 0 rows), plus deleted
+                                                  // channels that have rows in the period; sorted by name
+    channel: NotificationLogChannel;
+    sent: number; failed: number; skipped: number;
+    last_sent_at: string | null;                  // in the period
+    last_failure: { time: string; error_class: NotificationLogErrorClass | null; error: string | null } | null;
+  }[];
+}
+```
+
+### [notif-log] Notification channels: last send / last error
+
+`NotificationChannel` (every endpoint that returns one) gains, computed from the log (so within its retention):
+
+```ts
+interface NotificationChannel { /* ... existing fields ... */
+  last_sent_at: string | null;     // the latest `sent` row of the channel (a successful test counts)
+  last_failed_at: string | null;   // the latest `failed` row
+  last_error: string | null;       // that row's redacted error text
+}
+```
+
+`POST /api/notification-channels/{id}/test` writes a row with stage `test` (`sent`, or `failed` with the error class);
+the response is unchanged (the `502` error message is the same redacted text as the row's `error`).
+
+### [notif-log] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `notification_log_retention_days` | int 1–365 | 30 | rows older than this are deleted by the daily retention job |
+| `notification_log_unmatched` | bool | true | write `no_matching_rule` rows (see "Volume"); false = never |
+
+### [notif-log] Volume
+
+- `sent` / `failed`: always, one row per message and channel.
+- `skipped`: only where a rule or a channel was a candidate: one row per (rule, sensor) decision — or per (rule,
+  sensor, channel) for channel-level reasons — at the point where the engine decides (data-model lists them).
+- `no_matching_rule`: only when **no** rule covers the sensor at all (a rule that covers it but does not match
+  writes its own reason instead), only for a change **into** `down` / `warning` and for the change back to `up` from
+  `down` / `warning`, and only while `notification_log_unmatched` is true. No channel, no rule.
+- Rows of the status-change path (`no_matching_rule`, `rule_disabled`, `status_not_in_rule`, `severity_filtered`,
+  `dependency_parent_down`, `delay_not_elapsed_then_recovered`, `problem_not_notified`) are collected in memory and
+  written with the engine's next pass in **one** statement (a mass outage of N sensors writes one insert, not N);
+  rows of a pass are written in that pass's transactions. A process crash can lose at most the rows collected since
+  the last pass (never a send decision).
+
+### [notif-log] WebSocket
+
+| type | data | Who |
+|---|---|---|
+| `notification_log.created` | `{"count": 3, "outcomes": {"sent": 1, "failed": 1, "skipped": 1}, "channel_ids": [1, 4], "latest": ISO}` | **admins only**; after rows were written (one message per write batch). The open log / summary / channel list refetch |
+
+### [notif-log] Audit
+
+Reading the log is not audited. The settings keys are audited as `settings.update`.

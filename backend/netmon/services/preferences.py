@@ -92,6 +92,26 @@ def _tree_expanded(v: Any) -> str | None:
     return None
 
 
+def _table_view(v: Any) -> str | None:
+    """`{"hidden": [column id], "sort": {"col": column id, "dir": "asc" | "desc"}}` (both
+    optional): hidden columns and the sort of one list (the notification send log)."""
+    if not isinstance(v, dict) or not set(v) <= {"hidden", "sort"}:
+        return "must be an object with 'hidden' and/or 'sort'"
+    if "hidden" in v and (err := _ids(v["hidden"], "'hidden'")):
+        return err
+    if "sort" in v:
+        s = v["sort"]
+        if (
+            not isinstance(s, dict)
+            or set(s) != {"col", "dir"}
+            or not isinstance(s["col"], str)
+            or not _COL_ID.match(s["col"])
+            or s["dir"] not in ("asc", "desc")
+        ):
+            return "'sort' must be {\"col\": column id, \"dir\": \"asc\" | \"desc\"}"
+    return None
+
+
 def _model_id(v: Any) -> str | None:
     return None if isinstance(v, str) and _MODEL_ID.match(v) else "must be a model id"
 
@@ -110,6 +130,7 @@ PREFERENCES: dict[str, Check] = {
     "tree.expanded": _tree_expanded,  # inventory tree open/closed nodes ({})
     "ports.columns": _port_columns,  # port list column chooser (built-in set)
     "assistant.chat_model": _model_id,  # assistant chat model (the main model)
+    "notification_log.view": _table_view,  # send log: hidden columns, sort (all shown, newest)
 }
 
 
