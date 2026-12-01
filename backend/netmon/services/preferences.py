@@ -108,7 +108,7 @@ def _table_view(v: Any) -> str | None:
             or not _COL_ID.match(s["col"])
             or s["dir"] not in ("asc", "desc")
         ):
-            return "'sort' must be {\"col\": column id, \"dir\": \"asc\" | \"desc\"}"
+            return '\'sort\' must be {"col": column id, "dir": "asc" | "desc"}'
     return None
 
 
@@ -130,6 +130,8 @@ PREFERENCES: dict[str, Check] = {
     "tree.expanded": _tree_expanded,  # inventory tree open/closed nodes ({})
     "ports.columns": _port_columns,  # port list column chooser (built-in set)
     "assistant.chat_model": _model_id,  # assistant chat model (the main model)
+    # notifications page tab (channels)
+    "notifications.tab": _enum("channels", "rules", "grouping", "log"),
     "notification_log.view": _table_view,  # send log: hidden columns, sort (all shown, newest)
 }
 

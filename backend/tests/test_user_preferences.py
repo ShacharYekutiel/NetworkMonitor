@@ -69,6 +69,7 @@ def test_whitelist_validation() -> None:
         "ports.columns": {"shown": ["status", "connIp"], "known": ["status", "connIp", "vlan"]},
         "assistant.chat_model": "anthropic.claude-sonnet-4-5:0",
         "notification_log.view": {"hidden": ["detail"], "sort": {"col": "time", "dir": "desc"}},
+        "notifications.tab": "log",
         "table.sensors": {"order": ["name", "status"], "widths": {"name": 240}},
         "table.syslog-top-talkers": {"widths": {}},
     }
@@ -89,6 +90,8 @@ def test_whitelist_validation() -> None:
         {"assistant.chat_model": "x" * 201},
         {"assistant.chat_model": "a b"},
         {"notification_log.view": []},
+        {"notifications.tab": "other"},
+        {"notifications.tab": 1},
         {"notification_log.view": {"other": 1}},
         {"notification_log.view": {"hidden": "time"}},
         {"notification_log.view": {"hidden": ["c"] * 41}},
@@ -328,6 +331,7 @@ async def test_every_key_roundtrips(viewer: httpx.AsyncClient) -> None:
         "ports.columns": {"shown": ["status"], "known": ["status", "vlan"]},
         "assistant.chat_model": "model-a",
         "notification_log.view": {"hidden": ["rule"], "sort": {"col": "channel", "dir": "asc"}},
+        "notifications.tab": "grouping",
         "table.events": {"order": ["time"], "widths": {"time": 180}},
     }
     r = await _patch(viewer, full)

@@ -3876,6 +3876,7 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 | `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
 | `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
 | `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `notifications.tab` | `"channels"` \| `"rules"` \| `"grouping"` \| `"log"` | `"channels"` | notifications page: the last chosen tab |
 | `notification_log.view` | `{"hidden"?: [col] (≤ 40), "sort"?: {"col": col, "dir": "asc" \| "desc"}}` | every column shown, newest first | **[notif-log]** notification send log: hidden columns and sort |
 | `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
 
