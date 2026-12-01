@@ -109,9 +109,18 @@ async function askUi(page: Page, q: string) {
   return answer;
 }
 
+let restore: { assistantEnabled: boolean; audit: boolean; cap: number } | null = null;
+
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   api = await apiAs();
+  // this spec sorts before 38-features ("fresh install: every feature OFF"): remember the state and put it back
+  const before = await api.get('/api/settings');
+  restore = {
+    assistantEnabled: (await api.get('/api/assistant/settings')).enabled === true,
+    audit: before.feature_audit_enabled === true,
+    cap: before.assistant_daily_questions_per_user,
+  };
   await ensureAssistant(api);
   await mock.clearModes();
   await scenarios();
@@ -124,6 +133,13 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await api.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
   for (const p of probs) { await p.ctl('ok').catch(() => undefined); await p.stop(); }
+  if (restore) {
+    if (!restore.assistantEnabled) await api.put('/api/assistant/settings', { enabled: false }).catch(() => undefined);
+    await api.put('/api/settings', {
+      feature_audit_enabled: restore.audit,
+      assistant_daily_questions_per_user: restore.cap,
+    }).catch(() => undefined);
+  }
 });
 
 test('English: data table -> full result as XLSX and CSV; table as shown; audited', async ({ page }) => {
