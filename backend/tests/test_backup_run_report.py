@@ -860,3 +860,56 @@ async def test_real_path_single_failures_then_back_up_all_one_recovery_then_one_
         assert {x["code"] for x in box.items[0][1]["reasons"]} == {"connect_refused"}
     finally:
         sim.stop()
+
+
+async def test_threshold_and_run_report_changes_reach_the_running_runner(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """Through the real settings API and the real attempt() (closed port), no restart:
+    PUT threshold 2 -> the first failure changes nothing; PUT 1 -> the next failure changes
+    the status; a fresh device changes status on its first failure; run_report off -> one
+    message per device at once."""
+    await features(admin, config_backup=True)
+    await settings(admin, alert_grouping_enabled=False)
+    mail = await channel(admin, "teams-ish")
+    ids = await _real_devices(admin, [1, 1, 1, 1])
+    await rt.configbackup.sync_sensors()
+    await _rule_for_backups(admin, mail)
+
+    async def sensor(did: int) -> dict[str, Any]:
+        [s] = await q(
+            rt,
+            "SELECT status, status_message FROM sensors WHERE device_id = :d "
+            "AND type = 'config_backup'",
+            d=did,
+        )
+        return s
+
+    async def backup_now(did: int) -> None:
+        assert (await admin.post(f"/api/devices/{did}/config/backup")).status_code == 202
+        await _wait_runner(rt)
+
+    await settings(admin, config_backup_fail_threshold=2)
+    assert rt.configbackup.cfg["config_backup_fail_threshold"] == 2
+    await backup_now(ids[0])
+    assert (await sensor(ids[0]))["status"] == "up"  # 1 failure < 2
+    await settings(admin, config_backup_fail_threshold=1)
+    assert rt.configbackup.cfg["config_backup_fail_threshold"] == 1
+    await backup_now(ids[1])  # a fresh device: its first failure changes the status
+    s = await sensor(ids[1])
+    assert s["status"] == "warning"
+    assert s["status_message"].startswith("Configuration backup failed: connect_refused: ")
+    await backup_now(ids[0])  # its second failure, threshold now 1
+    s = await sensor(ids[0])
+    assert s["status"] == "warning" and "failed 2 times in a row" in s["status_message"]
+    assert len(box.items) == 2
+    box.clear()
+    # run report off, live: "Back up all" over the two remaining devices -> one each
+    await settings(admin, config_backup_run_report=False)
+    assert rt.configbackup.cfg["config_backup_run_report"] is False
+    assert (
+        await admin.post("/api/config-backups/run", json={"device_ids": ids[2:]})
+    ).status_code == 202
+    await _wait_runner(rt)
+    assert sorted(p["stage"] for _, p in box.items) == ["problem", "problem"]
+    assert await q(rt, "SELECT id FROM config_backup_runs") == []
