@@ -250,8 +250,16 @@ test('3 filters: outcome toggles, free text, time range; empty for a filter', as
   // free text that matches nothing → the "no rows for the filter" state
   await page.getByTestId('sendlog-filter-q').fill(`nothing-${tag}`);
   await expect(page.getByTestId('sendlog-empty-filter')).toBeVisible();
+  await expect(page.getByTestId('sendlog-filter-channel')).toHaveValue(String(ch.bad));
+  await page.getByTestId('sendlog-filter-rule').selectOption(String(rule.on));
+  await expect(page).toHaveURL(new RegExp(`log_rule=${rule.on}`));
+  // "Clear filters" clears every filter: text, outcome, channel and rule selects, range (tester round 1.8.0)
   await page.getByTestId('sendlog-clear').click();
   await expect(page.getByTestId('sendlog-filter-q')).toHaveValue('');
+  await expect(page.getByTestId('sendlog-filter-channel')).toHaveValue('');
+  await expect(page.getByTestId('sendlog-filter-rule')).toHaveValue('');
+  await expect(page).not.toHaveURL(/log_(channel|rule|outcome|q|sensor|device|range)=/);
+  await expect(page.getByTestId('sendlog-filter-outcome').getByRole('checkbox', { name: /^Sent/ })).toBeChecked();
   // time range chips
   await page.getByTestId('sendlog-filter-range').getByRole('button', { name: 'Last hour' }).click();
   await expect(page).toHaveURL(/log_range=1h/);

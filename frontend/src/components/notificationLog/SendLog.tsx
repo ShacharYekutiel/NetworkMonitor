@@ -436,6 +436,12 @@ export function SendLogSection({
     const next = { ...filters, page: 1, ...patch };
     setParams(writeLogFilters(params, next), { replace: true, preventScrollReset: true });
   };
+  // every filter back to its default: outcome, channel, rule, device, sensor, text, range, page
+  // (not a merge with the current filters: absent keys would keep their old values)
+  const clearAll = () => {
+    setQText('');
+    setParams(writeLogFilters(params, NO_FILTERS), { replace: true, preventScrollReset: true });
+  };
 
   // the search box applies after a short pause
   useEffect(() => setQText(filters.q), [filters.q]);
@@ -795,8 +801,7 @@ export function SendLogSection({
             <button
               type="button"
               onClick={() => {
-                setQText('');
-                set(NO_FILTERS);
+                clearAll();
               }}
               className="ms-auto text-[13px] font-medium text-accent-ink hover:underline"
               data-testid="sendlog-clear"
@@ -855,8 +860,7 @@ export function SendLogSection({
                   filtered ? (
                     <Button
                       onClick={() => {
-                        setQText('');
-                        set(NO_FILTERS);
+                        clearAll();
                       }}
                     >
                       {t('common.clearFilters')}

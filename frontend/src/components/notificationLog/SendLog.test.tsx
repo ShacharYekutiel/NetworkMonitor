@@ -332,6 +332,36 @@ describe('[notif-log] send log section', () => {
     await waitFor(() => expect(calls.some((c) => c.url.includes('channel_id=3'))).toBe(true));
   });
 
+  it('Clear filters clears every filter: outcome, channel, rule, text, range, device / sensor', async () => {
+    const calls = mockFetch(logRoutes(ROWS));
+    render(
+      <Shell url="/notifications?tab=log&log_outcome=failed&log_channel=3&log_rule=5&log_device=7&log_sensor=9&log_q=core&log_range=7d&log_page=2">
+        <SendLogSection
+          channels={[{ id: 3, name: 'Ops hook' } as never]}
+          rules={[{ id: 5, name: 'Core down' } as never]}
+        />
+        <Where />
+      </Shell>,
+    );
+    await screen.findAllByTestId('sendlog-row');
+    expect(screen.getByTestId('sendlog-filter-channel')).toHaveValue('3');
+    expect(screen.getByTestId('sendlog-filter-rule')).toHaveValue('5');
+    fireEvent.click(screen.getByTestId('sendlog-clear'));
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent(/^\/notifications\?tab=log$/),
+    );
+    expect(screen.getByTestId('sendlog-filter-channel')).toHaveValue('');
+    expect(screen.getByTestId('sendlog-filter-rule')).toHaveValue('');
+    expect(screen.getByTestId('sendlog-filter-q')).toHaveValue('');
+    expect(screen.queryByTestId('sendlog-filter-device')).toBeNull();
+    expect(screen.queryByTestId('sendlog-filter-sensor')).toBeNull();
+    // the API asked without any filter (only the default 24 h window)
+    await waitFor(() => {
+      const last = calls.filter((c) => /page_size=50/.test(c.url)).at(-1)!.url;
+      expect(last).not.toMatch(/outcome=|channel_id=|rule_id=|device_id=|sensor_id=|[?&]q=/);
+    });
+  });
+
   it('empty: nothing at all vs nothing for the filter', async () => {
     mockFetch(logRoutes([]));
     const { unmount } = render(
