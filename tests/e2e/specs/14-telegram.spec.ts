@@ -114,6 +114,9 @@ test('wrong token -> test shows the Telegram error (502 telegram_error)', async 
   await dlg.getByLabel('Type').selectOption('telegram');
   await dlg.getByLabel(/^Bot token/).fill(TG_BAD_TOKEN);
   await dlg.getByLabel(/^Chat ID/i).fill(TG_CHAT_OK);
+  // Same as above: no default rule, so the existing-problems dialog (spec 109) does not open here.
+  const defaultRule = dlg.getByRole('checkbox', { name: 'Create a default alert rule' });
+  if (await defaultRule.count()) await defaultRule.uncheck();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
   const row = card(page, 'Notification channels').getByTestId('channel-row').filter({ hasText: badName });
