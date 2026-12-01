@@ -5624,7 +5624,8 @@
       "egress_blocked": "Blocked by the outgoing address filter",
       "not_configured": "Not configured: server, address or token missing",
       "invalid_config": "Invalid channel settings",
-      "other": "Other error"
+      "other": "Other error",
+      "unreachable": "The target cannot be reached (no route to the host or network)"
     },
     "lastSent": "Last sent {{time}}",
     "lastFailed": "Last send failed {{time}}",

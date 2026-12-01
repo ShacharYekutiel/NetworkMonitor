@@ -103,7 +103,7 @@ const REASONS = [
   'problem_not_notified', 'channel_disabled', 'channel_deleted', 'in_backup_run_report',
 ]; // prettier-ignore
 const ERROR_CLASSES = [
-  'timeout', 'dns', 'tls', 'connection_refused', 'connection', 'http_4xx', 'http_5xx',
+  'timeout', 'dns', 'tls', 'connection_refused', 'unreachable', 'connection', 'http_4xx', 'http_5xx',
   'rate_limited', 'auth', 'smtp_rejected', 'egress_blocked', 'not_configured', 'invalid_config',
   'other',
 ]; // prettier-ignore
