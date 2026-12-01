@@ -975,7 +975,7 @@ class AlertEngine:
                 return v is not None and v <= now
 
             for r in rows:
-                if _problem_branch(r, now, *flags(r)) == "send" and not _in_run(r):
+                if _problem_branch(r, now, *flags(r)) == "send" and not _ungrouped(r):
                     ctx.note_sendable(r)
             extra: dict[tuple[int, int], dict[str, Any]] = {}
             for r in rows:  # [grouping] G1 / G3 / G4 / G5 per row (in today's order)
@@ -985,7 +985,7 @@ class AlertEngine:
                     r.status in PROBLEM
                     and due(r.due_at)
                     and _problem_branch(r, now, *flags(r)) == "send"
-                    and not _in_run(r)  # [backup-report] the run report, never a device incident
+                    and not _ungrouped(r)  # config_backup: at once / run report, never grouped
                 ):
                     d = await ctx.g1(r)
                     x["directive"] = d
@@ -994,9 +994,14 @@ class AlertEngine:
                             setattr(r, col, v)
                         if d.action == "hold":
                             continue
-                elif r.status == "up" and due(r.due_at):
+                elif r.status == "up" and due(r.due_at) and not _ungrouped(r):
                     x["rec_chans"] = ctx.recovery_channels(r)
-                if r.status not in PROBLEM or getattr(r, "incident_hold", False) or not ready:
+                if (
+                    r.status not in PROBLEM
+                    or getattr(r, "incident_hold", False)
+                    or not ready
+                    or _ungrouped(r)
+                ):
                     continue
                 if due(r.escalation_due_at):
                     x["esc_done"] = await ctx.escalate(r)
@@ -1827,6 +1832,14 @@ class _SendLog:
                 )
             )
         return out
+
+
+def _ungrouped(r: Any) -> bool:
+    """A row of a sensor type that per-device grouping never holds, collects, joins or counts
+    (`alert_grouping.UNGROUPED_TYPES`: config_backup)."""
+    from netmon.services.alert_grouping import UNGROUPED_TYPES
+
+    return getattr(r, "stype", None) in UNGROUPED_TYPES
 
 
 def _in_run(r: Any) -> bool:

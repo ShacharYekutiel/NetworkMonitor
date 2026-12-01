@@ -3998,6 +3998,8 @@ type DeviceIncidentMember = {
 type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping"
   | "backup_run";  // [backup-report] held for its configuration backup run's report (until = the run's deadline,
                    // until_exact false; next "send")
+// [grouping] a `config_backup` sensor is never held by per-device grouping (no "grouping_window" hold, never
+// "join_incident", never an incident member): sent at once, or in its backup run's report ([backup-report])
 type PendingNotification = {
   reason: HoldReason;
   since: string;                                          // when this hold began

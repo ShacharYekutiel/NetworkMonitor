@@ -5783,6 +5783,17 @@ messages to different channels is not defined. Every query whose result decides 
 
 ## [grouping] Composition with existing behaviour
 
+**`config_backup` sensors are never grouped** (owner decision, 1.8.0; `alert_grouping.UNGROUPED_TYPES`). Their rows
+skip G1 (no `grouping_window` hold, never collected into or joined to a device incident, never an incident member, so
+they never count toward `min_sensors`), G3 / G4 (incident escalation / reminder) and G5 (incident recovery
+channels), in `wait` and `immediate` mode and whatever the device / group grouping overrides say. A backup failure is
+sent at once outside a backup run and in the run report inside one ([backup-report]); the rule's delay,
+acknowledge, maintenance, port flapping, the cross-rule dedupe and the `backup_run` hold apply as for any row. The
+send log therefore never shows `held_by_grouping` for them, and `PendingNotification.next` is never
+`grouping_window` / `join_incident` for them. Only `config_backup` (not trap / syslog / port_flap / new_mac). They
+still count in the incident's descriptive device numbers (`device_sensor_count`, the "every sensor down" wording
+test of `kind`).
+
 | Existing behaviour | With grouping |
 |---|---|
 | Rule matching (`on_statuses`, `severities`, sensor-specific rules) | Unchanged: it decides which rows exist. Grouping only changes how a sendable row's problem is delivered. A rule without `down` / `warning` in `on_statuses` has no problem rows, so it contributes no member; a rule without `up` contributes no recovery recipient (the member's `recovery_channel_ids` exclude its channels). |

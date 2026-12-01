@@ -913,3 +913,83 @@ async def test_threshold_and_run_report_changes_reach_the_running_runner(
     await _wait_runner(rt)
     assert sorted(p["stage"] for _, p in box.items) == ["problem", "problem"]
     assert await q(rt, "SELECT id FROM config_backup_runs") == []
+
+
+# ------------------------------------------------------------------ never grouped (owner)
+async def test_lone_backup_failure_with_grouping_on_is_sent_at_once(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """Grouping ON (defaults: wait, N 3, W 30 s): a config_backup failure outside a run is
+    sent in the same engine pass: no grouping hold, no device incident."""
+    from tests.grouping_helpers import UP, feed, lab
+
+    await features(admin, config_backup=True)
+    mail = await channel(admin, "mail")
+    dev, pings = await lab(admin, ("Ping", "P1", "P2", "P3"))
+    for sid in pings.values():
+        await feed(rt, clock, sid, UP)
+    await _rule_for_backups(admin, mail)
+    fake = FakeAttempt(rt)
+    fake.codes = {int(dev["id"]): "auth_failed"}
+    rt.configbackup.attempt = fake  # type: ignore[method-assign]
+    rt.configbackup.run_now([int(dev["id"])])  # "Back up now": not a run
+    await _wait_runner(rt)
+    assert [(c, p["stage"], p["device"]["id"]) for c, p in box.items] == [
+        ("mail", "problem", int(dev["id"]))
+    ]
+    assert await _log(rt, reason="held_by_grouping") == []
+    assert await q(rt, "SELECT id FROM device_incidents") == []
+    [row] = await q(rt, "SELECT * FROM alert_state")
+    assert row["incident_id"] is None and row["hold_reason"] is None
+    # its recovery: at once as well
+    box.clear()
+    fake.codes = {}
+    rt.configbackup.run_now([int(dev["id"])])
+    await _wait_runner(rt)
+    assert [p["stage"] for _, p in box.items] == ["recovery"]
+
+
+@pytest.mark.parametrize("mode", ["wait", "immediate"])
+async def test_device_down_backup_failure_has_its_own_path(
+    mode: str, rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """Ping + 3 other sensors fall together with the backup sensor: one grouped device
+    message for the four (the backup sensor not a member, not counted), and the backup
+    failure in its own message; nothing duplicated or swallowed."""
+    from tests.grouping_helpers import DOWN, UP, feed, lab, members, rule
+
+    await features(admin, config_backup=True)
+    await settings(admin, alert_grouping_mode=mode)
+    mail = await channel(admin, "mail")
+    dev, pings = await lab(admin, ("Ping", "P1", "P2", "P3"))
+    for sid in pings.values():
+        await feed(rt, clock, sid, UP)
+    await rule(admin, [mail], name="all", scope={"mode": "all"},
+               on_statuses=["down", "warning", "up"])  # fmt: skip
+    fake = FakeAttempt(rt)
+    fake.codes = {int(dev["id"]): "connect_timeout"}
+    rt.configbackup.attempt = fake  # type: ignore[method-assign]
+    for sid in pings.values():
+        await feed(rt, clock, sid, DOWN)
+    rt.configbackup.run_now([int(dev["id"])])
+    await _wait_runner(rt)
+    await tick(rt, clock, 30)
+    [inc] = await q(rt, "SELECT * FROM device_incidents")
+    mem = await members(rt, int(inc["id"]))
+    [cb] = await q(
+        rt, "SELECT id FROM sensors WHERE device_id = :d AND type = 'config_backup'", d=dev["id"]
+    )
+    assert cb["id"] not in mem  # the backup sensor is no member (and not counted)
+    if mode == "wait":
+        assert sorted(mem) == sorted(pings.values())
+    backup = [p for _, p in box.items if (p.get("sensor") or {}).get("id") == cb["id"]]
+    assert [p["stage"] for p in backup] == ["problem"]
+    grouped = [p for _, p in box.items if p.get("event") == "device.incident"]
+    for p in grouped:
+        assert cb["id"] not in [s["id"] for s in p["incident"]["sensors"]]
+    others = [p for _, p in box.items if p.get("event") != "device.incident" and p not in backup]
+    if mode == "wait":
+        assert [p["stage"] for p in grouped] == ["incident_problem"] and others == []
+    else:  # immediate: the incident's own flow; the backup sensor is never part of it
+        assert all((p.get("sensor") or {}).get("id") != cb["id"] for p in others)
+    assert await _log(rt, reason="held_by_grouping", sensor_id=cb["id"]) == []
