@@ -6064,6 +6064,7 @@ Status-change path (`apply_event`, rows **buffered** in the engine and written w
 | … skipped earlier for another reason | `problem_not_notified` |
 | recovery of a sent problem, rule disabled or `up` not in `on_statuses` (row deleted) | `rule_disabled` / `status_not_in_rule` (stage recovery) |
 | the sensor becomes `unreachable` (parent down): a pending, never-sent problem row | `dependency_parent_down` |
+| acknowledge (sensor, device incident, chat): a problem whose notification was not sent yet (delay running or held) is cancelled | `acknowledged` per rule (written in the acknowledge transaction) |
 | … no row, a covering enabled rule notifies `down` | `dependency_parent_down` per rule |
 
 Due-time path (`_claim` / `_plan`, written in the claim transaction):

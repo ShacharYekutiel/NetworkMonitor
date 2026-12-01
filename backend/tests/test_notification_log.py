@@ -668,3 +668,134 @@ async def test_discovery_sender_logs_rows(
     )
     [d] = await rows(rt, channel_id=9999)
     assert d["channel_name"] == "#9999" and d["detail"] == {"scan_id": 5, "host_count": 1}
+
+
+# ------------------------------------------------------------------ migration 0026
+@requires_db
+@pytest.mark.parametrize("mode", ["timescale", "fallback"])
+async def test_migration_0026_up_down_up(mode: str, rt: Runtime) -> None:
+    import secrets
+
+    import asyncpg
+
+    from netmon.db import timescale
+    from netmon.db.engine import make_engine
+    from netmon.db.migrate import migration_head, run_migrations
+    from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for
+    from tests.test_migrations import _alembic
+
+    assert TEST_DATABASE_URL
+    if mode == "timescale" and rt.settings.netmon_disable_timescale:
+        pytest.skip("suite runs in forced fallback mode")
+    name = f"netmon_test_nl_{secrets.token_hex(3)}"
+    adm = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    await adm.execute(f'CREATE DATABASE "{name}"')
+    url = db_url_for(name)
+    engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+
+    async def tables(conn: asyncpg.Connection) -> list[Any]:
+        return [
+            dict(r)
+            for r in await conn.fetch(
+                "SELECT table_name, column_name, data_type FROM information_schema.columns "
+                "WHERE table_schema = 'public' ORDER BY 1, 2"
+            )
+        ]
+
+    try:
+        async with engine.connect() as c:
+            await c.run_sync(lambda s: _alembic(s, "upgrade", "0025"))
+            await c.commit()
+        enabled = await timescale.bootstrap(engine, 90, disabled=(mode == "fallback"))
+        if mode == "timescale" and not enabled:
+            pytest.skip("TimescaleDB not available")
+        conn = await asyncpg.connect(_plain(url))
+        try:
+            before = await tables(conn)
+        finally:
+            await conn.close()
+        await run_migrations(engine)
+        conn = await asyncpg.connect(_plain(url))
+        try:
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == (
+                migration_head()
+            )
+            await conn.execute(
+                "INSERT INTO notification_log (time, outcome, stage, reason) "
+                "VALUES (now(), 'skipped', 'problem', 'no_matching_rule')"
+            )
+            with pytest.raises(asyncpg.CheckViolationError):  # a skip needs its reason
+                await conn.execute(
+                    "INSERT INTO notification_log (time, outcome, stage) "
+                    "VALUES (now(), 'skipped', 'problem')"
+                )
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    "INSERT INTO notification_log (time, outcome, stage) "
+                    "VALUES (now(), 'lost', 'problem')"
+                )
+            # a plain table in both modes (not a hypertable)
+            if mode == "timescale":
+                assert not await conn.fetchval(
+                    "SELECT count(*) FROM timescaledb_information.hypertables "
+                    "WHERE hypertable_name = 'notification_log'"
+                )
+            await conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('notification_log_retention_days', '7')"
+            )
+        finally:
+            await conn.close()
+        async with engine.connect() as c:
+            await c.run_sync(lambda s: _alembic(s, "downgrade", "0025"))
+            await c.commit()
+        conn = await asyncpg.connect(_plain(url))
+        try:
+            assert await conn.fetchval("SELECT version_num FROM alembic_version") == "0025"
+            assert await tables(conn) == before
+            assert not await conn.fetchval(
+                "SELECT count(*) FROM settings WHERE key LIKE 'notification_log%'"
+            )
+        finally:
+            await conn.close()
+        await run_migrations(engine)  # and up again
+        conn = await asyncpg.connect(_plain(url))
+        try:
+            assert await conn.fetchval("SELECT count(*) FROM notification_log") == 0
+        finally:
+            await conn.close()
+    finally:
+        await engine.dispose()
+        await adm.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await adm.close()
+
+
+@requires_db
+async def test_existing_problems_summary_rows(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box, solo: dict[str, Any]
+) -> None:
+    import uuid
+
+    await feed(rt, clock, solo["sid"], DOWN)  # a problem before the rule exists
+    r = await admin.post(
+        "/api/alert-rules",
+        json={
+            "name": "new",
+            "on_statuses": ["down"],
+            "delay_s": 0,
+            "channel_ids": [solo["mail"], solo["tg"]],
+        },
+    )
+    assert r.status_code == 201, r.text
+    rid = r.json()["id"]
+    await admin.patch(f"/api/notification-channels/{solo['tg']}", json={"enabled": False})
+    r = await admin.post(
+        f"/api/alert-rules/{rid}/existing-problems",
+        json={"action": "summary", "request_id": str(uuid.uuid4())},
+    )
+    assert r.status_code == 200, r.text
+    got = await rows(rt, stage="existing_problems")
+    assert sorted((g["outcome"], g["reason"], g["channel_name"], g["rule_name"]) for g in got) == [
+        ("sent", None, "mail", "new"),
+        ("skipped", "channel_disabled", "tg", "new"),
+    ]
+    assert got[0]["detail"]["sensor_count"] == 1
