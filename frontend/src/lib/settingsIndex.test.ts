@@ -6,7 +6,7 @@ import type { Features } from '../api/types';
 import { FEATURE_NAMES } from '../api/types';
 import en from '../i18n/locales/en.json';
 import he from '../i18n/locales/he.json';
-import { SETTINGS_TABS } from './features';
+import { MOVED_SETTINGS, SETTINGS_TABS } from './features';
 import {
   buildDocs,
   entryAvailable,
@@ -50,7 +50,11 @@ describe('[1.3.1] settings search index', () => {
 
   it('every tab of the index is a Settings tab, and every Settings tab is indexed', () => {
     const tabs = new Set(settingsEntries().map((e) => e.tab));
-    for (const tab of tabs) expect(SETTINGS_TABS as readonly string[]).toContain(tab);
+    // [1.8.0] or a setting that moved to another page (alert grouping → notifications)
+    for (const tab of tabs)
+      expect([...SETTINGS_TABS, ...Object.keys(MOVED_SETTINGS)] as readonly string[]).toContain(
+        tab,
+      );
     for (const tab of SETTINGS_TABS) expect(tabs.has(tab), tab).toBe(true);
   });
 

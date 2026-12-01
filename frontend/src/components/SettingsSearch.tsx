@@ -2,7 +2,13 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Features } from '../api/types';
-import { featureTab, type SettingsTab } from '../lib/features';
+import {
+  featureTab,
+  MOVED_SETTINGS,
+  type MovedSettingsTab,
+  type SettingsTab,
+} from '../lib/features';
+import { useNavigate } from 'react-router';
 import {
   buildDocs,
   entryAvailable,
@@ -83,6 +89,7 @@ export function SettingsSearch({
   onTab: (tab: SettingsTab) => void;
 }) {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -101,8 +108,14 @@ export function SettingsSearch({
 
   const go = (d: SettingsDoc) => {
     const e = d.entry;
+    if (e.tab in MOVED_SETTINGS) {
+      // [1.8.0] a setting that lives on another page now (alert grouping → notifications)
+      setOpen(false);
+      void navigate(MOVED_SETTINGS[e.tab as MovedSettingsTab]);
+      return;
+    }
     if (entryAvailable(e, features)) {
-      onTab(e.tab);
+      onTab(e.tab as SettingsTab);
       setTarget((p) => ({ selectors: e.selectors, n: (p?.n ?? 0) + 1 }));
     } else {
       const f = e.feature![0];

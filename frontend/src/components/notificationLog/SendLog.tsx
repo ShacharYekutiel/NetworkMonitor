@@ -57,7 +57,6 @@ import {
   cx,
   ErrorBox,
   Field,
-  GroupTitle,
   Input,
   KeyValue,
   Loading,
@@ -86,7 +85,15 @@ export function OutcomeTag({ outcome }: { outcome: SendOutcome }) {
 }
 
 /** A name that links while the thing still exists (a deleted one keeps its name, no link). */
-function RefLink({ to, testId, children }: { to: string | null; testId: string; children: string }) {
+function RefLink({
+  to,
+  testId,
+  children,
+}: {
+  to: string | null;
+  testId: string;
+  children: string;
+}) {
   if (!to)
     return (
       <bdi dir="auto" className="text-ink-muted" data-testid={testId}>
@@ -111,7 +118,10 @@ function Target({ r }: { r: NotificationLogRow }) {
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1">
       {r.device && (
-        <RefLink to={r.device.id != null ? `/devices/${r.device.id}` : null} testId="sendlog-device">
+        <RefLink
+          to={r.device.id != null ? `/devices/${r.device.id}` : null}
+          testId="sendlog-device"
+        >
           {r.device.name}
         </RefLink>
       )}
@@ -121,7 +131,10 @@ function Target({ r }: { r: NotificationLogRow }) {
         </span>
       )}
       {r.sensor && (
-        <RefLink to={r.sensor.id != null ? `/sensors/${r.sensor.id}` : null} testId="sendlog-sensor">
+        <RefLink
+          to={r.sensor.id != null ? `/sensors/${r.sensor.id}` : null}
+          testId="sendlog-sensor"
+        >
           {r.sensor.name}
         </RefLink>
       )}
@@ -264,7 +277,8 @@ export function SendLogDetails({ r }: { r: NotificationLogRow }) {
     });
   if (r.duration_ms != null)
     items.push({ k: t('sendLog.duration'), v: durationText(t, r.duration_ms) });
-  if (r.attempt != null) items.push({ k: t('sendLog.attempt'), v: <span className="num">{r.attempt}</span> });
+  if (r.attempt != null)
+    items.push({ k: t('sendLog.attempt'), v: <span className="num">{r.attempt}</span> });
   if (r.will_retry != null)
     items.push({
       k: t('sendLog.willRetry'),
@@ -530,8 +544,7 @@ export function SendLogSection({
   );
 
   // custom range: the summary only knows "the last N hours", so no counts
-  const counts =
-    filters.range === 'custom' ? {} : outcomeCounts(summary.data, filters.channelId);
+  const counts = filters.range === 'custom' ? {} : outcomeCounts(summary.data, filters.channelId);
   const allOutcomes = !filters.outcomes.length;
   const toggleOutcome = (o: SendOutcome, on: boolean) => {
     const cur = allOutcomes ? SEND_OUTCOMES : filters.outcomes;
@@ -572,9 +585,12 @@ export function SendLogSection({
       id={LOG_ANCHOR}
       aria-labelledby="nt-sendlog"
       data-testid="send-log"
-      className="mt-10 scroll-mt-20"
+      className="scroll-mt-20"
     >
-      <GroupTitle id="nt-sendlog">{t('sendLog.title')}</GroupTitle>
+      {/* the tab names the panel; the heading stays for screen-reader navigation */}
+      <h2 id="nt-sendlog" className="sr-only">
+        {t('sendLog.title')}
+      </h2>
       <p className="mb-4 mt-0 max-w-3xl text-[13.5px] text-ink-muted" data-testid="sendlog-intro">
         {t('sendLog.intro')}
       </p>

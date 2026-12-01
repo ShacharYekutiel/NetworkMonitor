@@ -4,7 +4,7 @@
 // so a result can be scrolled to without rendering hidden tabs.
 import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
-import { featureTab, type SettingsTab } from './features';
+import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
 
 export type SettingsFieldDef = {
   labelKey: string;
@@ -20,7 +20,8 @@ export type SettingsFieldDef = {
 export type SettingsCardDef = {
   /** `data-anchor="settings-<id>"` on the card. */
   id: string;
-  tab: SettingsTab;
+  /** a Settings tab, or a setting that moved to another page */
+  tab: SettingsTab | MovedSettingsTab;
   titleKey: string;
   hintKey?: string;
   /** The card is rendered only while one of these features is on. */
@@ -77,10 +78,11 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       },
     ],
   },
-  // [grouping] Settings → Alerts → Alert grouping (core, always rendered)
+  // [grouping] Notifications → Grouping → Alert grouping (core, always rendered; moved from
+  // Settings → Alerts in 1.8.0: the search opens the notifications page)
   {
     id: 'alertGrouping',
-    tab: 'alerts',
+    tab: 'notificationsGrouping',
     titleKey: 'groupingSettings.title',
     hintKey: 'groupingSettings.intro',
     terms: ['grouping', 'group alerts', 'incident', 'window', 'held', 'pending', 'device down'],
@@ -752,7 +754,7 @@ export function toggleCardTitleKey(name: FeatureName): string {
 
 export type SettingsEntry = {
   id: string;
-  tab: SettingsTab;
+  tab: SettingsTab | MovedSettingsTab;
   cardTitleKey: string;
   labelKey: string;
   hintKey?: string;

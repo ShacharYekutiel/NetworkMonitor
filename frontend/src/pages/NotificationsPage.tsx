@@ -38,7 +38,16 @@ import { formatDuration, formatDurationCol } from '../lib/format';
 import { RuleGroupingField } from '../components/grouping/RuleGrouping';
 import type { GroupingMode } from '../api/types';
 import { useToast } from '../components/toast';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
+import { TabBar } from '../components/TabBar';
+import { AlertGroupingCard } from '../components/settings/AlertGroupingSettings';
+import { useAccountPref } from '../hooks/prefs';
+import {
+  isNotificationTab,
+  NOTIFICATION_TABS,
+  notificationTab,
+  type NotificationTab,
+} from '../lib/notificationLog';
 import { SendLogSection } from '../components/notificationLog/SendLog';
 import { ChannelLastResult } from '../components/notificationLog/SendLogLink';
 import { logLink } from '../lib/notificationLog';
@@ -1083,9 +1092,26 @@ export function NotificationsPage() {
   const [ruleDel, setRuleDel] = useState<AlertRule | null>(null);
   const [selId, setSelId] = useState<number | null>(null);
   const navigate = useNavigate();
-  // [notif-log] "show its log": the log below, filtered to that channel / rule
-  const showLog = (by: { channel?: number; rule?: number }) =>
-    void navigate(logLink(by), { replace: true, preventScrollReset: true });
+  // [1.8.0] tabs: the URL (?tab=) wins (links, back button), else the account's last choice
+  const [params, setParams] = useSearchParams();
+  const [tabPref, setTabPref] = useAccountPref<NotificationTab>('notifications.tab', 'channels', {
+    normalize: (v) => (isNotificationTab(v) ? v : undefined),
+  });
+  const tab = notificationTab(params, tabPref);
+  const openTab = (k: NotificationTab) => {
+    if (k === tab) return;
+    const next = new URLSearchParams(params);
+    next.set('tab', k);
+    setParams(next); // a history entry: Back returns to the previous tab
+    setTabPref(k);
+  };
+  const settings = useQuery({
+    queryKey: qk.settings,
+    queryFn: endpoints.settings,
+    enabled: tab === 'grouping',
+  });
+  // [notif-log] "show its log": the log tab, filtered to that channel / rule
+  const showLog = (by: { channel?: number; rule?: number }) => void navigate(logLink(by));
   // [existing] the dialog about sensors already in a problem (after create / before enable)
   const [existing, setExisting] = useState<{
     rule: AlertRule;
@@ -1180,264 +1206,306 @@ export function NotificationsPage() {
         title={t('notifications.title')}
         subtitle={t('notifications.subtitle')}
         actions={
-          <>
-            <Button variant="primary" onClick={() => setChEdit('new')}>
-              <PlusIcon size={14} /> {t('channels.add')}
-            </Button>
-            <Button onClick={() => setRuleEdit('new')}>
-              <PlusIcon size={14} /> {t('rules.add')}
-            </Button>
-          </>
+          (tab === 'channels' || tab === 'rules') && (
+            <>
+              <Button
+                variant={tab === 'channels' ? 'primary' : 'secondary'}
+                onClick={() => setChEdit('new')}
+              >
+                <PlusIcon size={14} /> {t('channels.add')}
+              </Button>
+              <Button
+                variant={tab === 'rules' ? 'primary' : 'secondary'}
+                onClick={() => setRuleEdit('new')}
+              >
+                <PlusIcon size={14} /> {t('rules.add')}
+              </Button>
+            </>
+          )
         }
       />
-      {noActiveRule(channels.data?.items, rules.data?.items) && (
-        <Notice tone="warning" className="mb-6">
-          <div
-            role="status"
-            data-testid="no-active-rule"
-            className="flex flex-wrap items-center gap-3"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="m-0 font-semibold">{t('rules.defaultRule.bannerTitle')}</p>
-              <p className="m-0 mt-0.5 text-[13px] text-ink-muted">
-                {ruleItems.some((r) => r.enabled) && (
-                  <>{t('rules.defaultRule.bannerChannelsOff')} </>
-                )}
-                {enabledChannels.length ? (
-                  <Trans
-                    i18nKey="rules.defaultRule.bannerHint"
-                    components={{
-                      list: (
-                        <span>
-                          {enabledChannels.map((c, i) => (
-                            <span key={c.id}>
-                              {i > 0 && ', '}
-                              <bdi>{c.name}</bdi>
+      <div className="mb-6 max-w-full overflow-x-auto">
+        <TabBar
+          tabs={[...NOTIFICATION_TABS]}
+          value={tab}
+          onChange={openTab}
+          label={t('notifications.tabs')}
+          render={(k) => t(`notifications.tab.${k}`)}
+          idPrefix="nt"
+          testId="notifications-tabs"
+        />
+      </div>
+      <div
+        role="tabpanel"
+        id="nt-panel"
+        aria-labelledby={`nt-tab-${tab}`}
+        data-testid={`notifications-panel-${tab}`}
+      >
+        {(tab === 'channels' || tab === 'rules') &&
+          noActiveRule(channels.data?.items, rules.data?.items) && (
+            <Notice tone="warning" className="mb-6">
+              <div
+                role="status"
+                data-testid="no-active-rule"
+                className="flex flex-wrap items-center gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 font-semibold">{t('rules.defaultRule.bannerTitle')}</p>
+                  <p className="m-0 mt-0.5 text-[13px] text-ink-muted">
+                    {ruleItems.some((r) => r.enabled) && (
+                      <>{t('rules.defaultRule.bannerChannelsOff')} </>
+                    )}
+                    {enabledChannels.length ? (
+                      <Trans
+                        i18nKey="rules.defaultRule.bannerHint"
+                        components={{
+                          list: (
+                            <span>
+                              {enabledChannels.map((c, i) => (
+                                <span key={c.id}>
+                                  {i > 0 && ', '}
+                                  <bdi>{c.name}</bdi>
+                                </span>
+                              ))}
                             </span>
-                          ))}
-                        </span>
-                      ),
-                    }}
-                  />
-                ) : (
-                  t('rules.defaultRule.bannerNoChannel')
-                )}
-              </p>
-            </div>
-            {enabledChannels.length > 0 && (
-              <Button
-                variant="primary"
-                busy={makeDefaultRule.isPending}
-                onClick={() => makeDefaultRule.mutate()}
-              >
-                <PlusIcon size={14} /> {t('rules.defaultRule.bannerButton')}
-              </Button>
-            )}
-          </div>
-        </Notice>
-      )}
-      {/* prototype .two.even: channels | rules + the flow of one rule */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-        <section aria-labelledby="nt-channels" data-testid="channels">
-          <GroupTitle id="nt-channels">{t('channels.title')}</GroupTitle>
-          {channels.isLoading && <Loading />}
-          <ErrorBox error={channels.error} className="mb-3" />
-          {channels.data && !channels.data.items.length && (
-            <div className="rounded-xl bg-surface shadow-card">
-              <EmptyState
-                icon={BellIcon}
-                title={t('channels.none')}
-                actions={
-                  <Button variant="primary" onClick={() => setChEdit('new')}>
-                    <PlusIcon size={14} /> {t('channels.addFirst')}
-                  </Button>
-                }
-              >
-                {t('channels.noneHint')}
-              </EmptyState>
-            </div>
-          )}
-          {channels.data && channels.data.items.length > 0 && (
-            <GroupList label={t('channels.title')}>
-              {channels.data.items.map((c) => {
-                const Icon = CHANNEL_ICON[c.type] ?? BellIcon;
-                const legacy = c.type === 'teams' && (c.config as TeamsChannelConfig).legacy;
-                return (
-                  <ActionRow
-                    key={c.id}
-                    testId="channel-row"
-                    wrap
-                    dim={!c.enabled}
-                    icon={<Icon size={17} />}
-                    onClick={() => setChEdit(c)}
-                    title={<bdi dir="auto">{c.name}</bdi>}
-                    subtitle={
-                      <>
-                        {t(`channels.${c.type}`)}
-                        {channelTarget(c) && (
-                          <>
-                            {' · '}
-                            <Ltr>{channelTarget(c)}</Ltr>
-                          </>
-                        )}
-                        {legacy && (
-                          <span className="ms-1 text-status-warning" title={t('teams.legacy')}>
-                            ({t('teams.legacyShort')})
-                          </span>
-                        )}
-                        <ChannelLastResult channel={c} />
-                      </>
-                    }
-                    end={
-                      <>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('sendLog.showLogOf', { name: c.name })}
-                          title={t('sendLog.showLogOf', { name: c.name })}
-                          onClick={() => showLog({ channel: c.id })}
-                          data-testid="channel-show-log"
-                        >
-                          {t('sendLog.showLog')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          busy={test.isPending && test.variables?.id === c.id}
-                          onClick={() => test.mutate(c)}
-                        >
-                          {t('channels.test')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('common.edit')}
-                          onClick={() => setChEdit(c)}
-                        >
-                          <EditIcon size={14} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('common.delete')}
-                          onClick={() => setChDel(c)}
-                        >
-                          <TrashIcon size={14} />
-                        </Button>
-                        <Switch
-                          checked={c.enabled}
-                          onChange={() => toggleCh.mutate(c)}
-                          disabled={toggleCh.isPending && toggleCh.variables?.id === c.id}
-                          label={t('channels.enabledLabel', { name: c.name })}
-                          className="ms-1"
-                        />
-                      </>
-                    }
-                  />
-                );
-              })}
-            </GroupList>
-          )}
-        </section>
-
-        <section aria-labelledby="nt-rules" data-testid="rules">
-          <GroupTitle id="nt-rules">{t('rules.title')}</GroupTitle>
-          {rules.isLoading && <Loading />}
-          <ErrorBox error={rules.error} className="mb-3" />
-          {rules.data && !ruleItems.length && (
-            <div className="rounded-xl bg-surface shadow-card">
-              <EmptyState
-                icon={EscalateIcon}
-                title={t('rules.none')}
-                actions={
-                  channels.data?.items.length ? (
-                    <Button variant="primary" onClick={() => setRuleEdit('new')}>
-                      <PlusIcon size={14} /> {t('rules.addFirst')}
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {channels.data?.items.length ? t('rules.noneHint') : t('rules.noChannels')}
-              </EmptyState>
-            </div>
-          )}
-          {ruleItems.length > 0 && (
-            <GroupList label={t('rules.title')}>
-              {ruleItems.map((r) => (
-                <ActionRow
-                  key={r.id}
-                  testId="rule-row"
-                  wrap
-                  dim={!r.enabled}
-                  selected={shown?.id === r.id}
-                  icon={
-                    r.escalation_after_s != null || r.repeat_every_s != null ? (
-                      <EscalateIcon
-                        size={17}
-                        aria-hidden={false}
-                        aria-label={t('escalation.title')}
+                          ),
+                        }}
                       />
                     ) : (
-                      <BellIcon size={17} />
-                    )
-                  }
-                  onClick={() => setSelId(r.id)}
-                  title={<bdi dir="auto">{r.name}</bdi>}
-                  subtitle={
-                    <>
-                      {/* [1.8.0] the scope on its own line, so it is never cut off */}
-                      <span className="block text-ink">
-                        <RuleScopeSummary rule={r} />
-                      </span>
-                      <span className="block">{ruleSummary(t, r, chName, severityOn)}</span>
-                    </>
-                  }
-                  end={
-                    <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t('sendLog.showLogOf', { name: r.name })}
-                        title={t('sendLog.showLogOf', { name: r.name })}
-                        onClick={() => showLog({ rule: r.id })}
-                        data-testid="rule-show-log"
-                      >
-                        {t('sendLog.showLog')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t('common.edit')}
-                        onClick={() => setRuleEdit(r)}
-                      >
-                        <EditIcon size={14} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t('common.delete')}
-                        onClick={() => setRuleDel(r)}
-                      >
-                        <TrashIcon size={14} />
-                      </Button>
-                      <Switch
-                        checked={r.enabled}
-                        onChange={() => toggleRule.mutate(r)}
-                        disabled={toggleRule.isPending && toggleRule.variables?.id === r.id}
-                        label={t('rules.enabledLabel', { name: r.name })}
-                        className="ms-1"
-                      />
-                    </>
-                  }
-                />
-              ))}
-            </GroupList>
+                      t('rules.defaultRule.bannerNoChannel')
+                    )}
+                  </p>
+                </div>
+                {enabledChannels.length > 0 && (
+                  <Button
+                    variant="primary"
+                    busy={makeDefaultRule.isPending}
+                    onClick={() => makeDefaultRule.mutate()}
+                  >
+                    <PlusIcon size={14} /> {t('rules.defaultRule.bannerButton')}
+                  </Button>
+                )}
+              </div>
+            </Notice>
           )}
-          {shown && <RuleFlowCard rule={shown} chName={chName} />}
-        </section>
-      </div>
+        {tab === 'channels' && (
+          <section aria-labelledby="nt-channels" data-testid="channels" className="max-w-4xl">
+            <GroupTitle id="nt-channels">{t('channels.title')}</GroupTitle>
+            {channels.isLoading && <Loading />}
+            <ErrorBox error={channels.error} className="mb-3" />
+            {channels.data && !channels.data.items.length && (
+              <div className="rounded-xl bg-surface shadow-card">
+                <EmptyState
+                  icon={BellIcon}
+                  title={t('channels.none')}
+                  actions={
+                    <Button variant="primary" onClick={() => setChEdit('new')}>
+                      <PlusIcon size={14} /> {t('channels.addFirst')}
+                    </Button>
+                  }
+                >
+                  {t('channels.noneHint')}
+                </EmptyState>
+              </div>
+            )}
+            {channels.data && channels.data.items.length > 0 && (
+              <GroupList label={t('channels.title')}>
+                {channels.data.items.map((c) => {
+                  const Icon = CHANNEL_ICON[c.type] ?? BellIcon;
+                  const legacy = c.type === 'teams' && (c.config as TeamsChannelConfig).legacy;
+                  return (
+                    <ActionRow
+                      key={c.id}
+                      testId="channel-row"
+                      wrap
+                      dim={!c.enabled}
+                      icon={<Icon size={17} />}
+                      onClick={() => setChEdit(c)}
+                      title={<bdi dir="auto">{c.name}</bdi>}
+                      subtitle={
+                        <>
+                          {t(`channels.${c.type}`)}
+                          {channelTarget(c) && (
+                            <>
+                              {' · '}
+                              <Ltr>{channelTarget(c)}</Ltr>
+                            </>
+                          )}
+                          {legacy && (
+                            <span className="ms-1 text-status-warning" title={t('teams.legacy')}>
+                              ({t('teams.legacyShort')})
+                            </span>
+                          )}
+                          <ChannelLastResult channel={c} />
+                        </>
+                      }
+                      end={
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('sendLog.showLogOf', { name: c.name })}
+                            title={t('sendLog.showLogOf', { name: c.name })}
+                            onClick={() => showLog({ channel: c.id })}
+                            data-testid="channel-show-log"
+                          >
+                            {t('sendLog.showLog')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            busy={test.isPending && test.variables?.id === c.id}
+                            onClick={() => test.mutate(c)}
+                          >
+                            {t('channels.test')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.edit')}
+                            onClick={() => setChEdit(c)}
+                          >
+                            <EditIcon size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.delete')}
+                            onClick={() => setChDel(c)}
+                          >
+                            <TrashIcon size={14} />
+                          </Button>
+                          <Switch
+                            checked={c.enabled}
+                            onChange={() => toggleCh.mutate(c)}
+                            disabled={toggleCh.isPending && toggleCh.variables?.id === c.id}
+                            label={t('channels.enabledLabel', { name: c.name })}
+                            className="ms-1"
+                          />
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </GroupList>
+            )}
+          </section>
+        )}
 
-      {/* [notif-log] what was sent, what failed and what was not sent (and why) */}
-      <SendLogSection channels={channels.data?.items ?? []} rules={ruleItems} />
+        {/* rules | the flow of the chosen rule */}
+        {tab === 'rules' && (
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+            <section aria-labelledby="nt-rules" data-testid="rules">
+              <GroupTitle id="nt-rules">{t('rules.title')}</GroupTitle>
+              {rules.isLoading && <Loading />}
+              <ErrorBox error={rules.error} className="mb-3" />
+              {rules.data && !ruleItems.length && (
+                <div className="rounded-xl bg-surface shadow-card">
+                  <EmptyState
+                    icon={EscalateIcon}
+                    title={t('rules.none')}
+                    actions={
+                      channels.data?.items.length ? (
+                        <Button variant="primary" onClick={() => setRuleEdit('new')}>
+                          <PlusIcon size={14} /> {t('rules.addFirst')}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {channels.data?.items.length ? t('rules.noneHint') : t('rules.noChannels')}
+                  </EmptyState>
+                </div>
+              )}
+              {ruleItems.length > 0 && (
+                <GroupList label={t('rules.title')}>
+                  {ruleItems.map((r) => (
+                    <ActionRow
+                      key={r.id}
+                      testId="rule-row"
+                      wrap
+                      dim={!r.enabled}
+                      selected={shown?.id === r.id}
+                      icon={
+                        r.escalation_after_s != null || r.repeat_every_s != null ? (
+                          <EscalateIcon
+                            size={17}
+                            aria-hidden={false}
+                            aria-label={t('escalation.title')}
+                          />
+                        ) : (
+                          <BellIcon size={17} />
+                        )
+                      }
+                      onClick={() => setSelId(r.id)}
+                      title={<bdi dir="auto">{r.name}</bdi>}
+                      subtitle={
+                        <>
+                          {/* [1.8.0] the scope on its own line, so it is never cut off */}
+                          <span className="block text-ink">
+                            <RuleScopeSummary rule={r} />
+                          </span>
+                          <span className="block">{ruleSummary(t, r, chName, severityOn)}</span>
+                        </>
+                      }
+                      end={
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('sendLog.showLogOf', { name: r.name })}
+                            title={t('sendLog.showLogOf', { name: r.name })}
+                            onClick={() => showLog({ rule: r.id })}
+                            data-testid="rule-show-log"
+                          >
+                            {t('sendLog.showLog')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.edit')}
+                            onClick={() => setRuleEdit(r)}
+                          >
+                            <EditIcon size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.delete')}
+                            onClick={() => setRuleDel(r)}
+                          >
+                            <TrashIcon size={14} />
+                          </Button>
+                          <Switch
+                            checked={r.enabled}
+                            onChange={() => toggleRule.mutate(r)}
+                            disabled={toggleRule.isPending && toggleRule.variables?.id === r.id}
+                            label={t('rules.enabledLabel', { name: r.name })}
+                            className="ms-1"
+                          />
+                        </>
+                      }
+                    />
+                  ))}
+                </GroupList>
+              )}
+            </section>
+            {shown && <RuleFlowCard rule={shown} chName={chName} />}
+          </div>
+        )}
+
+        {/* [grouping] the global alert grouping settings (moved here from Settings → Alerts) */}
+        {tab === 'grouping' && (
+          <div className="max-w-4xl" data-testid="grouping-tab">
+            {settings.isLoading && <Loading />}
+            <ErrorBox error={settings.error} />
+            {settings.data && <AlertGroupingCard settings={settings.data} />}
+          </div>
+        )}
+
+        {/* [notif-log] what was sent, what failed and what was not sent (and why) */}
+        {tab === 'log' && (
+          <SendLogSection channels={channels.data?.items ?? []} rules={ruleItems} />
+        )}
+      </div>
 
       <ChannelModal
         open={chEdit !== null}

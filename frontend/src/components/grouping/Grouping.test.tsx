@@ -145,7 +145,7 @@ describe('[grouping] device / group card', () => {
     const card = screen.getByTestId('grouping-card');
     expect(card.getAttribute('data-collapsed')).toBe('true');
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'Alerts of this device are grouped · inherited from group “⁨Lab⁩” and Settings › Alerts',
+      'Alerts of this device are grouped · inherited from group “⁨Lab⁩” and Notifications › Grouping',
     );
     expect(screen.queryByTestId('grouping-card-min_sensors')).toBeNull();
     expect(screen.getByTestId('grouping-card-edit')).toBeTruthy();
@@ -188,7 +188,7 @@ describe('[grouping] device / group card', () => {
       </Wrap>,
     );
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'Not grouped: one message per sensor · inherited from Settings › Alerts',
+      'Not grouped: one message per sensor · inherited from Notifications › Grouping',
     );
     expect(screen.queryByTestId('grouping-card-edit')).toBeNull(); // viewer
     unmount();
@@ -201,7 +201,7 @@ describe('[grouping] device / group card', () => {
       </Wrap>,
     );
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'התראות ההתקן מקובצות · בירושה מהקבוצה „⁨Lab⁩” והגדרות › התראות',
+      'התראות ההתקן מקובצות · בירושה מהקבוצה „⁨Lab⁩” והתראות › קיבוץ',
     );
     expect(screen.getByTestId('grouping-card-expand').textContent).toBe('הצגת כל האפשרויות');
   });

@@ -409,7 +409,14 @@
     "tlRemind": "Reminder until acknowledged",
     "tlRecovery": "Recovery",
     "tlRecoveryHint": "“Up” is sent to the same channels",
-    "noEscalation": "No escalation or reminder in this rule."
+    "noEscalation": "No escalation or reminder in this rule.",
+    "tab": {
+      "channels": "Channels",
+      "rules": "Rules",
+      "grouping": "Grouping",
+      "log": "Send log"
+    },
+    "tabs": "Notification sections"
   },
   "channels": {
     "title": "Notification channels",
@@ -549,8 +556,8 @@
       "noc": "NOC screens",
       "chatAck": "Chat acknowledge",
       "assistant": "Assistant (AI)",
-      "alerts": "Alerts",
-      "connectionProfiles": "Connection profiles"
+      "connectionProfiles": "Connection profiles",
+      "notificationsGrouping": "Notifications › Grouping"
     }
   },
   "users": {
@@ -5061,8 +5068,8 @@
   "groupingOv": {
     "title": "Alert grouping",
     "intro": {
-      "device": "Applies to this device. “Inherit” follows the group, its parent groups, then Settings › Alerts.",
-      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Settings › Alerts."
+      "device": "Applies to this device. “Inherit” follows the group, its parent groups, then Notifications › Grouping.",
+      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Notifications › Grouping."
     },
     "key": {
       "grouping": "Group alerts per device",
@@ -5093,7 +5100,7 @@
     "hours_other": "{{count}} hours",
     "windowCost": "The first message about this device waits {{w}} after the rule's delay, also for a single failing sensor.",
     "cardTitle": "Alert grouping",
-    "cardHint": "Tagged values come from this item or a group; the others from Settings › Alerts › Alert grouping.",
+    "cardHint": "Tagged values come from this item or a group; the others from Notifications › Grouping.",
     "status": {
       "on": "Alerts of this device are grouped",
       "off": "Not grouped: one message per sensor",
@@ -5103,7 +5110,7 @@
     },
     "summary": {
       "inherited": "inherited from {{sources}}",
-      "settings": "Settings › Alerts",
+      "settings": "Notifications › Grouping",
       "group": "group “{{name}}”",
       "device": "device “{{name}}”",
       "show": "Show all options",
@@ -5118,7 +5125,7 @@
     "immediate": "First alert: after the delay ({{delay}}) as before; sensors failing within the next {{window}} follow in one summary",
     "noWindow": "Collection window 0: messages after the delay ({{delay}}); only sensors failing at the same moment are grouped",
     "mayDiffer": "With the global collection window; devices and groups may set their own, and devices with fewer than {{n}} sensors are not grouped.",
-    "globalOff": "Alert grouping is off in Settings › Alerts: only devices and groups set to On are grouped.",
+    "globalOff": "Alert grouping is off (Notifications › Grouping): only devices and groups set to On are grouped.",
     "summary": "grouping: {{mode}}"
   },
   "di": {

@@ -2,14 +2,26 @@
 // the log already filtered), their API query, the plain-words texts of codes and the view
 // preference (hidden columns and sort, kept in the account).
 import type { TFunction } from 'i18next';
-import type {
-  NotificationLogQuery,
-  NotificationLogRow,
-  SendOutcome,
-} from '../api/notificationLog';
+import type { NotificationLogQuery, NotificationLogRow, SendOutcome } from '../api/notificationLog';
 import { SEND_OUTCOMES } from '../api/notificationLog';
 
 export const LOG_PAGE_SIZE = 50;
+
+// ------------------------------------------------------------------ page tabs
+
+/** [1.8.0] Tabs of the notifications page (`?tab=`; the last choice is `notifications.tab`). */
+export const NOTIFICATION_TABS = ['channels', 'rules', 'grouping', 'log'] as const;
+export type NotificationTab = (typeof NOTIFICATION_TABS)[number];
+export const isNotificationTab = (v: unknown): v is NotificationTab =>
+  typeof v === 'string' && (NOTIFICATION_TABS as readonly string[]).includes(v);
+
+/** The tab shown: the URL's, else the log when the URL carries log filters, else the stored one. */
+export function notificationTab(p: URLSearchParams, stored: NotificationTab): NotificationTab {
+  const v = p.get('tab');
+  if (isNotificationTab(v)) return v;
+  if ([...p.keys()].some((k) => k.startsWith('log_'))) return 'log';
+  return stored;
+}
 export const LOG_ANCHOR = 'send-log';
 
 export const LOG_RANGES = ['1h', '24h', '7d', 'custom'] as const;
@@ -100,7 +112,7 @@ export function logLink(
   if (by.sensor) p.set(LOG_PARAM.sensor, String(by.sensor));
   if (outcome) p.set(LOG_PARAM.outcome, outcome);
   p.set(LOG_PARAM.range, '7d');
-  return `/notifications?${p.toString()}#${LOG_ANCHOR}`;
+  return `/notifications?tab=log&${p.toString()}`;
 }
 
 /** A `datetime-local` value (browser time) as an ISO instant; '' when not a date. */

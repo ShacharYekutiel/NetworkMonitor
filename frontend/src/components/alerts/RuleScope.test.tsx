@@ -157,12 +157,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const page = () =>
+/** The page, on its Rules tab ([1.8.0] the page is tabbed; Channels is the default). */
+const page = async () => {
   render(
     <Wrap auth>
       <NotificationsPage />
     </Wrap>,
   );
+  fireEvent.click(await screen.findByRole('tab', { name: 'Rules' }));
+};
 
 describe('[1.8.0] rule scope on the notifications page', () => {
   it('the list shows a readable summary with the count, and a warning for an empty scope', async () => {
@@ -199,7 +202,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
         () => 1,
       ),
     );
-    page();
+    await page();
     const rows = await screen.findAllByTestId('rule-row');
     await waitFor(() =>
       expect(within(rows[0]).getByTestId('rule-scope').textContent).toBe(
@@ -214,7 +217,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
     const calls = mockFetch(
       routes([rule({ id: 4, name: 'Old', sensor_id: 120, sensor_name: 'Ping' })], () => 1),
     );
-    page();
+    await page();
     const row = await screen.findByTestId('rule-row');
     fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
@@ -243,7 +246,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
     const calls = mockFetch(
       routes([], (s) => (s.sensor_types.length && s.group_ids.length ? 2 : 0)),
     );
-    page();
+    await page();
     fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('radio', { name: 'Selected sensors' }));
@@ -287,7 +290,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
 
   it('saving a selected scope that matches nothing asks first', async () => {
     const calls = mockFetch(routes([], () => 0));
-    page();
+    await page();
     fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByRole('textbox', { name: /Name/ }), {
@@ -332,7 +335,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
     const calls = mockFetch(
       routes([rule({ id: 4, name: 'Old', sensor_id: 120, sensor_name: 'Ping' })], () => 2),
     );
-    page();
+    await page();
     const row = await screen.findByTestId('rule-row');
     fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
@@ -359,7 +362,7 @@ describe('[1.8.0] rule scope on the notifications page', () => {
 
   it('Hebrew: the scope section reads in Hebrew', async () => {
     mockFetch(routes([], () => 3));
-    page();
+    await page();
     fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }));
     const dialog = await screen.findByRole('dialog');
     await act(() => i18n.changeLanguage('he'));

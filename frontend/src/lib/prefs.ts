@@ -20,7 +20,7 @@ export const PREF_KEYS = [
   'assistant.chat_model',
 ] as const;
 /** [1.8.0] Keys born in the account (no value was ever kept in the browser, nothing to adopt). */
-export const ACCOUNT_ONLY_PREF_KEYS = ['notification_log.view'] as const;
+export const ACCOUNT_ONLY_PREF_KEYS = ['notification_log.view', 'notifications.tab'] as const;
 export type PrefKey =
   | (typeof PREF_KEYS)[number]
   | (typeof ACCOUNT_ONLY_PREF_KEYS)[number]
