@@ -81,6 +81,7 @@ const logItems = (page: Page) => page.locator('[data-testid="sendlog-row"], [dat
 
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
+  await page.waitForTimeout(700); // the details panel slides in (0.5 s)
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
 }
 /** The token of the broken channel must not be anywhere on the page (text, attributes, dialogs). */
