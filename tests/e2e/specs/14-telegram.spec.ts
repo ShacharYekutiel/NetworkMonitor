@@ -56,6 +56,10 @@ test('create a Telegram channel in the UI and send a test message', async ({ pag
   await dlg.getByLabel(/^Chat ID/i).fill(TG_CHAT_OK);
   await expect(dlg.getByText(/-100… for groups\/channels/).first()).toBeVisible();
   await expect(dlg.getByLabel(/^Message format/).locator('option:checked')).toHaveText('Formatted (HTML)');
+  // [default-rule] with no alert rule at all the dialog offers a default rule (spec 90); creating it over sensors
+  // that already fail opens the existing-problems dialog (spec 109). This spec is about the channel only.
+  const defaultRule = dlg.getByRole('checkbox', { name: 'Create a default alert rule' });
+  if (await defaultRule.count()) await defaultRule.uncheck();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
 
