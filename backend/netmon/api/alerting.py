@@ -31,6 +31,7 @@ from netmon.schemas import (
     WebhookConfig,
 )
 from netmon.services import audit, rule_scope, secretbox
+from netmon.services import notification_log as nlog_svc
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso, notification_channel_out, now_utc, page
 
@@ -120,6 +121,18 @@ async def _unique_channel_name(session: DB, name: str, exclude: int | None = Non
         raise conflict("name")
 
 
+async def _channels_out(session: DB, rows: list[NotificationChannel]) -> list[dict]:
+    """[notif-log] the channel read model plus last send / last error from the log."""
+    from netmon.api.notification_log import channel_stats
+
+    stats = await channel_stats(session, [int(c.id) for c in rows])
+    return [{**notification_channel_out(c), **stats[int(c.id)]} for c in rows]
+
+
+async def _channel_out(session: DB, ch: NotificationChannel) -> dict:
+    return (await _channels_out(session, [ch]))[0]
+
+
 @router.get("/api/notification-channels")
 async def list_channels(_: Admin, session: DB, pg: Page) -> dict:
     total = (
@@ -133,7 +146,7 @@ async def list_channels(_: Admin, session: DB, pg: Page) -> dict:
             .limit(pg.page_size)
         )
     ).scalars()
-    return page([notification_channel_out(c) for c in rows], total, pg.page, pg.page_size)
+    return page(await _channels_out(session, list(rows)), total, pg.page, pg.page_size)
 
 
 @router.post("/api/notification-channels", status_code=201)
@@ -163,7 +176,7 @@ async def create_channel(
     await commit_or_conflict(session)
     await session.refresh(ch)
     rt.config_changed("notification_channel", ch.id, "created")
-    return notification_channel_out(ch)
+    return await _channel_out(session, ch)
 
 
 @router.get("/api/notification-channels/{channel_id}")
@@ -171,7 +184,7 @@ async def get_channel(channel_id: int, _: Admin, session: DB) -> dict:
     ch = await session.get(NotificationChannel, channel_id)
     if ch is None:
         raise not_found("Notification channel")
-    return notification_channel_out(ch)
+    return await _channel_out(session, ch)
 
 
 @router.patch("/api/notification-channels/{channel_id}")
@@ -205,7 +218,7 @@ async def patch_channel(
     await commit_or_conflict(session)
     await session.refresh(ch)
     rt.config_changed("notification_channel", ch.id, "updated")
-    return notification_channel_out(ch)
+    return await _channel_out(session, ch)
 
 
 @router.delete("/api/notification-channels/{channel_id}", status_code=204)
@@ -236,17 +249,38 @@ async def test_channel(channel_id: int, _: Admin, rt: RT, session: DB) -> dict:
     channel = {"id": ch.id, "name": ch.name, "type": ch.type, "config": _plain_config(ch)}
     await session.close()
     sender = rt.alerts.sender if rt.alerts is not None else send_to_channel
-    try:
-        await sender(channel, payload, cfg["smtp"], cfg["default_language"])
-    except SmtpError as exc:
-        raise ApiError(502, "smtp_error", str(exc)) from exc
-    except WebhookError as exc:
-        raise ApiError(502, "webhook_error", str(exc)) from exc
-    except TelegramError as exc:
-        raise ApiError(502, "telegram_error", str(exc)) from None
-    except TeamsError as exc:
-        raise ApiError(502, "teams_error", str(exc)) from None
-    return {"ok": True, "message": "sent"}
+    started = rt.clock.now()
+    att = await nlog_svc.attempt(sender, channel, payload, cfg["smtp"], cfg["default_language"])
+    # [notif-log] the test writes a log row (stage `test`); its error text is the 502 message
+    fields = att.fields(nlog_svc.channel_secrets(channel["config"], cfg["smtp"]))
+    detail = None
+    if isinstance(att.receipt, dict) and att.receipt.get("subject"):
+        detail = {"subject": str(att.receipt["subject"])[:200]}
+    await nlog_svc.log_entries(
+        rt,
+        [
+            nlog_svc.Entry(
+                time=started,
+                stage="test",
+                **nlog_svc.channel_ref(channel),
+                **fields,
+                detail=detail,
+            )
+        ],
+    )
+    exc = att.exc
+    if exc is None:
+        return {"ok": True, "message": "sent"}
+    msg = fields.get("error") or type(exc).__name__
+    if isinstance(exc, SmtpError):
+        raise ApiError(502, "smtp_error", msg) from exc
+    if isinstance(exc, WebhookError):
+        raise ApiError(502, "webhook_error", msg) from exc
+    if isinstance(exc, TelegramError):
+        raise ApiError(502, "telegram_error", msg) from None
+    if isinstance(exc, TeamsError):
+        raise ApiError(502, "teams_error", msg) from None
+    raise exc
 
 
 # ---------------------------------------------------------------- alert rules

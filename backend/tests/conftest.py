@@ -226,6 +226,7 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     if rt.alerts is not None:
         rt.alerts.sender = __import__("netmon.alerts.engine", fromlist=["x"]).send_to_channel
         rt.alerts._sent.clear()  # noqa: SLF001
+        rt.alerts._log_buf.clear()  # noqa: SLF001 - [notif-log]
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()

@@ -30,6 +30,7 @@ from netmon.api.errors import ApiError, not_found
 from netmon.services import alert_grouping as grouping
 from netmon.services import audit as audit_svc
 from netmon.services import events as events_svc
+from netmon.services import notification_log as nlog_svc
 from netmon.services import rule_scope, secretbox
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso
@@ -648,6 +649,15 @@ async def run_summary(
             return _empty_result(spec, request_id, "summary", actor)
         hl = holds_of(rt, ex)
         cfg = await settings_svc.get_all(session)
+        all_chans = (
+            await session.execute(
+                text(
+                    "SELECT id, name, type, config, enabled FROM notification_channels "
+                    "WHERE id = ANY(:ids) ORDER BY id"
+                ),
+                {"ids": spec.channel_ids or [0]},
+            )
+        ).all()
         chans = [
             {
                 "id": int(c.id),
@@ -655,14 +665,13 @@ async def run_summary(
                 "type": c.type,
                 "config": secretbox.open_channel(c.type, c.id, c.config),
             }
-            for c in await session.execute(
-                text(
-                    "SELECT id, name, type, config FROM notification_channels "
-                    "WHERE id = ANY(:ids) AND enabled ORDER BY id"
-                ),
-                {"ids": spec.channel_ids or [0]},
-            )
+            for c in all_chans
+            if c.enabled
         ]
+        # [notif-log] channels of the rule that are not sent to
+        not_sent = {int(c.id): (c.name, c.type, "channel_disabled") for c in all_chans}
+        for cid in spec.channel_ids or []:
+            not_sent.setdefault(int(cid), (None, None, "channel_deleted"))
         payload = summary_payload(spec, ex, hl, cfg, actor, now)
         counts = (len(ex), payload["existing_problems"]["device_count"])
         action_id = await _record(
@@ -673,13 +682,48 @@ async def run_summary(
     sender = rt.alerts.sender if rt.alerts is not None else engine_mod.send_to_channel
     results: dict[int, str | None] = {}
     sem = asyncio.Semaphore(MAX_PARALLEL_SENDS)
+    nbase: dict[str, Any] = {  # [notif-log]
+        "stage": "existing_problems",
+        "rule_id": spec.id,
+        "rule_name": spec.name,
+        **nlog_svc.payload_fields(payload),
+    }
+    ndetail = {"request_id": request_id, "sensor_count": counts[0], "device_count": counts[1]}
+    entries = [
+        nlog_svc.Entry(
+            time=now,
+            outcome="skipped",
+            reason=reason,
+            channel_id=cid,
+            channel_name=name,
+            channel_type=typ,
+            detail=ndetail,
+            **nbase,
+        )
+        for cid, (name, typ, reason) in sorted(not_sent.items())
+        if cid not in {c["id"] for c in chans}
+    ]
 
     async def one(ch: dict[str, Any]) -> None:
         async with sem:
-            try:
-                await sender(ch, dict(payload), cfg["smtp"], cfg["default_language"])
+            started = rt.clock.now()
+            att = await nlog_svc.attempt(
+                sender, ch, dict(payload), cfg["smtp"], cfg["default_language"]
+            )
+            fields = att.fields(nlog_svc.channel_secrets(ch["config"], cfg["smtp"]))
+            entries.append(
+                nlog_svc.Entry(
+                    time=started,
+                    **nlog_svc.channel_ref(ch),
+                    **fields,
+                    detail=ndetail,
+                    **nbase,
+                )
+            )
+            if att.ok:
                 results[ch["id"]] = None
-            except Exception as exc:  # noqa: BLE001 - recorded as a `notification` event
+            else:  # recorded as a `notification` event
+                exc = att.exc
                 log.warning("Existing-problems summary via %s failed: %s", ch["name"], exc)
                 results[ch["id"]] = str(exc) or exc.__class__.__name__
 
@@ -731,6 +775,12 @@ async def run_summary(
                         session, "notification", f"{c['name']}: {err}"[:1000], time=now
                     )
                 )
+        try:  # [notif-log] in the same transaction as the events
+            async with session.begin_nested():
+                await nlog_svc.write(session, entries)
+        except Exception:  # noqa: BLE001
+            log.warning("Cannot write the notification log", exc_info=True)
+            entries = []
         await _audit(
             session,
             ctx,
@@ -747,6 +797,7 @@ async def run_summary(
         ).first()
     if written:
         events_svc.published(rt, written)
+    nlog_svc.publish(rt, entries)
     return result_out(row)
 
 

@@ -13,8 +13,8 @@ import httpx
 
 from netmon import __version__
 from netmon.alerts import templates
-from netmon.tlsutil import httpx_verify
 from netmon.services.notification_log import note_transport
+from netmon.tlsutil import httpx_verify
 from netmon.util.egress import EgressBlocked, guarded_client
 
 log = logging.getLogger("netmon.alerts.teams")

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time as time_mod
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from netmon.alerts.email import send_email
 from netmon.alerts.telegram import send_telegram
 from netmon.alerts.webhook import send_webhook
 from netmon.services import events as events_svc
+from netmon.services import notification_log as nlog_svc
 from netmon.services import secretbox
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import iso, now_utc
@@ -37,6 +39,8 @@ LOOP_MAX_S = 30.0
 BATCH = 500
 SENDING_STALE_S = 600  # an in-flight marker older than this is ignored
 MAX_PARALLEL_SENDS = 16
+LOG_FLUSH_S = 1.0  # [notif-log] buffered status-change rows: written at the latest after this
+LOG_FLUSH_N = 500  # ... or once this many are buffered
 ABSENT: Any = object()  # build_payload: no `severity` key (feature OFF)
 STAGE_EVENTS = {
     "problem": "sensor.status_changed",
@@ -172,6 +176,7 @@ class _Send:
     payload: dict[str, Any]
     keys: dict[int, tuple[Any, ...]] = field(default_factory=dict)
     ok: list[int] = field(default_factory=list)
+    detail: dict[str, Any] | None = None  # [notif-log] the log rows' `detail`
 
 
 @dataclass
@@ -186,6 +191,7 @@ class _Plan:
     # channels another rule already told about this problem (same sensor and status-change
     # event, persisted in its alert_state row): its problem send skips them
     told: set[int] = field(default_factory=set)
+    told_by: dict[int, int] = field(default_factory=dict)  # [notif-log] channel -> rule
 
 
 async def told_channels(
@@ -263,6 +269,9 @@ class AlertEngine:
         self._passes_in_flight = 0
         self._no_passes = asyncio.Event()
         self._no_passes.set()
+        # [notif-log] skipped rows of the status-change path, written with the next pass
+        self._log_buf: list[nlog_svc.Entry] = []
+        self._log_buf_since: float | None = None  # monotonic time of the oldest buffered row
         # test hook: called with (channel, payload, smtp, lang) instead of real sending
         self.sender = send_to_channel
 
@@ -280,6 +289,8 @@ class AlertEngine:
         for t in list(self._tasks):
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await t
+        with contextlib.suppress(Exception):  # [notif-log] buffered rows at shutdown
+            await self._flush_log(force=True)
 
     def notify(self) -> None:
         self._wake.set()
@@ -294,6 +305,7 @@ class AlertEngine:
         while self._passes_in_flight:  # e.g. the background loop sending right now
             await self._no_passes.wait()
             await self.run_once()  # its results may have made more rows due
+        await self._flush_log(force=True)  # [notif-log]
 
     @contextlib.asynccontextmanager
     async def exclusive(self) -> AsyncIterator[None]:
@@ -333,6 +345,7 @@ class AlertEngine:
                         )
                     cfg = await settings_svc.get_all(session)
                     log_ = holds.HoldLog(cfg, t)
+                    notif: list[nlog_svc.Entry] = []  # [notif-log] buffered, see _claim
                     changed = await apply_event(
                         session,
                         event,
@@ -340,9 +353,15 @@ class AlertEngine:
                         min_due=min_due,
                         hold_log=log_,
                         parent_name=parent_name,
+                        notif=notif,
+                        unmatched=bool(cfg.get("notification_log_unmatched", True)),
                     )
                     held = await log_.write(session)
                     await session.commit()
+                    if notif:
+                        if not self._log_buf:
+                            self._log_buf_since = time_mod.monotonic()
+                        self._log_buf.extend(notif)
                 if held:
                     events_svc.published(self.rt, held)
         except Exception:  # noqa: BLE001 - e.g. the sensor was deleted meanwhile
@@ -659,6 +678,8 @@ class AlertEngine:
                 raise
             except Exception:  # noqa: BLE001
                 nxt = None
+            if self._log_buf:  # [notif-log] buffered rows are written within LOG_FLUSH_S
+                timeout = min(timeout, LOG_FLUSH_S)
             if nxt is not None:
                 # never spin: something overdue that could not be processed waits a bit
                 timeout = min(timeout, max(0.05, (nxt - self.rt.clock.now()).total_seconds()))
@@ -717,16 +738,26 @@ class AlertEngine:
             raise
         if claimed is None:
             self._pass_end()
+            await self._flush_log()
             return 0
         plans, rows, channels, cfg, now, isends, after = claimed
-        log_, inc_ids, n_claimed = after
+        log_, inc_ids, n_claimed, chinfo = after
+        sendlog = _SendLog(chinfo, now)  # [notif-log]
         try:
-            await self._send_all(plans, channels, cfg, rows, isends)
+            await self._send_all(plans, channels, cfg, rows, isends, sendlog)
         finally:
             sent_events: list[Any] = []
+            entries: list[nlog_svc.Entry] = []
             try:
                 async with self._lock:
                     async with self.rt.sessionmaker() as session:
+                        try:  # [notif-log] attempts and channel-level skips of this pass
+                            entries = sendlog.entries(plans, rows, isends, channels, cfg)
+                            async with session.begin_nested():
+                                await nlog_svc.write(session, entries)
+                        except Exception:  # noqa: BLE001 - never blocks the results
+                            log.warning("Cannot write the notification log", exc_info=True)
+                            entries = []
                         for p in plans:
                             await _apply_results(session, p, now)
                         for s in isends:  # [grouping]
@@ -740,10 +771,29 @@ class AlertEngine:
                         await session.commit()
                 if sent_events:
                     events_svc.published(self.rt, sent_events)
+                nlog_svc.publish(self.rt, entries)
                 await self._after_commit(log_, inc_ids)  # (idle() waits for it too)
             finally:
                 self._pass_end()
         return n_claimed
+
+    def _take_log(self, force: bool = False) -> list[nlog_svc.Entry]:
+        """[notif-log] The buffered status-change rows, when they are due to be written: always
+        with a pass that writes its own rows, else after LOG_FLUSH_S or LOG_FLUSH_N rows (a
+        burst of status changes is written in one statement)."""
+        if not self._log_buf:
+            return []
+        age = time_mod.monotonic() - (self._log_buf_since or 0.0)
+        if not force and age < LOG_FLUSH_S and len(self._log_buf) < LOG_FLUSH_N:
+            return []
+        buf, self._log_buf, self._log_buf_since = self._log_buf, [], None
+        return buf
+
+    async def _flush_log(self, force: bool = False) -> None:
+        """[notif-log] Buffered status-change rows when no pass claimed anything."""
+        buf = self._take_log(force)
+        if buf:
+            await nlog_svc.log_entries(self.rt, buf)
 
     def _pass_begin(self) -> None:
         self._passes_in_flight += 1
@@ -812,6 +862,8 @@ class AlertEngine:
             flap_ids = set(flapping.suppressed_sensors) if flapping is not None else set()
             log_ = holds.HoldLog(cfg, now)
             ctx = incidents.GroupCtx(self.rt, session, now, cfg, maint, flap_ids, log_)
+            batch = nlog_svc.Batch()  # [notif-log] decisions of this claim
+            ctx.nlog = batch
             await ctx.load({int(r.device_id) for r in rows} | set(due_devices))
             await ctx.load_rows({incidents.key_of(r): r for r in rows})
             # rows of a device whose grouped message is being sent wait for its results
@@ -861,6 +913,7 @@ class AlertEngine:
                     cfg,
                     *flags(r),
                     hold_log=log_,
+                    batch=batch,
                     **extra.get(incidents.key_of(r), {}),
                 )
                 for r in rows
@@ -879,7 +932,9 @@ class AlertEngine:
             for r, d in ctx.extra:  # released below the threshold: today's individual send
                 rows.append(r)
                 plans.append(
-                    self._plan(r, now, events, cfg, False, False, directive=d, hold_log=log_)
+                    self._plan(
+                        r, now, events, cfg, False, False, directive=d, hold_log=log_, batch=batch
+                    )
                 )
             for s in ctx.sends:
                 dev = ctx.devices.get(s.device_id, {})
@@ -889,14 +944,18 @@ class AlertEngine:
                 | {c for s in ctx.sends for c in s.payloads}
             )
             channels: dict[int, dict[str, Any]] = {}
+            chinfo: dict[int, tuple[str, str, bool]] = {}  # [notif-log] also disabled ones
             if chan_ids:
                 for ch in await session.execute(
                     text(
-                        "SELECT id, name, type, config FROM notification_channels "
-                        "WHERE id = ANY(:ids) AND enabled"
+                        "SELECT id, name, type, config, enabled FROM notification_channels "
+                        "WHERE id = ANY(:ids)"
                     ),
                     {"ids": chan_ids},
                 ):
+                    chinfo[int(ch.id)] = (str(ch.name), str(ch.type), bool(ch.enabled))
+                    if not ch.enabled:
+                        continue
                     channels[ch.id] = {
                         "id": ch.id,
                         "name": ch.name,
@@ -913,11 +972,15 @@ class AlertEngine:
                     and any(s.stage.startswith("problem") for s in p.sends)
                 },
             )
+            told_rules: set[int] = set()
             for p in plans:
                 if p.event_id is not None:
                     for rid, chans in told.get((int(p.sensor_id), int(p.event_id)), {}).items():
                         if rid != p.rule_id:
                             p.told |= chans
+                            for c in chans:
+                                p.told_by.setdefault(int(c), int(rid))
+                            told_rules.add(int(rid))
                 if p.sends:
                     p.updates["sending_since"] = now  # in flight: counts as notified
                 await _apply_state(session, p)
@@ -930,10 +993,38 @@ class AlertEngine:
                     )
                 )
             written += await log_.write(session)
+            if told_rules:  # [notif-log] names of the rules that already told a channel
+                cfg = {
+                    **cfg,
+                    "_told_names": {
+                        int(x.id): str(x.name)
+                        for x in await session.execute(
+                            text("SELECT id, name FROM alert_rules WHERE id = ANY(:i)"),
+                            {"i": sorted(told_rules)},
+                        )
+                    },
+                }
+            # [notif-log] this claim's decisions and the buffered status-change rows: one insert
+            entries = self._take_log(force=True) + batch.entries
+            try:
+                async with session.begin_nested():
+                    await nlog_svc.write(session, entries)
+            except Exception:  # noqa: BLE001 - never blocks a send
+                log.warning("Cannot write the notification log", exc_info=True)
+                entries = []
             await session.commit()
         if written:
             events_svc.published(self.rt, written)
-        return plans, rows, channels, cfg, now, ctx.sends, (log_, ctx.changed_incidents, n_claimed)
+        nlog_svc.publish(self.rt, entries)
+        return (
+            plans,
+            rows,
+            channels,
+            cfg,
+            now,
+            ctx.sends,
+            (log_, ctx.changed_incidents, n_claimed, chinfo),
+        )
 
     def _plan(
         self,
@@ -949,6 +1040,7 @@ class AlertEngine:
         rem_chans: list[int] | None = None,
         rec_chans: list[int] | None = None,
         hold_log: holds.HoldLog | None = None,
+        batch: nlog_svc.Batch | None = None,
     ) -> _Plan:
         """[grouping] `directive`: G1's answer for a sendable problem row (None = today's
         send); `esc_done`: the escalation was handled by the device incident (G3);
@@ -979,6 +1071,26 @@ class AlertEngine:
                 "new_status": r.status if r.status in ("down", "warning", "up") else None,
                 "message": r.status_message or "",
             }
+
+        sev_on = bool(cfg.get("_severity_on"))
+
+        def skip(
+            reason: str, stage: str = "problem", channel: int | None = None, **detail: Any
+        ) -> None:
+            """[notif-log] a decision not to send (written in the claim transaction)."""
+            if batch is None:
+                return
+            batch.add(
+                time=now,
+                outcome="skipped",
+                stage=stage,
+                reason=reason,
+                channel_id=channel,
+                **nlog_svc.row_ref(r, sev_on),
+                old_status=event.get("old_status"),
+                incident_id=nlog_svc._int(getattr(r, "incident_id", None)),
+                detail={k: v for k, v in detail.items() if v is not None} or None,
+            )
 
         sev: Any = ABSENT
         if cfg.get("_severity_on"):
@@ -1042,17 +1154,21 @@ class AlertEngine:
         if r.status in PROBLEM and due(r.due_at):
             p.updates["due_at"] = None
             if not active:
+                skip(nlog_svc.inactive_reason(r))
                 unhold()
                 if not notified:
                     p.delete = True
             elif acked:
+                skip("acknowledged")
                 unhold()
             elif in_maint:
                 p.updates["maintenance_suppressed"] = True
                 maint = getattr(self.rt, "maintenance", None)
                 w = maint.window_for(r.device_id) if maint is not None else None
+                skip("maintenance", window=w[1] if w else None, until=iso(w[2]) if w else None)
                 hold("maintenance", w[2] if w else None, w[1] if w else None)
             elif in_flap:  # [2b-3] a flapping port: like maintenance, re-armed when it ends
+                skip("flapping")
                 p.updates["flap_suppressed"] = True
                 hold("flapping", None)
             else:
@@ -1065,8 +1181,26 @@ class AlertEngine:
                     if directive.channels is not None:
                         chans = list(directive.channels)
                 unhold()
+                if not rule_chans:
+                    skip("rule_has_no_channels")
                 if chans:
-                    p.sends.append(_Send(stage_key, chans, payload("problem", after, flap)))
+                    detail: dict[str, Any] = {}
+                    if after:
+                        detail["after_maintenance"] = True
+                    if flap:
+                        detail["after_flapping"] = True
+                    rel = getattr(r, "_released", None)
+                    if rel is not None:  # [grouping] released by its device incident
+                        detail["released_from_incident"] = rel[0]
+                        detail["release_reason"] = rel[1]
+                    p.sends.append(
+                        _Send(
+                            stage_key,
+                            chans,
+                            payload("problem", after, flap),
+                            detail=detail or None,
+                        )
+                    )
                 p.updates["maintenance_suppressed"] = False
                 if flap:
                     p.updates["flap_suppressed"] = False
@@ -1075,6 +1209,9 @@ class AlertEngine:
         elif r.status == "up" and due(r.due_at):
             if r.sensor_status == "up":
                 chans = notified if rec_chans is None else list(rec_chans)
+                for c in notified:
+                    if c not in chans:  # [grouping] the incident's recovery covers it
+                        skip("covered_by_incident", "recovery", int(c))
                 p.updates["due_at"] = None
                 if chans:
                     p.sends.append(_Send("recovery", chans, payload("recovery")))
@@ -1098,20 +1235,33 @@ class AlertEngine:
                 p.updates["escalated_at"] = now
             elif active and not acked and r.escalation_after_s and esc_chans:
                 if in_flap and not in_maint:
+                    skip("flapping", "escalation")
                     p.updates["flap_suppressed"] = True
                 elif in_maint:
+                    skip("maintenance", "escalation")
                     p.updates["maintenance_suppressed"] = True
                 else:
                     p.sends.append(_Send("escalation", esc_chans, payload("escalation")))
                     p.updates["escalated_at"] = now
+            elif esc_chans and r.escalation_after_s:
+                skip("acknowledged" if active else nlog_svc.inactive_reason(r), "escalation")
         if due(r.next_reminder_at):
             if active and not acked and r.repeat_every_s:
                 chans = rule_chans if rem_chans is None else list(rem_chans)
+                n_rem = int(r.reminders_sent) + 1
                 if not in_maint and not in_flap and chans:
-                    stage = f"reminder:{int(r.reminders_sent) + 1}"
-                    p.sends.append(_Send(stage, chans, payload("reminder")))
+                    stage = f"reminder:{n_rem}"
+                    p.sends.append(
+                        _Send(stage, chans, payload("reminder"), detail={"reminder": n_rem})
+                    )
+                elif in_maint:
+                    skip("maintenance", "reminder", reminder=n_rem)
+                elif in_flap:
+                    skip("flapping", "reminder", reminder=n_rem)
                 p.updates["next_reminder_at"] = now + timedelta(seconds=int(r.repeat_every_s))
             else:
+                if r.repeat_every_s:
+                    skip("acknowledged" if active else nlog_svc.inactive_reason(r), "reminder")
                 p.updates["next_reminder_at"] = None
         return p
 
@@ -1122,32 +1272,68 @@ class AlertEngine:
         cfg: dict[str, Any],
         rows: list[Any],
         isends: list[incidents.IncSend] | None = None,
+        sendlog: _SendLog | None = None,
     ) -> None:
+        sl = sendlog if sendlog is not None else _SendLog({}, self.rt.clock.now())
         jobs: dict[tuple[Any, ...], tuple[dict[str, Any], dict[str, Any], Any]] = {}
         for p, r in zip(plans, rows, strict=True):
             for s in p.sends:
                 ref = r.event_id if r.event_id is not None else iso(r.problem_since)
                 for cid in s.channels:
                     if cid not in channels:
+                        sl.skip_row(r, s, cid, sl.missing(cid), cfg)
                         continue
                     key = (p.sensor_id, ref, s.stage, cid)
                     s.keys[cid] = key
                     if s.stage.startswith("problem") and cid in p.told:
                         self._sent[key] = True  # another rule told it (persisted): sent once
+                        other = p.told_by.get(cid)
+                        sl.skip_row(
+                            r,
+                            s,
+                            cid,
+                            "dedupe_same_channel",
+                            cfg,
+                            other_rule_id=other,
+                            other_rule_name=(cfg.get("_told_names") or {}).get(other),
+                        )
                         continue
-                    if key in self._sent or key in jobs:
+                    if key in jobs:
+                        o = sl.owner.get(key)
+                        orow = o[3] if o is not None and o[0] == "plan" else None
+                        sl.skip_row(
+                            r,
+                            s,
+                            cid,
+                            "dedupe_same_channel",
+                            cfg,
+                            other_rule_id=nlog_svc._int(getattr(orow, "rule_id", None)),
+                            other_rule_name=getattr(orow, "rule_name", None),
+                        )
+                        continue
+                    if key in self._sent:
+                        sl.skip_row(
+                            r, s, cid, "already_attempted", cfg, previous_ok=self._sent[key]
+                        )
                         continue
                     jobs[key] = (channels[cid], s.payload, r)
+                    sl.owner[key] = ("plan", p, s, r)
         for isend in isends or []:  # [grouping] one payload per channel
             ref_row = _IncRef(isend)
             for cid, ipayload in isend.payloads.items():
                 if cid not in channels:
+                    sl.skip_incident(isend, cid, sl.missing(cid), cfg)
                     continue
                 key = ("incident", isend.incident_id, isend.stage, isend.seq, cid)
                 isend.keys[cid] = key
                 if key in self._sent or key in jobs:
+                    if key in self._sent:
+                        sl.skip_incident(
+                            isend, cid, "already_attempted", cfg, previous_ok=self._sent[key]
+                        )
                     continue
                 jobs[key] = (channels[cid], ipayload, ref_row)
+                sl.owner[key] = ("inc", isend, cid, None)
         results: dict[tuple[Any, ...], bool] = {}
         receipts: dict[tuple[Any, ...], Any] = {}  # [3b] AI note follow-up
         if jobs:
@@ -1169,7 +1355,9 @@ class AlertEngine:
                     async with sem:
                         for key, (channel, payload, r) in items:
                             rec = None if isinstance(r, _IncRef) else receipts
-                            results[key] = await self._send_one(channel, payload, cfg, r, rec, key)
+                            results[key] = await self._send_one(
+                                channel, payload, cfg, r, rec, key, sl.attempts
+                            )
 
                 await asyncio.gather(*(one_channel(v) for _, v in sorted(by_channel.items())))
             finally:
@@ -1199,27 +1387,33 @@ class AlertEngine:
         r: Any,
         receipts: dict[tuple[Any, ...], Any] | None = None,
         key: tuple[Any, ...] | None = None,
+        attempts: dict[tuple[Any, ...], tuple[datetime, nlog_svc.Attempt]] | None = None,
     ) -> bool:
-        try:
-            receipt = await self.sender(channel, payload, cfg["smtp"], cfg["default_language"])
+        started = self.rt.clock.now()
+        att = await nlog_svc.attempt(
+            self.sender, channel, payload, cfg["smtp"], cfg["default_language"]
+        )
+        if attempts is not None and key is not None:  # [notif-log]
+            attempts[key] = (started, att)
+        if att.ok:
             if receipts is not None and key is not None:
-                receipts[key] = receipt
+                receipts[key] = att.receipt
             return True
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Notification via %s failed: %s", channel["name"], exc)
-            extra = {"incident_id": r.incident_id} if isinstance(r, _IncRef) else {}
-            await events_svc.write_notification_event(
-                self.rt,
-                f"{channel['name']}: {exc}"[:1000],
-                sensor_id=r.sensor_id,
-                device_id=r.device_id,
-                group_id=r.gid,
-                sensor_name=r.sname,
-                device_name=r.dname,
-                time=self.rt.clock.now(),
-                **extra,
-            )
-            return False
+        exc = att.exc
+        log.warning("Notification via %s failed: %s", channel["name"], exc)
+        extra = {"incident_id": r.incident_id} if isinstance(r, _IncRef) else {}
+        await events_svc.write_notification_event(
+            self.rt,
+            f"{channel['name']}: {exc}"[:1000],
+            sensor_id=r.sensor_id,
+            device_id=r.device_id,
+            group_id=r.gid,
+            sensor_name=r.sname,
+            device_name=r.dname,
+            time=self.rt.clock.now(),
+            **extra,
+        )
+        return False
 
     # ---------------------------------------------------------------- [grouping]
     async def members_changed(self, device_ids: list[int] | None = None) -> None:
@@ -1308,6 +1502,130 @@ class _IncRef:
         self.device_id = s.device_id
         self.dname = (s.names or {}).get("device_name")
         self.gid = (s.names or {}).get("group_id")
+
+
+class _SendLog:
+    """[notif-log] The log rows of one pass's send phase: channel-level skips found while the
+    jobs are built, and one `sent` / `failed` row per attempt (written with the results)."""
+
+    def __init__(self, chinfo: dict[int, tuple[str, str, bool]], now: datetime) -> None:
+        self.chinfo = chinfo
+        self.now = now
+        self.skips: list[nlog_svc.Entry] = []
+        self.attempts: dict[tuple[Any, ...], tuple[datetime, nlog_svc.Attempt]] = {}
+        self.owner: dict[tuple[Any, ...], tuple[str, Any, Any, Any]] = {}
+
+    def missing(self, cid: int) -> str:
+        return "channel_disabled" if int(cid) in self.chinfo else "channel_deleted"
+
+    def _chan(self, cid: int, channels: dict[int, dict[str, Any]] | None = None) -> dict[str, Any]:
+        if channels is not None and cid in channels:
+            return nlog_svc.channel_ref(channels[cid])
+        info = self.chinfo.get(int(cid))
+        return {
+            "channel_id": int(cid),
+            "channel_name": info[0] if info else None,
+            "channel_type": info[1] if info else None,
+        }
+
+    @staticmethod
+    def _row(r: Any, s: _Send, cfg: dict[str, Any]) -> dict[str, Any]:
+        out = nlog_svc.row_ref(r, bool(cfg.get("_severity_on")))
+        out.update({k: v for k, v in nlog_svc.payload_fields(s.payload).items() if v is not None})
+        out["incident_id"] = nlog_svc._int(getattr(r, "incident_id", None))
+        return out
+
+    @staticmethod
+    def _inc(isend: incidents.IncSend, cid: int) -> dict[str, Any]:
+        payload = isend.payloads.get(cid) or {}
+        inc = payload.get("incident") or {}
+        sids = isend.routed_members.get(cid) or [int(x["id"]) for x in inc.get("sensors") or []]
+        detail = {
+            "sensor_count": inc.get("sensor_count", len(sids)),
+            "sensor_ids": list(sids)[: nlog_svc.MAX_IDS],
+            "rules": list(inc.get("rules") or [])[:20],
+        }
+        return {
+            "device_id": int(isend.device_id),
+            "device_name": (isend.names or {}).get("device_name"),
+            "incident_id": int(isend.incident_id),
+            **nlog_svc.payload_fields(payload),
+            "detail": detail,
+        }
+
+    def skip_row(
+        self, r: Any, s: _Send, cid: int, reason: str, cfg: dict[str, Any], **detail: Any
+    ) -> None:
+        d = {**(s.detail or {}), **{k: v for k, v in detail.items() if v is not None}}
+        self.skips.append(
+            nlog_svc.Entry(
+                time=self.now,
+                outcome="skipped",
+                stage=s.stage.split(":", 1)[0],
+                reason=reason,
+                **self._chan(cid),
+                **self._row(r, s, cfg),
+                detail=d or None,
+            )
+        )
+
+    def skip_incident(
+        self, isend: incidents.IncSend, cid: int, reason: str, cfg: dict[str, Any], **detail: Any
+    ) -> None:
+        f = self._inc(isend, cid)
+        f["detail"] = {**f["detail"], **detail}
+        self.skips.append(
+            nlog_svc.Entry(
+                time=self.now,
+                outcome="skipped",
+                stage=isend.stage,
+                reason=reason,
+                **self._chan(cid),
+                **f,
+            )
+        )
+
+    def entries(
+        self,
+        plans: list[_Plan],
+        rows: list[Any],
+        isends: list[incidents.IncSend] | None,
+        channels: dict[int, dict[str, Any]],
+        cfg: dict[str, Any],
+    ) -> list[nlog_svc.Entry]:
+        out = list(self.skips)
+        smtp = cfg.get("smtp") or {}
+        for key, (kind, a, b, r) in self.owner.items():
+            got = self.attempts.get(key)
+            if got is None:
+                continue
+            started, att = got
+            cid = int(key[-1])
+            secrets = nlog_svc.channel_secrets((channels.get(cid) or {}).get("config"), smtp)
+            fields = att.fields(secrets)
+            if kind == "plan":
+                s = b
+                base = self._row(r, s, cfg)
+                stage = s.stage.split(":", 1)[0]
+                detail = dict(s.detail or {})
+            else:
+                isend = a
+                base = self._inc(isend, cid)
+                detail = base.pop("detail")
+                stage = isend.stage
+            if isinstance(att.receipt, dict) and att.receipt.get("subject"):
+                detail["subject"] = str(att.receipt["subject"])[:200]
+            out.append(
+                nlog_svc.Entry(
+                    time=started,
+                    stage=stage,
+                    **self._chan(cid, channels),
+                    **base,
+                    **fields,
+                    detail=detail or None,
+                )
+            )
+        return out
 
 
 def _problem_branch(r: Any, now: datetime, in_maint: bool, in_flap: bool) -> str | None:
@@ -1475,6 +1793,8 @@ async def apply_event(
     min_due: datetime | None = None,
     hold_log: holds.HoldLog | None = None,
     parent_name: str | None = None,
+    notif: list[nlog_svc.Entry] | None = None,
+    unmatched: bool = True,
 ) -> set[int]:
     """The `status_change` table of docs/data-model.md: upsert/suspend/delete the sensor's
     alert_state rows for event E (sensor X, new status S, time t).
@@ -1500,6 +1820,7 @@ async def apply_event(
             await session.execute(
                 text(
                     "SELECT s.rule_id, s.status, cardinality(s.notified_channel_ids) AS n, "
+                    "s.due_at, s.primary_sent_at, "
                     "s.escalated_at, s.escalation_due_at, s.problem_since, s.sending_since, "
                     "s.incident_id, s.incident_hold, s.hold_reason, s.hold_since, "
                     "r.name AS rule_name, "
@@ -1513,6 +1834,46 @@ async def apply_event(
         ).all()
     }
     changed = await _incident_hooks(session, event, t, rows, min_due)
+    old = event.get("old_status")
+
+    def skip(reason: str, stage: str, rule: Any = None, **detail: Any) -> None:
+        """[notif-log] a decision not to send, buffered (written with the next pass)."""
+        if notif is None:
+            return
+        notif.append(
+            nlog_svc.Entry(
+                time=t,
+                outcome="skipped",
+                stage=stage,
+                reason=reason,
+                rule_id=int(rule[0]) if rule else None,
+                rule_name=str(rule[1]) if rule else None,
+                sensor_id=int(sid),
+                sensor_name=event.get("sensor_name"),
+                device_id=event.get("device_id"),
+                device_name=event.get("device_name"),
+                old_status=old,
+                new_status=status,
+                severity=severity,
+                event_id=eid,
+                detail={k: v for k, v in detail.items() if v is not None} or None,
+            )
+        )
+
+    async def covering() -> list[Any]:
+        """Every rule whose scope covers the sensor (enabled or not)."""
+        return list(
+            (
+                await session.execute(
+                    text(
+                        "SELECT id, name, enabled, on_statuses, severities, delay_s, "
+                        "escalation_after_s, escalation_channel_ids FROM alert_rules "
+                        "WHERE scope_mode = 'all' OR alert_rule_covers(id, :s) ORDER BY id"
+                    ),
+                    {"s": sid},
+                )
+            ).all()
+        )
 
     def held(rule: Any, reason: str, until: datetime) -> None:
         if hold_log is not None:
@@ -1532,18 +1893,36 @@ async def apply_event(
             )
 
     if status in PROBLEM:
-        rules = (
-            await session.execute(
-                text(
-                    "SELECT id, name, delay_s, escalation_after_s, escalation_channel_ids "
-                    "FROM alert_rules WHERE enabled "
-                    "AND (scope_mode = 'all' OR alert_rule_covers(id, :s)) "
-                    "AND :st = ANY(on_statuses) AND (CAST(:sev AS text) IS NULL "
-                    "OR cardinality(severities) = 0 OR CAST(:sev AS text) = ANY(severities))"
-                ),
-                {"s": sid, "st": status, "sev": severity},
-            )
-        ).all()
+        # [notif-log] every covering rule in one query (was: only the matching ones); the
+        # matching is the same as the former SQL filter: enabled, the status in on_statuses,
+        # no severity / no severity filter / the severity listed
+        rules = []
+        cover = await covering()
+        for rule in cover:
+            if not rule.enabled:
+                skip("rule_disabled", "problem", (rule.id, rule.name))
+            elif status not in list(rule.on_statuses or []):
+                skip(
+                    "status_not_in_rule",
+                    "problem",
+                    (rule.id, rule.name),
+                    rule_statuses=list(rule.on_statuses or []),
+                )
+            elif (
+                severity is not None
+                and list(rule.severities or [])
+                and severity not in list(rule.severities or [])
+            ):
+                skip(
+                    "severity_filtered",
+                    "problem",
+                    (rule.id, rule.name),
+                    rule_severities=list(rule.severities or []),
+                )
+            else:
+                rules.append(rule)
+        if not cover and unmatched and old not in PROBLEM:
+            skip("no_matching_rule", "problem")
         matching = set()
         for rule in rules:
             matching.add(rule.id)
@@ -1668,18 +2047,58 @@ async def apply_event(
                 if rows[rid].hold_reason is not None and hold_log is not None:
                     hold_log.touch(sid, event.get("device_id"))
         return changed | await recount_collecting(session, rows)
+    if notif is not None and not rows:
+        # [notif-log] no row: no rule handled the problem. A recovery from a problem without
+        # any covering rule is `no_matching_rule`; a child that becomes unreachable because
+        # its parent is down is `dependency_parent_down` for every rule that would notify DOWN
+        if status == "up" and old in PROBLEM and unmatched and not await covering():
+            skip("no_matching_rule", "recovery")
+        elif status == "unreachable" and old != "unreachable":
+            for rule in await covering():
+                if rule.enabled and "down" in list(rule.on_statuses or []):
+                    skip(
+                        "dependency_parent_down",
+                        "problem",
+                        (rule.id, rule.name),
+                        parent=parent_name,
+                    )
     for rid, row in rows.items():
         key = {"r": rid, "s": sid}
+        ref = (rid, row.rule_name)
         if row.hold_reason is not None and hold_log is not None:
             hold_log.touch(sid, event.get("device_id"))
         sending = row.sending_since is not None and row.sending_since > t - timedelta(
             seconds=SENDING_STALE_S
         )
+        if status == "unreachable" and row.status in PROBLEM and not row.n and not sending:
+            # [notif-log] the problem was never sent (e.g. held for the parent's re-check)
+            skip("dependency_parent_down", "problem", ref, parent=parent_name)
         if not row.n and not sending:
+            if status == "up" and row.status in PROBLEM:
+                # [notif-log] the problem was never sent, so neither is its recovery
+                if row.incident_hold:
+                    skip(
+                        "held_by_grouping",
+                        "recovery",
+                        ref,
+                        incident_id=row.incident_id,
+                        ended="recovered_before_decision",
+                    )
+                elif row.due_at is not None and row.due_at > t and row.primary_sent_at is None:
+                    skip("delay_not_elapsed_then_recovered", "recovery", ref, until=iso(row.due_at))
+                else:
+                    skip("problem_not_notified", "recovery", ref)
             await session.execute(
                 text("DELETE FROM alert_state WHERE rule_id = :r AND sensor_id = :s"), key
             )
         elif status == "up":
+            if not (row.enabled and "up" in list(row.on_statuses or [])):
+                skip(  # [notif-log] the problem was sent; its recovery is not
+                    "rule_disabled" if not row.enabled else "status_not_in_rule",
+                    "recovery",
+                    ref,
+                    rule_statuses=None if not row.enabled else list(row.on_statuses or []),
+                )
             if row.enabled and "up" in list(row.on_statuses or []):
                 await session.execute(
                     text(

@@ -483,23 +483,43 @@ class NoteWorker:
             from netmon.services import settings as settings_svc
 
             smtp = await settings_svc.get(session, "smtp")
+        from netmon.services import notification_log as nlog_svc
+
+        entries: list[nlog_svc.Entry] = []  # [notif-log]
         for r in rows:
             ref = common.jsonb(r.ref) or {}
             from netmon.services import secretbox
 
             cfg = secretbox.open_channel(r.channel_type, r.channel_id, common.jsonb(r.config))
-            try:
+
+            async def one(cfg: dict[str, Any] = cfg, ref: dict[str, Any] = ref, r: Any = r) -> str:
                 if r.channel_type == "telegram":
-                    st = await self._telegram(cfg, ref, note, lang)
-                elif r.channel_type == "teams":
+                    return await self._telegram(cfg, ref, note, lang)
+                if r.channel_type == "teams":
                     await self._teams(cfg, teams_card(title, note, url, lang))
-                    st = "sent"
-                else:
-                    await self._email(smtp, ref, note, lang)
-                    st = "replied"
-            except Exception as exc:  # noqa: BLE001
+                    return "sent"
+                await self._email(smtp, ref, note, lang)
+                return "replied"
+
+            started = self.rt.clock.now()
+            att = await nlog_svc.attempt(one)
+            entries.append(
+                nlog_svc.Entry(
+                    time=started,
+                    stage="ai_note",
+                    channel_id=int(r.channel_id),
+                    channel_type=r.channel_type,
+                    **att.fields(nlog_svc.channel_secrets(cfg, smtp)),
+                    detail={"delivery": att.receipt} if att.ok else None,
+                )
+            )
+            if att.ok:
+                st = str(att.receipt)
+            else:
                 log.info(
-                    "AI note delivery via channel %s failed: %s", r.channel_id, type(exc).__name__
+                    "AI note delivery via channel %s failed: %s",
+                    r.channel_id,
+                    type(att.exc).__name__,
                 )
                 st = "failed"
             out[r.channel_id] = st
@@ -510,6 +530,7 @@ class NoteWorker:
                         {"s": st if st != "failed" else "skipped:delivery_failed", "i": r.id},
                     )
                     await session.commit()
+        await nlog_svc.log_entries(self.rt, entries)
         return out
 
     async def _tg_call(self, token: str, method: str, body: dict[str, Any]) -> Any:

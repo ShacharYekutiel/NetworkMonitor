@@ -54,6 +54,9 @@ from netmon.api import (  # [3]
     topology,
     ws,
 )
+from netmon.api import (
+    notification_log as notification_log_api,  # [notif-log]
+)
 from netmon.api import settings as settings_api
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
@@ -242,6 +245,7 @@ def create_app(
         device_incidents.router,  # [grouping]
         dashboard.router,
         alerting.router,
+        notification_log_api.router,  # [notif-log]
         settings_api.router,
         discovery.router,
         conn_profiles.router,  # [profiles] admin only

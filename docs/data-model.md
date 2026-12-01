@@ -36,6 +36,8 @@ Sections marked **[existing]** (existing problems when an alert rule is created 
 Sections marked **[scope]** (multi-sensor alert rule scope, release 1.8.0: all sensors, or chosen sensors / sensor
 types / groups / devices) are in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope-release-180), migration
 `0025`.
+Sections marked **[notif-log]** (the notification send log, release 1.8.0) are in
+[§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -5989,3 +5991,145 @@ DDL, identical in TimescaleDB and plain PostgreSQL mode, idempotent, no settings
   **disabled**, its name truncated to 102 characters and suffixed ` [scope lost in downgrade]` — never widened to
   all sensors (an older release reads `sensor_id` NULL as global). `all` rules are unchanged. Then the functions,
   tables and columns are dropped.
+
+---
+
+# [notif-log] Notification send log (release 1.8.0)
+
+API: [api.md § [notif-log]](api.md#notif-log-notification-send-log). Code: `netmon/services/notification_log.py`
+(entries, redaction, error classes, batch insert), the decision points in `netmon/alerts/engine.py` and
+`netmon/alerts/incidents.py`, the other senders listed below.
+
+## [notif-log] `notification_log` (migration `0026`)
+
+A **plain table in both modes** (like its neighbours `events` and `audit_log`; not a hypertable). No foreign keys:
+ids and names are snapshots, so a row survives the deletion of its channel / rule / sensor / device.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| time | timestamptz NOT NULL | decision / attempt start (engine clock) |
+| outcome | text NOT NULL | CHECK `IN ('sent','failed','skipped')` |
+| stage | text NOT NULL | api.md `NotificationLogStage` |
+| reason | text NULL | CHECK: set exactly when `outcome = 'skipped'` |
+| channel_id, channel_name, channel_type | integer / text / text NULL | snapshot |
+| rule_id, rule_name | integer / text NULL | snapshot |
+| sensor_id, sensor_name | integer / text NULL | snapshot |
+| device_id, device_name | integer / text NULL | snapshot |
+| old_status, new_status, severity | text NULL | the status change the message is about (severity: null while the feature is OFF) |
+| duration_ms | integer NULL | sent / failed |
+| transport_status | text NULL | `HTTP 204`, `ok`, `250`, `HTTP 500`, `550` … |
+| error_class, error | text NULL | failed: class and redacted text (≤ 300 chars) |
+| attempt | smallint NOT NULL DEFAULT 1 | the engine does not retry a failed send: always 1 |
+| will_retry | boolean NOT NULL DEFAULT false | always false today |
+| incident_id | bigint NULL | [grouping] device incident |
+| event_id | bigint NULL | the status-change event of an engine row |
+| detail | jsonb NULL | api.md table of keys |
+
+Indexes: `(time DESC, id DESC)`; `(channel_id, time DESC)` plus two partial ones for `outcome = 'sent'` / `'failed'`
+(channel last send / last error); `(rule_id, time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`,
+`(incident_id)` where not null.
+
+Settings keys (code defaults, no rows): `notification_log_retention_days` (1–365, default 30) and
+`notification_log_unmatched` (default true). Retention: the daily retention job (`services/retention.py`) deletes rows
+older than the period in batches of 20 000. Downgrade drops the table and the two settings rows.
+
+## [notif-log] What is stored, what is not
+
+Stored: outcome, stage, reason, the snapshots above, statuses, duration, the target's answer (status code / SMTP
+reply code / Telegram `ok`), an error class and a short redacted error text, the email subject (`detail.subject`).
+**Never stored**: webhook / Teams URLs, bot tokens, header values, SMTP password, message bodies, recipients.
+`redact()`: the channel's own secret values (URL, bot token, header values, SMTP password) → `<secret removed>`; every
+`scheme://…` → `scheme://host/…` (userinfo, path and query dropped); the assistant's generic secret patterns
+(`netmon.assistant.redact.redact_secrets`); control characters removed; cut to 300 characters. The `502` message of
+the channel test is the same redacted text. (The `notification` events written on a failure keep their 2b-1 text.)
+
+The senders note the target's answer through a context variable (`note_transport`) so no sender's return value
+changed: webhook / Teams `HTTP <code>`, Telegram `ok` or `HTTP <code>`, email `250` after the message was accepted;
+an SMTP error's reply code comes from the exception.
+
+## [notif-log] Decision points (every branch where a notification is not sent)
+
+Status-change path (`apply_event`, rows **buffered** in the engine and written with its next pass):
+
+| Branch | Logged as |
+|---|---|
+| change into down / warning, no rule covers the sensor at all (`notification_log_unmatched`) | `no_matching_rule` (stage problem; only when the old status was not a problem) |
+| a covering rule is disabled | `rule_disabled` per rule |
+| the status is not in a covering rule's `on_statuses` | `status_not_in_rule` per rule (also down → warning for a rule on `down` only) |
+| [severity] the rule's severities exclude the event's | `severity_filtered` per rule |
+| recovery to up from down / warning, no row and no covering rule (`notification_log_unmatched`) | `no_matching_rule` (stage recovery) |
+| recovery of a row whose problem was never sent: still inside the rule delay (or the parent re-check hold) | `delay_not_elapsed_then_recovered` (stage recovery) |
+| … held for a collecting device incident | `held_by_grouping`, `detail.ended = "recovered_before_decision"` |
+| … skipped earlier for another reason | `problem_not_notified` |
+| recovery of a sent problem, rule disabled or `up` not in `on_statuses` (row deleted) | `rule_disabled` / `status_not_in_rule` (stage recovery) |
+| the sensor becomes `unreachable` (parent down): a pending, never-sent problem row | `dependency_parent_down` |
+| … no row, a covering enabled rule notifies `down` | `dependency_parent_down` per rule |
+
+Due-time path (`_claim` / `_plan`, written in the claim transaction):
+
+| Branch | Logged as |
+|---|---|
+| problem due, rule no longer active (`_active`) | `rule_disabled` / `not_in_rule_scope` / `status_not_in_rule` |
+| problem due, acknowledged | `acknowledged` |
+| problem due, device in maintenance | `maintenance` (`detail.window`, `until`) |
+| problem due, port flapping hold-down | `flapping` |
+| problem due, the rule has no channel | `rule_has_no_channels` |
+| escalation due: maintenance / flapping / acknowledged / inactive | `maintenance` / `flapping` / `acknowledged` / inactive reason (stage escalation) |
+| reminder due: maintenance / flapping (rescheduled) | `maintenance` / `flapping` (stage reminder) |
+| reminder due: acknowledged / inactive (reminders stop) | `acknowledged` / inactive reason (stage reminder) |
+| recovery of a member: a channel the incident's recovery covers (G5) | `covered_by_incident` per channel |
+| G1 hold for the decision (W > 0, once per hold) | `held_by_grouping` (`detail.incident_id`, `until`, `window_s`) |
+| G1 join: channel the incident already told | `joined_incident` per channel |
+| G1 join on an acknowledged incident: the other channels | `acknowledged` per channel |
+| G2.1 decision in maintenance: held rows | `maintenance` |
+| G2.3 held row no longer valid (inactive / acknowledged / flapping) | its reason |
+| G2.5 / G2.2 release: valid rows | sent individually; their `problem` rows carry `detail.released_from_incident` / `release_reason` |
+| G2.5 / G2.2 release: rows not sendable (maintenance / invalid) | `maintenance` / its reason |
+| G2.6 grouped message: a held row's rule channel that is disabled | `channel_disabled` per channel; rule without channels: `rule_has_no_channels` |
+
+Send phase (`_send_all`, written with the results):
+
+| Branch | Logged as |
+|---|---|
+| the channel is disabled / deleted (rows' rule or escalation channels) | `channel_disabled` / `channel_deleted` per channel |
+| another rule already told this channel about this problem (persisted `alert_state`) | `dedupe_same_channel` (`detail.other_rule_id`, `other_rule_name`) |
+| two rules of the same pass, same sensor, stage and channel | `dedupe_same_channel` for the second |
+| the same message key was already attempted by this process (`_sent`) | `already_attempted` (`detail.previous_ok`) |
+| every attempt | `sent` / `failed` with the transport fields |
+
+Other senders (written by the sender in its own transaction, or with its events):
+
+| Sender | Stage | Rows |
+|---|---|---|
+| channel test button | `test` | one sent / failed |
+| [existing] "send one summary" | `existing_problems` | one per rule channel: sent / failed / `channel_disabled` / `channel_deleted` (the "notify as new" option goes through the engine: `problem` rows) |
+| [2a] discovery new hosts | `discovery` | per profile channel |
+| [3] report delivery | `report` | per `channel:` target (direct `email:` addresses are not channels and are not logged) |
+| [3b] syslog digest | `digest` | per `channel:` target (direct addresses not logged) |
+| [3b] AI note follow-up | `ai_note` | per note target |
+
+**Not logged** (no message was due, so there is no decision to explain): rows waiting for their delay, the parent
+re-check or the maintenance tracker's first evaluation (the hold is visible as `PendingNotification` /
+`notification_held`); a row whose recovery is pending when the sensor fails again (the new problem replaces it); an
+incident summary that is not needed because every member was announced individually (T6); the G6 update and the
+incident recovery when no channel / condition applies; the chat-acknowledge replies (not notifications); the
+`[if-noise]` debounce / flapping collapse of the event log (it never changes alert timing, api.md [if-noise]).
+There is no "edge port muted" decision in the code: port importance decides whether a trap / link-down **event
+sensor** changes status at all, before the engine.
+
+## [notif-log] Volume
+
+- `sent` / `failed`: one row per message and channel (always).
+- `skipped`: only where a rule or channel was a candidate (one row per (rule, sensor) decision, or per channel for
+  channel-level reasons); `no_matching_rule` only without any covering rule, only for changes into down / warning
+  and back to up, only while `notification_log_unmatched` is true.
+- Batching: the status-change path appends to an in-memory buffer (`AlertEngine._log_buf`) after its commit; the
+  next pass writes the buffer and its own decisions with **one** `INSERT … SELECT FROM jsonb_to_recordset(...)` in
+  the claim transaction (a pass that claims nothing writes the buffer in one statement of its own); the send phase's
+  rows are one more statement in the results transaction. A mass outage of N sensors therefore adds one insert per
+  pass, not N round trips. The covering-rules query replaces the former matching query for problem changes (same
+  matching, done in Python); recoveries without a row and changes to `unreachable` without a row run it once (only
+  then). A crash loses at most the buffered rows since the last pass; a failed log write is logged and never fails a
+  send (savepoint).
+- WebSocket: one admin-only `notification_log.created` per written batch.

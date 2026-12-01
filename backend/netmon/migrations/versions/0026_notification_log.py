@@ -55,7 +55,8 @@ UPGRADE = [
         incident_id bigint NULL,
         event_id bigint NULL,
         detail jsonb NULL,
-        CONSTRAINT notification_log_reason_check CHECK ((outcome = 'skipped') = (reason IS NOT NULL))
+        CONSTRAINT notification_log_reason_check
+            CHECK ((outcome = 'skipped') = (reason IS NOT NULL))
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_notification_log_time ON notification_log (time DESC, id DESC)",

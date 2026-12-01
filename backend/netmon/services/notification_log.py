@@ -285,8 +285,14 @@ def classify(exc: BaseException) -> tuple[str, str | None]:
     if any(isinstance(e, EgressBlocked) for e in chain) or "blocked target:" in msgs:
         return "egress_blocked", status
     if (
-        any(isinstance(e, (httpx.TimeoutException, TimeoutError, asyncio.TimeoutError)) for e in chain)
-        or (aiosmtplib is not None and any(isinstance(e, aiosmtplib.SMTPTimeoutError) for e in chain))
+        any(
+            isinstance(e, (httpx.TimeoutException, TimeoutError, asyncio.TimeoutError))
+            for e in chain
+        )
+        or (
+            aiosmtplib is not None
+            and any(isinstance(e, aiosmtplib.SMTPTimeoutError) for e in chain)
+        )
         or "timed out" in msgs
     ):
         return "timeout", status
@@ -323,9 +329,12 @@ def classify(exc: BaseException) -> tuple[str, str | None]:
         return "tls", status
     if any(isinstance(e, socket.gaierror) for e in chain) or any(w in msgs for w in _DNS):
         return "dns", status
-    if any(isinstance(e, ConnectionRefusedError) for e in chain) or any(
-        isinstance(e, OSError) and e.errno in (errno.ECONNREFUSED, 10061) for e in chain
-    ) or "connection refused" in msgs or "connect call failed" in msgs:
+    if (
+        any(isinstance(e, ConnectionRefusedError) for e in chain)
+        or any(isinstance(e, OSError) and e.errno in (errno.ECONNREFUSED, 10061) for e in chain)
+        or "connection refused" in msgs
+        or "connect call failed" in msgs
+    ):
         return "connection_refused", status
     if "not configured" in msgs or "no bot token" in msgs or "url configured" in msgs:
         return "not_configured", status
