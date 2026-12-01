@@ -526,7 +526,7 @@ export function SendLogSection({
     {
       id: 'time',
       ...head('time', t('sendLog.col.time')),
-      width: 120,
+      width: 100,
       title: (r) => formatDateTime(r.time),
       cell: (r) => (
         <time dateTime={r.time} className="num" data-testid="sendlog-time">
@@ -537,13 +537,13 @@ export function SendLogSection({
     {
       id: 'outcome',
       ...head('outcome', t('sendLog.col.outcome')),
-      width: 110,
+      width: 100,
       cell: (r) => <OutcomeTag outcome={r.outcome} />,
     },
     {
       id: 'channel',
       ...head('channel', t('sendLog.col.channel')),
-      width: 150,
+      width: 140,
       title: (r) => r.channel?.name,
       cell: (r) =>
         r.channel ? (
@@ -557,7 +557,7 @@ export function SendLogSection({
     {
       id: 'rule',
       ...head('rule', t('sendLog.col.rule')),
-      width: 150,
+      width: 140,
       title: (r) => r.rule?.name,
       cell: (r) =>
         r.rule ? (
@@ -571,21 +571,21 @@ export function SendLogSection({
     {
       id: 'target',
       ...head('target', t('sendLog.col.target')),
-      width: 190,
+      width: 170,
       title: (r) => [r.device?.name, r.sensor?.name].filter(Boolean).join(' › ') || undefined,
       cell: (r) => <Target r={r} />,
     },
     {
       id: 'what',
       ...head('what', t('sendLog.col.what')),
-      width: 180,
+      width: 160,
       title: (r) => whatText(t, r),
       cell: (r) => <span data-testid="sendlog-what">{whatText(t, r)}</span>,
     },
     {
       id: 'details',
       ...head('details', t('sendLog.col.details')),
-      minWidth: 200,
+      minWidth: 180,
       title: (r) => detailsText(t, r),
       cell: (r) => <DetailsCell r={r} />,
     },
@@ -594,7 +594,7 @@ export function SendLogSection({
       label: t('sendLog.col.actions'),
       pin: 'end',
       fixed: true,
-      width: 104,
+      width: 96,
       cell: (r) => (
         <Button
           size="sm"

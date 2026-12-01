@@ -76,6 +76,9 @@ async function ctxPage(
   await expect(page.locator('html')).toHaveAttribute('dir', o.lang === 'he' ? 'rtl' : 'ltr');
   return page;
 }
+/** The log's entries: table rows, or cards when the container is narrower than the table. */
+const logItems = (page: Page) => page.locator('[data-testid="sendlog-row"], [data-testid="sendlog-card"]');
+
 async function shot(page: Page, name: string) {
   mkdirSync(SHOTS, { recursive: true });
   await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
@@ -151,7 +154,7 @@ test('1 the rule fires: Sent and Failed rows per channel, the disabled rule is N
   await expect(tab).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('sendlog-intro')).toHaveText(T('sendLog.intro'));
   await expect(page.getByTestId('sendlog-filter-sensor')).toContainText(sensorName);
-  const rows = page.getByTestId('sendlog-row');
+  const rows = logItems(page);
   const sent = rows.filter({ hasText: chName.ok }).filter({ has: page.locator('[data-outcome="sent"]') }).first();
   await expect(sent).toBeVisible();
   await expect(sent.getByTestId('sendlog-outcome')).toHaveText('Sent');
@@ -205,9 +208,9 @@ test('1 the rule fires: Sent and Failed rows per channel, the disabled rule is N
 
 test('2 channel Test writes a row that appears live; the channel row offers its log', async ({ page }) => {
   await loginViaApi(page, undefined, `/notifications?tab=log&log_channel=${ch.ok}`);
-  await expect(page.getByTestId('sendlog-row').first()).toBeVisible();
+  await expect(logItems(page).first()).toBeVisible();
   await markDocument(page);
-  const tests = page.getByTestId('sendlog-row').filter({ has: page.getByTestId('sendlog-what').getByText('Test', { exact: true }) });
+  const tests = logItems(page).filter({ has: page.getByTestId('sendlog-what').getByText('Test', { exact: true }) });
   const before = await tests.count();
   await api.post(`/api/notification-channels/${ch.ok}/test`);
   await expect(tests).toHaveCount(before + 1, { timeout: 20_000 });
@@ -219,20 +222,20 @@ test('2 channel Test writes a row that appears live; the channel row offers its 
   await page.getByTestId('channel-row').filter({ hasText: chName.bad }).getByTestId('channel-show-log').click();
   await expect(page).toHaveURL(new RegExp(`tab=log.*log_channel=${ch.bad}`));
   await expect(page.getByTestId('sendlog-filter-channel')).toHaveValue(String(ch.bad));
-  const rows = page.getByTestId('sendlog-row');
+  const rows = logItems(page);
   await expect(rows.first()).toBeVisible();
   for (const name of await rows.getByTestId('sendlog-channel').allInnerTexts()) expect(name).toBe(chName.bad);
   // and from a rule
   await page.getByRole('tab', { name: 'Rules', exact: true }).click();
   await page.getByTestId('rule-row').filter({ hasText: ruleName.off }).getByTestId('rule-show-log').click();
   await expect(page).toHaveURL(new RegExp(`log_rule=${rule.off}`));
-  await expect(page.getByTestId('sendlog-row').first().getByTestId('sendlog-outcome')).toHaveText('Not sent');
+  await expect(logItems(page).first().getByTestId('sendlog-outcome')).toHaveText('Not sent');
 });
 
 test('3 filters: outcome toggles, free text, time range; empty for a filter', async ({ page }) => {
   // one channel: the outcome counts are that channel's (a sensor filter has no counts: the summary cannot apply it)
   await loginViaApi(page, undefined, `/notifications?tab=log&log_channel=${ch.bad}`);
-  const rows = page.getByTestId('sendlog-row');
+  const rows = logItems(page);
   await expect(rows.first()).toBeVisible();
   // only "Failed": untick Sent and Not sent
   const toggles = page.getByTestId('sendlog-filter-outcome');
@@ -240,7 +243,7 @@ test('3 filters: outcome toggles, free text, time range; empty for a filter', as
   await toggles.getByRole('checkbox', { name: /^Not sent/ }).uncheck();
   await expect(page).toHaveURL(/log_outcome=failed/);
   await expect(rows.first()).toBeVisible();
-  for (const o of await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-outcome')))) expect(o).toBe('failed');
+  for (const o of await rows.getByTestId('sendlog-outcome').evaluateAll((els) => els.map((e) => e.getAttribute('data-outcome')))) expect(o).toBe('failed');
   await expect(page.getByTestId('sendlog-count-failed')).toHaveText(/^\d+$/);
   await shot(page, 'filters-en');
   // free text that matches nothing → the "no rows for the filter" state
@@ -268,7 +271,7 @@ test('4 recovery, the sensor page link, the four tabs in en and he (light / dark
   const p0 = await ctxPage(browser, { path: `/sensors/${sensorId}` });
   await p0.getByTestId('send-log-link').click();
   await expect(p0).toHaveURL(new RegExp(`tab=log.*log_sensor=${sensorId}`));
-  await expect(p0.getByTestId('sendlog-row').first()).toBeVisible();
+  await expect(logItems(p0).first()).toBeVisible();
   await p0.goto(`/devices/${deviceId}`);
   await expect(p0.getByTestId('send-log-link')).toHaveAttribute('href', new RegExp(`log_device=${deviceId}`));
   await p0.context().close();
@@ -279,7 +282,7 @@ test('4 recovery, the sensor page link, the four tabs in en and he (light / dark
       await expect(p.getByRole('tab', { name: T(`notifications.tab.${t}`, {}, lang), exact: true })).toHaveAttribute('aria-selected', 'true');
       await expect(p.getByRole('heading', { level: 1, name: T('notifications.title', {}, lang) })).toBeVisible();
       if (t === 'grouping') await expect(p.getByTestId('alert-grouping-settings')).toBeVisible();
-      if (t === 'log') await expect(p.getByTestId('sendlog-row').first()).toBeVisible();
+      if (t === 'log') await expect(logItems(p).first()).toBeVisible();
       if (t === 'channels') await expect(p.getByTestId('channel-row').first()).toBeVisible();
       if (t === 'rules') await expect(p.getByTestId('rule-row').first()).toBeVisible();
       if (t !== 'channels') await noSecret(p, `${lang} ${t}`);
@@ -290,14 +293,14 @@ test('4 recovery, the sensor page link, the four tabs in en and he (light / dark
   // the log, dark, en + he, desktop
   for (const lang of ['en', 'he'] as const) {
     const p = await ctxPage(browser, { lang, dark: true, path: `/notifications?tab=log&log_sensor=${sensorId}` });
-    await expect(p.getByTestId('sendlog-row').first()).toBeVisible();
+    await expect(logItems(p).first()).toBeVisible();
     await shot(p, `log-${lang}-dark-desktop`);
     await p.context().close();
   }
   const ph = await ctxPage(browser, { lang: 'he', path: `/notifications?tab=log&log_sensor=${sensorId}` });
-  await expect(ph.getByTestId('sendlog-row').first()).toBeVisible();
+  await expect(logItems(ph).first()).toBeVisible();
   await shot(ph, 'log-he-light-desktop');
-  await ph.getByTestId('sendlog-row').filter({ has: ph.locator('[data-outcome="failed"]') }).first().getByTestId('sendlog-open').click();
+  await logItems(ph).filter({ has: ph.locator('[data-outcome="failed"]') }).first().getByTestId('sendlog-open').click();
   await expect(ph.getByTestId('sendlog-detail-errorclass').locator('dd')).toHaveText(T('sendLog.errorClass.connection_refused', {}, 'he'));
   await shot(ph, 'failed-row-details-he');
   await ph.context().close();
