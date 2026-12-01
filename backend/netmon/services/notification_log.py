@@ -239,6 +239,13 @@ def redact(value: Any, secrets: Iterable[str] = ()) -> str:
     return s
 
 
+def failure_event_text(channel_name: Any, error: Any, secrets: Iterable[str] = ()) -> str:
+    """The message of the `notification` event written when a send attempt failed: worded as
+    a failed attempt, the error redacted like the send log (events are readable by viewers)."""
+    err = redact(str(error or "") or "error", secrets) or "error"
+    return f"Notification to {channel_name} failed (not delivered): {err}"[:1000]
+
+
 # ---------------------------------------------------------------- error classes
 _HTTP = re.compile(r"\bHTTP (\d{3})\b")
 _DNS = (

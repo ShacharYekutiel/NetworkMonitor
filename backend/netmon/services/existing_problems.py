@@ -772,7 +772,12 @@ async def run_summary(
             if err is not None:
                 written.append(
                     await events_svc.add_event(
-                        session, "notification", f"{c['name']}: {err}"[:1000], time=now
+                        session,
+                        "notification",
+                        nlog_svc.failure_event_text(
+                            c["name"], err, nlog_svc.channel_secrets(c["config"], cfg["smtp"])
+                        ),
+                        time=now,
                     )
                 )
         try:  # [notif-log] in the same transaction as the events

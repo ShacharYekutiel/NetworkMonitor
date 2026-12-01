@@ -869,7 +869,14 @@ class ScanRunner:
             if not att.ok:
                 exc = att.exc
                 log.warning("Discovery notification via %s failed: %s", ch.name, exc)
-                await events_svc.write_notification_event(self.rt, f"{ch.name}: {exc}"[:1000])
+                await events_svc.write_notification_event(
+                    self.rt,
+                    nlog_svc.failure_event_text(
+                        ch.name,
+                        str(exc) or type(exc).__name__,
+                        nlog_svc.channel_secrets(channel["config"], cfg["smtp"]),
+                    ),
+                )
         await nlog_svc.log_entries(self.rt, entries)
 
     async def _write_discovery_event(self, message: str) -> int | None:

@@ -830,3 +830,42 @@ async def test_grouping_join_and_recovery_covered_by_incident(
     sent = await rows(rt, stage="incident_recovery")
     assert sorted(r["channel_name"] for r in sent) == ["mail", "tg"]
     assert all(r["outcome"] == "sent" and r["incident_id"] == inc["id"] for r in sent)
+
+
+@requires_db
+async def test_failure_event_is_redacted_and_reads_as_failed(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, solo: dict[str, Any]
+) -> None:
+    """The `notification` event of a failed attempt (readable by viewers) never carries the
+    webhook URL's token, and says the notification was not delivered."""
+    token = "T0kenInTheUrl9876"
+    url = f"https://hooks.example.com/services/{token}/x?sig={token}"
+    r = await admin.post(
+        "/api/notification-channels",
+        json={"name": "slack-ish", "type": "webhook", "config": {"url": url}},
+    )
+    assert r.status_code == 201, r.text
+    hook = r.json()["id"]
+
+    async def failing(channel: dict[str, Any], *_: Any) -> None:
+        # what an HTTP client error looks like: the full URL in the text
+        raise WebhookError(f"Client error '403 Forbidden' for url '{channel['config']['url']}'")
+
+    rt.alerts.sender = failing
+    await rule(admin, [hook])
+    await feed(rt, clock, solo["sid"], DOWN)
+    [ev] = await q(rt, "SELECT * FROM events WHERE kind = 'notification'")
+    assert token not in ev["message"] and "/services/" not in ev["message"]
+    assert ev["message"].startswith("Notification to slack-ish failed (not delivered): ")
+    assert "https://hooks.example.com/" in ev["message"] or "<secret removed>" in ev["message"]
+    r = await admin.get("/api/events", params={"kind": "notification"})
+    assert token not in r.text
+    # the discovery sender writes the same text
+    from netmon.discovery.runner import ScanRunner
+    from netmon.services import settings as settings_svc
+
+    async with rt.sessionmaker() as session:
+        cfg = await settings_svc.get_all(session)
+    await ScanRunner(rt).send_notifications([hook], {"scan_id": 1, "hosts": []}, cfg)
+    evs = await q(rt, "SELECT message FROM events WHERE kind = 'notification'")
+    assert len(evs) == 2 and all(token not in e["message"] for e in evs)

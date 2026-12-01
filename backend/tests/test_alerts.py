@@ -327,7 +327,9 @@ async def test_alert_rules_api_and_firing(
     receiver.status = 500
     await run(other["id"], DOWN)
     events = (await admin.get("/api/events", params={"kind": "notification"})).json()["items"]
-    assert len(events) == 1 and events[0]["message"].startswith("Ops hook:")
+    assert len(events) == 1 and events[0]["message"].startswith(
+        "Notification to Ops hook failed (not delivered): "
+    )
     receiver.status = 200
     r = await admin.post(
         "/api/notification-channels",

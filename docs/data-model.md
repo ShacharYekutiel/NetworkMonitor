@@ -6045,7 +6045,9 @@ reply code / Telegram `ok`), an error class and a short redacted error text, the
 `redact()`: the channel's own secret values (URL, bot token, header values, SMTP password) → `<secret removed>`; every
 `scheme://…` → `scheme://host/…` (userinfo, path and query dropped); the assistant's generic secret patterns
 (`netmon.assistant.redact.redact_secrets`); control characters removed; cut to 300 characters. The `502` message of
-the channel test is the same redacted text. (The `notification` events written on a failure keep their 2b-1 text.)
+the channel test is the same redacted text. The `notification` event written on a failed attempt (kind unchanged,
+readable by viewers) uses the same redaction and reads `Notification to <channel> failed (not delivered): <error>`
+(**changed** in 1.8.0; 1.7.0 wrote `<channel>: <raw error>`, which could contain the webhook URL with its token).
 
 The senders note the target's answer through a context variable (`note_transport`) so no sender's return value
 changed: webhook / Teams `HTTP <code>`, Telegram `ok` or `HTTP <code>`, email `250` after the message was accepted;

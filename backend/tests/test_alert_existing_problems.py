@@ -316,7 +316,7 @@ async def test_summary_failed_channel_and_nothing_to_send(
         ("tg", False),
     ]
     [failed] = await events(rt, "notification")
-    assert failed["message"] == "tg: boom"
+    assert failed["message"] == "Notification to tg failed (not delivered): boom"
     [sent] = await events(rt, "notification_sent")
     assert sent["message"].endswith("to mail; requested by admin")
 

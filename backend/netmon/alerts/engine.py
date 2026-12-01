@@ -1558,7 +1558,11 @@ class AlertEngine:
         extra = {"incident_id": r.incident_id} if isinstance(r, _IncRef) else {}
         await events_svc.write_notification_event(
             self.rt,
-            f"{channel['name']}: {exc}"[:1000],
+            nlog_svc.failure_event_text(
+                channel["name"],
+                str(exc) or type(exc).__name__,
+                nlog_svc.channel_secrets(channel.get("config"), cfg.get("smtp")),
+            ),
             sensor_id=r.sensor_id,
             device_id=r.device_id,
             group_id=r.gid,
