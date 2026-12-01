@@ -230,7 +230,8 @@ test('2 channel Test writes a row that appears live; the channel row offers its 
 });
 
 test('3 filters: outcome toggles, free text, time range; empty for a filter', async ({ page }) => {
-  await loginViaApi(page, undefined, `/notifications?tab=log&log_sensor=${sensorId}`);
+  // one channel: the outcome counts are that channel's (a sensor filter has no counts: the summary cannot apply it)
+  await loginViaApi(page, undefined, `/notifications?tab=log&log_channel=${ch.bad}`);
   const rows = page.getByTestId('sendlog-row');
   await expect(rows.first()).toBeVisible();
   // only "Failed": untick Sent and Not sent

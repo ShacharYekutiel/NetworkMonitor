@@ -523,7 +523,7 @@ export function SendLogSection({
       label: t('sendLog.col.actions'),
       pin: 'end',
       fixed: true,
-      width: 64,
+      width: 104,
       cell: (r) => (
         <Button
           size="sm"
@@ -547,8 +547,15 @@ export function SendLogSection({
     [list.data, view.sort, t, i18n.language],
   );
 
-  // custom range: the summary only knows "the last N hours", so no counts
-  const counts = filters.range === 'custom' ? {} : outcomeCounts(summary.data, filters.channelId);
+  // the summary counts per outcome (all, or one channel) over "the last N hours": no counts for a
+  // custom range or a filter it cannot apply (rule, device, sensor, text), so they never mislead
+  const summarizable =
+    filters.range !== 'custom' &&
+    !filters.ruleId &&
+    !filters.deviceId &&
+    !filters.sensorId &&
+    !filters.q.trim();
+  const counts = summarizable ? outcomeCounts(summary.data, filters.channelId) : {};
   const allOutcomes = !filters.outcomes.length;
   const toggleOutcome = (o: SendOutcome, on: boolean) => {
     const cur = allOutcomes ? SEND_OUTCOMES : filters.outcomes;

@@ -5627,7 +5627,7 @@
     "linkTitle": "Notifications sent and not sent for {{name}}"
   },
   "ruleTypeHint": {
-    "backup_one": "Configuration backup changes to Warning only after {{count}} failed attempt in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backup_one": "Configuration backup changes to Warning on the first failed attempt (and on a configuration change), and to Down when the device's SSH host key changes.",
     "backup_other": "Configuration backup changes to Warning only after {{count}} failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
     "backupNoN": "Configuration backup changes to Warning only after several failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
     "backupWhere": "Where the number of attempts is set",
