@@ -396,8 +396,33 @@ class AlertEngine:
             ", hold_reason = NULL, hold_since = NULL, hold_until = NULL" if holds.ENABLED else ""
         )
         device_id = None
+        entries: list[nlog_svc.Entry] = []
         async with self._lock:
             async with self.rt.sessionmaker() as session:
+                # [notif-log] problems whose notification was not sent yet are cancelled
+                now = self.rt.clock.now()
+                for x in await session.execute(
+                    text(
+                        "SELECT s.rule_id, r.name AS rule_name, s.sensor_id, se.name AS sname, "
+                        "se.device_id, d.name AS dname, s.status, s.event_id, s.incident_id, "
+                        "s.severity FROM alert_state s JOIN alert_rules r ON r.id = s.rule_id "
+                        "JOIN sensors se ON se.id = s.sensor_id "
+                        "JOIN devices d ON d.id = se.device_id WHERE s.sensor_id = :s "
+                        "AND s.status IN ('down','warning') AND s.primary_sent_at IS NULL "
+                        "AND (s.due_at IS NOT NULL OR s.incident_hold) ORDER BY s.rule_id"
+                    ),
+                    {"s": sensor_id},
+                ):
+                    entries.append(
+                        nlog_svc.Entry(
+                            time=now,
+                            outcome="skipped",
+                            stage="problem",
+                            reason="acknowledged",
+                            **{**nlog_svc.row_ref(x), "severity": x.severity},
+                            incident_id=x.incident_id,
+                        )
+                    )
                 res = await session.execute(
                     text(
                         "UPDATE alert_state SET due_at = NULL, escalation_due_at = NULL, "
@@ -423,7 +448,14 @@ class AlertEngine:
                         text("SELECT device_id FROM sensors WHERE id = :s"), {"s": sensor_id}
                     )
                 ).scalar()
+                try:
+                    async with session.begin_nested():
+                        await nlog_svc.write(session, entries)
+                except Exception:  # noqa: BLE001
+                    log.warning("Cannot write the notification log", exc_info=True)
+                    entries = []
                 await session.commit()
+        nlog_svc.publish(self.rt, entries)
         if res.rowcount or left_ids:
             log_ = holds.HoldLog(None)
             log_.touch(sensor_id, device_id)

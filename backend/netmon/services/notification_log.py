@@ -436,9 +436,11 @@ _INSERT = (
     + ", ".join(c for c, _ in _COLS)
     + ") SELECT "
     + ", ".join(f"x.{c}" for c, _ in _COLS)
-    + " FROM jsonb_to_recordset(CAST(:rows AS jsonb)) WITH ORDINALITY AS x("
+    + " FROM ROWS FROM (jsonb_to_recordset(CAST(:rows AS jsonb)) AS ("
     + ", ".join(f"{c} {t}" for c, t in _COLS)
-    + ", n bigint) ORDER BY x.n"
+    + ")) WITH ORDINALITY AS x("
+    + ", ".join(c for c, _ in _COLS)
+    + ", n) ORDER BY x.n"
 )
 
 
