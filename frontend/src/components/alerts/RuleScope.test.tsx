@@ -230,8 +230,13 @@ describe('[1.8.0] rule scope on the notifications page', () => {
       expect(within(dialog).getByTestId('scope-count').textContent).toBe('Applies to 1 sensor'),
     );
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    const patch = calls.find((c) => c.method === 'PATCH')!;
+    // (the tab choice may also be saved to the account: a PATCH of the preferences)
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PATCH' && c.url.startsWith('/api/alert-rules/'))).toBe(
+        true,
+      ),
+    );
+    const patch = calls.find((c) => c.method === 'PATCH' && c.url.startsWith('/api/alert-rules/'))!;
     expect((patch.body as { scope: AlertRuleScope }).scope).toEqual({
       mode: 'selected',
       sensor_ids: [120],
@@ -416,5 +421,35 @@ describe('[1.8.0] SearchMultiPicker', () => {
     expect(screen.queryByTestId('p-chip')).toBeNull();
     fireEvent.keyDown(box, { key: 'Escape' });
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('[1.8.0] Configuration backup with Down + Up: a warning about Warning, fixed in one click', async () => {
+    const base = routes([], () => 2);
+    mockFetch((m, url, body) =>
+      url === '/api/settings'
+        ? { status: 200, body: { config_backup_fail_threshold: 3 } }
+        : base(m, url, body),
+    );
+    await page();
+    fireEvent.click(await screen.findByRole('button', { name: /Add rule/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'Selected sensors' }));
+    expect(within(dialog).queryByTestId('rule-missed-status')).toBeNull();
+    const types = await within(dialog).findByTestId('scope-types');
+    fireEvent.click(within(types).getByRole('checkbox', { name: /Configuration backup/ }));
+    const warn = await within(dialog).findByTestId('rule-missed-status');
+    expect(warn.textContent).toContain(
+      'Failed backups and configuration changes put this sensor in Warning. This rule does not notify on Warning.',
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByTestId('rule-backup-hint').textContent).toContain(
+        'only after 3 failed attempts in a row',
+      ),
+    );
+    // nothing is ticked automatically
+    expect(within(dialog).getByRole('checkbox', { name: 'Warning' })).not.toBeChecked();
+    fireEvent.click(within(warn).getByTestId('rule-add-status'));
+    expect(within(dialog).getByRole('checkbox', { name: 'Warning' })).toBeChecked();
+    expect(within(dialog).queryByTestId('rule-missed-status')).toBeNull();
   });
 });

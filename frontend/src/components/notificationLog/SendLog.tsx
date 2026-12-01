@@ -377,7 +377,11 @@ export function SendLogSection({
 
   // the window ends "now", so it moves along: the key changes once a minute at most
   const [now, setNow] = useState(() => Date.now());
-  const query = useMemo(() => logQuery(filters, now), [params.toString(), now]); // eslint-disable-line react-hooks/exhaustive-deps
+  const paramKey = params.toString();
+  const query = useMemo(
+    () => logQuery(parseLogFilters(new URLSearchParams(paramKey)), now),
+    [paramKey, now],
+  );
   const list = useQuery({
     queryKey: qkLog.list(query),
     queryFn: () => logEndpoints.list(query),
