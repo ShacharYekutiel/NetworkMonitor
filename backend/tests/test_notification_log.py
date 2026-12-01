@@ -799,3 +799,34 @@ async def test_existing_problems_summary_rows(
         ("skipped", "channel_disabled", "tg", "new"),
     ]
     assert got[0]["detail"]["sensor_count"] == 1
+
+
+@requires_db
+async def test_grouping_join_and_recovery_covered_by_incident(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    mail, tg = await channel(admin, "mail"), await channel(admin, "tg")
+    _, ids = await lab(admin)
+    await rule(admin, [mail, tg])
+    for sid in ids.values():
+        await feed(rt, clock, sid, UP)
+    for n in ("Ping", "Port1", "HTTP"):
+        await feed(rt, clock, ids[n], DOWN)
+    await tick(rt, clock, 30)
+    [inc] = await q(rt, "SELECT id FROM device_incidents")
+    await tick(rt, clock, 20)
+    await feed(rt, clock, ids["Port2"], DOWN)  # joins the notified incident silently
+    joined = await rows(rt, reason="joined_incident")
+    assert sorted((r["sensor_id"], r["channel_name"]) for r in joined) == [
+        (ids["Port2"], "mail"),
+        (ids["Port2"], "tg"),
+    ]
+    assert {r["incident_id"] for r in joined} == {inc["id"]}
+    await tick(rt, clock, 60)
+    for n in ("Ping", "Port1", "HTTP", "Port2"):
+        await feed(rt, clock, ids[n], UP)
+    covered = await rows(rt, reason="covered_by_incident")
+    assert len(covered) == 8 and {r["stage"] for r in covered} == {"recovery"}
+    sent = await rows(rt, stage="incident_recovery")
+    assert sorted(r["channel_name"] for r in sent) == ["mail", "tg"]
+    assert all(r["outcome"] == "sent" and r["incident_id"] == inc["id"] for r in sent)
