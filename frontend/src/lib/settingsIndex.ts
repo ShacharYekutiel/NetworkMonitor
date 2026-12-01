@@ -412,6 +412,11 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       { labelKey: 'settings3.config_backup_min_versions' },
       { labelKey: 'settings3.config_backup_retention_days' },
       { labelKey: 'settings3.config_backup_fail_threshold' },
+      {
+        labelKey: 'settings3.config_backup_run_report',
+        hintKey: 'settings3.config_backup_run_reportHint',
+        terms: ['report', 'run', 'summary'],
+      },
       { labelKey: 'settings3.config_change_clear_min' },
       { labelKey: 'settings3.config_backup_mask_secrets' },
       { labelKey: 'settings3.config_change_alert' },

@@ -427,7 +427,7 @@ describe('[1.8.0] SearchMultiPicker', () => {
     const base = routes([], () => 2);
     mockFetch((m, url, body) =>
       url === '/api/settings'
-        ? { status: 200, body: { config_backup_fail_threshold: 3 } }
+        ? { status: 200, body: { config_backup_fail_threshold: 3, config_backup_run_report: true } }
         : base(m, url, body),
     );
     await page();
@@ -445,6 +445,10 @@ describe('[1.8.0] SearchMultiPicker', () => {
       expect(within(dialog).getByTestId('rule-backup-hint').textContent).toContain(
         'only after 3 failed attempts in a row',
       ),
+    );
+    // [backup-report] the run report is on: one short sentence about it
+    expect(within(dialog).getByTestId('rule-backup-hint').textContent).toContain(
+      'Failures of the same backup run arrive as one report.',
     );
     // nothing is ticked automatically
     expect(within(dialog).getByRole('checkbox', { name: 'Warning' })).not.toBeChecked();

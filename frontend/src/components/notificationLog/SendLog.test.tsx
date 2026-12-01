@@ -34,6 +34,7 @@ import {
   writeLogFilters,
 } from '../../lib/notificationLog';
 import { backupFailuresText, missedStatuses } from '../../lib/typeStatuses';
+import { settingsEntries } from '../../lib/settingsIndex';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -96,7 +97,7 @@ const REASONS = [
   'not_in_rule_scope', 'rule_has_no_channels', 'acknowledged', 'maintenance', 'flapping',
   'dependency_parent_down', 'held_by_grouping', 'joined_incident', 'covered_by_incident',
   'dedupe_same_channel', 'already_attempted', 'delay_not_elapsed_then_recovered',
-  'problem_not_notified', 'channel_disabled', 'channel_deleted',
+  'problem_not_notified', 'channel_disabled', 'channel_deleted', 'in_backup_run_report',
 ]; // prettier-ignore
 const ERROR_CLASSES = [
   'timeout', 'dns', 'tls', 'connection_refused', 'connection', 'http_4xx', 'http_5xx',
@@ -107,6 +108,7 @@ const STAGES = [
   'problem', 'recovery', 'escalation', 'reminder', 'incident_problem', 'incident_summary',
   'incident_escalation', 'incident_reminder', 'incident_update', 'incident_partial_recovery',
   'incident_recovery', 'test', 'existing_problems', 'discovery', 'report', 'digest', 'ai_note',
+  'backup_run_report', 'backup_run_recovery',
 ]; // prettier-ignore
 
 describe('[notif-log] texts and filters', () => {
@@ -463,6 +465,25 @@ describe('[1.8.0] config backup: statuses and failures', () => {
     ]);
     expect(missedStatuses(['config_backup'], ['down', 'warning', 'up'])).toEqual([]);
     expect(missedStatuses(['ping'], ['up'])).toEqual([]);
+  });
+
+  it('[backup-report] the run-report setting is searchable, labelled and explained in en and he', () => {
+    const e = settingsEntries().find((x) => x.labelKey === 'settings3.config_backup_run_report');
+    expect(e?.tab).toBe('backup');
+    for (const d of [en, he] as unknown as { settings3: Record<string, string> }[]) {
+      expect(d.settings3.config_backup_run_report).toBeTruthy();
+      expect(d.settings3.config_backup_run_reportHint).toBeTruthy();
+    }
+    expect(t('sendLog.stage.backup_run_report')).toBe('Backup run report');
+    expect(reasonText(t, 'in_backup_run_report')).toBe("Included in its backup run's report");
+  });
+
+  it('threshold 1 (the 1.8.0 default): the alert comes on the first failure, no "after" line', () => {
+    expect(backupFailuresText(t, 1, 1)).toBe('1 failed attempt in a row');
+    expect(t('ruleTypeHint.backup', { count: 1 })).toMatch(
+      /^Configuration backup changes to Warning on the first failed attempt/,
+    );
+    expect(t('ruleTypeHint.backup', { count: 3 })).toMatch(/after 3 failed attempts in a row/);
   });
 
   it('the failure line says when the alert comes; plurals in en and he', async () => {

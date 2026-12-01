@@ -192,7 +192,7 @@ export function BackupSettingsTab({ settings }: { settings: Settings }) {
           { key: 'config_backup_fail_threshold', min: 1, max: 10 },
           { key: 'config_change_clear_min', min: 5, max: 10080 },
         ]}
-        bools={['config_backup_mask_secrets', 'config_change_alert']}
+        bools={['config_backup_run_report', 'config_backup_mask_secrets', 'config_change_alert']}
       />
     </FeatureTab>
   );

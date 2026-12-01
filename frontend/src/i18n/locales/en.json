@@ -2813,7 +2813,9 @@
     "report_retention_days": "Keep report runs for (days)",
     "chatAckTitle": "Acknowledge from chat",
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
-    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)"
+    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
+    "config_backup_run_report": "One report per backup run",
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -5580,7 +5582,9 @@
       "discovery": "Discovery: new hosts",
       "report": "Report",
       "digest": "Daily syslog digest",
-      "ai_note": "AI note"
+      "ai_note": "AI note",
+      "backup_run_report": "Backup run report",
+      "backup_run_recovery": "Backup run recovery"
     },
     "reason": {
       "no_matching_rule": "No alert rule covers this sensor",
@@ -5601,7 +5605,8 @@
       "delay_not_elapsed_then_recovered": "It recovered before the rule's delay was over",
       "problem_not_notified": "The problem itself was not sent, so neither is its recovery",
       "channel_disabled": "The channel is disabled",
-      "channel_deleted": "The channel no longer exists"
+      "channel_deleted": "The channel no longer exists",
+      "in_backup_run_report": "Included in its backup run's report"
     },
     "errorClass": {
       "timeout": "No answer in time",
@@ -5639,6 +5644,7 @@
     },
     "missedGeneric": "{{type}} problems put the sensor in {{status}}.",
     "notNotified": "This rule does not notify on {{status}}.",
-    "add": "Also notify on {{status}}"
+    "add": "Also notify on {{status}}",
+    "backupRunReport": "Failures of the same backup run arrive as one report."
   }
 }

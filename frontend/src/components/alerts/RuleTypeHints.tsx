@@ -11,8 +11,8 @@ import { missedStatuses } from '../../lib/typeStatuses';
 import { Button } from '../ui';
 import { useScopeData } from './RuleScope';
 
-/** config_backup_fail_threshold, when this user may read the settings (admins); else null. */
-export function useFailThreshold(): number | null {
+/** The backup alert settings, when this user may read the settings (admins); else null. */
+export function useBackupAlertSettings(): { threshold: number; runReport: boolean } | null {
   const { isAdmin } = useAuth();
   const q = useQuery({
     queryKey: qk.settings,
@@ -20,9 +20,18 @@ export function useFailThreshold(): number | null {
     enabled: isAdmin,
     staleTime: 60_000,
   });
-  const v = (q.data as { config_backup_fail_threshold?: number } | undefined)
-    ?.config_backup_fail_threshold;
-  return typeof v === 'number' ? v : null;
+  const d = q.data as
+    { config_backup_fail_threshold?: number; config_backup_run_report?: boolean } | undefined;
+  if (typeof d?.config_backup_fail_threshold !== 'number') return null;
+  return {
+    threshold: d.config_backup_fail_threshold,
+    runReport: d.config_backup_run_report ?? true,
+  };
+}
+
+/** config_backup_fail_threshold, when this user may read the settings (admins); else null. */
+export function useFailThreshold(): number | null {
+  return useBackupAlertSettings()?.threshold ?? null;
 }
 
 /** Sensor types a scope names: its type chips plus the types of its chosen sensors. */
@@ -47,7 +56,8 @@ export function RuleTypeHints({
 }) {
   const { t } = useTranslation();
   const data = useScopeData();
-  const threshold = useFailThreshold();
+  const backupCfg = useBackupAlertSettings();
+  const threshold = backupCfg?.threshold ?? null;
   const types = scopeTypes(
     scope,
     (id) => data.sensors.find((x) => x.sensor.id === id)?.sensor.type,
@@ -62,6 +72,7 @@ export function RuleTypeHints({
           {threshold != null
             ? t('ruleTypeHint.backup', { count: threshold })
             : t('ruleTypeHint.backupNoN')}{' '}
+          {backupCfg?.runReport && <>{t('ruleTypeHint.backupRunReport')} </>}
           <Link to="/settings?tab=backup" className="text-accent-ink hover:underline">
             {t('ruleTypeHint.backupWhere')}
           </Link>

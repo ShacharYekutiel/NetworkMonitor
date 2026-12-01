@@ -2856,7 +2856,9 @@
     "report_retention_days": "שמירת הרצות דוחות (ימים)",
     "chatAckTitle": "אישור טיפול מהצ'אט",
     "chat_ack_ttl_h": "תוקף קישורי אישור (שעות)",
-    "telegram_poll_timeout_s": "זמן המתנה לקליטה מ-Telegram (שניות)"
+    "telegram_poll_timeout_s": "זמן המתנה לקליטה מ-Telegram (שניות)",
+    "config_backup_run_report": "דוח אחד לכל ריצת גיבוי",
+    "config_backup_run_reportHint": "פעיל: כשכמה התקנים נכשלים באותה ריצה מתוזמנת או מרובה, כל ערוץ מקבל הודעה אחת עם מספר ההתקנים שנכשלו והסיבה לכל התקן. כבוי: הודעה לכל התקן. כשל בודד מחוץ לריצה נשלח תמיד מיד."
   },
   "configBackup": {
     "title": "גיבויי תצורה",
@@ -5697,7 +5699,9 @@
       "discovery": "גילוי: מארחים חדשים",
       "report": "דוח",
       "digest": "תקציר Syslog יומי",
-      "ai_note": "הערת AI"
+      "ai_note": "הערת AI",
+      "backup_run_report": "דוח ריצת גיבוי",
+      "backup_run_recovery": "חזרה לתקינות בריצת גיבוי"
     },
     "reason": {
       "no_matching_rule": "אין כלל התראה שחל על החיישן",
@@ -5718,7 +5722,8 @@
       "delay_not_elapsed_then_recovered": "חזר לתקינות לפני שההשהיה של הכלל הסתיימה",
       "problem_not_notified": "התקלה עצמה לא נשלחה, ולכן גם החזרה לתקינות לא",
       "channel_disabled": "הערוץ מושבת",
-      "channel_deleted": "הערוץ כבר לא קיים"
+      "channel_deleted": "הערוץ כבר לא קיים",
+      "in_backup_run_report": "נכלל בדוח של ריצת הגיבוי שלו"
     },
     "errorClass": {
       "timeout": "לא התקבלה תשובה בזמן",
@@ -5757,6 +5762,7 @@
     },
     "missedGeneric": "תקלות של {{type}} מעבירות את החיישן למצב {{status}}.",
     "notNotified": "הכלל הזה לא מתריע על {{status}}.",
-    "add": "להתריע גם על {{status}}"
+    "add": "להתריע גם על {{status}}",
+    "backupRunReport": "כשלים של אותה ריצת גיבוי מגיעים כדוח אחד."
   }
 }
