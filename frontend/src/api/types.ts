@@ -265,13 +265,14 @@ export type DeviceIncident = {
   messages?: NmEvent[];
 };
 export type HoldReason =
-  'rule_delay' | 'dependency' | 'grouping_window' | 'maintenance' | 'flapping';
+  'rule_delay' | 'dependency' | 'grouping_window' | 'maintenance' | 'flapping' | 'backup_run'; // [backup-report] held until its backup run ends
 export const HOLD_REASONS: HoldReason[] = [
   'rule_delay',
   'dependency',
   'grouping_window',
   'maintenance',
   'flapping',
+  'backup_run',
 ];
 export type PendingNotification = {
   reason: HoldReason;

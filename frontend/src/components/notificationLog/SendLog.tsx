@@ -20,6 +20,8 @@ import { endpoints, qk } from '../../api/endpoints';
 import type { AlertRule, NotificationChannel } from '../../api/types';
 import { isApiError } from '../../api/client';
 import { useLiveMessages } from '../../hooks/live';
+import { useTree } from '../../hooks/queries';
+import { allDevices } from '../../lib/tree';
 import { useAccountPref } from '../../hooks/prefs';
 import {
   DEFAULT_LOG_VIEW,
@@ -214,6 +216,73 @@ function FilterPill({ children, onClear }: { children: ReactNode; onClear: () =>
   );
 }
 
+/** [backup-report] A run report row: how many devices, which ones, and why they failed. */
+function RunReportDetail({ d }: { d: Record<string, unknown> }) {
+  const { t } = useTranslation();
+  const tree = useTree();
+  const names = useMemo(
+    () =>
+      new Map(allDevices(tree.data?.groups ?? []).map(({ device }) => [device.id, device.name])),
+    [tree.data],
+  );
+  const num = (v: unknown) => (typeof v === 'number' ? v : null);
+  const count = num(d.device_count);
+  const attempted = num(d.attempted);
+  const ids = Array.isArray(d.device_ids) ? d.device_ids.filter((x) => typeof x === 'number') : [];
+  const reasons =
+    d.reasons && typeof d.reasons === 'object'
+      ? Object.entries(d.reasons as Record<string, unknown>).filter(
+          ([, n]) => typeof n === 'number',
+        )
+      : [];
+  const shown = ids.slice(0, 30);
+  const items: { k: ReactNode; v: ReactNode; testId?: string }[] = [];
+  if (count != null)
+    items.push({
+      k: t('sendLog.run.devices'),
+      v: attempted != null ? t('sendLog.run.devicesValue', { count, attempted }) : String(count),
+      testId: 'sendlog-run-count',
+    });
+  if (num(d.run_id) != null) items.push({ k: t('sendLog.run.runId'), v: `#${d.run_id as number}` });
+  return (
+    <div className="space-y-3" data-testid="sendlog-run">
+      {items.length > 0 && <KeyValue items={items} />}
+      {shown.length > 0 && (
+        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0" data-testid="sendlog-run-devices">
+          {shown.map((id) => (
+            <li key={id}>
+              <Link
+                to={`/devices/${id}`}
+                className="inline-flex h-7 items-center rounded-full bg-chip px-3 text-[13px] text-ink hover:underline"
+              >
+                <bdi dir="auto">{names.get(id) ?? `#${id}`}</bdi>
+              </Link>
+            </li>
+          ))}
+          {ids.length > shown.length && (
+            <li className="text-[13px] text-ink-muted">
+              {t('sendLog.run.more', { n: ids.length - shown.length })}
+            </li>
+          )}
+        </ul>
+      )}
+      {reasons.length > 0 && (
+        <div>
+          <div className="mb-1 text-[13px] text-ink-muted">{t('sendLog.run.reasons')}</div>
+          <ul className="m-0 list-none space-y-1 p-0 text-[14px]" data-testid="sendlog-run-reasons">
+            {reasons.map(([code, n]) => (
+              <li key={code}>
+                {t(`sendLog.run.reason.${code}`, { defaultValue: code })}{' '}
+                <span className="num text-ink-muted">({n as number})</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Everything about one row (the details panel). */
 export function SendLogDetails({ r }: { r: NotificationLogRow }) {
   const { t } = useTranslation();
@@ -298,10 +367,12 @@ export function SendLogDetails({ r }: { r: NotificationLogRow }) {
         </Link>
       ),
     });
-  const detail = detailText(r.detail);
+  const runReport = r.stage.startsWith('backup_run_') && !!r.detail;
+  const detail = runReport ? '' : detailText(r.detail);
   return (
     <div className="space-y-4" data-testid="sendlog-detail">
       <KeyValue items={items} />
+      {runReport && <RunReportDetail d={r.detail!} />}
       {detail && (
         <div>
           <div className="mb-1 text-[13px] text-ink-muted">{t('sendLog.more')}</div>

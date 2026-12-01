@@ -352,7 +352,11 @@ export function ConfigBackupsPage() {
   const line = useBackupLine();
   const [params, setParams] = useSearchParams();
   const [group, setGroup] = useState<number | null>(null);
-  const [result, setResult] = useState('');
+  // [backup-report] the run report links to ?result=failed: the URL sets the initial filter
+  const [result, setResult] = useState(() => {
+    const r = params.get('result') ?? '';
+    return (BACKUP_RESULTS as readonly string[]).includes(r) ? r : '';
+  });
   const [text, setText] = useState('');
   const [page, setPage] = useState(1);
   const [diff, setDiff] = useState<{

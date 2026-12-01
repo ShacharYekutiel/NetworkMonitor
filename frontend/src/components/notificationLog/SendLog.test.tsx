@@ -14,9 +14,12 @@ import type { NotificationLogRow } from '../../api/notificationLog';
 import type { WsMessage } from '../../api/types';
 import type { LiveSocket } from '../../api/ws';
 import { LiveSocketContext } from '../../hooks/live';
+import { AuthProvider } from '../../hooks/auth';
 import { ToastProvider } from '../toast';
 import { authRoutes, mockFetch, Wrap } from '../../test/v13';
-import { SendLogSection } from './SendLog';
+import { SendLogDetails, SendLogSection } from './SendLog';
+import { ConfigBackupsPage } from '../../pages/ConfigBackupsPage';
+import { groupingEventText } from '../../lib/grouping';
 import { NotificationsPage } from '../../pages/NotificationsPage';
 import { SettingsPage } from '../../pages/SettingsPage';
 import {
@@ -497,5 +500,81 @@ describe('[1.8.0] config backup: statuses and failures', () => {
     const th = i18n.t.bind(i18n) as TFunction;
     expect(backupFailuresText(th, 1, 2)).toBe('ניסיון כושל אחד; התראה תופק אחרי 2 ברצף');
     expect(backupFailuresText(th, 2, 2)).toBe('2 ניסיונות כושלים ברצף');
+  });
+});
+
+// --- [backup-report] run report rows, the held reason, the backups page filter from the URL ------
+
+describe('[backup-report] one report per backup run', () => {
+  it('a run report row lists the devices and the reasons with counts', async () => {
+    mockFetch((m, url) => {
+      if (url.startsWith('/api/tree'))
+        return {
+          status: 200,
+          body: {
+            groups: [
+              {
+                id: 1, name: 'Lab', parent_id: null, status: 'up', status_counts: {}, children: [],
+                devices: [{ id: 7, name: 'core-sw', host: '10.0.0.7', enabled: true, status: 'warning', status_counts: {}, in_maintenance: false, parent_device_id: null, sensors: [] }],
+              },
+            ],
+          },
+        }; // prettier-ignore
+      return authRoutes(m, url);
+    });
+    const r = row({
+      id: 9,
+      stage: 'backup_run_report',
+      sensor: null,
+      device: null,
+      old_status: null,
+      new_status: 'warning',
+      detail: { run_id: 12, device_count: 2, attempted: 5, device_ids: [7, 8], sensor_ids: [70, 80], reasons: { auth_failed: 1, connect_timeout: 1 } },
+    }); // prettier-ignore
+    render(
+      <Shell>
+        <SendLogDetails r={r} />
+      </Shell>,
+    );
+    expect(screen.getByTestId('sendlog-run-count')).toHaveTextContent('2 of 5 in the run');
+    const devices = screen.getByTestId('sendlog-run-devices');
+    await waitFor(() => expect(devices).toHaveTextContent('core-sw'));
+    expect(devices).toHaveTextContent('#8'); // not in the tree (any more): its id
+    const reasons = screen.getByTestId('sendlog-run-reasons');
+    expect(reasons).toHaveTextContent('Authentication failed (1)');
+    expect(reasons).toHaveTextContent('No answer from the device (1)');
+    expect(whatText(t, r)).toBe('Backup run report: Warning');
+  });
+
+  it('a held notification waiting for its backup run reads in plain words', () => {
+    expect(t('pending.reason.backup_run')).toBe('waiting for the backup run to finish');
+    expect(
+      groupingEventText(t, {
+        kind: 'notification_held',
+        hold_reason: 'backup_run',
+        hold_until: null,
+        message: '',
+      } as never),
+    ).toBe('Notification held: waiting for the backup run to finish (one report per run), due —');
+  });
+
+  it('/config-backups?result=failed asks for the failed devices', async () => {
+    const calls = mockFetch((m, url) => {
+      if (url.startsWith('/api/settings/public'))
+        return { status: 200, body: { default_language: 'en', features: { config_backup: true } } };
+      if (url.startsWith('/api/config-backups/status'))
+        return { status: 200, body: { running: false, driver_errors: [] } };
+      if (url.startsWith('/api/config-backups'))
+        return { status: 200, body: { items: [], total: 0, page: 1, page_size: 50 } };
+      return authRoutes(m, url);
+    });
+    render(
+      <Shell url="/config-backups?result=failed">
+        <AuthProvider>
+          <ConfigBackupsPage />
+        </AuthProvider>
+      </Shell>,
+    );
+    await waitFor(() => expect(calls.some((c) => /[?&]result=failed/.test(c.url))).toBe(true));
   });
 });

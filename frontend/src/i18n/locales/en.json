@@ -5000,7 +5000,8 @@
       "dependency": "waiting for the parent device",
       "grouping_window": "collecting other failing sensors of this device",
       "maintenance": "maintenance window",
-      "flapping": "port flapping"
+      "flapping": "port flapping",
+      "backup_run": "waiting for the backup run to finish"
     },
     "in": "will be sent in {{duration}}",
     "inclWindow": "(including a {{w}} s collection window)",
@@ -5022,7 +5023,8 @@
       "grouping_window": "Notification held: collecting other failing sensors of this device (incident #{{id}}), due {{time}}",
       "maintenance": "Notification held: device in maintenance, until {{time}}",
       "maintenance_open": "Notification held: device in maintenance, until the window ends",
-      "flapping": "Notification held: port flapping; sent when it stops"
+      "flapping": "Notification held: port flapping; sent when it stops",
+      "backup_run": "Notification held: waiting for the backup run to finish (one report per run), due {{time}}"
     },
     "list": {
       "title": "Held notifications",
@@ -5629,7 +5631,28 @@
     "showLog": "Log",
     "showLogOf": "Show the send log of {{name}}",
     "link": "Send log",
-    "linkTitle": "Notifications sent and not sent for {{name}}"
+    "linkTitle": "Notifications sent and not sent for {{name}}",
+    "run": {
+      "devices": "Devices in this report",
+      "devicesValue": "{{count}} of {{attempted}} in the run",
+      "reasons": "Why they failed",
+      "runId": "Backup run",
+      "reason": {
+        "auth_failed": "Authentication failed",
+        "connect_timeout": "No answer from the device",
+        "connect_refused": "Connection refused",
+        "host_key_changed": "Host key changed",
+        "prompt_timeout": "The device stopped answering during the backup",
+        "command_error": "The device rejected a backup command",
+        "too_large": "The configuration is too large",
+        "no_credentials": "No SSH credentials",
+        "no_driver": "No backup driver for this device type",
+        "internal": "Internal error",
+        "cancelled": "Cancelled",
+        "other": "Other error"
+      },
+      "more": "and {{n}} more"
+    }
   },
   "ruleTypeHint": {
     "backup_one": "Configuration backup changes to Warning on the first failed attempt (and on a configuration change), and to Down when the device's SSH host key changes.",

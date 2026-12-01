@@ -153,6 +153,8 @@ export function groupingEventText(t: TFunction, ev: NmEvent): string | null {
         : t('pending.event.maintenance_open');
     case 'flapping':
       return t('pending.event.flapping');
+    case 'backup_run':
+      return t('pending.event.backup_run', { time: time ?? '—' });
   }
   return null;
 }
