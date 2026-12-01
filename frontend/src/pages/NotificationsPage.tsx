@@ -40,6 +40,7 @@ import type { GroupingMode } from '../api/types';
 import { useToast } from '../components/toast';
 import { useNavigate, useSearchParams } from 'react-router';
 import { TabBar } from '../components/TabBar';
+import { RuleTypeHints } from '../components/alerts/RuleTypeHints';
 import { AlertGroupingCard } from '../components/settings/AlertGroupingSettings';
 import { useAccountPref } from '../hooks/prefs';
 import {
@@ -751,6 +752,16 @@ function RuleModal({
             ))}
           </div>
         </FieldGroup>
+        {/* [1.8.0] a chosen type whose problems use a status this rule does not notify */}
+        <RuleTypeHints
+          scope={scope}
+          statuses={statuses}
+          onAddStatus={(st) =>
+            setStatuses((x) =>
+              x.includes(st as never) ? x : [...x, st as AlertRule['on_statuses'][number]],
+            )
+          }
+        />
         {severityOn && (
           <FieldGroup label={t('severity.rule.label')} hint={t('severity.rule.hint')}>
             <SeverityChips

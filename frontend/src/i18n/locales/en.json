@@ -2837,7 +2837,6 @@
     "nextDue": "Next run",
     "versions": "Versions",
     "mode": "Backup",
-    "failures": "{{n}} failed attempts in a row",
     "versionList": "Versions",
     "noVersions": "No versions stored yet.",
     "collectedAt": "Collected",
@@ -2905,7 +2904,12 @@
     "kept": "Kept",
     "versionsN_one": "1 version",
     "versionsN_other": "{{count}} versions",
-    "devices": "Devices"
+    "devices": "Devices",
+    "failures_one": "{{count}} failed attempt in a row",
+    "failures_other": "{{count}} failed attempts in a row",
+    "failedAttempts_one": "{{count}} failed attempt",
+    "failedAttempts_other": "{{count}} failed attempts",
+    "alertAfter": "an alert is raised after {{n}} in a row"
   },
   "driver": {
     "label": "Driver",
@@ -5621,5 +5625,20 @@
     "showLogOf": "Show the send log of {{name}}",
     "link": "Send log",
     "linkTitle": "Notifications sent and not sent for {{name}}"
+  },
+  "ruleTypeHint": {
+    "backup_one": "Configuration backup changes to Warning only after {{count}} failed attempt in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backup_other": "Configuration backup changes to Warning only after {{count}} failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupNoN": "Configuration backup changes to Warning only after several failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupWhere": "Where the number of attempts is set",
+    "missed": {
+      "config_backup": {
+        "warning": "Failed backups and configuration changes put this sensor in Warning.",
+        "down": "An SSH host-key change puts this sensor in Down."
+      }
+    },
+    "missedGeneric": "{{type}} problems put the sensor in {{status}}.",
+    "notNotified": "This rule does not notify on {{status}}.",
+    "add": "Also notify on {{status}}"
   }
 }
