@@ -4713,9 +4713,10 @@ the response is unchanged (the `502` error message is the same redacted text as 
   `down` / `warning`, and only while `notification_log_unmatched` is true. No channel, no rule.
 - Rows of the status-change path (`no_matching_rule`, `rule_disabled`, `status_not_in_rule`, `severity_filtered`,
   `dependency_parent_down`, `delay_not_elapsed_then_recovered`, `problem_not_notified`) are collected in memory and
-  written with the engine's next pass in **one** statement (a mass outage of N sensors writes one insert, not N);
-  rows of a pass are written in that pass's transactions. A process crash can lose at most the rows collected since
-  the last pass (never a send decision).
+  written in **one** statement with the engine's next pass that writes rows of its own, else at the latest 1 s
+  after the first of them (or once 500 are collected): a burst of N status changes writes one insert, not N.
+  Rows of a pass are written in that pass's transactions. A process crash can lose at most the rows collected in
+  that last second (never a send decision); a failed log write never fails a send.
 
 ### [notif-log] WebSocket
 

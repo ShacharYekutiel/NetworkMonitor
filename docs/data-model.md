@@ -6126,9 +6126,11 @@ sensor** changes status at all, before the engine.
   channel-level reasons); `no_matching_rule` only without any covering rule, only for changes into down / warning
   and back to up, only while `notification_log_unmatched` is true.
 - Batching: the status-change path appends to an in-memory buffer (`AlertEngine._log_buf`) after its commit; the
-  next pass writes the buffer and its own decisions with **one** `INSERT … SELECT FROM jsonb_to_recordset(...)` in
-  the claim transaction (a pass that claims nothing writes the buffer in one statement of its own); the send phase's
-  rows are one more statement in the results transaction. A mass outage of N sensors therefore adds one insert per
+  next pass that claims rows writes the buffer and its own decisions with **one**
+  `INSERT … SELECT FROM ROWS FROM (jsonb_to_recordset(...)) WITH ORDINALITY` in the claim transaction; a pass that
+  claims nothing writes the buffer only once it is 1 s old (`LOG_FLUSH_S`) or holds 500 rows (`LOG_FLUSH_N`; the
+  loop wakes within 1 s while rows are buffered; `idle()` and shutdown write it at once); the send phase's rows are
+  one more statement in the results transaction. A mass outage of N sensors therefore adds one insert per
   pass, not N round trips. The covering-rules query replaces the former matching query for problem changes (same
   matching, done in Python); recoveries without a row and changes to `unreachable` without a row run it once (only
   then). A crash loses at most the buffered rows since the last pass; a failed log write is logged and never fails a
