@@ -1,4 +1,5 @@
 // Hand-written mirror of docs/api.md. Field names are exact.
+import type { NotificationLogCreated } from './notificationLog';
 import type { Severity, SeverityCounts } from './severity';
 import type {
   BackupMode,
@@ -922,6 +923,10 @@ export type NotificationChannel = {
   config: EmailChannelConfig | WebhookChannelConfig | TelegramChannelConfig | TeamsChannelConfig;
   created_at: string;
   updated_at: string;
+  /** [notif-log] from the send log (absent on older servers) */
+  last_sent_at?: string | null;
+  last_failed_at?: string | null;
+  last_error?: string | null;
 };
 
 /**
@@ -1298,6 +1303,8 @@ export type WsMessage =
   | { type: 'walk.update'; ts: string; data: { walk: SnmpWalk } }
   // [grouping]
   | { type: 'device_incident.updated'; ts: string; data: DeviceIncident }
+  // [notif-log] send log rows were written (admins only)
+  | { type: 'notification_log.created'; ts: string; data: NotificationLogCreated }
   | {
       type: 'sensor.pending';
       ts: string;

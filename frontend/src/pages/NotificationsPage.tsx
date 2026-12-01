@@ -38,6 +38,10 @@ import { formatDuration, formatDurationCol } from '../lib/format';
 import { RuleGroupingField } from '../components/grouping/RuleGrouping';
 import type { GroupingMode } from '../api/types';
 import { useToast } from '../components/toast';
+import { useNavigate } from 'react-router';
+import { SendLogSection } from '../components/notificationLog/SendLog';
+import { ChannelLastResult } from '../components/notificationLog/SendLogLink';
+import { logLink } from '../lib/notificationLog';
 import {
   Button,
   Card,
@@ -1078,6 +1082,10 @@ export function NotificationsPage() {
   const [chDel, setChDel] = useState<NotificationChannel | null>(null);
   const [ruleDel, setRuleDel] = useState<AlertRule | null>(null);
   const [selId, setSelId] = useState<number | null>(null);
+  const navigate = useNavigate();
+  // [notif-log] "show its log": the log below, filtered to that channel / rule
+  const showLog = (by: { channel?: number; rule?: number }) =>
+    void navigate(logLink(by), { replace: true, preventScrollReset: true });
   // [existing] the dialog about sensors already in a problem (after create / before enable)
   const [existing, setExisting] = useState<{
     rule: AlertRule;
@@ -1277,10 +1285,21 @@ export function NotificationsPage() {
                             ({t('teams.legacyShort')})
                           </span>
                         )}
+                        <ChannelLastResult channel={c} />
                       </>
                     }
                     end={
                       <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t('sendLog.showLogOf', { name: c.name })}
+                          title={t('sendLog.showLogOf', { name: c.name })}
+                          onClick={() => showLog({ channel: c.id })}
+                          data-testid="channel-show-log"
+                        >
+                          {t('sendLog.showLog')}
+                        </Button>
                         <Button
                           size="sm"
                           busy={test.isPending && test.variables?.id === c.id}
@@ -1377,6 +1396,16 @@ export function NotificationsPage() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={t('sendLog.showLogOf', { name: r.name })}
+                        title={t('sendLog.showLogOf', { name: r.name })}
+                        onClick={() => showLog({ rule: r.id })}
+                        data-testid="rule-show-log"
+                      >
+                        {t('sendLog.showLog')}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
                         aria-label={t('common.edit')}
                         onClick={() => setRuleEdit(r)}
                       >
@@ -1406,6 +1435,9 @@ export function NotificationsPage() {
           {shown && <RuleFlowCard rule={shown} chName={chName} />}
         </section>
       </div>
+
+      {/* [notif-log] what was sent, what failed and what was not sent (and why) */}
+      <SendLogSection channels={channels.data?.items ?? []} rules={ruleItems} />
 
       <ChannelModal
         open={chEdit !== null}

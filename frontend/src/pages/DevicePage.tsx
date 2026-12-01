@@ -52,7 +52,8 @@ import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
 import { PortIcon } from '../components/icons';
-import { cx } from '../components/ui';
+import { buttonClass, cx } from '../components/ui';
+import { SendLogLink } from '../components/notificationLog/SendLogLink';
 import { useSensorTypes } from '../hooks/queries';
 import { useFeature, useFeatures } from '../hooks/features';
 import { ClockIcon, LogsIcon } from '../components/icons';
@@ -409,6 +410,7 @@ export function DevicePage() {
                 <FingerprintIcon size={14} /> {t('identify.action')}
               </Button>
               <AddMaintenanceButton defaults={{ scope: 'device', device_id: d.id, name: d.name }} />
+              <SendLogLink device={d.id} name={d.name} className={buttonClass()} />
               <Button busy={toggle.isPending} onClick={() => toggle.mutate(!d.enabled)}>
                 {d.enabled ? (
                   <PauseIcon size={14} />
