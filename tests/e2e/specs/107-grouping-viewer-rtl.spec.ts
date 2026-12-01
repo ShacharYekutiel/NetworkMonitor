@@ -89,7 +89,7 @@ test('39 viewer: sees incidents, members, pending lines, new events; no acknowle
   await expect(page.getByTestId('pending-notifications')).toBeVisible();
   await page.goto(`/events?device_id=${A.device.id}&noise=include`);
   await expect(page.getByTestId('grouping-kind-tag').first()).toBeVisible();
-  await page.goto('/settings?tab=alerts');
+  await page.goto('/notifications?tab=grouping');
   await expect(page.getByTestId('alert-grouping-settings')).toHaveCount(0);
   await shot(page, 'viewer-settings');
   const v = await apiAs(VIEWER);
@@ -139,7 +139,7 @@ test('40b he at 390 px: incidents list, detail, settings card, override control,
   await expect(page.getByTestId('incident-state').first()).toHaveText(T('di.state.notified', {}, 'he'));
   await noHScroll(page, 'incident detail he 390');
   await shot(page, 'detail-he-390');
-  await page.goto('/settings?tab=alerts');
+  await page.goto('/notifications?tab=grouping');
   const card = page.getByTestId('alert-grouping-settings');
   await expect(card).toContainText('קיבוץ התראות לפי התקן');
   await expect(card).toContainText('חלון איסוף (שניות, 0 = ללא המתנה)');
@@ -179,7 +179,7 @@ test('40c language switch on the new pages leaves no stale text (incident detail
   for (const [path, ready] of [
     [`/device-incidents/${incId}`, 'device-incident'],
     [`/devices/${B.device.id}`, 'pending-notification'],
-    ['/settings?tab=alerts', 'alert-grouping-settings'],
+    ['/notifications?tab=grouping', 'alert-grouping-settings'],
   ] as const) {
     await page.goto(path);
     await expect(page.getByTestId(ready).first()).toBeVisible();

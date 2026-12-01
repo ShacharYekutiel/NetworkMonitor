@@ -87,7 +87,7 @@ test.describe('Teams', () => {
   });
 
   test('UI: channel type Microsoft Teams with Test button', async ({ page }) => {
-    await loginViaApi(page, undefined, '/notifications');
+    await loginViaApi(page, undefined, '/notifications?tab=channels');
     await expect(page.getByText(ch.name)).toBeVisible();
     await expect(page.getByText(tOr('channel.teams', 'Microsoft Teams')).first()).toBeVisible();
     await expect(page.getByText(/Teams is off/)).toHaveCount(0);

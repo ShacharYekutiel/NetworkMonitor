@@ -225,7 +225,7 @@ test('an alert rule limited to Critical does not notify for a Warning-level aler
     hooks.push(h.id);
   }
   // the Critical-only rule through the form
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: T('rules.add') }).click();
   const dlg = page.getByRole('dialog');
   const critName = uid('qa-sev critical only');
@@ -380,7 +380,7 @@ test('screenshots (light-he, dark-he, light-en)', async ({ browser }) => {
       await expect(p.getByTestId('severity-overrides')).toBeVisible();
       await p.getByTestId('severity-overrides').scrollIntoViewIfNeeded();
     }],
-    ['alert-rule-form', '/notifications', async (p) => {
+    ['alert-rule-form', '/notifications?tab=rules', async (p) => {
       await p.getByRole('button', { name: /^(Add rule|הוספת כלל)$/ }).click();
       await expect(p.getByTestId('rule-severities')).toBeVisible();
       await p.getByTestId('rule-severities').locator('label').first().click();

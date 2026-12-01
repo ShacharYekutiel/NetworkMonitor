@@ -98,7 +98,7 @@ test.describe('known UI defects (expected behavior)', () => {
   });
 
   test('alert-rule checkboxes are labelled by their own text only', async ({ page }) => {
-    await loginViaApi(page, undefined, '/notifications');
+    await loginViaApi(page, undefined, '/notifications?tab=rules');
     await page.getByRole('button', { name: 'Add rule' }).click();
     const dlg = page.getByRole('dialog');
     // The "Notify on" and "Channels" fields wrap the checkbox <label>s in another <label>, so the

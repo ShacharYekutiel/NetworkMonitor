@@ -48,7 +48,7 @@ test.afterAll(async () => {
 });
 
 test('alert rule form: Escalation section (minutes in the UI, seconds in the API)', async ({ page }) => {
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: 'Add rule' }).click();
   const dlg = page.getByRole('dialog');
   const name = uid('Esc rule');

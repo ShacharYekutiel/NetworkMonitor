@@ -97,7 +97,7 @@ async function preview(scope: Scope): Promise<any> {
 }
 
 async function openNewRule(page: Page, name: string, chLabel: string): Promise<Locator> {
-  await page.goto('/notifications');
+  await page.goto('/notifications?tab=rules');
   await expect(page.getByTestId('rules')).toBeVisible();
   await page.getByRole('button', { name: T('rules.add') }).first().click();
   const dlg = page.getByRole('dialog');
@@ -168,7 +168,7 @@ test.afterAll(async () => {
 test('a rule by sensor type (made in the UI) fires for two devices and not for the other types', async ({ page }) => {
   const ch = await channel('type');
   const name = `qa110-type-${tag}`;
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   const dlg = await openNewRule(page, name, ch.label);
   // All sensors is the default; the preview counts every sensor
   await expect(dlg.getByRole('radio', { name: T('ruleScope.modeAll'), exact: true })).toBeChecked();
@@ -219,7 +219,7 @@ test('type + group: only that type inside the group (nested included)', async ()
 test('specific sensors picked in the UI (searchable picker), added to nothing else', async ({ page }) => {
   const ch = await channel('specific');
   const name = `qa110-specific-${tag}`;
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   const dlg = await openNewRule(page, name, ch.label);
   await selectMode(dlg);
   const box = dlg.getByRole('combobox', { name: T('ruleScope.specificSensors'), exact: true });
@@ -254,7 +254,7 @@ test('a legacy one-sensor rule (sensor_id) still fires and opens as Selected wit
   expect(r.scope).toEqual({ mode: 'selected', sensor_ids: [B.s.tcp.id], sensor_types: [], group_ids: [], device_ids: [] });
   expect(r.sensor_id).toBe(B.s.tcp.id);
   expect(r.matched_sensor_count).toBe(1);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await expect(ruleRow(page, name).getByTestId('rule-scope')).toHaveText(`${B.name} / TCP(${T('ruleScope.count', { count: 1 })})`);
   await ruleRow(page, name).getByRole('button', { name: T('common.edit'), exact: true }).click();
   const dlg = page.getByRole('dialog');
@@ -270,7 +270,7 @@ test('a legacy one-sensor rule (sensor_id) still fires and opens as Selected wit
 test('empty scope: warning, nothing chosen is refused, saving a scope that matches nothing asks first', async ({ page }) => {
   const ch = await channel('empty');
   const name = `qa110-empty-${tag}`;
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   const dlg = await openNewRule(page, name, ch.label);
   await selectMode(dlg);
   // nothing chosen: the warning, and Save says what to choose (the server refuses it)
@@ -310,7 +310,7 @@ test('empty scope: warning, nothing chosen is refused, saving a scope that match
 
 test('Hebrew RTL at 390 px: the scope section reads in Hebrew, no horizontal scroll, Save stays in view', async ({ browser }) => {
   const page = await ctxPage(browser, { lang: 'he', width: 390 });
-  await page.goto('/notifications');
+  await page.goto('/notifications?tab=rules');
   await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
   await page.getByRole('button', { name: T('rules.add', {}, 'he') }).first().click();
   const dlg = page.getByRole('dialog');
@@ -342,7 +342,7 @@ test('screenshots for review: dialog en/he, light/dark, desktop/390; preview; em
       for (const width of [undefined, 390]) {
         const page = await ctxPage(browser, { lang, dark, width });
         const suffix = `${lang}-${dark ? 'dark' : 'light'}-${width ?? 'desktop'}`;
-        await page.goto('/notifications');
+        await page.goto('/notifications?tab=rules');
         await expect(page.getByTestId('rules')).toBeVisible();
         if (!dark) {
           await expect(ruleRow(page, `qa110-type-${tag}`).getByTestId('rule-scope')).toBeVisible();

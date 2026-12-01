@@ -66,7 +66,7 @@ async function notificationsPage(browser: Browser, lang: 'en' | 'he'): Promise<P
   await loginViaApi(page, undefined, '/');
   const r = await page.request.patch('/api/auth/me', { data: { language: lang } });
   expect(r.status(), await r.text()).toBe(200);
-  await page.goto('/notifications');
+  await page.goto('/notifications?tab=rules');
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await expect(page.getByTestId('rules')).toBeVisible();
   return page;

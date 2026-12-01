@@ -45,7 +45,7 @@ test.afterAll(async () => {
 test('create a Telegram channel in the UI and send a test message', async ({ page }) => {
   recordApiResponses(page);
   await clearTelegram();
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(chName);
@@ -79,7 +79,7 @@ test('create a Telegram channel in the UI and send a test message', async ({ pag
 
 test('editing keeps the stored token (write-only field)', async ({ page }) => {
   recordApiResponses(page);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   const row = card(page, 'Notification channels').getByTestId('channel-row').filter({ hasText: chName });
   await row.getByRole('button', { name: 'Edit' }).click();
   const dlg = page.getByRole('dialog');
@@ -103,7 +103,7 @@ test('editing keeps the stored token (write-only field)', async ({ page }) => {
 
 test('wrong token -> test shows the Telegram error (502 telegram_error)', async ({ page }) => {
   recordApiResponses(page);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(badName);

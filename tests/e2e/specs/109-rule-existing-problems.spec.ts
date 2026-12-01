@@ -45,7 +45,7 @@ async function draftPreview(): Promise<any> {
 }
 
 async function openRuleForm(page: Page, name: string) {
-  await page.goto('/notifications');
+  await page.goto('/notifications?tab=rules');
   await expect(page.getByTestId('rules')).toBeVisible();
   await page.getByRole('button', { name: T('rules.add') }).first().click();
   const dlg = page.getByRole('dialog');
@@ -117,7 +117,7 @@ test.afterAll(async () => {
 test('preview: the form shows the existing problems and the three choices, "do nothing" by default', async ({
   page,
 }) => {
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   const p = await draftPreview();
   expect(p.sensor_count).toBeGreaterThanOrEqual(4);
   const mine = p.devices.items.filter((d: any) => devices.some((x) => x.id === d.device_id));
@@ -143,7 +143,7 @@ test('preview: the form shows the existing problems and the three choices, "do n
 });
 
 test('(b) summary: one rule.existing_problems webhook per channel, after a confirmation', async ({ page }) => {
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await clearWebhookRecords();
   const p = await draftPreview();
   const name = `ex-summary-${tag}`;
@@ -178,7 +178,7 @@ test('(c) notify as new: one device incident for the grouped device, an individu
   page,
 }) => {
   test.setTimeout(180_000);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await clearWebhookRecords();
   const name = `ex-notify-${tag}`;
   const dlg = await openRuleForm(page, name);
@@ -245,7 +245,7 @@ test('enable switch: a disabled rule asks first; "do nothing" just enables it', 
     enabled: false,
   });
   rules.push(r.id);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('switch', { name: T('rules.enabledLabel', { name }) }).click();
   const modal = page.getByTestId('existing-modal');
   await expect(modal.getByTestId('existing-headline')).toBeVisible();
