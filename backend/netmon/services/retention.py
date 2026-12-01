@@ -71,6 +71,14 @@ async def run_once(rt: Runtime) -> dict[str, int]:
                 {"d": int(cfg["event_retention_days"])},
             )
         ).rowcount or 0
+        # [backup-report] ended backup runs after the same period (rows keep no reference)
+        await session.execute(
+            text(
+                "DELETE FROM config_backup_runs WHERE ended_at IS NOT NULL "
+                "AND ended_at < now() - make_interval(days => :d)"
+            ),
+            {"d": int(cfg["event_retention_days"])},
+        )
         # [existing] the record of "existing problems" actions after the same period
         await session.execute(
             text(

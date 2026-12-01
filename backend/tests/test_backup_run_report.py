@@ -525,3 +525,88 @@ async def test_migration_0027_up_down_up(mode: str, rt: Runtime) -> None:
         await engine.dispose()
         await adm.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await adm.close()
+
+
+async def test_scheduled_pass_is_a_run(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    await features(admin, config_backup=True)
+    await settings(admin, alert_grouping_enabled=False, config_backup_window_min=0)
+    mail = await channel(admin, "mail")
+    ids = [
+        int(
+            (
+                await make_device(
+                    admin,
+                    name=f"cb-{i}",
+                    host=f"10.8.0.{i + 1}",
+                    config_backup_driver="hpe_comware",
+                    ssh_credentials={"username": "u", "password": "p"},
+                )
+            )["id"]
+        )  # fmt: skip
+        for i in range(3)
+    ]
+    r = await admin.post(
+        "/api/alert-rules",
+        json={
+            "name": "Backups",
+            "on_statuses": ["warning", "down", "up"],
+            "delay_s": 0,
+            "channel_ids": [mail],
+            "scope": {"mode": "selected", "sensor_types": ["config_backup"]},
+        },
+    )
+    assert r.status_code == 201
+    fake = FakeAttempt(rt)
+    fake.codes = {ids[0]: "connect_refused", ids[1]: "host_key_changed"}
+    rt.configbackup.attempt = fake  # type: ignore[method-assign]
+    cb = rt.configbackup
+    assert await cb.schedule_pass(clock.now()) == 3
+    [run] = await q(rt, "SELECT * FROM config_backup_runs")
+    assert run["kind"] == "schedule" and run["device_count"] == 3
+    for _ in range(500):
+        if not cb._runs and not cb._running and not cb._queued:  # noqa: SLF001
+            break
+        await asyncio.sleep(0.02)
+    await rt.drain()
+    assert {t for _, t in fake.calls} == {"schedule"}
+    [(c, p)] = box.items
+    assert p["stage"] == "backup_run_report" and p["new_status"] == "down"
+    assert p["run"]["kind"] == "schedule" and p["run"]["attempted"] == 3
+    assert {x["code"] for x in p["reasons"]} == {"connect_refused", "host_key_changed"}
+    [run] = await q(rt, "SELECT * FROM config_backup_runs")
+    assert (run["attempted"], run["failed"]) == (3, 2) and run["ended_at"] is not None
+
+
+async def test_device_incident_does_not_swallow_the_backup_failure(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock, box: Box
+) -> None:
+    """Grouping ON: the ping sensors of core-sw group into a device incident; its backup
+    failure of the same moment is only in the run report (never in the incident)."""
+    from tests.grouping_helpers import DOWN, UP, feed, lab, rule
+
+    await features(admin, config_backup=True)
+    mail = await channel(admin, "mail")
+    dev, pings = await lab(admin, ("Ping", "P1", "P2"))
+    other = await make_device(admin, name="edge", host="10.7.0.9")
+    await rule(admin, [mail], name="pings", scope={"mode": "selected", "sensor_types": ["ping"]})
+    await rule(
+        admin, [mail], name="backups", on_statuses=["warning", "down", "up"],
+        scope={"mode": "selected", "sensor_types": ["config_backup"]},
+    )  # fmt: skip
+    for sid in pings.values():
+        await feed(rt, clock, sid, UP)
+    fake = FakeAttempt(rt)
+    fake.codes = {int(dev["id"]): "auth_failed", int(other["id"]): "auth_failed"}
+    rt.configbackup.attempt = fake  # type: ignore[method-assign]
+    for sid in pings.values():
+        await feed(rt, clock, sid, DOWN)
+    await _run(rt, [int(dev["id"]), int(other["id"])])
+    await tick(rt, clock, 30)
+    stages = sorted(p["stage"] for _, p in box.items)
+    assert stages == ["backup_run_report", "incident_problem"], stages
+    inc = next(p for _, p in box.items if p["stage"] == "incident_problem")
+    assert sorted(s["id"] for s in inc["incident"]["sensors"]) == sorted(pings.values())
+    rep = next(p for _, p in box.items if p["stage"] == "backup_run_report")
+    assert sorted(d["id"] for d in rep["devices"]) == sorted([int(dev["id"]), int(other["id"])])
