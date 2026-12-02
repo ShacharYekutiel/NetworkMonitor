@@ -148,6 +148,57 @@ binding per bind, O(N²) for a bulk bind — then one batch's frames broadcast s
 socket queue of 1 000 can drain). Follow-up for the architect: decide between coalescing bind-time reloads,
 chunking the writer's frames, and a hub-side rule for status-change floods (the hub is network-line code).
 
+## Finding — what drops the sockets, and a proposed change (for decision; nothing changed yet)
+
+**(1) The mechanism, with evidence.** `netmon/realtime/hub.py` (shared network-line code, the same on `main`)
+gives each socket an `asyncio.Queue(maxsize=1000)` (`_Client.queue`, a constant — **not a setting**) drained by
+one sender task per socket. `Hub.broadcast` (and `send_to_user(s)`, `broadcast_topic`) put each frame with
+`put_nowait`; on the first `QueueFull` the hub logs "Dropping slow WebSocket client", removes the socket and closes
+it with **1008**. Frames broadcast in one event-loop tick cannot be drained in between, so **1 001 frames in one
+tick close every socket**, filtered ones too (status changes pass every filter, dash-D1). Pinned by
+`backend/tests/test_ws_burst.py` (hub only, fake sockets): 1 001 status-changing frames in one tick -> all 3 sockets
+closed 1008; 1 000 -> kept; 5 000 spread over ticks to fast clients -> all delivered; a client slower than the
+frame rate -> dropped once 1 000 wait.
+- In Run 2 the burst came from the infra batch writer: `collector/writer.py` `apply_batch` broadcasts every
+  `sensor.update` of a committed batch (up to `infra_write_batch_max` = 500 results, several sensors each) in one
+  synchronous loop, then the `event.created` frames. The diagnostic run's full queues held 872–962 status-changing
+  updates: one batch's frames. Batches grow when writes slow down (setup of 400 binds), so the size of the burst
+  follows the backlog, not the schedule — the first-collection spread cannot prevent it.
+- **Not infra-only.** The network line has a synchronous producer of the same kind: the dependency cascade
+  (`services/dependencies.py`, after its commit) broadcasts one status-changing `sensor.update` per child sensor it
+  turns `unreachable`, in one loop, plus their events (`events_svc.published`). A down core switch with ≥ ~500
+  dependent sensors (two frames each) closes every open screen at the moment it matters most. (By code reading;
+  the hub test above reproduces the hub side; not reproduced end to end with the poller here.)
+
+**(2) What the client does after a drop** (`frontend/src/api/ws.ts`, `hooks/live.tsx`, by code reading): the
+indicator turns "closed" (red word), it reconnects after 1 s / 2 s / 5 s / 10 s, re-sends its subscriptions and
+`onReconnect` invalidates the tree, home dashboard, sensors, sensor, device, maintenance, topology, discovery,
+ports, templates, settings, rules / conditions, ingest, backups, flows, new devices and report runs. **Not**
+invalidated: the event list (`['events', …]`), the dashboard builder's dashboards and their data
+(`['dashboards', …]`) and every infra query (`['infra', …]`: collection state, bindings, views) — those stay as
+they were until their own refetch. So: a visible blip, then correct state for the core screens; possibly stale
+event / builder-dashboard / infra views (not verified in a browser).
+
+**(3) Proposed change (shared hub; decision of the network architect).**
+- Hub: never close a socket for overflow. Per socket, `sensor.update` frames still queued are **coalesced by
+  sensor id** (latest wins; `status_changed` kept true if any coalesced frame had it). When the queue still reaches
+  its bound, the hub drops the socket's queued coalescable frames (`sensor.update`, `device.status`,
+  `infra.collection`), enqueues **one** `{"type": "resync", "data": {"reason": "overflow", "dropped": N}}` and logs
+  a warning (rate-limited) — nothing silent: the client is told and refetches. A socket whose sender has not
+  completed a send for a stated time is still closed (a dead client, not a slow burst). Memory per socket stays
+  bounded by the queue bound.
+- Setting `ws_queue_max_frames` (default 1 000, range 100–100 000, reason "frames waiting per open screen;
+  above it the screen is told to refresh instead of receiving every change"), registered with the dash-D1 limits.
+- Client: on `resync`, run the `onReconnect` invalidation (and add the missing keys of (2) to it); the indicator
+  shows a short "refreshed" state so the gap is visible.
+- Infra side (ours, independent of the hub): `apply_batch` yields to the loop every N frames (`await
+  asyncio.sleep(0)`) so the senders drain between chunks — fewer resyncs, not a fix on its own.
+- Behaviour with every infra area OFF: not "exactly today" — a deliberate improvement on the network line (no
+  closed sockets on bursts); proposed as a network-line change with its own tests: one-tick burst of 5 000 ->
+  sockets stay open, one `resync`, latest value per sensor delivered; coalescing order; the bound from the
+  setting; a stuck sender still closed; filtered sockets; `send_to_user` frames never coalesced away
+  (assistant messages); the dependency-cascade scenario end to end (poller + 600 dependent sensors).
+
 ## Open item — the reference run (D20)
 
 The reference run (profiles `small` … `xlarge`, both modes, 30 minutes measured each, on 8 vCPU / 32 GB / SSD
