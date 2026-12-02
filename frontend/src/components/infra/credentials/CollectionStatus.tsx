@@ -8,7 +8,7 @@ import { infraApi, qkInfra, type CollectionState } from '../../../api/infra';
 import type { Status, WsMessage } from '../../../api/types';
 import { useAuth } from '../../../hooks/auth';
 import { useLiveMessages } from '../../../hooks/live';
-import { useInfraT } from '../../../i18n/infra';
+import { serverText, useInfraT } from '../../../i18n/infra';
 import { STATUS_TEXT, statusClass } from '../../../lib/status';
 import { StatusGlyph } from '../../Status';
 import { useToast } from '../../toast';
@@ -103,12 +103,13 @@ export function CollectionStatus({ deviceId }: { deviceId: number }) {
                 {c.error_step
                   ? `${ti(`f0.test.step.${c.error_step}`, { defaultValue: c.error_step })}: `
                   : ''}
-                {c.error}
+                {serverText(c.error, c.error_l10n, i18n.language)}
               </bdi>
             )}
             {c.credential && (
               <span>
-                · {ti('f0.coll.credential')} <bdi>{c.credential}</bdi>
+                · {ti('f0.coll.credential')}{' '}
+                <bdi dir="auto">{serverText(c.credential, c.credential_l10n, i18n.language)}</bdi>
               </span>
             )}
             {isAdmin && c.state !== 'ok' && c.state !== 'disabled' && (

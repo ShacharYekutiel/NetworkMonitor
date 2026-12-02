@@ -377,6 +377,8 @@ export type DashboardImportPreview = {
     widgets: string[];
   }[];
   warnings: string[];
+  /** [infra-F0] IT-X25 (additive): aligned with `warnings`; null / absent → `warnings` */
+  warnings_l10n?: L10n[] | null;
 };
 export type DashboardImportRequest = {
   file_name: string;

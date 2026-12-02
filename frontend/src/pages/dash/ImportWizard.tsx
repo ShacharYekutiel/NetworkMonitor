@@ -38,7 +38,7 @@ import {
   td,
   th,
 } from '../../components/ui';
-import { useInfraT } from '../../i18n/infra';
+import { serverText, useInfraT } from '../../i18n/infra';
 
 /** The wanted reference as text; hosts and paths stay left-to-right. */
 export function RefText({ r }: { r: DashboardRef }) {
@@ -402,8 +402,10 @@ export function ImportWizard() {
               <ul className="m-0 mt-1 ps-5">
                 {preview.warnings.map((w, i) => (
                   <li key={i}>
-                    {/* server text (not localised by the server): kept in its own direction */}
-                    <bdi dir="auto">{w}</bdi>
+                    {/* IT-X26: the server's {en, he} line (aligned by index), else the plain one */}
+                    <bdi dir="auto" data-testid="import-warning">
+                      {serverText(w, preview.warnings_l10n?.[i], i18n.language)}
+                    </bdi>
                   </li>
                 ))}
               </ul>

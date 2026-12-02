@@ -182,6 +182,10 @@ export type CollectionState = {
   error: string | null;
   backoff_until: string | null;
   credential: string | null;
+  /** IT-X25 (additive): {en, he}; null / absent (older server) → `error` */
+  error_l10n?: L10n | null;
+  /** IT-X25 (additive): {en, he}; null / absent (older server) → `credential` */
+  credential_l10n?: L10n | null;
 };
 
 /** Template list items: the [infra-F0] additions (`GET /api/device-templates`). */

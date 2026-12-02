@@ -15,3 +15,18 @@ export function useInfraT(): InfraT {
     [t],
   );
 }
+
+/**
+ * [infra-F0] IT-X26, api.md "Server-written texts": the server sends a plain (English) field and an
+ * additive `<field>_l10n: {en, he} | null`. The viewer's language wins; null, a missing key (older
+ * server) or an empty text in that language → the plain field.
+ */
+export function serverText(
+  plain: string | null | undefined,
+  localised: { en: string; he: string } | null | undefined,
+  lang: string,
+): string {
+  const key = lang.startsWith('he') ? 'he' : 'en';
+  const v = localised?.[key];
+  return typeof v === 'string' && v ? v : (plain ?? '');
+}

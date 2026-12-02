@@ -1,7 +1,7 @@
 // [dash-D1] D1-F10: the import wizard (file → dry run → mapping preview → apply with the digest)
 // and the user-delete dashboards choice.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../i18n';
 import { DashWrap, dashRoutes, mockFetchHeaders, type HCall } from '../../test/dash';
 import { mkDashboard, mkDefinition } from '../../test/dashFixtures';
@@ -549,6 +549,52 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     expect(within(step).getAllByTestId('import-after-widget')[1].textContent).toBe(
       'טבלה „vols”: יבקש לבחור מכשיר',
     );
+    await i18n.changeLanguage('en');
+  });
+
+  // [infra-F0] IT-X26: server-written warning lines in the viewer's language
+  const L10N_WARN = [
+    {
+      en: '2 widgets use bindings that could not be matched',
+      he: '2 וידג׳טים משתמשים בשיוכים שלא הותאמו',
+    },
+    {
+      en: '1 widget uses templates not installed here',
+      he: 'וידג׳ט אחד משתמש בתבניות שלא מותקנות כאן',
+    },
+    null,
+  ] as DashboardImportPreview['warnings_l10n'];
+
+  it('IT-X26: warnings_l10n in Hebrew, item by item; a null item → the plain line', async () => {
+    await i18n.changeLanguage('he');
+    setupI({ ...IPREVIEW, warnings_l10n: L10N_WARN }, () => undefined, 'he');
+    const step = await goI(IFILE);
+    const lines = within(step).getAllByTestId('import-warning');
+    expect(lines.map((x) => x.textContent)).toEqual([
+      '2 וידג׳טים משתמשים בשיוכים שלא הותאמו',
+      'וידג׳ט אחד משתמש בתבניות שלא מותקנות כאן',
+      '1 widget needs an infrastructure feature that is OFF',
+    ]);
+    expect(lines[0].getAttribute('dir')).toBe('auto');
+    await i18n.changeLanguage('en');
+  });
+
+  it('IT-X26: English viewer → the en texts; warnings_l10n null or absent → the plain lines', async () => {
+    setupI({ ...IPREVIEW, warnings_l10n: L10N_WARN }, () => undefined);
+    let step = await goI(IFILE);
+    expect(within(step).getAllByTestId('import-warning')[1].textContent).toBe(
+      '1 widget uses templates not installed here',
+    );
+    cleanup();
+    vi.unstubAllGlobals();
+    await i18n.changeLanguage('he');
+    setupI({ ...IPREVIEW, warnings_l10n: null }, () => undefined, 'he');
+    step = await goI(IFILE);
+    expect(
+      within(step)
+        .getAllByTestId('import-warning')
+        .map((x) => x.textContent),
+    ).toEqual(IPREVIEW.warnings);
     await i18n.changeLanguage('en');
   });
 });
