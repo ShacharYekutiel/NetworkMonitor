@@ -3,10 +3,10 @@
 > **Scheduled. Built by a second (infrastructure) team in parallel with the network line. Revision 2, 2026-12-02.**
 > No version numbers are assigned here: each slice gets its number when it is ready to merge (§ 10.5). The network
 > line owns 1.8.1 and 1.9.0. Nothing here is a contract yet: per slice, the normative parts move into
-> `data-model.md` / `api.md` / `architecture.md` before code is merged (conventions), and the open questions of § 13
-> that the slice depends on are answered first. Hebrew owner summary: `infra-monitoring-summary.he.md`.
+> `data-model.md` / `api.md` / `architecture.md` before code is merged (conventions). The owner answered all open
+> questions of this revision on 2026-12-02 (§ 13). Hebrew owner summary: `infra-monitoring-summary.he.md`.
 > `docs/roadmap.md` is not changed by this revision; it still lists this design under "Designs for later" and needs
-> its own update once the owner confirms the slice order (§ 13 Q1).
+> its own update now that the owner has confirmed the slice order (§ 13).
 
 "Infrastructure monitoring" / "ניטור תשתיות": servers (Windows, Linux), virtualization (VMware vCenter / ESXi,
 Hyper-V), storage arrays, server hardware (Redfish BMCs such as HPE iLO, Dell iDRAC, Lenovo XCC), and services /
@@ -25,7 +25,7 @@ every area offers the common vendors and methods, and nothing assumes one custom
 | Data rule | implicit | **owner decision:** every value a template collects is an ordinary sensor or instance row; history, thresholds, alert rules, grouping, maintenance and reports apply; dashboards only display (D6) |
 | Dashboard ownership | — | **owner decision:** personal (in the account) or team-owned (D7); teams line up with scoped permissions (§ 5.3) |
 | "No PowerShell" | absolute | kept as the default; one bounded exception is laid out as an owner decision: a fixed, shipped list of read-only management cmdlets against Exchange's own restricted endpoint, OFF by default (§ 4.6) |
-| Slice order | hardware → Linux → Windows → VMware → storage → applications | **Foundations → VMware → NetApp → Windows (WinRM) → SQL Server → Exchange**, with the dashboard builder as its own slice running from the start (§ 10); pending owner confirmation |
+| Slice order | hardware → Linux → Windows → VMware → storage → applications | **Foundations → VMware → NetApp → Windows (WinRM) → SQL Server → Exchange**, with the dashboard builder as its own slice running from the start (§ 10); **confirmed by the owner 2026-12-02**, Failover Cluster and SharePoint added |
 | Wording | referred to the owner's own office (an iLO in production, his account layout) | generic product behaviour; real-environment test stops are in one separate place (§ 11) |
 | Verification | mixed recollection and code facts | every vendor / Windows claim marked verified (how) or unverified; register in § 12 |
 
@@ -40,6 +40,8 @@ every area offers the common vendors and methods, and nothing assumes one custom
 | D5 | "Not fixed pages per product: the user builds himself a dashboard with everything he wants in front of his eyes; the data definitions come from templates of common services, like the switch templates." Exchange was an example, not the goal | § 4, § 5 |
 | D6 | Every value a service template collects is an ordinary sensor / instance row (history, thresholds, alert rules, grouping, maintenance apply); the dashboard only displays | § 4.5, § 5 |
 | D7 | Dashboards are personal (stored in the user's account) or belong to a team and are shared by its members | § 5.3 |
+| D8–D18 | The owner's answers to the revision-2 questions (2026-12-02): slice order, management cmdlets for Exchange, template authoring, script sensor, teams, Overview dashboard, sharing and kiosks with rotation, template upgrades, template dashboards, VMs | § 13 (summary), each in its section |
+| R-a, R-b | Product rules (2026-12-02): "support any size"; "all versions under vendor support, never a specific version" | "Product rules" below, § 3.9, § 4.3.1, § 4.7 |
 
 ## Owner rules this design follows
 
@@ -55,6 +57,30 @@ every area offers the common vendors and methods, and nothing assumes one custom
 | Hebrew RTL + English, phone widths | every new screen and widget (§ 5.9, § 6.6, § 6.8) |
 | Security baseline: RE2, `netguard` at save + egress guard at connect, roles, audit | § 8 |
 | Protections ON by default with an off switch | § 8.8 table |
+
+## Product rules (owner, 2026-12-02)
+
+Two owner statements are binding design principles for every slice, for service templates **and** for the existing
+device (switch) templates. They are product rules, not facts about one site.
+
+**(a) "The system must know how to support any size."** See § 3.9 (principles, honest numbers, bottlenecks, the
+path beyond one server) and § 5.6 (server-side WebSocket subscription).
+
+**(b) "All versions that are under vendor support" ("never a specific version").** For every shipped template:
+- it covers **every product version the vendor currently supports** (mainstream and extended support), detected
+  automatically, with per-version query variants (§ 4.3.1);
+- versions **past vendor support keep working best-effort** and are marked "out of vendor support — best effort";
+  they are never blocked;
+- a version **newer than the template knows** reads what it can with the newest variant, marks the rest "not
+  supported on this version yet", and never fails as a whole;
+- the template states its coverage as "all vendor-supported versions as of <template date>"; the concrete lists in
+  § 4.7 are the current instance of this rule and are reviewed at every template version (support dates that could
+  not be checked are marked unverified);
+- device (switch) templates follow the same rule: the `version_probe` / `variants` mechanism is offered to schema-1
+  templates as an additive key (coordinated with the network line, § 10.3).
+
+"Verified on real equipment" is separate from "supported": a version is supported because the template covers it,
+and verified only after a test on real equipment (§ 11).
 
 ---
 
@@ -299,7 +325,7 @@ Other hypervisors (Proxmox VE REST, XCP-ng/XAPI, Nutanix Prism REST, KVM/libvirt
 | PostgreSQL | `asyncpg` (already a dependency) | role with **`pg_monitor`** (built-in), `CONNECT` on the databases, `pg_hba` entry for the NetworkMonitor IP, TLS | connections vs max, replication lag (`pg_stat_replication`, `pg_last_xact_replay_timestamp`), database sizes, long transactions, locks waiting, cache hit, bloat estimate (optional), backup age if the customer exposes it |
 | MS SQL Server | **`python-tds` (pytds, MIT, pure Python)**; `pymssql` (LGPL) as alternative | login (SQL or Windows/Kerberos where pytds supports it — verify; else SQL login) with **`VIEW SERVER STATE`** (2022+: `VIEW SERVER PERFORMANCE STATE`) and `VIEW ANY DEFINITION`; `CONNECT ANY DATABASE` for per-DB sizes; **no sysadmin** | services via WinRM (`MSSQLSERVER`, `SQLSERVERAGENT`); **[rev 2]** version range, topologies and the exact login are in § 4.7.5; AG health (`sys.dm_hadr_*`), database state, log space, blocked sessions, last backup age from `msdb.dbo.backupset` (needs `SELECT` on that view or `db_datareader` in msdb only), job failures (`msdb.dbo.sysjobhistory`, `SQLAgentReaderRole`) |
 | MySQL / MariaDB | `PyMySQL` / `aiomysql` (MIT) | user with `PROCESS`, `REPLICATION CLIENT`, `SELECT` on `performance_schema` (8.0: role grants as documented) | threads vs max, replication IO/SQL threads and lag, InnoDB status counters, sizes |
-| Exchange / mail flow | WinRM: services, perf classes `MSExchangeTransport Queues` (queue lengths), *MSExchange* event errors; probes: SMTP banner + EHLO + STARTTLS (TCP 25/587), certificates on 25/443/587 (4c `tls_cert`), OWA/ECP/EWS/autodiscover HTTP checks (existing `http`); **optional end-to-end mail-flow probe**: send a test mail via SMTP to a dedicated probe mailbox and confirm arrival via IMAP (or EWS/Graph later), measuring delivery time | the non-admin account (no Exchange RBAC role is needed for perf classes and services); probe mailbox credentials in a `mail_probe` profile | the end-to-end probe sends mail — opt-in per check, clearly labelled; it is not a configuration change. **[rev 2]** DAG / database / copy data: § 4.6 and § 4.7.6 (cmdlets only if the owner chooses option B). Exchange Online / Microsoft 365: on request (Graph) |
+| Exchange / mail flow | WinRM: services, perf classes `MSExchangeTransport Queues` (queue lengths), *MSExchange* event errors; probes: SMTP banner + EHLO + STARTTLS (TCP 25/587), certificates on 25/443/587 (4c `tls_cert`), OWA/ECP/EWS/autodiscover HTTP checks (existing `http`); **optional end-to-end mail-flow probe**: send a test mail via SMTP to a dedicated probe mailbox and confirm arrival via IMAP (or EWS/Graph later), measuring delivery time | the non-admin account (no Exchange RBAC role is needed for perf classes and services); probe mailbox credentials in a `mail_probe` profile | the end-to-end probe sends mail — opt-in per check, clearly labelled; it is not a configuration change. **[rev 2]** DAG / database / copy data: § 4.6 and § 4.7.6 (option A always; Exchange cmdlets option B approved, OFF by default). Exchange Online / Microsoft 365: on request (Graph) |
 | Certificates | phase-4c `tls_cert` sensor and `certificates` inventory (data-model § [4] Certificates) on server endpoints (HTTPS, LDAPS, SMTP STARTTLS, RDP 3389 TLS, WinRM 5986, MS SQL TLS) | none | **overlap:** "certificates" of phase 4c and this scope are the same feature. Whichever is built first owns `tls_cert` and `feature_cert_monitor_enabled`; infrastructure templates only *use* it. Windows certificate stores (`Cert:` drive) are **not** read (would need PowerShell) |
 | Internal web sites | existing `http` sensor (status, keyword, response time, `ssl_days_left`) + `tls_cert` | none | application template "Web site" |
 | Windows services | WinRM `Win32_Service` (§ 2.2) | as above | instance set with auto-add rules (§ 3.4) |
@@ -487,9 +513,25 @@ Table `infra_objects` (per vCenter / Hyper-V host / storage device): `source_dev
 8 KiB), `device_id` NULL (when promoted), `first_seen`, `last_seen`, `deleted_at`. 800 VMs = 800 small rows,
 refreshed incrementally, **no sensors** unless promoted. Rollup sensors and the VM list read from it.
 
-**VMs as devices:** never automatic by default. Options: (1) list only (default); (2) "promote" per VM (button);
-(3) **auto-promote rules** (folder / tag / name regex / power state, OFF by default, capped at 200 per vCenter),
-creating devices in a chosen group with a chosen template and `dependency_mode = infra` (§ 13 Q10).
+**VMs as devices — decision (owner, 2026-12-02):**
+- **Inventory list + manual promote** per VM, and **promotion rules** (folder / tag / name pattern (RE2) / power
+  state) that promote matching VMs into a chosen group with chosen templates and `dependency_mode = infra`. Rules are
+  **OFF by default**; each rule shows a preview count before it is enabled; a per-vCenter cap applies (setting,
+  default 200, with the reason "a mistaken rule must not create thousands of devices"; raising it is allowed).
+- **Alerts on the inventory itself, without promoting.** The VM list is not only a display: inventory alert
+  conditions are evaluated per object at every inventory update and feed ordinary rollup sensors on the vCenter
+  service device (D6: every value is a sensor or instance row), so alert rules, grouping and maintenance apply.
+  Shipped conditions (each on / off, thresholds editable): unexpected power-off (power state on → off without a
+  matching vCenter task by a user and not in maintenance; the task check is **unverified** feasibility, fallback
+  "any power-off"), snapshot older than N days, VMware Tools not running, heartbeat lost, guest disk above N %
+  (when guest info is available). The rollup sensor's status text names the objects; each object's row in the list
+  shows its own condition state; an `infra_object_change` event is written per object state change (debounced).
+- **Deleted in vCenter ⇒ "no longer exists", not removed.** The row gets `deleted_at` and stays visible (filter
+  "include removed") for `infra_inventory_removed_retention_days` (setting, default 30); a promoted device whose VM
+  disappeared is marked "source object no longer exists" and is never deleted automatically (the user chooses:
+  keep, pause, delete).
+- **Same principle for other inventories:** SQL Server databases, NetApp volumes, and any instance set (§ 3.4
+  `missing_policy`): disappearance is shown and alerted per policy, never silently removed.
 
 ### 3.7 Credentials: new connection-profile kinds
 
@@ -509,7 +551,7 @@ manual rule (Q2 of 1.6.0), same "copy into manual", same write-only API, same AA
 (`node_credential:<id>`). Tests and "used by" follow `connection-profiles.md`.
 
 Connection objects that are not per device (a vCenter, a storage array) are devices themselves
-(`infra_kind = vcenter` / `storage`), so they use the same inherit/manual/profile choice.
+(`infra_kind = service` / `storage`), so they use the same inherit/manual/profile choice.
 
 ### 3.8 Measurements, intervals and retention
 
@@ -530,7 +572,56 @@ after 7 days (`db/timescale.py:140-172`). Proposed (when scheduled): an hourly c
 channels (`*_used_bytes`, `*_free_bytes`) kept 2 years for trends (`infra_capacity_1h`; plain-PostgreSQL fallback =
 the hourly maintenance rollup as flows do), and `infra_objects` change history 30 days.
 
-### 3.9 Scale estimate (200 servers, 20 hosts, 800 VMs)
+### 3.9 Scale: product rule (a) "support any size"
+
+**Owner rule (2026-12-02), binding:** "The system must know how to support any size." The design reads this as:
+no hard-coded scale ceilings; defaults that adapt to the installation instead of numbers sized for one site; every
+limit that exists is a **setting with a stated reason**; honest numbers on what one server does; visible
+degradation, never silent loss of data; and a path beyond one server that nothing designed now blocks. The design
+does **not** promise unlimited scale on one server.
+
+**Principles applied in every slice**
+
+| Principle | How |
+|---|---|
+| No hard-coded ceilings | every cap in this document (instances per set, rows per view, widgets, selector size, VM auto-promote cap, concurrency, thread pools, payload sizes) is a setting with a default and a one-line reason shown next to it; the code has only safety maxima that protect memory (stated in the settings help) |
+| Adaptive defaults | concurrency and thread pools default from the host's CPU count and the database mode; collection batching groups all sensors of one (device, source) into one remote call (§ 2.1); intervals are template defaults, and when the poller falls behind it stretches intervals of the lowest-priority sensors (inventory sync, capacity, certificates first; availability last) **and says so**; retention defaults differ by DB mode (TimescaleDB with compression and rollups vs plain PostgreSQL with a shorter raw window and hourly rollups) |
+| Visible degradation | the poller measures lag (scheduled vs actual start) per sensor; above a threshold the system health page and a built-in "monitoring load" sensor go to warning, a banner tells admins which sensors are late and by how much, and stretched intervals are marked on the sensor ("collected every 180 s instead of 60 s: system overloaded") |
+| Never drop data silently | results are written in batches through a bounded queue; when the database cannot keep up the queue applies back-pressure to the poller (checks start later, visibly late) instead of discarding results; a result that cannot be written after retries is counted and reported, never ignored |
+
+**What one server handles (designed for, estimated; nothing measured yet).** The worked example below (200
+servers, 20 hosts, 800 VMs ≈ 6 200 sensors, ≈ 73 rows/s) is an **estimate**. No infrastructure load test exists yet,
+and the network line has published no measured ceiling either. The design target for one server is stated as
+"≈ 20 000 sensors / ≈ 250 measurement rows per second with TimescaleDB on 8 vCPU and SSD storage" — an **estimate
+to be confirmed**. F0 includes a load harness (simulated targets: vcsim, WS-Man sim, ONTAP mock) that measures
+small / medium / large profiles; the measured numbers replace these estimates in the documentation and the release
+notes state "tested up to".
+
+**First bottlenecks, in expected order**
+
+| Bottleneck | Why | Design answer |
+|---|---|---|
+| Database write rate and growth | every channel value is a row; plain PostgreSQL has no compression (≈ 10× the TimescaleDB size, § below) | batched writes; TimescaleDB recommended for large sites (the setup and health page say so with numbers); hourly rollups for long ranges; retention by DB mode |
+| Poller concurrency and remote sessions | one session per target per source; synchronous libraries (pyVmomi) in thread pools | per-(device, source) batching; pools sized from CPUs; lag measurement and interval stretching (above) |
+| WebSocket fan-out | today every socket receives every `sensor.update` (api.md § WebSocket); at ≈ 45 runs/s that is ≈ 45 frames/s per open tab, growing with size | **server-side subscription is part of the design** (§ 5.6), not deferred |
+| Target-side limits | vCenter session limits, WMI provider CPU, ONTAP API rate | one session per target, incremental vSphere updates, intervals per template |
+| View and dashboard queries | large aggregated views | server-side paging, caches, per-call budget (§ 5.10) |
+
+**Beyond one server.** Scaling out is **not in these slices**. It belongs to the planned "process roles from one
+image" work (roadmap, designed with phase 4a high availability: separate poller / ingest / web roles from the same
+image) and to the deferred remote probes (phase 4b). What these slices must do now so that path is not blocked:
+- the collector is a module with a narrow, serialisable interface (job in: binding snapshot + device + resolved
+  credential handle; result out: channel values + instance rows), with no direct database access from collector
+  code;
+- bindings already carry their resolved snapshot (§ 4.8), so a job can be handed to another process;
+- the collector cache and session pool are keyed by (device, source) and hold no state another poller would need;
+  scheduling can be partitioned by device id;
+- credential decryption happens in one place (the resolver), so a later remote collector can receive
+  per-job secrets over an authenticated channel instead of the key (that key-distribution design is part of the
+  later slice);
+- the WebSocket subscription model (§ 5.6) works unchanged when results come from several processes.
+
+**Worked example (estimate): 200 servers, 20 hosts, 800 VMs**
 
 | Item | Sensors | Avg channels | Interval | rows/s |
 |---|---|---|---|---|
@@ -548,11 +639,13 @@ the hourly maintenance rollup as flows do), and `infra_objects` change history 3
 
 - Storage: ≈ 6.3 M rows/day ≈ 0.5 GB/day uncompressed (~80 B/row incl. index); TimescaleDB compression ≈ 10–15× →
   ≈ 40–50 MB/day, **≈ 4 GB for 90 days**. Plain PostgreSQL (native Windows install): ≈ 45 GB for 90 days — the
-  slice docs recommend 30-day retention or TimescaleDB for this size.
+  health page shows this projection from the real row rate and recommends TimescaleDB or a shorter raw window (a
+  recommendation with numbers, not a limit).
 - If all 800 VMs were promoted with 5 sensors each: +4 000 sensors, ≈ +30 rows/s (≈ +2 GB / 90 days compressed).
 - Poller: ≈ 6 200 sensors → ≈ 45 sensor runs/s; remote calls are fewer thanks to the collector cache: ≈ 200
   WinRM/SSH collections per 60 s (3.3/s), 200 Redfish collections per 300 s, 1 vSphere long-poll + 1 `QueryPerf`
-  per minute. Fits the default 100 concurrent checks; WinRM/vSphere thread pools bounded (8 / 4).
+  per minute. Fits the default 100 concurrent checks; WinRM/vSphere thread pools default 8 / 4 (sized from CPUs,
+  settings).
 - Remote load: one WinRM collection ≈ 3–6 Enumerate calls (CPU+memory+OS in one, disks, services, NIC, event log
   cursor every 5 min) → negligible at 60–300 s on modern servers.
 
@@ -700,9 +793,9 @@ There is deliberately **no expression language**: validation stays total and the
 
 #### 4.3.1 Several product versions per template: query variants by detected version
 
-"Several versions, not one" is the default for every shipped service template (owner, 2026-12). Every product
-changes classes, columns, counters and API paths between versions, so the template format has a general
-mechanism instead of one template per version:
+Product rule (b): every shipped template covers all vendor-supported versions, older ones best-effort, newer ones
+read as far as possible. Every product changes classes, columns, counters and API paths between versions, so the
+template format has a general mechanism instead of one template per version:
 
 ```yaml
 version_probe:                     # how to learn the product version on this binding
@@ -715,7 +808,7 @@ queries:
       - when: {version: ">=13.0.5026"}         # 2016 SP2 and later
         kind: sql_query
         statement: "SELECT d.name, ls.total_log_size_mb, ls.active_log_size_mb FROM sys.databases d CROSS APPLY sys.dm_db_log_stats(d.database_id) ls"
-      - when: {version: ">=11.0"}
+      - when: {version: ">=11.0"}           # also serves 2012 / 2014: out of vendor support, best effort
         kind: sql_query
         statement: "SELECT instance_name, cntr_value FROM sys.dm_os_performance_counters WHERE counter_name IN ('Log File(s) Size (KB)','Log File(s) Used Size (KB)')"
 ```
@@ -726,6 +819,10 @@ queries:
   `infra_binding_version` event ("SQL Server on DB1 is now 16.0.4135; 3 queries switched variant"). Sensors keep their
   keys, so history continues; a channel that no variant can feed any more stays and shows "not supported on this
   version" (never deleted).
+- Template header keys `supported_versions` (the vendor-supported list as of `coverage_date`) and
+  `best_effort_below`; the binding shows "vendor-supported", "out of vendor support — best effort" or "newer than
+  this template — partial" next to the detected version. A newer version uses the newest matching variant and only
+  the queries that fail are marked; the binding never fails as a whole.
 - `when` takes version ranges (`>=`, `<`, `,` for AND) and optional `edition` / `platform` facts that the probe also
   returns (e.g. SQL Server edition, vCenter vs ESXi, ONTAP personality). Variants can also differ by kind (REST
   path in one version, another path in the next).
@@ -853,7 +950,7 @@ Rule: a fact has one owning template; others reference it by relation (§ 3.5) a
 bind dialog of `exchange_org` / `mssql_instance` offers to bind `windows_failover_cluster` when it finds a cluster
 and none is bound (a choice, not automatic).
 
-### 4.6 The management-cmdlet question (owner decision)
+### 4.6 Management cmdlets (decided 2026-12-02)
 
 **The problem.** Some of the "full report of the environment" exists only behind a product's management cmdlets.
 The clearest case is Exchange database-copy health: `Get-MailboxDatabaseCopyStatus` returns status and health of
@@ -887,7 +984,7 @@ So A plausibly yields membership, databases, configured copies, mounted location
 can show "DB03 has a copy queue of 400 on EX2", but not "copy on EX2 is FailedAndSuspended". It must be lab-verified
 on Exchange SE before the Exchange slice is declared done.
 
-**Options.**
+**Options that were considered** (background to the decision below).
 
 | Option | What | Read-only guarantee | Risk | Effort |
 |---|---|---|---|---|
@@ -897,8 +994,7 @@ on Exchange SE before the Exchange slice is declared done.
 | **D. Free-form user scripts** | user writes PowerShell / shell run on servers | none: this **is** remote command execution | whoever can edit a template (or takes over a NetworkMonitor admin account) runs code on every server the account can log on to; breaks "never changes configuration" in practice | S to build, unbounded to secure |
 | E. Exporter route | a community exporter on the Exchange server exposes the data | depends on the exporter | software on the server; DAG copy coverage of existing exporters **unverified** | — |
 
-**Recommendation.** **A always**, because it needs nothing beyond the Windows read account. **B offered as an
-option**, because Exchange copy health is exactly the trouble the owner described, but bounded hard:
+**Decision (owner, 2026-12-02): A always, plus B for Exchange only**, bounded hard:
 - own toggle `infra_mgmt_cmdlets`, **OFF** by default, plus a per-service-device opt-in;
 - the allow-list is code (reviewed like code, never extended by a template): for Exchange
   `Get-MailboxDatabaseCopyStatus` (`-Server` / `-Identity`), `Get-MailboxDatabase -Status`,
@@ -917,7 +1013,7 @@ option**, because Exchange copy health is exactly the trouble the owner describe
   read its own role entries);
 - firewall guidance: the endpoint reachable from NetworkMonitor only; Kerberos only.
 
-**C and D are not offered.** D is presented honestly: it would make the product a remote-execution tool. Note also
+**C and D are not offered (decided).** D was presented honestly: it would make the product a remote-execution tool. Note also
 what is *already* true without D: an account in *Remote Management Users* can open a non-admin remote PowerShell
 session as itself; NetworkMonitor not doing so is a self-restriction, not a server-side control. That is why the
 Windows account must stay non-admin (§ 8.1) and why D would remove the last client-side limit.
@@ -955,15 +1051,19 @@ REST is not enough (no performance counters, snapshot age or hardware health in 
 read 2026-12-02; only one caller may wait on one PropertyCollector at a time per govmomi documentation, so the
 collector keeps one waiter per vCenter). Read-only role at vCenter root or on the chosen folders/clusters; the exact
 privilege list of the built-in Read-only role is **unverified** (the vSphere reference lists `System.Read` for
-`RetrievePropertiesEx`). Designed and tested for **vSphere 7.x and 8.x** (7.0 is at or past the end of general
-support — date **unverified**; the template must not use 8-only properties without a guard).
+`RetrievePropertiesEx`). **Versions (rule b, as of 2026-12-02):** vSphere 8.0 and 9.0 vendor-supported; vSphere 7.0
+past end of general support (date believed 2025-10-02, **unverified**) and therefore best-effort-marked, but
+designed with its own variants because it is still widely deployed; 6.7 best effort. Support status of 9.0 and
+7.0 under current Broadcom terms is **unverified**. 8-only properties are always behind a variant.
 
 #### 4.7.2 NetApp ONTAP
 
 ONTAP REST (`/api/...`; REST exists from ONTAP 9.6 per NetApp's per-version REST reference sites, which start at
-9.6 — **verified** by the documentation URLs `ontap-restapi-96`…; the older ZAPI/ONTAPI is not used). Range: **9.8
-and later** as the target, with variants where endpoints or fields were added later (version probe
-`GET /api/cluster` → `version`); 9.6–9.7 best effort. Predefined cluster roles include
+9.6 — **verified** by the documentation URLs `ontap-restapi-96`…; the older ZAPI/ONTAPI is not used). **Versions
+(rule b):** every ONTAP 9 release in NetApp's full or limited support as of the template date (believed: releases of
+roughly the last five years, about 9.10.1 onward as of 2026-12 — **unverified**), with variants where endpoints or
+fields were added (version probe `GET /api/cluster` → `version`); older REST-capable releases (9.6 onward) best
+effort; pre-9.6 cannot be read by REST and is not covered. Predefined cluster roles include
 `admin`, `backup`, `readonly`, and predefined roles cannot be modified (**verified**: NetApp ONTAP REST API docs,
 *Manage security roles*, read 2026-12-02). Recommended: a dedicated user with the predefined `readonly` role, or a
 custom REST role with read-only access to exactly the paths the template reads (NetApp documents such a custom
@@ -974,7 +1074,8 @@ verification on. The REST profile engine of revision 1 (§ 2.5) is the `rest_get
 #### 4.7.3 Windows server
 
 As revision 1 § 2.2 (WinRM, non-admin domain account through a GPO, WMI namespace read ACEs). The template's
-classes are listed in § 2.2.
+classes are listed in § 2.2. **Versions (rule b, as of 2026-12-02):** Windows Server 2016, 2019, 2022, 2025 (2016 in
+extended support until 2027-01, believed; dates **unverified**); 2012 R2 and older best effort.
 
 #### 4.7.4 Windows Server Failover Clustering
 
@@ -990,9 +1091,9 @@ Cluster events: the FailoverClustering operational log may need its own channel 
 
 #### 4.7.5 SQL Server
 
-General support, not one version (owner, 2026-12). TDS with `python-tds` (pytds, MIT). **Range: SQL Server 2016
-(13.x) through 2025 (17.x)** as the supported target, older instances (2012 / 2014) best effort through the variants
-below. SQL Server 2025 is generally available since 2025-11-18 (**verified**: Microsoft SQL Server blog and lifecycle
+General support, never a specific version (rule b). TDS with `python-tds` (pytds, MIT). **Versions (as of
+2026-12-02):** vendor-supported SQL Server 2017, 2019, 2022, 2025; **2016** reached the end of extended support on
+2026-07-14 (believed, **unverified**) and is best-effort-marked but keeps its variants; 2012 / 2014 best effort. SQL Server 2025 is generally available since 2025-11-18 (**verified**: Microsoft SQL Server blog and lifecycle
 page, read 2026-12-02); its major version number 17 is recollection (**unverified**). The version probe is
 `SERVERPROPERTY('ProductVersion')`, `'Edition'`, `'EngineEdition'`, `'IsClustered'`, `'IsHadrEnabled'`,
 `'InstanceName'`.
@@ -1043,8 +1144,10 @@ fallback.
 
 #### 4.7.6 Exchange
 
-Several versions: **Exchange Server 2016, 2019 and Subscription Edition (SE)** (on-premises versions still commonly
-deployed; 2013 and older are not targeted). Version probe: the Exchange server object in the configuration NC
+**Versions (rule b, as of 2026-12-02):** Exchange Server Subscription Edition is the only vendor-supported
+on-premises version; **2016 and 2019** ended support on 2025-10-14 (believed, **unverified**) and are best-effort-
+marked but keep full variants because they are still widely deployed; 2013 and older best effort without dedicated
+variants. Version probe: the Exchange server object in the configuration NC
 (attribute believed `serialNumber`, e.g. "Version 15.2 (Build …)") or the Setup registry key via `wmi_method_read`
 (`HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup`) — both **unverified**. Only SE is available for a real test
 (§ 11): **2016 and 2019 are not verified against real equipment** and their variants ship with `verified: false`.
@@ -1076,8 +1179,10 @@ deployed; 2013 and older are not targeted). Version probe: the Exchange server o
 So SharePoint is a second case for § 4.6, and a harder one: unlike Exchange there is no role-restricted remote
 endpoint; SharePoint cmdlets run in a full PowerShell session on a farm server, with an account that needs
 `SharePoint_Shell_Access` on the configuration database and usually local administrator rights (**unverified**,
-recollection). Versions: **SharePoint Server 2016, 2019 and Subscription Edition**, with variants; only SE is
-available for a real test, so 2016 / 2019 ship `verified: false`. Recommendation: **no cmdlets for SharePoint** even if option B is chosen for Exchange; the farm
+recollection). **Versions (rule b, as of 2026-12-02):** SharePoint Server Subscription Edition vendor-supported;
+2016 and 2019 out of support since 2026-07-14 (believed, **unverified**), best-effort-marked with variants; only SE is
+available for a real test, so 2016 / 2019 variants ship `verified: false`. **Decision (owner, 2026-12-02): no
+cmdlets for SharePoint**; the farm
 template uses the plain paths above, and the Health Analyzer list could be read over HTTP from Central
 Administration with a read-only account (feasibility **unverified**, a later template revision). SharePoint
 Subscription Edition specifics are **unverified**.
@@ -1111,7 +1216,12 @@ Sensors of a binding have `origin = template:<id>` (existing column) and `config
 - **Upgrade** (registry has a newer version): the binding shows "update available"; *Preview* lists queries changed,
   sensors and sets to add, sensors that would no longer be fed (kept and paused, never deleted), channel thresholds
   changed (thresholds the user edited are kept unless he ticks "take the new defaults"). The user applies or skips.
-  Setting `templates_auto_upgrade` (OFF): auto-apply upgrades whose preview only adds things.
+  **Decision (owner, 2026-12-02):** manual with preview is the default. Setting `templates_auto_upgrade` (OFF by
+  default) auto-applies only upgrades whose preview **only adds** things (new queries, sets, sensors, views,
+  dashboards); an upgrade that changes or removes anything always waits for manual approval. A user-edited copy or
+  override is **never overwritten**. The same rule applies to device (switch) templates: their apply records the
+  template version, and a newer shipped version is offered with the same preview (network-line coordination,
+  § 10.3).
 - **User override of a shipped template** (same id in the user directory, as today): the override records
   `based_on_version`; when the shipped version moves past it, the Templates page says so and offers a diff.
 - **Unbind** offers the choices: keep the sensors (as manual sensors with their history), pause them, or delete them.
@@ -1135,27 +1245,39 @@ notes) / not present, and the sensors, instances and views that would be created
 At run time: per-query timeout, response cap 4 MiB, row cap 5 000, sensor caps per set (§ 3.4), one session per
 target per source, authentication back-off (§ 8.6).
 
-### 4.10 Who may author, import and share service templates (owner decision)
+### 4.10 Who may author, import and share service templates (decided 2026-12-02)
 
 Today (verified in code): device templates are files under `${NETMON_DATA_DIR}/templates/` written by the operator,
 or saved through `POST /api/device-templates/user` (admin, cookie session only; `api/assistant_features.py:366`),
 reloaded with `POST /api/device-templates/reload` (admin). A user file with the id of a built-in template replaces it.
 There is no template editor in the UI (roadmap "Later / ideas").
 
+**Decision (owner, 2026-12-02):** system administrators author templates from scratch, import and export them,
+within these limits:
+- user templates may define only **R1** (read-only by protocol) queries;
+- user-written SQL only when the separate switch `infra_user_sql_allowed` is ON (OFF by default);
+- no user-defined commands or cmdlets (`ssh_command` / `mgmt_cmdlet` only by reference to shipped ids);
+- the deny-lists for secret-bearing WMI properties and LDAP attributes apply to every template;
+- queries go only to the bound device's own host;
+- a **safety summary** is shown and confirmed before an imported template is saved (kinds and classes used, what it
+  reads, the host = the bound device only); every save is audited;
+- community templates are loaded only on explicit import.
+
+The options that were considered:
+
 | Option | Who | What they can do | Validation and security limits | Pros | Cons |
 |---|---|---|---|---|---|
 | **1. Shipped only** | nobody | bind shipped templates and set their params | — | smallest attack surface | every new service waits for a release: contradicts "lots more services" and the switch-template precedent |
 | **2. Clone and edit** | system administrators | copy a shipped template to a new id (or override it), change thresholds, sets, views, dashboards, and add or remove **R1** queries | all § 4.9 checks; R2/X queries can only be kept as shipped (by reference), not changed | covers most real needs; mirrors device templates | a product the library does not know at all still needs a starting point (the generic pattern § 4.4.2 is that) |
-| **3. Author and import / export** (recommended) | system administrators | write templates from scratch, import files (also from the community folder), export their own; R1 kinds freely; `sql_query` only with `infra_user_sql_allowed` ON; `ssh_command` / `mgmt_cmdlet` by reference to shipped ids only | all § 4.9 checks; import shows a **safety summary** before saving (kinds and classes used, hosts it will contact = only the bound device, namespaces / tables / paths read); audit of every save; files ≤ 256 KiB, ≤ 200 files | a new service costs a file, shareable between organisations; same trust model as device templates (admin input) | an admin can still write a template that reads more than needed (but only reads, only from bound devices, never deny-listed fields) |
+| **3. Author and import / export** (chosen) | system administrators | write templates from scratch, import files (also from the community folder), export their own; R1 kinds freely; `sql_query` only with `infra_user_sql_allowed` ON; `ssh_command` / `mgmt_cmdlet` by reference to shipped ids only | all § 4.9 checks; import shows a **safety summary** before saving (kinds and classes used, hosts it will contact = only the bound device, namespaces / tables / paths read); audit of every save; files ≤ 256 KiB, ≤ 200 files | a new service costs a file, shareable between organisations; same trust model as device templates (admin input) | an admin can still write a template that reads more than needed (but only reads, only from bound devices, never deny-listed fields) |
 
-**Recommendation: option 3**, with these protections ON by default: user SQL OFF, community templates not loaded until
-imported, the safety summary on import, and no R2/X definitions in user files. Scoped administrators (when scoped
+Scoped administrators (when scoped
 permissions exist) may *bind* templates in their scope (`templates.apply`) but not author them (`templates.library` is
 system-wide, scoped-permissions D3). A UI editor is not needed for the first slices (file + import + validation
 errors with paths, as today); a form-based editor can follow the roadmap's "Template editor in the UI" item.
 
 
-### 4.11 Custom script sensor (requested by the owner's infrastructure engineer; owner decision)
+### 4.11 Custom script sensor (requested by an infrastructure engineer; decided 2026-12-02)
 
 The request (translated): "As an action I can plant a simple script and act on the result that comes back — whether
 the script sends a ping, checks ports, or runs another command such as `get-cluster` or `get-service`." This is the
@@ -1186,7 +1308,7 @@ every credential NetworkMonitor stores (and `secret.key`, the database password)
 | Who places the script | Boundary | Assessment |
 |---|---|---|
 | **an operating-system administrator places files in a directory** that the NetworkMonitor process cannot write (container: a read-only bind mount, e.g. `/etc/netmon/scripts`; native Linux: root-owned directory; native Windows: `Program Files` subfolder writable only by Administrators). The web UI only **selects** a file and sets its parameters (PRTG's boundary) | code execution requires OS-level access to the NetworkMonitor host, which already means full control | acceptable: no new privilege is created by the web application |
-| an admin pastes a script in the web UI | a stolen admin session, a CSRF / XSS bug, or a malicious insider with a web account becomes code execution on the monitoring server and, through its stored credentials, on the network | **not acceptable**; recommend against |
+| an admin pastes a script in the web UI | a stolen admin session, a CSRF / XSS bug, or a malicious insider with a web account becomes code execution on the monitoring server and, through its stored credentials, on the network | **not acceptable**; not approved |
 
 **(3) Contract, limits and sandbox (variant L with OS-admin files).**
 - **Result contract**, both accepted, detected per run:
@@ -1227,14 +1349,14 @@ editing or deleting a script sensor and approving a script file are **system-adm
 (file name, hash, parameters, never secret values); script sensors carry a visible "custom script" badge everywhere
 they appear (sensor page, dashboards, reports); scoped administrators (later) cannot create them.
 
-**Recommendation.**
-- **Variant L with OS-administrator-placed files, a separate runner identity, the contract and limits above:
-  recommended as an option**, OFF by default, for the long tail. It does not run Windows cmdlets.
-- **Scripts pasted in the web UI: against.**
-- **Variant R (remote execution on targets): against for now.** The engineer's Windows examples are covered by the
-  native templates (services, failover cluster). If a real need remains after those slices, revisit with: scripts
-  only from the OS-admin directory, a separate per-target opt-in, a separate credential, and an explicit statement on
-  that target that the read-only rule does not apply.
+**Decision (owner, 2026-12-02).**
+- **Approved, conservative form:** variant L — scripts are files an OS administrator places in a directory the
+  application cannot write; they run locally on the monitoring server under a separate runner identity; feature
+  `custom_scripts` OFF by default; system administrators only; every script approval, sensor change and the toggle
+  itself audited; Nagios-plugin-compatible result contract (JSON also accepted). It does not run Windows cmdlets.
+- **Not approved:** pasting scripts in the web UI.
+- **Not approved for now:** running scripts on targets (variant R); to be revisited later with real examples. The
+  engineer's Windows examples are covered by the native templates (services, failover cluster).
 
 ---
 
@@ -1278,11 +1400,11 @@ not scheduled) defines them: tables `teams` (name, description, `source` `local`
 `directory_ref`, …) and `team_members` (`origin` `manual` | `directory`, refreshed at login). The dashboard builder
 must use **those** teams, not a second grouping of users.
 
-| Option for team dashboards before scoped permissions ships | What | Pros | Cons |
-|---|---|---|---|
-| (i) No team dashboards yet | personal dashboards; an admin can share one with everyone (if Q6 = yes) | nothing to build | D7 only half met |
-| **(ii) Build the teams foundation now, exactly as scoped-permissions § 9.1 specifies** (recommended) | `teams` + `team_members` with the same columns, the same local / LDAP / OIDC membership sources and the same login-time refresh; **no** roles, assignments or scopes (those stay in scoped permissions). Teams screen under Settings → Users (system admins) | D7 met; scoped permissions later adds roles and assignments on top of the same tables with no migration of dashboard data | the infra team builds a piece of another design; the scoped-permissions owner must review the tables (contract shared, § 10.4) |
-| (iii) Wait for scoped permissions | team dashboards arrive with it | no overlap | position of scoped permissions in the plan is undecided |
+**Decision (owner, 2026-12-02):** build the teams tables **now, exactly as scoped-permissions § 9.1 defines them**
+(`teams`, `team_members`; sources local / LDAP group / OIDC claim; directory membership refreshed at login).
+Teams are managed by system administrators only (Settings → Users → Teams). **A team is membership only for now**:
+no roles, assignments or scopes — those arrive with scoped permissions on top of the same tables, with no migration
+of dashboard data. The scoped-permissions owner reviews the tables (shared contract, § 10.3).
 
 What the builder needs from scoped permissions, whichever option: the `teams` / `team_members` tables, directory
 membership refresh, and later the per-user principal (`Principal`, scoped-permissions § 4.1) to filter widget data.
@@ -1295,8 +1417,8 @@ membership refresh, and later the per-user principal (`Principal`, scoped-permis
 | View a team dashboard | if member | if member, or any (admin console) |
 | Create a team dashboard | if member | yes |
 | Edit a team dashboard | the creator; other members only when the dashboard's `team_can_edit` is ON (default **OFF**, protection) | yes |
-| Share a dashboard with everyone (open question Q6) | no | yes |
-| Show a dashboard on a kiosk screen (Q6) | no | yes (`kiosk.manage`) |
+| Mark a dashboard "shared with everyone" (read-only for others, anyone may duplicate it) | no | yes |
+| Choose the dashboard(s) a kiosk screen shows, with rotation (§ 5.11) | no | yes (`kiosk.manage`) |
 | Import / export | own and team dashboards they may edit | yes |
 
 **Data visibility rule.** A dashboard never grants data. Every widget is evaluated with the **viewer's** principal:
@@ -1346,11 +1468,15 @@ shared dashboard can therefore look different to two viewers; that is intended.
   widgets whose dependency list contains the sensor (value, gauge, status, top-N, chart append),
   `device.status` / `group.status` to tiles, and refetches a widget's data on `config.changed` or the new debounced
   `infra.instances` message (per binding, ≥ 5 s apart) for tables.
-- Scale note: today every authenticated socket receives every `sensor.update` (api.md § WebSocket). With the
-  infrastructure sizes of § 3.9 (≈ 45 sensor runs/s) that is ≈ 45 frames/s per open browser. Acceptable for the
-  first slices; scoped permissions already plans per-user filtering (scoped-permissions § 3.8). Proposed follow-up
-  (not in the first builder slice): an optional client message `{"type":"subscribe","sensor_ids":[…]}` so a
-  dashboard tab only receives what it shows; measured before decided.
+- **Server-side subscription (part of this design, rule a, § 3.9).** Today every authenticated socket receives
+  every `sensor.update` (api.md § WebSocket); at infrastructure sizes that grows without bound per open tab. The D1
+  slice adds a client message `{"type":"subscribe","topics":[…]}` with topics `sensors:<id,…>` (the dependency
+  list returned by the data call), `devices`, `groups`, `bindings:<id,…>`, `events`. A socket that subscribes
+  receives only matching `sensor.update` / `infra.instances` frames; a socket that never subscribes keeps today's
+  behaviour (backward compatible for older clients and the network pages until they adopt it). The server keeps
+  per-socket topic sets (bounded by a setting, default 5 000 ids, reason: memory per socket) and filters in the
+  broadcaster; the same filter later carries the per-user visibility of scoped permissions
+  (scoped-permissions § 3.8). This is an `api.md` contract change coordinated with the network line (§ 10.3).
 - Fallback polling every 60 s when the socket is down; "updated hh:mm:ss" and a stale banner as on kiosks.
 
 ### 5.7 Data model and API sketch
@@ -1362,7 +1488,7 @@ CREATE TABLE dashboards (
   owner_user_id integer NULL REFERENCES users(id) ON DELETE CASCADE,   -- personal
   team_id integer NULL REFERENCES teams(id) ON DELETE CASCADE,         -- team (§ 5.3 option ii)
   builtin_key varchar(48) NULL UNIQUE,                                 -- 'overview' (read-only, shipped)
-  shared_all boolean NOT NULL DEFAULT false,                           -- admin: visible to every user (Q6)
+  shared_all boolean NOT NULL DEFAULT false,                           -- admin: visible to every user, read-only for others
   team_can_edit boolean NOT NULL DEFAULT false,
   definition jsonb NOT NULL,          -- {"schema":1,"variables":[…],"widgets":[…]}, validated, ≤ 256 KiB
   source jsonb NULL,                  -- {"template":"exchange_org","template_version":4,"dashboard":"org"} when copied
@@ -1392,7 +1518,7 @@ CREATE TABLE dashboard_revisions (       -- last 20 per dashboard, for "restore"
 | `PUT /api/dashboards/{id}` | may edit | whole definition, `If-Match` |
 | `DELETE /api/dashboards/{id}` | may edit (team: creator or admin) | |
 | `POST /api/dashboards/{id}/duplicate` | visible | into personal or a team |
-| `POST /api/dashboards/{id}/share` | admin | `{shared_all: bool}` (Q6) |
+| `POST /api/dashboards/{id}/share` | admin | `{shared_all: bool}` |
 | `GET /api/dashboards/{id}/revisions`, `POST …/revisions/{n}/restore` | may edit | |
 | `POST /api/dashboards/{id}/data` | visible | batch data (§ 5.6) |
 | `GET /api/dashboards/{id}/export` / `POST /api/dashboards/import` | may edit / any user | § 5.10 |
@@ -1404,19 +1530,25 @@ WebSocket: `config.changed` gains entity `dashboard` (sent only to users who can
 
 ### 5.8 The existing fixed dashboard
 
-| Option | What | Pros | Cons |
+**Decision (owner, 2026-12-02):** option (b) below. Today's dashboard becomes the built-in, read-only
+**"Overview"** that users can duplicate; each user picks his default dashboard (account preference
+`dashboard.home`); with the builder OFF nothing changes.
+
+| Option considered | What | Pros | Cons |
 |---|---|---|---|
 | (a) Keep it as is; the builder adds further dashboards | `Dashboard.tsx` untouched; a dashboard switcher next to it | zero risk | two rendering paths forever; users cannot adapt the main page |
-| **(b) Re-express it as the built-in "Overview" dashboard** (recommended) | a shipped, read-only dashboard whose widgets are the `builtin` blocks in today's arrangement; "Duplicate to edit"; the user chooses a home dashboard (account preference) | one rendering path; today's page is the starting point people copy | must reproduce today's page faithfully (E2E comparison test); `GET /api/dashboard` stays for compatibility and the kiosk |
+| **(b) Re-express it as the built-in "Overview" dashboard** (chosen) | a shipped, read-only dashboard whose widgets are the `builtin` blocks in today's arrangement; "Duplicate to edit"; the user chooses a home dashboard (account preference) | one rendering path; today's page is the starting point people copy | must reproduce today's page faithfully (E2E comparison test); `GET /api/dashboard` stays for compatibility and the kiosk |
 | (c) Replace it with an editable default | everyone's home becomes editable | flexible | changes what existing users see; breaks "OFF = unchanged" unless gated |
 
 With `dashboards` OFF, (b) still renders the old page exactly (the old component stays until the builder is ON).
 
 ### 5.9 Ready-made dashboards shipped with templates
 
-Each template may ship up to five dashboards (§ 4.3). **Recommended: copy, not live link.** "Create from template"
-copies the definition into a personal or team dashboard, binds its variables (e.g. picks the Exchange
-organisation), and records `source` (template, version, dashboard id). Later template versions never change the
+Each template may ship up to five dashboards (§ 4.3). **Decision (owner, 2026-12-02): copy, not live link.**
+"Create from template" copies the definition; at that moment the user chooses where it goes — **personal**, a
+**team** he belongs to, or **shared with everyone** (system administrators only) — and the copy records `source`
+(template, version, dashboard id). One copied dashboard serves several devices through its device / binding
+variable (§ 5.2); there is no need for one copy per server. Later template versions never change the
 user's copy; the dashboard shows "the template has a newer dashboard" with a diff and "apply" / "dismiss" (choice).
 A live link (option rejected) would let a template upgrade rearrange a user's screen without asking.
 
@@ -1438,13 +1570,24 @@ A live link (option rejected) would let a template upgrade rearrange a user's sc
   (paged), batch payload ≤ 2 MiB, data call budget 3 s server-side (slow widgets return "still loading" and fill in
   through a second call), ≤ 100 dashboards per user, ≤ 200 per team.
 
-### 5.11 Kiosk screens (open question Q6)
+### 5.11 Kiosk screens and rotation
 
-Recommended if the owner agrees: `kiosk_screens` gains `dashboard_id` (NULL = today's fixed widgets). A kiosk has no
-user, so its principal is the screen itself: its `scope_group_id` limits every widget; view columns flagged
-`address` and device hosts are blanked unless `show_addresses`; `text` widgets render as plain text. Only system
-administrators attach a dashboard to a screen, and only a dashboard that is shared with everyone or built-in (so a
-personal dashboard cannot leak to a wall screen without the admin deciding). `GET /api/kiosk/view` gains the
+**Decision (owner, 2026-12-02):** a system administrator chooses which dashboard each kiosk screen shows — **any
+dashboard** — or a **rotation** between several dashboards on one screen with a configurable interval. The kiosk
+keeps its screen scope, hides addresses unless allowed, and is read-only.
+
+- Data model: table `kiosk_screen_dashboards (screen_id → kiosk_screens ON DELETE CASCADE, position, dashboard_id →
+  dashboards ON DELETE CASCADE, dwell_s NULL)`, primary key `(screen_id, position)`, ≤ 20 rows per screen (setting,
+  reason: a wall rotation longer than that is unreadable); `kiosk_screens.rotation_s` (default 30, 10–3600) is the
+  interval when a row has no own `dwell_s`. No rows = today's fixed widgets.
+- A kiosk has no user, so its principal is the screen itself: its `scope_group_id` limits every widget; view columns
+  flagged `address` and device hosts are blanked unless `show_addresses`; `text` widgets render as plain text; no
+  controls.
+- A dashboard shown on any kiosk carries a badge "shown on kiosk screens: …" for everyone who can edit it, and its
+  delete dialog warns; a deleted dashboard drops out of the rotation (the screen continues with the others, or
+  falls back to the fixed widgets).
+- Rotation is client-side: the kiosk page loads the next dashboard's data shortly before switching; each step is
+  one `GET /api/kiosk/view?step=<n>` computed with the kiosk principal. `GET /api/kiosk/view` gains the
 dashboard payload, computed exactly like `POST /api/dashboards/{id}/data` with the kiosk principal; `/ws/kiosk` keeps
 sending only `kiosk.refresh`.
 
@@ -1731,8 +1874,8 @@ the safety summary, bindings, upgrades, unbinds, dashboard create / delete / sha
 | `feature_infra_hardware_enabled` | Redfish / IPMI collectors, hardware view | stopped (SNMP iLO/iDRAC templates are **not** affected: they exist today) |
 | `feature_infra_applications_enabled` | application templates (SQL Server, Exchange, SharePoint, …), `sql_query`, `ldap_read`, `probe` kinds | stopped (existing `http`/`dns`/`tls_cert` sensors unaffected) |
 | **[rev 2]** `feature_dashboards_enabled` | dashboard builder (§ 5) for the whole product | today's fixed dashboard and kiosk exactly as now; dashboards kept |
-| **[rev 2]** `feature_custom_scripts_enabled` | only if the owner chooses § 4.11 variant L: script runner and script sensors | script sensors `unknown` "feature off"; files and approvals kept |
-| **[rev 2]** `feature_infra_mgmt_cmdlets_enabled` | only if the owner chooses § 4.6 B: PSRP collector and `mgmt_cmdlet` kind | stopped; dependent sensors `unknown` "feature off" |
+| **[rev 2]** `feature_custom_scripts_enabled` | local script runner and script sensors (§ 4.11, approved conservative form) | script sensors `unknown` "feature off"; files and approvals kept |
+| **[rev 2]** `feature_infra_mgmt_cmdlets_enabled` | PSRP collector and `mgmt_cmdlet` kind for Exchange (§ 4.6 B, approved), plus per-device opt-in | stopped; dependent sensors `unknown` "feature off" |
 
 A template declares the area toggle it needs (`requires.feature`); a binding of a template whose toggle is OFF is
 kept but not collected. Hyper-V depends on WinRM collection: `infra_virtualization` alone runs only the WinRM queries needed for Hyper-V
@@ -1744,7 +1887,8 @@ hosts (no `422 feature_dependency`, consistent with phase 4).
 `infra_ntlm_allowed` (false), `infra_winrm_https_only` (true), `infra_ipmi_allowed` (false),
 `infra_unknown_on_collection_failure` (true), `infra_maintenance_follows_host` (true), `infra_forecast_days` (14),
 `infra_capacity_retention_days` (730), `infra_inventory_change_retention_days` (30), `infra_vm_autopromote_cap`
-(200); **[rev 2]** `infra_user_sql_allowed` (false), `templates_auto_upgrade` (false), `dashboards_max_per_user`
+(200, reason: a mistaken rule must not create thousands of devices); **[rev 2]** `infra_inventory_removed_retention_days`
+(30), `ws_subscription_max_ids` (5 000), `infra_user_sql_allowed` (false), `templates_auto_upgrade` (false), `dashboards_max_per_user`
 (100).
 
 ### 9.3 API (sketch; normative shapes go to api.md when scheduled)
@@ -1788,7 +1932,7 @@ hosts (no `422 feature_dependency`, consistent with phase 4).
    `infra_objects`, `node_credentials`, `infra_collection_state`; events kind CHECK + `infra_sync`,
    `infra_collection`, `infra_attr_change`, `infra_binding_version`; method override columns on groups/devices
    (`infra_method_*` text DEFAULT `inherit`); **[rev 2]** `template_bindings`; `infra_instance_sets.binding_id`.
-   Builder slice: `dashboards`, `dashboard_revisions` (+ `kiosk_screens.dashboard_id` if § 13 Q6 = yes). Teams
+   Builder slice: `dashboards`, `dashboard_revisions` (+ `kiosk_screen_dashboards`, `kiosk_screens.rotation_s`). Teams
    slice: `teams`, `team_members` exactly per scoped-permissions § 9.1.
 2. Capacity aggregate (Timescale continuous aggregate or fallback table) — created in `db/timescale.py`
    bootstrap, not in Alembic (as today).
@@ -1806,7 +1950,7 @@ and the area toggle, through the existing redaction and audit.
 
 ## 10. Slicing, team plan, integration with the network line
 
-### 10.1 Slices (order pending owner confirmation, § 13 Q1)
+### 10.1 Slices (order confirmed by the owner 2026-12-02)
 
 Principle: the shared machinery first, then one product per slice in the order the owner can test it, each slice
 delivering templates + views + a dashboard. The dashboard builder runs from the start because it needs nothing from
@@ -1817,16 +1961,16 @@ owner developer, before QA hardening.
 |---|---|---|---|---|---|---|
 | F0 | **Foundations** | collector framework + session cache, query-kind registry, template `schema: 2` loader (queries, variants, sets, rollups, views, dashboards, params, safety classes, deny-lists), bindings + dry-run preview + upgrade preview, instance-set sync with attribute refresh, view engine, per-source sensor types (CHECK), `infra_kind`, `node_credentials` + new profile kinds, toggles, auth back-off, collection-status sensor, server page skeleton with *Views* and *Bindings* tabs, template import / export with safety summary | — | L | unit: loader validation (table-driven, every error message), variant selection, sync rules, compute ops, back-off; migration in both DB modes; schema-1 identity test | — |
 | D1 | **Dashboard builder** | `dashboards` / `dashboard_revisions`, API, batch data endpoint, widget types over existing sensors and selectors, built-in Overview = today's page, personal dashboards, variables, import / export, phone + RTL, live updates | — (views widget after F0) | L | E2E: Overview identical to today (he/en, phone), editing, concurrency 409, visibility | owner tries it on the network side |
-| T | **Teams foundation** (if § 13 Q4 = ii) | `teams`, `team_members` per scoped-permissions § 9.1, local / LDAP / OIDC membership refresh at login, Teams screen, team dashboards | D1 | M | LDAP / OIDC simulators exist (`tests/sim/ldap`, OIDC sim) | — |
+| T | **Teams foundation** (membership only, admin-managed) | `teams`, `team_members` per scoped-permissions § 9.1, local / LDAP / OIDC membership refresh at login, Teams screen, team dashboards | D1 | M | LDAP / OIDC simulators exist (`tests/sim/ldap`, OIDC sim) | — |
 | S1 | **VMware** | pyVmomi collector (`vsphere` kind), incremental inventory, `vmware_vcenter` / `vmware_esxi_host`, VM list + promote, `dependency_mode = infra`, maintenance-mode follow, "VMware overview" dashboard | F0 | L | **vcsim** (govmomi, Apache-2.0) in CI only, variants 7.x / 8.x | vCenter |
 | S2 | **NetApp** | `rest_get` kind with basic login, `netapp_ontap` template, capacity forecast, "NetApp cluster" dashboard | F0 | M | recorded ONTAP REST responses per version (9.8, 9.12, latest), static mock server | NetApp |
 | S3 | **Windows servers (WinRM)** | WS-Man client (Kerberos / NTLM / certificate / Basic over HTTPS), kinds `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read`, `service_state`, `process`; `windows_server`, `windows_app_generic`; GPO + WMI-ACL setup guide and read-only script; AD computer import | F0 | L | **WS-Man simulator** (`tests/sim/winrm/`, canned Enumerate/Pull), Kerberos against `tests/sim/kdc` | Windows servers |
 | S4 | **Failover Cluster** | `windows_failover_cluster` (`root\MSCluster`), cluster service device, `member_of` relations, cluster events, "Failover cluster" dashboard | S3 | M | WS-Man sim with MSCluster responses | failover cluster |
 | S5 | **SQL Server** | `sql_query` kind (pytds; PostgreSQL/MySQL engines follow later), statement checker, `mssql_instance` (standalone, named, FCI via S4, AG), per-version variants, "SQL Server instance" dashboard | F0 (S3 for services, S4 for FCI) | M | SQL Server Linux containers per major version in a nightly CI job (large images, not on the dev box), protocol stub for unit tests | SQL Server |
 | S6 | **Exchange** (option A) | `ldap_read` kind, `exchange_server`, `exchange_org` (service device), DAG / database / copy views, probes, "Exchange organisation" dashboard | S3, S4 | M | WS-Man sim + LDAP sim with Exchange configuration-NC fixtures | Exchange SE |
-| S6b | **Management cmdlets** (only if § 13 Q2 = B) | PSRP collector (`pypsrp`), `mgmt_cmdlet` kind, Exchange allow-list, custom-role setup script, connection test | S6 | M | recorded PSRP exchanges; lab only for the real endpoint | Exchange SE |
+| S6b | **Exchange management cmdlets** (approved, OFF by default) | PSRP collector (`pypsrp`), `mgmt_cmdlet` kind, Exchange allow-list, custom-role setup script, connection test | S6 | M | recorded PSRP exchanges; lab only for the real endpoint | Exchange SE |
 | S7 | **SharePoint** | `sharepoint_server`, `sharepoint_farm` (plain read paths, § 4.7.7), "SharePoint farm" dashboard | S3, S5 | M | WS-Man sim, HTTP mock, SQL fixtures | SharePoint SE |
-| S8 | **Custom script sensor** (only if § 13 Q11 = L) | script runner (sidecar / service identity), contract parser, approvals, limits | F0 | M | unit: Nagios / JSON parsing, limits, masking; runner isolation test (cannot read the data dir) | owner's engineer tries his scripts |
+| S8 | **Custom script sensor** (approved, local files only) | script runner (sidecar / service identity), contract parser, approvals, limits | F0 | M | unit: Nagios / JSON parsing, limits, masking; runner isolation test (cannot read the data dir) | owner's engineer tries his scripts |
 | later | hardware (Redfish + SNMP instance sets), Linux (SSH / SNMP / exporter), AD / DNS / DHCP, Hyper-V, PostgreSQL / MySQL, other storage vendors, web sites, IPMI (OFF), SMI-S, WMI over DCOM | as revision 1 | F0 (+ S3 for Windows-based ones) | S–L each | as revision 1 | as equipment allows |
 
 Each slice: backend + frontend + QA E2E specs in he (RTL) and en, phone width, docs (contract sections + a Hebrew
@@ -1837,7 +1981,7 @@ how-to for the account setup), and "feature OFF by default" verified by an upgra
 | Period | Architect | Backend 1 | Backend 2 | Frontend | QA |
 |---|---|---|---|---|---|
 | F0 + D1 | F0 / D1 contract sections; lab verification plan (§ 12) | F0 collector, kinds registry, sync, view engine | F0 loader, bindings, profiles; D1 API and batch data | D1 builder UI, Overview parity; server page skeleton | simulators: vcsim harness, ONTAP mock, WS-Man sim skeleton; D1 E2E |
-| after F0 | S1–S2 contracts; Q2 decision paper | S1 VMware | S2 NetApp, then S3 Windows | Views tab, VM list, VMware / NetApp dashboards; T Teams screen | S1 / S2 E2E, real-environment stop scripts |
+| after F0 | S1–S2 contracts; S6b custom-role and lab plan | S1 VMware | S2 NetApp, then S3 Windows | Views tab, VM list, VMware / NetApp dashboards; T Teams screen | S1 / S2 E2E, real-environment stop scripts |
 | next | S3–S5 contracts | S5 SQL Server (statement checker) | S3 → S4 Failover Cluster | Bindings / upgrade preview UI, import / export, template dashboards | S3–S5 E2E |
 | next | S6 / S7 contracts | S7 SharePoint | S6 Exchange (+ S6b if chosen) | Exchange / SharePoint dashboards, phone polish | S6 / S7 E2E |
 
@@ -1895,6 +2039,8 @@ smaller S2 scope); D1 and T run beside all of them. The critical path is F0 → 
 | Two lines editing shared contracts | § 10.3 rules, merge of main into infra after each release |
 | Teams built before scoped permissions diverge from its design | tables exactly per scoped-permissions § 9.1, reviewed by its owner (§ 5.3) |
 | Overlap with 4c certificates | single owner of `tls_cert` (§ 2.7) |
+| Rule (b) is a standing maintenance cost: every vendor release can need new variants, and most versions cannot be tested on real equipment | `coverage_date` per template, review at each template version, recorded fixtures per version, "supported" and "verified" shown separately |
+| Rule (a) on one server has a ceiling | honest measured numbers from the F0 harness, visible degradation, scale-out path kept open (§ 3.9) |
 
 ---
 
@@ -1905,12 +2051,12 @@ where a slice is tried on real equipment before it is declared done.
 
 | Equipment (owner, 2026-12) | Version | Slice | What is verified there | Notes |
 |---|---|---|---|---|
-| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.x and 8.x are both designed; 8.x is not testable here (vcsim only) |
+| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is believed past end of general support (§ 4.7.1), so the only real test target is a best-effort version; 8.x / 9.x are covered by vcsim only |
 | NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used |
-| Windows servers | not yet known | S3 | GPO + read ACEs, each WMI class as non-admin, Kerberos | versions asked |
+| Windows servers | not yet known | S3 | GPO + read ACEs, each WMI class as non-admin, Kerberos | versions unknown; affects only the "verified" marks |
 | Windows Server Failover Clustering | not yet known | S4 | `root\MSCluster` with `Grant-ClusterAccess -ReadOnly` + namespace ACE, as non-admin | confirms the unverified rights claim of § 4.7.4 |
 | Microsoft SQL Server | **unconfirmed** (owner: "2025 if it exists"; 2025 exists, GA 2025-11-18, but the installed version is not confirmed) | S5 | least-privilege login, DMV variants for the detected version, AG / FCI if present | other versions via containers / lab |
-| Exchange Server | Subscription Edition (on-premises) | S6 (S6b) | option A data on SE; option B endpoint only if chosen | 2016 / 2019 not verified on real equipment |
+| Exchange Server | Subscription Edition (on-premises) | S6, S6b | option A data on SE; the cmdlet endpoint and the custom role (S6b) | 2016 / 2019 not verified on real equipment |
 | SharePoint Server | Subscription Edition (on-premises) | S7 | plain read paths (§ 4.7.7) | 2016 / 2019 not verified on real equipment |
 | HPE iLO (already monitored by SNMP with the `hpe_ilo` template) | — | later hardware slice | Redfish read-only user | from revision 1 |
 
@@ -1937,7 +2083,7 @@ code.
 | DAG is an `msExchMDBAvailabilityGroup` object storing membership; some DAG properties only in the cluster database | verified | Microsoft Learn, *Manage database availability groups* |
 | Database copy objects in AD, activation preference attributes, mounted-state and replication counters on 2016+/SE | unverified | lab on SE |
 | `MSExchange Replication` CopyQueueLength / ReplayQueueLength counters | verified for Exchange 2007 only | Microsoft Learn previous-versions |
-| Exchange remote PowerShell endpoint behaviour on SE; pypsrp against it; custom role from View-Only Configuration with those cmdlets | unverified | lab on SE if Q2 = B |
+| Exchange remote PowerShell endpoint behaviour on SE; pypsrp against it; custom role from View-Only Configuration with those cmdlets | unverified | lab on SE (S6b) |
 | SharePoint cmdlet names and their rights; config-DB SQL unsupported; Health Analyzer over HTTP | unverified (recollection) | lab on SE |
 | `Grant-ClusterAccess -ReadOnly` gives read-only cluster access (default level) | verified | Microsoft Learn cmdlet reference |
 | That this grant is what non-admin `root\MSCluster` WMI reads need | unverified (community and third-party guides only) | lab |
@@ -1948,28 +2094,35 @@ code.
 | vSphere `WaitForUpdatesEx` incremental sync; one waiter per PropertyCollector (govmomi) | verified | VMware programming guide, govmomi docs |
 | vCenter Read-only role privilege list; vSphere 7 end-of-general-support date; REST lacks perf / snapshots / hardware health | unverified | |
 | WinRM `Identify` unauthenticated; vSphere `vimServiceVersions.xml` unauthenticated | unverified | |
+| Vendor support dates used for rule (b): vSphere 7.0 end of general support, ONTAP release support windows, Windows Server 2016 extended support, SQL Server 2016 end of extended support (2026-07-14), Exchange 2016 / 2019 end of support (2025-10-14), SharePoint 2016 / 2019 end of support (2026-07-14) | unverified (recollection) | each template's `coverage_date` review checks the vendor lifecycle pages |
+| Design target "≈ 20 000 sensors / ≈ 250 rows/s on one 8-vCPU server" | estimate, not measured | F0 load harness |
 | Library licences (pyVmomi Apache-2.0, pypsrp / pyspnego MIT, python-tds MIT, …) | unverified in this round (recollection, revision 1) | checked when pinned |
 
 ---
 
-## 13. Open questions for the owner (decision-oriented)
+## 13. Owner decisions of 2026-12-02 (the former open questions)
 
-| # | Question | Options | Recommendation |
+All questions of this revision were answered by the owner on 2026-12-02. They are written into the sections named
+below; this table is the summary.
+
+| # | Topic | Decision | Where |
 |---|---|---|---|
-| Q1 | Slice order | (a) Foundations → VMware → NetApp → Windows → Failover Cluster → SQL Server → Exchange → SharePoint, dashboard builder from the start; (b) another order | **(a)**. VMware and NetApp first need no domain coordination; Windows is the base for cluster, SQL services, Exchange and SharePoint |
-| Q2 | Exchange (and SharePoint) data that only management cmdlets give | A no cmdlets; B shipped read-only cmdlet list against Exchange's own restricted endpoint, OFF by default; C JEA endpoint; D free-form scripts | **A always + B as an option for Exchange only**, OFF by default, per-device opt-in, custom minimal Exchange role. **Not** C, **not** D. SharePoint without cmdlets |
-| Q3 | Who may author, import and share service templates | 1 shipped only; 2 admins clone and edit; 3 admins author, import, export | **3**, with user SQL behind a switch (OFF), no user-defined commands or cmdlets, a safety summary on import, community templates loaded only on explicit import |
-| Q4 | Team dashboards before scoped permissions exists | (i) personal only for now; (ii) build teams now, exactly per the scoped-permissions design; (iii) wait | **(ii)** |
-| Q5 | Today's dashboard | (a) keep beside the builder; (b) becomes the built-in "Overview" made of widgets, copy to edit; (c) replace with an editable default | **(b)**; with the builder OFF nothing changes |
-| Q6 | Admin shares a dashboard with everyone, and shows a dashboard on a kiosk screen | yes / no | **yes**, system administrators only; kiosk uses the screen's scope and hides addresses unless allowed |
-| Q7 | Upgrades of a template already in use | manual with preview; automatic | **manual with preview** (default), with an option to auto-apply upgrades that only add things |
-| Q8 | Ready-made dashboards inside templates | copy to the user; live link | **copy**, with a "newer version available" notice |
-| Q9 | Versions and sizes | Windows Server versions; SQL Server version(s); rough counts of servers, VMs, hosts, databases | needed for test planning and retention sizing (§ 3.9) |
-| Q10 | VMs as devices (from revision 1) | inventory + manual promote; auto-promote by rules; every VM a device | **inventory + manual promote**; rules available, OFF |
-| Q11 | Custom script sensor (§ 4.11) | not offered; L: local scripts placed by an OS administrator, selected in the UI, separate runner identity; scripts pasted in the web UI; R: scripts run on targets over SSH / WinRM | **L as an option, OFF by default**; against web-pasted scripts; against R for now (services and cluster have native templates) |
+| D8 (Q1) | Slice order | **Confirmed:** F0 Foundations → S1 VMware → S2 NetApp → S3 Windows → S4 Failover Cluster → S5 SQL Server → S6 Exchange → S7 SharePoint; dashboard builder (D1) and teams (T) in parallel from the start | § 10.1 |
+| D9 (Q2) | Management cmdlets | **Option B approved for Exchange only:** A (no cmdlets) always available, plus the code-shipped `Get-*` list against Exchange's own remote endpoint; OFF by default; opted in per device; custom minimal role (not View-Only Organization Management); the connection test warns when the account has more rights than needed. Nothing for SharePoint | § 4.6, § 4.7.7 |
+| D10 (Q3) | Template authoring | Admins author from scratch, import and export; R1 (read-only-by-protocol) kinds only; user SQL behind a separate switch, OFF by default; no user commands or cmdlets; deny-lists for secret-bearing properties; queries only to the bound device's own host; safety summary before saving an import; community templates only on explicit import | § 4.10 |
+| D11 (Q11) | Script sensor | **Approved, conservative form:** files an OS administrator places in a directory the application cannot write; run locally under a separate runner identity; OFF by default; admin only; audited; Nagios-plugin-compatible contract. **Not approved:** scripts pasted in the web UI; scripts run on targets (to be revisited later with real examples) | § 4.11 |
+| D12 (Q4) | Teams | Build the teams tables now, exactly as scoped permissions defines them; admin-only management; a team is membership only for now | § 5.3 |
+| D13 (Q5) | Existing dashboard | Built-in read-only "Overview" that users can duplicate; each user picks his default dashboard (account preference); builder OFF = nothing changes | § 5.8 |
+| D14 (Q6) | Sharing and kiosks | An admin can mark a dashboard "shared with everyone" (read-only for others, duplicable); an admin chooses any dashboard for each kiosk screen, or a rotation between several dashboards with a configurable interval; the kiosk keeps its screen scope, hides addresses, is read-only | § 5.3, § 5.11 |
+| D15 (Q7) | Template upgrades | Manual with preview by default; optional setting (OFF) to auto-apply upgrades that only add things; any change or removal always waits for approval; a user-edited copy is never overwritten; applies to device (switch) templates too | § 4.8 |
+| D16 (Q8) | Dashboards in templates | Copied to the user, who chooses personal / team / shared at apply time; not live-linked; one dashboard serves several devices through a device variable | § 5.9 |
+| D17 (Q10) | VMs | Inventory list + manual promote, plus promotion rules (folder / tag / name pattern), rules OFF by default; alerts on the inventory itself without promoting; a VM deleted in vCenter is marked "no longer exists", not removed at once; same principle for SQL databases and NetApp volumes | § 3.6 |
+| D18 (Q9 replaced) | Size and versions | Replaced by product rules (a) "support any size" and (b) "all vendor-supported versions, never a specific version" | "Product rules", § 3.9, § 4.3.1, § 4.7 |
 
 Carried over from revision 1 with unchanged recommendations (no answer needed unless the owner disagrees):
 end-to-end mail-flow probe allowed as an opt-in per check; host maintenance mode counts as a NetworkMonitor maintenance
 window (ON, with an off switch); certificates built once, shared with phase 4c; Windows account model = one non-admin
-domain account per tier through a GPO, Kerberos only. Decided since revision 1: agentless default (D2), free
-libraries only (D2).
+domain account per tier through a GPO, Kerberos only.
+
+Still unknown, and not a design question: the owner's exact Windows Server and SQL Server versions and the size of
+his environment. They affect only what is marked "verified on real equipment" (§ 11), not the design.
