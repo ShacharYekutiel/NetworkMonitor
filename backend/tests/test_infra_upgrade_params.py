@@ -444,6 +444,138 @@ async def test_sync_now_collects_fresh(rt: Any, env: Any, monkeypatch: pytest.Mo
     assert coll.cache.get((b["device_id"], "http", b["id"] + 1000, "services")) is not None
 
 
+STATUS_SQL = (
+    "SELECT status, status_message FROM sensors WHERE config->>'query' = 'collector.status'"
+)
+
+
+async def _second_binding(rt: Any, b: dict[str, Any], feature: str | None = None) -> int:
+    """A second binding of the same template and source on the device (another instance),
+    optionally of another feature (its snapshot's `requires.feature`)."""
+    cols = [
+        r["column_name"]
+        for r in await _q(
+            rt,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'template_bindings' AND column_name NOT IN ('id', 'instance_key')",
+        )
+    ]
+    col_list = ", ".join(cols)
+    await _x(
+        rt,
+        f"INSERT INTO template_bindings ({col_list}, instance_key) "
+        f"SELECT {col_list}, 'second' FROM template_bindings WHERE id = :b",
+        b=b["id"],
+    )
+    [row] = await _q(rt, "SELECT id FROM template_bindings WHERE instance_key = 'second'")
+    if feature is not None:
+        await _x(
+            rt,
+            "UPDATE template_bindings SET resolved = jsonb_set(resolved, "
+            "'{template,requires,feature}', to_jsonb(CAST(:f AS text))) WHERE id = :b",
+            f=feature,
+            b=row["id"],
+        )
+    return int(row["id"])
+
+
+async def _stale_status(rt: Any) -> None:
+    await _x(
+        rt,
+        "UPDATE sensors SET status = 'up', status_message = 'stale' "
+        "WHERE config->>'query' = 'collector.status'",
+    )
+
+
+async def test_status_sensor_names_every_feature_off(rt: Any, env: Any) -> None:
+    """IT-X23: two bindings of one source with different features, both OFF while a third
+    area is ON -> one message naming both (sorted, ", "); no alert."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    _c, _v, b = env
+    await _second_binding(rt, b, "infra_servers")
+    await _stale_status(rt)
+    rt.features.values.pop("infra_applications", None)
+    rt.features.values["infra_storage"] = True
+    try:
+        coll = InfraCollector(rt)
+        await coll.reload()
+        [st] = await _q(rt, STATUS_SQL)
+        assert (st["status"], st["status_message"]) == (
+            "unknown",
+            "Feature off: infra_applications, infra_servers",
+        )
+        assert (await _q(rt, "SELECT count(*) AS n FROM alert_state"))[0]["n"] == 0
+    finally:
+        rt.features.values.pop("infra_storage", None)
+        rt.features.values["infra_applications"] = True
+
+
+async def test_status_sensor_feature_off_versus_paused(rt: Any, env: Any) -> None:
+    """IT-X23: an active binding whose feature is OFF + a paused binding -> "Feature off" when
+    the paused one's feature is OFF too (no binding of the source has its feature ON), and
+    "Template binding paused" when the paused one's feature is ON; resuming -> the real status
+    at the next collection."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    _c, _v, b = env
+    second = await _second_binding(rt, b, "infra_servers")  # active, feature OFF
+    await _x(rt, "UPDATE template_bindings SET state = 'paused' WHERE id = :b", b=b["id"])
+    rt.features.values.pop("infra_applications", None)
+    rt.features.values["infra_storage"] = True  # another area ON
+    try:
+        await _stale_status(rt)
+        coll = InfraCollector(rt)
+        await coll.reload()
+        [st] = await _q(rt, STATUS_SQL)
+        assert (st["status"], st["status_message"]) == (
+            "unknown",
+            "Feature off: infra_applications, infra_servers",
+        )
+        # the paused binding's feature ON: features are ON, nothing active -> paused
+        rt.features.values["infra_applications"] = True
+        await coll.reload()
+        [st] = await _q(rt, STATUS_SQL)
+        assert (st["status"], st["status_message"]) == ("unknown", "Template binding paused")
+        # resume: the next collection reports the real outcome
+        await _x(rt, "UPDATE template_bindings SET state = 'active' WHERE id = :b", b=b["id"])
+        coll.running = True
+        coll.writer.start()
+        try:
+            await coll.reload()
+            await coll.run_due(coll.clock() + 60)  # IT-X27: within the spread window
+            await coll.writer.flush()
+            await rt.drain()
+        finally:
+            await coll.end()
+        [st] = await _q(rt, STATUS_SQL)
+        assert st["status_message"] not in ("Template binding paused", "stale"), st
+        assert st["status"] in ("up", "warning", "down"), st
+        assert second  # the feature-off binding stays as it is
+    finally:
+        rt.features.values.pop("infra_storage", None)
+        rt.features.values["infra_applications"] = True
+
+
+async def test_status_sensor_reports_detached_collections(rt: Any, env: Any) -> None:
+    """IT-X23: every binding of the source paused, but detached sensors of that source are
+    collected -> the status sensor keeps reporting (not unknown)."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    c, _v, b = env
+    second = await _second_binding(rt, b)
+    await _x(rt, "UPDATE template_bindings SET state = 'paused' WHERE id = :b", b=second)
+    r = await c.delete(f"/api/bindings/{b['id']}", params={"sensors": "keep"})
+    assert r.status_code == 204, r.text
+    detached = await _q(rt, "SELECT count(*) AS n FROM sensors WHERE config ? 'detached_snapshot'")
+    assert detached[0]["n"] > 0
+    await _stale_status(rt)
+    coll = InfraCollector(rt)
+    await coll.reload()
+    [st] = await _q(rt, STATUS_SQL)
+    assert (st["status"], st["status_message"]) == ("up", "stale")  # left to the collections
+
+
 async def _q(rt: Any, sql: str, **p: Any) -> list[dict[str, Any]]:
     async with rt.sessionmaker() as session:
         return [dict(r._mapping) for r in await session.execute(text(sql), p)]  # noqa: SLF001

@@ -435,7 +435,9 @@ class InfraCollector:
         feature_off_sensors: list[tuple[int, str]] = []
         # (device, source) -> collected by an active binding / why not (paused, feature off)
         active_sources: set[tuple[int, str]] = set()
-        idle_sources: dict[tuple[int, str], str] = {}
+        # IT-X23: (device, source) -> [features ON, features OFF] of its bindings (paused
+        # ones included), for the status sensor's reason when nothing there is collected
+        source_feats: dict[tuple[int, str], tuple[set[str], set[str]]] = {}
         async with self.rt.sessionmaker() as session:
             devices = {
                 d.id: d
@@ -487,17 +489,17 @@ class InfraCollector:
                 d = devices.get(b.device_id)
                 if d is None or not d.enabled:
                     continue
+                feat = feature_of(b.resolved)
+                feat_on = self.rt.features.enabled(feat)
+                for src in resolve.sources(b.resolved):
+                    on, off = source_feats.setdefault((b.device_id, src), (set(), set()))
+                    (on if feat_on else off).add(feat)
                 if b.state != "active":  # IT-X8: paused -> its sensors read unknown
-                    for src in resolve.sources(b.resolved):
-                        idle_sources[(b.device_id, src)] = PAUSED_MESSAGE
                     feature_off_sensors += [
                         (s.id, PAUSED_MESSAGE) for s in by_binding.get(b.id, []) if s.enabled
                     ]
                     continue
-                feat = feature_of(b.resolved)
-                if not self.rt.features.enabled(feat):
-                    for src in resolve.sources(b.resolved):
-                        idle_sources.setdefault((b.device_id, src), f"Feature off: {feat}")
+                if not feat_on:
                     plan.feature_off[b.id] = feat
                     feature_off_sensors += [
                         (s.id, f"Feature off: {feat}") for s in by_binding.get(b.id, [])
@@ -509,17 +511,21 @@ class InfraCollector:
                 live = [s for s in by_binding.get(b.id, []) if s.enabled]
                 for u in plan_binding(b, live, plan.devices[b.device_id]):
                     plan.units[u.key] = u
-        # the collection-status sensor of a (device, source) that no active binding collects
-        # any more (every binding using it paused / its feature off) reads unknown with that
-        # reason instead of keeping its last collection outcome; while one binding is active,
-        # it reports that binding's collections only (a paused binding's queries are not run,
-        # so they are never "failed")
+        # IT-X23 (data-model § Collection status sensor): the collection-status sensor of a
+        # (device, source) where nothing is collected (no active binding with its feature ON,
+        # no detached sensor) reads unknown instead of keeping its last outcome: "Feature off:
+        # <features>" when no binding of the source has its feature ON, else "Template binding
+        # paused". While something is collected it reports those collections only (a paused
+        # binding's queries are not run, so they are never "failed")
         for (dev_id, src), sid in plan.status_sensors.items():
-            reason = idle_sources.get((dev_id, src))
-            if reason is not None and (dev_id, src) not in active_sources:
-                d = devices.get(dev_id)
-                if d is not None and d.enabled:
-                    feature_off_sensors.append((sid, reason))
+            if (dev_id, src) in active_sources or (dev_id, src) not in source_feats:
+                continue
+            d = devices.get(dev_id)
+            if d is None or not d.enabled:
+                continue
+            on, off = source_feats[(dev_id, src)]
+            reason = PAUSED_MESSAGE if on else f"Feature off: {', '.join(sorted(off))}"
+            feature_off_sensors.append((sid, reason))
         self.install_plan(plan)
         if feature_off_sensors:
             await self._mark_feature_off(feature_off_sensors)
