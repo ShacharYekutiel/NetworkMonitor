@@ -631,7 +631,9 @@ async def test_sync_with_six_additions_and_cap_raise(
     r = await admin.patch(f"/api/infra/sets/{sets['svc']['id']}", json={"max_instances": 20})
     assert r.status_code == 200, r.text
     await admin.post(f"/api/bindings/{b['id']}/sync")
-    await _feed(rt, coll, b, _rows(3) + _rows(6, prefix="n"), T0 + timedelta(seconds=60))
+    # QA D5: the forced sync takes a collection that started after the request
+    later = datetime.now(UTC) + timedelta(seconds=1)
+    await _feed(rt, coll, b, _rows(3) + _rows(6, prefix="n"), later)
     sets = await _sets(admin, b)
     assert sets["svc"]["counts"]["monitored"] == 9 and not sets["svc"]["capped"]
     evs = await _q(

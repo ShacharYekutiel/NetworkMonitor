@@ -308,6 +308,9 @@ class InfraCollector:
         # [F0-08] resolved credentials per (device, source), until the next plan reload or a
         # credential change: (handle or None, credential ref or None)
         self._creds: dict[tuple[int, str], Any] = {}
+        # the credential each (device, source)'s latest job was built with (a plan reload
+        # clears `_creds` while a job runs; single-flight: one job per (device, source))
+        self._job_creds: dict[tuple[int, str], Any] = {}
         self.lag_s: deque[float] = deque(maxlen=LAG_SAMPLES)
         self.jobs_run = 0
         self.queries_run = 0
@@ -557,6 +560,7 @@ class InfraCollector:
             if key not in due:
                 fresh.setdefault(gk, []).append(key)
         self._first = {gk: v for gk, v in self._first.items() if gk in shortest}
+        self._job_creds = {gk: h for gk, h in self._job_creds.items() if gk in shortest}
         for gk, keys in fresh.items():
             when = now + first_offset(gk[0], gk[1], shortest[gk], spread)
             for key in keys:
@@ -969,7 +973,11 @@ class InfraCollector:
         if not to_run:
             ts = utc_iso()
             return CollectResult(CollectJob.new_id(), gk[1], gk[0], ts, ts, "ok", results=cached)
+        # QA D5: the cache generation of each binding when the job starts ("sync now" drops
+        # the binding's results meanwhile: this job's rows are then not put back)
+        gens = {u.binding_id: self.cache.generation(u.binding_id) for u in to_run}
         handle = await self.resolve_credential(gk)
+        self._job_creds[gk] = handle
         blocked = await self._blocked(gk, handle)
         if blocked is not None:
             return blocked
@@ -985,7 +993,9 @@ class InfraCollector:
             u = by_key.get((r.binding_id, r.query_id))
             if u is None:
                 continue
-            self.cache.put((gk[0], gk[1], u.binding_id, r.query_id), r, u.interval_s)
+            self.cache.put(
+                (gk[0], gk[1], u.binding_id, r.query_id), r, u.interval_s, gens.get(u.binding_id)
+            )
             if u.binding_id and r.status == "not_present" and u.binding_id in self._probe_due:
                 # "class / column / path not found": the product may have changed version
                 self._probe_due[u.binding_id] = min(
@@ -1006,7 +1016,10 @@ class InfraCollector:
         if sid is not None:
             targets.append(Target(sid, "status", None))
         version_text = next((u.version_text for u in units if u.version_text), None)
-        handle = self._creds.get(gk)
+        # the credential of the (device, source)'s latest job (a reload may have cleared
+        # `_creds` while it ran); a result served from the cache alone ran no job and keeps
+        # the credential its rows were collected with
+        handle = self._job_creds[gk] if gk in self._job_creds else self._creds.get(gk)
         ref = handle.ref if handle is not None else None
         await self.writer.put(WriteItem(result, targets, ref, version_text))
 

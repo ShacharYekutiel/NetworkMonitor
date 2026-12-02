@@ -28,6 +28,9 @@ class ResultCache:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._items: dict[Key, tuple[float, QueryResult]] = {}
+        # QA D5: bumped by `drop_binding`; a job started before the drop ("sync now") must not
+        # put its (possibly stale) rows back after it
+        self._gen: dict[int, int] = {}
         self.hits = 0
         self.misses = 0
 
@@ -41,12 +44,20 @@ class ResultCache:
         self.hits += 1
         return item[1]
 
-    def put(self, key: Key, result: QueryResult, interval_s: float) -> None:
+    def generation(self, binding_id: int) -> int:
+        return self._gen.get(binding_id, 0)
+
+    def put(
+        self, key: Key, result: QueryResult, interval_s: float, generation: int | None = None
+    ) -> None:
         if result.status != "ok":
             return  # a failure is not reused: the next run asks again
+        if generation is not None and generation != self.generation(key[2]):
+            return  # collected before the binding's results were dropped: not reused
         self._items[key] = (self._clock() + ttl_for(interval_s), result)
 
     def drop_binding(self, binding_id: int) -> None:
+        self._gen[binding_id] = self.generation(binding_id) + 1
         for k in [k for k in self._items if k[2] == binding_id]:
             del self._items[k]
 

@@ -739,3 +739,55 @@ def test_first_collections_of_a_start_count_for_the_burst() -> None:
     assert len(c._first_starts) == 40  # noqa: SLF001
     c.now[0] = 1200.0
     assert c.burst_allows(c.now[0])
+
+
+async def test_result_keeps_its_credential_across_a_plan_reload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A plan reload (a bind's run-soon, a binding change, the minute reload) clears the
+    resolved-credential cache while a job runs: the result must still carry the credential
+    the job ran with (back-off and the collection state attribute it to that credential).
+    Seen once as `credential: None` in test_infra_backoff (the evidence of the flaky
+    test_backoff_retry_and_edit)."""
+    from netmon.infra.collector.interface import CredentialHandle
+    from netmon.infra.collector.runtime import Plan, Unit
+
+    c = InfraCollector(SimpleRt(), clock=lambda: 1000.0)
+    handle = CredentialHandle("http_api", "profile:1", 1)
+    gk = (1, "http")
+
+    async def resolve(key: Any) -> Any:
+        c._creds[key] = handle  # noqa: SLF001
+        return handle
+
+    async def not_blocked(key: Any, h: Any) -> None:
+        return None
+
+    release = asyncio.Event()
+
+    async def slow_job(job: Any, ctx: Any, opener: Any) -> CollectResult:
+        await release.wait()
+        return CollectResult(job.job_id, "http", 1, "t", "t", "ok")
+
+    items: list[Any] = []
+
+    async def put(item: Any) -> None:
+        items.append(item)
+
+    monkeypatch.setattr(c, "resolve_credential", resolve)
+    monkeypatch.setattr(c, "_blocked", not_blocked)
+    monkeypatch.setattr(c.pool, "run_job", slow_job)
+    monkeypatch.setattr(c.writer, "put", put)
+    q = ResolvedQuery(1, "q", "http_get", {"path": "/"})
+    u = Unit((1, "q"), 1, "http", 1, q, 60, "availability", [])
+    plan = Plan()
+    plan.units[u.key] = u
+    plan.devices[1] = DeviceRef(1, "d", "127.0.0.1", None)
+    c.install_plan(plan)
+    task = asyncio.create_task(c._run_group(gk, [u], 1000.0))  # noqa: SLF001
+    await asyncio.sleep(0.01)
+    c.install_plan(plan)  # what reload() does: clears the credential cache meanwhile
+    assert gk not in c._creds  # noqa: SLF001
+    release.set()
+    await task
+    assert [it.credential_ref for it in items] == ["profile:1"]

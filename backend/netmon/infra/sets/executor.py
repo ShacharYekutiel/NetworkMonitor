@@ -56,6 +56,28 @@ PAUSED_FLAG = "infra_missing_paused"  # sensor.state: paused by `pause_after_day
 
 _TRACKERS: weakref.WeakKeyDictionary[Any, AttrTracker] = weakref.WeakKeyDictionary()
 _NOTIFIERS: weakref.WeakKeyDictionary[Any, Notifier] = weakref.WeakKeyDictionary()
+# QA D5: binding id -> (when "sync now" was asked, the binding's created_at); a forced sync
+# only consumes a result whose job started after the request (a job in flight at the request
+# may hold rows from before it). Read only while the set's `last_sync_at` is NULL; an entry of
+# an earlier binding with the same id (created_at differs) is ignored.
+_FORCED: weakref.WeakKeyDictionary[Any, dict[int, tuple[datetime, Any]]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def force_sync(rt: Any, binding_id: int, at: datetime, created_at: Any) -> None:
+    """ "Sync now" (`POST /api/bindings/{id}/sync`) at `at`."""
+    forced = _FORCED.get(rt)
+    if forced is None:
+        forced = _FORCED[rt] = {}
+    forced[binding_id] = (at, created_at)
+
+
+def _started(result: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(result.started_at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def tracker_for(rt: Any) -> AttrTracker:
@@ -329,6 +351,12 @@ async def process(
             attr_events += [(e, b) for e in evs]
             last = sr.last_sync_at
             due = last is None or (now - last).total_seconds() >= sr.sync_interval_s
+            forced = _FORCED.get(rt) or {}
+            entry = forced.get(sr.binding_id) if last is None else None
+            if entry is not None and entry[1] == b.created_at:
+                started = _started(item.result)
+                if started is None or started < entry[0]:
+                    due = False  # collected (at least partly) before "sync now": wait
             if due and sr.id not in synced:
                 synced.add(sr.id)
                 due_syncs.append((sr, spec, qr, now))

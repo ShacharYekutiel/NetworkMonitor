@@ -215,7 +215,14 @@ async def list_sets(binding_id: int, _: Viewer, rt: RT, session: DB) -> dict[str
 
 @router.post("/api/bindings/{binding_id}/sync", status_code=202)
 async def sync_now(binding_id: int, _: Admin, rt: RT, session: DB) -> Response:
+    from datetime import UTC, datetime
+
+    from netmon.infra.sets import executor as sets_exec
+
     b = await _binding(session, rt, binding_id)
+    # QA D5: only a collection that starts after this request may satisfy the forced sync (a
+    # job in flight now may hold rows from before it, e.g. before an instance vanished)
+    sets_exec.force_sync(rt, b.id, datetime.now(UTC), b.created_at)
     await session.execute(
         update(InfraInstanceSet)
         .where(InfraInstanceSet.binding_id == b.id)
