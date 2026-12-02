@@ -2,7 +2,7 @@
 // templates with their version badge, queries and state; bind (dry-run preview against the device,
 // then apply, with the infra-kind question), update (preview, apply or skip), pause / resume, and
 // unbind with the three choices of api.md § Unbind choices.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -19,82 +19,11 @@ import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { RADIO } from '../../kit';
 import { useToast } from '../../toast';
-import { Button, Checkbox, Chip, Empty, ErrorBox, Field, Loading, Modal, Notice, Select, Textarea } from '../../ui';
+import { Button, Checkbox, Chip, Empty, ErrorBox, Field, Loading, Modal, Select } from '../../ui';
 import { bindingHealth, useBindings } from '../server/ServerStrips';
+import { BindPreview } from './BindPreview';
+import { initialParamValues, ParamsForm, paramErrors, paramsBody, serverParamErrors, type ParamValues } from './ParamsForm';
 import { VersionBadge } from './VersionBadge';
-
-/** "name = value" lines → params (numbers and true / false typed). */
-export function parseParams(text: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const line of text.split('\n')) {
-    const i = line.indexOf('=');
-    if (i < 1) continue;
-    const k = line.slice(0, i).trim();
-    const raw = line.slice(i + 1).trim();
-    if (!k) continue;
-    out[k] = raw === 'true' ? true : raw === 'false' ? false : raw !== '' && !Number.isNaN(Number(raw)) ? Number(raw) : raw;
-  }
-  return out;
-}
-
-function PreviewView({ p }: { p: BindingPreview }) {
-  const ti = useInfraT();
-  return (
-    <div className="grid gap-3" data-testid="bind-preview">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        {p.detected_version && <bdi dir="ltr">{p.detected_version}</bdi>}
-        <VersionBadge status={p.version_status} />
-      </div>
-      <section>
-        <h3 className="m-0 mb-1 text-[13px] font-semibold text-ink-muted">{ti('f0.bind.queries')}</h3>
-        <ul className="m-0 grid list-none gap-1 p-0">
-          {p.queries.map((q) => (
-            <li key={q.id} className="flex flex-wrap items-baseline gap-2 text-[13.5px]" data-testid="preview-query" data-status={q.status}>
-              <bdi dir="ltr" className="font-medium">
-                {q.id}
-              </bdi>
-              <span className={q.status === 'ok' ? 'text-status-up' : 'text-status-down'}>{ti(`f0.health.${q.status}`)}</span>
-              {q.status === 'ok' && <span className="text-ink-muted">{ti('f0.bind.rows', { rows: q.rows })}</span>}
-              {q.right_to_grant && (
-                <span className="text-ink-muted">
-                  {ti('f0.bind.grant', { right: '' })}
-                  <bdi dir="ltr">{q.right_to_grant}</bdi>
-                </span>
-              )}
-              {q.message && <bdi dir="auto" className="text-ink-muted">{q.message}</bdi>}
-            </li>
-          ))}
-        </ul>
-      </section>
-      <p className="m-0 text-sm">{ti('f0.bind.sensors', { count: p.sensors.length })}</p>
-      {p.sets.length > 0 && (
-        <section>
-          <h3 className="m-0 mb-1 text-[13px] font-semibold text-ink-muted">{ti('f0.bind.sets')}</h3>
-          <ul className="m-0 list-none p-0 text-[13.5px]">
-            {p.sets.map((s) => (
-              <li key={s.set}>{ti('f0.bind.setLine', { set: s.set, matching: s.matching, with_sensor: s.with_sensor })}</li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {p.views.length > 0 && (
-        <p className="m-0 text-[13.5px]">
-          {ti('f0.bind.views')}: <bdi dir="ltr">{p.views.join(', ')}</bdi>
-        </p>
-      )}
-      {p.warnings.length > 0 && (
-        <Notice tone="warning">
-          <b>{ti('f0.bind.warnings')}</b>
-          <ul className="m-0 ps-5">
-            {p.warnings.map((w, i) => (
-              <li key={i}>{w}</li>
-            ))}
-          </ul>
-        </Notice>
-      )}
-    </div>
-  );
-}
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
   const ti = useInfraT();
@@ -104,10 +33,20 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   const templates = useQuery({ queryKey: ['infra', 'templates'], queryFn: infraApi.templates });
   const options = (templates.data?.items ?? []).filter((t) => t.schema === 2);
   const [template, setTemplate] = useState('');
-  const [paramsText, setParamsText] = useState('');
+  const detail = useQuery({
+    queryKey: ['infra', 'template', template],
+    queryFn: () => infraApi.template(template),
+    enabled: !!template,
+  });
+  const params = detail.data?.params ?? [];
+  const [values, setValues] = useState<ParamValues>({});
+  // the defaults pre-filled when the template's parameters arrive
+  useEffect(() => {
+    if (detail.data) setValues(initialParamValues(detail.data.params ?? []));
+  }, [detail.data]);
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [kind, setKind] = useState<'change' | 'keep'>('change');
-  const body = () => ({ template_id: template, params: parseParams(paramsText) });
+  const body = () => ({ template_id: template, params: paramsBody(params, values) });
   const dry = useMutation({ mutationFn: () => infraApi.previewBinding(deviceId, body()), onSuccess: setPreview });
   const apply = useMutation({
     mutationFn: () =>
@@ -123,7 +62,16 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
       onClose();
     },
   });
+  const serverErrors = { ...serverParamErrors(dry.error), ...serverParamErrors(apply.error) };
+  const invalid = Object.keys(paramErrors(params, values)).length > 0;
   const kc = preview?.infra_kind_change;
+  const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
+  const errorOf = (e: unknown) =>
+    isApiError(e) && e.code === 'binding_exists' ? (
+      <ErrorBox error={new Error(ti('f0.bind.exists'))} />
+    ) : Object.keys(serverParamErrors(e)).length ? null : (
+      <ErrorBox error={e} />
+    );
   return (
     <Modal
       open
@@ -135,7 +83,13 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         <>
           <Button onClick={onClose}>{ti('dash.set.cancel')}</Button>
           {!preview ? (
-            <Button variant="primary" disabled={!template} busy={dry.isPending} onClick={() => dry.mutate()} data-testid="bind-preview-run">
+            <Button
+              variant="primary"
+              disabled={!template || !detail.data || invalid}
+              busy={dry.isPending}
+              onClick={() => dry.mutate()}
+              data-testid="bind-preview-run"
+            >
               {ti('f0.bind.preview')}
             </Button>
           ) : (
@@ -146,7 +100,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         </>
       }
     >
-      <div className="grid gap-3">
+      <div className="grid gap-4">
         <Field label={ti('f0.bind.template')}>
           <Select
             data-testid="bind-template"
@@ -154,6 +108,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             onChange={(e) => {
               setTemplate(e.target.value);
               setPreview(null);
+              dry.reset();
             }}
           >
             <option value="">{ti('f0.bind.choose')}</option>
@@ -164,42 +119,35 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             ))}
           </Select>
         </Field>
-        <Field label={ti('f0.bind.params')} hint={ti('f0.bind.paramsHint')}>
-          <Textarea
-            dir="ltr"
-            rows={3}
-            data-testid="bind-params"
-            value={paramsText}
-            onChange={(e) => {
-              setParamsText(e.target.value);
-              setPreview(null);
-            }}
-          />
-        </Field>
+        {detail.isLoading && <Loading />}
+        <ErrorBox error={detail.error} />
+        <ParamsForm
+          params={params}
+          values={values}
+          serverErrors={serverErrors}
+          onChange={(v) => {
+            setValues(v);
+            setPreview(null);
+          }}
+        />
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
-        {/* the backend refuses a duplicate already at the dry run (409 binding_exists) */}
-        {isApiError(dry.error) && dry.error.code === 'binding_exists' ? (
-          <ErrorBox error={new Error(ti('f0.bind.exists'))} />
-        ) : (
-          <ErrorBox error={dry.error} />
-        )}
-        {preview && <PreviewView p={preview} />}
+        {errorOf(dry.error)}
+        {preview && <BindPreview p={preview} tpl={detail.data} />}
         {kc && (
-          <div role="radiogroup" className="grid gap-1.5 text-[14.5px]">
-            <b>{ti('f0.bind.kindChange', { to: ti(`f0.kind.${kc.to}`) })}</b>
+          <div role="radiogroup" aria-describedby="kind-help" className="grid gap-1.5 text-[14.5px]" data-testid="bind-kind">
+            <b>{ti('f0.bind.kindChange', { to: kindName(kc.to) })}</b>
+            <p id="kind-help" className="m-0 text-[13px] text-ink-muted">
+              {ti('f0.bind.kindHelp', { from: kindName(kc.from) })}
+            </p>
             {(['change', 'keep'] as const).map((c) => (
               <label key={c} className="flex items-center gap-2">
                 <input type="radio" className={RADIO} name="kind" checked={kind === c} onChange={() => setKind(c)} />
-                {c === 'change' ? ti(`f0.kind.${kc.to}`) : ti('f0.bind.kindKeep')}
+                {c === 'change' ? ti('f0.bind.kindTo', { to: kindName(kc.to) }) : ti('f0.bind.kindKeepAs', { from: kindName(kc.from) })}
               </label>
             ))}
           </div>
         )}
-        {isApiError(apply.error) && apply.error.code === 'binding_exists' ? (
-          <ErrorBox error={new Error(ti('f0.bind.exists'))} />
-        ) : (
-          <ErrorBox error={apply.error} />
-        )}
+        {errorOf(apply.error)}
       </div>
     </Modal>
   );

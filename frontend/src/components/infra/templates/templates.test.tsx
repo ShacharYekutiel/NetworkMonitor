@@ -23,6 +23,7 @@ function routes(o: { areas: boolean; service?: boolean; lang?: 'en' | 'he'; more
         status: 200,
         body: { default_language: o.lang ?? 'en', features: { infra_applications: o.areas } },
       };
+    if (m === 'GET' && url === '/api/device-templates/qa_appliance') return { status: 200, body: real.serviceDetail };
     if (m === 'GET' && url === '/api/device-templates')
       return {
         status: 200,
@@ -68,12 +69,16 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     expect(card.textContent).toContain('Your own');
     expect(card.textContent).toContain('Needs: Applications');
     expect(card.textContent).toContain('For: Service, Server');
-    expect(within(card).getByTestId('tpl-bound').textContent).toBe('Bound to 0 devices');
+    expect(within(card).getByTestId('tpl-bound').textContent).toBe('Not bound to a device yet');
     expect(card.textContent).toContain('>=2.0,<3.0');
     expect(within(card).getAllByTestId('safety-class').map((b) => b.getAttribute('data-class'))).toEqual(['R1']);
     expect(within(card).getByTestId('safety-hosts').textContent).toBe('Contacts only the device it is bound to');
     expect(within(card).getAllByTestId('safety-read')).toHaveLength(8);
-    const variants = within(card).getAllByTestId('tpl-variant');
+    // the version coverage comes from the detail endpoint when the details open
+    fireEvent.click(within(card).getByTestId('tpl-details').querySelector('summary')!);
+    fireEvent(within(card).getByTestId('tpl-details'), new Event('toggle'));
+    const variants = await within(card).findAllByTestId('tpl-variant');
+    expect(within(card).getAllByTestId('tpl-query')[1].textContent).toContain('Appliance health');
     expect(variants.map((v) => v.getAttribute('data-verified'))).toEqual(['true', 'true', 'false', 'false', 'false', 'false']);
     expect(within(card).getByTestId('tpl-export').getAttribute('href')).toBe('/api/device-templates/qa_appliance/export');
     // the filter
@@ -102,8 +107,8 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     const kinds = screen.getAllByTestId('safety-kind').map((k) => k.textContent);
     expect(kinds).toEqual([
       'http_getR1 · structured read2 queries',
-      'sql_queryR2 · sensitive read1 queries',
-      'ssh_commandX · shipped command by reference1 queries',
+      'sql_queryR2 · sensitive read1 query',
+      'ssh_commandX · shipped command by reference1 query',
     ]);
     expect(screen.getByTestId('safety-byref').textContent).toContain('linux.df');
     expect(screen.getByTestId('safety-usersql')).toBeTruthy();

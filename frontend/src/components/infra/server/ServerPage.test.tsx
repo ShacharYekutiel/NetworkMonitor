@@ -14,7 +14,6 @@ import { adminUser, mockFetch } from '../../../test/v13';
 import { stubViewport } from '../../../test/dash';
 import type { Binding, BindingPreview } from '../../../api/infra';
 import type { Device } from '../../../api/types';
-import { parseParams } from '../bindings/BindingsTab';
 
 const zero = { up: 0, warning: 0, down: 0, paused: 0, unknown: 0, unreachable: 0, total: 0 };
 const device = (extra: Record<string, unknown> = {}) => ({
@@ -86,7 +85,22 @@ const preview = (extra: Partial<BindingPreview> = {}): BindingPreview => ({
     { id: 'jobs', kind: 'db_query', variant: 1, status: 'denied', message: null, right_to_grant: 'VIEW SERVER STATE', rows: 0 },
   ],
   sensors: [{ key: 'cpu', name: 'CPU', channels: ['cpu'] }],
-  sets: [{ set: 'databases', matching: 4, with_sensor: 4, capped: 0, rows_only: 0, sample: [] }],
+  sets: [
+    {
+      set: 'databases',
+      name: { en: 'Databases', he: 'מסדי נתונים' },
+      query: 'dbs',
+      rows: 5,
+      dropped: { duplicate_key: 0, missing_key: 0, excluded: 1 },
+      instances: 4,
+      with_sensor: 4,
+      capped: 0,
+      rows_only: 0,
+      max: 50,
+      max_clamped_from: null,
+      sample: [],
+    },
+  ],
   views: ['databases'],
   dashboards: [],
   collection_status_sensor: true,
@@ -145,6 +159,25 @@ function routes(features: Record<string, boolean>, dev: Record<string, unknown>,
           capped: false,
           next_cursor: null,
           prev_cursor: null,
+        },
+      };
+    if (url === '/api/device-templates/mssql')
+      return {
+        status: 200,
+        body: {
+          id: 'mssql',
+          name: { en: 'SQL Server', he: 'SQL Server' },
+          params: [
+            { key: 'port', type: 'integer', label: { en: 'Port', he: 'פורט' }, default: 1433, min: 1, max: 65535 },
+            { key: 'ssl', type: 'boolean', label: { en: 'Use TLS', he: 'שימוש ב-TLS' }, default: false },
+          ],
+          queries: [
+            { id: 'dbs', name: { en: 'Databases', he: 'מסדי נתונים' }, kind: 'db_query', source: 'db', variants: null },
+            { id: 'jobs', kind: 'db_query', source: 'db', variants: null },
+          ],
+          views: [],
+          instance_sets: [],
+          sensors: [],
         },
       };
     if (url.startsWith('/api/device-templates'))
@@ -255,12 +288,23 @@ describe('[infra-F0] F0-F1 server layout', () => {
     await waitFor(() => expect(sel.options.length).toBe(2));
     expect([...sel.options].map((o) => o.value)).toEqual(['', 'mssql']);
     fireEvent.change(sel, { target: { value: 'mssql' } });
-    fireEvent.change(within(dlg).getByTestId('bind-params'), { target: { value: 'port = 1433\nssl = true' } });
+    // the typed form: the default pre-filled, the switch
+    const port = (await within(dlg).findByLabelText(/^Port/)) as HTMLInputElement;
+    expect(port.value).toBe('1433');
+    fireEvent.click(within(dlg).getByRole('checkbox', { name: 'Use TLS' }));
+    await waitFor(() => expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByTestId('bind-preview');
     const qs = within(dlg).getAllByTestId('preview-query');
     expect(qs.map((q) => q.getAttribute('data-status'))).toEqual(['ok', 'denied']);
     expect(qs[1].textContent).toContain('VIEW SERVER STATE');
+    // names instead of ids (the id stays as secondary text); the reason for every difference
+    expect(qs[0].textContent).toContain('Databases');
+    expect(qs[0].textContent).toContain('dbs');
+    expect(within(dlg).getByTestId('preview-set-head').textContent).toBe(
+      'Databases: 5 rows → 4 items: 1 excluded by the template’s rules — each gets a sensor',
+    );
+    expect(within(dlg).getByTestId('bind-kind').textContent).toContain('The kind decides');
     expect(within(dlg).getByTestId('version-badge').getAttribute('data-status')).toBe('best_effort');
     expect(within(dlg).getByText('careful')).toBeTruthy();
     const dry = calls.find((c) => c.method === 'POST' && (c.body as { dry_run: boolean }).dry_run);
@@ -290,6 +334,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
     await waitFor(() => expect(sel.options.length).toBe(2));
     fireEvent.change(sel, { target: { value: 'mssql' } });
+    await waitFor(() => expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByTestId('bind-preview');
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
@@ -313,6 +358,7 @@ describe('[infra-F0] F0-F1 server layout', () => {
     const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
     await waitFor(() => expect(sel.options.length).toBe(2));
     fireEvent.change(sel, { target: { value: 'mssql' } });
+    await waitFor(() => expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     await within(dlg).findByText(/already bound/i);
   });
@@ -442,11 +488,5 @@ describe('[infra-F0] device form infra_kind', () => {
     fireEvent.submit(sel.closest('form') as HTMLFormElement);
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     expect((calls.find((c) => c.method === 'PATCH')?.body as { infra_kind: string }).infra_kind).toBe('server');
-  });
-});
-
-describe('parseParams', () => {
-  it('types numbers and booleans', () => {
-    expect(parseParams('a = 1\nb=true\nc = x y\n=bad\nd=')).toEqual({ a: 1, b: true, c: 'x y', d: '' });
   });
 });

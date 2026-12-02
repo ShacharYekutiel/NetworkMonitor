@@ -101,7 +101,7 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
         {p && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
             <span>
-              {ti('f0.views.rows', { total: p.total })}
+              {ti('f0.views.rows', { count: p.total })}
               {p.capped && ` · ${ti('f0.views.capped')}`}
             </span>
             {(p.prev_cursor || p.next_cursor) && (

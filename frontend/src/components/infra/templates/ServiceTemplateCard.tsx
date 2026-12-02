@@ -2,14 +2,69 @@
 // § IT.3.12): the version, `verified` and maturity marks, the feature it needs, the kinds of device it
 // is for, vendor-support coverage, bound / update-available counts, the safety summary and the
 // per-query version coverage with `verified` marks; Export for admins.
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { infraApi, type ServiceTemplateInfo } from '../../../api/infra';
 import type { DeviceTemplate } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
-import { l10n } from '../../../lib/templates';
+import { l10n } from '../../dash/widgetUtil';
 import { VerifiedBadge } from '../../Templates';
-import { buttonClass, Card, cx, TAG, TAG_TONE } from '../../ui';
+import { buttonClass, Card, cx, ErrorBox, TAG, TAG_TONE } from '../../ui';
 import { SafetySummaryView } from './SafetySummaryView';
+
+/** Per-query version coverage with `verified` marks, from the full template (GET /api/device-templates/{id};
+ * the list item is a summary since 9d279d5). Loaded when the details open. */
+function VersionCoverage({ id }: { id: string }) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const q = useQuery({ queryKey: ['infra', 'template', id], queryFn: () => infraApi.template(id) });
+  if (q.isLoading) return <p className="m-0 text-[13px] text-ink-muted">{ti('f0.tpl.loadingCoverage')}</p>;
+  if (q.error) return <ErrorBox error={q.error} />;
+  const queries = q.data?.queries ?? [];
+  if (!queries.length) return null;
+  return (
+    <section data-testid="tpl-queries">
+      <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.queries.title')}</h4>
+      <ul className="m-0 grid list-none gap-1.5 p-0 text-[13px]">
+        {queries.map((x) => {
+          const name = x.name ? l10n(x.name, i18n.language) : '';
+          return (
+            <li key={x.id} className="min-w-0" data-testid="tpl-query">
+              <span className="font-medium">{name ? <bdi dir="auto">{name}</bdi> : <bdi dir="ltr">{x.id}</bdi>}</span>{' '}
+              <code dir="ltr" className="text-[12px] text-ink-subtle">
+                {name ? `${x.id} · ` : ''}
+                {x.kind ?? x.variants?.[0]?.kind ?? x.source}
+              </code>
+              {x.variants ? (
+                <ul className="m-0 mt-0.5 list-none ps-4">
+                  {x.variants.map((v, i) => (
+                    <li key={i} data-testid="tpl-variant" data-verified={v.verified}>
+                      {v.when.version ? (
+                        <>
+                          {ti('f0.tpl.queries.when', { range: '' })}
+                          <bdi dir="ltr">{v.when.version}</bdi>
+                        </>
+                      ) : (
+                        ti('f0.tpl.queries.anyVersion')
+                      )}{' '}
+                      ·{' '}
+                      <span className={v.verified ? 'text-status-up' : 'text-ink-muted'}>
+                        {v.verified ? ti('f0.tpl.queries.verified') : ti('f0.tpl.queries.notVerified')}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <span className="text-ink-muted"> · {ti('f0.tpl.queries.anyVersion')}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 /** "1 Dec 2026" (a calendar date, no time of day). */
 function dateText(d: string, lang: string): string {
@@ -34,6 +89,7 @@ export function ServiceTemplateCard({
   const name = l10n(tpl.name, lang);
   const description = l10n(tpl.description, lang);
   const maturity = ['shipped', 'community', 'user'].includes(info.maturity) ? info.maturity : null;
+  const [open, setOpen] = useState(false);
   return (
     <Card
       className="flex flex-col"
@@ -79,7 +135,9 @@ export function ServiceTemplateCard({
           </p>
         )}
         <p className="m-0 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-muted">
-          <span data-testid="tpl-bound">{ti('f0.tpl.bound', { count: info.bound_count })}</span>
+          <span data-testid="tpl-bound">
+            {info.bound_count ? ti('f0.tpl.bound', { count: info.bound_count }) : ti('f0.tpl.boundNone')}
+          </span>
           {info.upgrade_available_count > 0 && (
             <span className="text-accent-ink" data-testid="tpl-upgrades">
               {ti('f0.tpl.upgrades', { count: info.upgrade_available_count })}
@@ -92,51 +150,17 @@ export function ServiceTemplateCard({
             {ti('f0.tpl.supported')}: <bdi dir="ltr">{info.supported_versions.join(' · ')}</bdi>
           </p>
         )}
-        <details className="group mt-auto min-w-0" data-testid="tpl-details">
+        <details
+          className="group mt-auto min-w-0"
+          data-testid="tpl-details"
+          onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+        >
           <summary className="cursor-pointer text-[13px] text-ink-muted hover:text-ink">
             {ti('f0.tpl.safety.title')} · <span className="num">v{tpl.version}</span>
           </summary>
           <div className="mt-3 grid gap-4 border-t border-line pt-3">
             <SafetySummaryView s={info.safety} />
-            {!!info.queries?.length && (
-              <section data-testid="tpl-queries">
-                <h4 className="m-0 mb-1 text-[12.5px] font-semibold text-ink-muted">{ti('f0.tpl.queries.title')}</h4>
-                <ul className="m-0 grid list-none gap-1.5 p-0 text-[13px]">
-                  {info.queries.map((q) => (
-                    <li key={q.id} className="min-w-0" data-testid="tpl-query">
-                      <bdi dir="ltr" className="font-medium">
-                        {q.id}
-                      </bdi>{' '}
-                      <span className="text-ink-muted">
-                        (<bdi dir="ltr">{q.kind ?? q.variants?.[0]?.kind ?? q.source}</bdi>)
-                      </span>
-                      {q.variants ? (
-                        <ul className="m-0 mt-0.5 list-none ps-4">
-                          {q.variants.map((v, i) => (
-                            <li key={i} data-testid="tpl-variant" data-verified={v.verified}>
-                              {v.when.version ? (
-                                <>
-                                  {ti('f0.tpl.queries.when', { range: '' })}
-                                  <bdi dir="ltr">{v.when.version}</bdi>
-                                </>
-                              ) : (
-                                ti('f0.tpl.queries.anyVersion')
-                              )}{' '}
-                              ·{' '}
-                              <span className={v.verified ? 'text-status-up' : 'text-ink-muted'}>
-                                {v.verified ? ti('f0.tpl.queries.verified') : ti('f0.tpl.queries.notVerified')}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <span className="text-ink-muted"> · {ti('f0.tpl.queries.anyVersion')}</span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            {open && <VersionCoverage id={tpl.id} />}
           </div>
         </details>
         {isAdmin && (

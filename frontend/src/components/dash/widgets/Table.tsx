@@ -100,7 +100,7 @@ export function TableWidget({
     });
   const pager = !kiosk && (data.prev_cursor || data.next_cursor) && (
     <div className="mt-2 flex items-center justify-between gap-2 text-[12.5px] text-ink-muted">
-      <span>{ti('dash.w.page', { total: data.total })}</span>
+      <span>{ti('dash.w.page', { count: data.total })}</span>
       <span className="flex gap-2">
         <Button
           size="sm"

@@ -6,7 +6,7 @@ import { formatNumber, formatValue } from '../../lib/format';
 export function l10n(v: string | L10n | null | undefined, lang: string): string {
   if (!v) return '';
   if (typeof v === 'string') return v;
-  return (lang === 'he' ? v.he || v.en : v.en) ?? '';
+  return (lang === 'he' ? v.he || v.en : v.en || v.he) ?? '';
 }
 
 /** The widget's title: the written one, else the automatic one (sensor name), else ''. */

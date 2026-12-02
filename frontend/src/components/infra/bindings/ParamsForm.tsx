@@ -1,0 +1,219 @@
+// [infra-F0] F0-F1: the template's parameters as a form (data-model § `params[]`): one labelled field
+// per parameter with the control of its type (number with its range, text, one-per-line list, a
+// select for an enum, a switch for a boolean), the default pre-filled, required marked, the help
+// text under it, and the backend's 422 messages (`loc: ["body","params","<key>"]`) on the field.
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { isApiError } from '../../../api/client';
+import type { TemplateParam } from '../../../api/infra';
+import { useInfraT } from '../../../i18n/infra';
+import { l10n } from '../../dash/widgetUtil';
+import { Checkbox, Field, Input, Select } from '../../ui';
+
+/** The form's text state per key (booleans as "true" / "false"). */
+export type ParamValues = Record<string, string>;
+
+const text = (v: unknown): string =>
+  v === null || v === undefined ? '' : Array.isArray(v) ? v.join('\n') : String(v);
+
+export function initialParamValues(params: TemplateParam[]): ParamValues {
+  return Object.fromEntries(params.map((p) => [p.key, text(p.default)]));
+}
+
+/** Typed values for the request; an empty optional field is left out (the template default applies). */
+export function paramsBody(params: TemplateParam[], v: ParamValues): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const p of params) {
+    const raw = (v[p.key] ?? '').trim();
+    if (p.type === 'boolean') out[p.key] = raw === 'true';
+    else if (raw === '') continue;
+    else if (p.type === 'integer' || p.type === 'number') out[p.key] = Number(raw);
+    else if (p.type === 'string_list') out[p.key] = raw.split('\n').map((x) => x.trim()).filter(Boolean);
+    else out[p.key] = raw;
+  }
+  return out;
+}
+
+/** `required` with no default: the user must give a value (else the default applies). */
+export const needsValue = (p: TemplateParam) =>
+  !!p.required && (p.default === undefined || p.default === null || p.default === '');
+
+/** One value per chip; Enter (or a comma) adds the typed value. Stored as lines. */
+function TagsInput({
+  value,
+  onChange,
+  max,
+  label,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  max: number;
+  label: string;
+}) {
+  const ti = useInfraT();
+  const [draft, setDraft] = useState('');
+  const tags = value.split('\n').map((x) => x.trim()).filter(Boolean);
+  const add = () => {
+    const v = draft.trim().replace(/,$/, '');
+    if (v && !tags.includes(v) && tags.length < max) onChange([...tags, v].join('\n'));
+    setDraft('');
+  };
+  return (
+    <div className="grid gap-1.5" data-testid="param-tags">
+      {tags.length > 0 && (
+        <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          {tags.map((x) => (
+            <li key={x} className="inline-flex items-center gap-1 rounded-full bg-chip py-0.5 pe-1 ps-2.5 text-[13px]">
+              <bdi dir="ltr">{x}</bdi>
+              <button
+                type="button"
+                aria-label={ti('f0.bind.tagRemove', { value: x })}
+                onClick={() => onChange(tags.filter((y) => y !== x).join('\n'))}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Input
+        dir="ltr"
+        aria-label={label}
+        value={draft}
+        placeholder={ti('f0.bind.tagsHint')}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            add();
+          }
+        }}
+        onBlur={add}
+        className="max-w-xs"
+      />
+    </div>
+  );
+}
+
+/** Client-side checks (the server's messages win when it answers). */
+export function paramErrors(params: TemplateParam[], v: ParamValues): Record<string, 'required' | 'number' | 'range'> {
+  const out: Record<string, 'required' | 'number' | 'range'> = {};
+  for (const p of params) {
+    const raw = (v[p.key] ?? '').trim();
+    if (p.type === 'boolean') continue;
+    if (raw === '') {
+      if (needsValue(p)) out[p.key] = 'required';
+      continue;
+    }
+    if (p.type === 'integer' || p.type === 'number') {
+      const n = Number(raw);
+      if (!Number.isFinite(n) || (p.type === 'integer' && !Number.isInteger(n))) out[p.key] = 'number';
+      else if ((p.min != null && n < p.min) || (p.max != null && n > p.max)) out[p.key] = 'range';
+    }
+  }
+  return out;
+}
+
+/** The backend's 422 detail for a param, by key. */
+export function serverParamErrors(e: unknown): Record<string, string> {
+  if (!isApiError(e) || !e.details) return {};
+  const out: Record<string, string> = {};
+  for (const d of e.details as { loc?: unknown[]; msg?: string }[]) {
+    if (Array.isArray(d.loc) && d.loc[0] === 'body' && d.loc[1] === 'params' && typeof d.loc[2] === 'string')
+      out[d.loc[2]] = d.msg ?? e.message;
+  }
+  return out;
+}
+
+export function ParamsForm({
+  params,
+  values,
+  onChange,
+  serverErrors,
+}: {
+  params: TemplateParam[];
+  values: ParamValues;
+  onChange: (v: ParamValues) => void;
+  serverErrors: Record<string, string>;
+}) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const lang = i18n.language;
+  const local = paramErrors(params, values);
+  const set = (k: string, x: string) => onChange({ ...values, [k]: x });
+  if (!params.length) return <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.paramsNone')}</p>;
+  return (
+    <fieldset className="m-0 grid gap-3 border-0 p-0" data-testid="bind-params">
+      <legend className="mb-1 p-0 text-[13px] font-semibold text-ink-muted">{ti('f0.bind.params')}</legend>
+      {params.map((p) => {
+        const label = l10n(p.label, lang) || p.key;
+        const help = p.help ? l10n(p.help, lang) : '';
+        const range =
+          (p.type === 'integer' || p.type === 'number') && (p.min != null || p.max != null)
+            ? ti('f0.bind.range', { min: p.min ?? '…', max: p.max ?? '…' })
+            : '';
+        const err =
+          serverErrors[p.key] ??
+          (local[p.key] ? ti(`f0.bind.paramErr.${local[p.key]}`, { min: p.min ?? '…', max: p.max ?? '…' }) : undefined);
+        const hint = [help, range].filter(Boolean).join(' · ') || undefined;
+        const id = `param-${p.key}`;
+        if (p.type === 'boolean')
+          return (
+            <div key={p.key} data-param={p.key}>
+              <Checkbox label={label} checked={values[p.key] === 'true'} onChange={(c) => set(p.key, c ? 'true' : 'false')} />
+              {hint && <p className="m-0 ms-7 text-xs text-ink-muted">{hint}</p>}
+            </div>
+          );
+        return (
+          <div key={p.key} data-param={p.key}>
+            <Field label={label} hint={hint} required={needsValue(p)}>
+              {p.type === 'enum' ? (
+                <Select id={id} value={values[p.key] ?? ''} onChange={(e) => set(p.key, e.target.value)}>
+                  {(p.default === undefined || p.default === null) && <option value="">—</option>}
+                  {(p.values ?? []).map((x) => {
+                    const v = typeof x === 'string' ? x : x.value;
+                    return (
+                      <option key={v} value={v}>
+                        {typeof x === 'string' ? x : l10n(x.label, lang) || v}
+                      </option>
+                    );
+                  })}
+                </Select>
+              ) : p.type === 'string_list' ? (
+                <TagsInput value={values[p.key] ?? ''} onChange={(x) => set(p.key, x)} max={p.max_items ?? 64} label={label} />
+              ) : (
+                <span className="flex items-center gap-2">
+                <Input
+                  id={id}
+                  dir="ltr"
+                  type={p.type === 'integer' || p.type === 'number' ? 'number' : 'text'}
+                  inputMode={p.type === 'integer' ? 'numeric' : p.type === 'number' ? 'decimal' : undefined}
+                  min={p.min ?? undefined}
+                  max={p.max ?? undefined}
+                  step={p.type === 'integer' ? 1 : 'any'}
+                  maxLength={p.type === 'string' ? (p.max_len ?? 128) : undefined}
+                  value={values[p.key] ?? ''}
+                  onChange={(e) => set(p.key, e.target.value)}
+                  aria-invalid={!!err || undefined}
+                  className="max-w-xs"
+                />
+                {p.unit && (
+                  <bdi dir="ltr" className="text-sm text-ink-muted">
+                    {p.unit}
+                  </bdi>
+                )}
+                </span>
+              )}
+            </Field>
+            {err && (
+              <p role="alert" className="m-0 mt-1 text-xs text-status-down" data-testid="param-error">
+                <bdi dir="auto">{err}</bdi>
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}

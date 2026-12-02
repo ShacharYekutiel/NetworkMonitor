@@ -57,6 +57,23 @@ export type Binding = {
   updated_at: string;
 };
 
+/** A set of the dry-run preview (api.md § [infra-F0] BindingPreview, 9d279d5 / bd18a18). Invariants:
+ * instances = with_sensor + capped + rows_only; rows = instances + Σ dropped. */
+export type PreviewSet = {
+  set: string;
+  name: L10n;
+  query: string;
+  rows: number;
+  dropped: { duplicate_key: number; missing_key: number; excluded: number };
+  instances: number;
+  with_sensor: number;
+  capped: number;
+  rows_only: number;
+  max: number;
+  max_clamped_from: number | null;
+  sample: { key: string; label: string; will_monitor: boolean }[];
+};
+
 export type BindingPreview = {
   template_id: string;
   template_version: number;
@@ -74,14 +91,7 @@ export type BindingPreview = {
     rows: number;
   }[];
   sensors: { key: string; name: string; channels: string[] }[];
-  sets: {
-    set: string;
-    matching: number;
-    with_sensor: number;
-    capped: number;
-    rows_only: number;
-    sample: { key: string; label: string; will_monitor: boolean }[];
-  }[];
+  sets: PreviewSet[];
   views: string[];
   dashboards: string[];
   collection_status_sensor: boolean;
@@ -180,13 +190,15 @@ export type InfraTemplateLoadError = {
 /** A query of a normalised schema-2 template, as the list item carries it (variant coverage). */
 export type TemplateQueryInfo = {
   id: string;
+  name?: L10n | string | null;
+  description?: L10n | string | null;
   kind: string | null;
   source: string;
   variants:
     | { when: { version: string | null; edition: string | null; platform: string | null }; verified: boolean; kind: string }[]
     | null;
 };
-/** The [infra-F0] keys of a schema-2 template list item (schema-1 items carry none of them). */
+/** The [infra-F0] keys of a schema-2 list item, `ServiceTemplateListItem` (schema-1 items carry none). */
 export type ServiceTemplateInfo = {
   schema: 2;
   requires: { source: string; feature: string };
@@ -194,10 +206,19 @@ export type ServiceTemplateInfo = {
   safety: SafetySummary;
   coverage_date: string | null;
   supported_versions: string[];
+  best_effort_below: string | null;
+  counts: {
+    params: number;
+    queries: number;
+    sensors: number;
+    instance_sets: number;
+    rollups: number;
+    views: number;
+    dashboards: number;
+  };
   bound_count: number;
   upgrade_available_count: number;
-  maturity: string;
-  queries?: TemplateQueryInfo[];
+  maturity: 'shipped' | 'community' | 'user';
 };
 export function serviceInfo(t: object): ServiceTemplateInfo | null {
   return (t as { schema?: unknown }).schema === 2 ? (t as ServiceTemplateInfo) : null;
@@ -210,6 +231,37 @@ export type TemplateImportPreview = {
   exists: 'none' | 'user' | 'builtin';
 };
 export const TEMPLATE_IMPORT_MAX_CHARS = 256 * 1024;
+
+/** data-model § Service template file format `params[]` (as the normalised template carries it). */
+export type TemplateParam = {
+  key: string;
+  type: 'string' | 'string_list' | 'integer' | 'number' | 'boolean' | 'enum';
+  label: L10n | string;
+  help?: L10n | string | null;
+  required?: boolean;
+  default?: unknown;
+  min?: number | null;
+  max?: number | null;
+  unit?: string | null;
+  max_len?: number | null;
+  max_items?: number | null;
+  /** enum: a plain string is its own label */
+  values?: (string | { value: string; label: L10n | string })[] | null;
+};
+/**
+ * The parts of a normalised schema-2 template the bind dialog reads to name things in plain words
+ * (GET /api/device-templates/{id}; the keys are the file format's, data-model § [infra-F0]).
+ */
+export type ServiceTemplateDetail = {
+  id: string;
+  name: L10n | string;
+  params?: TemplateParam[];
+  queries?: TemplateQueryInfo[];
+  sensors?: { id: string; name: L10n | string; query: string }[];
+  instance_sets?: { id: string; name: L10n | string; description?: L10n | string | null; query: string }[];
+  rollups?: { id: string; name: L10n | string; set: string }[];
+  views?: { id: string; title: L10n | string; set: string }[];
+};
 
 export type UnbindChoice = 'keep' | 'pause' | 'delete';
 
@@ -243,6 +295,7 @@ export const infraApi = {
   retryCollection: (deviceId: number, source: string) =>
     api.post<void>(`/devices/${deviceId}/infra/collection/${encodeURIComponent(source)}/retry`),
   templates: () => api.get<{ items: TemplateListInfra[] }>('/device-templates'),
+  template: (id: string) => api.get<ServiceTemplateDetail>(`/device-templates/${encodeURIComponent(id)}`),
   importPreview: (file_name: string, content: string) =>
     api.post<TemplateImportPreview>('/device-templates/import', { file_name, content, dry_run: true }),
   importApply: (file_name: string, content: string, digest: string, replace: boolean) =>

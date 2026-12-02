@@ -59,10 +59,7 @@
       "acknowledged": "Acknowledged",
       "blockUnavailable": "This block is not available here.",
       "taller": "The content is taller than this box",
-      "moreScroll": "+{{count}} more — scroll to see them",
-      "moreHidden": "+{{count}} more not shown — make the widget taller",
       "truncated": "Showing {{shown}} of {{total}}",
-      "outsideScope": "{{count}} more are outside this screen’s scope",
       "nothing": "Nothing to show",
       "allGood": "No problems",
       "candidates": "Top {{shown}} of {{count}}",
@@ -70,7 +67,6 @@
       "next": "Next",
       "sortBy": "Sort by {{col}}",
       "search": "Search",
-      "page": "{{total}} items",
       "noData": "No data in this period",
       "downsampled": "Some points are averaged",
       "col": {
@@ -83,7 +79,15 @@
         "since": "Since",
         "message": "Message",
         "address": "Address"
-      }
+      },
+      "moreScroll_one": "+1 more — scroll to see it",
+      "moreScroll_other": "+{{count}} more — scroll to see them",
+      "moreHidden_one": "+1 more not shown — make the widget taller",
+      "moreHidden_other": "+{{count}} more not shown — make the widget taller",
+      "outsideScope_one": "1 more is outside this screen’s scope",
+      "outsideScope_other": "{{count}} more are outside this screen’s scope",
+      "page_one": "1 item",
+      "page_other": "{{count}} items"
     },
     "vars": {
       "filters": "Filters",
@@ -106,7 +110,8 @@
       "filter": "Offer only from",
       "filterAll": "All groups",
       "remove": "Remove picker",
-      "inUse": "Used by {{count}} widgets"
+      "inUse_one": "Used by 1 widget",
+      "inUse_other": "Used by {{count}} widgets"
     },
     "type": {
       "value": "Value",
@@ -368,13 +373,14 @@
     "menu": "Dashboards",
     "udel": {
       "title": "{{name}} has personal dashboards",
-      "body": "{{name}} owns {{count}} personal dashboards. What should happen to them?",
       "delete": "Delete them",
       "toUser": "Give them to a user",
       "toTeam": "Give them to a team",
       "pickUser": "User",
       "pickTeam": "Team",
-      "confirm": "Delete the user"
+      "confirm": "Delete the user",
+      "body_one": "{{name}} owns 1 personal dashboard. What should happen to it?",
+      "body_other": "{{name}} owns {{count}} personal dashboards. What should happen to them?"
     },
     "imp": {
       "title": "Import a dashboard",
@@ -499,10 +505,11 @@
     "del": {
       "title": "Delete the team “{{name}}”?",
       "body": "The team is deleted; its members keep their accounts.",
-      "dash": "The team owns {{count}} dashboards. What should happen to them?",
       "toPersonal": "Each becomes the personal dashboard of the person who created it",
       "delete": "Delete them",
-      "confirm": "Delete the team"
+      "confirm": "Delete the team",
+      "dash_one": "The team owns 1 dashboard. What should happen to it?",
+      "dash_other": "The team owns {{count}} dashboards. What should happen to them?"
     },
     "edit": "Edit",
     "remove": "Delete"
@@ -555,12 +562,13 @@
     },
     "views": {
       "none": "No views yet. Bind a service template on the Templates tab.",
-      "rows": "{{total}} rows",
       "capped": "Showing the first rows only — narrow with the search.",
       "search": "Search",
       "prev": "Previous",
       "next": "Next",
-      "empty": "No rows."
+      "empty": "No rows.",
+      "rows_one": "1 row",
+      "rows_other": "{{count}} rows"
     },
     "bind": {
       "none": "No service templates are bound to this device.",
@@ -569,21 +577,13 @@
       "template": "Template",
       "choose": "— Choose a template —",
       "params": "Parameters",
-      "paramsHint": "One per line: name = value.",
       "preview": "Check against the device",
       "previewing": "Checking — this can take up to a minute…",
       "apply": "Bind",
       "applied": "The template was bound; the first collection starts now.",
-      "queries": "What it reads",
-      "sensors": "Sensors it creates: {{count}}",
-      "sets": "Item sets",
-      "setLine": "{{set}}: {{matching}} found, {{with_sensor}} with a sensor",
-      "views": "Views",
       "warnings": "Notes",
       "kindChange": "Mark this device as “{{to}}”?",
       "kindKeep": "Keep as it is",
-      "grant": "Missing right: {{right}}",
-      "rows": "{{rows}} rows",
       "state": {
         "active": "Active",
         "paused": "Paused"
@@ -591,7 +591,54 @@
       "pause": "Pause",
       "resume": "Resume",
       "sensorCount": "Sensors: {{count}}",
-      "exists": "This template is already bound to this device."
+      "exists": "This template is already bound to this device.",
+      "rows_one": "1 row",
+      "rows_other": "{{count}} rows",
+      "items_one": "1 item",
+      "items_other": "{{count}} items",
+      "detected": "Detected version",
+      "noVersion": "The version could not be detected",
+      "checks": "Checks on the device ({{ok}} of {{count}} work)",
+      "why": {
+        "denied": "The device refused access with the credentials it has.",
+        "not_present": "The device does not offer this (for example a part that is not installed).",
+        "unsupported_version": "This check does not support the detected version.",
+        "timeout": "The device did not answer in time.",
+        "error": "The check failed."
+      },
+      "grant": "Right to grant on the device: {{right}}",
+      "monitors": "What will be monitored",
+      "deviceSensors_one": "1 sensor for the device",
+      "deviceSensors_other": "{{count}} sensors for the device",
+      "dropExcluded_one": "1 excluded by the template’s rules",
+      "dropExcluded_other": "{{count}} excluded by the template’s rules",
+      "dropMissing_one": "1 has no name or key",
+      "dropMissing_other": "{{count}} have no name or key",
+      "dropDuplicate_one": "1 repeats an earlier row",
+      "dropDuplicate_other": "{{count}} repeat earlier rows",
+      "eachSensor": "each gets a sensor",
+      "someSensor_one": "1 gets a sensor",
+      "someSensor_other": "{{count}} get a sensor each",
+      "noSensor": "none gets a sensor",
+      "rowsOnly_one": "1 only appears in the table: it does not match the template’s rules for monitoring",
+      "rowsOnly_other": "{{count}} only appear in the table: they do not match the template’s rules for monitoring",
+      "capped_one": "1 more is not monitored: over the limit of {{max}}",
+      "capped_other": "{{count}} more are not monitored: over the limit of {{max}}",
+      "clamped": "The template allows {{from}}; this installation’s limit is {{max}}.",
+      "nothingFound": "nothing found",
+      "tables": "Tables on the device page",
+      "kindHelp": "It is now “{{from}}”. The kind decides how the device page looks (the server page with its tables and templates) and which service templates are suggested for it. Monitoring is the same either way.",
+      "kindTo": "Yes, mark it as “{{to}}”",
+      "kindKeepAs": "No, keep “{{from}}”",
+      "range": "From {{min}} to {{max}}",
+      "paramErr": {
+        "required": "Required",
+        "number": "Enter a number",
+        "range": "Must be from {{min}} to {{max}}"
+      },
+      "tagsHint": "Type a value and press Enter",
+      "tagRemove": "Remove {{value}}",
+      "paramsNone": "This template has no settings."
     },
     "upg": {
       "available": "Version {{version}} available",
@@ -614,11 +661,12 @@
     "unbind": {
       "open": "Unbind",
       "title": "Unbind “{{name}}”?",
-      "body": "The template stops collecting from this device. Its item sets, items and views are removed. What should happen to its {{count}} sensors?",
       "keep": "Keep them collecting as detached sensors (they no longer follow template updates)",
       "pause": "Keep them, paused",
       "delete": "Delete them and their history",
-      "confirm": "Unbind"
+      "confirm": "Unbind",
+      "body_one": "The template stops collecting from this device. Its item lists and tables are removed. What should happen to its sensor?",
+      "body_other": "The template stops collecting from this device. Its item lists and tables are removed. What should happen to its {{count}} sensors?"
     },
     "tpl": {
       "filter": {
@@ -636,15 +684,12 @@
       "appliesTo": "For",
       "coverage": "Vendor support checked {{date}}",
       "supported": "Supported versions",
-      "bound": "Bound to {{count}} devices",
-      "upgrades": "Update available for {{count}}",
       "export": "Export",
       "exportOf": "Export {{name}}",
       "import": "Import",
       "safety": {
         "title": "Safety summary",
         "kinds": "Query kinds",
-        "queries": "{{count}} queries",
         "class": {
           "R1": "R1 · structured read",
           "R2": "R2 · sensitive read",
@@ -653,10 +698,13 @@
         "hosts": "Contacts only the device it is bound to",
         "reads": "What it reads",
         "byRef": "Shipped commands it uses",
-        "userSql": "{{count}} SQL statements written by a user (needs the user-SQL setting)",
         "features": "Needs the features",
         "warnings": "Warnings",
-        "overrides": "Replaces the built-in template with the same id"
+        "overrides": "Replaces the built-in template with the same id",
+        "queries_one": "1 query",
+        "queries_other": "{{count}} queries",
+        "userSql_one": "1 SQL statement written by a user (needs “Allow user SQL” under Protections)",
+        "userSql_other": "{{count}} SQL statements written by a user (needs “Allow user SQL” under Protections)"
       },
       "queries": {
         "title": "Queries and version coverage",
@@ -683,7 +731,13 @@
         "again": "Check again",
         "cancel": "Cancel",
         "at": "at"
-      }
+      },
+      "bound_one": "Bound to 1 device",
+      "bound_other": "Bound to {{count}} devices",
+      "boundNone": "Not bound to a device yet",
+      "upgrades_one": "Update available for 1 bound device",
+      "upgrades_other": "Update available for {{count}} bound devices",
+      "loadingCoverage": "Loading the version coverage…"
     }
   }
 }
