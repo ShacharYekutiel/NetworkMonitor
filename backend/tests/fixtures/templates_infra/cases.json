@@ -173,6 +173,28 @@
    "path": "",
    "message": "unknown key: queries",
    "source": "schema-1 loader of 1.8.0 (unchanged): top-level unknown keys report an empty path"
+  },
+  "broken/qa_param_secret.yaml": {
+   "ok": false,
+   "path": "params[0].key",
+   "message": "params cannot hold secrets (credentials come from a connection profile)",
+   "source": "data-model § params (contract bd18a18)"
+  },
+  "broken/qa_shipped_missing_he.yaml": {
+   "ok": false,
+   "load_as": "shipped",
+   "path": "name.he",
+   "message": "missing Hebrew text (shipped templates need en and he)",
+   "source": "data-model § Human-facing texts"
+  },
+  "ok/qa_user_hebrew_only.yaml": {
+   "ok": true,
+   "load_as": "user",
+   "name": {
+    "en": "תבנית בעברית בלבד",
+    "he": "תבנית בעברית בלבד"
+   },
+   "source": "data-model § Human-facing texts: the missing language falls back"
   }
  }
 }
