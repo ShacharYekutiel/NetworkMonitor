@@ -26,6 +26,7 @@ SESSION_SETUP_ALLOWED = frozenset(
         "terminal width 0",
         "terminal pager 0",
         "set clienv rows 0",
+        "no cli session paging enable",  # Onyx: "Configures CLI options for this session only"
     }
 )
 BACKUP_PREFIXES = ("display ", "show ", "/export", 'clish -c "show ')

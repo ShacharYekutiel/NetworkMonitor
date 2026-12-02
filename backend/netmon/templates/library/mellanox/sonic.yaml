@@ -1,0 +1,73 @@
+# SONiC (community and vendor builds, e.g. on NVIDIA Spectrum). NOT VERIFIED on real equipment:
+# written without a device or an SNMP walk. Standard MIBs only (HOST-RESOURCES, ENTITY-MIB,
+# ENTITY-SENSOR-MIB RFC 3433, IF-MIB). The source and certainty of every OID:
+# backend/tests/fixtures/mellanox/README.md.
+#
+# Identification by sysDescr only (the sysObjectID is not documented; a Net-SNMP default is
+# likely): SONiC's agent answers "SONiC Software Version: SONiC.<build> - HwSku: <sku> - ..."
+# (published sample: "... HwSku: ACS-MSN2700 ..."). Any build, platform and HwSku matches.
+# No disk sensor: snmpd runs in a container, so hrStorage '/' would be the container's root.
+schema: 1
+id: sonic
+version: 1
+vendor: sonic
+verified: false
+verified_note: "Not verified: no device or SNMP walk available yet"
+name: {en: "SONiC switch", he: "מתג SONiC"}
+description:
+  en: >-
+    NOT YET VERIFIED on real equipment (no device or SNMP walk was available): standard MIBs
+    only, anything the switch does not answer is skipped. Ping, system, CPU, memory,
+    temperatures, fan and power sensor status, active ports. Any SONiC build and platform
+    (Mellanox / NVIDIA Spectrum and others).
+  he: >-
+    טרם נבדק על ציוד אמיתי (לא היו מכשיר או SNMP walk): MIBs סטנדרטיים בלבד, ומה שהמתג אינו
+    עונה עליו מדולג. פינג, מערכת, מעבד, זיכרון, טמפרטורות, מצב חיישני מאווררים והספק, פורטים
+    פעילים. כל גרסה ופלטפורמה של SONiC (Mellanox / NVIDIA Spectrum ואחרות).
+requires_snmp: true
+priority: 50
+match:
+  - {requires_snmp: true, sys_descr_regex: 'SONiC Software Version|\bSONiC\.\d'}
+entries:
+  - {kind: sensor, type: ping, name: {en: Ping, he: פינג}}
+  - {kind: sensor, type: snmp_system, name: {en: System, he: מערכת}}
+  - kind: sensor
+    type: snmp_cpu
+    name: {en: CPU Load, he: עומס מעבד}
+    probe: true
+    confidence: low
+    notes: "HOST-RESOURCES hrProcessorLoad (standard, answered by the Net-SNMP master agent); not documented by SONiC: created only when the probe answers."
+  - kind: sensor
+    type: snmp_memory
+    name: {en: Memory, he: זיכרון}
+    probe: true
+    confidence: low
+    notes: "HOST-RESOURCES hrStorageRam (standard); not documented by SONiC: created only when the probe answers."
+  - kind: snmp_table
+    walk_oid: '1.3.6.1.2.1.99.1.1.1.4'          # entPhySensorValue
+    label_oid: '1.3.6.1.2.1.47.1.1.1.1.7'       # entPhysicalName
+    name: {en: 'Temperature {label}', he: 'טמפרטורה {label}'}
+    config: {value_type: gauge, unit: '°C'}
+    channels: [{key: value, warning_max: 70, down_max: 85}]
+    filters: [{oid: '1.3.6.1.2.1.99.1.1.1.1', in: [8]}]   # entPhySensorType celsius(8)
+    entity_sensor_scale: true
+    max: 16
+    confidence: medium
+    notes: "ENTITY-SENSOR-MIB (RFC 3433, standard): listed by sonic-snmpagent. Which rows come first (board or transceiver) is unconfirmed."
+  - kind: snmp_table
+    walk_oid: '1.3.6.1.2.1.99.1.1.1.5'          # entPhySensorOperStatus
+    label_oid: '1.3.6.1.2.1.47.1.1.1.1.7'       # entPhysicalName
+    name: {en: '{label} status', he: '{label} מצב'}
+    config:
+      value_type: enum
+      value_map:                                 # EntitySensorStatus
+        1: {status: up, text: ok}
+        2: {status: warning, text: unavailable}
+        3: {status: down, text: nonoperational}
+      value_map_default: warning
+    filters: [{oid: '1.3.6.1.2.1.99.1.1.1.1', in: [3, 4, 5, 6, 10]}]   # volts AC/DC, amperes, watts, rpm
+    max: 32
+    interval_s: 300
+    confidence: medium
+    notes: "ENTITY-SENSOR-MIB (standard, listed by sonic-snmpagent): fan (rpm) and power sensors."
+  - {kind: snmp_interfaces, oper_up_only: true, exclude_if_types: [1, 24, 53, 131, 136], max: 64}

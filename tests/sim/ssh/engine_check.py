@@ -58,7 +58,7 @@ async def main(base: str) -> None:
     lib = drv_mod.load_builtin()
     drivers = getattr(lib, "drivers", None) or getattr(lib, "by_id", None) or lib
     errors = getattr(lib, "errors", [])
-    check("all 7 shipped drivers load without errors", not errors and len(drivers) == 7, f"{errors} {list(drivers)}")
+    check("all 9 shipped drivers load without errors", not errors and len(drivers) == 9, f"{errors} {list(drivers)}")
     devs = {d["name"]: d for d in ctl(base, "GET", "/devices")}
     ctl(base, "DELETE", "/log")
     pins: dict[str, str] = {}

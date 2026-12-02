@@ -2046,7 +2046,8 @@ decimal strings.
 - **Built-in library:** `backend/netmon/templates/library/<vendor>/<id>.yaml` (package data;
   `pyproject.toml` `package-data` gains `templates/library/*/*.yaml` and `data/*.gz`).
   Vendor folders: `generic`, `ubiquiti`, `opnsense`, `hpe`, `aruba`, `checkpoint`, `fortinet`, `cisco`,
-  `paloalto`, `mikrotik`, `apc`, `dell`.
+  `paloalto`, `mikrotik`, `apc`, `dell`, **[1.8.1]** `mellanox` (`mellanox_onyx`, `nvidia_cumulus`, `sonic`; not
+  verified on equipment, sources and certainty per OID in `backend/tests/fixtures/mellanox/README.md`).
 - **User directory:** `${NETMON_DATA_DIR}/templates/` (created empty at startup if missing), read recursively,
   files `*.yaml`, `*.yml`, `*.json` (case-insensitive extension), max 200 files, each ≤ 256 KiB.
 - A **user template replaces the built-in template with the same id** entirely (`source: "user"`,
@@ -3097,7 +3098,8 @@ regexes with single quotes, quote OIDs).
 | `notes` | str | |
 
 **Allow-list of `session_setup` commands** (exact, case-insensitive): `screen-length disable`, `no page`, `terminal
-length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`. **Backup commands** must start with
+length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`, **[1.8.1]** `no cli session paging enable`
+(Onyx; the manual: "Configures CLI options for this session only"). **Backup commands** must start with
 `display `, `show `, `/export` or `clish -c "show ` and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
 newline. Forbidden first words for any command (defence in depth): `save`, `write`, `commit`, `configure`,
 `config`, `conf`, `copy`, `delete`, `erase`, `reload`, `reboot`, `reset`, `system-view`, `undo`, `set`, `add`,
@@ -3140,6 +3142,8 @@ The other six drivers (values; full files ship in the repo):
 | `cisco_ios` | templates `cisco_ios`; sysObjectID `1.3.6.1.4.1.9.1.` | `'^[\w.\-:/]{1,64}[>#] ?$'`; enable when `'>\s*$'` | `terminal length 0`, `terminal width 0` | `show running-config` | `'^! (Last configuration change\|NVRAM config last updated) at'`, `'^Building configuration'`, `'^Current configuration : \d+ bytes'`, `'^ntp clock-period'` | `'^\s*enable (?:secret\|password)(?: \d)? (\S+)'`, `'^\s*username \S+ .*?(?:secret\|password)(?: \d)? (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host \S+ (?:informs \|traps )?(?:version (?:1\|2c\|3 \S+) )?(\S+)'`, `'\bpre-shared-key(?: (?:local\|remote))?(?: \d)? (\S+)'`, `'\bkey(?:-string)?(?: \d+)?(?: md5)?(?: \d)? (\S+)'`, `'(?<![\w-])password(?: \d)? (\S+)'`, `'\bauth (?:md5\|sha\S*) (\S+)'`, `'\bpriv (?:des\S*\|3des\|aes(?: \d+)?) (\S+)'` |
 | `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). Not maskable per line: `config system snmp community` → `set name "<community>"` (context needed) |
 | `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|private-key\|auth-key\|psk)=("[^"]*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports) |
+| **[1.8.1]** `mellanox_onyx` (unverified) | templates `mellanox_onyx`; sysObjectID `1.3.6.1.4.1.33049.1.1.1.` | `'^\S{1,64} \[[^\[\]\r\n]{1,64}\] ?[#>] ?$\|^[\w.\-]{1,64} ?[#>] ?$'`; enable when `'>\s*$'` | `no cli session paging enable` | `show running-config` | `'^#+ ?Generated at '` | `'^\s*snmp-server community (\S+)'`, `'^\s*username \S+ password(?: \d+)? (\S+)'`, `'(?<![\w-])password(?: \d+)? (\S+)'`, `'(?<![\w-])key(?: \d+)? (\S+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(\S+)'` |
+| **[1.8.1]** `sonic` (unverified) | templates `sonic` (no sysObjectID: SONiC's is not documented) | — (exec) | — | `show runningconfiguration all` | — | `'"[A-Za-z_]*(?:passkey\|PASSKEY\|password\|PASSWORD\|secret\|SECRET)"\s*:\s*"([^"]*)"'`. Not maskable per line: SNMP community names are JSON keys of `SNMP_COMMUNITY` (context needed) |
 
 **`match_driver` vectors** (drivers above): device with template `hpe_comware` → `hpe_comware`; template
 `hpe_arubaos_switch` → `hpe_arubaos_switch`; no template, sysObjectID `1.3.6.1.4.1.25506.11.1.240` →
