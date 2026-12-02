@@ -4,14 +4,17 @@
 // digest first; nothing written by a dry run; hostile file names and a refused template write nothing), bound to a
 // device on the simulator (dry-run preview: ok / denied per query; apply creates exactly the previewed sensors),
 // upgraded with a preview after importing the next fixture version, and unbound with each choice (keep / pause /
-// delete). Template params are never secrets. Turns `infra_applications` on and restores it; removes the imported
-// file and everything it creates.
+// delete). Template params are never secrets. Instance sets (F0-05, data-model § Sync) with the fixture `qa_sets`:
+// preview and sync agree on the counts, the per-set cap bites (API and the preview in the bind dialog), an
+// attributes-only set creates no per-row sensor, a rollup over it has its value, and a disappeared instance is kept
+// with present = false and its sensor down "Instance no longer present". Turns `infra_applications` on and restores
+// it; removes the imported files and everything it creates.
 import { expect, test } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, uid } from '../lib/helpers';
-import { fixtureInventory, publicFeatures, setFeatures, type Fixture } from '../lib/dash';
+import { ADMIN, Api, BASE_URL, apiAs, loginViaApi, uid } from '../lib/helpers';
+import { fixtureInventory, publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type Fixture } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -43,7 +46,7 @@ function removeImported(): void {
     for (const n of readdirSync(d)) {
       const p = join(d, n);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/^qa_appliance\./.test(n)) rmSync(p);
+      else if (/^qa_(appliance|sets)\./.test(n)) rmSync(p);
     }
   };
   walk(dir);
@@ -60,6 +63,7 @@ test.beforeAll(async () => {
   const py = process.env.PY ?? 'python3';
   const simDir = process.env.SIM_DIR ?? join(__dirname, '..', '..', 'sim');
   sim = spawn(py, [join(simDir, 'httpapp', 'appliance.py'), '--port', '0', '--control-port', '0', '--version', '2.4.1'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  sim.on('exit', (code, signal) => console.error(`[qa] appliance simulator exited: code ${code}, signal ${signal}`));
   [simPort, ctlPort] = await new Promise<[number, number]>((resolve, reject) => {
     let buf = '';
     const t = setTimeout(() => reject(new Error('appliance simulator did not start')), 15_000);
@@ -176,6 +180,45 @@ test('bind: dry-run preview (ok / denied per query, nothing stored), apply creat
   expect(JSON.stringify(await admin.get(`/api/devices/${dev}/bindings`))).not.toMatch(/password|secret|token/i);
 });
 
+test('views (F0-06): the views of the binding list the set rows with the device name; sort, search, group aggregation (the vanished-instance case is in the sets test)', async () => {
+  const id = bindings[0];
+  const sets = async () => Object.fromEntries(((await admin.get(`/api/bindings/${id}/sets`)).items as any[]).map((s) => [s.set_key, s]));
+  await expect.poll(async () => Object.values(await sets()).filter((s: any) => !s.last_sync_at).length, { timeout: 60_000 }).toBe(0);
+  const b = (await admin.get(`/api/devices/${dev}/bindings`)).items.find((x: any) => x.id === id);
+  expect([...b.view_ids].sort()).toEqual(['services', 'volumes']);
+  const devName = (await admin.get(`/api/devices/${dev}`)).name;
+  const view = (v: string, qs = '') => admin.get(`/api/bindings/${id}/views/${v}?limit=25${qs}`);
+  const vol = await view('volumes');
+  expect(vol.binding_id).toBe(id);
+  expect(vol.columns.map((c: any) => [c.field, c.address])).toEqual([
+    ['label', false], ['status', false], ['channel.used_pct', false], ['attr.mounted_on', false], ['device', true],
+  ]);
+  const ss = await sets();
+  expect(vol.total, 'one row per stored instance').toBe(ss.volumes.counts.present + ss.volumes.counts.missing);
+  expect(vol.total).toBe(4);
+  expect(vol.capped).toBe(false);
+  for (const r of vol.rows) {
+    expect(r.device_id).toBe(dev);
+    expect(r.cells.device, 'the device column is the name, never the host').toBe(devName);
+  }
+  // default sort: channel.used_pct desc, rows without a value last. The volumes query runs every 300 s: "sync now"
+  // re-plans with the new instance sensors and collects at once
+  expect((await admin.ctx.post(`/api/bindings/${id}/sync`)).status()).toBe(202);
+  await expect.poll(async () => (await view('volumes')).rows.filter((r: any) => r.cells['channel.used_pct'] !== null).length, { timeout: 90_000 }).toBe(3);
+  const sorted = (await view('volumes')).rows.map((r: any) => r.cells['channel.used_pct']);
+  const vals = sorted.filter((x: any) => x !== null);
+  expect(vals, 'desc').toEqual([...vals].sort((a: number, z: number) => z - a));
+  expect(sorted[sorted.length - 1], 'the row without a sensor sorts last').toBeNull();
+  expect((await view('volumes', '&sort=label&dir=asc')).rows.map((r: any) => r.cells.label)).toEqual(['archive', 'data', 'scratch', 'system']);
+  expect((await view('volumes', '&q=arch')).rows.map((r: any) => r.cells.label)).toEqual(['archive']);
+  const svc = await view('services');
+  expect(svc.total, 'excluded rows are not stored').toBe(5);
+  expect(svc.rows.map((r: any) => r.cells.label)).not.toContain('test_probe');
+  const agg = await admin.get(`/api/views?template=qa_appliance&view=volumes&group_id=${fx!.groupId}&limit=25`);
+  expect(agg.binding_id).toBeNull();
+  expect(agg.total).toBe(4);
+});
+
 test('upgrade: importing version 2 offers an add-only upgrade with a preview; applying it adds the sensors', async () => {
   const id = bindings[0];
   const v2 = tpl('v2_adds/qa_appliance.yaml');
@@ -230,3 +273,99 @@ for (const choice of ['keep', 'pause', 'delete'] as const) {
     }
   });
 }
+
+test('sets: preview and sync agree; the cap bites; attributes-only rows get no sensor; the rollup has a value; a vanished instance is kept', async ({ browser }) => {
+  test.setTimeout(180_000);
+  await ctl('/reset', {});
+  const content = tpl('sets/qa_sets.yaml');
+  const dry = await importTemplate('qa_sets.yaml', content);
+  expect(dry.body.ok, JSON.stringify(dry.body.errors)).toBe(true);
+  const ap = await admin.ctx.post('/api/device-templates/import', { data: { file_name: 'qa_sets.yaml', content, dry_run: false, digest: dry.body.digest } });
+  expect(ap.status(), await ap.text()).toBe(201);
+  const body = { template_id: 'qa_sets', params: { port: simPort } };
+  const pre = await admin.post(`/api/devices/${dev}/bindings`, { ...body, dry_run: true });
+  const ps = Object.fromEntries((pre.sets as any[]).map((s) => [s.set, s]));
+  for (const s of pre.sets) {
+    expect(s.instances, `${s.set}: instances = with_sensor + capped + rows_only`).toBe(s.with_sensor + s.capped + s.rows_only);
+    expect(s.rows, `${s.set}: rows = instances + dropped`).toBe(s.instances + s.dropped.duplicate_key + s.dropped.missing_key + s.dropped.excluded);
+  }
+  // the fixture's expectation: 3 online volumes over a max of 2; the services set is attributes-only
+  expect([ps.volumes.rows, ps.volumes.instances, ps.volumes.with_sensor, ps.volumes.capped, ps.volumes.rows_only, ps.volumes.max]).toEqual([4, 4, 2, 1, 1, 2]);
+  expect([ps.services.rows, ps.services.instances, ps.services.with_sensor, ps.services.capped, ps.services.rows_only]).toEqual([6, 6, 0, 0, 6]);
+
+  // the cap is visible in the bind dialog's preview
+  await admin.patch(`/api/devices/${dev}`, { infra_kind: 'service' });
+  const ctx = await browser.newContext({ baseURL: BASE_URL, viewport: { width: 1280, height: 900 } });
+  const page = await ctx.newPage();
+  await loginViaApi(page, ADMIN, '/', { keepPrefs: true });
+  const acct = await saveAccount(page);
+  try {
+    await setLook(page, 'en', 'light');
+    await page.goto(`/devices/${dev}?tab=bindings`);
+    await page.getByTestId('bind-open').click();
+    const dlg = page.getByTestId('bind-dialog');
+    await dlg.getByTestId('bind-template').selectOption('qa_sets');
+    await dlg.locator('#param-port').fill(String(simPort));
+    await dlg.getByTestId('bind-preview-run').click();
+    const vol = dlg.locator('[data-testid="preview-set"][data-set="volumes"]');
+    await expect(vol.getByTestId('preview-capped')).toHaveText(tr('infra.f0.bind.capped', { count: 1, max: 2 }), { timeout: 60_000 });
+    await expect(dlg.locator('[data-testid="preview-set"][data-set="services"]').getByTestId('preview-set-head')).toContainText(tr('infra.f0.bind.noSensor'));
+  } finally {
+    await restoreAccount(page, acct);
+    await ctx.close();
+  }
+
+  const before = new Set(((await admin.get(`/api/sensors?device_id=${dev}&page_size=500`)).items as any[]).map((s) => s.id));
+  const b = await admin.post(`/api/devices/${dev}/bindings`, { ...body, dry_run: false });
+  bindings.push(b.id);
+  // the first sync runs at bind
+  const sets = async () => Object.fromEntries(((await admin.get(`/api/bindings/${b.id}/sets`)).items as any[]).map((s) => [s.set_key, s]));
+  await expect.poll(async () => Object.values(await sets()).filter((s: any) => !s.last_sync_at).length, { timeout: 60_000 }).toBe(0);
+  const ss = await sets();
+  // preview and sync agree
+  expect(ss.volumes.counts.present, 'volumes: present = previewed instances').toBe(ps.volumes.instances);
+  expect(ss.volumes.counts.monitored, 'volumes: monitored = previewed with_sensor').toBe(ps.volumes.with_sensor);
+  expect(ss.services.counts.present, 'services: present = previewed instances').toBe(ps.services.instances);
+  expect(ss.services.counts.monitored, 'services: attributes-only').toBe(0);
+  // the cap bites visibly
+  expect(ss.volumes.max_instances).toBe(2);
+  expect(ss.volumes.capped, 'volumes set capped').toBe(true);
+  expect(ss.volumes.last_sync_result?.capped, JSON.stringify(ss.volumes.last_sync_result)).toBe(ps.volumes.capped);
+  expect(ss.services.capped).toBe(false);
+  const inst = async (set: any, present = 'all') => (await admin.get(`/api/infra/sets/${set.id}/instances?present=${present}&limit=500`)).items as any[];
+  const vols = await inst(ss.volumes);
+  expect(vols.filter((i) => i.sensor_id !== null).length).toBe(2);
+  expect((await inst(ss.services)).filter((i) => i.sensor_id !== null), 'no per-row sensor in an attributes-only set').toEqual([]);
+  const mine = async () => ((await admin.get(`/api/sensors?device_id=${dev}&page_size=500`)).items as any[]).filter((s) => !before.has(s.id) && s.binding?.id === b.id);
+  const created = await mine();
+  const names = created.map((s) => s.name).sort();
+  expect(names.filter((n) => n.startsWith('Volume ')).length, names.join(', ')).toBe(2);
+  expect(names.filter((n) => n.startsWith('Service ')), 'no service sensors').toEqual([]);
+  for (const s of pre.sensors) expect(names, `previewed sensor ${s.name}`).toContain(s.name);
+  // the rollup over the attributes-only set has its value
+  const rollup = created.find((s) => s.name === 'Stopped services');
+  expect(rollup, names.join(', ')).toBeTruthy();
+  expect((await admin.ctx.post(`/api/bindings/${b.id}/sync`)).status()).toBe(202);
+  await expect
+    .poll(async () => ((await admin.get(`/api/sensors/${rollup!.id}`)).channels as any[]).find((c) => c.key === 'stopped')?.last_value ?? null, { timeout: 90_000 })
+    .toBe(3);
+
+  // a monitored volume disappears: kept, present = false, its sensor down "Instance no longer present"
+  const gone = vols.find((i) => i.sensor_id !== null)!;
+  await ctl('/volumes', { remove: gone.key });
+  const sy = await admin.ctx.post(`/api/bindings/${b.id}/sync`);
+  expect(sy.status(), await sy.text()).toBe(202);
+  await expect.poll(async () => (await inst(ss.volumes, 'false')).map((i) => i.key), { timeout: 60_000 }).toEqual([gone.key]);
+  const g = (await inst(ss.volumes)).find((i) => i.key === gone.key)!;
+  expect(g.present).toBe(false);
+  expect(g.missing_since).not.toBeNull();
+  expect(g.sensor_id, 'the instance keeps its sensor').toBe(gone.sensor_id);
+  await expect
+    .poll(async () => {
+      const s = await admin.get(`/api/sensors/${gone.sensor_id}`);
+      return `${s.status}: ${s.status_message}`;
+    }, { timeout: 60_000 })
+    .toBe('down: Instance no longer present');
+  expect((await sets()).volumes.counts.missing).toBe(1);
+  await ctl('/reset', {});
+});
