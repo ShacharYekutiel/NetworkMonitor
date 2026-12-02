@@ -98,8 +98,21 @@ async def sparkline(ctx: WidgetCtx, sensor_id: int, key: str, unit: str) -> list
     return [[p["t"], p["avg"]] for p in h["channels"][0]["points"]]
 
 
+def sensor_bind(ctx: WidgetCtx, bind: dict[str, Any]) -> dict[str, Any]:
+    """The `sensor` binding of a value / gauge widget; a `template_sensor` binding ([infra-F0]
+    F0-06) resolves to the first visible sensor of the template sensor in its scope (by device
+    name, then sensor id)."""
+    if "template_sensor" not in bind:
+        return bind["sensor"]  # type: ignore[no-any-return]
+    from netmon.infra.views.widgets import template_sensor_ids
+
+    ts = bind["template_sensor"]
+    sids, _bids = template_sensor_ids(ctx, ts)
+    return {"sensor_id": sids[0], "channel": ts["channel"]}
+
+
 async def value_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
-    bind = w["bind"]["sensor"]
+    bind = sensor_bind(ctx, w["bind"])
     sensor, channel = await load_sensor_channel(ctx, bind)
     spark = None
     if w["options"]["sparkline"]:

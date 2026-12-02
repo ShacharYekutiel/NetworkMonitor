@@ -45,6 +45,7 @@ def result(
     device_ids: list[int] | tuple[int, ...] = (),
     truncated: bool = False,
     outside_scope: int = 0,
+    binding_ids: list[int] | tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """A `WidgetResult`."""
     return {
@@ -52,7 +53,11 @@ def result(
         "reason": reason,
         "reason_detail": detail,
         "data": data if state == "ok" else None,
-        "deps": {"sensor_ids": list(sensor_ids), "device_ids": list(device_ids), "binding_ids": []},
+        "deps": {
+            "sensor_ids": list(sensor_ids),
+            "device_ids": list(device_ids),
+            "binding_ids": list(binding_ids),  # [infra-F0] F0-06 view widgets
+        },
         "truncated": truncated,
         "outside_scope": outside_scope,
     }
@@ -88,6 +93,9 @@ class WidgetCtx:
     # shared by the widgets of one call: computations several widgets need (one home-page
     # build per scope, ...) run once; values are asyncio tasks
     memo: dict[Any, Any] = field(default_factory=dict)
+    # [infra-F0] F0-06: bindings and template-made sensors (infra/views/widgets.InfraIndex),
+    # read once per call only when the definition uses an infrastructure binding
+    infra: Any = None
 
     def once(self, key: Any, make: Callable[[], Awaitable[Any]]) -> Awaitable[Any]:
         """The shared computation `key` of this call (started by the first widget asking)."""
@@ -101,7 +109,8 @@ class WidgetCtx:
         return self.rt.sessionmaker()
 
     def scope(self, scope: dict[str, Any] | None) -> tuple[str, int] | None:
-        """Resolve a binding `Scope` to ("group" | "device", id), None = everything visible.
+        """Resolve a binding `Scope` to ("group" | "device" | "binding", id), None = everything
+        visible.
         Raises WidgetProblem: an unset variable -> misconfigured / variable_unset; a missing or
         invisible target -> not_found."""
         if scope is None:
@@ -123,7 +132,14 @@ class WidgetCtx:
             if not self.principal.sees_device(self.inv, did, self.allowed_groups):
                 raise WidgetProblem(not_found())
             return "device", did
-        raise WidgetProblem(result("unavailable", reason="needs_infra"))  # binding_id (F0)
+        if "binding_id" in scope:  # [infra-F0] F0-06: visible when its device is
+            from netmon.infra.views.widgets import binding_visible
+
+            bid = scope["binding_id"]
+            if not binding_visible(self, bid):
+                raise WidgetProblem(not_found())
+            return "binding", bid
+        raise WidgetProblem(not_found())
 
 
 def _registry() -> dict[str, WidgetFn]:
@@ -202,6 +218,7 @@ def resolve_variables(
     definition: dict[str, Any],
     chosen: dict[str, int],
     allowed: set[int] | None,
+    infra: Any = None,
 ) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     for var in definition.get("variables", []):
@@ -215,6 +232,17 @@ def resolve_variables(
         elif vid is not None and vtype == "group":
             exists = principal.sees_group(inv, vid, allowed)
             name = inv.groups[vid]["name"] if exists else None
+        elif vid is not None and vtype == "binding" and infra is not None:  # [infra-F0] F0-06
+            from netmon.infra.views.widgets import binding_name
+
+            b = infra.bindings.get(vid)
+            want = (var.get("filter") or {}).get("template")
+            exists = (
+                b is not None
+                and (want is None or b[1] == want)
+                and principal.sees_device(inv, b[0], allowed)
+            )
+            name = binding_name(inv, infra, vid) if exists else None
         out[key] = {"type": vtype, "id": vid, "name": name, "exists": exists}
     return out
 
@@ -236,10 +264,15 @@ async def compute(
 ) -> dict[str, Any]:
     from netmon.services.status import load_inventory
 
+    from netmon.infra.views import widgets as infra_widgets
+
+    infra = None
     async with rt.sessionmaker() as session:
         inv = await load_inventory(session)
+        if infra_widgets.uses_infra(definition):  # [infra-F0] F0-06; otherwise as before
+            infra = await infra_widgets.load_index(session)
     allowed = principal.allowed_groups(inv)
-    resolved = resolve_variables(inv, principal, definition, variables or {}, allowed)
+    resolved = resolve_variables(inv, principal, definition, variables or {}, allowed, infra)
     pages = pages or {}
     wanted = None if widget_ids is None else set(widget_ids)
     widgets = [w for w in definition["widgets"] if wanted is None or w["id"] in wanted]
@@ -272,7 +305,7 @@ async def compute(
             if running is not None and not running.done():
                 tasks[w["id"]] = running
                 continue
-        ctx = WidgetCtx(rt, inv, principal, resolved, limits, page, allowed, memo=memo)
+        ctx = WidgetCtx(rt, inv, principal, resolved, limits, page, allowed, memo=memo, infra=infra)
         task = asyncio.create_task(_run(ctx, w, sem))
         tasks[w["id"]] = task
         if dashboard_id is not None:
@@ -297,9 +330,11 @@ async def compute(
     _cap_size(ordered, limits["dashboards_data_max_bytes"])
     sensors: set[int] = set()
     devices: set[int] = set()
+    bindings: set[int] = set()
     for res in ordered.values():
         sensors.update(res["deps"]["sensor_ids"])
         devices.update(res["deps"]["device_ids"])
+        bindings.update(res["deps"].get("binding_ids") or ())
     return {
         "dashboard_id": dashboard_id,
         "revision": revision,
@@ -315,7 +350,7 @@ async def compute(
         "subscribe": {
             "sensor_ids": sorted(sensors),
             "device_ids": sorted(devices),
-            "binding_ids": [],
+            "binding_ids": sorted(bindings),
         },
         "pending": pending,
         "retry_after_ms": RETRY_AFTER_MS if pending else None,
@@ -374,4 +409,5 @@ def _deps_of(res: dict[str, Any]) -> dict[str, Any]:
     return {
         "sensor_ids": res["deps"]["sensor_ids"],
         "device_ids": res["deps"]["device_ids"],
+        "binding_ids": res["deps"].get("binding_ids") or [],
     }

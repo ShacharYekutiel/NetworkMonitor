@@ -26,7 +26,8 @@ from netmon.dashboards.builtin import BLOCKS
 
 # Set to True by [infra-F0] when it is merged: the binding kinds `view` and `template_sensor`,
 # the scope `binding_id`, the selector key `template` and the variable type `binding`.
-INFRA_BINDINGS_AVAILABLE = False
+# [infra-F0] F0-06 (the views engine) turned it on.
+INFRA_BINDINGS_AVAILABLE = True
 
 MAX_ISSUES = 50
 MAX_NESTING = 32

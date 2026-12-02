@@ -523,3 +523,259 @@ async def test_off_and_not_found(rt: Any, admin: httpx.AsyncClient, views_templa
         assert r.status_code == 409 and "infra_servers" in r.text
     finally:
         rt.features.values.pop("infra_applications", None)
+
+
+# ---------------------------------------------------------------- dashboard bindings
+TPL_DASH = "/api/device-templates/qa_views/dashboards"
+
+
+@requires_db
+async def test_template_dashboard_copy_saves_and_its_widgets_have_data(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    """INFRA_BINDINGS_AVAILABLE is on: a dashboard copied from a template can be edited and
+    saved, and its view / template_sensor widgets return data (no `needs_infra`)."""
+    rt.features.values["dashboards"] = True
+    try:
+        b = await _bind(admin, "srv1")
+        await _feed(rt, coll, b, _copies(4) + DBS, T0)
+        await _feed(rt, coll, b, _copies(4) + DBS, T0 + timedelta(seconds=60))
+        r = await viewer.post(f"{TPL_DASH}/main/copy", json={})
+        assert r.status_code == 201, r.text
+        dash = r.json()
+        definition = dash["definition"]
+        definition["variables"][0]["default"] = b["id"]  # an edit, saved
+        r = await viewer.put(
+            f"/api/dashboards/{dash['id']}",
+            json={"name": "Mine", "definition": definition},
+            headers={"If-Match": f'"{dash["revision"]}"'},
+        )
+        assert r.status_code == 200, r.text
+        r = await viewer.post(f"/api/dashboards/{dash['id']}/data", json={})
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["variables"]["b"] == {"id": b["id"], "name": "srv1", "exists": True}
+        table = data["widgets"]["table"]
+        assert table["state"] == "ok", table
+        page = table["data"]
+        assert page["binding_id"] == b["id"] and page["view"] == "copies"
+        assert page["total"] == 4 and len(page["rows"]) == 4
+        assert page["rows"][0]["cells"]["device"] == "srv1"  # a signed-in user sees addresses
+        assert table["deps"]["binding_ids"] == [b["id"]]
+        assert data["subscribe"]["binding_ids"] == [b["id"]]
+        assert set(table["deps"]["sensor_ids"]) <= set(data["subscribe"]["sensor_ids"])
+        hot = data["widgets"]["hot"]
+        assert hot["state"] == "ok", hot
+        assert hot["data"]["sensor"]["name"] == "Hot copies"
+        assert hot["data"]["channel"]["key"] == "n" and hot["data"]["channel"]["value"] == 0.0
+        # paging through the batch call: sort and search of the page request
+        r = await viewer.post(
+            f"/api/dashboards/{dash['id']}/data",
+            json={
+                "widgets": ["table"],
+                "pages": {"table": {"sort": {"col": "label", "dir": "asc"}, "q": "c001"}},
+            },
+        )
+        rows = r.json()["widgets"]["table"]["data"]["rows"]
+        assert [x["cells"]["label"] for x in rows] == ["Copy c001"]
+        # the template's feature OFF: unavailable / feature_off (never data)
+        rt.features.values.pop("infra_servers", None)
+        rt.features.values["infra_applications"] = True
+        from netmon.dashboards.data.engine import cache_of
+
+        cache_of(rt).clear()  # a toggle change reaches a cached widget after dashboards_cache_s
+        r = await viewer.post(f"/api/dashboards/{dash['id']}/data", json={})
+        w = r.json()["widgets"]
+        assert w["table"]["state"] == "unavailable" and w["table"]["reason"] == "feature_off"
+        assert w["table"]["reason_detail"] == "infra_servers" and w["table"]["data"] is None
+        assert w["hot"]["state"] == "unavailable"
+    finally:
+        for f in ("dashboards", "infra_applications"):
+            rt.features.values.pop(f, None)
+
+
+def _w(wid: str, wtype: str, y: int, bind: dict[str, Any], **options: Any) -> dict[str, Any]:
+    return {
+        "id": wid,
+        "type": wtype,
+        "x": 0,
+        "y": y,
+        "w": 12,
+        "h": 2,
+        "title": None,
+        "bind": bind,
+        "options": options,
+    }
+
+
+async def _compute(rt: Any, doc: dict[str, Any], principal: Any, **kw: Any) -> dict[str, Any]:
+    from netmon.dashboards import store
+    from netmon.dashboards.data.engine import compute
+    from netmon.dashboards.definition import validate
+
+    async with rt.sessionmaker() as session:
+        limits = await store.load_limits(session)
+    res = await compute(
+        rt,
+        dashboard_id=None,
+        revision=None,
+        definition=validate({"schema": 1, **doc}),
+        principal=principal,
+        limits=limits,
+        **kw,
+    )
+    return res["widgets"]  # type: ignore[no-any-return]
+
+
+@requires_db
+async def test_widgets_follow_the_viewers_principal(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    """Kiosk scope and address blanking apply to view rows, template sensors and selectors."""
+    from netmon.dashboards.data.principal import Principal
+
+    root = await default_group_id(admin)
+    site = (await admin.post("/api/groups", json={"name": "Site", "parent_id": root})).json()["id"]
+    other = (await admin.post("/api/groups", json={"name": "Other", "parent_id": root})).json()
+    b1 = await _bind(admin, "in1", group_id=site)
+    b2 = await _bind(admin, "out2", group_id=other["id"])
+    for b in (b1, b2):
+        await _feed(rt, coll, b, _copies(3) + DBS, T0)
+        await _feed(rt, coll, b, _copies(3) + DBS, T0 + timedelta(seconds=60))
+    group_view = {"view": {"template": "qa_views", "view": "copies", "scope": {"group_id": root}}}
+    ts = {"template": "qa_views", "sensor": "hot", "channel": "n"}
+    doc = {
+        "widgets": [
+            _w("t", "table", 0, group_view),
+            _w("g", "status_grid", 2, group_view, group_by="device"),
+            _w("l", "status_list", 4, group_view),
+            _w(
+                "v",
+                "value",
+                6,
+                {"template_sensor": {**ts, "scope": {"group_id": root}}},
+                sparkline=False,
+            ),
+            _w(
+                "c",
+                "chart",
+                8,
+                {"template_sensor": {**ts, "scope": {"group_id": root}}},
+                range="1h",
+            ),
+            _w("s", "status_list", 10, {"selector": {"of": "sensors", "template": "qa_views"}}),
+            _w(
+                "bs",
+                "status_list",
+                12,
+                {"selector": {"of": "sensors", "scope": {"binding_id": b2["id"]}}},
+            ),
+            _w(
+                "b2",
+                "table",
+                14,
+                {
+                    "view": {
+                        "template": "qa_views",
+                        "view": "copies",
+                        "scope": {"binding_id": b2["id"]},
+                    }
+                },
+            ),
+        ]
+    }
+    user = Principal("user", user_id=1, is_admin=True)
+    w = await _compute(rt, doc, user)
+    assert all(x["state"] == "ok" for x in w.values()), {k: x["reason"] for k, x in w.items()}
+    assert w["t"]["data"]["total"] == 6 and w["t"]["data"]["binding_id"] is None
+    assert {r["cells"]["device"] for r in w["t"]["data"]["rows"]} == {"in1", "out2"}
+    grid = w["g"]["data"]
+    assert grid["of"] == "sensors" and grid["total"] == 6
+    assert {g["name"] for g in grid["groups"]} == {"in1", "out2"}
+    assert {i["name"] for i in grid["items"]} == {"Copy c000", "Copy c001", "Copy c002"}
+    assert w["l"]["data"]["total"] == 6 and w["l"]["data"]["rows"][0]["message"] is not None
+    assert w["v"]["data"]["sensor"]["device_name"] == "in1"  # first by device name
+    assert len(w["c"]["data"]["series"]) == 2
+    names = {r["name"] for r in w["s"]["data"]["rows"]}
+    assert "Hot copies" in names and "Copy Copy c000" in names  # the template's sensors only
+    assert {r["device_name"] for r in w["bs"]["data"]["rows"]} == {"out2"}
+    assert w["b2"]["data"]["binding_id"] == b2["id"]
+
+    # a kiosk screen scoped to the site, without addresses: widgets scoped outside its scope
+    # are not found; inside, rows of its bindings only, the address column blanked
+    kiosk = Principal.for_kiosk(screen_id=1, scope_group_id=site, show_addresses=False)
+    k = await _compute(rt, doc, kiosk)
+    assert {wid for wid, x in k.items() if x["state"] == "not_found"} == {
+        "t",
+        "g",
+        "l",
+        "v",
+        "c",
+        "bs",
+        "b2",
+    }
+    assert {r["device_name"] for r in k["s"]["data"]["rows"]} == {"in1"}  # null scope
+    assert k["s"]["outside_scope"] > 0
+    site_doc = json.loads(json.dumps(doc).replace(f'"group_id": {root}', f'"group_id": {site}'))
+    k = await _compute(rt, site_doc, kiosk)
+    assert k["t"]["state"] == "ok"
+    rows = k["t"]["data"]["rows"]
+    assert len(rows) == 3 and {r["device_id"] for r in rows} == {b1["device_id"]}
+    assert all(r["cells"]["device"] is None for r in rows)  # address column blanked
+    assert k["t"]["deps"]["binding_ids"] == [b1["id"]]
+    assert k["g"]["data"]["total"] == 3 and k["l"]["data"]["total"] == 3
+    assert k["v"]["data"]["sensor"]["device_name"] == "in1"
+    assert len(k["c"]["data"]["series"]) == 1
+    # a kiosk cannot sort by or search the blanked address column
+    k = await _compute(
+        rt,
+        site_doc,
+        kiosk,
+        widget_ids=["t"],
+        pages={"t": {"sort": {"col": "device", "dir": "asc"}, "q": "in1"}},
+    )
+    assert k["t"]["state"] == "ok" and k["t"]["data"]["total"] == 0
+
+
+@requires_db
+async def test_binding_variable_and_unknown_targets(
+    rt: Any, admin: httpx.AsyncClient, views_template: None
+) -> None:
+    from netmon.dashboards.data.principal import Principal
+
+    rt.features.values["infra_servers"] = True
+    try:
+        b = await _bind(admin, "srv1")
+        var = {
+            "key": "b",
+            "type": "binding",
+            "label": "B",
+            "default": None,
+            "filter": {"template": "qa_views"},
+        }
+        view = {"view": {"template": "qa_views", "view": "copies", "scope": {"var": "b"}}}
+        doc = {"variables": [var], "widgets": [_w("t", "table", 0, view)]}
+        user = Principal("user", user_id=1, is_admin=True)
+        w = await _compute(rt, doc, user)
+        assert w["t"]["state"] == "misconfigured" and w["t"]["reason"] == "variable_unset"
+        w = await _compute(rt, doc, user, variables={"b": b["id"]})
+        assert w["t"]["state"] == "ok" and w["t"]["data"]["total"] == 0  # bound, no rows yet
+        assert (await _compute(rt, doc, user, variables={"b": 999_999}))["t"]["state"] == (
+            "not_found"
+        )
+        doc["widgets"] = [_w("t", "table", 0, {"view": {**view["view"], "view": "nope"}})]
+        assert (await _compute(rt, doc, user, variables={"b": b["id"]}))["t"]["state"] == (
+            "not_found"
+        )
+        other_tpl = {
+            "template_sensor": {
+                "template": "qa_other",
+                "sensor": "x",
+                "channel": None,
+                "scope": {"binding_id": b["id"]},
+            }
+        }
+        doc = {"widgets": [_w("v", "value", 0, other_tpl)]}
+        assert (await _compute(rt, doc, user))["v"]["state"] == "not_found"
+    finally:
+        rt.features.values.pop("infra_servers", None)

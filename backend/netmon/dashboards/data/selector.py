@@ -101,6 +101,10 @@ def _in_scope(ctx: WidgetCtx, item: Item, scope: tuple[str, int] | None) -> bool
         return True
     kind, sid = scope
     inv = ctx.inv
+    if kind == "binding":  # [infra-F0] F0-06
+        from netmon.infra.views.widgets import in_binding_scope
+
+        return in_binding_scope(ctx, item, sid)
     if kind == "device":
         if item.kind == "groups":
             return item.id == inv.devices[sid]["group_id"]
@@ -135,6 +139,9 @@ def resolve(ctx: WidgetCtx, sel: dict[str, Any]) -> tuple[list[Item], int]:
     rx = compile_safe(sel["name_regex"], ignorecase=True) if sel["name_regex"] else None
     types = set(sel["sensor_types"])
     statuses = set(sel["status"])
+    template = sel.get("template")  # [infra-F0] F0-06
+    if template:
+        from netmon.infra.views.widgets import matches_template
     out: list[Item] = []
     outside = 0
     for item in _items(ctx, sel["of"]):
@@ -143,6 +150,8 @@ def resolve(ctx: WidgetCtx, sel: dict[str, Any]) -> tuple[list[Item], int]:
         if statuses and item.status not in statuses:
             continue
         if sel["name_regex"] and (rx is None or not rx.search(item.name)):
+            continue
+        if template and not matches_template(ctx, item, template):
             continue
         if not _in_scope(ctx, item, scope):
             continue
@@ -168,6 +177,10 @@ def _deps(items: list[Item]) -> dict[str, list[int]]:
 
 # ---------------------------------------------------------------- status_grid
 async def status_grid_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "view" in w["bind"]:  # [infra-F0] F0-06
+        from netmon.infra.views.widgets import view_status_grid
+
+        return await view_status_grid(ctx, w)
     sel = w["bind"]["selector"]
     items, outside = resolve(ctx, sel)
     total = len(items)
@@ -211,6 +224,10 @@ async def status_grid_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
 
 # ---------------------------------------------------------------- status_list
 async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "view" in w["bind"]:  # [infra-F0] F0-06
+        from netmon.infra.views.widgets import view_status_list
+
+        return await view_status_list(ctx, w)
     sel = w["bind"]["selector"]
     opts = w["options"]
     items, outside = resolve(ctx, sel)

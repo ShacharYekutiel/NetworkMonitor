@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from netmon.dashboards.data.engine import WidgetCtx, misconfigured, result
-from netmon.dashboards.data.value import load_sensor_channel
+from netmon.dashboards.data.value import load_sensor_channel, sensor_bind
 
 
 def scale(options: dict[str, Any], channel: dict[str, Any]) -> tuple[float, float] | None:
@@ -46,7 +46,7 @@ def bands(lo: float, hi: float, ch: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def gauge_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
-    sensor, channel = await load_sensor_channel(ctx, w["bind"]["sensor"])
+    sensor, channel = await load_sensor_channel(ctx, sensor_bind(ctx, w["bind"]))
     sc = scale(w["options"], channel)
     if sc is None:
         res = misconfigured("gauge_needs_max")

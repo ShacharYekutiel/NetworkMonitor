@@ -72,8 +72,21 @@ async def chart_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
             return misconfigured("selector_empty_channel")
         top = opts["top"] or ctx.limits["dashboards_max_chart_series"]
         visible, truncated, outside = await _series_of_selector(ctx, sel, top, opts["order"])
-    else:  # template_sensor ([infra-F0])
-        return result("unavailable", reason="needs_infra")
+    else:  # template_sensor ([infra-F0] F0-06): its sensors in the scope, up to `top`
+        from netmon.infra.views.widgets import template_sensor_ids
+
+        ts = bind["template_sensor"]
+        sids, _bids = template_sensor_ids(ctx, ts)
+        top = opts["top"] or ctx.limits["dashboards_max_chart_series"]
+        truncated = len(sids) > top
+        sids = sids[:top]
+        if ts["channel"] is not None:
+            visible = [(sid, ts["channel"]) for sid in sids]
+        else:  # the primary channel of each
+            vals = await channel_values(ctx, sids, None)
+            visible = [(sid, vals[sid][0]) for sid in sids if sid in vals]
+            if not visible:
+                return not_found()
     sids = sorted({sid for sid, _ in visible})
     async with ctx.session() as session:
         chans = {

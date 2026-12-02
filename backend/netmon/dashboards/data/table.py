@@ -155,8 +155,10 @@ def _row(ctx: WidgetCtx, i: Item, detail: dict[int, Any], values: dict[int, Any]
 
 
 async def table_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
-    if "selector" not in (w["bind"] or {}):  # a view table ([infra-F0])
-        return result("unavailable", reason="needs_infra")
+    if "view" in (w["bind"] or {}):  # a view table ([infra-F0] F0-06): the ViewPage
+        from netmon.infra.views.widgets import view_table
+
+        return await view_table(ctx, w)
     sel = w["bind"]["selector"]
     opts = w["options"]
     page = ctx.page or {}

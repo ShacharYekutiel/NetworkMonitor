@@ -23,6 +23,9 @@ from netmon.dashboards.definition import (
 
 BASE = ("body", "definition")
 F0 = Context(infra_bindings=True)
+# [infra-F0] F0-06 turned INFRA_BINDINGS_AVAILABLE on; the main case table keeps checking the
+# build without infrastructure bindings (the "before F0" cases) through an explicit context
+PRE_F0 = Context(infra_bindings=False)
 
 
 def W(wid: str, wtype: str, x: int = 0, y: int = 0, w: int = 3, h: int = 2, **kw: Any) -> dict:  # type: ignore[type-arg]
@@ -900,7 +903,7 @@ ERROR_CASES: list[tuple[str, Any, list[tuple[tuple, str]]]] = [  # type: ignore[
 
 @pytest.mark.parametrize(("name", "d", "want"), ERROR_CASES, ids=[c[0] for c in ERROR_CASES])
 def test_errors(name: str, d: Any, want: list[tuple[tuple, str]]) -> None:  # type: ignore[type-arg]
-    assert errors(d) == want
+    assert errors(d, PRE_F0) == want
 
 
 def test_every_contract_code_is_covered() -> None:
@@ -1178,7 +1181,7 @@ def test_line_coverage_of_the_module() -> None:
     from netmon.dashboards import definition as mod
 
     tracer = trace.Trace(count=True, trace=False)
-    cases = [(d, None) for _, d, _ in ERROR_CASES] + [(d, F0) for _, d, _ in F0_ERROR_CASES]
+    cases = [(d, PRE_F0) for _, d, _ in ERROR_CASES] + [(d, F0) for _, d, _ in F0_ERROR_CASES]
 
     def run_all() -> None:
         for d, ctx in cases:
