@@ -158,6 +158,9 @@ and command and fills the disk quickly (about 75 MB/day per message per second).
 
 The device should send from the address NetworkMonitor monitors it on. Otherwise add the other address in the device
 form (*Additional source addresses*) or use "Assign to device" on the *Unknown sources* tab of the Logs page.
+**[1.8.1] A new installation drops** syslog and traps from addresses that are not a device (counted as dropped
+`unknown_source` in `GET /api/ingest/status`): add the device (or its *Additional source addresses*) before you
+point it at NetworkMonitor, or set *Messages from unknown sources* to *Store*. An upgraded installation keeps storing.
 
 ### Flows (NetFlow / IPFIX / sFlow) [phase 3]
 
@@ -513,6 +516,9 @@ NetworkMonitor מקבל SNMP traps ב-**UDP 162** ו-syslog ב-**UDP ו-TCP 514*
 - דוגמאות הגדרה ל-HPE Comware, ‏ArubaOS-Switch ו-Check Point Gaia נמצאות בחלק האנגלי
   ([Traps and syslog](#traps-and-syslog)). התחביר משתנה לפי דגם וגרסה — **יש לבדוק על המכשיר**. מומלץ לשלוח syslog
   ברמת `warning`.
+- **[1.8.1] התקנה חדשה זורקת** syslog ו-traps מכתובות שאינן מכשיר: הוסיפו את המכשיר (או את *כתובות המקור
+  הנוספות* שלו) לפני שמפנים אותו ל-NetworkMonitor, או קבעו *Messages from unknown sources* ל-*Store*. התקנה
+  משודרגת ממשיכה לשמור.
 
 ### Flows ‏(NetFlow / IPFIX / sFlow) ‏[שלב 3]
 
