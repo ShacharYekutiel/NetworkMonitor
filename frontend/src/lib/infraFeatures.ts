@@ -2,7 +2,16 @@
 // their own list, never added to the network line's FEATURE_NAMES (whose rows, order and strings
 // stay as they are). Each is `feature_<name>_enabled` in GET / PUT /api/settings and `features.<name>`
 // in GET /api/settings/public. Later slices append their `infra_*` toggles here.
-export const INFRA_FEATURE_NAMES = ['dashboards', 'user_teams'] as const;
+export const INFRA_FEATURE_NAMES = [
+  'dashboards',
+  'user_teams',
+  // [infra-F0] the five area toggles (design § 9.1; registered by F0-04b)
+  'infra_servers',
+  'infra_virtualization',
+  'infra_storage',
+  'infra_hardware',
+  'infra_applications',
+] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 
 /** The anchor of the Settings › Features section (the feature-off page links to it). */

@@ -26,23 +26,30 @@ function setup(saved: (b: unknown) => { status: number; body?: unknown }) {
 
 describe('[dash-D1] infra feature switches', () => {
   it('its own list; never in the network FEATURE_NAMES', () => {
-    expect([...INFRA_FEATURE_NAMES]).toEqual(['dashboards', 'user_teams']);
+    expect([...INFRA_FEATURE_NAMES]).toEqual([
+      'dashboards',
+      'user_teams',
+      'infra_servers',
+      'infra_virtualization',
+      'infra_storage',
+      'infra_hardware',
+      'infra_applications',
+    ]);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
-    expect(infraFeaturesFromSettings({})).toEqual({ dashboards: false, user_teams: false });
+    const off = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, false]));
+    expect(infraFeaturesFromSettings({})).toEqual(off);
     // the legacy key of the former Microsoft Teams channel toggle is never read
-    expect(infraFeaturesFromSettings({ feature_teams_enabled: true })).toEqual({
-      dashboards: false,
-      user_teams: false,
-    });
+    expect(infraFeaturesFromSettings({ feature_teams_enabled: true })).toEqual(off);
     expect(
       infraFeaturesFromSettings({
         feature_dashboards_enabled: true,
         feature_user_teams_enabled: 'yes',
+        feature_infra_storage_enabled: true,
       }),
-    ).toEqual({ dashboards: true, user_teams: false });
+    ).toEqual({ ...off, dashboards: true, infra_storage: true });
   });
 
-  it('both switches OFF by default; a switch PUTs its key', async () => {
+  it('every switch OFF by default; a switch PUTs its key', async () => {
     const calls = setup((b) => ({ status: 200, body: { ...(b as object) } }));
     render(
       <DashWrap>
@@ -51,8 +58,16 @@ describe('[dash-D1] infra feature switches', () => {
     );
     expect(screen.getByText('Infrastructure and dashboards')).toBeInTheDocument();
     const sw = screen.getAllByRole('switch');
-    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Dashboards', 'User teams']);
-    expect(sw.map((s) => s.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Dashboards',
+      'User teams',
+      'Servers',
+      'Virtualization',
+      'Storage',
+      'Server hardware',
+      'Applications',
+    ]);
+    expect(sw.every((s) => s.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(sw[0]);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
@@ -94,6 +109,11 @@ describe('[dash-D1] infra feature switches', () => {
     expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
       'לוחות מחוונים',
       'צוותי משתמשים',
+      'שרתים',
+      'וירטואליזציה',
+      'אחסון',
+      'חומרת שרתים',
+      'יישומים',
     ]);
   });
 });

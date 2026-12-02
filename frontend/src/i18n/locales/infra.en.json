@@ -425,11 +425,21 @@
     "intro": "Features of infrastructure monitoring. Each is off by default; turning one off keeps its data.",
     "name": {
       "dashboards": "Dashboards",
-      "user_teams": "User teams"
+      "user_teams": "User teams",
+      "infra_servers": "Servers",
+      "infra_virtualization": "Virtualization",
+      "infra_storage": "Storage",
+      "infra_hardware": "Server hardware",
+      "infra_applications": "Applications"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
-      "user_teams": "Group users into teams (by hand or from directory groups) so teams can own and share dashboards. Not related to Microsoft Teams notifications; grants no permissions."
+      "user_teams": "Group users into teams (by hand or from directory groups) so teams can own and share dashboards. Not related to Microsoft Teams notifications; grants no permissions.",
+      "infra_servers": "Collect from Windows and Linux servers (WinRM, SSH, exporters) and show the server page with its views and templates. Off: collection stops, data is kept.",
+      "infra_virtualization": "Collect from vSphere, Hyper-V and clusters: inventory and VM list. Off: collection stops, the inventory is kept.",
+      "infra_storage": "Collect from storage systems over their management APIs: capacity and health. Off: collection stops, data is kept.",
+      "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
+      "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected."
     }
   },
   "teams": {
