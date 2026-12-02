@@ -197,7 +197,9 @@ def create_app(
     app.state.rt = rt
     # [1.4.1] the address-wide cap follows the setting `login_ip_max_failures`
     app.state.login_limiter = LoginLimiter(
-        ip_max=lambda: security_svc.policy_of(rt).login_ip_max_failures
+        ip_max=lambda: security_svc.policy_of(rt).login_ip_max_failures,
+        # [1.8.1] per user name across addresses: a slowdown, never a lockout
+        user_after=lambda: security_svc.policy_of(rt).login_user_slowdown_after,
     )
     # [1.4.1] CSP hash sources of the SPA's own inline bootstrap script (theme before paint)
     try:
@@ -244,6 +246,10 @@ def create_app(
     async def _guard(request: Request, call_next: Any) -> Response:
         path = request.url.path
         trust = rt.settings.netmon_trust_proxy
+        # [1.8.1] a NUL character in the path or query is never valid input (PostgreSQL text
+        # cannot hold it): a clean 400 before any handler runs
+        if "\x00" in path or b"%00" in request.scope.get("query_string", b"").lower():
+            return error_response(400, "invalid_value", "The request contains a NUL character")
         # [2b-3] API tokens: never on auth/users/tokens; no ambient credential → no CSRF check
         bearer = bearer_from_header(request.headers.get("authorization")) is not None
         if bearer and path.startswith("/api/") and is_barred(path):

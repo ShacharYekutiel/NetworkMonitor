@@ -147,7 +147,7 @@ class Ingest:
         self.v3 = V3Engine()
         self.smap = attribution.SourceMap()
         self.ignored: list[Any] = []
-        self.unknown_policy = "store"
+        self.unknown_policy = "drop"  # [1.8.1] the default of a new installation
         self.community_check = "any"
         self.known_communities: set[str] = set()
         self.linkdown_scope = "important"
@@ -376,7 +376,7 @@ class Ingest:
         async with self.rt.sessionmaker() as session:
             cfg = await settings_svc.get_all(session)
         self.ignored = attribution.parse_networks(list(cfg.get("ingest_ignored_sources") or []))
-        self.unknown_policy = str(cfg.get("ingest_unknown_sources") or "store")
+        self.unknown_policy = str(cfg.get("ingest_unknown_sources") or "drop")
         self.community_check = str(cfg.get("trap_community_check") or "any")
         self.linkdown_scope = str(cfg.get("event_linkdown_scope") or "important")
         # [1.3] the important-port sets depend on these: drop the cached ones on a change

@@ -65,7 +65,9 @@ DEFAULTS: dict[str, Any] = {
     "trap_community_check": "any",
     "trap_communities": [],
     "trap_v3_users": [],
-    "ingest_unknown_sources": "store",
+    # [1.8.1] new installations drop syslog / traps from addresses that are not a device;
+    # migration 0028 stores "store" (the earlier default) for an existing installation
+    "ingest_unknown_sources": "drop",
     "ingest_ignored_sources": [],
     # [1.2.1] repetitive traps: keep only the newest N per source and OID (OFF by default)
     "trap_collapse_enabled": False,

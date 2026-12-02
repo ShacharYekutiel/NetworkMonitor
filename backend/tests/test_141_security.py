@@ -132,7 +132,14 @@ async def test_api_token_is_not_affected_by_logout(
     r = await admin.post("/api/tokens", json={"name": "ci", "role": "viewer"})
     assert r.status_code == 201, r.text
     token = r.json()["token"]
-    assert (await admin.post("/api/auth/logout", json={"everywhere": True})).status_code == 204
+    # [1.8.1] "log out everywhere" revokes the API tokens too, unless the request keeps them
+    r = await admin.post("/api/auth/logout", json={"everywhere": True, "revoke_api_tokens": False})
+    assert r.status_code == 204
+    async with _client(app, headers={"Authorization": f"Bearer {token}"}) as c:
+        assert (await c.get("/api/devices")).status_code == 200
+    # a plain logout (this browser) never touches them
+    assert (await admin.post("/api/auth/login", json=LOGIN)).status_code == 200
+    assert (await admin.post("/api/auth/logout")).status_code == 204
     async with _client(app, headers={"Authorization": f"Bearer {token}"}) as c:
         assert (await c.get("/api/devices")).status_code == 200
 

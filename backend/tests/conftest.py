@@ -120,6 +120,9 @@ def make_settings(db_url: str, data_dir: Path, **extra: Any) -> Any:
         "DATABASE_URL": db_url,
         "NETMON_DATA_DIR": str(data_dir),
         "NETMON_FRONTEND_DIST": str(data_dir / "no-dist"),
+        # [1.8.1] the suite creates its admin with POST /api/setup in every test: no setup
+        # token (tests/test_181_setup_token.py covers the token with it ON)
+        "NETMON_SETUP_TOKEN_REQUIRED": "0",
         **extra,
     }
     s = load_settings(**overrides)

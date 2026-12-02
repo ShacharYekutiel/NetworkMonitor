@@ -244,6 +244,9 @@ export NETMON_LOG_LEVEL=info NETMON_TELEGRAM_API_BASE="$TELEGRAM_MOCK_URL" NETMO
 export NETMON_TEST_PTR_FILE="$ROOT/tests/sim/ports/ptr.json"
 export NETMON_TRAP_PORT="$TRAP_PORT" NETMON_SYSLOG_PORT="$SYSLOG_PORT" NETMON_SYSLOG_TCP_PORT="$SYSLOG_PORT"
 export NETMON_INGEST_HOST=127.0.0.1 NETMON_EXTRA_CA_FILE="$EXTRA_CA_FILES"
+# [1.8.1] the specs create the first admin through the wizard / POST /api/setup without the one-time
+# setup token (docs/release-notes-1.8.1-security.md); a spec that covers the token sets it itself
+export NETMON_SETUP_TOKEN_REQUIRED=\${NETMON_SETUP_TOKEN_REQUIRED:-0}
 # [3b] deterministic AWS default chain: nothing inherited from the shell (the mock IMDS is the only source)
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE AWS_CONTAINER_CREDENTIALS_FULL_URI \
   AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONTAINER_AUTHORIZATION_TOKEN AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE \

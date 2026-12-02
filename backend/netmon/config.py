@@ -119,6 +119,12 @@ class Settings(BaseSettings):
     # must hold before anyone has logged in (netmon.util.bodylimit)
     netmon_max_body_bytes: int = Field(default=2 * 1024 * 1024, ge=0, alias="NETMON_MAX_BODY_BYTES")
 
+    # [1.8.1] the first-administrator setup needs the one-time setup token
+    # (netmon.services.setup_token); 0 turns that off for automated installations, and
+    # NETMON_SETUP_TOKEN presets the token
+    netmon_setup_token_required: bool = Field(default=True, alias="NETMON_SETUP_TOKEN_REQUIRED")
+    netmon_setup_token: str | None = Field(default=None, alias="NETMON_SETUP_TOKEN")
+
     @property
     def syslog_tcp_port(self) -> int:
         """NETMON_SYSLOG_TCP_PORT, default = NETMON_SYSLOG_PORT."""

@@ -485,6 +485,34 @@ async def db_chain(
     return nodes, profiles
 
 
+def stored_secrets_used(kind: str, stored: Any, profile_id: int | None, given: Any) -> list[str]:
+    """[1.8.1] The secret fields of a saved profile a test would take from storage: set in the
+    profile, relevant to the (merged) SNMP version, and not entered in `given` (the request's
+    partial credentials; a value or "" counts as entered)."""
+    given_d = given if isinstance(given, dict) else {}
+    entered = {k for k, v in given_d.items() if v is not None}
+    data = stored if isinstance(stored, dict) else {}
+    if kind == "snmp":
+        plain = secretbox.open_conn_profile_snmp(data, profile_id) if data else {}
+        plain = plain if isinstance(plain, dict) else {}
+        version = given_d.get("version") or plain.get("version") or "v2c"
+        relevant = ("community",) if version in ("v1", "v2c") else ("v3_auth_key", "v3_priv_key")
+        return [f for f in relevant if plain.get(f) and f not in entered]
+    from netmon.configbackup.credentials import SECRET_FIELDS as SSH_SECRETS
+
+    return [f for f in SSH_SECRETS if data.get(f"{f}_enc") and f not in entered]
+
+
+async def device_may_use(session: AsyncSession, kind: str, device: Any, profile_id: int) -> bool:
+    """[1.8.1] True when the device or one of its groups (up the chain) references the
+    profile for this kind: the device uses it, or would use it when its lower nodes inherit."""
+    col = KINDS[kind].column
+    chain, _ = await db_chain(
+        session, kind, device.group_id, (int(device.id), getattr(device, col, None))
+    )
+    return any(n.profile_id == profile_id for n in chain)
+
+
 async def resolve_device(session: AsyncSession, kind: str, device: Any) -> Resolution:
     """`device`: an ORM Device (or any object with id, group_id and the kind's column)."""
     col = KINDS[kind].column
