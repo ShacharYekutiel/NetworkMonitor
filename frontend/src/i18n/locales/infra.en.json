@@ -111,7 +111,8 @@
       "filterAll": "All groups",
       "remove": "Remove picker",
       "inUse_one": "Used by 1 widget",
-      "inUse_other": "Used by {{count}} widgets"
+      "inUse_other": "Used by {{count}} widgets",
+      "notBound": "This device has no binding of this template."
     },
     "type": {
       "value": "Value",

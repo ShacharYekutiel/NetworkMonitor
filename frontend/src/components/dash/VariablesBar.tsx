@@ -1,7 +1,9 @@
 // [dash-D1] The variables bar above a dashboard: one picker per variable (device / group), the
 // viewer's choice kept in the account (`dashvars.<id>`). On a phone it collapses into one
 // "Filters" button opening a sheet (architecture § IT.2.3 "Phone").
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { infraApi } from '../../api/infra';
 import { useTranslation } from 'react-i18next';
 import type { DashboardData, DashVariable } from '../../api/dashboards';
 import type { TreeGroup } from '../../api/types';
@@ -14,6 +16,61 @@ import { l10n } from './widgetUtil';
 export type VarOption = { id: number; label: string; depth: number };
 
 /** What a variable offers (data-model § Variables `filter`). `binding` arrives with F0. */
+function BindingPicker({
+  v,
+  label,
+  resolved,
+  onChange,
+}: {
+  v: DashVariable;
+  label: string;
+  resolved: DashboardData['variables'][string] | undefined;
+  onChange: (id: number | null) => void;
+}) {
+  const ti = useInfraT();
+  const tree = useTree();
+  const template = (v.filter as { template?: string }).template;
+  const devices = tree.data
+    ? variableOptions(tree.data.groups, { ...v, type: 'device', filter: { group_id: (v.filter as { group_id?: number }).group_id ?? null } })
+    : [];
+  const [device, setDevice] = useState<number | null>(null);
+  const [none, setNone] = useState(false);
+  const bindings = useQuery({
+    queryKey: ['infra', 'bindings', device],
+    queryFn: () => infraApi.bindings(device!),
+    enabled: device !== null,
+  });
+  useEffect(() => {
+    if (!bindings.data) return;
+    const mine = bindings.data.items.filter((b) => !template || b.template_id === template);
+    setNone(mine.length === 0);
+    if (mine.length === 1) onChange(mine[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bindings.data]);
+  const current = device ?? devices.find((d) => d.label === resolved?.name)?.id ?? '';
+  return (
+    <Field label={<span dir="auto">{label}</span>}>
+      <Select
+        data-testid={`dash-var-${v.key}`}
+        value={current}
+        onChange={(e) => {
+          setNone(false);
+          setDevice(e.target.value ? Number(e.target.value) : null);
+          if (!e.target.value) onChange(null);
+        }}
+      >
+        <option value="">{ti('dash.vars.choose')}</option>
+        {devices.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </Select>
+      {none && <span className="mt-1 block text-xs text-status-warning">{ti('dash.vars.notBound')}</span>}
+    </Field>
+  );
+}
+
 export function variableOptions(groups: TreeGroup[], v: DashVariable): VarOption[] {
   const f = v.filter as { group_id?: number | null; parent_group_id?: number | null };
   if (v.type === 'device') {
@@ -52,16 +109,10 @@ function VarPicker({
   const tree = useTree();
   const options = tree.data && v.type !== 'binding' ? variableOptions(tree.data.groups, v) : [];
   const label = l10n(v.label, i18n.language);
-  // [infra-F0] a binding variable: the bound device's name from the data answer. READING (reported):
-  // no endpoint lists the bindings of a template, so there is nothing to choose from yet.
-  if (v.type === 'binding')
-    return (
-      <Field label={<span dir="auto">{label}</span>}>
-        <span className="block py-2 text-sm" data-testid={`dash-var-${v.key}`}>
-          {resolved?.name ? <bdi dir="auto">{resolved.name}</bdi> : <span className="text-ink-muted">{ti('dash.vars.choose')}</span>}
-        </span>
-      </Field>
-    );
+  // [infra-F0] a binding variable: choose the device; its binding of the variable's template is the
+  // value (no endpoint lists a template's bindings, so the device's bindings are read). Shown by the
+  // bound device's name from the data answer.
+  if (v.type === 'binding') return <BindingPicker v={v} label={label} resolved={resolved} onChange={onChange} />;
   const missing = value !== null && !options.some((o) => o.id === value);
   const gone = resolved && value !== null && resolved.id === value && !resolved.exists;
   return (
