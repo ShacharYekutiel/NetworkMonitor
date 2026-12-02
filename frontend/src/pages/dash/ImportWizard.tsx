@@ -39,6 +39,7 @@ import {
   th,
 } from '../../components/ui';
 import { serverText, useInfraT } from '../../i18n/infra';
+import { BindingListPicker, useBindingList } from '../../components/dash/pickers/BindingListPicker';
 
 /** The wanted reference as text; hosts and paths stay left-to-right. */
 export function RefText({ r }: { r: DashboardRef }) {
@@ -209,10 +210,47 @@ function UsedBy({ ids, names }: { ids: string[]; names: ReturnType<typeof useNam
 }
 
 /**
- * Finds a binding of the ref's template on a device the user chooses (no endpoint lists a template's
- * bindings, so the device's bindings are read); the label is the server's: "device / template (key)".
+ * [infra-F0] IT-X21: finds a binding of the ref's template among every visible device's
+ * (`GET /api/bindings`, one entry per instance, the server's label); a server without that endpoint
+ * keeps the device-then-bindings finder below.
  */
 function BindingFinder({
+  template,
+  onFound,
+}: {
+  template: string;
+  onFound: (opts: { id: number; label: string }[]) => void;
+}) {
+  const ti = useInfraT();
+  const list = useBindingList({ template });
+  const [picked, setPicked] = useState<number | null>(null);
+  if (list.older) return <DeviceBindingFinder template={template} onFound={onFound} />;
+  const text = ti('dash.imp.findBindingAll');
+  return (
+    <div className="mt-2 grid gap-1 text-[12px] text-ink-muted">
+      <span>{text}</span>
+      <BindingListPicker
+        list={list}
+        template={template}
+        value={picked}
+        label={text}
+        onChange={(id) => {
+          setPicked(id);
+          const b = list.page.data?.items.find((x) => x.id === id);
+          if (b) onFound([{ id: b.id, label: b.label }]);
+        }}
+        testId="import-binding-find"
+        emptyOption={ti('dash.vars.choose')}
+      />
+    </div>
+  );
+}
+
+/**
+ * Before IT-X20 (older server): a binding of the ref's template on a device the user chooses (the
+ * device's bindings are read); the label is built like the server's: "device / template (key)".
+ */
+function DeviceBindingFinder({
   template,
   onFound,
 }: {

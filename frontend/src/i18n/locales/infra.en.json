@@ -89,6 +89,15 @@
       "page_one": "1 item",
       "page_other": "{{count}} items"
     },
+    "bpick": {
+      "search": "Search by device, address or instance",
+      "count_one": "One binding",
+      "count_other": "{{formatted}} bindings",
+      "none": "No binding of this template yet.",
+      "paused": "{{label}} (paused)",
+      "featureOff": "{{label}} — {{feature}} is off",
+      "featureOffUnnamed": "{{label}} — its feature is off"
+    },
     "vars": {
       "filters": "Filters",
       "choose": "— Choose —",
@@ -414,6 +423,7 @@
       "untitled": "{{type}} “{{id}}”",
       "variable": "variable {{label}}",
       "usedBy": "Used by:",
+      "findBindingAll": "Or choose a binding of this template:",
       "findBinding": "Or find a binding of this template on a device here:",
       "notBoundThere": "This template is not bound to that device.",
       "reason": {

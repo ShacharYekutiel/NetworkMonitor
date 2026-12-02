@@ -12,11 +12,58 @@ import { useInfraT } from '../../i18n/infra';
 import { allDevices, findGroup, flattenGroups } from '../../lib/tree';
 import { Button, Field, Modal, Select } from '../ui';
 import { l10n } from './widgetUtil';
+import { BindingListPicker, useBindingList } from './pickers/BindingListPicker';
 
 export type VarOption = { id: number; label: string; depth: number };
 
-/** What a variable offers (data-model § Variables `filter`). `binding` arrives with F0. */
+/**
+ * [infra-F0] IT-X21: a binding variable lists the bindings of its `filter.template` (within its
+ * group filter) from `GET /api/bindings`, every instance its own choice; a server without that
+ * endpoint keeps the device-then-binding flow below.
+ */
 function BindingPicker({
+  v,
+  label,
+  value,
+  resolved,
+  onChange,
+}: {
+  v: DashVariable;
+  label: string;
+  value: number | null;
+  resolved: DashboardData['variables'][string] | undefined;
+  onChange: (id: number | null) => void;
+}) {
+  const ti = useInfraT();
+  const f = v.filter as { template?: string; group_id?: number | null };
+  const list = useBindingList({ template: f.template ?? '', groupId: f.group_id });
+  if (list.older)
+    return <DeviceBindingPicker v={v} label={label} resolved={resolved} onChange={onChange} />;
+  const gone = resolved && value !== null && resolved.id === value && !resolved.exists;
+  return (
+    <Field label={<span dir="auto">{label}</span>}>
+      <BindingListPicker
+        list={list}
+        template={f.template ?? ''}
+        value={value}
+        onChange={onChange}
+        testId={`dash-var-${v.key}`}
+        label={label}
+        emptyOption={ti('dash.vars.choose')}
+      />
+      {gone && (
+        <span className="mt-1 block text-[13px] text-status-warning" data-testid="dash-var-gone">
+          {resolved?.name
+            ? ti('dash.vars.gone', { name: resolved.name })
+            : ti('dash.vars.goneUnnamed')}
+        </span>
+      )}
+    </Field>
+  );
+}
+
+/** Before IT-X20 (older server): choose the device; its binding of the template is the value. */
+function DeviceBindingPicker({
   v,
   label,
   resolved,
@@ -109,10 +156,12 @@ function VarPicker({
   const tree = useTree();
   const options = tree.data && v.type !== 'binding' ? variableOptions(tree.data.groups, v) : [];
   const label = l10n(v.label, i18n.language);
-  // [infra-F0] a binding variable: choose the device; its binding of the variable's template is the
-  // value (no endpoint lists a template's bindings, so the device's bindings are read). Shown by the
-  // bound device's name from the data answer.
-  if (v.type === 'binding') return <BindingPicker v={v} label={label} resolved={resolved} onChange={onChange} />;
+  // [infra-F0] a binding variable: the bindings of the variable's template (IT-X21), else (older
+  // server) the device first, then its binding of the template.
+  if (v.type === 'binding')
+    return (
+      <BindingPicker v={v} label={label} value={value} resolved={resolved} onChange={onChange} />
+    );
   const missing = value !== null && !options.some((o) => o.id === value);
   const gone = resolved && value !== null && resolved.id === value && !resolved.exists;
   return (

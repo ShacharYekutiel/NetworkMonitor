@@ -188,6 +188,37 @@ export type CollectionState = {
   credential_l10n?: L10n | null;
 };
 
+/** IT-X20: one item of `GET /api/bindings` (bindings by template, every visible device). */
+export type BindingListItem = {
+  id: number;
+  device: { id: number; name: string; host: string };
+  template_id: string;
+  template_name: L10n;
+  template_version: number;
+  instance_key: string;
+  state: 'active' | 'paused';
+  feature_on: boolean;
+  version_status: VersionStatus | null;
+  /** "<device name> / <template name in the caller's language>" + " (<instance_key>)" */
+  label: string;
+};
+export type BindingListQuery = {
+  template?: string;
+  group_id?: number;
+  device_id?: number;
+  /** at most 100 ids */
+  ids?: number[];
+  state?: 'active' | 'paused';
+  q?: string;
+  cursor?: string | null;
+  limit?: number;
+};
+export type BindingListPage = {
+  items: BindingListItem[];
+  total: number;
+  next_cursor: string | null;
+};
+
 /** Template list items: the [infra-F0] additions (`GET /api/device-templates`). */
 export type TemplateListInfra = {
   id: string;
@@ -306,6 +337,8 @@ export type ServiceTemplateDetail = {
   }[];
   rollups?: { id: string; name: L10n | string; set: string; channels?: TemplateChannel[] }[];
   views?: { id: string; title: L10n | string; set: string }[];
+  /** the source and area toggle the template needs (IT-X21: names a feature that is OFF) */
+  requires?: { source: string; feature: string } | null;
 };
 
 /** A channel of a template sensor / set sensor / rollup: its declared unit (view column units). */
@@ -435,6 +468,14 @@ export const qkInfra = {
 
 export const infraApi = {
   bindings: (deviceId: number) => api.get<{ items: Binding[] }>(`/devices/${deviceId}/bindings`),
+  /** IT-X20 `GET /api/bindings`; a server without it answers 404 / 405 (`isOlderServer`) */
+  bindingList: ({ ids, cursor, q, ...rest }: BindingListQuery) =>
+    api.get<BindingListPage>('/bindings', {
+      ...rest,
+      ...(ids ? { ids: ids.join(',') } : {}),
+      ...(cursor ? { cursor } : {}),
+      ...(q ? { q } : {}),
+    }),
   previewBinding: (
     deviceId: number,
     body: { template_id: string; params: Record<string, unknown> },

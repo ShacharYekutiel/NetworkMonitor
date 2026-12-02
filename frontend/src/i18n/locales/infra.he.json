@@ -93,6 +93,16 @@
       "page_two": "שני פריטים",
       "page_other": "{{count}} פריטים"
     },
+    "bpick": {
+      "search": "חיפוש לפי התקן, כתובת או מופע",
+      "count_one": "שיוך אחד",
+      "count_two": "{{formatted}} שיוכים",
+      "count_other": "{{formatted}} שיוכים",
+      "none": "עדיין אין שיוך של התבנית הזו.",
+      "paused": "{{label}} (מושהה)",
+      "featureOff": "{{label}} — התכונה {{feature}} כבויה",
+      "featureOffUnnamed": "{{label}} — התכונה שלו כבויה"
+    },
     "vars": {
       "filters": "מסננים",
       "choose": "— יש לבחור —",
@@ -420,6 +430,7 @@
       "untitled": "{{type}} „{{id}}”",
       "variable": "משתנה {{label}}",
       "usedBy": "בשימוש ב:",
+      "findBindingAll": "או לבחור שיוך של התבנית הזו:",
       "findBinding": "או חפשו קישור של התבנית הזו בהתקן כאן:",
       "notBoundThere": "התבנית הזו לא מקושרת להתקן הזה.",
       "reason": {

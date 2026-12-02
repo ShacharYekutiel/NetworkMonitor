@@ -406,9 +406,12 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     preview: DashboardImportPreview,
     apply: (b: unknown) => void,
     lang: 'en' | 'he' = 'en',
+    extra?: (url: string) => { status: number; body?: unknown } | undefined,
   ) {
     return mockFetchHeaders(
       dashRoutes({ dashboards: true, lang }, (m, url, body) => {
+        const x = extra?.(url);
+        if (x) return x;
         if (m === 'POST' && url === '/api/dashboards/import') {
           if ((body as { dry_run: boolean }).dry_run) return { status: 200, body: preview };
           apply(body);
@@ -501,7 +504,8 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     });
     const step = await goI(IFILE);
     const row = within(step).getAllByTestId('import-ref')[0];
-    const dev = within(row).getByTestId('import-binding-device');
+    // a server before IT-X20 (GET /api/bindings → 404): the device-then-bindings finder
+    const dev = await within(row).findByTestId('import-binding-device');
     await waitFor(() => expect(within(dev).getAllByRole('option')).toHaveLength(3));
     fireEvent.change(dev, { target: { value: '8' } });
     expect(await within(row).findByTestId('import-binding-none')).toBeInTheDocument();
@@ -596,5 +600,71 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
         .map((x) => x.textContent),
     ).toEqual(IPREVIEW.warnings);
     await i18n.changeLanguage('en');
+  });
+
+  it('IT-X21: the finder lists the template’s bindings on every device (one per instance); no device step', async () => {
+    let applied: Record<string, unknown> | null = null;
+    const calls = setupI(
+      IPREVIEW,
+      (b) => {
+        applied = b as Record<string, unknown>;
+      },
+      'en',
+      (url) =>
+        url.startsWith('/api/bindings?')
+          ? {
+              status: 200,
+              body: {
+                items: [
+                  {
+                    id: 51,
+                    device: { id: 9, name: 'nas-9', host: '10.0.0.9' },
+                    template_id: 'qa_appliance',
+                    template_name: { en: 'QA appliance', he: 'מכשיר בדיקה' },
+                    template_version: 1,
+                    instance_key: 'A',
+                    state: 'active',
+                    feature_on: true,
+                    version_status: 'supported',
+                    label: 'nas-9 / QA appliance (A)',
+                  },
+                  {
+                    id: 52,
+                    device: { id: 9, name: 'nas-9', host: '10.0.0.9' },
+                    template_id: 'qa_appliance',
+                    template_name: { en: 'QA appliance', he: 'מכשיר בדיקה' },
+                    template_version: 1,
+                    instance_key: 'B',
+                    state: 'active',
+                    feature_on: true,
+                    version_status: 'supported',
+                    label: 'nas-9 / QA appliance (B)',
+                  },
+                ],
+                total: 2,
+                next_cursor: null,
+              },
+            }
+          : undefined,
+    );
+    const step = await goI(IFILE);
+    const row = within(step).getAllByTestId('import-ref')[0];
+    const find = (await within(row).findByTestId('import-binding-find')) as HTMLSelectElement;
+    await waitFor(() => expect(find.options.length).toBe(3));
+    expect(within(row).queryByTestId('import-binding-device')).toBeNull();
+    expect(find.getAttribute('aria-label')).toBe('Or choose a binding of this template:');
+    expect(calls.find((c) => c.url.startsWith('/api/bindings?'))!.url).toContain(
+      'template=qa_appliance',
+    );
+    fireEvent.change(find, { target: { value: '52' } });
+    const map = within(row).getByTestId('import-map-b1') as HTMLSelectElement;
+    await waitFor(() => expect(map.value).toBe('52'));
+    expect(
+      within(map).getByRole('option', { name: 'nas-9 / QA appliance (B)' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('import-apply'));
+    await waitFor(() => expect(applied).not.toBeNull());
+    expect(applied!.mapping).toEqual({ b1: 52 });
+    expect(calls.some((c) => /\/api\/devices\/\d+\/bindings/.test(c.url))).toBe(false);
   });
 });

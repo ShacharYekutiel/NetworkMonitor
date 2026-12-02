@@ -19,7 +19,7 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('[infra-F0] binding variable picker', () => {
-  it('device → its binding of the template; a device without one says so', async () => {
+  it('older server: device → its binding of the template; a device without one says so', async () => {
     mockFetch(dashRoutes({}, (_m, url) => {
       if (url.startsWith('/api/tree')) return { status: 200, body: tree };
       if (url === '/api/devices/7/bindings') return { status: 200, body: { items: [{ id: 31, template_id: 'qa_appliance' }, { id: 40, template_id: 'other' }] } };
@@ -38,8 +38,11 @@ describe('[infra-F0] binding variable picker', () => {
         />
       </DashWrap>,
     );
-    const sel = (await screen.findByTestId('dash-var-app')) as HTMLSelectElement;
-    await waitFor(() => expect(sel.options.length).toBe(3));
+    // a server before IT-X20 (GET /api/bindings → 404): the device-then-binding picker
+    await waitFor(() =>
+      expect((screen.getByTestId('dash-var-app') as HTMLSelectElement).options.length).toBe(3),
+    );
+    const sel = screen.getByTestId('dash-var-app') as HTMLSelectElement;
     fireEvent.change(sel, { target: { value: '7' } });
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('app', 31));
     fireEvent.change(sel, { target: { value: '8' } });
