@@ -1,0 +1,211 @@
+// [dash-D1] The frame of one widget: its title and, unless the result is `ok`, the state of
+// architecture § IT.2.3 "Empty and error states" (each with a test id). Built-in blocks render
+// bare (no frame), as on today's home page.
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useTranslation } from 'react-i18next';
+import type { DashVariable, DashWidget, WidgetResult } from '../../api/dashboards';
+import { useAuth } from '../../hooks/auth';
+import { useInfraT } from '../../i18n/infra';
+import { Button, cx } from '../ui';
+import { l10n, widgetTitle } from './widgetUtil';
+
+export type WidgetCtx = {
+  canEdit: boolean;
+  variables: DashVariable[];
+  onEdit?: (id: string) => void;
+  onRemove?: (id: string) => void;
+  onRetry?: (id: string) => void;
+  /** kiosk: plain text, no controls */
+  kiosk?: boolean;
+};
+
+function StateBox({
+  testId,
+  tone = 'neutral',
+  children,
+  actions,
+}: {
+  testId: string;
+  tone?: 'neutral' | 'warn' | 'down';
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div
+      data-testid={testId}
+      role={tone === 'down' ? 'alert' : undefined}
+      className={cx(
+        'grid h-full content-center justify-items-center gap-2 rounded-lg px-3 py-3 text-center text-[13.5px]',
+        tone === 'down'
+          ? 'bg-status-down-soft text-ink'
+          : tone === 'warn'
+            ? 'bg-status-warning-soft text-ink'
+            : 'bg-chip text-ink-muted',
+      )}
+    >
+      <span>{children}</span>
+      {actions && <span className="flex flex-wrap justify-center gap-2">{actions}</span>}
+    </div>
+  );
+}
+
+/** What a widget shows when its result is not `ok` (null when it is). */
+export function WidgetState({
+  widget,
+  result,
+  ctx,
+}: {
+  widget: DashWidget;
+  result: WidgetResult | undefined;
+  ctx: WidgetCtx;
+}) {
+  const ti = useInfraT();
+  const { t, i18n } = useTranslation();
+  const { isAdmin } = useAuth();
+  const edit = ctx.canEdit && !ctx.kiosk && ctx.onEdit && (
+    <Button size="sm" onClick={() => ctx.onEdit?.(widget.id)}>
+      {ti('dash.w.edit')}
+    </Button>
+  );
+  if (!result || result.state === 'pending')
+    return (
+      <div
+        data-testid="widget-pending"
+        role="status"
+        aria-label={ti('dash.w.pending')}
+        className="h-full min-h-[48px] animate-pulse rounded-lg bg-chip motion-reduce:animate-none"
+      />
+    );
+  switch (result.state) {
+    case 'ok':
+      return null;
+    case 'not_found':
+      return ctx.canEdit && !ctx.kiosk ? (
+        <StateBox
+          testId="widget-not-found"
+          tone="warn"
+          actions={
+            <>
+              {edit}
+              {ctx.onRemove && (
+                <Button size="sm" variant="ghost" onClick={() => ctx.onRemove?.(widget.id)}>
+                  {ti('dash.w.remove')}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {ti('dash.w.notFound')}
+        </StateBox>
+      ) : (
+        <StateBox testId="widget-not-found">{ti('dash.w.notFoundViewer')}</StateBox>
+      );
+    case 'misconfigured': {
+      const reason = result.reason ?? 'other';
+      const known = [
+        'variable_unset',
+        'channel_not_found',
+        'channel_not_numeric',
+        'gauge_needs_max',
+        'selector_empty_channel',
+      ].includes(reason);
+      const varLabel = () => {
+        const v = ctx.variables.find((x) => x.key === result.reason_detail) ?? ctx.variables[0];
+        return v ? l10n(v.label, i18n.language) : '';
+      };
+      return (
+        <StateBox testId="widget-misconfigured" tone="warn" actions={edit}>
+          {ti(`dash.w.misconfigured.${known ? reason : 'other'}`, { label: varLabel() })}
+        </StateBox>
+      );
+    }
+    case 'unavailable':
+      return (
+        <StateBox
+          testId="widget-unavailable"
+          actions={
+            result.reason === 'feature_off' && isAdmin && !ctx.kiosk ? (
+              <Link to="/settings?tab=features" className="font-medium text-accent-ink">
+                {ti('dash.w.featureOn')}
+              </Link>
+            ) : undefined
+          }
+        >
+          {result.reason === 'needs_infra'
+            ? ti('dash.w.needsInfra')
+            : ti('dash.w.featureOff', {
+                name: t(`features.name.${result.reason_detail ?? ''}`, {
+                  defaultValue: result.reason_detail ?? '',
+                }),
+              })}
+        </StateBox>
+      );
+    case 'error':
+      return result.reason === 'too_large' ? (
+        <StateBox testId="widget-too-large" tone="warn" actions={edit}>
+          {ti('dash.w.tooLarge')}
+        </StateBox>
+      ) : (
+        <StateBox
+          testId="widget-error"
+          tone="down"
+          actions={
+            ctx.onRetry && !ctx.kiosk ? (
+              <Button size="sm" onClick={() => ctx.onRetry?.(widget.id)}>
+                {t('common.retry')}
+              </Button>
+            ) : undefined
+          }
+        >
+          {ti('dash.w.failed')}
+        </StateBox>
+      );
+  }
+}
+
+/** A framed widget (every type except `builtin`). */
+export function WidgetFrame({
+  widget,
+  result,
+  ctx,
+  children,
+  fill,
+}: {
+  widget: DashWidget;
+  result: WidgetResult | undefined;
+  ctx: WidgetCtx;
+  children: ReactNode;
+  /** fixed-size types fill their box exactly and scroll inside */
+  fill: boolean;
+}) {
+  const { i18n } = useTranslation();
+  const title = widgetTitle(widget, result, i18n.language);
+  const state =
+    result?.state === 'ok' ? null : <WidgetState widget={widget} result={result} ctx={ctx} />;
+  return (
+    <section
+      data-testid="dash-widget"
+      data-widget-id={widget.id}
+      data-widget-type={widget.type}
+      data-state={result?.state ?? 'pending'}
+      aria-label={title || undefined}
+      className={cx(
+        'flex min-w-0 flex-col overflow-hidden rounded-xl bg-surface shadow-card',
+        fill && 'h-full',
+      )}
+    >
+      {title && (
+        <h2
+          dir="auto"
+          className="m-0 truncate px-4 pb-1 pt-3 text-[15px] font-semibold leading-snug text-ink"
+        >
+          {title}
+        </h2>
+      )}
+      <div className={cx('min-h-0 flex-1 px-4 pb-3', !title && 'pt-3', fill && 'overflow-auto')}>
+        {state ?? children}
+      </div>
+    </section>
+  );
+}

@@ -1,0 +1,140 @@
+// [dash-D1] The variables bar above a dashboard: one picker per variable (device / group), the
+// viewer's choice kept in the account (`dashvars.<id>`). On a phone it collapses into one
+// "Filters" button opening a sheet (architecture § IT.2.3 "Phone").
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { DashboardData, DashVariable } from '../../api/dashboards';
+import type { TreeGroup } from '../../api/types';
+import { useTree } from '../../hooks/queries';
+import { useInfraT } from '../../i18n/infra';
+import { allDevices, findGroup, flattenGroups } from '../../lib/tree';
+import { Button, Field, Modal, Select } from '../ui';
+import { l10n } from './widgetUtil';
+
+export type VarOption = { id: number; label: string; depth: number };
+
+/** What a variable offers (data-model § Variables `filter`). `binding` arrives with F0. */
+export function variableOptions(groups: TreeGroup[], v: DashVariable): VarOption[] {
+  const f = v.filter as { group_id?: number | null; parent_group_id?: number | null };
+  if (v.type === 'device') {
+    const root = typeof f.group_id === 'number' ? findGroup(groups, f.group_id) : null;
+    const scope = typeof f.group_id === 'number' ? (root ? [root] : []) : groups;
+    return allDevices(scope)
+      .map(({ device }) => ({ id: device.id, label: device.name, depth: 0 }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }
+  if (v.type === 'group') {
+    const parent =
+      typeof f.parent_group_id === 'number' ? findGroup(groups, f.parent_group_id) : null;
+    const scope = typeof f.parent_group_id === 'number' ? (parent ? parent.children : []) : groups;
+    return flattenGroups(scope).map(({ group, depth }) => ({
+      id: group.id,
+      label: group.name,
+      depth,
+    }));
+  }
+  return [];
+}
+
+function VarPicker({
+  v,
+  value,
+  resolved,
+  onChange,
+}: {
+  v: DashVariable;
+  value: number | null;
+  resolved: DashboardData['variables'][string] | undefined;
+  onChange: (id: number | null) => void;
+}) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const tree = useTree();
+  const options = tree.data ? variableOptions(tree.data.groups, v) : [];
+  const label = l10n(v.label, i18n.language);
+  const missing = value !== null && !options.some((o) => o.id === value);
+  const gone = resolved && value !== null && resolved.id === value && !resolved.exists;
+  return (
+    <Field label={<span dir="auto">{label}</span>}>
+      <Select
+        data-testid={`dash-var-${v.key}`}
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}
+      >
+        <option value="">{ti('dash.vars.choose')}</option>
+        {missing && <option value={value}>{resolved?.name ?? `#${value}`}</option>}
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {'  '.repeat(o.depth)}
+            {o.label}
+          </option>
+        ))}
+      </Select>
+      {gone && (
+        <span className="mt-1 block text-[13px] text-status-warning" data-testid="dash-var-gone">
+          {resolved?.name
+            ? ti('dash.vars.gone', { name: resolved.name })
+            : ti('dash.vars.goneUnnamed')}
+        </span>
+      )}
+    </Field>
+  );
+}
+
+export function VariablesBar({
+  variables,
+  values,
+  resolved,
+  onChange,
+  phone,
+}: {
+  variables: DashVariable[];
+  /** the effective values (choice, else default) */
+  values: Record<string, number | null>;
+  resolved: DashboardData['variables'] | undefined;
+  onChange: (key: string, id: number | null) => void;
+  phone: boolean;
+}) {
+  const ti = useInfraT();
+  const [open, setOpen] = useState(false);
+  const shown = variables.filter((v) => v.type !== 'binding');
+  if (!shown.length) return null;
+  const pickers = shown.map((v) => (
+    <VarPicker
+      key={v.key}
+      v={v}
+      value={values[v.key] ?? null}
+      resolved={resolved?.[v.key]}
+      onChange={(id) => onChange(v.key, id)}
+    />
+  ));
+  if (phone)
+    return (
+      <div className="mb-4" data-testid="dash-vars">
+        <Button onClick={() => setOpen(true)} data-testid="dash-vars-open">
+          {ti('dash.vars.filters')}
+        </Button>
+        <Modal
+          open={open}
+          sheet
+          title={ti('dash.vars.filters')}
+          onClose={() => setOpen(false)}
+          footer={
+            <Button variant="primary" onClick={() => setOpen(false)}>
+              {ti('dash.vars.apply')}
+            </Button>
+          }
+        >
+          <div className="grid gap-4">{pickers}</div>
+        </Modal>
+      </div>
+    );
+  return (
+    <div
+      data-testid="dash-vars"
+      className="mb-4 flex flex-wrap items-end gap-4 [&>*]:min-w-[200px]"
+    >
+      {pickers}
+    </div>
+  );
+}

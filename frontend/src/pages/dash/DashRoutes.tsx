@@ -5,6 +5,8 @@ import { Route, Routes } from 'react-router';
 import { PageHeader } from '../../components/ui';
 import { DashboardPage } from '../Dashboard';
 import { DashGate } from './DashFeatureOff';
+import { DashboardViewPage, HomeDashboard } from './DashboardView';
+import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useInfraT } from '../../i18n/infra';
 
 /** Until the list / view / editor pages land (D1-F4, D1-F7, D1-F10). */
@@ -20,7 +22,7 @@ export function DashRoutes() {
         <Route index element={<DashPlaceholder />} />
         <Route path="new" element={<DashPlaceholder />} />
         <Route path="import" element={<DashPlaceholder />} />
-        <Route path=":id" element={<DashPlaceholder />} />
+        <Route path=":id" element={<DashboardViewPage />} />
         <Route path=":id/edit" element={<DashPlaceholder />} />
         <Route path="*" element={<DashPlaceholder />} />
       </Routes>
@@ -28,7 +30,11 @@ export function DashRoutes() {
   );
 }
 
-/** `/`: today's home page while `dashboards` is OFF (unchanged component, rendered at once). */
+/**
+ * `/`: today's home page while `dashboards` is OFF (the unchanged component, rendered at once,
+ * also while the settings load); the home dashboard while ON.
+ */
 export function HomeRoute() {
-  return <DashboardPage />;
+  const { on } = useInfraFeature('dashboards');
+  return on ? <HomeDashboard /> : <DashboardPage />;
 }

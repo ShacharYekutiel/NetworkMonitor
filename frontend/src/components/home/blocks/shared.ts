@@ -1,7 +1,7 @@
 // [dash-D1] What the home blocks share: today's queries (the same keys, so the blocks of one page
 // read one cache entry) and the URL state of the home (`?site=`, `?severity=`, `?rule=`).
 // Moved unchanged from pages/Dashboard.tsx (architecture § IT.2.5).
-import { useEffect, useState, type ComponentType } from 'react';
+import { createContext, useContext, useEffect, useState, type ComponentType } from 'react';
 import { useSearchParams } from 'react-router';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../../../api/endpoints';
@@ -23,12 +23,27 @@ export function useNow(ms = 1000): number {
   return now;
 }
 
-/** GET /api/dashboard (today's home data). */
-export function useHomeDashboard() {
-  return useQuery({
+/**
+ * [dash-D1] A block with a `group_id` scope on a dashboard reads its data from the batch data
+ * endpoint: the dashboard view provides that payload here and the block renders it instead of
+ * GET /api/dashboard. Absent (today's page, unscoped blocks): today's query.
+ */
+export const HomeDataOverride = createContext<Dashboard | null>(null);
+
+/** GET /api/dashboard (today's home data), or the scoped payload of HomeDataOverride. */
+export function useHomeDashboard(): {
+  data: Dashboard | undefined;
+  isLoading: boolean;
+  error: unknown;
+} {
+  const override = useContext(HomeDataOverride);
+  const q = useQuery({
     queryKey: qk.dashboard,
     queryFn: endpoints.dashboard,
+    enabled: override === null,
   });
+  if (override) return { data: override, isLoading: false, error: null };
+  return { data: q.data, isLoading: q.isLoading, error: q.error };
 }
 
 /** The scope group of the home (site picker chip; `?site=<group id>`). */

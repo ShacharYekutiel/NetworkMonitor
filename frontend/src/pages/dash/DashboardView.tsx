@@ -1,0 +1,290 @@
+// [dash-D1] A dashboard in view mode (architecture § IT.2.2, § IT.2.3): the definition, the
+// viewer's variables (`dashvars.<id>`), one batch data call, the grid. `/` shows the home
+// dashboard (`dashboard.home`, default the Overview); the Overview at `/` renders bare, exactly
+// like today's home page (parity, § IT.2.5).
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isApiError } from '../../api/client';
+import { dashApi, qkDash, type Dashboard, type DashboardDefinition } from '../../api/dashboards';
+import { DashGrid } from '../../components/dash/DashGrid';
+import { VariablesBar } from '../../components/dash/VariablesBar';
+import type { WidgetCtx } from '../../components/dash/WidgetFrame';
+import { widgetTitle } from '../../components/dash/widgetUtil';
+import { EmptyState } from '../../components/kit';
+import { DashboardIcon } from '../../components/icons';
+import { useToast } from '../../components/toast';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBox,
+  Loading,
+  PageHeader,
+  buttonClass,
+  Chip,
+} from '../../components/ui';
+import { noteOpened, useDashVars, useHomePref } from '../../hooks/dashPrefs';
+import { useMinWidth } from '../../hooks/media';
+import { useDashboardData } from '../../hooks/useDashboardData';
+import { useInfraT } from '../../i18n/infra';
+import { cleanMobile } from '../../lib/dashGrid';
+import { useTranslation } from 'react-i18next';
+import { DashboardPage } from '../Dashboard';
+
+/** Below this width the grid is one column (architecture § IT.2.6). */
+export const PHONE_MAX = 640;
+
+function NotFoundPage() {
+  const ti = useInfraT();
+  return (
+    <div data-testid="dash-gone">
+      <EmptyState
+        icon={DashboardIcon}
+        title={ti('dash.notFound.title')}
+        actions={
+          <Link to="/dashboards" className={buttonClass('primary')}>
+            {ti('dash.notFound.back')}
+          </Link>
+        }
+      >
+        {ti('dash.notFound.body')}
+      </EmptyState>
+    </div>
+  );
+}
+
+/** The definition without one widget (its phone entries dropped too). */
+export function withoutWidget(def: DashboardDefinition, id: string): DashboardDefinition {
+  const widgets = def.widgets.filter((w) => w.id !== id);
+  return { ...def, widgets, mobile: cleanMobile({ widgets, mobile: def.mobile }) };
+}
+
+function OwnerChip({ d }: { d: Dashboard }) {
+  const ti = useInfraT();
+  const label =
+    d.owner.kind === 'team'
+      ? ti('dash.owner.team', { name: d.owner.team_name })
+      : ti(`dash.owner.${d.owner.kind}`);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      <Chip>{label}</Chip>
+      {d.shared_all && <Chip>{ti('dash.sharedAll')}</Chip>}
+    </span>
+  );
+}
+
+/** The body of a dashboard: variables bar and grid, with the data of the viewer's variables. */
+export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [vars, chooseVar] = useDashVars(d.id);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const values = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const v of d.definition.variables) out[v.key] = vars[v.key] ?? v.default;
+    return out;
+  }, [d.definition.variables, vars]);
+  const requestVars = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(values).filter((e): e is [string, number] => typeof e[1] === 'number'),
+      ),
+    [values],
+  );
+  const { data, query, refetchWidgets } = useDashboardData(d.id, d.revision, requestVars);
+
+  const remove = useMutation({
+    mutationFn: (wid: string) =>
+      dashApi.save(d.id, d.revision, {
+        name: d.name,
+        definition: withoutWidget(d.definition, wid),
+      }),
+    onSuccess: (saved) => {
+      qc.setQueryData(qkDash.one(d.id), saved);
+      toast.push('success', ti('dash.removed'));
+      setRemoving(null);
+    },
+    onError: (e) => {
+      if (isApiError(e) && e.code === 'dashboard_changed') {
+        toast.push('error', ti('dash.changedElsewhere'));
+        void qc.invalidateQueries({ queryKey: qkDash.one(d.id) });
+        setRemoving(null);
+      }
+    },
+  });
+
+  const ctx: WidgetCtx = {
+    canEdit: d.rights.can_edit,
+    variables: d.definition.variables,
+    onEdit: (wid) => navigate(`/dashboards/${d.id}/edit?widget=${encodeURIComponent(wid)}`),
+    onRemove: (wid) => setRemoving(wid),
+    onRetry: (wid) => void refetchWidgets([wid]),
+  };
+  const removingWidget = d.definition.widgets.find((w) => w.id === removing);
+
+  return (
+    <>
+      <VariablesBar
+        variables={d.definition.variables}
+        values={values}
+        resolved={data?.variables}
+        onChange={chooseVar}
+        phone={phone}
+      />
+      {query.error && !data ? (
+        <div className="grid justify-items-start gap-3">
+          <ErrorBox error={query.error} />
+          <Button onClick={() => void query.refetch()}>{i18n.t('common.retry')}</Button>
+        </div>
+      ) : d.definition.widgets.length === 0 ? (
+        <EmptyState
+          icon={DashboardIcon}
+          title={ti('dash.empty')}
+          actions={
+            d.rights.can_edit ? (
+              <Link to={`/dashboards/${d.id}/edit`} className={buttonClass('primary')}>
+                {ti('dash.emptyEdit')}
+              </Link>
+            ) : undefined
+          }
+        />
+      ) : (
+        <DashGrid definition={d.definition} data={data} ctx={ctx} phone={phone} />
+      )}
+      <ConfirmDialog
+        open={!!removingWidget}
+        title={ti('dash.w.remove')}
+        message={ti('dash.w.removeConfirm', {
+          name: removingWidget
+            ? widgetTitle(removingWidget, data?.widgets[removingWidget.id], i18n.language) ||
+              removingWidget.id
+            : '',
+        })}
+        confirmLabel={ti('dash.w.remove')}
+        busy={remove.isPending}
+        error={remove.error}
+        onConfirm={() => removing && remove.mutate(removing)}
+        onClose={() => setRemoving(null)}
+      />
+    </>
+  );
+}
+
+/** The page header of a dashboard: name, owner, Edit / Duplicate / Set as home. */
+function DashHeader({ d }: { d: Dashboard }) {
+  const ti = useInfraT();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [home, setHome] = useHomePref();
+  const builtin = d.owner.kind === 'builtin';
+  const name = builtin ? ti('dash.overview') : d.name;
+  const isHome = builtin ? home === 'overview' : home === d.id;
+  const dup = useMutation({
+    mutationFn: () => dashApi.duplicate(d.id, { name: ti('dash.copyName', { name }) }),
+    onSuccess: (c) => {
+      toast.push('success', ti('dash.duplicated', { name: c.name }));
+      navigate(`/dashboards/${c.id}/edit`);
+    },
+  });
+  return (
+    <>
+      <PageHeader
+        back={false}
+        title={<span dir="auto">{name}</span>}
+        meta={<OwnerChip d={d} />}
+        actions={
+          <>
+            {d.rights.can_edit && (
+              <Link
+                to={`/dashboards/${d.id}/edit`}
+                className={buttonClass('primary')}
+                data-testid="dash-edit"
+              >
+                {ti('dash.edit')}
+              </Link>
+            )}
+            <Button busy={dup.isPending} onClick={() => dup.mutate()} data-testid="dash-duplicate">
+              {builtin ? ti('dash.duplicateToEdit') : ti('dash.duplicate')}
+            </Button>
+            {isHome ? (
+              <span className="text-sm text-ink-muted" data-testid="dash-is-home">
+                {ti('dash.isHome')}
+              </span>
+            ) : (
+              <Button
+                variant="ghost"
+                data-testid="dash-set-home"
+                onClick={() => setHome(builtin ? null : d.id)}
+              >
+                {ti('dash.setHome')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      <ErrorBox error={dup.error} className="mb-4" />
+    </>
+  );
+}
+
+/** `/dashboards/:id` */
+export function DashboardViewPage() {
+  const { id } = useParams();
+  const n = /^\d+$/.test(id ?? '') ? Number(id) : null;
+  if (n === null) return <NotFoundPage />;
+  return <DashboardView id={n} />;
+}
+
+export function DashboardView({ id, bare }: { id: number; bare?: boolean }) {
+  const phone = !useMinWidth(PHONE_MAX);
+  const q = useQuery({ queryKey: qkDash.one(id), queryFn: () => dashApi.get(id) });
+  useEffect(() => noteOpened(id), [id]);
+  if (q.isLoading) return <Loading />;
+  if (isApiError(q.error) && q.error.status === 404) return <NotFoundPage />;
+  if (q.error || !q.data) return <ErrorBox error={q.error} />;
+  return (
+    <div data-testid="dash-view" data-dashboard-id={id}>
+      {!bare && <DashHeader d={q.data} />}
+      <DashboardBody d={q.data} phone={phone} />
+    </div>
+  );
+}
+
+/**
+ * `/` while `dashboards` is ON: the home dashboard. The Overview (and any failure to reach the
+ * builder's API) shows exactly what today's page shows; a home dashboard that no longer exists
+ * falls back to the Overview and the key is removed.
+ */
+export function HomeDashboard() {
+  const [home, setHome] = useHomePref();
+  const custom = typeof home === 'number' ? home : null;
+  const q = useQuery({
+    queryKey: custom === null ? ['dashboards', 'none'] : qkDash.one(custom),
+    queryFn: () => dashApi.get(custom as number),
+    enabled: custom !== null,
+    retry: false,
+  });
+  const gone = custom !== null && isApiError(q.error) && q.error.status === 404;
+  useEffect(() => {
+    if (gone) setHome(null);
+  }, [gone, setHome]);
+  const overview = useQuery({
+    queryKey: qkDash.list('builtin'),
+    queryFn: () => dashApi.list('builtin'),
+    enabled: custom === null || gone,
+    retry: false,
+    staleTime: 60_000,
+  });
+  if (custom !== null && !gone) {
+    if (q.isLoading) return <Loading />;
+    if (q.data) return <DashboardView id={custom} />;
+  }
+  const ov = overview.data?.items.find((x) => x.owner.kind === 'builtin');
+  if (overview.isLoading) return <Loading />;
+  // the Overview's blocks are today's page; without the builder's API, today's page itself
+  if (!ov) return <DashboardPage />;
+  return <DashboardView id={ov.id} bare />;
+}

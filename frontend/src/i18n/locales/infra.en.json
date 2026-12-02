@@ -13,6 +13,60 @@
       "title": "This dashboard no longer exists",
       "body": "It was deleted, or it is no longer shared with you.",
       "back": "Back to the dashboards"
+    },
+    "edit": "Edit",
+    "duplicate": "Duplicate",
+    "duplicateToEdit": "Duplicate to edit",
+    "setHome": "Set as my home dashboard",
+    "isHome": "Your home dashboard",
+    "homeGone": "Your home dashboard no longer exists, so the Overview is shown.",
+    "owner": {
+      "personal": "Personal",
+      "team": "Team: {{name}}",
+      "builtin": "Built-in"
+    },
+    "sharedAll": "Shared with everyone",
+    "untitled": "Untitled",
+    "empty": "This dashboard has no widgets yet.",
+    "emptyEdit": "Add the first widget",
+    "loadFailed": "The dashboard could not be loaded.",
+    "duplicated": "A copy was created: {{name}}",
+    "copyName": "Copy of {{name}}",
+    "removed": "The widget was removed.",
+    "changedElsewhere": "Someone else changed this dashboard. Reload it and try again.",
+    "w": {
+      "notFound": "Not found — edit or remove",
+      "notFoundViewer": "Not found",
+      "edit": "Edit",
+      "remove": "Remove",
+      "removeConfirm": "Remove the widget “{{name}}” from this dashboard?",
+      "misconfigured": {
+        "variable_unset": "Choose {{label}} above to show this widget.",
+        "channel_not_found": "The channel of this widget no longer exists.",
+        "channel_not_numeric": "This channel has no numeric value.",
+        "gauge_needs_max": "Set a maximum for the gauge: the channel has no % unit and no upper threshold.",
+        "selector_empty_channel": "Choose a channel for this widget.",
+        "other": "This widget is not set up correctly."
+      },
+      "featureOff": "Needs the feature “{{name}}”",
+      "featureOn": "Turn it on in Settings",
+      "needsInfra": "Needs infrastructure monitoring",
+      "tooLarge": "Too much data — narrow the selection",
+      "failed": "This widget could not be loaded.",
+      "pending": "Loading the widget…",
+      "noValue": "No value yet",
+      "lastHour": "Last hour",
+      "inMaintenance": "In maintenance",
+      "acknowledged": "Acknowledged",
+      "blockUnavailable": "This block is not available here.",
+      "taller": "The content is taller than this box"
+    },
+    "vars": {
+      "filters": "Filters",
+      "choose": "— Choose —",
+      "gone": "{{name}} is no longer available",
+      "goneUnnamed": "The chosen item is no longer available",
+      "apply": "Done"
     }
   }
 }
