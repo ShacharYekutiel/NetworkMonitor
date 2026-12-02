@@ -14,7 +14,7 @@ Per batch (all statements are per batch or per synced set, never per row):
   one UPDATE of the missing rows, the set row, ≤ 1 `infra_sync` event, ≤ 1 audit row (actor
   `system`, `infra_set.sync`).
 
-On a graceful stop (`flush_episodes`, from `ResultWriter.stop()` through `on_writer_stop`) the
+On a graceful stop (`flush_episodes`, from `ResultWriter.stop(final=True)`, IT-X24) the
 closing events of open `track: event` collapse episodes that suppressed a change (IT-X15).
 
 It returns what the writer needs for the targets of the same batch: per result item, the
@@ -637,17 +637,3 @@ async def flush_episodes(rt: Any) -> int:
         await session.commit()
     events_svc.published(rt, written)
     return len(written)
-
-
-async def on_writer_stop(writer: Any) -> None:
-    """Called by `ResultWriter.stop()`: when the stopping writer is the collector's own and the
-    collector is no longer running (a graceful stop: feature OFF or shutdown — not a writer
-    replaced by a queue-size change while running), flush the open episodes."""
-    for rt in list(_TRACKERS.keys()):
-        coll = getattr(rt, "infra_collector", None)
-        if coll is None or getattr(coll, "writer", None) is not writer:
-            continue
-        if getattr(coll, "running", False):
-            return
-        await flush_episodes(rt)
-        return

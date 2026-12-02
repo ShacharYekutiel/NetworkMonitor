@@ -336,7 +336,15 @@ class InfraCollector:
             queue_max=int(self.settings["infra_result_queue_max"]),
             batch_max=int(self.settings["infra_write_batch_max"]),
             on_failure=failed,
+            on_final=self._final_flush,
         )
+
+    async def _final_flush(self) -> None:
+        """IT-X24: the writer's final stop (from `end()` only) closes the open attribute
+        episodes (IT-X15)."""
+        from netmon.infra.sets import executor as sets_exec
+
+        await sets_exec.flush_episodes(self.rt)
 
     async def load_settings(self) -> None:
         new = await read_settings(self.rt)
@@ -412,7 +420,7 @@ class InfraCollector:
                 await self._task
             self._task = None
         await self.idle()
-        await self.writer.stop()
+        await self.writer.stop(final=True)  # IT-X24: the one final stop
         await self.pool.close()
 
     async def stop(self) -> None:

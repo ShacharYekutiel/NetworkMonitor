@@ -495,7 +495,9 @@ async def test_sync_through_the_writer(
 async def test_graceful_stop_writes_the_closing_event_once(
     rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
 ) -> None:
-    """IT-X15: an open episode that suppressed a change is closed by the writer's stop."""
+    """IT-X15 / IT-X24: an open episode that suppressed a change is closed by the writer's
+    final stop (`InfraCollector.end()` only): a queue resize while running and any other stop
+    write nothing; a second `end()` writes nothing more."""
     b = await _bind(admin)
     await _feed(rt, coll, b, _rows(1), T0)  # the sync: instance i0 with f2 = "a"
     minute = 1
@@ -512,12 +514,20 @@ async def test_graceful_stop_writes_the_closing_event_once(
 
     before = await messages()
     assert len(before) == 4 and "changing often: 4 changes" in before[3]
-    assert rt.infra_collector is coll and not coll.running
-    coll.running = True  # a writer replaced while running (queue size change): not a stop
-    await coll.writer.stop()
+    # a queue-size change while running replaces the writer: not a final stop
+    coll.running = True
+    first_writer = coll.writer
+    r = await admin.put("/api/settings", json={"infra_result_queue_max": 500})
+    assert r.status_code == 200, r.text
+    await coll.load_settings()
+    assert coll.writer is not first_writer and coll.writer.stats.queue_max == 500
     assert await messages() == before
+    # any other stop of a writer (not final), whatever the collector's state
     coll.running = False
-    await coll.end()  # feature OFF / shutdown: the writer stops
+    await coll.writer.stop()
+    await first_writer.stop()
+    assert await messages() == before
+    await coll.end()  # feature OFF / shutdown: the one final stop
     after = await messages()
     assert after[4:] == ["Item i0000: f2 changed 5 times in the last hour, now b"]
     await coll.end()  # a second stop writes nothing more

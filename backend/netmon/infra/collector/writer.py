@@ -304,6 +304,7 @@ class ResultWriter:
         queue_max: int,
         batch_max: int,
         on_failure: Callable[[int, str], Awaitable[None]] | None = None,
+        on_final: Callable[[], Awaitable[Any]] | None = None,
         retry_delays: tuple[float, ...] = RETRY_DELAYS_S,
         flush_interval_s: float = FLUSH_INTERVAL_S,
     ) -> None:
@@ -311,6 +312,7 @@ class ResultWriter:
         self.process = process
         self.batch_max = max(1, batch_max)
         self.on_failure = on_failure
+        self.on_final = on_final  # IT-X24: run by `stop(final=True)` only
         self.retry_delays = retry_delays
         self.flush_interval_s = flush_interval_s
         self.stats = WriterStats(queue_max=max(1, queue_max))
@@ -339,22 +341,22 @@ class ResultWriter:
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._loop(), name="netmon-infra-writer")
 
-    async def stop(self) -> None:
-        """Write what is queued, then stop. [IT-X15] Then the closing events of the open
-        `track: event` collapse episodes (`sets.executor.on_writer_stop`: only for the
-        collector's own writer on a graceful stop)."""
+    async def stop(self, final: bool = False) -> None:
+        """Write what is queued, then stop. [IT-X24] `final=True` (only the collector's
+        `end()`: feature OFF or shutdown) then runs `on_final` — the closing events of the open
+        `track: event` collapse episodes (IT-X15); any other stop (a queue-size change
+        replacing the writer, tests) writes none."""
         await self.flush()
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
             self._task = None
-        from netmon.infra.sets import executor as sets_exec
-
-        try:
-            await sets_exec.on_writer_stop(self)
-        except Exception:  # noqa: BLE001 - a stop never fails; lost = the unclean-stop case
-            log.exception("Writing the closing events of attribute episodes failed")
+        if final and self.on_final is not None:
+            try:
+                await self.on_final()
+            except Exception:  # noqa: BLE001 - a stop never fails; lost = the unclean-stop case
+                log.exception("Writing the closing events of attribute episodes failed")
 
     async def _take_batch(self) -> list[WriteItem]:
         first = await self.queue.get()
