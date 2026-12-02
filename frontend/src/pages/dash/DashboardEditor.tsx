@@ -15,7 +15,18 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
-import { dashApi, qkDash, type Dashboard, type DashWidget } from '../../api/dashboards';
+import {
+  dashApi,
+  qkDash,
+  type BuiltinBlock,
+  type Dashboard,
+  type DashWidget,
+  type WidgetType,
+} from '../../api/dashboards';
+import { Palette } from '../../components/dash/palette/Palette';
+import { newWidget } from '../../components/dash/palette/defaults';
+import { WidgetSettings } from '../../components/dash/settings/WidgetSettings';
+import { VariablesEditor } from '../../components/dash/settings/VariablesEditor';
 import { EditFrame, type MenuAction } from '../../components/dash/EditFrame';
 import { rowsPx } from '../../components/dash/DashGrid';
 import type { WidgetCtx } from '../../components/dash/WidgetFrame';
@@ -26,7 +37,7 @@ import { useToast } from '../../components/toast';
 import { Button, ConfirmDialog, ErrorBox, Input, Loading, cx } from '../../components/ui';
 import { useDashVars } from '../../hooks/dashPrefs';
 import { useMinWidth } from '../../hooks/media';
-import { useDashboardData } from '../../hooks/useDashboardData';
+import { useDashboardData, usePreviewData } from '../../hooks/useDashboardData';
 import { useGridDrag } from '../../hooks/useGridDrag';
 import { useGridKeyboard } from '../../hooks/useGridKeyboard';
 import { useInfraT } from '../../i18n/infra';
@@ -162,7 +173,30 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
     }
     return out;
   }, [d.definition.variables, vars]);
-  const { data } = useDashboardData(d.id, d.revision, requestVars);
+  const { data: saved } = useDashboardData(d.id, d.revision, requestVars);
+  // unsaved widgets: their data from POST /api/dashboards/data-preview (D1-F8)
+  const preview = usePreviewData(s.draft.definition, d.definition, requestVars);
+  const data = useMemo(
+    () => (saved ? { ...saved, widgets: { ...saved.widgets, ...preview } } : undefined),
+    [saved, preview],
+  );
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [varsOpen, setVarsOpen] = useState(false);
+  // `?widget=<id>` (the view's "Edit" of a widget): its settings open once
+  const asked = useRef(params.get('widget'));
+  useEffect(() => {
+    const id = asked.current;
+    if (!id) return;
+    asked.current = null;
+    if (d.definition.widgets.some((w) => w.id === id)) dispatch({ type: 'configure', id });
+  }, [d.definition.widgets]);
+  const addWidget = (type: WidgetType, block?: BuiltinBlock) => {
+    const w = newWidget(type, stateRef.current.draft.definition.widgets, block);
+    setPaletteOpen(false);
+    dispatch({ type: 'addWidget', widget: w });
+    dispatch({ type: 'configure', id: w.id });
+    focusAfter.current = w.id;
+  };
 
   const announce = useCallback(
     (id: string, what: Said['what']) => setSaid((p) => ({ id, what, n: (p?.n ?? 0) + 1 })),
@@ -325,6 +359,7 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
   );
 
   const ghostWidget = ghost ? byId.get(ghost.id) : undefined;
+  const configuring = s.configuring ? (byId.get(s.configuring) ?? null) : null;
   return (
     <div data-testid="dash-editor" data-mode={s.mode}>
       <div className="mb-5 flex flex-wrap items-end gap-3">
@@ -338,6 +373,12 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
             onChange={(e) => dispatch({ type: 'rename', name: e.target.value })}
           />
         </label>
+        <Button onClick={() => setPaletteOpen(true)} disabled={!!s.grab} data-testid="dash-add">
+          {ti('dash.pal.open')}
+        </Button>
+        <Button onClick={() => setVarsOpen(true)} disabled={!!s.grab} data-testid="dash-vars-edit">
+          {ti('dash.vars.edit')}
+        </Button>
         <Button
           variant="ghost"
           onClick={() => (dirty ? setConfirmDiscard(true) : navigate(`/dashboards/${d.id}`))}
@@ -432,6 +473,39 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
         </div>
       )}
 
+      <Palette open={paletteOpen} onClose={() => setPaletteOpen(false)} onPick={addWidget} />
+      {configuring && (
+        <WidgetSettings
+          key={configuring.id}
+          widget={configuring}
+          name={name(configuring, data?.widgets[configuring.id])}
+          variables={def.variables}
+          serverErrors={s.errors[configuring.id]}
+          onApply={(w) => {
+            dispatch({ type: 'updateWidget', widget: w });
+            dispatch({ type: 'closeConfig' });
+            focusAfter.current = w.id;
+          }}
+          onClose={() => {
+            dispatch({ type: 'closeConfig' });
+            focusAfter.current = configuring.id;
+          }}
+        />
+      )}
+      {varsOpen && (
+        <VariablesEditor
+          variables={def.variables}
+          widgets={def.widgets}
+          onApply={(variables) => {
+            dispatch({
+              type: 'definition',
+              definition: { ...stateRef.current.draft.definition, variables },
+            });
+            setVarsOpen(false);
+          }}
+          onClose={() => setVarsOpen(false)}
+        />
+      )}
       <ConfirmDialog
         open={confirmDiscard}
         title={ti('dash.ed.discardTitle')}

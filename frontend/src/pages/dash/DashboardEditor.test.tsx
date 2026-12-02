@@ -418,7 +418,9 @@ describe('[dash-D1] editor: guard, save and discard', () => {
     editor();
     await screen.findAllByTestId('edit-frame');
     fireEvent.click(screen.getByTestId('dash-done'));
-    expect(await within(cell('c')).findByTestId('widget-errors')).toHaveTextContent('Too long');
+    expect(await within(cell('c')).findByTestId('widget-errors')).toHaveTextContent(
+      'The text is longer than 4096 bytes.',
+    );
     expect(screen.getByText('Some widgets need attention before saving.')).toBeInTheDocument();
     expect(screen.getByTestId('dash-editor').getAttribute('data-mode')).toBe('editing');
   });
@@ -435,5 +437,111 @@ describe('[dash-D1] editor: guard, save and discard', () => {
     expect(dialog.textContent).toContain('Discard your changes?');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Discard changes' }));
     expect(await screen.findByTestId('dash-view')).toBeInTheDocument();
+  });
+});
+
+describe('[dash-D1] editor: palette, settings, pickers, preview (D1-F8)', () => {
+  function setupF8() {
+    const dash = mkDashboard(5, DEF);
+    return mockFetchHeaders(
+      dashRoutes({ dashboards: true }, (m, url, body) => {
+        if (m === 'GET' && url === '/api/dashboards/5') return { status: 200, body: dash };
+        if (m === 'POST' && url === '/api/dashboards/5/data')
+          return {
+            status: 200,
+            body: mkData({ a: ok(valuePayload()), b: ok(valuePayload()), c: ok(null) }),
+          };
+        if (m === 'POST' && url === '/api/dashboards/data-preview') {
+          const ids = (body as { widgets: string[] }).widgets;
+          return {
+            status: 200,
+            body: mkData(
+              Object.fromEntries(ids.map((id) => [id, ok(valuePayload({ value: 77 }))])),
+              {
+                dashboard_id: null,
+              },
+            ),
+          };
+        }
+        if (url.startsWith('/api/tree'))
+          return {
+            status: 200,
+            body: {
+              groups: [
+                {
+                  id: 1,
+                  name: 'HQ',
+                  parent_id: null,
+                  status: 'up',
+                  children: [],
+                  devices: [{ id: 7, name: 'core-sw1', sensors: [{ id: 812, name: 'Latency' }] }],
+                },
+              ],
+            },
+          };
+        if (url === '/api/sensors/812')
+          return { status: 200, body: { id: 812, channels: [{ key: 'latency_ms', unit: 'ms' }] } };
+        if (m === 'PUT')
+          return { status: 200, body: { ...dash, ...(body as object), revision: 4 } };
+        return undefined;
+      }),
+    );
+  }
+
+  it('adds a value widget from the palette, configures it with pickers, previews it, saves it', async () => {
+    const calls = setupF8();
+    editor();
+    await screen.findAllByTestId('edit-frame');
+    fireEvent.click(screen.getByTestId('dash-add'));
+    const pal = await screen.findByTestId('dash-palette');
+    fireEvent.click(within(pal).getByText('Value'));
+    const sheet = await screen.findByTestId('widget-settings');
+    const dev = (await within(sheet).findByTestId('set-device')) as HTMLSelectElement;
+    await waitFor(() => expect(dev.options.length).toBe(2));
+    fireEvent.change(dev, { target: { value: '7' } });
+    fireEvent.click(within(sheet).getByTestId('settings-apply'));
+    await waitFor(() => expect(screen.queryByTestId('widget-settings')).toBeNull());
+    expect(document.querySelectorAll('[data-testid="edit-frame"]')).toHaveLength(4);
+    // the unsaved widget's data comes from data-preview, for that widget only
+    await waitFor(
+      () => expect(calls.some((c) => c.url === '/api/dashboards/data-preview')).toBe(true),
+      {
+        timeout: 2000,
+      },
+    );
+    const pv = calls.find((c) => c.url === '/api/dashboards/data-preview')!;
+    const newId = (pv.body as { widgets: string[] }).widgets[0];
+    expect((pv.body as { widgets: string[] }).widgets).toEqual([newId]);
+    await waitFor(() =>
+      expect(within(cell(newId)).getByTestId('value-text').textContent).toBe('77 ms'),
+    );
+    const put = await saveAndGetBody(calls);
+    const w = (put.body as { definition: DashboardDefinition }).definition.widgets.find(
+      (x) => x.id === newId,
+    );
+    expect(w).toMatchObject({
+      type: 'value',
+      x: 0,
+      y: 4,
+      bind: { sensor: { sensor_id: 812, channel: null } },
+    });
+  });
+
+  it('?widget=<id> opens that widget’s settings; pickers can be added', async () => {
+    setupF8();
+    render(
+      <DashWrap path="/dashboards/5/edit?widget=c" pattern="/dashboards/*">
+        <DashRoutes />
+      </DashWrap>,
+    );
+    const sheet = await screen.findByTestId('widget-settings');
+    expect(within(sheet).getByTestId('set-markdown')).toHaveValue('Notes');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByTestId('dash-vars-edit'));
+    const vars = await screen.findByTestId('vars-editor');
+    fireEvent.click(within(vars).getByTestId('var-add'));
+    fireEvent.change(within(vars).getByTestId('var-label'), { target: { value: 'Device' } });
+    fireEvent.click(within(vars).getByTestId('vars-apply'));
+    await waitFor(() => expect(screen.queryByTestId('vars-editor')).toBeNull());
   });
 });

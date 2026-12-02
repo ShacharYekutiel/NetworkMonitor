@@ -214,3 +214,54 @@ export function useDashboardLive({
 
   return { stale, updatedAt: data?.generated_at ?? null };
 }
+
+/** Widgets whose data may differ from the saved dashboard's (content changed, or every widget
+ * when the pickers changed); position changes alone do not count. */
+export function changedWidgetIds(draft: DashboardDefinition, base: DashboardDefinition): string[] {
+  const content = (w: DashboardDefinition['widgets'][number]) =>
+    JSON.stringify({ type: w.type, bind: w.bind, options: w.options });
+  const saved = new Map(base.widgets.map((w) => [w.id, content(w)]));
+  const varsChanged = JSON.stringify(draft.variables) !== JSON.stringify(base.variables);
+  return draft.widgets
+    .filter((w) => varsChanged || saved.get(w.id) !== content(w))
+    .map((w) => w.id);
+}
+
+export const PREVIEW_DEBOUNCE_MS = 500;
+
+/**
+ * [dash-D1] D1-F8: the data of unsaved widgets through POST /api/dashboards/data-preview (never
+ * cached server-side), debounced; only the changed widgets are asked for.
+ */
+export function usePreviewData(
+  draft: DashboardDefinition,
+  base: DashboardDefinition,
+  variables: Record<string, number>,
+): Record<string, DashboardData['widgets'][string]> {
+  const changed = changedWidgetIds(draft, base);
+  const reqJson = JSON.stringify({ definition: draft, variables, widgets: changed });
+  const [debounced, setDebounced] = useState(reqJson);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(reqJson), PREVIEW_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [reqJson]);
+  const body = useMemo(
+    () =>
+      JSON.parse(debounced) as {
+        definition: DashboardDefinition;
+        variables: Record<string, number>;
+        widgets: string[];
+      },
+    [debounced],
+  );
+  const q = useQuery({
+    queryKey: ['dashboards', 'preview', debounced],
+    queryFn: () => dashApi.preview(body),
+    enabled: body.widgets.length > 0,
+    retry: false,
+    staleTime: Infinity,
+    placeholderData: (prev) => prev,
+  });
+  if (!changed.length || !q.data) return {};
+  return Object.fromEntries(Object.entries(q.data.widgets).filter(([id]) => changed.includes(id)));
+}

@@ -218,7 +218,8 @@ export function mapFieldErrors(
     const i = loc.indexOf('widgets');
     const idx = i >= 0 ? loc[i + 1] : undefined;
     const id = typeof idx === 'number' && def.widgets[idx] ? def.widgets[idx].id : '';
-    (out[id] ??= []).push(d.msg ?? d.code ?? '');
+    // the reason code when there is one (the UI words it), else the server's message
+    (out[id] ??= []).push(d.code ?? d.msg ?? '');
   }
   return out;
 }

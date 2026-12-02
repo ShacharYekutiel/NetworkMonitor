@@ -165,7 +165,7 @@ describe('[dash-D1] editor states', () => {
         ],
         DEF,
       ),
-    ).toEqual({ b: ['x + w must be at most 12'], '': ['too long', 'invalid_value'] });
+    ).toEqual({ b: ['widget_out_of_grid'], '': ['too long', 'invalid_value'] });
     expect(mapFieldErrors(null, DEF)).toEqual({});
   });
 });

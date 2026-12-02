@@ -222,7 +222,7 @@ export function EditFrame({
           data-testid="widget-errors"
         >
           {errors.map((m, i) => (
-            <li key={i}>{m}</li>
+            <li key={i}>{ti(`dash.code.${m}`, { defaultValue: m })}</li>
           ))}
         </ul>
       ) : null}
