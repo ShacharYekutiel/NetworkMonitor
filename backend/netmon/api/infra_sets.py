@@ -222,6 +222,11 @@ async def sync_now(binding_id: int, _: Admin, rt: RT, session: DB) -> Response:
         .values(last_sync_at=None)
     )
     await session.commit()
+    # QA D3: "sync now" collects fresh — the collector's cached results of this binding
+    # (kept up to interval / 2) must not feed the forced sync
+    coll = getattr(rt, "infra_collector", None)
+    if coll is not None:
+        coll.cache.drop_binding(b.id)
     svc.run_soon(rt, b.id)
     return Response(status_code=202)
 

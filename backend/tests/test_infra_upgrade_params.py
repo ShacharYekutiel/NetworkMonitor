@@ -425,6 +425,25 @@ async def test_last_area_off_marks_binding_sensors_feature_off(rt: Any, env: Any
     rt.features.values["infra_applications"] = True  # the fixture's teardown expects it
 
 
+async def test_sync_now_collects_fresh(rt: Any, env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """QA D3: "sync now" drops the collector's cached results of the binding (kept up to
+    interval / 2), so the forced sync runs on freshly collected rows."""
+    from netmon.infra.collector.interface import QueryResult
+    from netmon.infra.collector.runtime import InfraCollector
+
+    c, _v, b = env
+    coll = InfraCollector(rt)
+    monkeypatch.setattr(rt, "infra_collector", coll)
+    cached = QueryResult("services", b["id"], "ok", rows=[{"name": "gone"}])
+    other = QueryResult("services", b["id"] + 1000, "ok", rows=[])
+    coll.cache.put((b["device_id"], "http", b["id"], "services"), cached, 600)
+    coll.cache.put((b["device_id"], "http", b["id"] + 1000, "services"), other, 600)
+    r = await c.post(f"/api/bindings/{b['id']}/sync")
+    assert r.status_code == 202, r.text
+    assert coll.cache.get((b["device_id"], "http", b["id"], "services")) is None
+    assert coll.cache.get((b["device_id"], "http", b["id"] + 1000, "services")) is not None
+
+
 async def _q(rt: Any, sql: str, **p: Any) -> list[dict[str, Any]]:
     async with rt.sessionmaker() as session:
         return [dict(r._mapping) for r in await session.execute(text(sql), p)]  # noqa: SLF001
