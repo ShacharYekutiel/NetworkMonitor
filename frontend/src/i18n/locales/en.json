@@ -4956,7 +4956,9 @@
     "pattern": "Port description pattern",
     "patternHint": "Ports whose description (ifAlias) matches this regular expression are important, e.g. uplink|server. Not case-sensitive; empty = off.",
     "patternErr": "Not a supported regular expression (no backreferences or lookaround), at most 200 characters.",
-    "marksHint": "A single port can be marked important or not important in its port card (the device's Ports tab)."
+    "marksHint": "A single port can be marked important or not important in its port card (the device's Ports tab).",
+    "autoSensor": "Create and remove the interface sensor with the mark",
+    "autoSensorHint": "When a port is marked important in its port card, its interface sensor is created at once (as the device's template defines it) with impact critical. Removing the mark deletes that sensor and its history, after you confirm. Ports that are important by the settings alone are not affected. Off: marking only changes the alerts, as in 1.8.0."
   },
   "applyFilter": {
     "title": "Filter ports",
@@ -4994,6 +4996,20 @@
     "autoNot": "Not important by the settings.",
     "hint": "Important ports get link-down and flapping alerts under “Important ports only” and are selected by default when a template is applied. Nothing is changed on the device.",
     "saved": "Port importance saved"
+  },
+  "portSensor": {
+    "created": "Sensor created for {{port}}",
+    "createdLine": "Interface sensor:",
+    "raised": "The sensor of {{port}} now has critical impact",
+    "deleted_one": "The sensor of {{port}} was deleted",
+    "deleted_other": "{{count}} sensors of {{port}} were deleted",
+    "confirmTitle_one": "Delete the port's sensor?",
+    "confirmTitle_other": "Delete the port's sensors?",
+    "confirmOne": "This deletes the sensor “{{name}}” of port {{port}} together with all its history. This cannot be undone.",
+    "confirmMany": "This deletes {{count}} sensors of port {{port}} together with all their history. This cannot be undone.",
+    "confirmAuto": "By the settings, this port is not important without the mark.",
+    "confirmButton_one": "Delete sensor and save",
+    "confirmButton_other": "Delete sensors and save"
   },
   "grouping": {
     "dur": {
