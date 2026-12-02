@@ -585,3 +585,22 @@ def test_settings_have_reasons() -> None:
         "infra_sessions_per_target",
     }
     assert all(len(d.reason) > 20 for d in SETTINGS.values())
+
+
+def test_set_query_without_sensors_is_scheduled() -> None:
+    """A set's query runs before the set has any sensor (first sync, attributes-only sets):
+    a unit with no targets (needed by F0-05's sync)."""
+    from types import SimpleNamespace
+
+    from netmon.infra.collector.runtime import plan_binding
+
+    q = {"id": "svc", "kind": "synthetic", "source": "synthetic", "fields": {}, "interval_s": 120}
+    snap = {
+        "template": {"priority_class": "inventory"},
+        "queries": [q, {**q, "id": "unused"}],
+        "instance_sets": [{"id": "s", "query": "svc", "key": "key", "label": "label"}],
+        "sensors": [],
+    }
+    b = SimpleNamespace(id=7, resolved=snap, variant_choice=None, detected_version=None)
+    units = plan_binding(b, [], DeviceRef(1, "d", "127.0.0.1", "server"))
+    assert [(u.query.query_id, u.targets, u.interval_s) for u in units] == [("svc", [], 120)]

@@ -120,6 +120,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sessions_per_target": 1,
     "infra_collect_concurrency": lambda v: isinstance(v, int) and 1 <= v <= 1024,
     "infra_result_queue_max": 10_000,
+    "infra_write_batch_max": lambda v: v in (250, 500),  # automatic: by DB mode (IT-X6)
     "infra_lag_warning_s": 30,
     "infra_lag_critical_s": 120,
     "infra_version_probe_interval_s": 86_400,

@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from netmon.services.settings import DASHBOARD_LIMITS, INFRA_FLAGS, TEAMS_SETTINGS
+from netmon.services.settings import DASHBOARD_LIMITS, INFRA_FLAGS, INFRA_LIMITS, TEAMS_SETTINGS
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _limit(key: str) -> Any:
-    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS}[key]
+    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS, **INFRA_LIMITS}[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
 
@@ -34,6 +34,28 @@ class InfraSettingsPut(BaseModel):
     feature_infra_hardware_enabled: bool | None = None
     feature_infra_applications_enabled: bool | None = None
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
+    # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
+    templates_auto_upgrade: bool | None = Field(default=None, strict=True)
+    infra_auth_backoff_enabled: bool | None = Field(default=None, strict=True)
+    infra_unknown_on_collection_failure: bool | None = Field(default=None, strict=True)
+    infra_auth_backoff_failures: int | None = _limit("infra_auth_backoff_failures")
+    infra_auth_backoff_initial_s: int | None = _limit("infra_auth_backoff_initial_s")
+    infra_auth_backoff_max_s: int | None = _limit("infra_auth_backoff_max_s")
+    infra_auth_backoff_targets: int | None = _limit("infra_auth_backoff_targets")
+    infra_auth_backoff_window_s: int | None = _limit("infra_auth_backoff_window_s")
+    infra_set_max_instances: int | None = _limit("infra_set_max_instances")
+    infra_view_max_rows: int | None = _limit("infra_view_max_rows")
+    infra_binding_snapshot_max_bytes: int | None = _limit("infra_binding_snapshot_max_bytes")
+    infra_response_max_bytes: int | None = _limit("infra_response_max_bytes")
+    infra_query_max_rows: int | None = _limit("infra_query_max_rows")
+    infra_sessions_per_target: int | None = _limit("infra_sessions_per_target")
+    infra_collect_concurrency: int | None = _limit("infra_collect_concurrency")
+    infra_result_queue_max: int | None = _limit("infra_result_queue_max")
+    infra_write_batch_max: int | None = _limit("infra_write_batch_max")
+    infra_lag_warning_s: int | None = _limit("infra_lag_warning_s")
+    infra_lag_critical_s: int | None = _limit("infra_lag_critical_s")
+    infra_version_probe_interval_s: int | None = _limit("infra_version_probe_interval_s")
+    infra_instance_event_threshold: int | None = _limit("infra_instance_event_threshold")
     dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
     dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
     dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")
@@ -55,19 +77,60 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     """Write the limit keys present in the request (null / omitted = keep)."""
     from netmon.services import settings as settings_svc
 
-    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS):
+    await _check_lag_pair(body, fields, session)
+    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS, *INFRA_LIMITS):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
+        elif key in fields and key in settings_svc.ADAPTIVE_KEYS:  # null -> automatic
+            await settings_svc.reset(session, key)
     for key in INFRA_FLAGS:  # [infra-F0]
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, bool(getattr(body, key)))
 
 
+async def _check_lag_pair(body: Any, fields: set[str], session: AsyncSession) -> None:
+    """`infra_lag_critical_s` must stay above `infra_lag_warning_s` (data-model § Settings keys);
+    checked against the stored value of the key not in the request. 422, nothing applied."""
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    def new(key: str) -> int | None:
+        v = getattr(body, key, None) if key in fields else None
+        return int(v) if v is not None else None
+
+    warn, crit = new("infra_lag_warning_s"), new("infra_lag_critical_s")
+    if warn is None and crit is None:
+        return
+    if warn is None:
+        warn = int(await settings_svc.get(session, "infra_lag_warning_s"))
+    if crit is None:
+        crit = int(await settings_svc.get(session, "infra_lag_critical_s"))
+    if crit <= warn:
+        key = "infra_lag_critical_s" if "infra_lag_critical_s" in fields else "infra_lag_warning_s"
+        raise ApiError(
+            422,
+            "validation_error",
+            "infra_lag_critical_s must be greater than infra_lag_warning_s",
+            [
+                {
+                    "loc": ["body", key],
+                    "msg": f"critical delay ({crit} s) must be greater than the warning delay "
+                    f"({warn} s)",
+                }
+            ],
+        )
+
+
 async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> None:
     """[infra-F0] After the commit: a change of `infra_user_sql_allowed` reloads the template
     registry, so user templates with `sql_query` queries become errors (switch OFF) or load
-    again (ON) — architecture § IT.3.5."""
-    if bool(before.get("infra_user_sql_allowed")) == bool(after.get("infra_user_sql_allowed")):
+    again (ON) — architecture § IT.3.5. IT-X6: a change of any other infra setting reaches the
+    running collector at once (no restart); the other readers read the table on each use."""
+    changed = {k for k in (*INFRA_FLAGS, *INFRA_LIMITS) if before.get(k) != after.get(k)}
+    collector = getattr(rt, "infra_collector", None)
+    if changed - {"infra_user_sql_allowed"} and collector is not None:
+        await collector.settings_changed()
+    if "infra_user_sql_allowed" not in changed:
         return
     from netmon.templates import registry
 

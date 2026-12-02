@@ -184,6 +184,7 @@ class Runtime:
             self.engine, int(retention_days), disabled=s.netmon_disable_timescale
         )
         self.timescale_enabled = ts.enabled
+        settings_svc.set_db_mode(ts.enabled)  # [infra-F0] IT-X6 adaptive setting defaults
         self.retention_policy_ok = ts.retention_policy
         # [2b-3] pg_trgm for the trap/syslog text search (failure -> sequential scans)
         from netmon.db.extensions import ensure_trgm

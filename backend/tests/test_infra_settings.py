@@ -94,3 +94,185 @@ async def test_legacy_teams_key_is_ignored(admin: httpx.AsyncClient) -> None:
 async def test_viewer_cannot_write(viewer: httpx.AsyncClient) -> None:
     r = await viewer.put("/api/settings", json={"feature_dashboards_enabled": True})
     assert r.status_code == 403
+
+
+# ---------------------------------------------------------------- [infra-F0] IT-X6
+INFRA_KEYS_CONTRACT = {  # data-model § [infra-F0] Settings keys: default (None = automatic), range
+    "infra_auth_backoff_failures": (2, 1, 10),
+    "infra_auth_backoff_initial_s": (3600, 60, 86_400),
+    "infra_auth_backoff_max_s": (86_400, 3600, 604_800),
+    "infra_auth_backoff_targets": (5, 1, 1000),
+    "infra_auth_backoff_window_s": (600, 60, 86_400),
+    "infra_collect_concurrency": (None, 1, 1024),
+    "infra_sessions_per_target": (1, 1, 8),
+    "infra_result_queue_max": (10_000, 100, 1_000_000),
+    "infra_write_batch_max": (None, 10, 5000),
+    "infra_response_max_bytes": (4_194_304, 65_536, 67_108_864),
+    "infra_query_max_rows": (5000, 100, 1_000_000),
+    "infra_set_max_instances": (500, 1, 100_000),
+    "infra_view_max_rows": (5000, 100, 1_000_000),
+    "infra_binding_snapshot_max_bytes": (262_144, 65_536, 4_194_304),
+    "infra_version_probe_interval_s": (86_400, 3600, 604_800),
+    "infra_instance_event_threshold": (5, 1, 1000),
+    "infra_lag_warning_s": (30, 5, 3600),
+    "infra_lag_critical_s": (120, 10, 86_400),
+}
+INFRA_FLAGS_CONTRACT = {
+    "infra_user_sql_allowed": False,
+    "templates_auto_upgrade": False,
+    "infra_auth_backoff_enabled": True,
+    "infra_unknown_on_collection_failure": True,
+}
+
+
+def _automatic(rt: Runtime, key: str) -> int:
+    import os
+
+    if key == "infra_collect_concurrency":
+        return min(64, 8 * max(1, os.cpu_count() or 1))
+    return 500 if rt.timescale_enabled else 250
+
+
+def test_registry_matches_the_contract() -> None:
+    from netmon.services import settings as s
+
+    assert {k: v[1:] for k, v in s.INFRA_LIMITS.items()} == {
+        k: v[1:] for k, v in INFRA_KEYS_CONTRACT.items()
+    }
+    assert s.INFRA_FLAGS == INFRA_FLAGS_CONTRACT
+    assert set(s.ADAPTIVE_KEYS) == {k for k, v in INFRA_KEYS_CONTRACT.items() if v[0] is None}
+    # every key has its one-line reason
+    assert set(s.INFRA_REASONS) == set(s.INFRA_LIMITS) | set(s.INFRA_FLAGS)
+    assert all(20 < len(r) <= 160 for r in s.INFRA_REASONS.values())
+
+
+async def test_infra_defaults(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    s = (await admin.get("/api/settings")).json()
+    for key, (default, _lo, _hi) in INFRA_KEYS_CONTRACT.items():
+        want = _automatic(rt, key) if default is None else default
+        assert s[key] == want, key
+    for key, default in INFRA_FLAGS_CONTRACT.items():
+        assert s[key] is default, key
+    # automatic defaults are never written as rows at setup (they keep following the host)
+    from sqlalchemy import select
+
+    from netmon.models import Setting
+
+    async with rt.sessionmaker() as session:
+        keys = set((await session.execute(select(Setting.key))).scalars())
+    assert not keys & {"infra_collect_concurrency", "infra_write_batch_max"}
+
+
+@pytest.mark.parametrize("key", sorted(INFRA_KEYS_CONTRACT))
+async def test_infra_limit_ranges(rt: Runtime, admin: httpx.AsyncClient, key: str) -> None:
+    default, lo, hi = INFRA_KEYS_CONTRACT[key]
+    if key == "infra_lag_warning_s":
+        await admin.put("/api/settings", json={"infra_lag_critical_s": 86_400})
+    if key == "infra_lag_critical_s":
+        await admin.put("/api/settings", json={"infra_lag_warning_s": 5})
+    for good in (lo, hi):
+        r = await admin.put("/api/settings", json={key: good})
+        assert r.status_code == 200, (key, good, r.text)
+        assert r.json()[key] == good
+    for bad in (lo - 1, hi + 1, "5", True, 1.5, [1]):
+        r = await admin.put("/api/settings", json={key: bad})
+        assert r.status_code == 422, (key, bad, r.text)
+        assert r.json()["error"]["details"][0]["loc"][:2] == ["body", key]
+    assert (await admin.get("/api/settings")).json()[key] == hi  # nothing applied
+    r = await admin.put("/api/settings", json={key: None})
+    assert r.status_code == 200
+    if default is None:  # null -> automatic again
+        assert r.json()[key] == _automatic(rt, key)
+    else:  # null keeps
+        assert r.json()[key] == hi
+        await admin.put("/api/settings", json={key: default})
+    if key == "infra_lag_warning_s":
+        await admin.put("/api/settings", json={"infra_lag_critical_s": 120})
+    await admin.put("/api/settings", json={"infra_lag_critical_s": 120})
+    await admin.put("/api/settings", json={"infra_lag_warning_s": 30})
+
+
+@pytest.mark.parametrize("key", sorted(INFRA_FLAGS_CONTRACT))
+async def test_infra_flags_strict(admin: httpx.AsyncClient, key: str) -> None:
+    default = INFRA_FLAGS_CONTRACT[key]
+    for bad in (1, 0, "true", "yes"):
+        r = await admin.put("/api/settings", json={key: bad})
+        assert r.status_code == 422, (key, bad, r.text)
+    r = await admin.put("/api/settings", json={key: not default})
+    assert r.status_code == 200 and r.json()[key] is (not default)
+    r = await admin.put("/api/settings", json={key: default})
+    assert r.json()[key] is default
+
+
+async def test_lag_critical_above_warning(admin: httpx.AsyncClient) -> None:
+    r = await admin.put("/api/settings", json={"infra_lag_critical_s": 30})
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["details"][0]["loc"] == ["body", "infra_lag_critical_s"]
+    r = await admin.put("/api/settings", json={"infra_lag_warning_s": 120})
+    assert r.status_code == 422
+    r = await admin.put(
+        "/api/settings", json={"infra_lag_warning_s": 200, "infra_lag_critical_s": 300}
+    )
+    assert r.status_code == 200
+    s = (await admin.get("/api/settings")).json()
+    assert (s["infra_lag_warning_s"], s["infra_lag_critical_s"]) == (200, 300)
+    r = await admin.put(
+        "/api/settings", json={"infra_lag_warning_s": 30, "infra_lag_critical_s": 120}
+    )
+    assert r.status_code == 200
+
+
+async def test_viewer_does_not_see_infra_settings(viewer: httpx.AsyncClient) -> None:
+    assert (await viewer.get("/api/settings")).status_code == 403
+    pub = (await viewer.get("/api/settings/public")).json()
+    assert not [k for k in pub if k.startswith("infra_")]
+
+
+async def test_change_reaches_the_running_collector(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    from netmon.infra.collector.runtime import InfraCollector
+
+    c = InfraCollector(rt)
+    old = rt.infra_collector
+    rt.infra_collector = c
+    try:
+        await c.load_settings()
+        r = await admin.put(
+            "/api/settings",
+            json={
+                "infra_collect_concurrency": 3,
+                "infra_sessions_per_target": 2,
+                "infra_write_batch_max": 77,
+                "infra_result_queue_max": 500,
+                "infra_query_max_rows": 123,
+                "infra_unknown_on_collection_failure": False,
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert c.settings["infra_collect_concurrency"] == 3
+        assert c._sem._value == 3  # noqa: SLF001
+        assert c.pool.sessions_per_target == 2
+        assert c.writer.batch_max == 77
+        assert c.writer.stats.queue_max == 500
+        assert c.exec_ctx().query_max_rows == 123
+        assert c.settings["infra_unknown_on_collection_failure"] is False
+        # null -> automatic again, also in the collector
+        r = await admin.put(
+            "/api/settings",
+            json={"infra_collect_concurrency": None, "infra_write_batch_max": None},
+        )
+        assert c.settings["infra_collect_concurrency"] == _automatic(
+            rt, "infra_collect_concurrency"
+        )
+        assert c.writer.batch_max == _automatic(rt, "infra_write_batch_max")
+    finally:
+        rt.infra_collector = old
+        await c.end()
+        await admin.put(
+            "/api/settings",
+            json={
+                "infra_sessions_per_target": 1,
+                "infra_result_queue_max": 10_000,
+                "infra_query_max_rows": 5000,
+                "infra_unknown_on_collection_failure": True,
+            },
+        )

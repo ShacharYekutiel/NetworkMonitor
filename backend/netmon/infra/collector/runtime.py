@@ -29,7 +29,6 @@ import contextlib
 import dataclasses
 import heapq
 import logging
-import os
 import time
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -62,52 +61,44 @@ NOT_PRESENT_PROBE_DELAY_S = 60.0  # a not_present answer re-detects the version 
 RELOAD_S = 60.0  # the plan is re-read this often (and at once on a binding change)
 
 
-def _cpus() -> int:
-    return max(1, os.cpu_count() or 1)
-
-
 @dataclass(frozen=True)
 class SettingDef:
     default: Callable[[Any], int | bool]  # rt -> default (adapts to the host / DB mode)
     reason: str
 
 
-SETTINGS: dict[str, SettingDef] = {
-    "infra_collect_concurrency": SettingDef(
-        lambda rt: min(64, 8 * _cpus()),
-        "concurrent collections in total; each one waits on a remote target, so the default "
-        "follows the CPU count (8 per CPU, at most 64)",
-    ),
-    "infra_sessions_per_target": SettingDef(
-        lambda rt: 1,
-        "concurrent sessions per (device, source): protection of the monitored target",
-    ),
-    "infra_result_queue_max": SettingDef(
-        lambda rt: 10_000,
-        "results waiting to be written; when full, collections wait (back-pressure) instead "
-        "of dropping results",
-    ),
-    "infra_write_batch_max": SettingDef(
-        lambda rt: 500 if getattr(rt, "timescale_enabled", False) else 250,
-        "results written per transaction; TimescaleDB takes larger batches cheaply, plain "
-        "PostgreSQL keeps transactions shorter",
-    ),
-    "infra_response_max_bytes": SettingDef(
-        lambda rt: 4_194_304, "bytes of one remote response held in memory (protects the server)"
-    ),
-    "infra_query_max_rows": SettingDef(
-        lambda rt: 5000, "rows one query may return (protects memory and the write rate)"
-    ),
-    "infra_version_probe_interval_s": SettingDef(
-        lambda rt: 86_400,
-        "how often each binding re-detects the product version (and after a not_present answer)",
-    ),
-    "infra_unknown_on_collection_failure": SettingDef(
-        lambda rt: True,
-        "members unknown instead of down when a collection fails (protection: only the "
-        "collection-status sensor alerts)",
-    ),
-}
+# the settings the collector reads (IT-X6: all registered in services/settings.py, which holds
+# their defaults — adaptive ones computed there — ranges and reasons)
+COLLECTOR_KEYS = (
+    "infra_collect_concurrency",
+    "infra_sessions_per_target",
+    "infra_result_queue_max",
+    "infra_write_batch_max",
+    "infra_response_max_bytes",
+    "infra_query_max_rows",
+    "infra_version_probe_interval_s",
+    "infra_unknown_on_collection_failure",
+)
+
+
+def _registered_default(key: str) -> Callable[[Any], int | bool]:
+    def default(rt: Any) -> int | bool:
+        from netmon.services import settings as settings_svc
+
+        return settings_svc.defaults()[key]  # type: ignore[no-any-return]
+
+    return default
+
+
+def _settings() -> dict[str, SettingDef]:
+    from netmon.services import settings as settings_svc
+
+    return {
+        k: SettingDef(_registered_default(k), settings_svc.INFRA_REASONS[k]) for k in COLLECTOR_KEYS
+    }
+
+
+SETTINGS: dict[str, SettingDef] = _settings()
 
 
 async def read_settings(rt: Any) -> dict[str, Any]:
@@ -117,8 +108,7 @@ async def read_settings(rt: Any) -> dict[str, Any]:
 
         async with rt.sessionmaker() as session:
             for key in SETTINGS:
-                if key in settings_svc.DEFAULTS:
-                    out[key] = await settings_svc.get(session, key)
+                out[key] = await settings_svc.get(session, key)
     except Exception:  # noqa: BLE001 - the defaults apply
         log.warning("Cannot read the collector settings; the defaults apply")
     return out
@@ -182,6 +172,10 @@ def plan_binding(b: Any, sensors: list[Any], device: DeviceRef) -> list[Unit]:
         else:
             continue
         by_query.setdefault(str(t.query_id), []).append((s, t))
+    # a set's query runs even with no sensor on it yet (before the first sync, and for
+    # attributes-only sets): the unit has no targets, its result feeds the set sync (F0-05)
+    for sd in snap.get("instance_sets") or []:
+        by_query.setdefault(str(sd["query"]), [])
     units = []
     for qid, items in by_query.items():
         q = resolve.query_of(snap, qid)
@@ -311,8 +305,10 @@ class InfraCollector:
         if new["infra_collect_concurrency"] != old["infra_collect_concurrency"]:
             self._sem = asyncio.Semaphore(int(new["infra_collect_concurrency"]))
         self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
+        # a new queue size needs an empty queue: until then the old size stays and the change
+        # is applied at a later reload (every RELOAD_S)
         if (
-            new["infra_result_queue_max"] != old["infra_result_queue_max"]
+            max(1, int(new["infra_result_queue_max"])) != self.writer.stats.queue_max
             and self.writer.depth == 0
         ):
             running = self.writer._task is not None  # noqa: SLF001
@@ -320,6 +316,13 @@ class InfraCollector:
             self.writer = self._make_writer()
             if running:
                 self.writer.start()
+
+    async def settings_changed(self) -> None:
+        """IT-X6: `PUT /api/settings` changed an infra setting: apply it now (no restart)."""
+        try:
+            await self.load_settings()
+        except Exception:  # noqa: BLE001 - the previous values stay in force
+            log.exception("Applying the changed collector settings failed")
 
     def exec_ctx(self) -> ExecCtx:
         return ExecCtx(
@@ -569,6 +572,7 @@ class InfraCollector:
             try:
                 if self.clock() - last_reload >= RELOAD_S:
                     last_reload = self.clock()
+                    await self.load_settings()
                     await self.reload()
                 for gk, units, due in self.due_groups():
                     task = asyncio.create_task(self._run_group(gk, units, due))

@@ -192,11 +192,12 @@ async def test_skip(env: Any) -> None:
     assert listed["upgrade_available"] == 3
 
 
-async def test_auto_upgrade_only_adds(rt: Any, env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_auto_upgrade_only_adds(rt: Any, env: Any) -> None:
     c, v, b = env
     v.install("v2_adds")
     assert await svc.auto_upgrade(rt) == 0  # the setting is OFF by default
-    monkeypatch.setitem(svc.SETTING_DEFAULTS, "templates_auto_upgrade", 1)
+    r = await c.put("/api/settings", json={"templates_auto_upgrade": True})  # IT-X6: registered
+    assert r.status_code == 200, r.text
     v.install("v3_changes")
     assert await svc.auto_upgrade(rt) == 0  # changes and removals wait for the user
     v.install("v2_adds")

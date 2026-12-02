@@ -43,10 +43,97 @@ DASHBOARD_LIMITS: dict[str, tuple[int, int, int]] = {
 TEAMS_SETTINGS: dict[str, tuple[int, int, int]] = {
     "teams_ldap_max_groups_per_login": (50, 1, 1000),
 }
-# [infra-F0] boolean settings of data-model § [infra-F0] Settings keys, registered by the task
-# that reads them: key -> default
+# [infra-F0] boolean settings of data-model § [infra-F0] Settings keys: key -> default
 INFRA_FLAGS: dict[str, bool] = {
     "infra_user_sql_allowed": False,  # F0-04a/b: user-written SQL in templates (protection)
+    "templates_auto_upgrade": False,  # IT-X6
+    "infra_auth_backoff_enabled": True,  # IT-X6 (protection, ON)
+    "infra_unknown_on_collection_failure": True,  # IT-X6 (protection, ON)
+}
+
+
+def _cpus() -> int:
+    import os
+
+    return max(1, os.cpu_count() or 1)
+
+
+_DB_MODE = {"timescale": False}  # set at start-up by the runtime (`set_db_mode`)
+
+
+def set_db_mode(timescale: bool) -> None:
+    """[infra-F0] IT-X6: the database mode the adaptive defaults follow (runtime start-up)."""
+    _DB_MODE["timescale"] = bool(timescale)
+
+
+# [infra-F0] IT-X6: adaptive defaults (data-model § [infra-F0] Settings keys: "automatic (N)"):
+# computed, never stored as a row; `null` in a PUT deletes the row (back to automatic)
+ADAPTIVE: dict[str, Any] = {
+    "infra_collect_concurrency": lambda: min(64, 8 * _cpus()),
+    "infra_write_batch_max": lambda: 500 if _DB_MODE["timescale"] else 250,
+}
+ADAPTIVE_KEYS = frozenset(ADAPTIVE)
+
+# [infra-F0] IT-X6: the integer settings of data-model § [infra-F0] Settings keys: key ->
+# (default, minimum, maximum); the default of an ADAPTIVE key is recomputed by `defaults()`
+INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_auth_backoff_failures": (2, 1, 10),
+    "infra_auth_backoff_initial_s": (3600, 60, 86_400),
+    "infra_auth_backoff_max_s": (86_400, 3600, 604_800),
+    "infra_auth_backoff_targets": (5, 1, 1000),
+    "infra_auth_backoff_window_s": (600, 60, 86_400),
+    "infra_collect_concurrency": (min(64, 8 * _cpus()), 1, 1024),
+    "infra_sessions_per_target": (1, 1, 8),
+    "infra_result_queue_max": (10_000, 100, 1_000_000),
+    "infra_write_batch_max": (250, 10, 5000),
+    "infra_response_max_bytes": (4_194_304, 65_536, 67_108_864),
+    "infra_query_max_rows": (5000, 100, 1_000_000),
+    "infra_set_max_instances": (500, 1, 100_000),
+    "infra_view_max_rows": (5000, 100, 1_000_000),
+    "infra_binding_snapshot_max_bytes": (262_144, 65_536, 4_194_304),
+    "infra_version_probe_interval_s": (86_400, 3600, 604_800),
+    "infra_instance_event_threshold": (5, 1, 1000),
+    "infra_lag_warning_s": (30, 5, 3600),
+    "infra_lag_critical_s": (120, 10, 86_400),  # and > infra_lag_warning_s
+}
+# the one-line reason of every [infra-F0] setting (data-model § Settings keys; product rule (a)).
+# The UI shows its own he / en help texts (IT-X7); these are for logs, docs and the harness.
+INFRA_REASONS: dict[str, str] = {
+    "infra_user_sql_allowed": "user-written SQL in templates; the real control is a read-only "
+    "database login (protection, OFF)",
+    "templates_auto_upgrade": "apply template upgrades automatically when their preview only "
+    "adds things",
+    "infra_auth_backoff_enabled": "stop retrying a failing login for a while so the monitored "
+    "account is not locked out (protection, ON)",
+    "infra_unknown_on_collection_failure": "when a collection fails, its sensors read unknown "
+    "instead of down, so only the collection-status sensor alerts (protection, ON)",
+    "infra_auth_backoff_failures": "consecutive authentication failures before backing off",
+    "infra_auth_backoff_initial_s": "first back-off after repeated authentication failures "
+    "(doubles up to the maximum)",
+    "infra_auth_backoff_max_s": "longest back-off after repeated authentication failures",
+    "infra_auth_backoff_targets": "one credential failing on more devices than this within the "
+    "window is paused everywhere",
+    "infra_auth_backoff_window_s": "the window in which failing devices of one credential are "
+    "counted",
+    "infra_set_max_instances": "ceiling for an instance set's size; each instance can become a "
+    "sensor",
+    "infra_view_max_rows": "rows a view evaluates on the server (shown in pages)",
+    "infra_binding_snapshot_max_bytes": "size of one binding's stored template snapshot",
+    "infra_response_max_bytes": "bytes of one remote response held in memory (protects the server)",
+    "infra_query_max_rows": "rows one query may return (protects memory and the write rate)",
+    "infra_sessions_per_target": "concurrent sessions per device and source (protects the "
+    "monitored target)",
+    "infra_collect_concurrency": "collections running at the same time in total; automatic: "
+    "8 per CPU, at most 64",
+    "infra_write_batch_max": "results per database transaction; automatic: 500 with TimescaleDB, "
+    "250 on plain PostgreSQL (uncompressed rows: shorter transactions)",
+    "infra_result_queue_max": "results waiting to be written; when full, collections wait "
+    "instead of dropping results",
+    "infra_lag_warning_s": "collection delay (p95) above which monitoring is marked degraded",
+    "infra_lag_critical_s": "collection delay (p95) above which monitoring is marked overloaded",
+    "infra_version_probe_interval_s": "how often each binding re-detects the product version",
+    "infra_instance_event_threshold": "more instance additions than this in one sync give one "
+    "summary event",
 }
 
 DEFAULTS: dict[str, Any] = {
@@ -175,6 +262,7 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
     **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
     **INFRA_FLAGS,  # [infra-F0]
+    **{k: v[0] for k, v in INFRA_LIMITS.items()},  # [infra-F0] IT-X6
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -220,6 +308,8 @@ def defaults() -> dict[str, Any]:
 
     out = copy.deepcopy(DEFAULTS)
     out["timezone"] = default_timezone()
+    for key, fn in ADAPTIVE.items():  # [infra-F0] IT-X6 automatic defaults
+        out[key] = fn()
     return out
 
 
@@ -231,6 +321,8 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
         value = secretbox.open_setting(row.key, row.value)
         if row.key in MERGED_OBJECTS and isinstance(value, dict):
             out[row.key] = {**out[row.key], **value}
+        elif row.key in ADAPTIVE_KEYS and value is None:
+            continue  # [infra-F0] automatic
         elif row.key in out:
             out[row.key] = value
     return out
@@ -238,7 +330,7 @@ async def get_all(session: AsyncSession) -> dict[str, Any]:
 
 async def get(session: AsyncSession, key: str) -> Any:
     row = await session.get(Setting, key)
-    if row is None:
+    if row is None or (key in ADAPTIVE_KEYS and row.value is None):
         return defaults()[key]
     value = secretbox.open_setting(key, row.value)
     if key in MERGED_OBJECTS and isinstance(value, dict):
@@ -253,10 +345,18 @@ async def put(session: AsyncSession, key: str, value: Any) -> None:
     await session.execute(stmt)
 
 
+async def reset(session: AsyncSession, key: str) -> None:
+    """[infra-F0] IT-X6: back to the code default (an adaptive key: automatic again)."""
+    row = await session.get(Setting, key)
+    if row is not None:
+        await session.delete(row)
+        await session.flush()
+
+
 async def ensure_defaults(session: AsyncSession) -> None:
     existing = set((await session.execute(select(Setting.key))).scalars())
     for key, value in defaults().items():
-        if key not in existing:
+        if key not in existing and key not in ADAPTIVE_KEYS:  # [infra-F0] adaptive: no row
             await put(session, key, copy.deepcopy(value))
 
 
@@ -314,6 +414,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in DASHBOARD_LIMITS},  # [dash-D1]
         **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
         **{k: bool(values[k]) for k in INFRA_FLAGS},  # [infra-F0]
+        **{k: values[k] for k in INFRA_LIMITS},  # [infra-F0] IT-X6
     }
 
 
