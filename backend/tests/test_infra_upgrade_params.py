@@ -395,6 +395,36 @@ async def test_collection_status_sensor_follows_paused_bindings(rt: Any, env: An
     assert ev[0]["n"] == 0  # unknown never alerts
 
 
+async def test_last_area_off_marks_binding_sensors_feature_off(rt: Any, env: Any) -> None:
+    """QA D1: when the last infra area goes OFF the collector marks the binding's sensors
+    unknown "Feature off: <feature>" before stopping (no stale up / warning, no open alert)."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    _c, _v, b = env
+    await _x(
+        rt,
+        "UPDATE sensors SET status = 'warning', status_message = 'stale' "
+        "WHERE config->>'binding_id' = :b OR config->>'query' = 'collector.status'",
+        b=str(b["id"]),
+    )
+    coll = InfraCollector(rt)
+    await coll.begin()
+    rt.features.values.pop("infra_applications", None)  # the last area goes OFF
+    await coll.feature_changed("infra_applications", False)
+    assert not coll.running
+    rows = await _q(
+        rt,
+        "SELECT status, status_message FROM sensors "
+        "WHERE config->>'binding_id' = :b OR config->>'query' = 'collector.status'",
+        b=str(b["id"]),
+    )
+    assert len(rows) > 1 and all(
+        (x["status"], x["status_message"]) == ("unknown", "Feature off: infra_applications")
+        for x in rows
+    ), rows
+    rt.features.values["infra_applications"] = True  # the fixture's teardown expects it
+
+
 async def _q(rt: Any, sql: str, **p: Any) -> list[dict[str, Any]]:
     async with rt.sessionmaker() as session:
         return [dict(r._mapping) for r in await session.execute(text(sql), p)]  # noqa: SLF001

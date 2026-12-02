@@ -354,7 +354,15 @@ class InfraCollector:
         if self._any_on():
             await self.begin()
         else:
+            # QA D1: the last area went OFF — once the collector has stopped (its writer has
+            # flushed the results still queued), the plan reload marks every binding's sensors
+            # unknown "Feature off: <feature>" (and the collection-status sensors), so no stale
+            # "up" / "warning" (or an open alert) stays behind
             await self.end()
+            try:
+                await self.reload()
+            except Exception:  # noqa: BLE001 - stopping never fails
+                log.exception("Marking the sensors of switched-off bindings failed")
 
     async def begin(self) -> None:
         await self.load_settings()
