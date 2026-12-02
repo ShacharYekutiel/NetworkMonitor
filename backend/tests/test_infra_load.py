@@ -383,3 +383,140 @@ def _drain(q: asyncio.Queue) -> list[dict[str, Any]]:
     while not q.empty():
         out.append(q.get_nowait())
     return out
+
+
+# ---------------------------------------------------------------- IT-X28 runs due, not started
+def _gk_unit(dev: int, sensors: list[int], interval: int = 60) -> Unit:
+    q = ResolvedQuery(binding_id=dev, query_id="q", kind="synthetic", fields={}, timeout_s=5.0)
+    return Unit(
+        key=("b", dev, "q"),
+        device_id=dev,
+        source="http",
+        binding_id=dev,
+        query=q,
+        interval_s=interval,
+        priority_class="availability",
+        targets=[Target(s, "sensor", "q", dev) for s in sensors],
+    )
+
+
+async def test_stalled_collector_turns_degraded_and_names_the_waiting_sensors() -> None:
+    """Concurrency 1 held by a hung job: nothing starts, so no run reports lag; the waiting
+    runs are sampled at each minute close -> late after 5 evaluated minutes, `slowest`
+    names them, and they are not counted as runs. OFF: no event, no frame."""
+    from netmon.infra.collector.runtime import Plan
+
+    fc, clock = _clock()
+    rt = SimpleNamespace(features=None, hub=None)
+    mon = ld.LoadMonitor(rt, clock=clock)
+    c = InfraCollector(rt, clock=clock)
+    rt.infra_collector = c
+    c.report_load = True
+    c.running = True
+    c.settings["infra_first_collection_spread_s"] = 0
+    c._sem = asyncio.Semaphore(1)  # noqa: SLF001
+    await c._sem.acquire()  # noqa: SLF001 - the hung job holds the only slot
+    plan = Plan()
+    for dev, sids in ((1, [21, 22]), (2, [23])):
+        u = _gk_unit(dev, sids)
+        plan.units[u.key] = u
+    c.install_plan(plan)
+    tasks: list[asyncio.Task[Any]] = []
+    try:
+        states: list[str] = []
+        for minute in range(6):
+            for gk, units, due in c.due_groups():
+                tasks.append(asyncio.create_task(c._run_group(gk, units, due)))  # noqa: SLF001
+            await asyncio.sleep(0)
+            assert c._slot_wait  # noqa: SLF001 - jobs wait for the slot
+            fc.advance(60)
+            states += await mon.tick()
+            if minute < 4:
+                assert mon.state == "ok", minute
+        # the 5th late minute leaves `ok`; its p95 (~300 s) is above the critical delay
+        # (120 s), so straight to `overloaded` (data-model § Load state)
+        assert states == ["overloaded"]
+        assert {sid for sid, _ in mon.slowest_ids(10)} == {21, 22, 23}
+        assert mon.runs_total == 0  # waiting runs are samples, not runs
+        assert mon.snapshot()["lag_p95_s"] > 30
+    finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert c._slot_wait == {}  # noqa: SLF001 - a cancelled waiter leaves nothing behind
+    # a stopped collector reports nothing waiting
+    c.running = False
+    assert c.waiting() == []
+
+
+async def test_one_slow_target_among_many_on_time_stays_ok() -> None:
+    fc, clock = _clock()
+    rt = SimpleNamespace(features=None, hub=None)
+    mon = ld.LoadMonitor(rt, clock=clock)
+    c = InfraCollector(rt, clock=clock)
+    rt.infra_collector = c
+    c.report_load = True
+    c.running = True
+    c._slot_wait[1] = ([99], clock() - 600)  # noqa: SLF001 - one job stuck for 10 min
+    for _ in range(12):
+        mon.observe_many(list(range(1, 101)), 0.2)  # 100 sensors on time each minute
+        fc.advance(60)
+        assert await mon.tick() == []
+    assert mon.state == "ok"
+    assert mon.slowest_ids(10)[0][0] == 99  # still named as the slowest
+
+
+def test_test_clock_collector_reports_nothing_waiting() -> None:
+    c = InfraCollector(SimpleNamespace(), clock=lambda: 1000.0)
+    c.running = True
+    c._slot_wait[1] = ([5], 10.0)  # noqa: SLF001
+    assert c.waiting() == []  # report_load is off with a test clock (as for lag)
+
+
+@requires_db
+async def test_network_scheduler_runs_waiting_for_a_slot_are_sampled(
+    rt: Any, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every slot busy: the started-but-waiting run is reported with its age; once the slot is
+    free it runs at the same time as before (observation only) and nothing is left waiting."""
+    dev = await make_device(admin, name="slot-dev")
+    s = await make_sensor(admin, dev["id"], "ping", name="Ping", interval_s=60)
+    sem = asyncio.Semaphore(1)
+    monkeypatch.setattr(rt, "semaphore", sem)
+    mon = ld.LoadMonitor(rt)
+    monkeypatch.setattr(rt, "infra_load", mon)
+    ran: list[float] = []
+
+    async def fake_check(ctx: Any, slot: Any) -> Any:
+        async with slot:
+            ran.append(asyncio.get_running_loop().time())
+            return (
+                CheckResult(True, "", {"latency_ms": 1.0, "packet_loss_pct": 0}),
+                1.0,
+                datetime.now(UTC),
+            )
+
+    monkeypatch.setattr(sched_mod, "execute_check", fake_check)
+    await sem.acquire()  # every slot busy
+    sch = Scheduler(rt)
+    monkeypatch.setattr(rt, "scheduler", sch)
+    loop_now = asyncio.get_running_loop().time()
+    sch._push(s["id"], 60, loop_now - 12.0)  # noqa: SLF001 - due 12 s ago
+    task = asyncio.create_task(sch._loop())  # noqa: SLF001
+    try:
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if sch.waiting():
+                break
+        (sid, age), *rest = sch.waiting()
+        assert sid == s["id"] and 12.0 <= age < 20.0 and rest == []
+        assert (s["id"], pytest.approx(age, abs=1.0)) in mon.waiting_samples()
+        sem.release()
+        await sch.idle()
+        assert len(ran) == 1 and sch.waiting() == []
+        entry = sch._entries[s["id"]]  # noqa: SLF001 - scheduling unchanged
+        assert entry.scheduled == pytest.approx(loop_now - 12.0 + 60, abs=0.01)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task

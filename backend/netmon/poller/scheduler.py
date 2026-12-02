@@ -7,9 +7,10 @@ import contextlib
 import heapq
 import logging
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import select
 
@@ -34,6 +35,22 @@ class _Entry:
     scheduled: float
 
 
+class _SlotObserved:
+    """[infra-F0] IT-X28: the concurrency semaphore, unchanged, plus a call when the slot is
+    taken (the run starts): observation only."""
+
+    def __init__(self, sem: asyncio.Semaphore, on_start: Callable[[], object]) -> None:
+        self._sem = sem
+        self._on_start = on_start
+
+    async def __aenter__(self) -> None:
+        await self._sem.acquire()
+        self._on_start()
+
+    async def __aexit__(self, *exc: object) -> None:
+        self._sem.release()
+
+
 class Scheduler:
     def __init__(self, rt: Runtime) -> None:
         self.rt = rt
@@ -41,6 +58,9 @@ class Scheduler:
         self._entries: dict[int, _Entry] = {}
         self._running: set[int] = set()
         self._followup: set[int] = set()  # [2b-1] run once more after the current run
+        # [infra-F0] IT-X28 (observation only): sensors whose run was started by the loop and
+        # has not got its concurrency slot yet -> scheduled loop time
+        self._slot_wait: dict[int, float] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._gen = 0
         self._wake = asyncio.Event()
@@ -170,6 +190,7 @@ class Scheduler:
                     log.debug("Sensor %s still running; skipping this run", sid)
                     continue
                 self._running.add(sid)
+                self._slot_wait[sid] = when
                 # [infra-F0] F0-09: the scheduled start as a wall-clock time (lag observation)
                 scheduled_at = datetime.now(UTC) - timedelta(seconds=self._loop_time() - when)
                 task = asyncio.create_task(self._run_one(sid, scheduled_at=scheduled_at))
@@ -180,6 +201,16 @@ class Scheduler:
                 timeout = max(0.0, self._heap[0][0] - self._loop_time())
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
+
+    def waiting(self) -> list[tuple[int, float]]:
+        """[infra-F0] IT-X28: runs due and not started, as (sensor id, age in seconds): started
+        by the loop and still waiting for a concurrency slot (or for the check to begin).
+        Observation only: nothing here changes when or whether a check runs."""
+        try:
+            now = self._loop_time()
+        except RuntimeError:
+            return []
+        return [(sid, now - when) for sid, when in list(self._slot_wait.items()) if when < now]
 
     def _observe_lag(
         self, sensor_id: int, scheduled_at: datetime, started_at: datetime, values: dict
@@ -213,7 +244,18 @@ class Scheduler:
                         self.remove(sensor_id)
                     return
                 ctx = await build_context(session, sensor, device)
-            raw, duration, checked_at = await execute_check(ctx, self.rt.semaphore)
+            sem = self.rt.semaphore
+            if sem is None:
+                self._slot_wait.pop(sensor_id, None)
+            observed = (
+                cast(
+                    "asyncio.Semaphore",
+                    _SlotObserved(sem, lambda: self._slot_wait.pop(sensor_id, None)),
+                )
+                if sem is not None
+                else None
+            )
+            raw, duration, checked_at = await execute_check(ctx, observed)
             if scheduled_at is not None:
                 self._observe_lag(sensor_id, scheduled_at, checked_at, raw.values)
             await persist(self.rt, sensor_id, raw, duration, checked_at)
@@ -222,6 +264,7 @@ class Scheduler:
         except Exception:  # noqa: BLE001
             log.exception("Check of sensor %s failed", sensor_id)
         finally:
+            self._slot_wait.pop(sensor_id, None)
             self._running.discard(sensor_id)
             if sensor_id in self._followup:
                 self._followup.discard(sensor_id)

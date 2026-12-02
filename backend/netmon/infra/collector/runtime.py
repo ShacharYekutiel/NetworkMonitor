@@ -301,6 +301,10 @@ class InfraCollector:
         # in the burst window (a user's bind started at once); start times of first collections
         self._first: dict[tuple[int, str], bool] = {}
         self._first_starts: deque[float] = deque()
+        # [IT-X28] jobs popped as due and waiting for a concurrency slot: token -> (sensor
+        # ids, due time) — counted as late runs by the load monitor while they wait
+        self._slot_wait: dict[int, tuple[list[int], float]] = {}
+        self._slot_seq = 0
         # [F0-08] resolved credentials per (device, source), until the next plan reload or a
         # credential change: (handle or None, credential ref or None)
         self._creds: dict[tuple[int, str], Any] = {}
@@ -898,8 +902,33 @@ class InfraCollector:
             previous_facts=None,
         )
 
+    def waiting(self) -> list[tuple[list[int], float]]:
+        """[IT-X28] Runs that are due and have not started, as (sensor ids, age in seconds):
+        units past their due time (e.g. kept due while their (device, source) job still runs)
+        and jobs waiting for a concurrency slot. Observation only; empty while stopped or
+        driven by a test clock (`report_load`)."""
+        if not self.running or not self.report_load:
+            return []
+        now = self.clock()
+        out: list[tuple[list[int], float]] = []
+        for key, due in self._due.items():
+            if due < now:
+                u = self.plan.units.get(key)
+                if u is not None:
+                    out.append(([t.sensor_id for t in u.targets], now - due))
+        out += [(ids, now - due) for ids, due in self._slot_wait.values() if due < now]
+        return out
+
     async def _run_group(self, gk: tuple[int, str], units: list[Unit], due: float) -> None:
-        async with self._sem:
+        self._slot_seq += 1
+        token = self._slot_seq
+        self._slot_wait[token] = ([t.sensor_id for u in units for t in u.targets], due)
+        sem = self._sem  # a settings change may replace it meanwhile
+        try:
+            await sem.acquire()
+        finally:
+            self._slot_wait.pop(token, None)
+        try:
             started = self.clock()
             self.lag_s.append(max(0.0, started - due))
             load = getattr(self.rt, "infra_load", None)
@@ -911,6 +940,8 @@ class InfraCollector:
                 log.exception("Collection of device %s source %s failed", gk[0], gk[1])
                 return
             await self._enqueue(gk, units, result)
+        finally:
+            sem.release()
 
     async def _collect(self, gk: tuple[int, str], units: list[Unit]) -> CollectResult:
         cached: list[QueryResult] = []

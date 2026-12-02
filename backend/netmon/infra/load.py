@@ -20,6 +20,12 @@ back-pressure; design § 3.9 product rule (a)).
   binding sensors of priority classes inventory / capacity / certificate (×2 / ×4) while the
   state is not `ok`; each one shows its stretched interval (`Sensor.stretched_interval_s`).
   Network sensors are never stretched.
+- **Runs due and not started** (IT-X28): a run is measured when it starts, so a collector or
+  poller that starts nothing (every slot held by hung jobs) would show no lag. When a minute
+  is closed, it also takes one sample per sensor run that is due and has not started (the
+  collector's units past due and jobs waiting for a slot; the network scheduler's runs
+  waiting for a slot), valued at its age; those sensors' EWMA follows (`slowest` names
+  them). They are not counted as runs (`runs_per_s`).
 """
 
 from __future__ import annotations
@@ -182,6 +188,43 @@ class LoadMonitor:
         return self.st.state
 
     # ---------------------------------------------------------------- observation (sync)
+    def waiting_samples(self) -> list[tuple[int | None, float]]:
+        """[IT-X28] (sensor id or None, age s) of every run due and not started, from the
+        collector and the network scheduler (observation only)."""
+        out: list[tuple[int | None, float]] = []
+        c = self._collector()
+        fn = getattr(c, "waiting", None)
+        if fn is not None:
+            with contextlib.suppress(Exception):
+                for ids, age in fn():
+                    out += [(sid, age) for sid in ids] if ids else [(None, age)]
+        sch = getattr(self.rt, "scheduler", None)
+        fn = getattr(sch, "waiting", None)
+        if fn is not None:
+            with contextlib.suppress(Exception):
+                out += [(sid, age) for sid, age in fn()]
+        return out
+
+    def _add_waiting(self, key: int, now: float) -> None:
+        """[IT-X28] One sample per waiting run into minute `key` (not counted as runs)."""
+        samples = self.waiting_samples()
+        if not samples:
+            return
+        m = self._minutes.get(key)
+        if m is None:
+            m = self._minutes[key] = Minute()
+        for sid, age in samples:
+            lag = max(0.0, float(age))
+            m.add(lag)
+            if sid is None:
+                continue
+            e = self._sensors.get(sid)
+            if e is None:
+                self._sensors[sid] = [lag, now]
+            else:
+                e[0] = EWMA_ALPHA * lag + (1 - EWMA_ALPHA) * e[0]
+                e[1] = now
+
     def _minute(self, now: float) -> Minute:
         key = int(now // 60)
         m = self._minutes.get(key)
@@ -258,6 +301,7 @@ class LoadMonitor:
         entered: list[str] = []
         if self._evaluated < cur - 1:
             warn, crit = await self._thresholds()
+            self._add_waiting(cur - 1, now)  # IT-X28: the minute just completed
             # a long gap (suspended host, clock jump) only needs the last minutes: older empty
             # minutes cannot change the outcome beyond saturating the counters
             first = max(self._evaluated + 1, cur - 1 - (RECOVER_MINUTES + DEGRADE_MINUTES))
