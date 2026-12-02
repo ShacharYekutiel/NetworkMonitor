@@ -525,6 +525,45 @@ async def test_graceful_stop_writes_the_closing_event_once(
 
 
 @requires_db
+async def test_instance_sensor_names_in_the_creators_language(
+    rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
+) -> None:
+    """Names in the language of the account that created the binding; English when that
+    account no longer exists (created_by set to NULL by the user's deletion)."""
+    users = []
+    for name in ("heb1", "heb2"):
+        r = await admin.post(
+            "/api/users", json={"username": name, "password": f"pw-{name}-secret", "role": "admin"}
+        )
+        assert r.status_code == 201, r.text
+        users.append(r.json()["id"])
+    bs = []
+    for i, uid in enumerate(users):
+        d = await make_device(admin, name=f"srv{i}", host=f"10.9.8.{i + 1}")
+        r = await admin.post(f"/api/devices/{d['id']}/bindings", json={"template_id": "qa_sets"})
+        assert r.status_code == 201, r.text
+        bs.append(r.json())
+        async with rt.sessionmaker() as session:
+            await session.execute(
+                text("UPDATE users SET language = 'he' WHERE id = :u"), {"u": uid}
+            )
+            await session.execute(
+                text("UPDATE template_bindings SET created_by = :u WHERE id = :b"),
+                {"u": uid, "b": bs[-1]["id"]},
+            )
+            await session.commit()
+    assert (await admin.delete(f"/api/users/{users[1]}")).status_code in (200, 204)
+    gone = await _q(rt, "SELECT created_by FROM template_bindings WHERE id = :b", b=bs[1]["id"])
+    assert gone == [{"created_by": None}]
+    for b in bs:
+        await _feed(rt, coll, b, _rows(1), T0)
+    he = await _sensors(rt, bs[0]["device_id"])
+    en = await _sensors(rt, bs[1]["device_id"])
+    assert "שירות Item i0000" in he and "Svc Item i0000" not in he
+    assert "Svc Item i0000" in en  # the creator's account no longer exists: English
+
+
+@requires_db
 async def test_label_rename_respects_user_rename(
     rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
 ) -> None:
