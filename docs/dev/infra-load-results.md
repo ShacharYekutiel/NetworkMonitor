@@ -104,6 +104,50 @@ included.
 - Dashboard data p95 ≈ 0.5 s and tree p95 ≈ 0.5 s on this shared container are well inside the 3 s budget but
   should be re-measured on the reference machine.
 
+## Run 2 — small profile after the first-collection spread (IT-X27), 2026-12-02
+
+**Machine and conditions:** the same shared development container as Run 1 (4 vCPUs, 15.7 GiB, PostgreSQL 16.15
+on the same host, Linux 6.18). Build: `infra` at 5873655 (IT-X27: first collections spread over
+`min(interval, 60 s)`, a user's bind immediate for the first 10 within the window). Profile `small`, warm-up
+300 s, **measured 600 s** (a smoke run, shorter than Run 1's 900 s). **Other load during the runs:** my own
+targeted test runs (backend suites of 1–3 minutes) overlapped both measured periods several times, and other
+developers' processes were active; the figures below are therefore noisier than Run 1's.
+
+| Measure | TimescaleDB | Plain PostgreSQL |
+|---|---|---|
+| Sensor runs / s: due → achieved | 16.67 → 16.68 | 16.67 → 16.67 |
+| Lag p50 / p95 / max (s), worst 5-min window | 0.01 / 0.05 / 0.63 | 0.01 / 0.05 / 0.67 |
+| Measurement rows / s: due → written | 30 → 37.95 | 30 → 38.11 |
+| Write batch latency p95 (ms) | 88.4 | 95.2 |
+| Result queue depth max · write failures · producer waits | 5 · 0 · 0 | 9 · 0 · 0 |
+| Database size growth (MB / h) · WAL (kB / s) | 14.9 · 435 | 12.7 · 19.7 |
+| PostgreSQL CPU (% of one core) | 6.3 | 1.6 |
+| NetworkMonitor process CPU (% of one core) · RSS max (MB) | 6.8 · 339 | 6.9 · 311 |
+| Event-loop lag p95 / max (ms) | 2.1 / 476 | 1.9 / 447 |
+| WebSocket frames / s per socket: filtered · unfiltered | 0.27 · 20.7 | 0.27 · 20.8 |
+| Slow-client drops · reconnects (measured period) | 0 · 0 | 0 · 0 |
+| Dashboard data p50 / p95 (ms) | 150 / 531 | 153 / 568 |
+| `GET /api/tree` p50 / p95 (ms) | 166 / 589 | 177 / 579 |
+| Load state | ok throughout | ok throughout |
+
+**The burst drop is NOT gone.** In both modes every socket (5 of 5) was dropped once as a slow client, 4–5 s
+after the harness finished creating the 400 bindings (setup 69 s / 87 s) — the same symptom as Run 1. The
+steady state stays clean (0 drops in the measured periods). The measured lag p95 is lower than Run 1's
+(0.05 s vs 0.11–0.19 s), consistent with spread first collections, but one run per mode gives no variance.
+
+**What fills the sockets (a separate diagnostic run, small profile, warm-up 60 s, measured 60 s, with a
+broadcast counter patched in from a scratch script, not product code):** in the second of the drop the hub was
+asked for 2 255 broadcasts — **962 `sensor.update` frames with `status_changed: true`** (each with its
+`event.created`), 153 plain `sensor.update`, 90 `device.status`, 87 `infra.collection`. A full socket queue held
+872–962 status-changing updates. Status changes pass every socket filter (dash-D1 rule), so filtered sockets
+fill as fast as unfiltered ones. The seconds before carried 204–520 broadcasts / s. ≈ 960 status changes within
+one second is far above what the spread schedules (≈ 35 / s at this size), so the burst is a **backlog released
+at once**, not the schedule. Not yet determined: which backlog (candidates, unverified: the collector loop or
+the batch writer delayed while 400 binds each trigger a full plan reload — `run_binding_soon` re-reads every
+binding per bind, O(N²) for a bulk bind — then one batch's frames broadcast synchronously, faster than any
+socket queue of 1 000 can drain). Follow-up for the architect: decide between coalescing bind-time reloads,
+chunking the writer's frames, and a hub-side rule for status-change floods (the hub is network-line code).
+
 ## Open item — the reference run (D20)
 
 The reference run (profiles `small` … `xlarge`, both modes, 30 minutes measured each, on 8 vCPU / 32 GB / SSD
