@@ -9,6 +9,8 @@ import type {
   TableRow,
   WidgetResult,
 } from '../../../api/dashboards';
+import type { ViewPage } from '../../../api/infra';
+import { ViewPageRows } from '../../infra/server/ViewsTab';
 import { useInfraT } from '../../../i18n/infra';
 import { useLocalizeMessage } from '../../../hooks/localize';
 import { Button, cx, td, th } from '../../ui';
@@ -71,6 +73,67 @@ function Cell({ col, r, kiosk, now }: { col: string; r: TableRow; kiosk?: boolea
 }
 
 export function TableWidget({
+  widget,
+  data,
+  result,
+  kiosk,
+  phone,
+  page,
+  onPage,
+}: {
+  widget: DashWidget;
+  data: TablePayload;
+  result: WidgetResult;
+  kiosk?: boolean;
+  phone?: boolean;
+  page?: TablePageRequest;
+  onPage?: (p: TablePageRequest) => void;
+}) {
+  // [infra-F0] a table bound to a template view gets a ViewPage (api.md § [infra-F0], F0-06)
+  if ('view' in (data as object) && 'title' in (data as object))
+    return <ViewTableWidget p={data as unknown as ViewPage} phone={!!phone} kiosk={kiosk} page={page} onPage={onPage} />;
+  return <SelectorTable widget={widget} data={data} result={result} kiosk={kiosk} phone={phone} page={page} onPage={onPage} />;
+}
+
+/** A view-bound table: the view's columns and rows, cursor paging, the row-cap mark. */
+function ViewTableWidget({
+  p,
+  phone,
+  kiosk,
+  page,
+  onPage,
+}: {
+  p: ViewPage;
+  phone: boolean;
+  kiosk?: boolean;
+  page?: TablePageRequest;
+  onPage?: (p: TablePageRequest) => void;
+}) {
+  const ti = useInfraT();
+  return (
+    <div data-testid="table-view">
+      {p.rows.length ? <ViewPageRows p={p} phone={phone} kiosk={kiosk} /> : <p className="m-0 text-sm text-ink-muted">{ti('f0.views.empty')}</p>}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
+        <span>
+          {ti('f0.views.rows', { count: p.total })}
+          {p.capped && <span data-testid="view-capped"> · {ti('f0.views.capped')}</span>}
+        </span>
+        {!kiosk && (p.prev_cursor || p.next_cursor) && (
+          <span className="flex gap-2">
+            <Button size="sm" disabled={!p.prev_cursor} onClick={() => onPage?.({ ...page, cursor: p.prev_cursor })}>
+              {ti('f0.views.prev')}
+            </Button>
+            <Button size="sm" disabled={!p.next_cursor} onClick={() => onPage?.({ ...page, cursor: p.next_cursor })}>
+              {ti('f0.views.next')}
+            </Button>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function SelectorTable({
   widget,
   data,
   result,

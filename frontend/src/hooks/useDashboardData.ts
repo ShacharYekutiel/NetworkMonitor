@@ -13,7 +13,7 @@ import {
   type TablePageRequest,
 } from '../api/dashboards';
 import type { WsMessage } from '../api/types';
-import { applyFrame, needsAllValues, type LiveFrame } from '../lib/dashLive';
+import { applyFrame, INFRA_INSTANCES, needsAllValues, type LiveFrame } from '../lib/dashLive';
 import { LiveSocketContext, useLiveMessages, useLiveState } from './live';
 
 /** Merges a partial answer (some widgets) into the full one. */
@@ -110,6 +110,7 @@ export function useDashboardData(
 
 const LIVE_TYPES: WsMessage['type'][] = [
   'sensor.ack', // [infra-F0] IT-X5: acknowledgement state, never filtered
+  INFRA_INSTANCES as WsMessage['type'], // [infra-F0] on `bindings:<id>` only
   'sensor.update',
   'device.status',
   'group.status',
@@ -155,6 +156,12 @@ export function useDashboardLive({
   const sensors = data?.subscribe.sensor_ids ?? [];
   const devices = data?.subscribe.device_ids ?? [];
   const interestKey = `${sensors.join(',')}|${devices.join(',')}`;
+  // [infra-F0] `infra.instances` frames reach only sockets subscribed to `bindings:<id>`
+  const bindingsKey = (data?.subscribe.binding_ids ?? []).join(',');
+  useEffect(() => {
+    if (!socket || !bindingsKey) return;
+    return socket.subscribeTopic(`bindings:${bindingsKey}`);
+  }, [socket, bindingsKey]);
 
   useEffect(() => {
     if (!socket || !data) return;

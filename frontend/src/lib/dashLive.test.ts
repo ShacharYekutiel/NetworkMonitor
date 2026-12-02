@@ -270,6 +270,15 @@ describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgem
   });
 });
 
+describe('[infra-F0] F0-06 dashLive: infra.instances', () => {
+  it('refetches (debounced) the widgets whose deps hold the binding', () => {
+    const d = mkData({ t: ok(table, { ...deps, binding_ids: [3] }), sg: ok(grid, deps) });
+    const r = applyFrame(d, DEF, { type: 'infra.instances', ts: 'x', data: { binding_id: 3, set_key: 'volumes', added: 1, removed: 0, changed: 0 } }, 5);
+    expect(r.refetchSoon).toEqual(['t']);
+    expect(r.data).toBe(d);
+  });
+});
+
 describe('[dash-D1] dashLive: device / group status and config changes', () => {
   it('device.status patches device tiles (status and counts)', () => {
     const counts = { up: 1, warning: 0, down: 2, paused: 0, unknown: 0, unreachable: 0, total: 3 };

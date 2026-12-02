@@ -23,40 +23,12 @@ function Cell({ v, address }: { v: string | number | boolean | null; address: bo
   );
 }
 
-export function ViewTable({ binding, view }: { binding: Binding; view: string }) {
-  const ti = useInfraT();
+
+/** The rows of a ViewPage: a table, or cards on a phone (also the dashboard `table` widget over a view). */
+export function ViewPageRows({ p, phone, kiosk }: { p: ViewPage; phone: boolean; kiosk?: boolean }) {
   const { i18n } = useTranslation();
-  const phone = !useMinWidth(640);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [q, setQ] = useState('');
-  const params = { cursor, limit: 25, q: q.trim() || undefined };
-  const page = useQuery({
-    queryKey: qkInfra.view(binding.id, view, params),
-    queryFn: () => infraApi.view(binding.id, view, params),
-    placeholderData: keepPreviousData,
-  });
-  const p: ViewPage | undefined = page.data;
-  const title = p ? l10n(p.title, i18n.language) : view;
-  return (
-    <Card title={<span dir="auto">{title}</span>} bodyClassName="p-0">
-      <div data-testid="view-table" data-view={view} className="grid gap-2 p-3">
-        <Input
-          aria-label={ti('f0.views.search')}
-          placeholder={ti('f0.views.search')}
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value);
-            setCursor(null);
-          }}
-          className="max-w-xs"
-        />
-        {page.isLoading ? (
-          <Loading />
-        ) : page.error ? (
-          <ErrorBox error={page.error} />
-        ) : !p?.rows.length ? (
-          <p className="m-0 text-sm text-ink-muted">{ti('f0.views.empty')}</p>
-        ) : phone ? (
+  void kiosk;
+  return phone ? (
           <ul className="m-0 grid list-none gap-2 p-0">
             {p.rows.map((r) => (
               <li key={r.instance_id} className="rounded-lg bg-chip px-3 py-2" data-testid="view-card">
@@ -97,6 +69,44 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
               </tbody>
             </table>
           </div>
+        );
+}
+
+export function ViewTable({ binding, view }: { binding: Binding; view: string }) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const phone = !useMinWidth(640);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const params = { cursor, limit: 25, q: q.trim() || undefined };
+  const page = useQuery({
+    queryKey: qkInfra.view(binding.id, view, params),
+    queryFn: () => infraApi.view(binding.id, view, params),
+    placeholderData: keepPreviousData,
+  });
+  const p: ViewPage | undefined = page.data;
+  const title = p ? l10n(p.title, i18n.language) : view;
+  return (
+    <Card title={<span dir="auto">{title}</span>} bodyClassName="p-0">
+      <div data-testid="view-table" data-view={view} className="grid gap-2 p-3">
+        <Input
+          aria-label={ti('f0.views.search')}
+          placeholder={ti('f0.views.search')}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setCursor(null);
+          }}
+          className="max-w-xs"
+        />
+        {page.isLoading ? (
+          <Loading />
+        ) : page.error ? (
+          <ErrorBox error={page.error} />
+        ) : !p?.rows.length ? (
+          <p className="m-0 text-sm text-ink-muted">{ti('f0.views.empty')}</p>
+        ) : (
+          <ViewPageRows p={p} phone={phone} />
         )}
         {p && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">

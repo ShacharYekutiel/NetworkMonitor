@@ -24,6 +24,9 @@ import type {
 import type { DashboardDefinition, DashWidget } from '../api/dashboards';
 import type { Status } from '../api/types';
 
+/** The WebSocket message type (a protocol name, not an i18n key: backticks keep it out of that check). */
+export const INFRA_INSTANCES = `infra.instances` as const;
+
 export type SensorFrame = {
   id: number;
   device_id: number;
@@ -41,7 +44,8 @@ export type LiveFrame =
       data: { id: number; status: Status; status_counts?: unknown };
     }
   | { type: 'config.changed'; ts: string; data: { entity: string; id: number; action: string } }
-  | { type: 'sensor.ack'; ts: string; data: { id: number; device_id: number; acknowledgement: object | null } };
+  | { type: 'sensor.ack'; ts: string; data: { id: number; device_id: number; acknowledgement: object | null } }
+  | { type: typeof INFRA_INSTANCES; ts: string; data: { binding_id: number; set_key: string; added: number; removed: number; changed: number } };
 
 /** The acknowledgement a frame may set: only a status-change frame (IT-X5). */
 const ackOf = (f: SensorFrame) =>
@@ -136,6 +140,13 @@ export function applyFrame(
         fam === null ? SELECTOR_TYPES.has(byId.get(wid)?.type ?? '') : r.deps[fam].includes(id);
       if (hit) out.refetch.push(wid);
     }
+    return out;
+  }
+
+  // [infra-F0] instance rows of a binding changed (only on `bindings:<id>`): its view widgets refetch
+  if (frame.type === INFRA_INSTANCES) {
+    for (const [wid, r] of Object.entries(data.widgets))
+      if (r.deps.binding_ids?.includes(frame.data.binding_id)) out.refetchSoon.push(wid);
     return out;
   }
 

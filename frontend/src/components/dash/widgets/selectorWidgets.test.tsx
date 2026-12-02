@@ -355,3 +355,39 @@ describe('[dash-D1] chart', () => {
     expect(screen.getAllByTestId('dash-widget')[1].textContent).not.toContain('canvas');
   });
 });
+
+describe('[infra-F0] F0-06 table over a template view', () => {
+  it('renders the ViewPage (view columns, LTR numbers, the row-cap mark)', async () => {
+    const page = {
+      binding_id: 1,
+      template: 'qa_appliance',
+      view: 'volumes',
+      title: { en: 'Volumes', he: 'כרכים' },
+      columns: [
+        { field: 'label', title: { en: 'Volume', he: 'כרך' }, address: false },
+        { field: 'channel.used_pct', title: { en: 'Used', he: 'בשימוש' }, address: false },
+        { field: 'device', title: { en: 'Appliance', he: 'מכשיר' }, address: true },
+      ],
+      rows: [
+        { instance_id: 6, device_id: 1, cells: { label: 'archive', 'channel.used_pct': 4.8, device: 'qa-app' }, status: 'up', since: null },
+        { instance_id: 7, device_id: 1, cells: { label: 'scratch', 'channel.used_pct': null, device: null }, status: null, since: null },
+      ],
+      total: 2,
+      capped: true,
+      next_cursor: null,
+      prev_cursor: null,
+    };
+    show(
+      <DashWidgetView
+        widget={mkWidget('t', 'table', 0, 0, 12, 4, { bind: { view: { template: 'qa_appliance', view: 'volumes', scope: { var: 'app' } } } })}
+        result={ok(page as never)}
+        ctx={ctx()}
+      />,
+    );
+    const rows = await screen.findAllByTestId('view-row');
+    expect(rows).toHaveLength(2);
+    expect(within(rows[0]).getByText('4.8').closest('bdi')?.getAttribute('dir')).toBe('ltr');
+    expect(screen.getByTestId('view-capped')).toBeTruthy();
+    expect(screen.getByText('Volume')).toBeTruthy();
+  });
+});

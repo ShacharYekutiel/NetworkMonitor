@@ -50,8 +50,18 @@ function VarPicker({
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const tree = useTree();
-  const options = tree.data ? variableOptions(tree.data.groups, v) : [];
+  const options = tree.data && v.type !== 'binding' ? variableOptions(tree.data.groups, v) : [];
   const label = l10n(v.label, i18n.language);
+  // [infra-F0] a binding variable: the bound device's name from the data answer. READING (reported):
+  // no endpoint lists the bindings of a template, so there is nothing to choose from yet.
+  if (v.type === 'binding')
+    return (
+      <Field label={<span dir="auto">{label}</span>}>
+        <span className="block py-2 text-sm" data-testid={`dash-var-${v.key}`}>
+          {resolved?.name ? <bdi dir="auto">{resolved.name}</bdi> : <span className="text-ink-muted">{ti('dash.vars.choose')}</span>}
+        </span>
+      </Field>
+    );
   const missing = value !== null && !options.some((o) => o.id === value);
   const gone = resolved && value !== null && resolved.id === value && !resolved.exists;
   return (
@@ -97,7 +107,7 @@ export function VariablesBar({
 }) {
   const ti = useInfraT();
   const [open, setOpen] = useState(false);
-  const shown = variables.filter((v) => v.type !== 'binding');
+  const shown = variables;
   if (!shown.length) return null;
   const pickers = shown.map((v) => (
     <VarPicker
