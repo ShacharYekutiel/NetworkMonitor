@@ -226,22 +226,31 @@ async def ingest_status(user: Viewer, rt: RT) -> dict:
 async def unknown_sources(
     _: Viewer, rt: RT, session: DB, days: int = Query(default=7, ge=1, le=30)
 ) -> dict:
+    """Senders that are not a device: stored messages without a device (policy `store`) and,
+    [1.8.1], senders whose messages were dropped (policy `drop`, `ingest_dropped_sources`:
+    counts and first / last seen only, never content). One item per address."""
     since = rt.clock.now() - timedelta(days=days)
     rows = (
         await session.execute(
             text(
                 """
-                SELECT ip, sum(sc) AS syslog_count, sum(tc) AS trap_count, max(last) AS last_seen,
+                SELECT ip, sum(sc) AS syslog_count, sum(tc) AS trap_count,
+                       sum(dsc) AS dropped_syslog_count, sum(dtc) AS dropped_trap_count,
+                       max(last) AS last_seen, min(first) AS first_seen,
                        (SELECT m.hostname FROM syslog_messages m
                         WHERE m.source_ip = u.ip AND m.device_id IS NULL AND m.time >= :since
                         ORDER BY m.time DESC LIMIT 1) AS last_hostname
                 FROM (
-                    SELECT source_ip AS ip, count(*) AS sc, 0 AS tc, max(time) AS last
+                    SELECT source_ip AS ip, count(*) AS sc, 0 AS tc, 0 AS dsc, 0 AS dtc,
+                           max(time) AS last, min(time) AS first
                     FROM syslog_messages WHERE device_id IS NULL AND time >= :since
                     GROUP BY source_ip
                     UNION ALL
-                    SELECT source_ip, 0, count(*), max(time)
+                    SELECT source_ip, 0, count(*), 0, 0, max(time), min(time)
                     FROM traps WHERE device_id IS NULL AND time >= :since GROUP BY source_ip
+                    UNION ALL
+                    SELECT source_ip, 0, 0, syslog_count, trap_count, last_seen, first_seen
+                    FROM ingest_dropped_sources WHERE last_seen >= :since
                 ) u GROUP BY ip ORDER BY last_seen DESC LIMIT 200
                 """
             ),
@@ -249,21 +258,34 @@ async def unknown_sources(
         )
     ).all()
     ignored = rt.ingest.ignored
+    devices = rt.ingest.smap.by_ip  # a dropped sender that became a device is not listed
     from netmon.ingest.attribution import in_networks
 
-    return {
-        "items": [
+    items = []
+    for r in rows:
+        ip = str(r.ip).split("/", 1)[0]
+        dsc, dtc = int(r.dropped_syslog_count or 0), int(r.dropped_trap_count or 0)
+        if ip in devices:
+            dsc = dtc = 0
+        sc, tc = int(r.syslog_count or 0), int(r.trap_count or 0)
+        if not (sc or tc or dsc or dtc):
+            continue
+        items.append(
             {
-                "source_ip": str(r.ip).split("/", 1)[0],
-                "syslog_count": int(r.syslog_count or 0),
-                "trap_count": int(r.trap_count or 0),
+                "source_ip": ip,
+                "syslog_count": sc,
+                "trap_count": tc,
+                "first_seen": iso(r.first_seen),
                 "last_seen": iso(r.last_seen),
                 "last_hostname": r.last_hostname or "",
-                "ignored": in_networks(str(r.ip).split("/", 1)[0], ignored),
+                "ignored": in_networks(ip, ignored),
+                # [1.8.1] messages of this sender were dropped (policy `drop`)
+                "dropped": bool(dsc or dtc),
+                "dropped_syslog_count": dsc,
+                "dropped_trap_count": dtc,
             }
-            for r in rows
-        ]
-    }
+        )
+    return {"items": items}
 
 
 @router.post("/api/ingest/unknown-sources/assign", dependencies=INGEST)
@@ -292,6 +314,11 @@ async def assign_source(body: AssignSourceIn, _: Admin, rt: RT, session: DB, ctx
     await session.commit()
     rt.config_changed("device", d.id, "updated")
     await rt.ingest.rebuild_sources()
+    # [1.8.1] a dropped sender is resolved like the stored case (its rows leave the list)
+    try:
+        await rt.ingest.dropped.resolve([body.source_ip])
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Cannot resolve the dropped sender %s: %s", body.source_ip, exc)
     rt.spawn(reattribute(rt, body.source_ip, d.id))
     return {"device_id": d.id, "source_addresses": new, "reassigning": True}
 

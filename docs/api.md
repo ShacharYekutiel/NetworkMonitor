@@ -1687,15 +1687,27 @@ type IngestStatus = { receivers: ReceiverStatus[]; counters_since: string;
   tcp_connections: number; nat_suspected: boolean; nat_address: string | null;
   v3_failures: { time: string; source_ip: string; engine_id: string; username: string; reason: string }[];   // admins only, else []
   forwarders: ForwarderStatus[];                            // admins only, else []
-  trgm: boolean; timescale: boolean };
-type UnknownSource = { source_ip: string; syslog_count: number; trap_count: number; last_seen: string;
-  last_hostname: string; ignored: boolean };
+  trgm: boolean; timescale: boolean;
+  // [1.8.1] the unknown-source policy and the senders whose messages it drops (any viewer).
+  // dropped_senders / _24h: rows of the dropped-sender list (all / last_seen within 24 h), as of the
+  // last flush (<= 10 s old); pending: senders noted in memory since then; evicted: senders pushed out
+  // of the in-memory set by the cap before a flush (since start). The number of dropped messages is
+  // counters.{trap,syslog}.dropped.unknown_source.
+  unknown_sources: { policy: "store" | "drop"; dropped_senders: number; dropped_senders_24h: number;
+    pending: number; max_senders: number; evicted: number } };
+type UnknownSource = { source_ip: string;
+  syslog_count: number; trap_count: number;        // STORED messages without a device in the window
+  first_seen: string; last_seen: string;           // over stored and dropped messages ([1.8.1] first_seen)
+  last_hostname: string;                           // from the newest stored syslog message; "" when none
+  ignored: boolean;
+  // [1.8.1] policy "drop": messages of this sender were dropped (sender recorded, content never kept)
+  dropped: boolean; dropped_syslog_count: number; dropped_trap_count: number };
 ```
 | Method & path | Role | Request | Response |
 |---|---|---|---|
 | `GET /api/ingest/status` | viewer | — | `IngestStatus` |
-| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc) |
-| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. |
+| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc; one item per address). **[1.8.1]** Also lists senders whose messages were dropped by `ingest_unknown_sources = "drop"` (`dropped: true`, `dropped_*_count`, `first_seen` / `last_seen`; `syslog_count` / `trap_count` 0 and `last_hostname` "" unless messages of it were also stored). An address that is a device source is not listed. |
+| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. **[1.8.1]** Works the same for a dropped sender: its dropped-sender entry is removed and its next messages are stored for the device (dropped messages cannot be recovered). |
 | `POST /api/ingest/forwarders/test` | admin | `{"target_id": "a1b2c3"}` or `{"target": SiemTarget}` (unsaved) | `200 {"ok": true, "message": "sent"}`; `502 forward_error` |
 
 "Ignore source" is `PUT /api/settings {"ingest_ignored_sources": [...]}` (the UI appends).
@@ -4864,7 +4876,8 @@ known token instead (then it is not printed or written). Order: `409 setup_alrea
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `login_user_slowdown_after` | int 0–1000 | `5` | failed logins per user name (any address) in 15 min before the slowdown; `0` = off |
-| `ingest_unknown_sources` | `"store"` \| `"drop"` | **changed**: `"drop"` for a new installation | syslog / traps from an address that is not a device. An upgraded installation keeps `"store"` (migration 0028). The Unknown sources page still lists dropped senders, so one can be assigned to a device. |
+| `ingest_unknown_sources` | `"store"` \| `"drop"` | **changed**: `"drop"` for a new installation | syslog / traps from an address that is not a device. An upgraded installation keeps `"store"` (migration 0028). With `"drop"` the messages are not stored, but each sender is recorded (address, first / last seen, number of dropped syslog messages and traps; never the content) and listed by `GET /api/ingest/unknown-sources` with `dropped: true`, so it can be assigned to a device; `GET /api/ingest/status` → `unknown_sources` counts them. Switching to `"store"` keeps the recorded senders listed (until they expire) and stores the next messages; switching to `"drop"` deletes nothing. |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | **[1.8.1]** at most this many dropped senders are recorded (anyone can send UDP from any spoofed address, so the list is bounded); the least recently seen is removed first; `0` = record none. Entries expire after the longer of `trap_retention_days` / `syslog_retention_days` without a message, and when the address becomes a device source. |
 | `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
 | `egress_allow_loopback_auto` | `{ "at": string; "targets": { "kind": "smtp" \| "ldap" \| "siem"; "host": string }[] } \| null` | `null` | **read-only** (ignored on PUT; admin-only like every key here): written by migration 0028 in the same step that turns `egress_allow_loopback` on — `at` = the upgrade time (ISO, UTC), one entry per target found on this server, `host` = `host:port` as configured (`[v6]:port`; user info stripped, never a secret). `null` on a new installation and on an upgrade that did not need it; cleared to `null` whenever an admin saves `egress_allow_loopback` (either value). The Security card shows the notice while it is set and the setting is on |
 

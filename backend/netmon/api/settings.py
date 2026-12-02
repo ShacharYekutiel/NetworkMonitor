@@ -164,6 +164,7 @@ INGEST_PLAIN_KEYS = (
     "syslog_retention_days",
     "trap_community_check",
     "ingest_unknown_sources",
+    "ingest_dropped_sources_max",  # [1.8.1]
     "ingest_ignored_sources",
     "flap_threshold",
     "flap_window_min",
@@ -347,6 +348,7 @@ async def _apply_2b3_ingest(rt: RT, before: dict, after: dict) -> None:
             "trap_communities",
             "trap_v3_users",
             "ingest_unknown_sources",
+            "ingest_dropped_sources_max",  # [1.8.1]
             "ingest_ignored_sources",
             "trap_collapse_enabled",
             "trap_collapse_oids",

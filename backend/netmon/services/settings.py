@@ -68,6 +68,11 @@ DEFAULTS: dict[str, Any] = {
     # [1.8.1] new installations drop syslog / traps from addresses that are not a device;
     # migration 0028 stores "store" (the earlier default) for an existing installation
     "ingest_unknown_sources": "drop",
+    # [1.8.1] at most this many senders of dropped unknown-source messages are listed (the
+    # table `ingest_dropped_sources` and the in-memory pending set): anyone can send UDP with
+    # any (spoofed) source address, so the list must not grow without bound; the least
+    # recently seen sender is evicted first; 0 = do not record dropped senders
+    "ingest_dropped_sources_max": 1000,
     "ingest_ignored_sources": [],
     # [1.2.1] repetitive traps: keep only the newest N per source and OID (OFF by default)
     "trap_collapse_enabled": False,
@@ -320,6 +325,7 @@ def ingest_settings_out(values: dict[str, Any]) -> dict[str, Any]:
             "trap_communities_count": len(values.get("trap_communities") or []),
             "trap_v3_users": users,
             "ingest_unknown_sources": values["ingest_unknown_sources"],
+            "ingest_dropped_sources_max": int(values.get("ingest_dropped_sources_max", 1000)),
             "ingest_ignored_sources": list(values.get("ingest_ignored_sources") or []),
             "trap_collapse_enabled": bool(values.get("trap_collapse_enabled", False)),
             "trap_collapse_oids": list(values.get("trap_collapse_oids") or []),

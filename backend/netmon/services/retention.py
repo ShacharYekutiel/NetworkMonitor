@@ -147,6 +147,15 @@ async def delete_old_ingest(rt: Runtime, table: str, days: int, batch: int = BAT
 
 async def _run_2b3_ingest(rt: Runtime, cfg: dict) -> dict[str, int]:
     out = {"traps": 0, "syslog": 0}
+    # [1.8.1] dropped unknown senders: kept as long as the longer of the two message retentions
+    # (a plain table in both modes, so also when Timescale policies drop the message chunks)
+    try:
+        from netmon.ingest.dropped import delete_old as delete_old_dropped
+
+        days = max(int(cfg["trap_retention_days"]), int(cfg["syslog_retention_days"]))
+        out["dropped_senders"] = await delete_old_dropped(rt, days)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Dropped-sender retention failed: %s", exc)
     if rt.timescale_enabled and getattr(rt, "ingest_retention_policy_ok", False):
         return out  # Timescale retention policies drop old chunks
     try:

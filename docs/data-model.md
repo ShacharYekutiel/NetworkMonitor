@@ -6292,7 +6292,8 @@ the log.
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `login_user_slowdown_after` | int 0–1000 | `5` | `netmon.services.security`; failed password logins per user name (any address) in 15 min before attempts for it are slowed down (one at a time, 1 s doubling to 10 s); `0` = off. In memory (one process), like the other login throttles. |
-| `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing) |
+| `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing). With `drop` the senders (not the messages) are recorded in `ingest_dropped_sources` (migration 0030) |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | cap of `ingest_dropped_sources` rows and of the in-memory pending set (least recently seen evicted first); `0` = record none. Reason: the receive path is reachable by any UDP sender with any source address |
 | `egress_allow_loopback` | bool | `false` | unchanged default; now also covers SMTP, AD, SIEM targets and the Telegram API base |
 | `secrets_plaintext_removed` | bool | `true` after 0028 | `true` = every secret is stored encrypted only (the default from 1.8.1); `false` only after `netmon secrets restore-plaintext` |
 | `egress_allow_loopback_auto` | object \| null | `null` | read-only; `{"at": ISO UTC, "targets": [{"kind": "smtp"\|"ldap"\|"siem", "host": "host:port"}]}` written by 0028 when it turns `egress_allow_loopback` on (user info stripped, no secrets); set to `null` by `PUT /api/settings` whenever `egress_allow_loopback` is saved |
@@ -6332,6 +6333,40 @@ schema change; plain SQL / Python on `settings` and the secret columns, the same
    holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.
 
 `downgrade()`: nothing (1.8.0 reads the encrypted copies and honours the rows as written).
+
+## [1.8.1] Dropped unknown senders: table `ingest_dropped_sources` (migration `0030`)
+
+With `ingest_unknown_sources = "drop"` a syslog message or trap from an address that is not a device is not stored
+(counted as `unknown_source`), but its **sender** is recorded so the Unknown sources list can show it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `source_ip` | inet PK | the packet's source address (one row per address: the dimension of the Unknown sources list) |
+| `first_seen` | timestamptz NOT NULL | first dropped message (receive time) |
+| `last_seen` | timestamptz NOT NULL | newest dropped message; index `ingest_dropped_sources_last_seen` |
+| `syslog_count` | bigint NOT NULL DEFAULT 0 | dropped syslog messages |
+| `trap_count` | bigint NOT NULL DEFAULT 0 | dropped traps |
+
+Nothing of the content is kept (no payload, community, user name, hostname). Plain table in both database modes.
+
+Rules (`netmon.ingest.dropped`):
+- **Write path.** The receive path only updates an in-memory set (no I/O); every 10 s (and when the ingest stops)
+  all pending senders are written in one upsert (`first_seen` = least, `last_seen` = greatest, counts added), then
+  the table is trimmed to `ingest_dropped_sources_max` rows (oldest `last_seen` removed first). The in-memory set has
+  the same cap (least recently seen evicted). Counts noted since the last flush are lost on a crash (not on a stop).
+- **Noise.** Only messages that decoded as a valid syslog message / trap reach this step (after the ignore list, the
+  rate limits and the trap community check); unspecified, multicast and reserved / broadcast source addresses are
+  not recorded.
+- **Expiry.** The daily retention deletes rows whose `last_seen` is older than the longer of `trap_retention_days`
+  and `syslog_retention_days` (also in Timescale mode).
+- **Resolved.** When an address becomes a device source (assigned on the Unknown sources page, a device's host or
+  additional source address), its row is deleted (at the source-map rebuild and by the assign call) and the next
+  messages are stored for the device.
+- **Policy switch.** `drop` → `store` keeps the rows (listed until they expire, next to the stored messages);
+  `store` → `drop` deletes no stored message. With `store` (an upgraded installation) nothing is written here.
+
+Migration `0030` (`backend/netmon/migrations/versions/0030_dropped_sources.py`, `down_revision = "0029"`):
+`CREATE TABLE IF NOT EXISTS` + index, idempotent; `downgrade()` drops the table.
 
 ## [1.8.1] Important port: automatic interface sensor
 
