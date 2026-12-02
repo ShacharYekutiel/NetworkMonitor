@@ -44,11 +44,20 @@ API details: [api.md § 1.8.1](api.md#181-release-181-contract-security-hardenin
 
 ## New installations
 
-The setup page asks for the setup token. Find it in:
-- Docker: `docker logs <container>` (line *Initial setup is waiting for its first administrator*), or the file
-  `setup-token` in the data volume;
-- Linux service: `journalctl -u netmon`, or `/var/lib/netmon/setup-token`;
-- Windows service: the service log, or `C:\ProgramData\NetworkMonitor\setup-token`.
+The setup page asks for the setup token. Find it in (log line *Initial setup is waiting for its first administrator*):
+- Docker: `docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token`, or
+  `docker compose -f deploy/docker-compose.yml logs netmon | grep 'setup token'` (file `/data/setup-token` in the
+  volume `netmon_netmon-data`);
+- Production server: `cd /opt/netmon/deploy/production && sudo docker compose --env-file release.env exec netmon cat /data/setup-token`
+  (`bootstrap.sh` prints it);
+- Linux service: `sudo cat /var/lib/netmon/setup-token`, or `sudo journalctl -u netmon | grep 'setup token'`
+  (`install.sh` prints the command);
+- Windows service: `Get-Content "$env:ProgramData\NetworkMonitor\setup-token"` (elevated), or
+  `C:\ProgramData\NetworkMonitor\logs\service.log` (`install.ps1` prints the path).
+
+Automated installations preset it: `NETMON_SETUP_TOKEN=<value>` in `deploy/.env` (Docker) or
+`/etc/netmon-gitops/app.env` (production server), `install.sh --setup-token <value>`, `install.ps1 -SetupToken <value>`.
+Details: [deploy/README.md](../deploy/README.md#first-run-the-setup-token-181).
 
 ## Syslog over TCP
 

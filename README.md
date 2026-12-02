@@ -19,7 +19,8 @@ through a WebSocket, and the UI comes in English and Hebrew (RTL).
 **Docker (recommended)**
 ```bash
 docker compose -f deploy/docker-compose.yml up -d
-# open http://<server>:8080 and complete the setup wizard
+# open http://<server>:8080 and complete the setup wizard; it asks for the one-time setup token:
+docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token
 ```
 Behind a firewall that inspects HTTPS (build fails with `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` or
 `SELF_SIGNED_CERT_IN_CHAIN`): put your organisation's root CA into [`deploy/certs/`](deploy/certs/README.md) and
@@ -36,6 +37,9 @@ powershell -ExecutionPolicy Bypass -File .\deploy\windows\install.ps1
 ```
 
 Either way, the app listens on port **8080**. The health check is at `http://<server>:8080/api/health`.
+On first visit the setup wizard asks for a one-time setup token: `sudo cat /var/lib/netmon/setup-token` (Linux),
+`Get-Content "$env:ProgramData\NetworkMonitor\setup-token"` (Windows, elevated). Details, and how to preset it for
+automated installs: [deploy/README.md](deploy/README.md#first-run-the-setup-token-181).
 
 The docs are in [`docs/`](docs/):
 - [architecture](docs/architecture.md)
@@ -71,7 +75,19 @@ docker compose -f deploy/docker-compose.yml up -d
 
 </div>
 
-אחר כך פתחו את `http://<server>:8080` והשלימו את אשף ההתקנה.
+אחר כך פתחו את `http://<server>:8080` והשלימו את אשף ההתקנה. האשף מבקש קוד התקנה חד-פעמי:
+
+<div dir="ltr">
+
+```bash
+docker compose -f deploy/docker-compose.yml exec netmon cat /data/setup-token
+```
+
+</div>
+
+בלינוקס: <span dir="ltr">`sudo cat /var/lib/netmon/setup-token`</span>; ב-Windows ‏(PowerShell כמנהל):
+<span dir="ltr">`Get-Content "$env:ProgramData\NetworkMonitor\setup-token"`</span>. פרטים וקביעה מראש להתקנה
+אוטומטית: [deploy/README.md](deploy/README.md).
 
 מאחורי חומת אש שבודקת HTTPS (הבנייה נכשלת עם `UNABLE_TO_GET_ISSUER_CERT_LOCALLY` או
 `SELF_SIGNED_CERT_IN_CHAIN`): שימו את תעודת ה-CA הראשית של הארגון בתיקייה [`deploy/certs/`](deploy/certs/README.md)

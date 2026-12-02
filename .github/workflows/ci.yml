@@ -141,7 +141,13 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Validate compose file
-        run: $COMPOSE config -q
+        run: |
+          set -eu
+          $COMPOSE config -q
+          # [1.8.1] NETMON_SETUP_TOKEN (deploy/.env) reaches the app for automated installs;
+          # unset it stays empty (= the server generates /data/setup-token, tested below)
+          NETMON_SETUP_TOKEN=ci-preset-check $COMPOSE config | grep -q 'NETMON_SETUP_TOKEN: ci-preset-check'
+          $COMPOSE config | grep -qE 'NETMON_SETUP_TOKEN: ("")?$'
 
       - name: Build image
         run: $COMPOSE build --pull
@@ -187,16 +193,25 @@ jobs:
 
       - name: Smoke test
         run: |
+          set -eu
           curl -fsS http://localhost:8080/api/setup/status | tee setup.json; echo
-          python3 -c 'import json; assert json.load(open("setup.json"))["setup_required"] is True'
+          # [1.8.1] protection ON by default: the setup page asks for the one-time setup token
+          python3 -c 'import json; s = json.load(open("setup.json")); assert s == {"setup_required": True, "setup_token_required": True}, s'
           # The SPA is served at / and as the fallback for client-side routes.
           curl -fsS http://localhost:8080/ | grep -qi '<div id="root"'
           curl -fsS http://localhost:8080/some/client/route | grep -qi '<div id="root"'
-          # Complete the setup wizard through the API (creates the first admin, sets the cookie).
-          curl -fsS -c cookies.txt -X POST -H 'Content-Type: application/json' \
-            -d '{"username":"admin","password":"ci-Secret-123","email":null,"language":"en"}' \
-            http://localhost:8080/api/setup; echo
-          curl -fsS http://localhost:8080/api/setup/status | grep -q '"setup_required":false'
+          # [1.8.1] The token file in the data volume: owner-only, owned by the app user, and
+          # the log line that tells the operator where it is (the value itself is masked below).
+          for _ in $(seq 30); do $COMPOSE exec -T netmon test -s /data/setup-token && break; sleep 1; done
+          test "$($COMPOSE exec -T netmon stat -c '%a %u' /data/setup-token)" = "600 10001"
+          $COMPOSE logs netmon | grep -q 'Initial setup is waiting for its first administrator.*/data/setup-token'
+          # Complete the setup wizard through the API as an operator does: token read from
+          # /data/setup-token (docs: deploy/README.md), refused without / with a wrong token,
+          # accepted with it; afterwards the file is gone and a second setup answers 409.
+          # shellcheck disable=SC2086 # $COMPOSE is a command line (word splitting wanted)
+          .github/scripts/setup-admin.sh http://localhost:8080 cookies.txt -- \
+            $COMPOSE exec -T netmon cat /data/setup-token
+          $COMPOSE exec -T netmon test ! -e /data/setup-token
           # Unknown API paths return the JSON error envelope, never index.html.
           test "$(curl -s -o err.json -w '%{http_code}' -b cookies.txt http://localhost:8080/api/does-not-exist)" = 404
           grep -q '"code":"not_found"' err.json
@@ -312,6 +327,11 @@ jobs:
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/health
           # Same DB password (init keeps it) and the admin created above still exists.
           curl -fsS http://localhost:8080/api/setup/status | grep -q '"setup_required":false'
+          # [1.8.1] no setup token comes back once an administrator exists
+          $COMPOSE exec -T netmon test ! -e /data/setup-token
+          if $COMPOSE logs netmon | grep -q 'Initial setup is waiting'; then
+            echo "::error::setup token announced again after the setup"; exit 1
+          fi
           # [2b-3] The feature toggles survive the restart: the receivers listen again.
           python3 .github/scripts/ingest-check.py listening
           # [3] Same for the flow receivers.
@@ -413,9 +433,13 @@ jobs:
           test "$($PCOMPOSE exec -T netmon id -u)" = 10001
           # setup, ICMP, SSH, Kerberos, traps / syslog / flows on the standard ports
           rm -f cookies.txt
-          curl -fsS --cacert ca.pem -c cookies.txt -X POST -H 'Content-Type: application/json' \
-            -d '{"username":"admin","password":"ci-Secret-123","email":null,"language":"en"}' \
-            "$B/api/setup" >/dev/null
+          # [1.8.1] setup token from /data/setup-token of the production container (read-only
+          # root, hardened); docs/production.md "First administrator".
+          for _ in $(seq 30); do $PCOMPOSE exec -T netmon test -s /data/setup-token && break; sleep 1; done
+          test "$($PCOMPOSE exec -T netmon stat -c '%a %u' /data/setup-token)" = "600 10001"
+          # shellcheck disable=SC2086 # $COMPOSE is a command line (word splitting wanted)
+          .github/scripts/setup-admin.sh --cacert ca.pem "$B" cookies.txt -- \
+            $PCOMPOSE exec -T netmon cat /data/setup-token
           # details need a session; before setup every /api/* answers 403 setup_required instead
           test "$(curl -s --cacert ca.pem -o /dev/null -w '%{http_code}' "$B/api/health/details")" = 401
           curl -fsS --cacert ca.pem -b cookies.txt -X POST -H 'Content-Type: application/json' \

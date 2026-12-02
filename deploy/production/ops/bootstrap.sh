@@ -243,7 +243,9 @@ cat <<EOF
  NetworkMonitor is running:   https://$NETMON_FQDN/
 
  >>> Open it NOW and complete the setup wizard (the first user becomes admin). <<<
- Until the wizard is done, anyone who reaches the page can create the admin account.
+ The setup page asks for a one-time setup token (deleted after the setup). Show it with:
+   cd $NETMON_PROD_DIR && sudo docker compose --env-file release.env exec netmon cat /data/setup-token
+ (also in: sudo docker compose --env-file release.env logs netmon | grep 'setup token').
 
  The certificate is temporary (self-signed) until you install the CA-signed one:
    cd $NETMON_PROD_DIR
