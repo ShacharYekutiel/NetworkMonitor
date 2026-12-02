@@ -30,6 +30,9 @@ SESSION_SETUP_ALLOWED = frozenset(
     }
 )
 BACKUP_PREFIXES = ("display ", "show ", "/export", 'clish -c "show ')
+# [1.8.1] backup commands allowed only as this exact string (no prefix, no arguments): Cumulus
+# Linux NVUE "nv config show" (owner decision; any other "nv ..." command is rejected)
+BACKUP_EXACT = frozenset({"nv config show"})
 FORBIDDEN_CHARS = (";", "|", "&", ">", "<", "`", "$(", "\n", "\r")
 FORBIDDEN_FIRST_WORDS = frozenset(
     {
@@ -152,8 +155,8 @@ def _first_word(cmd: str) -> str:
 
 
 def check_backup_command(cmd: Any, where: str) -> str:
-    """A backup command (or fallback): `display `, `show `, `/export` or `clish -c "show `,
-    no shell metacharacters, no forbidden first word."""
+    """A backup command (or fallback): `display `, `show `, `/export` or `clish -c "show `, or
+    exactly one of BACKUP_EXACT; no shell metacharacters, no forbidden first word."""
     if not isinstance(cmd, str) or not cmd.strip():
         raise DriverError(f"{where}: must be a non-empty string")
     if cmd != cmd.strip():
@@ -163,11 +166,13 @@ def check_backup_command(cmd: Any, where: str) -> str:
     for ch in FORBIDDEN_CHARS:
         if ch in cmd:
             raise DriverError(f"{where}: contains the forbidden sequence {ch!r}")
+    if cmd in BACKUP_EXACT:
+        return cmd
     low = cmd.lower()
     if not any(low.startswith(p) for p in BACKUP_PREFIXES) and low != "/export":
         raise DriverError(
             f"{where}: a backup command must start with 'display ', 'show ', '/export' or "
-            "'clish -c \"show '"
+            "'clish -c \"show ', or be exactly 'nv config show'"
         )
     if _first_word(cmd) in FORBIDDEN_FIRST_WORDS:
         raise DriverError(f"{where}: forbidden command {_first_word(cmd)!r}")

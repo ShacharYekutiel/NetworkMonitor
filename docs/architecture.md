@@ -1938,7 +1938,7 @@ Feature `config_backup`.
 #### 13.2.1 Scope and decisions
 - **SSH only.** Telnet is **not supported** (credentials in clear text on the wire; every device in the
   owner's estate speaks SSH). A device without SSH fails with `connect_refused` and the UI says so.
-- **Read-only:** a driver may contain only backup commands (show/display/export) and `session_setup` commands
+- **Read-only:** a driver may contain only backup commands (show/display/export, [1.8.1] the exact `nv config show`) and `session_setup` commands
   that change the **session** only (`screen-length disable`, `no page`, `terminal length 0`, `terminal width
   0`, `set clienv rows 0`, [1.8.1] Onyx `no cli session paging enable`). Driver validation (pure `validate_driver`, unit-tested) rejects any command whose
   first word is `save`, `write`, `commit`, `configure`, `config`, `conf`, `copy`, `delete`, `erase`, `reload`,

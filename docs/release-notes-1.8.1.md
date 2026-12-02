@@ -18,13 +18,14 @@ What they monitor: ping, system (uptime), CPU, memory, disk (Onyx, Cumulus), tem
 interface sensors as the other switch templates. Only standard MIBs are read; anything a switch does not answer is
 skipped when the template is applied, nothing fails.
 
-**Known limitation:** device identification does not yet class these switches as switches (most report a Linux
-identity, so the device type shows *server* or *unknown*; the suggested template is still the right one). For important ports, the port pages and the important-port sensors,
-set **Port inventory** to **On** in the device settings of each such switch.
+These switches are classed as **switches** when they are identified (also Cumulus and SONiC switches that report a
+generic Linux identity), so the port inventory, important ports and the important-port sensors work automatically.
 
-Config backup: read-only drivers for **Onyx** (`enable`, a session-only paging command, `show running-config`) and
-**SONiC** (`show runningconfiguration all`). Nothing on the switch is changed. Cumulus Linux has no backup driver
-yet. In SONiC backups, SNMP community names are not masked (they are keys of the JSON configuration).
+Config backup: a read-only driver for **Onyx** (`enable`, a session-only paging command, `show running-config`).
+Nothing on the switch is changed. SONiC and Cumulus Linux have no backup driver yet: their configuration output
+carries SNMP community names in a form the backup cannot mask yet, and a backup must never store them in clear
+text. (`nv config show`, the Cumulus command, is already accepted as an exact read-only command for a later
+driver.)
 
 **Not yet verified on real equipment.** The templates and drivers were written from vendor documentation without a
 switch to test on, and they are marked *unverified* in the product. On Cumulus Linux, LLDP neighbours (topology)

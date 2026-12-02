@@ -1,7 +1,7 @@
 # Mellanox / NVIDIA switch templates: sources and certainty
 
 Templates: `netmon/templates/library/mellanox/{mellanox_onyx,nvidia_cumulus,sonic}.yaml`.
-Config backup drivers: `netmon/configbackup/drivers/{mellanox_onyx,sonic}.yaml`.
+Config backup driver: `netmon/configbackup/drivers/mellanox_onyx.yaml` (SONiC and Cumulus: none, see below).
 Tests: `tests/test_mellanox_templates.py`.
 
 **None of this was checked against a real switch.** There was no device and no SNMP walk. Every
@@ -61,9 +61,18 @@ width / speed) is not monitored.
 | Onyx secrets: `snmp-server community`, `username <u> password <n> <hash>` | (b) | [X1] |
 | Onyx secrets: `key`, SNMPv3 `auth`/`priv` keys; error lines starting with `%` | (c) | — |
 | SONiC `show runningconfiguration all` | (b) | [S1] (`admin@sonic:~$ show runningconfiguration all`) |
-| SONiC secret keys (`passkey`, `*password*`, `*secret*`) | (c) | — |
-| SONiC community names are JSON keys of `SNMP_COMMUNITY`: not maskable per line | (c) | same limitation as the FortiGate driver |
-| Cumulus: **no driver**. NVUE `nv config show` [X1] is not an allowed backup command (allow-list: `show `/`display `/`/export`/`clish -c "show `), legacy releases need several `cat` commands of files [X1] | (b) | [X1] |
+| SONiC: SNMP community names are the keys of the `SNMP_COMMUNITY` table in the config_db JSON | (c) | config_db layout from memory |
+| Cumulus NVUE `nv config show` (now allowed as an exact command, owner decision) | (b) | [X1] |
+| Cumulus NVUE: the community is the key under `readonly-community:` (NVUE YAML mirrors the CLI path `nv set system snmp-server readonly-community <community> access <ip>` [C2]) | (c) inferred | — |
+
+**No SONiC and no Cumulus driver ships.** In both outputs an SNMP community string is a mapping *key*, not a
+value; the masking engine masks per line with regexes and cannot tell a community key from any other key
+(interface names, IP addresses) without knowing the parent block. A backup would store the community in
+clear text. Needed engine change (not done): an optional, fail-closed block rule per driver, e.g.
+`secret_keys_under: ['SNMP_COMMUNITY', 'readonly-community']`, applied in `normalize_output` before hashing:
+on a line whose key matches, remember its indentation and mask the key token of every line one level deeper
+until the indentation returns; if the parent key is followed by content on the same line (compact JSON / YAML
+flow style) mask the rest of that line. Needs a driver-schema key, validation and tests on real output.
 
 ## Sources
 
@@ -89,6 +98,7 @@ width / speed) is not monitored.
 - Onyx: MELLANOX-* tables (none cited with column layout here): per-module CPU / memory, the
   power-supply / fan tables, `mellanoxIfVPITable`. Whether HOST-RESOURCES, ENTITY-SENSOR and
   ENTITY-STATE answer at all.
+- Config backup for SONiC and Cumulus NVUE: needs the block masking above and a real config to test it.
 - Cumulus: CUMULUS-RESOURCE-QUERY-MIB (40310.1), CUMULUS-COUNTERS-MIB (40310.2) discard counters,
   PoE (40310.3). UCD-SNMP CPU / memory (1.3.6.1.4.1.2021.11 / .4) need a view change on the switch.
 - SONiC: the real sysObjectID; whether HOST-RESOURCES reflects the host or the container; the

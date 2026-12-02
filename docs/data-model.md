@@ -2261,6 +2261,22 @@ Confidence values for the converted vendor rows are the ones in the 2b-1 tables 
   `ArubaOS (MODEL: S2500-24P), Version 7.4` → switch. Class detection (§ Devices: inventory flags) uses the
   same rule.
 
+### [1.8.1] Mellanox / NVIDIA switches
+- **Vendor table additions:** `33049` → `mellanox` / `switch`, `40310` → `nvidia` / `switch` (Cumulus Linux's
+  default sysObjectID).
+- **New rule 9b** (after 9a, before rule 10; reported as rule 10, confidence high): sysDescr
+  `(?i)SONiC Software Version|\bSONiC\.\d` → `switch` / `sonic`; sysDescr `(?i)Cumulus Linux|\bSMP
+  Cumulus\b|-cl-\d+-(amd64|arm64|armhf)\b|\+cl\d+\.\d` → `switch` / `nvidia`. Both OSes may answer the Net-SNMP
+  Linux sysObjectID (`1.3.6.1.4.1.8072.3.2.10`), which rule 11 would class as `server`.
+- **Rule 10 exception for enterprise 33049:** only sysObjectIDs under `1.3.6.1.4.1.33049.1.1.1.` (MELLANOX-PRODUCTS-MIB
+  switchXFamily: every Ethernet and InfiniBand switch model) or a sysDescr matching `(?i)\bOnyx\b|MLNX-?OS|,SWv\d`
+  take rule 10. Other 33049 devices (UFM `.1.1.2`, NEO `.1.1.3` appliances) skip rule 10 and fall through to
+  rules 11/12 (class unchanged, vendor `mellanox`).
+- No model extraction (the model patterns read fingerprints only); the Onyx model is the last arc of the
+  sysObjectID, the SONiC model the `HwSku` in sysDescr.
+- Regression: `backend/tests/test_classification_golden.py` (559 inputs classified before this change: no class
+  or rule changes).
+
 ## [2b-2] New vendor templates
 
 All ship `verified: false`. Priority **50** (like the HPE templates; the enterprise/sysObjectID rules do not
@@ -3100,7 +3116,8 @@ regexes with single quotes, quote OIDs).
 **Allow-list of `session_setup` commands** (exact, case-insensitive): `screen-length disable`, `no page`, `terminal
 length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`, **[1.8.1]** `no cli session paging enable`
 (Onyx; the manual: "Configures CLI options for this session only"). **Backup commands** must start with
-`display `, `show `, `/export` or `clish -c "show ` and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
+`display `, `show `, `/export` or `clish -c "show `, or be **exactly** one of **[1.8.1]** `nv config show` (Cumulus
+Linux NVUE, owner decision; exact string, no arguments: every other `nv …` command is rejected), and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
 newline. Forbidden first words for any command (defence in depth): `save`, `write`, `commit`, `configure`,
 `config`, `conf`, `copy`, `delete`, `erase`, `reload`, `reboot`, `reset`, `system-view`, `undo`, `set`, `add`,
 `remove`, `/system`. Violations → the driver is rejected.
@@ -3143,7 +3160,6 @@ The other six drivers (values; full files ship in the repo):
 | `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). Not maskable per line: `config system snmp community` → `set name "<community>"` (context needed) |
 | `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|private-key\|auth-key\|psk)=("[^"]*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports) |
 | **[1.8.1]** `mellanox_onyx` (unverified) | templates `mellanox_onyx`; sysObjectID `1.3.6.1.4.1.33049.1.1.1.` | `'^\S{1,64} \[[^\[\]\r\n]{1,64}\] ?[#>] ?$\|^[\w.\-]{1,64} ?[#>] ?$'`; enable when `'>\s*$'` | `no cli session paging enable` | `show running-config` | `'^#+ ?Generated at '` | `'^\s*snmp-server community (\S+)'`, `'^\s*username \S+ password(?: \d+)? (\S+)'`, `'(?<![\w-])password(?: \d+)? (\S+)'`, `'(?<![\w-])key(?: \d+)? (\S+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(\S+)'` |
-| **[1.8.1]** `sonic` (unverified) | templates `sonic` (no sysObjectID: SONiC's is not documented) | — (exec) | — | `show runningconfiguration all` | — | `'"[A-Za-z_]*(?:passkey\|PASSKEY\|password\|PASSWORD\|secret\|SECRET)"\s*:\s*"([^"]*)"'`. Not maskable per line: SNMP community names are JSON keys of `SNMP_COMMUNITY` (context needed) |
 
 **`match_driver` vectors** (drivers above): device with template `hpe_comware` → `hpe_comware`; template
 `hpe_arubaos_switch` → `hpe_arubaos_switch`; no template, sysObjectID `1.3.6.1.4.1.25506.11.1.240` →

@@ -97,6 +97,45 @@ def test_not_identified(label: str, oid: str, descr: str) -> None:
     assert _suggest(oid, descr) not in IDS
 
 
+# ------------------------------------------------------------------ [1.8.1] classification
+CLASSES = {  # label -> (device_class, vendor)
+    "onyx SN2700 (synthetic descr)": ("switch", "mellanox"),
+    "onyx SN4600C, unknown descr": ("switch", "mellanox"),
+    "onyx model this release never heard of (synthetic OID)": ("switch", "mellanox"),
+    "mlnx-os InfiniBand SB7800": ("switch", "mellanox"),
+    "onyx outside the product arc, Onyx in sysDescr (synthetic)": ("switch", "mellanox"),
+    "cumulus 4.2.1 (sourced, Net-SNMP OID)": ("switch", "nvidia"),
+    "cumulus default sysObjectID (sourced OID, plain descr)": ("switch", "nvidia"),
+    "cumulus 5.x (synthetic descr)": ("switch", "nvidia"),
+    "sonic on SN2700 (sourced)": ("switch", "sonic"),
+    "sonic other vendor build (synthetic)": ("switch", "sonic"),
+}
+
+
+@pytest.mark.parametrize(("label", "oid", "descr", "want"), SAMPLES, ids=[s[0] for s in SAMPLES])
+def test_classified_as_switch(label: str, oid: str, descr: str, want: str) -> None:
+    c = classify_host(oid, descr, "sw1", [], False, [22, 443], True)
+    assert (c.device_class, c.vendor, c.confidence, c.classified_by) == (
+        *CLASSES[label],
+        "high",
+        "snmp",
+    )
+
+
+@pytest.mark.parametrize(("label", "oid", "descr"), NOT_OURS, ids=[s[0] for s in NOT_OURS])
+def test_not_classified_as_switch(label: str, oid: str, descr: str) -> None:
+    c = classify_host(oid, descr, "x", [], False, [22], True)
+    assert c.device_class == "server"
+    assert c.vendor == ("mellanox" if "33049" in oid else "linux")
+
+
+def test_neo_appliance_not_a_switch() -> None:
+    c = classify_host(
+        "1.3.6.1.4.1.33049.1.1.3.1", "Linux neo 5.4.0 x86_64", "neo", [], False, [], True
+    )
+    assert (c.device_class, c.vendor) == ("server", "mellanox")
+
+
 # ------------------------------------------------------------------ library / schema
 def test_templates_load_unverified_standard_mibs_only() -> None:
     templates, errors = load_dir(LIB, "builtin")
@@ -139,14 +178,32 @@ D = drivers.library().drivers
 
 def test_drivers_load_read_only() -> None:
     assert drivers.library().errors == []
-    onyx, sonic = D["mellanox_onyx"], D["sonic"]
-    assert (onyx.confidence, sonic.confidence) == ("unverified", "unverified")
+    onyx = D["mellanox_onyx"]
+    assert onyx.confidence == "unverified"
     assert onyx.mode == "shell" and onyx.enable is not None
     assert onyx.session_setup == ("no cli session paging enable",)
     assert [c.command for c in onyx.commands] == ["show running-config"]
-    assert sonic.mode == "exec" and [c.command for c in sonic.commands] == [
-        "show runningconfiguration all"
-    ]
+    # SONiC (config_db JSON) and Cumulus NVUE (YAML) print SNMP community names as keys, which
+    # the per-line masking cannot mask: no driver ships for them (fixtures/mellanox/README.md)
+    assert "sonic" not in D and "nvidia_cumulus" not in D
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["nv config apply", "nv config show -o json", "nv config show -o json; reboot",
+     "nv config show --color off", "nv set system hostname x", "nv config showx",
+     "nv config show ", " nv config show", "nv  config show", "NV config show", "nv config",
+     "nv show system", "nv config show | tee x", "nv config save", "nv unset system"],
+)  # fmt: skip
+def test_nvue_exact_match_only(cmd: str) -> None:
+    with pytest.raises(drivers.DriverError):
+        drivers.check_backup_command(cmd, "commands[0].command")
+
+
+def test_nvue_exact_command_allowed() -> None:
+    assert drivers.check_backup_command("nv config show", "c") == "nv config show"
+    with pytest.raises(drivers.DriverError):  # not a session command either
+        drivers.check_setup_command("nv config show", "session_setup[0]")
 
 
 @pytest.mark.parametrize(
@@ -164,7 +221,7 @@ def test_paging_allow_list_is_exact(setup: str) -> None:
         (["mellanox_onyx"], None, ("mellanox_onyx", "template")),
         ([], "1.3.6.1.4.1.33049.1.1.1.2410", ("mellanox_onyx", "sys_object_id")),
         ([], "1.3.6.1.4.1.33049.1.1.2.1", (None, None)),  # UFM appliance
-        (["sonic"], NET_SNMP_LINUX, ("sonic", "template")),
+        (["sonic"], NET_SNMP_LINUX, (None, None)),  # no SONiC driver
         ([], NET_SNMP_LINUX, (None, None)),
         (["nvidia_cumulus"], NET_SNMP_LINUX, (None, None)),  # no Cumulus driver
     ],
@@ -194,13 +251,6 @@ ONYX_RAW = (
     "snmp-server user mon v3 auth sha authkey1 priv aes-128 privkey1\r\n"
     "sw-1 [standalone: master] # "
 )
-# synthetic config_db excerpt
-SONIC_RAW = (
-    '{\n    "SNMP_COMMUNITY": {\n        "public": {\n            "TYPE": "RO"\n        }\n    },\n'
-    '    "TACPLUS_SERVER": {\n        "10.0.0.9": {\n            "passkey": "tacsecret"\n'
-    '        }\n    },\n    "SNMP_USER": {\n        "mon": {\n'
-    '            "SNMP_USER_AUTH_PASSWORD": "authpw"\n        }\n    }\n}\n'
-)
 
 
 def test_onyx_normalisation() -> None:
@@ -217,15 +267,6 @@ def test_onyx_normalisation() -> None:
     assert normalize.normalize([("show running-config", later)], D["mellanox_onyx"]).sha256 == (
         n.sha256
     )
-
-
-def test_sonic_normalisation() -> None:
-    n = normalize.normalize([("show runningconfiguration all", SONIC_RAW)], D["sonic"])
-    assert '"passkey": "<secret removed>"' in n.text
-    assert '"SNMP_USER_AUTH_PASSWORD": "<secret removed>"' in n.text
-    assert "tacsecret" not in n.text and "authpw" not in n.text
-    # documented limitation: the community name is a JSON key (not maskable per line)
-    assert '"public": {' in n.text
 
 
 # ------------------------------------------------------------------ simulated walks (SYNTHETIC)
