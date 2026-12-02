@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from netmon.runtime import Runtime
-from tests.conftest import make_device, make_sensor, requires_db
+from tests.conftest import default_group_id, make_device, make_sensor, requires_db
 from tests.test_dash_api import _create, mounted  # noqa: F401 - fixture used by `on`
 from tests.test_dash_api import on as _on_fixture  # noqa: F401 - the `on` fixture
 from tests.test_dash_data import W, _inventory, _set
@@ -295,3 +295,281 @@ async def test_export_of_deleted_target_and_visibility(
     assert exp["refs"] == {}
     # another user's personal dashboard: 404
     assert (await viewer.get(f"/api/dashboards/{d['id']}/export")).status_code == 404
+
+
+# ---------------------------------------------------------------- [infra-F0] IT-X13 bindings
+XFER_TEMPLATE = """
+schema: 2
+id: {tid}
+version: 1
+name: {{en: "{name}", he: "{name} he"}}
+priority: 0
+match: []
+requires: {{source: synthetic, feature: infra_servers}}
+params:
+  - {{key: inst, type: string, default: "", label: {{en: Instance}}}}
+instance_param: inst
+queries:
+  - {{id: rows, kind: synthetic, interval_s: 60, rows: 2, fields: 4}}
+sensors:
+  - id: health
+    name: {{en: Health}}
+    query: rows
+    channels: [{{key: v, from: f1}}]
+instance_sets:
+  - id: items
+    name: {{en: Items}}
+    query: rows
+    key: key
+    label: label
+    attributes: [f1]
+    max: 10
+    missing_policy: alert
+views:
+  - id: items
+    title: {{en: Items}}
+    set: items
+    columns: [{{field: label, title: {{en: Item}}}}]
+"""
+
+
+@pytest.fixture
+def xfer_templates(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    from netmon.templates import registry
+
+    monkeypatch.setenv("NETMON_LOAD_HARNESS", "1")
+    for tid, name in (("qa_xfer", "Transfer"), ("qa_other", "Other")):
+        (tmp_path / f"{tid}.yaml").write_text(XFER_TEMPLATE.format(tid=tid, name=name))
+    before = registry.current()
+    registry.install(registry.build(registry.BUILTIN_DIR, tmp_path))
+    assert {"qa_xfer", "qa_other"} <= set(registry.current().service_by_id)
+    try:
+        yield
+    finally:
+        registry.install(before)
+
+
+async def _binding(
+    rt: Runtime, admin: httpx.AsyncClient, device_id: int, tid: str = "qa_xfer", inst: str = ""
+) -> int:
+    rt.features.values["infra_servers"] = True
+    r = await admin.post(
+        f"/api/devices/{device_id}/bindings", json={"template_id": tid, "params": {"inst": inst}}
+    )
+    assert r.status_code == 201, r.text
+    return int(r.json()["id"])
+
+
+def _view_w(wid: str, y: int, scope: Any, template: str = "qa_xfer") -> dict[str, Any]:
+    return W(wid, "table", {"view": {"template": template, "view": "items", "scope": scope}}, y)
+
+
+def _ts_w(wid: str, y: int, scope: Any) -> dict[str, Any]:
+    bind = {"template_sensor": {"template": "qa_xfer", "sensor": "health", "scope": scope}}
+    return W(wid, "value", bind, y)
+
+
+BVAR = {"key": "b", "type": "binding", "label": "Server", "filter": {"template": "qa_xfer"}}
+
+
+async def test_binding_refs_round_trip(
+    rt: Runtime, app: Any, on: httpx.AsyncClient, xfer_templates: None
+) -> None:
+    admin = on
+    try:
+        dev = await make_device(admin, name="srv-a", host="10.1.1.1")
+        b0 = await _binding(rt, admin, dev["id"])
+        b1 = await _binding(rt, admin, dev["id"], inst="Main")
+        definition = {
+            "schema": 1,
+            "variables": [{**BVAR, "default": b1}],
+            "widgets": [
+                _view_w("t", 0, {"binding_id": b0}),
+                _ts_w("v", 2, {"var": "b"}),
+                W("x", "text", None, 4, markdown="no infra"),
+            ],
+        }
+        d = await _create(admin, "Infra", definition=definition)
+        exp = (await admin.get(f"/api/dashboards/{d['id']}/export")).json()
+        defn = exp["definition"]
+        # no binding / device id in the file: refs with the natural identity
+        assert set(defn["variables"][0]["default"]) == {"ref"}
+        assert set(defn["widgets"][0]["bind"]["view"]["scope"]["binding_id"]) == {"ref"}
+        assert not _ints_in([w["bind"] for w in defn["widgets"]])
+        assert sorted(exp["refs"].values(), key=lambda r: r["instance_key"]) == [
+            {
+                "kind": "binding",
+                "template": "qa_xfer",
+                "device": {"name": "srv-a", "host": "10.1.1.1"},
+                "instance_key": key,
+            }
+            for key in ("", "Main")
+        ]
+        assert not _ints_in(defn["variables"]) and not _ints_in(exp["refs"])  # no id at all
+        prev = (await _import(admin, exp)).json()
+        by_key = {x["wanted"]["instance_key"]: x for x in prev["refs"]}
+        assert by_key[""]["status"] == "matched" and by_key["Main"]["status"] == "matched"
+        assert by_key[""]["match"] == {"id": b0, "label": "srv-a / Transfer"}
+        assert by_key["Main"]["match"] == {"id": b1, "label": "srv-a / Transfer (Main)"}
+        assert by_key[""]["used_by"] == ["t"] and by_key["Main"]["used_by"] == ["v", "var:b"]
+        assert by_key[""]["reason"] is None
+        assert prev["templates"] == [
+            {
+                "template": "qa_xfer",
+                "name": {"en": "Transfer", "he": "Transfer he"},
+                "state": "available",
+                "widgets": ["t", "v"],
+            }
+        ]
+        assert prev["warnings"] == []
+        r = await _import(admin, exp, dry_run=False, digest=prev["digest"])
+        assert r.status_code == 201, r.text
+        assert r.json()["definition"] == d["definition"]  # re-mapped to the same bindings
+        # a deleted binding is exported as 0 (unresolved), as for every kind
+        r = await admin.delete(f"/api/bindings/{b0}", params={"sensors": "delete"})
+        assert r.status_code == 204, r.text
+        exp2 = (await admin.get(f"/api/dashboards/{d['id']}/export")).json()
+        assert [r["instance_key"] for r in exp2["refs"].values()] == ["Main"]
+        assert exp2["definition"]["widgets"][0]["bind"]["view"]["scope"]["binding_id"] == 0
+    finally:
+        rt.features.values.pop("infra_servers", None)
+
+
+async def test_binding_refs_unmatched_templates_and_states(
+    rt: Runtime, app: Any, on: httpx.AsyncClient, xfer_templates: None
+) -> None:
+    from netmon.dashboards import transfer
+    from netmon.dashboards.data.principal import Principal
+    from netmon.services.status import load_inventory
+
+    admin = on
+    try:
+        root = await default_group_id(admin)
+        root_name = next(
+            g["name"] for g in (await admin.get("/api/groups")).json()["items"] if g["id"] == root
+        )
+        srv = await make_device(admin, name="srv-a", host="10.1.1.1")
+        await _binding(rt, admin, srv["id"], inst="Main")
+        other_tpl = await _binding(rt, admin, srv["id"], tid="qa_other")
+        tw1 = await make_device(admin, name="twin", host="192.0.2.1")
+        tw2 = await make_device(admin, name="twin", host="192.0.2.2")
+        tb1 = await _binding(rt, admin, tw1["id"])
+        tb2 = await _binding(rt, admin, tw2["id"])
+        srv_ref = {"name": "srv-a", "host": "10.1.1.1"}
+
+        def bref(device: dict[str, Any], key: str) -> dict[str, Any]:
+            return {"kind": "binding", "template": "qa_xfer", "device": device, "instance_key": key}
+
+        file = {
+            "netmon_dashboard": 1,
+            "name": "Elsewhere",
+            "definition": {
+                "schema": 1,
+                "variables": [{**BVAR, "default": {"ref": "r3"}}],
+                "widgets": [
+                    _view_w("w1", 0, {"binding_id": {"ref": "r1"}}),
+                    _ts_w("w2", 2, {"binding_id": {"ref": "r2"}}),
+                    _view_w("w3", 4, {"binding_id": {"ref": "r4"}}),
+                    _view_w("w4", 6, {"group_id": {"ref": "r5"}}, template="qa_gone"),
+                    _ts_w("w5", 8, {"var": "b"}),
+                    W("w6", "text", None, 10, markdown="plain"),
+                ],
+            },
+            "refs": {
+                "r1": bref({"name": "nowhere", "host": None}, ""),
+                "r2": bref(srv_ref, "other"),
+                "r3": bref(srv_ref, "main"),  # case differs from "Main": a value, not a name
+                "r4": bref({"name": "twin", "host": None}, ""),
+                "r5": {"kind": "group", "path": [root_name]},
+            },
+        }
+        r = await _import(admin, file)
+        assert r.status_code == 200, r.text
+        prev = r.json()
+        st = {x["ref"]: x for x in prev["refs"]}
+        assert (st["r1"]["status"], st["r1"]["reason"]) == ("unresolved", "no_device")
+        assert (st["r2"]["status"], st["r2"]["reason"]) == ("unresolved", "not_bound")
+        assert (st["r3"]["status"], st["r3"]["reason"]) == ("unresolved", "not_bound")
+        assert st["r4"]["status"] == "ambiguous" and st["r4"]["reason"] is None
+        assert [c["id"] for c in st["r4"]["candidates"]] == [tb1, tb2]
+        assert st["r4"]["candidates"][0]["label"] == "twin / Transfer"
+        assert (st["r5"]["status"], st["r5"]["reason"]) == ("matched", None)
+        assert [st[k]["used_by"] for k in ("r1", "r2", "r3", "r4", "r5")] == [
+            ["w1"],
+            ["w2"],
+            ["w5", "var:b"],
+            ["w3"],
+            ["w4"],
+        ]
+        assert prev["templates"] == [
+            {"template": "qa_gone", "name": None, "state": "not_installed", "widgets": ["w4"]},
+            {
+                "template": "qa_xfer",
+                "name": {"en": "Transfer", "he": "Transfer he"},
+                "state": "available",
+                "widgets": ["w1", "w2", "w3", "w5"],
+            },
+        ]
+        assert prev["warnings"] == [
+            "3 widgets use bindings that could not be matched",
+            "1 widget uses templates not installed here",
+        ]
+        # mapping: a binding of another template / a missing binding -> 422 on the ref
+        for bad in (other_tpl, 999999):
+            r = await _import(
+                admin, file, dry_run=False, digest=prev["digest"], mapping={"r4": bad}
+            )
+            assert r.status_code == 422, bad
+            err = r.json()["error"]
+            assert err["code"] == "validation_error"
+            assert err["details"][0]["loc"] == ["body", "mapping", "r4"]
+        # a binding on a device the caller cannot see is not a valid target (kiosk principal)
+        async with rt.sessionmaker() as session:
+            inv = await load_inventory(session)
+            infra = await transfer.infra_for(session, rt, "he", True)
+        site = (await admin.post("/api/groups", json={"name": "Site", "parent_id": root})).json()
+        kiosk = Principal.for_kiosk(screen_id=1, scope_group_id=site["id"], show_addresses=True)
+        want = file["refs"]["r4"]
+        assert not transfer.valid_target(inv, kiosk, "binding", tb1, want, infra)
+        user = Principal("user", user_id=1, is_admin=True)
+        assert transfer.valid_target(inv, user, "binding", tb1, want, infra)
+        assert infra.template_name("qa_xfer") == "Transfer he"  # the caller's language
+        # apply with the pick; unresolved scope -> 0, unresolved binding default -> null
+        r = await _import(admin, file, dry_run=False, digest=prev["digest"], mapping={"r4": tb2})
+        assert r.status_code == 201, r.text
+        new = r.json()
+        ws = {w["id"]: w["bind"] for w in new["definition"]["widgets"]}
+        assert ws["w1"]["view"]["scope"] == {"binding_id": 0}
+        assert ws["w3"]["view"]["scope"] == {"binding_id": tb2}
+        assert new["definition"]["variables"][0]["default"] is None
+        data = (await admin.post(f"/api/dashboards/{new['id']}/data", json={})).json()
+        w = data["widgets"]
+        assert w["w1"]["state"] == "not_found" and w["w2"]["state"] == "not_found"
+        assert w["w4"]["state"] == "not_found"  # template not installed here
+        assert (w["w5"]["state"], w["w5"]["reason"]) == ("misconfigured", "variable_unset")
+        assert w["w3"]["state"] == "ok", w["w3"]
+
+        # every infra feature OFF: still matched (the binding exists), `feature_off`, and the
+        # import stores the dashboard; its widgets render unavailable / feature_off
+        rt.features.values.pop("infra_servers", None)
+        from netmon.dashboards.data.engine import cache_of
+
+        cache_of(rt).clear()
+        prev = (await _import(admin, file, mapping={"r4": tb1})).json()
+        assert {t["template"]: t["state"] for t in prev["templates"]} == {
+            "qa_gone": "not_installed",
+            "qa_xfer": "feature_off",
+        }
+        assert {x["ref"]: x["status"] for x in prev["refs"]}["r4"] == "ambiguous"
+        assert prev["warnings"] == [
+            "3 widgets use bindings that could not be matched",
+            "1 widget uses templates not installed here",
+            "4 widgets need an infrastructure feature that is OFF",
+        ]
+        r = await _import(admin, file, dry_run=False, digest=prev["digest"], mapping={"r4": tb1})
+        assert r.status_code == 201, r.text
+        data = (await admin.post(f"/api/dashboards/{r.json()['id']}/data", json={})).json()
+        w3 = data["widgets"]["w3"]
+        assert (w3["state"], w3["reason"]) == ("unavailable", "feature_off")
+    finally:
+        rt.features.values.pop("infra_servers", None)

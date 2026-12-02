@@ -8,10 +8,17 @@ unresolved, or a deleted object) stay `0`.
 
 Import: the file is checked (shape, version, size), every ref is matched against what the
 caller can see (device by (name, host) -> by host -> by name; sensor by (name, type) on the
-matched device; group by full path; binding: not before [infra-F0]), and the preview carries a
-SHA-256 digest of the canonical file. Apply re-checks the digest, takes the user's `mapping`
-(ref -> id or null) over the proposed matches, stores unresolved refs as `0` and validates the
-result with the definition validator.
+matched device; group by full path; binding by (template, device, instance_key)), and the
+preview carries a SHA-256 digest of the canonical file. Apply re-checks the digest, takes the
+user's `mapping` (ref -> id or null) over the proposed matches, stores unresolved refs as `0`
+(an unresolved binding-variable default as `null`) and validates the result with the definition
+validator.
+
+[infra-F0] IT-X13 (api.md "[infra-F0] Binding references"): binding ids are exported as
+`{kind: "binding", template, device: {name, host}, instance_key}` (with F0-06's `InfraIndex`);
+the preview adds per ref `used_by` (widget ids, then `var:<key>`) and `reason` (unresolved
+binding refs: `no_device` / `not_bound`), and `templates` (every referenced template with its
+state here and the widgets using it); `warnings` are one count line per problem class.
 """
 
 from __future__ import annotations
@@ -20,6 +27,8 @@ import copy
 import hashlib
 import json
 import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from netmon.dashboards.data.principal import Principal
@@ -27,6 +36,25 @@ from netmon.dashboards.data.principal import Principal
 FILE_VERSION = 1
 MAX_CANDIDATES = 10
 _REF_KEY = re.compile(r"^r[1-9][0-9]{0,5}$")
+
+
+@dataclass
+class Infra:
+    """[infra-F0] What binding references need (built by the API): binding id -> (device id,
+    template id, instance key) (F0-06 `InfraIndex.bindings`), the installed service templates
+    (registry `service_by_id`), whether a feature is ON, the caller's language."""
+
+    bindings: Mapping[int, tuple[int, str, str]] = field(default_factory=dict)
+    templates: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    feature_on: Callable[[str], bool] = lambda _f: False
+    lang: str = "en"
+
+    def template_name(self, tid: str) -> str:
+        t = self.templates.get(tid)
+        if t is None:
+            return tid
+        name = t.get("name") or {}
+        return str(name.get(self.lang) or name.get("en") or tid)
 
 
 class ImportInvalid(ValueError):
@@ -56,7 +84,7 @@ def _device_ref(inv: Any, did: int) -> dict[str, Any]:
     return {"name": d["name"], "host": d["host"] or None}
 
 
-def natural(inv: Any, kind: str, oid: int) -> dict[str, Any] | None:
+def natural(inv: Any, kind: str, oid: int, infra: Infra | None = None) -> dict[str, Any] | None:
     """The natural reference of an object, None when it does not exist."""
     if kind == "sensor":
         s = inv.sensors.get(oid)
@@ -75,7 +103,17 @@ def natural(inv: Any, kind: str, oid: int) -> dict[str, Any] | None:
         if oid not in inv.groups:
             return None
         return {"kind": "group", "path": group_path(inv, oid)}
-    return None  # binding ([infra-F0])
+    if kind == "binding" and infra is not None:
+        b = infra.bindings.get(oid)
+        if b is None or b[0] not in inv.devices:
+            return None
+        return {
+            "kind": "binding",
+            "template": b[1],
+            "device": _device_ref(inv, b[0]),
+            "instance_key": b[2],
+        }
+    return None
 
 
 # ---------------------------------------------------------------- id positions
@@ -111,7 +149,14 @@ def id_slots(definition: dict[str, Any]) -> list[tuple[dict[str, Any], str, str]
 
 
 # ---------------------------------------------------------------- export
-def export(inv: Any, name: str, definition: dict[str, Any], version: str, now: str) -> Any:
+def export(
+    inv: Any,
+    name: str,
+    definition: dict[str, Any],
+    version: str,
+    now: str,
+    infra: Infra | None = None,
+) -> Any:
     doc = copy.deepcopy(definition)
     refs: dict[str, dict[str, Any]] = {}
     by_obj: dict[tuple[str, int], str] = {}
@@ -121,7 +166,7 @@ def export(inv: Any, name: str, definition: dict[str, Any], version: str, now: s
             continue
         ref = by_obj.get((kind, oid))
         if ref is None:
-            nat = natural(inv, kind, oid)
+            nat = natural(inv, kind, oid, infra)
             if nat is None:
                 container[key] = 0  # a deleted object: unresolved in the file
                 continue
@@ -253,7 +298,11 @@ def _devices_for(inv: Any, principal: Principal, want: dict[str, Any]) -> list[i
     return []
 
 
-def _label(inv: Any, kind: str, oid: int) -> str:
+def _label(inv: Any, kind: str, oid: int, infra: Infra | None = None) -> str:
+    if kind == "binding" and infra is not None:
+        did, tid, key = infra.bindings[oid]
+        label = f"{inv.devices[did]['name']} / {infra.template_name(tid)}"
+        return f"{label} ({key})" if key else label
     if kind == "sensor":
         s = inv.sensors[oid]
         return f"{inv.devices[s['device_id']]['name']} / {s['name']}"
@@ -263,7 +312,9 @@ def _label(inv: Any, kind: str, oid: int) -> str:
     return " / ".join(group_path(inv, oid))
 
 
-def candidates(inv: Any, principal: Principal, want: dict[str, Any]) -> list[int]:
+def candidates(
+    inv: Any, principal: Principal, want: dict[str, Any], infra: Infra | None = None
+) -> list[int]:
     kind = want["kind"]
     if kind == "device":
         return _devices_for(inv, principal, want)
@@ -282,54 +333,219 @@ def candidates(inv: Any, principal: Principal, want: dict[str, Any]) -> list[int
             for g in inv.groups
             if principal.sees_group(inv, g) and [_ci(p) for p in group_path(inv, g)] == path
         )
-    return []  # binding: [infra-F0]
+    if kind == "binding" and infra is not None:
+        devs = set(_devices_for(inv, principal, want["device"]))
+        return sorted(
+            bid
+            for bid, (did, tid, ikey) in infra.bindings.items()
+            if did in devs and tid == want["template"] and ikey == want["instance_key"]
+        )
+    return []
 
 
-def preview_refs(inv: Any, principal: Principal, refs: dict[str, Any]) -> list[dict[str, Any]]:
+# ---------------------------------------------------------------- import: what uses what
+def _find(obj: Any, key: str) -> list[Any]:
+    """The values of every one-key dict `{key: value}` inside `obj` (file order)."""
+    out: list[Any] = []
+    stack = [obj]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            if set(cur) == {key}:
+                out.append(cur[key])
+            else:
+                stack.extend(reversed(list(cur.values())))
+        elif isinstance(cur, list):
+            stack.extend(reversed(cur))
+    return out
+
+
+def _items(definition: Any, name: str) -> list[dict[str, Any]]:
+    items = definition.get(name) if isinstance(definition, dict) else None
+    return [x for x in items if isinstance(x, dict)] if isinstance(items, list) else []
+
+
+def _wid(w: dict[str, Any]) -> str:
+    return str(w.get("id", ""))
+
+
+def uses(definition: Any) -> dict[str, list[str]]:
+    """ref -> the widget ids that use it (directly, or through a variable whose default it is),
+    then `var:<key>` of the variables holding it."""
+    var_default: dict[str, list[str]] = {}
+    var_refs: dict[str, list[str]] = {}
+    for v in _items(definition, "variables"):
+        key = str(v.get("key", ""))
+        var_refs[key] = [r for r in _find(v, "ref") if isinstance(r, str)]
+        var_default[key] = [r for r in _find(v.get("default"), "ref") if isinstance(r, str)]
+    out: dict[str, list[str]] = {}
+    for w in _items(definition, "widgets"):
+        refs = [r for r in _find(w.get("bind"), "ref") if isinstance(r, str)]
+        for var in _find(w.get("bind"), "var"):
+            refs += var_default.get(var, []) if isinstance(var, str) else []
+        for r in refs:
+            if _wid(w) not in out.setdefault(r, []):
+                out[r].append(_wid(w))
+    for key, refs in var_refs.items():
+        for r in refs:
+            if f"var:{key}" not in out.setdefault(r, []):
+                out[r].append(f"var:{key}")
+    return out
+
+
+def _template_uses(definition: Any, refs: dict[str, Any], used: dict[str, list[str]]) -> dict:
+    """template id -> the widget ids using it: a view / template_sensor / selector naming it, a
+    widget using a binding variable filtered on it, a widget using a binding ref of it."""
+    out: dict[str, list[str]] = {}
+
+    def add(tid: Any, wid: str | None) -> None:
+        if isinstance(tid, str) and tid:
+            lst = out.setdefault(tid, [])
+            if wid is not None and wid not in lst:
+                lst.append(wid)
+
+    var_template: dict[str, str] = {}
+    for v in _items(definition, "variables"):
+        if v.get("type") == "binding":
+            t = (
+                (v.get("filter") or {}).get("template")
+                if isinstance(v.get("filter"), dict)
+                else None
+            )
+            add(t, None)
+            if isinstance(t, str):
+                var_template[str(v.get("key", ""))] = t
+    for w in _items(definition, "widgets"):
+        bind = w.get("bind") if isinstance(w.get("bind"), dict) else {}
+        for kind in ("view", "template_sensor", "selector"):
+            body = bind.get(kind)
+            if isinstance(body, dict):
+                add(body.get("template"), _wid(w))
+        for var in _find(bind, "var"):
+            if isinstance(var, str) and var in var_template:
+                add(var_template[var], _wid(w))
+    for key, want in refs.items():
+        if want.get("kind") == "binding":
+            add(want["template"], None)
+            for wid in used.get(key, []):
+                if not wid.startswith("var:"):
+                    add(want["template"], wid)
+    return out
+
+
+def preview_templates(
+    definition: Any, refs: dict[str, Any], infra: Infra | None
+) -> list[dict[str, Any]]:
+    infra = infra or Infra()
+    out = []
+    for tid, wids in sorted(_template_uses(definition, refs, uses(definition)).items()):
+        t = infra.templates.get(tid)
+        if t is None:
+            state = "not_installed"
+        else:
+            feature = str((t.get("requires") or {}).get("feature") or "")
+            state = "available" if infra.feature_on(feature) else "feature_off"
+        name = copy.deepcopy(t["name"]) if t is not None else None
+        out.append({"template": tid, "name": name, "state": state, "widgets": wids})
+    return out
+
+
+def preview_refs(
+    inv: Any,
+    principal: Principal,
+    refs: dict[str, Any],
+    infra: Infra | None = None,
+    definition: Any = None,
+) -> list[dict[str, Any]]:
+    used = uses(definition)
     out = []
     for key in sorted(refs, key=lambda k: int(k[1:])):
         want = refs[key]
-        found = candidates(inv, principal, want)
+        found = candidates(inv, principal, want, infra)
         kind = want["kind"]
         status = "matched" if len(found) == 1 else "ambiguous" if found else "unresolved"
+        reason = None
+        if kind == "binding" and status == "unresolved":
+            reason = "not_bound" if _devices_for(inv, principal, want["device"]) else "no_device"
         out.append(
             {
                 "ref": key,
                 "wanted": want,
                 "status": status,
-                "match": {"id": found[0], "label": _label(inv, kind, found[0])}
+                "match": {"id": found[0], "label": _label(inv, kind, found[0], infra)}
                 if status == "matched"
                 else None,
                 "candidates": [
-                    {"id": c, "label": _label(inv, kind, c)} for c in found[:MAX_CANDIDATES]
+                    {"id": c, "label": _label(inv, kind, c, infra)} for c in found[:MAX_CANDIDATES]
                 ]
                 if status == "ambiguous"
                 else [],
+                "used_by": used.get(key, []),
+                "reason": reason,
             }
         )
     return out
 
 
-def warnings(refs: dict[str, Any], definition: dict[str, Any]) -> list[str]:
+def _count_line(n: int, one: str, many: str) -> str:
+    return f"1 {one}" if n == 1 else f"{n} {many}"
+
+
+def warnings(refs: list[dict[str, Any]], templates: list[dict[str, Any]]) -> list[str]:
+    """One count line per problem class (api.md "[infra-F0] Binding references")."""
+    unmatched = {
+        w
+        for r in refs
+        if r["wanted"]["kind"] == "binding" and r["status"] == "unresolved"
+        for w in r["used_by"]
+        if not w.startswith("var:")
+    }
+    missing = {w for t in templates if t["state"] == "not_installed" for w in t["widgets"]}
+    off = {w for t in templates if t["state"] == "feature_off" for w in t["widgets"]}
     out = []
-    n = sum(1 for r in refs.values() if r["kind"] == "binding")
-    infra = sum(
-        1
-        for w in definition.get("widgets", []) or []
-        if isinstance(w, dict)
-        and isinstance(w.get("bind"), dict)
-        and ({"view", "template_sensor"} & set(w["bind"]))
-    )
-    if infra or n:
+    if unmatched:
         out.append(
-            f"{infra} widgets use infrastructure bindings that are not available"
-            if infra
-            else f"{n} references to infrastructure bindings cannot be matched"
+            _count_line(
+                len(unmatched),
+                "widget uses bindings that could not be matched",
+                "widgets use bindings that could not be matched",
+            )
+        )
+    if missing:
+        out.append(
+            _count_line(
+                len(missing),
+                "widget uses templates not installed here",
+                "widgets use templates not installed here",
+            )
+        )
+    if off:
+        out.append(
+            _count_line(
+                len(off),
+                "widget needs an infrastructure feature that is OFF",
+                "widgets need an infrastructure feature that is OFF",
+            )
         )
     return out
 
 
-def valid_target(inv: Any, principal: Principal, kind: str, oid: int) -> bool:
+def valid_target(
+    inv: Any,
+    principal: Principal,
+    kind: str,
+    oid: int,
+    want: Mapping[str, Any] | None = None,
+    infra: Infra | None = None,
+) -> bool:
+    if kind == "binding":
+        b = infra.bindings.get(oid) if infra is not None else None
+        return (
+            b is not None
+            and want is not None
+            and b[1] == want.get("template")
+            and principal.sees_device(inv, b[0])
+        )
     if kind == "sensor":
         return principal.sees_sensor(inv, oid)
     if kind == "device":
@@ -337,6 +553,33 @@ def valid_target(inv: Any, principal: Principal, kind: str, oid: int) -> bool:
     if kind == "group":
         return principal.sees_group(inv, oid)
     return False
+
+
+def apply_ids(definition: Any, ids: dict[str, int]) -> Any:
+    """`substitute`, then an unresolved (0) binding-variable default becomes null (the viewer
+    picks one: `misconfigured / variable_unset`)."""
+    doc = substitute(definition, ids)
+    for v in _items(doc, "variables"):
+        if v.get("type") == "binding" and type(v.get("default")) is int and v["default"] == 0:
+            v["default"] = None
+    return doc
+
+
+async def infra_for(session: Any, rt: Any, lang: str, need_bindings: bool) -> Infra:
+    """The [infra-F0] context of an export / import: the bindings (F0-06's `InfraIndex`, read
+    only when the definition / file has binding ids or refs), the installed templates, the
+    features."""
+    from netmon.infra.views.widgets import load_index
+    from netmon.templates import registry
+
+    bindings = (await load_index(session)).bindings if need_bindings else {}
+    features = getattr(rt, "features", None)
+    return Infra(
+        bindings=bindings,
+        templates=registry.current().service_by_id,
+        feature_on=lambda f: bool(f) and features is not None and bool(features.enabled(f)),
+        lang=lang if lang in ("en", "he") else "en",
+    )
 
 
 def substitute(doc: Any, ids: dict[str, int]) -> Any:

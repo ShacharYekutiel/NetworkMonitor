@@ -594,13 +594,17 @@ async def export_dashboard(dashboard_id: int, user: Viewer, session: DB, rt: RT)
     """api.md § [dash-D1] Import / export: natural references only, never ids or values."""
     from netmon import __version__
     from netmon.dashboards import transfer
+    from netmon.infra.views.widgets import uses_infra
     from netmon.services.serialize import iso
     from netmon.services.status import load_inventory
 
     viewer = await access.viewer_of(session, user)
     row = await _visible(session, viewer, dashboard_id)
     inv = await load_inventory(session)
-    doc = transfer.export(inv, row.name, row.definition, __version__, iso(rt.clock.now()))
+    infra = None
+    if uses_infra(row.definition):  # [infra-F0] IT-X13: binding refs
+        infra = await transfer.infra_for(session, rt, user.language, True)
+    doc = transfer.export(inv, row.name, row.definition, __version__, iso(rt.clock.now()), infra)
     name = f"netmon-dashboard-{transfer.slug(row.name)}.json"
     return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -629,7 +633,10 @@ async def import_dashboard(
     name = check_name(body.name) if body.name is not None else check_name(file["name"])
     inv = await load_inventory(session)
     principal = Principal.for_user(user)
-    refs = transfer.preview_refs(inv, principal, file["refs"])
+    # [infra-F0] IT-X13: binding refs, used_by / reason, templates
+    has_bindings = any(r["kind"] == "binding" for r in file["refs"].values())
+    infra = await transfer.infra_for(session, rt, user.language, has_bindings)
+    refs = transfer.preview_refs(inv, principal, file["refs"], infra, file["definition"])
     ids: dict[str, int] = {}
     for r in refs:
         ids[r["ref"]] = r["match"]["id"] if r["match"] is not None else 0
@@ -637,24 +644,29 @@ async def import_dashboard(
     for key, target in body.mapping.items():
         if key not in kinds:
             raise _invalid(("body", "mapping", key), "not a reference of this file")
-        if target is not None and not transfer.valid_target(inv, principal, kinds[key], target):
+        want = file["refs"][key]
+        if target is not None and not transfer.valid_target(
+            inv, principal, kinds[key], target, want, infra
+        ):
             raise _invalid(("body", "mapping", key), f"no such {kinds[key]}")
         ids[key] = target or 0
     try:
         definition = validate(
-            transfer.substitute(file["definition"], ids),
+            transfer.apply_ids(file["definition"], ids),
             store.definition_context(limits),
             loc=("body", "file", "definition"),
         )
     except DefinitionInvalid as exc:
         raise ApiError(422, "import_invalid", exc.issues[0].msg, exc.details()) from None
     if body.dry_run:
+        templates = transfer.preview_templates(file["definition"], file["refs"], infra)
         return {
             "name": name,
             "widget_count": len(definition["widgets"]),
             "digest": digest,
             "refs": refs,
-            "warnings": transfer.warnings(file["refs"], file["definition"]),
+            "templates": templates,
+            "warnings": transfer.warnings(refs, templates),
         }
     owner_user_id, team_id = await _target_owner(rt, session, viewer, body.owner, False, limits)
     did = await store.insert(
