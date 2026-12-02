@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import asyncpg
@@ -38,11 +38,24 @@ TEXT_W = {"id": "t1", "type": "text", "x": 0, "y": 0, "w": 6, "h": 2, "options":
 
 
 # ------------------------------------------------------------------ fixtures
-def _mount(app: Any) -> None:
-    """Serve the dashboards router from the session app (before the SPA catch-all), unless the
-    app already registers it (the router is wired into `create_app` separately: shared file)."""
-    paths = {getattr(r, "path", None) for r in app.router.routes}
-    if "/api/dashboards" in paths:
+def _included(app: Any) -> bool:
+    """The dashboards router is part of the app (FastAPI >= 0.16x nests an included router as
+    one lazily expanded route whose `original_router` is the router; older ones copy routes)."""
+    for r in app.router.routes:
+        if getattr(r, "original_router", None) is dash_api.router:
+            return True
+        if getattr(r, "path", None) == "/api/dashboards":
+            return True
+    return False
+
+
+@pytest.fixture
+def mounted(app: Any) -> Iterator[None]:
+    """Serve the dashboards router from the session app for one test (before the SPA catch-all)
+    unless `create_app` already includes it (task D1-B9 wires it; shared file). Removed again
+    afterwards, so other test files see the app as `create_app` built it."""
+    if _included(app):
+        yield
         return
     before = len(app.router.routes)
     app.include_router(dash_api.router)
@@ -52,11 +65,17 @@ def _mount(app: Any) -> None:
         i for i, r in enumerate(app.router.routes) if getattr(r, "path", "") == "/{path:path}"
     )
     app.router.routes[spa:spa] = new
+    try:
+        yield
+    finally:
+        for r in new:
+            app.router.routes.remove(r)
 
 
 @pytest.fixture
-async def on(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.AsyncClient]:
-    _mount(app)
+async def on(
+    rt: Runtime, app: Any, admin: httpx.AsyncClient, mounted: None
+) -> AsyncIterator[httpx.AsyncClient]:
     async with rt.sessionmaker() as s:
         await s.execute(text("DELETE FROM teams"))
         await sync_overview(s)  # `clean` truncates users CASCADE, which empties dashboards
@@ -143,8 +162,9 @@ def _overview_id(items: list[dict[str, Any]]) -> int:
 
 
 # ------------------------------------------------------------------ feature OFF
-async def test_feature_off_everywhere(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
-    _mount(app)
+async def test_feature_off_everywhere(
+    rt: Runtime, app: Any, admin: httpx.AsyncClient, mounted: None
+) -> None:
     calls = [
         ("GET", "/api/dashboards"),
         ("POST", "/api/dashboards"),

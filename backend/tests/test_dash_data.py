@@ -17,7 +17,11 @@ from netmon.dashboards.data import engine
 from netmon.runtime import Runtime
 from netmon.services import settings as settings_svc
 from tests.conftest import _plain, default_group_id, make_device, make_sensor, requires_db
-from tests.test_dash_api import _create, _put
+from tests.test_dash_api import (
+    _create,
+    _put,
+    mounted,  # noqa: F401 - fixture used by `on`
+)
 from tests.test_dash_api import on as _on_fixture  # noqa: F401 - the `on` fixture
 
 pytestmark = requires_db
