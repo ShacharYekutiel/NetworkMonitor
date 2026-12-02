@@ -63,6 +63,7 @@ import { EventConditionsCard, isEventSensor } from '../components/EventCondition
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatRelative, sensorValueText } from '../lib/format';
 import { canRun, STATUS_TEXT, statusClass } from '../lib/status';
+import { StretchedInterval } from '../components/infra/StretchedInterval'; // [infra-F0] b4e65eb
 
 const RANGES: HistoryRange[] = ['1h', '24h', '7d', '30d'];
 
@@ -184,6 +185,7 @@ export function SensorPage() {
             </bdi>
             <span>· {t(`sensorType.${s.type}`)}</span>
             {!passive && <span>· {t('sensors.everyN', { count: s.interval_s })}</span>}
+            {!passive && <StretchedInterval sensor={s} />}
           </span>
         }
         meta={
@@ -412,6 +414,7 @@ export function SensorPage() {
                   <dt className="text-ink-muted">{t('sensors.interval')}</dt>
                   <dd className="num m-0 min-w-0 text-end">
                     <Ltr>{s.interval_s}</Ltr>
+                    <StretchedInterval sensor={s} className="ms-2" />
                   </dd>
                 </div>
               )}

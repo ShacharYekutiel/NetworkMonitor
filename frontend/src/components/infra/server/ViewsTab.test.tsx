@@ -303,3 +303,86 @@ describe('[infra-F0] IT-X14 cell status marks', () => {
     ).not.toBeNull();
   });
 });
+
+describe('[infra-F0] server units (d0cbf51) and rows that no longer exist (3f1b0b2)', () => {
+  const withUnits = (extra: Partial<ViewPage> = {}) =>
+    viewPage({
+      columns: viewPage().columns.map((c) => ({
+        ...c,
+        unit: c.field === 'channel.used_pct' ? '%' : null,
+      })),
+      ...extra,
+    });
+
+  it('the column unit from the server: no template read, on a kiosk too', () => {
+    for (const kiosk of [false, true]) {
+      const calls = routes();
+      const { unmount } = render(
+        <DashWrap>
+          <ViewPageRows p={withUnits()} phone={false} kiosk={kiosk} />
+        </DashWrap>,
+      );
+      const cells = within(screen.getAllByTestId('view-row')[0]).getAllByRole('cell');
+      expect(cells[3].textContent).toBe('87.5%');
+      // unit null → a plain formatted number
+      expect(cells[4].textContent).toBe('2,199,023,255.55');
+      expect(calls.some((c) => c.url.startsWith('/api/device-templates'))).toBe(false);
+      unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a server unit wins over the template; null means no unit', () => {
+    routes();
+    const p = withUnits();
+    p.columns[2] = { ...p.columns[2], unit: null };
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone={false} />
+      </DashWrap>,
+    );
+    const cells = within(screen.getAllByTestId('view-row')[0]).getAllByRole('cell');
+    expect(cells[3].textContent).toBe('87.5');
+  });
+
+  it('present: false → "No longer exists" with an icon (table and card); true / absent → nothing', () => {
+    routes();
+    const p = withUnits();
+    p.rows[1] = { ...p.rows[1], present: false };
+    p.rows[0] = { ...p.rows[0], present: true };
+    const { unmount } = render(
+      <DashWrap>
+        <ViewPageRows p={p} phone={false} />
+      </DashWrap>,
+    );
+    const rows = screen.getAllByTestId('view-row');
+    expect(within(rows[0]).queryByTestId('view-row-gone')).toBeNull();
+    const gone = within(rows[1]).getByTestId('view-row-gone');
+    expect(gone.textContent).toBe('No longer exists');
+    expect(gone.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    // in the first column, next to the instance's name
+    expect(within(rows[1]).getAllByRole('cell')[1].textContent).toBe('scratch No longer exists');
+    unmount();
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone />
+      </DashWrap>,
+    );
+    const cards = screen.getAllByTestId('view-card');
+    expect(within(cards[1]).getByTestId('view-row-gone').textContent).toBe('No longer exists');
+    expect(within(cards[0]).queryByTestId('view-row-gone')).toBeNull();
+  });
+
+  it('Hebrew: "כבר לא קיים"', async () => {
+    routes();
+    await i18n.changeLanguage('he');
+    const p = withUnits();
+    p.rows[1] = { ...p.rows[1], present: false };
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone={false} />
+      </DashWrap>,
+    );
+    expect(screen.getByTestId('view-row-gone').textContent).toBe('כבר לא קיים');
+  });
+});

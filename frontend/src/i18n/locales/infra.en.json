@@ -589,6 +589,7 @@
       "paused": "Paused"
     },
     "views": {
+      "gone": "No longer exists",
       "none": "No views yet. Bind a service template on the Templates tab.",
       "capped": "Showing the first rows only — narrow with the search.",
       "search": "Search",
@@ -838,6 +839,7 @@
       "pinned": "Copied into the form. Save to keep it."
     },
     "load": {
+      "stretchedTo": "stretched to {{s}} s while the system is loaded",
       "degraded": "Monitoring is running late",
       "overloaded": "Monitoring is overloaded",
       "writeOnly": "Results could not be saved",

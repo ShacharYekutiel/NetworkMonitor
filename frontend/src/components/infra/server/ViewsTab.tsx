@@ -27,8 +27,8 @@ const ROW_STATUSES = new Set(['up', 'warning', 'down', 'unreachable', 'unknown',
 /**
  * The declared units of a view's `channel.<k>` columns: the channel's `unit` in the template's
  * definition (the view's set's sensor, else a template sensor or rollup with that channel key).
- * `ViewColumn` carries no unit (api.md § [infra-F0] Types), so the normalised template
- * (`GET /api/device-templates/{id}`, viewer) is the source.
+ * Fallback for a server before d0cbf51, whose `ViewColumn` carries no `unit`: the normalised
+ * template (`GET /api/device-templates/{id}`, viewer) is then the source.
  */
 export function viewUnits(
   t: ServiceTemplateDetail | undefined,
@@ -48,20 +48,45 @@ export function viewUnits(
   return out;
 }
 
-/** Units of a view's channel columns; none on a kiosk (it has no session for the template endpoint). */
-export function useViewUnits(
-  template: string,
-  view: string,
-  enabled: boolean,
-): Record<string, string> {
+/**
+ * Units of a view's columns: `ViewColumn.unit` from the server (d0cbf51; kiosks too). Only for a
+ * server that sends no `unit` key is the template read (never on a kiosk: it has no session for it).
+ */
+export function useViewUnits(p: ViewPage, kiosk: boolean): Record<string, string> {
+  const older = p.columns.some((c) => !('unit' in c));
   const q = useQuery({
-    queryKey: ['infra', 'template', template],
-    queryFn: () => infraApi.template(template),
-    enabled: enabled && !!template,
+    queryKey: ['infra', 'template', p.template],
+    queryFn: () => infraApi.template(p.template),
+    enabled: older && !kiosk && !!p.template,
     staleTime: 5 * 60_000,
     retry: false,
   });
-  return useMemo(() => viewUnits(q.data, view), [q.data, view]);
+  return useMemo(() => {
+    const fallback = viewUnits(q.data, p.view);
+    const out: Record<string, string> = {};
+    for (const c of p.columns) {
+      const u = 'unit' in c ? c.unit : fallback[c.field];
+      if (typeof u === 'string') out[c.field] = u;
+    }
+    return out;
+  }, [q.data, p.view, p.columns]);
+}
+
+/** 3f1b0b2: a row whose instance no longer exists (kept by the set's missing policy) — icon and words. */
+function GoneMark() {
+  const ti = useInfraT();
+  return (
+    <span
+      data-testid="view-row-gone"
+      className="inline-flex items-center gap-1 rounded-md bg-chip px-1.5 py-0.5 text-[12px] font-normal text-ink-muted"
+    >
+      <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" className="shrink-0">
+        <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d="M3.8 12.2 12.2 3.8" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+      {ti('f0.views.gone')}
+    </span>
+  );
 }
 
 function Cell({
@@ -145,7 +170,7 @@ export function ViewPageRows({
   kiosk?: boolean;
 }) {
   const { i18n } = useTranslation();
-  const units = useViewUnits(p.template, p.view, !kiosk);
+  const units = useViewUnits(p, !!kiosk);
   const now = useNow(1000);
   return phone ? (
     <ul className="m-0 grid list-none gap-2 p-0">
@@ -167,6 +192,7 @@ export function ViewPageRows({
                   now={now}
                 />
               </CellMark>
+              {i === 0 && r.present === false && <GoneMark />}
             </div>
           ))}
         </li>
@@ -189,7 +215,7 @@ export function ViewPageRows({
           {p.rows.map((r) => (
             <tr key={r.instance_id} data-testid="view-row">
               <td className={td}>{r.status && <StatusDot status={r.status} />}</td>
-              {p.columns.map((c) => (
+              {p.columns.map((c, i) => (
                 <td key={c.field} className={td}>
                   <CellMark status={r.cell_status?.[c.field]} title={l10n(c.title, i18n.language)}>
                     <Cell
@@ -200,6 +226,12 @@ export function ViewPageRows({
                       now={now}
                     />
                   </CellMark>
+                  {i === 0 && r.present === false && (
+                    <>
+                      {' '}
+                      <GoneMark />
+                    </>
+                  )}
                 </td>
               ))}
             </tr>

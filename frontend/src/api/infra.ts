@@ -141,7 +141,13 @@ export type UpgradePreview = {
 };
 
 export type CellStatus = 'up' | 'warning' | 'down' | 'unknown';
-export type ViewColumn = { field: string; title: L10n; address: boolean };
+export type ViewColumn = {
+  field: string;
+  title: L10n;
+  address: boolean;
+  /** ratified d0cbf51 (additive): a `channel.<k>` column's declared unit, else null; absent on an older server */
+  unit?: string | null;
+};
 export type ViewPage = {
   binding_id: number | null;
   template: string;
@@ -156,6 +162,8 @@ export type ViewPage = {
     since: string | null;
     /** IT-X12 (additive): the stored status of single `channel.<k>` cells; absent on an older server */
     cell_status?: Record<string, CellStatus>;
+    /** ratified 3f1b0b2 (additive): false = the instance no longer exists; absent on an older server */
+    present?: boolean;
   }[];
   total: number;
   capped: boolean;
