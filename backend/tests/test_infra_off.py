@@ -514,6 +514,102 @@ async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
         assert r.status_code == 404, r.text
 
 
+# ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)
+def _own_kind(obj: dict[str, Any]) -> str | None:
+    """Which object a dict is, for labelling its own `id` (sensors carry device_id + type)."""
+    if "device_id" in obj and ("type" in obj or "sensor_type" in obj):
+        return "sensor"
+    if "host" in obj and "name" in obj:
+        return "device"
+    if "parent_id" in obj and "name" in obj:
+        return "group"
+    return None
+
+
+def normalise_objects(obj: Any, lb: Labels) -> Any:
+    """`normalise` for device / sensor / group objects nested in each other (the shared
+    `normalise` above stays untouched: other tests import it)."""
+    if isinstance(obj, dict):
+        kind = _own_kind(obj)
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k == "id" and isinstance(v, int) and kind:
+                out[k] = lb.by_kind.get(kind, {}).get(v, f"{kind}:?{v}")
+            elif isinstance(v, int) and not isinstance(v, bool) and k.endswith("_id"):
+                out[k] = lb.of(k, v)
+            else:
+                out[k] = normalise_objects(v, lb)
+        return out
+    if isinstance(obj, list):
+        return [normalise_objects(x, lb) for x in obj]
+    if isinstance(obj, str) and ISO.match(obj):
+        return "<ts>"
+    return obj
+
+
+async def _network_objects(admin: httpx.AsyncClient, lb: Labels) -> dict[str, Any]:
+    """The network responses the additive-key rule keeps byte-identical while every infra toggle
+    is OFF: device / sensor objects (list and detail), the tree, groups, sensor types and the
+    template list (schema-1 items only)."""
+    dev = {v.split(":", 1)[1]: k for k, v in lb.by_kind["device"].items()}
+    sen = {v.split(":", 1)[1]: k for k, v in lb.by_kind["sensor"].items()}
+    out: dict[str, Any] = {}
+    for part, path in (
+        ("devices", "/api/devices"),
+        ("device_core_sw", f"/api/devices/{dev['core-sw']}"),
+        ("device_srv_web", f"/api/devices/{dev['srv-web']}"),
+        ("sensors_core_sw", f"/api/sensors?device_id={dev['core-sw']}"),
+        ("sensor_core_sw_web", f"/api/sensors/{sen['core-sw/Web UI']}"),
+        ("sensor_srv_web_https", f"/api/sensors/{sen['srv-web/HTTPS']}"),
+        ("tree", "/api/tree"),
+        ("groups", "/api/groups"),
+        ("sensor_types", "/api/sensor-types"),
+        ("device_templates", "/api/device-templates"),
+    ):
+        r = await admin.get(path)
+        assert r.status_code == 200, (path, r.status_code, r.text)
+        out[part] = normalise_objects(r.json(), lb)
+    lib = out["device_templates"].get("library") or {}
+    if isinstance(lib.get("user_dir"), str):  # the test's temporary data directory
+        assert lib["user_dir"].endswith("/templates"), lib
+        lib["user_dir"] = "<data_dir>/templates"
+    return out
+
+
+async def test_golden_network_objects(rt: Runtime, admin: httpx.AsyncClient, feats: Any) -> None:
+    """[infra-F0] additive-key rule (api.md § [infra-F0] Type changes): with every infra toggle
+    OFF, `Device`, `Sensor`, the tree, groups, `GET /api/sensor-types` (binding-only types not
+    listed) and `GET /api/device-templates` (no schema-2 item) are byte-identical to 1.8.0 after
+    id / time normalisation. Then, as a contrast that proves the golden can see a change:
+    `infra_applications` ON lists binding-only types with exactly `binding_only: true` and
+    `source`, and OFF again restores the 1.8.0 list."""
+    lb = await inventory(rt, admin)
+    objects = await _network_objects(admin, lb)
+    if WRITE_GOLDEN:
+        compare("network_objects", objects)
+        return
+    want = golden()["network_objects"]
+    for part, value in objects.items():
+        assert value == want[part], f"{part} differs from 1.8.0 (golden): see the assertion diff"
+    from netmon.services.features import FEATURES
+
+    if "infra_applications" not in FEATURES:  # before F0 registered the areas
+        return
+    feats(infra_applications=True)
+    r = await admin.get("/api/sensor-types")
+    assert r.status_code == 200, r.text
+    items_on = normalise_objects(r.json(), lb)["items"]
+    items_off = want["sensor_types"]["items"]
+    extra = [t for t in items_on if t not in items_off]
+    assert extra, "infra_applications ON lists no binding-only sensor type"
+    for t in extra:
+        assert t.get("binding_only") is True and isinstance(t.get("source"), str), t
+    assert [t for t in items_on if t in items_off] == items_off, "ON changed a network sensor type"
+    feats(infra_applications=False)
+    r = await admin.get("/api/sensor-types")
+    assert normalise_objects(r.json(), lb) == want["sensor_types"], "OFF again: not the 1.8.0 list"
+
+
 # ---------------------------------------------------------------- WebSocket: unsubscribed sockets
 @pytest.fixture
 async def server(app: Any, clean: None) -> AsyncIterator[int]:

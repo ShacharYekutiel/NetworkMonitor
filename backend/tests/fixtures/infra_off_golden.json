@@ -1351,6 +1351,7657 @@
   },
   "timezone": "UTC"
  },
+ "network_objects": {
+  "device_core_sw": {
+   "active_device_incident": null,
+   "alert_grouping": {
+    "grouping": "inherit",
+    "join_max_age_h": null,
+    "min_sensors": null,
+    "window_s": null
+   },
+   "arp_collect": "auto",
+   "arp_effective": false,
+   "config_backup": "auto",
+   "config_backup_driver": null,
+   "created_at": "<ts>",
+   "dependency": {
+    "device_id": null,
+    "device_name": null,
+    "mode": "inherit",
+    "sensor_id": null,
+    "sensor_name": null
+   },
+   "description": "",
+   "effective_alert_grouping": {
+    "effective": false,
+    "grouping": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "join_max_age_h": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 24
+    },
+    "min_sensors": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 3
+    },
+    "too_few_sensors": true,
+    "window_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 30
+    }
+   },
+   "effective_class": "unknown",
+   "effective_dependency": null,
+   "effective_event_noise": {
+    "debounce": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "debounce_min_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 0
+    },
+    "debounce_polls": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 1
+    },
+    "flap": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    }
+   },
+   "effective_snmp": {
+    "group_id": null,
+    "group_name": null,
+    "mode": null,
+    "profile_id": null,
+    "profile_name": null,
+    "source": "default"
+   },
+   "effective_snmp_group_id": null,
+   "effective_snmp_source": "default",
+   "effective_ssh": {
+    "group_id": null,
+    "group_name": null,
+    "mode": null,
+    "profile_id": null,
+    "profile_name": null,
+    "source": "none"
+   },
+   "effective_ssh_group_id": null,
+   "effective_ssh_source": "none",
+   "enabled": true,
+   "event_noise": {
+    "debounce": "inherit",
+    "debounce_min_s": null,
+    "debounce_polls": null,
+    "flap": "inherit"
+   },
+   "event_sensor_optout": [],
+   "group_id": "group:Site A",
+   "host": "10.20.0.1",
+   "id": "device:core-sw",
+   "identity": null,
+   "in_maintenance": false,
+   "maintenance": null,
+   "name": "core-sw",
+   "newdev_excluded_ports": [],
+   "port_inventory": "auto",
+   "ports_effective": false,
+   "snmp_credentials": null,
+   "snmp_has_saved_manual": false,
+   "snmp_mode": "inherit",
+   "snmp_profile_id": null,
+   "snmp_profile_name": null,
+   "sort_order": 0,
+   "source_address_conflicts": [],
+   "source_addresses": [],
+   "ssh_credentials": null,
+   "ssh_has_saved_manual": false,
+   "ssh_mode": "inherit",
+   "ssh_profile_id": null,
+   "ssh_profile_name": null,
+   "status": "down",
+   "status_counts": {
+    "down": 1,
+    "paused": 0,
+    "total": 2,
+    "unknown": 0,
+    "unreachable": 0,
+    "up": 0,
+    "warning": 1
+   },
+   "updated_at": "<ts>"
+  },
+  "device_srv_web": {
+   "active_device_incident": null,
+   "alert_grouping": {
+    "grouping": "inherit",
+    "join_max_age_h": null,
+    "min_sensors": null,
+    "window_s": null
+   },
+   "arp_collect": "auto",
+   "arp_effective": false,
+   "config_backup": "auto",
+   "config_backup_driver": null,
+   "created_at": "<ts>",
+   "dependency": {
+    "device_id": null,
+    "device_name": null,
+    "mode": "inherit",
+    "sensor_id": null,
+    "sensor_name": null
+   },
+   "description": "",
+   "effective_alert_grouping": {
+    "effective": false,
+    "grouping": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "join_max_age_h": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 24
+    },
+    "min_sensors": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 3
+    },
+    "too_few_sensors": true,
+    "window_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 30
+    }
+   },
+   "effective_class": "unknown",
+   "effective_dependency": null,
+   "effective_event_noise": {
+    "debounce": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "debounce_min_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 0
+    },
+    "debounce_polls": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 1
+    },
+    "flap": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    }
+   },
+   "effective_snmp": {
+    "group_id": null,
+    "group_name": null,
+    "mode": null,
+    "profile_id": null,
+    "profile_name": null,
+    "source": "default"
+   },
+   "effective_snmp_group_id": null,
+   "effective_snmp_source": "default",
+   "effective_ssh": {
+    "group_id": null,
+    "group_name": null,
+    "mode": null,
+    "profile_id": null,
+    "profile_name": null,
+    "source": "none"
+   },
+   "effective_ssh_group_id": null,
+   "effective_ssh_source": "none",
+   "enabled": true,
+   "event_noise": {
+    "debounce": "inherit",
+    "debounce_min_s": null,
+    "debounce_polls": null,
+    "flap": "inherit"
+   },
+   "event_sensor_optout": [],
+   "group_id": "group:Site B",
+   "host": "10.20.1.6",
+   "id": "device:srv-web",
+   "identity": null,
+   "in_maintenance": false,
+   "maintenance": null,
+   "name": "srv-web",
+   "newdev_excluded_ports": [],
+   "port_inventory": "auto",
+   "ports_effective": false,
+   "snmp_credentials": null,
+   "snmp_has_saved_manual": false,
+   "snmp_mode": "inherit",
+   "snmp_profile_id": null,
+   "snmp_profile_name": null,
+   "sort_order": 0,
+   "source_address_conflicts": [],
+   "source_addresses": [],
+   "ssh_credentials": null,
+   "ssh_has_saved_manual": false,
+   "ssh_mode": "inherit",
+   "ssh_profile_id": null,
+   "ssh_profile_name": null,
+   "status": "warning",
+   "status_counts": {
+    "down": 0,
+    "paused": 0,
+    "total": 2,
+    "unknown": 0,
+    "unreachable": 0,
+    "up": 1,
+    "warning": 1
+   },
+   "updated_at": "<ts>"
+  },
+  "device_templates": {
+   "items": [
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, root disk, active interfaces and the web GUI",
+      "he": "פינג, מערכת, מעבד, זיכרון, דיסק שורש, ממשקים פעילים וממשק הניהול"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk /",
+        "he": "דיסק /"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        24
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 16,
+       "notes": "",
+       "oper_up_only": true
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "https://{host}/",
+        "verify_tls": false
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Web GUI",
+        "he": "ממשק ניהול"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      }
+     ],
+     "file": "opnsense/opnsense.yaml",
+     "id": "opnsense",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": [
+        "opnsense",
+        "pfsense"
+       ]
+      },
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "router"
+       ],
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": [
+        "freebsd"
+       ]
+      }
+     ],
+     "name": {
+      "en": "OPNsense / pfSense firewall",
+      "he": "חומת אש OPNsense / pfSense"
+     },
+     "overrides_builtin": false,
+     "priority": 90,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "opnsense",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, uplink port and clients per SSID/radio",
+      "he": "פינג, מערכת, מעבד, זיכרון, פורט Uplink ולקוחות לכל SSID/רדיו"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        24
+       ],
+       "exclude_name_regex": null,
+       "include_name_regex": "^eth0$",
+       "kind": "snmp_interfaces",
+       "max": 1,
+       "notes": "The uplink port only.",
+       "oper_up_only": true
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "unit": "clients",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": "1.3.6.1.4.1.41112.1.6.1.2.1.9",
+       "label_oid": "1.3.6.1.4.1.41112.1.6.1.2.1.6",
+       "max": 16,
+       "name": {
+        "en": "Clients {label}",
+        "he": "לקוחות {label}"
+       },
+       "notes": "One VAP row per SSID per radio, e.g. 'Clients HomeWiFi (na)'. unifiVapRadio: medium.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.41112.1.6.1.2.1.8"
+      }
+     ],
+     "file": "ubiquiti/unifi_ap.yaml",
+     "id": "unifi_ap",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "access_point"
+       ],
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": [
+        "ubiquiti"
+       ]
+      }
+     ],
+     "name": {
+      "en": "UniFi access point",
+      "he": "נקודת גישה UniFi"
+     },
+     "overrides_builtin": false,
+     "priority": 80,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "ubiquiti",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, toner/supply levels, page counter and the web page",
+      "he": "פינג, מערכת, רמות טונר וחומרים מתכלים, מונה דפים ודף האינטרנט"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_min": 5,
+         "key": "value",
+         "warning_min": 15
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.43.11.1.1.6",
+       "max": 8,
+       "name": {
+        "en": "Supply {label}",
+        "he": "חומר מתכלה {label}"
+       },
+       "notes": "Printer-MIB prtMarkerSuppliesTable; suffix is hrDeviceIndex.supplyIndex (e.g. 1.1).",
+       "percent_of_column": "1.3.6.1.2.1.43.11.1.1.8",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.43.11.1.1.9"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Pages",
+        "oid": "1.3.6.1.2.1.43.10.2.1.4.1.1",
+        "unit": "pages",
+        "value_type": "gauge"
+       },
+       "interval_s": 3600,
+       "kind": "sensor",
+       "name": {
+        "en": "Page counter",
+        "he": "מונה דפים"
+       },
+       "notes": "prtMarkerLifeCount (Printer-MIB).",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "http://{host}/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HTTP",
+        "he": "HTTP"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      }
+     ],
+     "file": "generic/printer.yaml",
+     "id": "printer",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "printer"
+       ],
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Printer",
+      "he": "מדפסת"
+     },
+     "overrides_builtin": false,
+     "priority": 60,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": null,
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, battery capacity and runtime, load, output and battery status",
+      "he": "פינג, מערכת, קיבולת סוללה וזמן גיבוי, עומס, מצב יציאה ומצב סוללה"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_min": 20,
+         "key": "value",
+         "warning_min": 50
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Battery",
+        "oid": "1.3.6.1.4.1.318.1.1.1.2.2.1.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Battery capacity",
+        "he": "קיבולת סוללה"
+       },
+       "notes": "upsAdvBatteryCapacity.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_min": 5,
+         "key": "value",
+         "warning_min": 15
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Runtime",
+        "multiplier": 0.0001666667,
+        "oid": "1.3.6.1.4.1.318.1.1.1.2.2.3.0",
+        "unit": "min",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Runtime remaining",
+        "he": "זמן גיבוי נותר"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Load",
+        "oid": "1.3.6.1.4.1.318.1.1.1.4.2.3.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Output load",
+        "he": "עומס יציאה"
+       },
+       "notes": "upsAdvOutputLoad.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Output",
+        "oid": "1.3.6.1.4.1.318.1.1.1.4.1.1.0",
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "10": {
+          "status": "down",
+          "text": "hardware failure bypass"
+         },
+         "11": {
+          "status": "down",
+          "text": "sleeping until power return"
+         },
+         "12": {
+          "status": "warning",
+          "text": "smart trim"
+         },
+         "13": {
+          "status": "up",
+          "text": "eco mode"
+         },
+         "14": {
+          "status": "warning",
+          "text": "hot standby"
+         },
+         "15": {
+          "status": "warning",
+          "text": "battery test"
+         },
+         "2": {
+          "status": "up",
+          "text": "on line"
+         },
+         "3": {
+          "status": "down",
+          "text": "on battery"
+         },
+         "4": {
+          "status": "warning",
+          "text": "smart boost"
+         },
+         "5": {
+          "status": "warning",
+          "text": "timed sleeping"
+         },
+         "6": {
+          "status": "warning",
+          "text": "software bypass"
+         },
+         "7": {
+          "status": "down",
+          "text": "off"
+         },
+         "8": {
+          "status": "warning",
+          "text": "rebooting"
+         },
+         "9": {
+          "status": "warning",
+          "text": "switched bypass"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": 30,
+       "kind": "sensor",
+       "name": {
+        "en": "Output status",
+        "he": "מצב יציאה"
+       },
+       "notes": "Values 1-12 high, 13-15 medium.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Battery",
+        "oid": "1.3.6.1.4.1.318.1.1.1.2.1.1.0",
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "2": {
+          "status": "up",
+          "text": "normal"
+         },
+         "3": {
+          "status": "down",
+          "text": "low"
+         },
+         "4": {
+          "status": "down",
+          "text": "fault"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Battery status",
+        "he": "מצב סוללה"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Battery replacement",
+        "oid": "1.3.6.1.4.1.318.1.1.1.2.2.4.0",
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "ok"
+         },
+         "2": {
+          "status": "warning",
+          "text": "replace battery"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": 3600,
+       "kind": "sensor",
+       "name": {
+        "en": "Battery replacement",
+        "he": "החלפת סוללה"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 50,
+         "key": "value",
+         "warning_max": 40
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Battery",
+        "oid": "1.3.6.1.4.1.318.1.1.1.2.2.2.0",
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Battery temperature",
+        "he": "טמפרטורת סוללה"
+       },
+       "notes": "upsAdvBatteryTemperature.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      }
+     ],
+     "file": "apc/apc_ups.yaml",
+     "id": "apc_ups",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        318
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "APC UPS",
+      "he": "אל-פסק APC"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "apc",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, temperature and sensor status, PoE and active ports",
+      "he": "פינג, מערכת, מעבד, זיכרון, טמפרטורה ומצב חיישנים, PoE ופורטים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "HOST-RESOURCES / UCD (generic); CX support unknown.",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "HOST-RESOURCES (generic); CX support unknown.",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 80,
+         "key": "value",
+         "warning_max": 65
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "entity_sensor_scale": true,
+       "filters": [
+        {
+         "in": [
+          8
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.2.1.99.1.1.1.1"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 16,
+       "name": {
+        "en": "Temperature {label}",
+        "he": "טמפרטורה {label}"
+       },
+       "notes": "ENTITY-SENSOR-MIB: MIB high, CX support medium. Each row scaled by entPhySensorScale/Precision (.2/.3).",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.99.1.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "ok"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unavailable"
+         },
+         "3": {
+          "status": "down",
+          "text": "nonoperational"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 32,
+       "name": {
+        "en": "{label} status",
+        "he": "{label} מצב"
+       },
+       "notes": "ENTITY-SENSOR-MIB: MIB high, CX support medium.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.99.1.1.1.5"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} usage",
+        "he": "PoE {index} ניצול"
+       },
+       "notes": "POWER-ETHERNET-MIB (RFC 3621); identical to hpe_arubaos_switch.",
+       "percent_of_column": "1.3.6.1.2.1.105.1.3.1.1.2",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} power",
+        "he": "PoE {index} הספק"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": 3600,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} budget",
+        "he": "PoE {index} תקציב"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 52,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "aruba/aruba_cx.yaml",
+     "id": "aruba_cx",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        47196
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Aruba CX switch",
+      "he": "מתג Aruba CX"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "aruba",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, APs up, AP status and Wi-Fi clients",
+      "he": "פינג, מערכת, נקודות גישה פעילות, מצב נקודות גישה ולקוחות Wi-Fi"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "key": "unmatched",
+         "warning_max": 0
+        }
+       ],
+       "confidence": "low",
+       "config": {
+        "count_values": [
+         1
+        ],
+        "label": "APs up",
+        "oid": "1.3.6.1.4.1.14823.2.3.3.1.2.1.1.11"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "APs up",
+        "he": "נקודות גישה פעילות"
+       },
+       "notes": "AI-AP-MIB aiAPStatus: up(1), down(2). MIB root medium, column low.",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "up"
+         },
+         "2": {
+          "status": "down",
+          "text": "down"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.14823.2.3.3.1.2.1.1.2",
+       "max": 64,
+       "name": {
+        "en": "AP {label}",
+        "he": "נקודת גישה {label}"
+       },
+       "notes": "aiAPTable is indexed by the AP MAC.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.14823.2.3.3.1.2.1.1.11"
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "label": "Wi-Fi clients",
+        "oid": "1.3.6.1.4.1.14823.2.3.3.1.2.4.1.3"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Wi-Fi clients",
+        "he": "לקוחות Wi-Fi"
+       },
+       "notes": "AI-AP-MIB aiClientIPAddress: counts the client rows (a value column; the index column aiClientMACAddress is not-accessible). low-medium: needs the owner's snmpwalk.",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "key": "unmatched",
+         "warning_max": 0
+        }
+       ],
+       "confidence": "low",
+       "config": {
+        "count_values": [
+         1
+        ],
+        "label": "APs up",
+        "oid": "1.3.6.1.4.1.14823.2.2.1.5.2.1.4.1.19"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "APs up",
+        "he": "נקודות גישה פעילות"
+       },
+       "notes": "WLSX-WLAN-MIB wlanAPStatus: up(1), down(2).",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "up"
+         },
+         "2": {
+          "status": "down",
+          "text": "down"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.14823.2.2.1.5.2.1.4.1.3",
+       "max": 64,
+       "name": {
+        "en": "AP {label}",
+        "he": "נקודת גישה {label}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.14823.2.2.1.5.2.1.4.1.19"
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "label": "Wi-Fi clients",
+        "oid": "1.3.6.1.4.1.14823.2.2.1.1.3.2.0",
+        "unit": "clients",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Wi-Fi clients",
+        "he": "לקוחות Wi-Fi"
+       },
+       "notes": "WLSX-SWITCH-MIB total stations associated (controller).",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 8,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "aruba/aruba_wifi.yaml",
+     "id": "aruba_wifi",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        14823
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Aruba Wi-Fi (Instant / controller)",
+      "he": "Aruba Wi-Fi (Instant / בקר)"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "aruba",
+     "verified": false,
+     "verified_note": "",
+     "version": 2
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, connections, ClusterXL, VPN tunnels, hardware health and disks",
+      "he": "פינג, מערכת, מעבד, זיכרון, חיבורים, ClusterXL, מנהרות VPN, תקינות חומרה ודיסקים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "label": "CPU",
+        "oid": "1.3.6.1.4.1.2620.1.6.7.2.4.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU",
+        "he": "מעבד"
+       },
+       "notes": "procUsage (svn MIB); medium-high.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "label": "Memory",
+        "oid": "1.3.6.1.4.1.2620.1.6.7.4.4.0",
+        "percent_of_oid": "1.3.6.1.4.1.2620.1.6.7.4.3.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Connections",
+        "oid": "1.3.6.1.4.1.2620.1.1.25.3.0",
+        "unit": "conn",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Concurrent connections",
+        "he": "חיבורים בו-זמניים"
+       },
+       "notes": "fwNumConn.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "label": "Connection table",
+        "oid": "1.3.6.1.4.1.2620.1.1.25.3.0",
+        "percent_of_oid": "1.3.6.1.4.1.2620.1.1.25.10.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Connection table usage",
+        "he": "ניצול טבלת חיבורים"
+       },
+       "notes": "A limit of 0 means automatic: no value (ok).",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "ClusterXL",
+        "oid": "1.3.6.1.4.1.2620.1.5.6.0",
+        "value_type": "string"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "ClusterXL state",
+        "he": "מצב ClusterXL"
+       },
+       "notes": "haState (active, standby, ...) high; haInstalled = 1 on cluster members medium.",
+       "probe": false,
+       "type": "snmp_custom",
+       "when": [
+        {
+         "in": [
+          1
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.2620.1.5.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "label": "ClusterXL",
+        "oid": "1.3.6.1.4.1.2620.1.5.101.0",
+        "value_map": {
+         "0": {
+          "status": "up",
+          "text": "OK"
+         },
+         "1": {
+          "status": "warning",
+          "text": "warning"
+         },
+         "2": {
+          "status": "down",
+          "text": "problem"
+         }
+        },
+        "value_map_default": "down",
+        "value_type": "enum"
+       },
+       "interval_s": 60,
+       "kind": "sensor",
+       "name": {
+        "en": "ClusterXL status",
+        "he": "סטטוס ClusterXL"
+       },
+       "notes": "haStatCode: low-medium.",
+       "probe": false,
+       "type": "snmp_custom",
+       "when": [
+        {
+         "in": [
+          1
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.2620.1.5.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [
+        {
+         "key": "unmatched",
+         "warning_max": 0
+        }
+       ],
+       "confidence": "low",
+       "config": {
+        "count_values": [
+         3
+        ],
+        "label": "VPN tunnels up",
+        "oid": "1.3.6.1.4.1.2620.500.9002.1.3"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "VPN tunnels up",
+        "he": "מנהרות VPN פעילות"
+       },
+       "notes": "tunnelState: active(3); destroy(4), idle(129), phase1(130), down(131), init(132). Lists permanent tunnels only.",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 85,
+         "key": "value",
+         "warning_max": 70
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.2620.1.6.7.8.1.1.2",
+       "max": 16,
+       "name": {
+        "en": "Temperature {label}",
+        "he": "טמפרטורה {label}"
+       },
+       "notes": "Appliances only (VMs: no rows). The value is text, parsed as a number.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.2620.1.6.7.8.1.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": "low",
+       "config": {
+        "value_map": {
+         "0": {
+          "status": "up",
+          "text": "normal"
+         },
+         "1": {
+          "status": "down",
+          "text": "abnormal"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unknown"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.2620.1.6.7.8.2.1.2",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "low-medium.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.2620.1.6.7.8.2.1.6"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "expected": "Up",
+        "match": "equals",
+        "value_type": "string"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.2620.1.6.7.9.1.1.1",
+       "max": 8,
+       "name": {
+        "en": "Power supply {label}",
+        "he": "ספק כוח {label}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.2620.1.6.7.9.1.1.2"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk /",
+        "he": "דיסק /"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "/var/log"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk /var/log",
+        "he": "דיסק /var/log"
+       },
+       "notes": "Gaia log partition.",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 32,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "checkpoint/checkpoint_gaia.yaml",
+     "id": "checkpoint_gaia",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": [
+        "checkpoint"
+       ]
+      },
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        2620
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Check Point Gaia firewall",
+      "he": "חומת אש Check Point Gaia"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [
+      "snmp_cpu",
+      "snmp_memory"
+     ],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "checkpoint",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory pools, temperature, fans, power supplies and active ports",
+      "he": "פינג, מערכת, מעבד, זיכרון, טמפרטורה, מאווררים, ספקי כוח ופורטים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "CPU {index}",
+        "he": "מעבד {index}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "percent_base": "sum",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.9.9.48.1.1.1.2",
+       "max": 4,
+       "name": {
+        "en": "Memory {label}",
+        "he": "זיכרון {label}"
+       },
+       "notes": "used / (used + free). High on IOS; IOS-XE pools medium.",
+       "percent_of_column": "1.3.6.1.4.1.9.9.48.1.1.1.6",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.9.9.48.1.1.1.5"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 80,
+         "key": "value",
+         "warning_max": 65
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.9.9.13.1.3.1.2",
+       "max": 16,
+       "name": {
+        "en": "Temperature {label}",
+        "he": "טמפרטורה {label}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.9.9.13.1.3.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "normal"
+         },
+         "2": {
+          "status": "warning",
+          "text": "warning"
+         },
+         "3": {
+          "status": "down",
+          "text": "critical"
+         },
+         "4": {
+          "status": "down",
+          "text": "shutdown"
+         },
+         "6": {
+          "status": "down",
+          "text": "notFunctioning"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          5
+         ],
+         "oid": "1.3.6.1.4.1.9.9.13.1.3.1.6"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.9.9.13.1.3.1.2",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Temperature state.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.9.9.13.1.3.1.6"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "normal"
+         },
+         "2": {
+          "status": "warning",
+          "text": "warning"
+         },
+         "3": {
+          "status": "down",
+          "text": "critical"
+         },
+         "4": {
+          "status": "down",
+          "text": "shutdown"
+         },
+         "6": {
+          "status": "down",
+          "text": "notFunctioning"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          5
+         ],
+         "oid": "1.3.6.1.4.1.9.9.13.1.4.1.3"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.9.9.13.1.4.1.2",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Fan state.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.9.9.13.1.4.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "normal"
+         },
+         "2": {
+          "status": "warning",
+          "text": "warning"
+         },
+         "3": {
+          "status": "down",
+          "text": "critical"
+         },
+         "4": {
+          "status": "down",
+          "text": "shutdown"
+         },
+         "6": {
+          "status": "down",
+          "text": "notFunctioning"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          5
+         ],
+         "oid": "1.3.6.1.4.1.9.9.13.1.5.1.3"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.9.9.13.1.5.1.2",
+       "max": 8,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Power supply state.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.9.9.13.1.5.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 52,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "cisco/cisco_ios.yaml",
+     "id": "cisco_ios",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        9
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Cisco IOS / IOS-XE",
+      "he": "Cisco IOS / IOS-XE"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [
+      "snmp_cpu",
+      "snmp_memory"
+     ],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "cisco",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, global status, power supplies, fans, temperatures, disks and the iDRAC web page",
+      "he": "פינג, מערכת, מצב כללי, ספקי כוח, מאווררים, טמפרטורות, דיסקים ודף ה-iDRAC"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "System",
+        "oid": "1.3.6.1.4.1.674.10892.5.2.1.0",
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "3": {
+          "status": "up",
+          "text": "ok"
+         },
+         "4": {
+          "status": "warning",
+          "text": "nonCritical"
+         },
+         "5": {
+          "status": "down",
+          "text": "critical"
+         },
+         "6": {
+          "status": "down",
+          "text": "nonRecoverable"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System status",
+        "he": "מצב מערכת"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "3": {
+          "status": "up",
+          "text": "ok"
+         },
+         "4": {
+          "status": "warning",
+          "text": "nonCritical"
+         },
+         "5": {
+          "status": "down",
+          "text": "critical"
+         },
+         "6": {
+          "status": "down",
+          "text": "nonRecoverable"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.674.10892.5.4.600.12.1.8",
+       "max": 8,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Power supplies.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.674.10892.5.4.600.12.1.5"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "3": {
+          "status": "up",
+          "text": "ok"
+         },
+         "4": {
+          "status": "warning",
+          "text": "nonCritical"
+         },
+         "5": {
+          "status": "down",
+          "text": "critical"
+         },
+         "6": {
+          "status": "down",
+          "text": "nonRecoverable"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.674.10892.5.4.700.12.1.8",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Fans.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.674.10892.5.4.700.12.1.5"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "multiplier": 0.1,
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.674.10892.5.4.700.20.1.8",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Temperatures; no thresholds (server specific).",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.674.10892.5.4.700.20.1.6"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "3": {
+          "status": "up",
+          "text": "ok"
+         },
+         "4": {
+          "status": "warning",
+          "text": "nonCritical"
+         },
+         "5": {
+          "status": "down",
+          "text": "critical"
+         },
+         "6": {
+          "status": "down",
+          "text": "nonRecoverable"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.674.10892.5.5.1.20.130.4.1.2",
+       "max": 32,
+       "name": {
+        "en": "Disk {label}",
+        "he": "דיסק {label}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.674.10892.5.5.1.20.130.4.1.24"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "https://{host}/",
+        "verify_tls": false
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Web GUI",
+        "he": "ממשק ניהול"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      }
+     ],
+     "file": "dell/dell_idrac.yaml",
+     "id": "dell_idrac",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": [
+        "1.3.6.1.4.1.674.10892.5"
+       ],
+       "vendors": null
+      },
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        674
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": "idrac",
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Dell iDRAC",
+      "he": "Dell iDRAC"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "dell",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, sessions, disk, HA and VPN tunnels",
+      "he": "פינג, מערכת, מעבד, זיכרון, סשנים, דיסק, HA ומנהרות VPN"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "CPU",
+        "oid": "1.3.6.1.4.1.12356.101.4.1.3.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU",
+        "he": "מעבד"
+       },
+       "notes": "fgSysCpuUsage.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Memory",
+        "oid": "1.3.6.1.4.1.12356.101.4.1.4.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "fgSysMemUsage.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Sessions",
+        "oid": "1.3.6.1.4.1.12356.101.4.1.8.0",
+        "unit": "sessions",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Sessions",
+        "he": "סשנים"
+       },
+       "notes": "fgSysSesCount.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Disk",
+        "oid": "1.3.6.1.4.1.12356.101.4.1.6.0",
+        "percent_of_oid": "1.3.6.1.4.1.12356.101.4.1.7.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk",
+        "he": "דיסק"
+       },
+       "notes": "Capacity 0 (no disk) -> no value.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "HA",
+        "oid": "1.3.6.1.4.1.12356.101.13.1.1.0",
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "standalone"
+         },
+         "2": {
+          "status": "up",
+          "text": "active-active"
+         },
+         "3": {
+          "status": "up",
+          "text": "active-passive"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HA mode",
+        "he": "מצב HA"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "0": {
+          "status": "warning",
+          "text": "unsynchronized"
+         },
+         "1": {
+          "status": "up",
+          "text": "synchronized"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.12356.101.13.2.1.1.11",
+       "max": 8,
+       "name": {
+        "en": "HA sync {label}",
+        "he": "סנכרון HA {label}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.12356.101.13.2.1.1.12"
+      },
+      {
+       "channels": [
+        {
+         "key": "unmatched",
+         "warning_max": 0
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "count_values": [
+         2
+        ],
+        "label": "VPN tunnels up",
+        "oid": "1.3.6.1.4.1.12356.101.12.2.2.1.20"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "VPN tunnels up",
+        "he": "מנהרות VPN פעילות"
+       },
+       "notes": "fgVpnTunEntStatus: down(1), up(2).",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 32,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "fortinet/fortinet_fortigate.yaml",
+     "id": "fortinet_fortigate",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        12356
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Fortinet FortiGate firewall",
+      "he": "חומת אש Fortinet FortiGate"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [
+      "snmp_cpu",
+      "snmp_memory"
+     ],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "fortinet",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, hardware health, PoE and active ports",
+      "he": "פינג, מערכת, מעבד, זיכרון, תקינות חומרה, PoE ופורטים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "CPU",
+        "oid": "1.3.6.1.4.1.11.2.14.11.5.1.9.6.1.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU",
+        "he": "מעבד"
+       },
+       "notes": "hpSwitchCpuStat (STATISTICS-MIB). May be absent on OfficeConnect 1820/1920S (low there).",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "Memory {index}",
+        "he": "זיכרון {index}"
+       },
+       "notes": "NETSWITCH-MIB hpLocalMemEntry (.5 Total, .6 Free, .7 Alloc); index = slot / stack member.",
+       "percent_of_column": "1.3.6.1.4.1.11.2.14.11.5.1.1.2.1.1.1.5",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.11.2.14.11.5.1.1.2.1.1.1.7"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "unknown"
+         },
+         "2": {
+          "status": "down",
+          "text": "bad"
+         },
+         "3": {
+          "status": "warning",
+          "text": "warning"
+         },
+         "4": {
+          "status": "up",
+          "text": "good"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          5
+         ],
+         "oid": "1.3.6.1.4.1.11.2.14.11.1.2.6.1.4"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.11.2.14.11.1.2.6.1.7",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "HP-ICF-CHASSIS hpicfSensorEntry (.4 Status, .7 Descr); enum values medium-high.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.11.2.14.11.1.2.6.1.4"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} usage",
+        "he": "PoE {index} ניצול"
+       },
+       "notes": "POWER-ETHERNET-MIB (RFC 3621) pethMainPseTable; present on PoE models only.",
+       "percent_of_column": "1.3.6.1.2.1.105.1.3.1.1.2",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} power",
+        "he": "PoE {index} הספק"
+       },
+       "notes": "POWER-ETHERNET-MIB consumption (W).",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": 3600,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} budget",
+        "he": "PoE {index} תקציב"
+       },
+       "notes": "POWER-ETHERNET-MIB nominal power (W).",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 52,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "hpe/hpe_arubaos_switch.yaml",
+     "id": "hpe_arubaos_switch",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "switch"
+       ],
+       "enterprises": [
+        11
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "HPE ArubaOS-Switch / ProCurve",
+      "he": "מתג HPE ArubaOS"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [
+      "snmp_cpu",
+      "snmp_memory"
+     ],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "hp",
+     "verified": false,
+     "verified_note": "",
+     "version": 2
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, hardware health, PoE and active ports",
+      "he": "פינג, מערכת, מעבד, זיכרון, תקינות חומרה, PoE ופורטים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          65535
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.6"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 8,
+       "name": {
+        "en": "CPU {label}",
+        "he": "מעבד {label}"
+       },
+       "notes": "OID high; non-zero row selection medium (a board at exactly 0 % is skipped; re-apply adds it).",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.6"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 85
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          65535
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.8"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 8,
+       "name": {
+        "en": "Memory {label}",
+        "he": "זיכרון {label}"
+       },
+       "notes": "As the CPU row.",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.8"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 80,
+         "key": "value",
+         "warning_max": 65
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          65535
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.12"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 16,
+       "name": {
+        "en": "Temperature {label}",
+        "he": "טמפרטורה {label}"
+       },
+       "notes": "Generic thresholds (Comware's own threshold column .13 is not used).",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.12"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map_default": "down",
+        "value_map_ref": "hh3c_error_status",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": [
+          6,
+          7
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.2.1.47.1.1.1.1.5"
+        },
+        {
+         "in": null,
+         "not_in": [
+          1,
+          4
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.19"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+       "max": 16,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "entPhysicalClass values high (ENTITY-MIB); ErrorStatus column .19 medium.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.25506.2.6.1.1.1.1.19"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} usage",
+        "he": "PoE {index} ניצול"
+       },
+       "notes": "POWER-ETHERNET-MIB (RFC 3621): MIB high, Comware support medium.",
+       "percent_of_column": "1.3.6.1.2.1.105.1.3.1.1.2",
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          0
+         ],
+         "oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} power",
+        "he": "PoE {index} הספק"
+       },
+       "notes": "POWER-ETHERNET-MIB consumption (W).",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "unit": "W",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": 3600,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "PoE {index} budget",
+        "he": "PoE {index} תקציב"
+       },
+       "notes": "POWER-ETHERNET-MIB nominal power (W).",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.2.1.105.1.3.1.1.2"
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "IRF members",
+        "oid": "1.3.6.1.4.1.25506.2.91.1.2.0",
+        "unit": "#",
+        "value_type": "gauge"
+       },
+       "expect_from_probe": {
+        "bound": "down_min",
+        "channel": "value"
+       },
+       "interval_s": 120,
+       "kind": "sensor",
+       "name": {
+        "en": "IRF members",
+        "he": "חברי IRF"
+       },
+       "notes": "hh3cStackMemberNum.0 (verified on HPE 5510-HI IRF, 4 members, ring). down_min = the member count seen at apply time; re-apply after adding a member.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": [
+        {
+         "in": null,
+         "not_in": [
+          0,
+          1
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.91.1.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "standby"
+         },
+         "2": {
+          "status": "up",
+          "text": "master"
+         },
+         "3": {
+          "status": "warning",
+          "text": "loading"
+         },
+         "4": {
+          "status": "warning",
+          "text": "other"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 120,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_format": {
+        "en": "Unit {label}",
+        "he": "יחידה {label}"
+       },
+       "label_oid": "1.3.6.1.4.1.25506.2.91.3.1.2",
+       "max": 16,
+       "name": {
+        "en": "IRF role · {label}",
+        "he": "תפקיד IRF · {label}"
+       },
+       "notes": "hh3cStackBoardRole slave(1) master(2) loading(3) other(4), label hh3cStackBoardBelongtoMember (verified on HPE 5510-HI IRF, 4 members, ring). A member that leaves the stack loses its row: the sensor goes down.",
+       "percent_of_column": null,
+       "rename_from": {
+        "label_oid": "1.3.6.1.2.1.47.1.1.1.1.7",
+        "name": {
+         "en": "IRF role {label}",
+         "he": "תפקיד IRF {label}"
+        }
+       },
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.25506.2.91.3.1.1",
+       "when": [
+        {
+         "in": null,
+         "not_in": [
+          0,
+          1
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.91.1.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "up",
+          "text": "up"
+         },
+         "2": {
+          "status": "warning",
+          "text": "down"
+         },
+         "3": {
+          "status": "warning",
+          "text": "silent"
+         },
+         "4": {
+          "status": "warning",
+          "text": "disabled"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": null,
+         "not_in": [
+          4
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.91.4.1.3"
+        }
+       ],
+       "interval_s": 120,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 16,
+       "name": {
+        "en": "IRF port {index}",
+        "he": "פורט IRF {index}"
+       },
+       "notes": "hh3cStackPortStatus up(1) down(2) silent(3) disabled(4) (verified on HPE 5510-HI IRF, 4 members, ring); {index} = member.IRF-port.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.25506.2.91.4.1.3",
+       "when": [
+        {
+         "in": null,
+         "not_in": [
+          0,
+          1
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.91.1.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [
+        {
+         "down_min": 1,
+         "key": "matched"
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "count_values": [
+         1
+        ],
+        "label": "IRF links up",
+        "oid": "1.3.6.1.4.1.25506.2.91.4.1.3"
+       },
+       "interval_s": 120,
+       "kind": "sensor",
+       "name": {
+        "en": "IRF links up",
+        "he": "קישורי IRF פעילים"
+       },
+       "notes": "Counts hh3cStackPortStatus = up(1) (verified on HPE 5510-HI IRF, 4 members, ring).",
+       "probe": true,
+       "type": "snmp_walk_count",
+       "when": [
+        {
+         "in": null,
+         "not_in": [
+          0,
+          1
+         ],
+         "oid": "1.3.6.1.4.1.25506.2.91.1.2.0"
+        }
+       ]
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 52,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "hpe/hpe_comware.yaml",
+     "id": "hpe_comware",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "switch"
+       ],
+       "enterprises": [
+        25506
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "HPE Comware / H3C switch",
+      "he": "מתג HPE Comware"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [
+      "snmp_cpu",
+      "snmp_memory"
+     ],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "h3c",
+     "verified": false,
+     "verified_note": "",
+     "version": 5
+    },
+    {
+     "description": {
+      "en": "Ping, system, server health, power supplies, fans, temperatures, disks and the iLO web page",
+      "he": "פינג, מערכת, תקינות שרת, ספקי כוח, מאווררים, טמפרטורות, דיסקים ודף ה-iLO"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Health",
+        "oid": "1.3.6.1.4.1.232.6.1.3.0",
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "up",
+          "text": "ok"
+         },
+         "3": {
+          "status": "warning",
+          "text": "degraded"
+         },
+         "4": {
+          "status": "down",
+          "text": "failed"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Server health",
+        "he": "תקינות שרת"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "up",
+          "text": "ok"
+         },
+         "3": {
+          "status": "warning",
+          "text": "degraded"
+         },
+         "4": {
+          "status": "down",
+          "text": "failed"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": [
+          3
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.232.6.2.9.3.1.3"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 8,
+       "name": {
+        "en": "Power supply {index}",
+        "he": "ספק כוח {index}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.232.6.2.9.3.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "up",
+          "text": "ok"
+         },
+         "3": {
+          "status": "warning",
+          "text": "degraded"
+         },
+         "4": {
+          "status": "down",
+          "text": "failed"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [
+        {
+         "in": [
+          3
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.232.6.2.6.7.1.4"
+        }
+       ],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 16,
+       "name": {
+        "en": "Fan {index}",
+        "he": "מאוורר {index}"
+       },
+       "notes": "",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.232.6.2.6.7.1.9"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 32,
+       "name": {
+        "en": "Temperature {index}",
+        "he": "טמפרטורה {index}"
+       },
+       "notes": "No thresholds: they are server specific.",
+       "percent_of_column": null,
+       "skip_zero": true,
+       "walk_oid": "1.3.6.1.4.1.232.6.2.6.8.1.4"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "value_map": {
+         "1": {
+          "status": "warning",
+          "text": "other"
+         },
+         "2": {
+          "status": "up",
+          "text": "ok"
+         },
+         "3": {
+          "status": "warning",
+          "text": "degraded"
+         },
+         "4": {
+          "status": "down",
+          "text": "failed"
+         }
+        },
+        "value_map_default": "warning",
+        "value_type": "enum"
+       },
+       "filters": [],
+       "interval_s": 300,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 32,
+       "name": {
+        "en": "Disk {index}",
+        "he": "דיסק {index}"
+       },
+       "notes": "Smart Array physical drives.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.232.3.2.5.1.1.37"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "https://{host}/",
+        "verify_tls": false
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Web GUI",
+        "he": "ממשק ניהול"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      }
+     ],
+     "file": "hpe/hpe_ilo.yaml",
+     "id": "hpe_ilo",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        232
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      },
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": "Integrated Lights-Out|\\biLO ?\\d",
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "HPE iLO / ProLiant",
+      "he": "HPE iLO / ProLiant"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "hp",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, temperature, voltage, fans and active interfaces",
+      "he": "פינג, מערכת, מעבד, זיכרון, טמפרטורה, מתח, מאווררים וממשקים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 75,
+         "key": "value",
+         "warning_max": 60
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "label": "Temperature",
+        "multiplier": 0.1,
+        "oid": "1.3.6.1.4.1.14988.1.1.3.10.0",
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Temperature",
+        "he": "טמפרטורה"
+       },
+       "notes": "Absent on many RouterOS 7 models.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 85,
+         "key": "value",
+         "warning_max": 70
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "label": "CPU temperature",
+        "multiplier": 0.1,
+        "oid": "1.3.6.1.4.1.14988.1.1.3.11.0",
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU temperature",
+        "he": "טמפרטורת מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "label": "Voltage",
+        "multiplier": 0.1,
+        "oid": "1.3.6.1.4.1.14988.1.1.3.8.0",
+        "unit": "V",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Voltage",
+        "he": "מתח"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 85,
+         "key": "value",
+         "warning_max": 70
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "°C",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": [
+          1
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.14988.1.1.3.100.1.4"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.2",
+       "max": 8,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Gauge table, temperature rows.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "multiplier": 0.1,
+        "unit": "V",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": [
+          3
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.14988.1.1.3.100.1.4"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.2",
+       "max": 8,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Gauge table, voltage rows.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "unit": "rpm",
+        "value_type": "gauge"
+       },
+       "filters": [
+        {
+         "in": [
+          2
+         ],
+         "not_in": null,
+         "oid": "1.3.6.1.4.1.14988.1.1.3.100.1.4"
+        }
+       ],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.2",
+       "max": 8,
+       "name": {
+        "en": "{label}",
+        "he": "{label}"
+       },
+       "notes": "Gauge table, fan rows.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.4.1.14988.1.1.3.100.1.3"
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 32,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "mikrotik/mikrotik_routeros.yaml",
+     "id": "mikrotik_routeros",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        14988
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "MikroTik RouterOS",
+      "he": "MikroTik RouterOS"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "mikrotik",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, sessions, HA state and active interfaces",
+      "he": "פינג, מערכת, מעבד, סשנים, מצב HA וממשקים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "medium",
+       "config": {
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "filters": [],
+       "interval_s": null,
+       "kind": "snmp_table",
+       "label2_oid": null,
+       "label_oid": null,
+       "max": 4,
+       "name": {
+        "en": "CPU {index}",
+        "he": "מעבד {index}"
+       },
+       "notes": "MIB high; row meaning (management / data plane) medium.",
+       "percent_of_column": null,
+       "skip_zero": false,
+       "walk_oid": "1.3.6.1.2.1.25.3.3.1.2"
+      },
+      {
+       "channels": [
+        {
+         "down_max": 95,
+         "key": "value",
+         "warning_max": 80
+        }
+       ],
+       "confidence": "high",
+       "config": {
+        "label": "Sessions",
+        "oid": "1.3.6.1.4.1.25461.2.1.2.3.1.0",
+        "unit": "%",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Session utilization",
+        "he": "ניצול סשנים"
+       },
+       "notes": "panSessionUtilization.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "high",
+       "config": {
+        "label": "Active",
+        "oid": "1.3.6.1.4.1.25461.2.1.2.3.3.0",
+        "unit": "sessions",
+        "value_type": "gauge"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Active sessions",
+        "he": "סשנים פעילים"
+       },
+       "notes": "panSessionActive.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "label": "HA",
+        "oid": "1.3.6.1.4.1.25461.2.1.2.1.11.0",
+        "value_type": "string"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HA state",
+        "he": "מצב HA"
+       },
+       "notes": "panSysHAState.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": "medium",
+       "config": {
+        "label": "HA peer",
+        "oid": "1.3.6.1.4.1.25461.2.1.2.1.12.0",
+        "value_type": "string"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HA peer state",
+        "he": "מצב עמית HA"
+       },
+       "notes": "panSysHAPeerState.",
+       "probe": true,
+       "type": "snmp_custom",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        1,
+        24,
+        53,
+        131,
+        136
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 32,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "paloalto/paloalto_panos.yaml",
+     "id": "paloalto_panos",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": [
+        25461
+       ],
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Palo Alto PAN-OS firewall",
+      "he": "חומת אש Palo Alto PAN-OS"
+     },
+     "overrides_builtin": false,
+     "priority": 50,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": "paloalto",
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory, disks (/, /volume1, C:\\) and active interfaces",
+      "he": "פינג, מערכת, מעבד, זיכרון, דיסקים (/, /volume1, C:\\) וממשקים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk /",
+        "he": "דיסק /"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "/volume1"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk /volume1",
+        "he": "דיסק /volume1"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "storage_descr": "C:\\"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Disk C:\\",
+        "he": "דיסק C:\\"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_disk",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        24
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 8,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "generic/nas_server.yaml",
+     "id": "nas_server",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": [
+        "server",
+        "nas",
+        "workstation"
+       ],
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Server / NAS",
+      "he": "שרת / NAS"
+     },
+     "overrides_builtin": false,
+     "priority": 40,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": null,
+     "verified": false,
+     "verified_note": "",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping, system, CPU, memory and active interfaces",
+      "he": "פינג, מערכת, מעבד, זיכרון וממשקים פעילים"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "System",
+        "he": "מערכת"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "snmp_system",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "CPU Load",
+        "he": "עומס מעבד"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_cpu",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Memory",
+        "he": "זיכרון"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "snmp_memory",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "exclude_if_types": [
+        24
+       ],
+       "exclude_name_regex": "^(lo\\d*|pflog\\d*|pfsync\\d*|enc\\d*|gif\\d*|gre\\d*|ovpn[cs]?\\d*|wg\\d+|tun\\d*|tap\\d*|ipfw\\d*|docker\\d*|veth.*|virbr.*|br-.*|dummy\\d*|sit\\d*|ifb\\d*|imq\\d*|teql\\d*|ip6tnl\\d*|wifi\\d+|ath\\d+|ra\\d+|rai\\d+)$",
+       "include_name_regex": null,
+       "kind": "snmp_interfaces",
+       "max": 32,
+       "notes": "",
+       "oper_up_only": true
+      }
+     ],
+     "file": "generic/generic_snmp.yaml",
+     "id": "generic_snmp",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": true,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Generic SNMP device",
+      "he": "התקן SNMP כללי"
+     },
+     "overrides_builtin": false,
+     "priority": 20,
+     "replaces": [],
+     "requires_snmp": true,
+     "source": "builtin",
+     "vendor": null,
+     "verified": true,
+     "verified_note": "Standard MIBs (HOST-RESOURCES, UCD-SNMP, IF-MIB)",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "Ping and HTTP/HTTPS checks on ports 80, 443, 8080 and 8443",
+      "he": "פינג ובדיקות HTTP/HTTPS בפורטים 80, 443, 8080 ו-8443"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "http://{host}/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HTTP",
+        "he": "HTTP"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "https://{host}/",
+        "verify_tls": false
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HTTPS",
+        "he": "HTTPS"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "http://{host}:8080/"
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HTTP 8080",
+        "he": "HTTP 8080"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      },
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {
+        "url": "https://{host}:8443/",
+        "verify_tls": false
+       },
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "HTTPS 8443",
+        "he": "HTTPS 8443"
+       },
+       "notes": "",
+       "probe": true,
+       "type": "http",
+       "when": []
+      }
+     ],
+     "file": "generic/http_server.yaml",
+     "id": "http_server",
+     "match": [
+      {
+       "any_open_ports": [
+        80,
+        443,
+        8080,
+        8443
+       ],
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": false,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Web server",
+      "he": "שרת אינטרנט"
+     },
+     "overrides_builtin": false,
+     "priority": 10,
+     "replaces": [],
+     "requires_snmp": false,
+     "source": "builtin",
+     "vendor": null,
+     "verified": true,
+     "verified_note": "No SNMP objects",
+     "version": 1
+    },
+    {
+     "description": {
+      "en": "A single ping sensor",
+      "he": "חיישן פינג יחיד"
+     },
+     "entries": [
+      {
+       "channels": [],
+       "confidence": null,
+       "config": {},
+       "interval_s": null,
+       "kind": "sensor",
+       "name": {
+        "en": "Ping",
+        "he": "פינג"
+       },
+       "notes": "",
+       "probe": false,
+       "type": "ping",
+       "when": []
+      }
+     ],
+     "file": "generic/generic_ping.yaml",
+     "id": "generic_ping",
+     "match": [
+      {
+       "any_open_ports": null,
+       "device_classes": null,
+       "enterprises": null,
+       "requires_snmp": false,
+       "sys_descr_regex": null,
+       "sys_object_id_prefixes": null,
+       "vendors": null
+      }
+     ],
+     "name": {
+      "en": "Ping only",
+      "he": "פינג בלבד"
+     },
+     "overrides_builtin": false,
+     "priority": 0,
+     "replaces": [],
+     "requires_snmp": false,
+     "source": "builtin",
+     "vendor": null,
+     "verified": true,
+     "verified_note": "No SNMP objects",
+     "version": 1
+    }
+   ],
+   "library": {
+    "builtin_count": 19,
+    "errors": [],
+    "loaded_at": "<ts>",
+    "overridden": [],
+    "user_count": 0,
+    "user_dir": "<data_dir>/templates"
+   }
+  },
+  "devices": {
+   "items": [
+    {
+     "active_device_incident": null,
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "arp_collect": "auto",
+     "arp_effective": false,
+     "config_backup": "auto",
+     "config_backup_driver": null,
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": false,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": true,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_class": "unknown",
+     "effective_dependency": null,
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_snmp_group_id": null,
+     "effective_snmp_source": "default",
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "effective_ssh_group_id": null,
+     "effective_ssh_source": "none",
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "event_sensor_optout": [],
+     "group_id": "group:Site A",
+     "host": "10.20.0.1",
+     "id": "device:core-sw",
+     "identity": null,
+     "in_maintenance": false,
+     "maintenance": null,
+     "name": "core-sw",
+     "newdev_excluded_ports": [],
+     "port_inventory": "auto",
+     "ports_effective": false,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "source_address_conflicts": [],
+     "source_addresses": [],
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 0,
+      "total": 2,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 0,
+      "warning": 1
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "active_device_incident": null,
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "arp_collect": "auto",
+     "arp_effective": false,
+     "config_backup": "auto",
+     "config_backup_driver": null,
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": false,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": true,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_class": "unknown",
+     "effective_dependency": null,
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_snmp_group_id": null,
+     "effective_snmp_source": "default",
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "effective_ssh_group_id": null,
+     "effective_ssh_source": "none",
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "event_sensor_optout": [],
+     "group_id": "group:Site A",
+     "host": "10.20.0.2",
+     "id": "device:edge-1",
+     "identity": null,
+     "in_maintenance": false,
+     "maintenance": null,
+     "name": "edge-1",
+     "newdev_excluded_ports": [],
+     "port_inventory": "auto",
+     "ports_effective": false,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "source_address_conflicts": [],
+     "source_addresses": [],
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "unreachable",
+     "status_counts": {
+      "down": 0,
+      "paused": 0,
+      "total": 1,
+      "unknown": 0,
+      "unreachable": 1,
+      "up": 0,
+      "warning": 0
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "active_device_incident": null,
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "arp_collect": "auto",
+     "arp_effective": false,
+     "config_backup": "auto",
+     "config_backup_driver": null,
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": false,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": true,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_class": "unknown",
+     "effective_dependency": null,
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_snmp_group_id": null,
+     "effective_snmp_source": "default",
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "effective_ssh_group_id": null,
+     "effective_ssh_source": "none",
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "event_sensor_optout": [],
+     "group_id": "group:Site B",
+     "host": "10.20.1.9",
+     "id": "device:printer",
+     "identity": null,
+     "in_maintenance": false,
+     "maintenance": null,
+     "name": "printer",
+     "newdev_excluded_ports": [],
+     "port_inventory": "auto",
+     "ports_effective": false,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "source_address_conflicts": [],
+     "source_addresses": [],
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "paused",
+     "status_counts": {
+      "down": 0,
+      "paused": 1,
+      "total": 1,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 0,
+      "warning": 0
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "active_device_incident": null,
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "arp_collect": "auto",
+     "arp_effective": false,
+     "config_backup": "auto",
+     "config_backup_driver": null,
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": false,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": true,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_class": "unknown",
+     "effective_dependency": null,
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_snmp_group_id": null,
+     "effective_snmp_source": "default",
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "effective_ssh_group_id": null,
+     "effective_ssh_source": "none",
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "event_sensor_optout": [],
+     "group_id": "group:Site B",
+     "host": "10.20.1.5",
+     "id": "device:srv-db",
+     "identity": null,
+     "in_maintenance": false,
+     "maintenance": null,
+     "name": "srv-db",
+     "newdev_excluded_ports": [],
+     "port_inventory": "auto",
+     "ports_effective": false,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "source_address_conflicts": [],
+     "source_addresses": [],
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 0,
+      "total": 2,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 1,
+      "warning": 0
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "active_device_incident": null,
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "arp_collect": "auto",
+     "arp_effective": false,
+     "config_backup": "auto",
+     "config_backup_driver": null,
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": false,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": true,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_class": "unknown",
+     "effective_dependency": null,
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_snmp_group_id": null,
+     "effective_snmp_source": "default",
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "effective_ssh_group_id": null,
+     "effective_ssh_source": "none",
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "event_sensor_optout": [],
+     "group_id": "group:Site B",
+     "host": "10.20.1.6",
+     "id": "device:srv-web",
+     "identity": null,
+     "in_maintenance": false,
+     "maintenance": null,
+     "name": "srv-web",
+     "newdev_excluded_ports": [],
+     "port_inventory": "auto",
+     "ports_effective": false,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "source_address_conflicts": [],
+     "source_addresses": [],
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "warning",
+     "status_counts": {
+      "down": 0,
+      "paused": 0,
+      "total": 2,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 1,
+      "warning": 1
+     },
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 5
+  },
+  "groups": {
+   "items": [
+    {
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": true,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": false,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "id": "group:Default",
+     "name": "Default",
+     "parent_id": null,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "unknown",
+     "status_counts": {
+      "down": 0,
+      "paused": 0,
+      "total": 0,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 0,
+      "warning": 0
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": true,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": false,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "id": "group:Site A",
+     "name": "Site A",
+     "parent_id": null,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 0,
+      "total": 3,
+      "unknown": 0,
+      "unreachable": 1,
+      "up": 0,
+      "warning": 1
+     },
+     "updated_at": "<ts>"
+    },
+    {
+     "alert_grouping": {
+      "grouping": "inherit",
+      "join_max_age_h": null,
+      "min_sensors": null,
+      "window_s": null
+     },
+     "created_at": "<ts>",
+     "dependency": {
+      "device_id": null,
+      "device_name": null,
+      "mode": "inherit",
+      "sensor_id": null,
+      "sensor_name": null
+     },
+     "description": "",
+     "effective_alert_grouping": {
+      "effective": true,
+      "grouping": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "join_max_age_h": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 24
+      },
+      "min_sensors": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 3
+      },
+      "too_few_sensors": false,
+      "window_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 30
+      }
+     },
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "effective_snmp": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "default"
+     },
+     "effective_ssh": {
+      "group_id": null,
+      "group_name": null,
+      "mode": null,
+      "profile_id": null,
+      "profile_name": null,
+      "source": "none"
+     },
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "id": "group:Site B",
+     "name": "Site B",
+     "parent_id": null,
+     "snmp_credentials": null,
+     "snmp_has_saved_manual": false,
+     "snmp_mode": "inherit",
+     "snmp_profile_id": null,
+     "snmp_profile_name": null,
+     "sort_order": 0,
+     "ssh_credentials": null,
+     "ssh_has_saved_manual": false,
+     "ssh_mode": "inherit",
+     "ssh_profile_id": null,
+     "ssh_profile_name": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 1,
+      "total": 5,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 2,
+      "warning": 1
+     },
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 3
+  },
+  "sensor_core_sw_web": {
+   "acknowledgement": null,
+   "channels": [
+    {
+     "down_max": 5000.0,
+     "down_min": null,
+     "key": "response_time_ms",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "ms",
+     "warning_max": 1000.0,
+     "warning_min": null
+    },
+    {
+     "down_max": null,
+     "down_min": null,
+     "key": "status_code",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "code",
+     "warning_max": null,
+     "warning_min": null
+    },
+    {
+     "down_max": null,
+     "down_min": 3.0,
+     "key": "ssl_days_left",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "d",
+     "warning_max": null,
+     "warning_min": 14.0
+    }
+   ],
+   "config": {
+    "expected_status": null,
+    "follow_redirects": true,
+    "headers": {},
+    "keyword": null,
+    "keyword_must_exist": true,
+    "method": "GET",
+    "timeout_s": 10,
+    "url": "http://10.20.0.1/",
+    "verify_tls": true
+   },
+   "created_at": "<ts>",
+   "device_id": "device:core-sw",
+   "device_incident_id": null,
+   "device_name": "core-sw",
+   "effective_event_noise": {
+    "debounce": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "debounce_min_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 0
+    },
+    "debounce_polls": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 1
+    },
+    "flap": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    }
+   },
+   "enabled": true,
+   "event_noise": {
+    "debounce": "inherit",
+    "debounce_min_s": null,
+    "debounce_polls": null,
+    "flap": "inherit"
+   },
+   "group_id": "group:Site A",
+   "id": "sensor:core-sw/Web UI",
+   "impact": "critical",
+   "in_maintenance": false,
+   "interval_s": 60,
+   "last_check_at": "<ts>",
+   "last_status_change_at": "<ts>",
+   "name": "Web UI",
+   "pending_notification": null,
+   "pending_notifications": [],
+   "primary_channel": "response_time_ms",
+   "severity": null,
+   "severity_down": null,
+   "severity_warning": null,
+   "sort_order": 0,
+   "status": "warning",
+   "status_message": "slow response",
+   "type": "http",
+   "updated_at": "<ts>"
+  },
+  "sensor_srv_web_https": {
+   "acknowledgement": {
+    "at": "<ts>",
+    "by": "admin",
+    "comment": "renewal ordered",
+    "status": "warning"
+   },
+   "channels": [
+    {
+     "down_max": 5000.0,
+     "down_min": null,
+     "key": "response_time_ms",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "ms",
+     "warning_max": 1000.0,
+     "warning_min": null
+    },
+    {
+     "down_max": null,
+     "down_min": null,
+     "key": "status_code",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "code",
+     "warning_max": null,
+     "warning_min": null
+    },
+    {
+     "down_max": null,
+     "down_min": 3.0,
+     "key": "ssl_days_left",
+     "last_value": null,
+     "status": "unknown",
+     "unit": "d",
+     "warning_max": null,
+     "warning_min": 14.0
+    }
+   ],
+   "config": {
+    "expected_status": null,
+    "follow_redirects": true,
+    "headers": {},
+    "keyword": null,
+    "keyword_must_exist": true,
+    "method": "GET",
+    "timeout_s": 10,
+    "url": "https://10.20.1.6/",
+    "verify_tls": true
+   },
+   "created_at": "<ts>",
+   "device_id": "device:srv-web",
+   "device_incident_id": null,
+   "device_name": "srv-web",
+   "effective_event_noise": {
+    "debounce": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    },
+    "debounce_min_s": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 0
+    },
+    "debounce_polls": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": 1
+    },
+    "flap": {
+     "source": "global",
+     "source_id": null,
+     "source_name": null,
+     "value": true
+    }
+   },
+   "enabled": true,
+   "event_noise": {
+    "debounce": "inherit",
+    "debounce_min_s": null,
+    "debounce_polls": null,
+    "flap": "inherit"
+   },
+   "group_id": "group:Site B",
+   "id": "sensor:srv-web/HTTPS",
+   "impact": "critical",
+   "in_maintenance": false,
+   "interval_s": 60,
+   "last_check_at": "<ts>",
+   "last_status_change_at": "<ts>",
+   "name": "HTTPS",
+   "pending_notification": null,
+   "pending_notifications": [],
+   "primary_channel": "response_time_ms",
+   "severity": null,
+   "severity_down": null,
+   "severity_warning": null,
+   "sort_order": 0,
+   "status": "warning",
+   "status_message": "certificate expires in 5 days",
+   "type": "http",
+   "updated_at": "<ts>"
+  },
+  "sensor_types": {
+   "items": [
+    {
+     "channels": [
+      {
+       "down_max": 500,
+       "down_min": null,
+       "key": "latency_ms",
+       "unit": "ms",
+       "warning_max": 100,
+       "warning_min": null
+      },
+      {
+       "down_max": 50,
+       "down_min": null,
+       "key": "packet_loss_pct",
+       "unit": "%",
+       "warning_max": 10,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": 4,
+       "key": "count",
+       "max": 20,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "default": 1000,
+       "key": "timeout_ms",
+       "max": 10000,
+       "min": 100,
+       "options": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "default": 56,
+       "key": "packet_size",
+       "max": 1472,
+       "min": 16,
+       "options": null,
+       "required": false,
+       "type": "int"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "latency_ms",
+     "requires_snmp": false,
+     "type": "ping"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "uptime_s",
+       "unit": "s",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": false,
+     "primary_channel": "uptime_s",
+     "requires_snmp": true,
+     "type": "snmp_system"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 95,
+       "down_min": null,
+       "key": "cpu_load_pct",
+       "unit": "%",
+       "warning_max": 80,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": false,
+     "primary_channel": "cpu_load_pct",
+     "requires_snmp": true,
+     "type": "snmp_cpu"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 95,
+       "down_min": null,
+       "key": "mem_used_pct",
+       "unit": "%",
+       "warning_max": 85,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "mem_used_bytes",
+       "unit": "B",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "mem_total_bytes",
+       "unit": "B",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "storage_index",
+       "max": null,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int_nullable"
+      },
+      {
+       "default": "",
+       "key": "storage_descr",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "mem_used_pct",
+     "requires_snmp": true,
+     "type": "snmp_memory"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "in_bps",
+       "unit": "bit/s",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "out_bps",
+       "unit": "bit/s",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "in_util_pct",
+       "unit": "%",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "out_util_pct",
+       "unit": "%",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": 1,
+       "down_min": null,
+       "key": "oper_status",
+       "unit": "code",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "in_errors_ps",
+       "unit": "/s",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "out_errors_ps",
+       "unit": "/s",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "if_index",
+       "max": null,
+       "min": 1,
+       "options": null,
+       "required": true,
+       "type": "int"
+      },
+      {
+       "default": "",
+       "key": "if_name",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str"
+      },
+      {
+       "default": null,
+       "key": "speed_bps_override",
+       "max": null,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int_nullable"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "in_bps",
+     "requires_snmp": true,
+     "type": "snmp_interface"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 5000,
+       "down_min": null,
+       "key": "response_time_ms",
+       "unit": "ms",
+       "warning_max": 1000,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "status_code",
+       "unit": "code",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": 3,
+       "key": "ssl_days_left",
+       "unit": "d",
+       "warning_max": null,
+       "warning_min": 14
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "url",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": true,
+       "type": "str"
+      },
+      {
+       "default": "GET",
+       "key": "method",
+       "max": null,
+       "min": null,
+       "options": [
+        "GET",
+        "HEAD"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": 10,
+       "key": "timeout_s",
+       "max": 60,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "default": null,
+       "key": "expected_status",
+       "max": 599,
+       "min": 100,
+       "options": null,
+       "required": false,
+       "type": "int_list"
+      },
+      {
+       "default": null,
+       "key": "keyword",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str_nullable"
+      },
+      {
+       "default": true,
+       "key": "keyword_must_exist",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "bool"
+      },
+      {
+       "default": true,
+       "key": "verify_tls",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "bool"
+      },
+      {
+       "default": true,
+       "key": "follow_redirects",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "bool"
+      },
+      {
+       "default": {},
+       "key": "headers",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "headers"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "response_time_ms",
+     "requires_snmp": false,
+     "type": "http"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 2000,
+       "down_min": null,
+       "key": "connect_time_ms",
+       "unit": "ms",
+       "warning_max": 500,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "port",
+       "max": 65535,
+       "min": 1,
+       "options": null,
+       "required": true,
+       "type": "int"
+      },
+      {
+       "default": 5,
+       "key": "timeout_s",
+       "max": 60,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "connect_time_ms",
+     "requires_snmp": false,
+     "type": "tcp_port"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 1000,
+       "down_min": null,
+       "key": "resolve_time_ms",
+       "unit": "ms",
+       "warning_max": 200,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "query_name",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": true,
+       "type": "str"
+      },
+      {
+       "default": "A",
+       "key": "record_type",
+       "max": null,
+       "min": null,
+       "options": [
+        "A",
+        "AAAA",
+        "CNAME",
+        "MX",
+        "NS",
+        "TXT",
+        "PTR"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": null,
+       "key": "server",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str_nullable"
+      },
+      {
+       "default": 53,
+       "key": "port",
+       "max": 65535,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "default": 5,
+       "key": "timeout_s",
+       "max": 30,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      },
+      {
+       "default": null,
+       "key": "expected",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str_nullable"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "resolve_time_ms",
+     "requires_snmp": false,
+     "type": "dns"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "value",
+       "unit": "",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "oid",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": true,
+       "type": "str"
+      },
+      {
+       "default": "gauge",
+       "key": "value_type",
+       "max": null,
+       "min": null,
+       "options": [
+        "gauge",
+        "counter",
+        "string",
+        "enum"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": "",
+       "key": "unit",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str"
+      },
+      {
+       "default": 1.0,
+       "key": "multiplier",
+       "max": 1000000000000.0,
+       "min": -1000000000000.0,
+       "options": null,
+       "required": false,
+       "type": "float"
+      },
+      {
+       "default": "",
+       "key": "label",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str"
+      },
+      {
+       "default": null,
+       "key": "percent_of_oid",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str_nullable"
+      },
+      {
+       "default": null,
+       "key": "expected",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str_nullable"
+      },
+      {
+       "default": "equals",
+       "key": "match",
+       "max": null,
+       "min": null,
+       "options": [
+        "equals",
+        "contains"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": {},
+       "key": "value_map",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "value_map"
+      },
+      {
+       "default": "warning",
+       "key": "value_map_default",
+       "max": null,
+       "min": null,
+       "options": [
+        "up",
+        "warning",
+        "down"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": "",
+       "key": "value_map_ref",
+       "max": null,
+       "min": null,
+       "options": [
+        "",
+        "hh3c_error_status"
+       ],
+       "required": false,
+       "type": "enum"
+      },
+      {
+       "default": "total",
+       "key": "percent_base",
+       "max": null,
+       "min": null,
+       "options": [
+        "total",
+        "sum"
+       ],
+       "required": false,
+       "type": "enum"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "value",
+     "requires_snmp": true,
+     "type": "snmp_custom"
+    },
+    {
+     "channels": [
+      {
+       "down_max": 95,
+       "down_min": null,
+       "key": "disk_used_pct",
+       "unit": "%",
+       "warning_max": 85,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "disk_used_bytes",
+       "unit": "B",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "disk_free_bytes",
+       "unit": "B",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "disk_total_bytes",
+       "unit": "B",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "storage_descr",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": true,
+       "type": "str"
+      },
+      {
+       "default": null,
+       "key": "storage_index",
+       "max": null,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int_nullable"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "disk_used_pct",
+     "requires_snmp": true,
+     "type": "snmp_disk"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "rows",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "matched",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "unmatched",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [
+      {
+       "default": null,
+       "key": "oid",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": true,
+       "type": "str"
+      },
+      {
+       "default": null,
+       "key": "count_values",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "int_list"
+      },
+      {
+       "default": "",
+       "key": "label",
+       "max": null,
+       "min": null,
+       "options": null,
+       "required": false,
+       "type": "str"
+      },
+      {
+       "default": 5000,
+       "key": "max_rows",
+       "max": 10000,
+       "min": 1,
+       "options": null,
+       "required": false,
+       "type": "int"
+      }
+     ],
+     "passive": false,
+     "primary_channel": "matched",
+     "requires_snmp": true,
+     "type": "snmp_walk_count"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "active",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": true,
+     "primary_channel": "active",
+     "requires_snmp": false,
+     "type": "trap"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "active",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": true,
+     "primary_channel": "active",
+     "requires_snmp": false,
+     "type": "syslog"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "active",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": true,
+     "primary_channel": "active",
+     "requires_snmp": false,
+     "type": "port_flap"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "active",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": true,
+     "primary_channel": "active",
+     "requires_snmp": false,
+     "type": "config_backup"
+    },
+    {
+     "channels": [
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "active",
+       "unit": "#",
+       "warning_max": null,
+       "warning_min": null
+      }
+     ],
+     "config_fields": [],
+     "passive": true,
+     "primary_channel": "active",
+     "requires_snmp": false,
+     "type": "new_mac"
+    }
+   ],
+   "value_maps": {
+    "hh3c_error_status": {
+     "codes": [
+      {
+       "mib": "notSupported",
+       "status": "down",
+       "text": {
+        "en": "Status not supported",
+        "he": "המצב אינו נתמך"
+       },
+       "value": "1"
+      },
+      {
+       "mib": "normal",
+       "status": "up",
+       "text": {
+        "en": "Normal",
+        "he": "תקין"
+       },
+       "value": "2"
+      },
+      {
+       "mib": "postFailure",
+       "status": "down",
+       "text": {
+        "en": "Power-on self-test failed",
+        "he": "בדיקת חומרה נכשלה בהפעלה"
+       },
+       "value": "3"
+      },
+      {
+       "mib": "entityAbsent",
+       "status": "down",
+       "text": {
+        "en": "Not present",
+        "he": "הרכיב חסר"
+       },
+       "value": "4"
+      },
+      {
+       "mib": "poeError",
+       "status": "down",
+       "text": {
+        "en": "PoE fault",
+        "he": "תקלת PoE"
+       },
+       "value": "11"
+      },
+      {
+       "mib": "stackError",
+       "status": "down",
+       "text": {
+        "en": "Stack fault",
+        "he": "תקלת מחסנית"
+       },
+       "value": "21"
+      },
+      {
+       "mib": "stackPortBlocked",
+       "status": "down",
+       "text": {
+        "en": "Stack port blocked",
+        "he": "פורט מחסנית חסום"
+       },
+       "value": "22"
+      },
+      {
+       "mib": "stackPortFailed",
+       "status": "down",
+       "text": {
+        "en": "Stack port failed",
+        "he": "פורט מחסנית נכשל"
+       },
+       "value": "23"
+      },
+      {
+       "mib": "sfpRecvError",
+       "status": "down",
+       "text": {
+        "en": "SFP receive fault",
+        "he": "תקלת קליטה ב-SFP"
+       },
+       "value": "31"
+      },
+      {
+       "mib": "sfpSendError",
+       "status": "down",
+       "text": {
+        "en": "SFP transmit fault",
+        "he": "תקלת שידור ב-SFP"
+       },
+       "value": "32"
+      },
+      {
+       "mib": "sfpBothError",
+       "status": "down",
+       "text": {
+        "en": "SFP receive and transmit fault",
+        "he": "תקלת קליטה ושידור ב-SFP"
+       },
+       "value": "33"
+      },
+      {
+       "mib": "fanError",
+       "status": "down",
+       "text": {
+        "en": "Fan fault",
+        "he": "מאוורר תקול"
+       },
+       "value": "41"
+      },
+      {
+       "mib": "psuError",
+       "status": "down",
+       "text": {
+        "en": "Power supply fault",
+        "he": "ספק כוח תקול"
+       },
+       "value": "51"
+      },
+      {
+       "mib": "rpsError",
+       "status": "down",
+       "text": {
+        "en": "Redundant power supply (RPS) fault",
+        "he": "תקלת ספק כוח חיצוני (RPS)"
+       },
+       "value": "61"
+      },
+      {
+       "mib": "moduleFaulty",
+       "status": "down",
+       "text": {
+        "en": "Module fault",
+        "he": "מודול תקול"
+       },
+       "value": "71"
+      },
+      {
+       "mib": "sensorError",
+       "status": "down",
+       "text": {
+        "en": "Sensor fault",
+        "he": "חיישן תקול"
+       },
+       "value": "81"
+      },
+      {
+       "mib": "hardwareFaulty",
+       "status": "down",
+       "text": {
+        "en": "Hardware fault",
+        "he": "תקלת חומרה"
+       },
+       "value": "91"
+      }
+     ],
+     "title": {
+      "en": "HPE Comware hardware fault codes",
+      "he": "קודי תקלת חומרה של HPE Comware"
+     },
+     "unknown": {
+      "en": "Unknown fault code ({code})",
+      "he": "קוד תקלה לא מוכר ({code})"
+     }
+    }
+   }
+  },
+  "sensors_core_sw": {
+   "items": [
+    {
+     "acknowledgement": null,
+     "channels": [
+      {
+       "down_max": 500.0,
+       "down_min": null,
+       "key": "latency_ms",
+       "last_value": null,
+       "status": "unknown",
+       "unit": "ms",
+       "warning_max": 100.0,
+       "warning_min": null
+      },
+      {
+       "down_max": 50.0,
+       "down_min": null,
+       "key": "packet_loss_pct",
+       "last_value": null,
+       "status": "unknown",
+       "unit": "%",
+       "warning_max": 10.0,
+       "warning_min": null
+      }
+     ],
+     "config": {
+      "count": 4,
+      "packet_size": 56,
+      "timeout_ms": 1000
+     },
+     "created_at": "<ts>",
+     "device_id": "device:core-sw",
+     "device_incident_id": null,
+     "device_name": "core-sw",
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "group_id": "group:Site A",
+     "id": "sensor:core-sw/Ping",
+     "impact": "critical",
+     "in_maintenance": false,
+     "interval_s": 60,
+     "last_check_at": "<ts>",
+     "last_status_change_at": "<ts>",
+     "name": "Ping",
+     "pending_notification": null,
+     "primary_channel": "latency_ms",
+     "severity": null,
+     "severity_down": null,
+     "severity_warning": null,
+     "sort_order": 0,
+     "status": "down",
+     "status_message": "timeout",
+     "type": "ping",
+     "updated_at": "<ts>"
+    },
+    {
+     "acknowledgement": null,
+     "channels": [
+      {
+       "down_max": 5000.0,
+       "down_min": null,
+       "key": "response_time_ms",
+       "last_value": null,
+       "status": "unknown",
+       "unit": "ms",
+       "warning_max": 1000.0,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": null,
+       "key": "status_code",
+       "last_value": null,
+       "status": "unknown",
+       "unit": "code",
+       "warning_max": null,
+       "warning_min": null
+      },
+      {
+       "down_max": null,
+       "down_min": 3.0,
+       "key": "ssl_days_left",
+       "last_value": null,
+       "status": "unknown",
+       "unit": "d",
+       "warning_max": null,
+       "warning_min": 14.0
+      }
+     ],
+     "config": {
+      "expected_status": null,
+      "follow_redirects": true,
+      "headers": {},
+      "keyword": null,
+      "keyword_must_exist": true,
+      "method": "GET",
+      "timeout_s": 10,
+      "url": "http://10.20.0.1/",
+      "verify_tls": true
+     },
+     "created_at": "<ts>",
+     "device_id": "device:core-sw",
+     "device_incident_id": null,
+     "device_name": "core-sw",
+     "effective_event_noise": {
+      "debounce": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      },
+      "debounce_min_s": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 0
+      },
+      "debounce_polls": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": 1
+      },
+      "flap": {
+       "source": "global",
+       "source_id": null,
+       "source_name": null,
+       "value": true
+      }
+     },
+     "enabled": true,
+     "event_noise": {
+      "debounce": "inherit",
+      "debounce_min_s": null,
+      "debounce_polls": null,
+      "flap": "inherit"
+     },
+     "group_id": "group:Site A",
+     "id": "sensor:core-sw/Web UI",
+     "impact": "critical",
+     "in_maintenance": false,
+     "interval_s": 60,
+     "last_check_at": "<ts>",
+     "last_status_change_at": "<ts>",
+     "name": "Web UI",
+     "pending_notification": null,
+     "primary_channel": "response_time_ms",
+     "severity": null,
+     "severity_down": null,
+     "severity_warning": null,
+     "sort_order": 0,
+     "status": "warning",
+     "status_message": "slow response",
+     "type": "http",
+     "updated_at": "<ts>"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 2
+  },
+  "tree": {
+   "groups": [
+    {
+     "children": [],
+     "devices": [],
+     "id": "group:Default",
+     "name": "Default",
+     "parent_id": null,
+     "status": "unknown",
+     "status_counts": {
+      "down": 0,
+      "paused": 0,
+      "total": 0,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 0,
+      "warning": 0
+     }
+    },
+    {
+     "children": [],
+     "devices": [
+      {
+       "enabled": true,
+       "host": "10.20.0.1",
+       "id": "device:core-sw",
+       "in_maintenance": false,
+       "incident": null,
+       "name": "core-sw",
+       "parent_device_id": null,
+       "sensors": [
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 1,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Ping",
+         "pending_notification": null,
+         "primary_channel": "latency_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "down",
+         "status_message": "timeout",
+         "type": "ping"
+        },
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 2,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Web UI",
+         "pending_notification": null,
+         "primary_channel": "response_time_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "warning",
+         "status_message": "slow response",
+         "type": "http"
+        }
+       ],
+       "status": "down",
+       "status_counts": {
+        "down": 1,
+        "paused": 0,
+        "total": 2,
+        "unknown": 0,
+        "unreachable": 0,
+        "up": 0,
+        "warning": 1
+       }
+      },
+      {
+       "enabled": true,
+       "host": "10.20.0.2",
+       "id": "device:edge-1",
+       "in_maintenance": false,
+       "incident": null,
+       "name": "edge-1",
+       "parent_device_id": null,
+       "sensors": [
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 3,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Ping",
+         "pending_notification": null,
+         "primary_channel": "latency_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "unreachable",
+         "status_message": "parent down",
+         "type": "ping"
+        }
+       ],
+       "status": "unreachable",
+       "status_counts": {
+        "down": 0,
+        "paused": 0,
+        "total": 1,
+        "unknown": 0,
+        "unreachable": 1,
+        "up": 0,
+        "warning": 0
+       }
+      }
+     ],
+     "id": "group:Site A",
+     "name": "Site A",
+     "parent_id": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 0,
+      "total": 3,
+      "unknown": 0,
+      "unreachable": 1,
+      "up": 0,
+      "warning": 1
+     }
+    },
+    {
+     "children": [],
+     "devices": [
+      {
+       "enabled": true,
+       "host": "10.20.1.9",
+       "id": "device:printer",
+       "in_maintenance": false,
+       "incident": null,
+       "name": "printer",
+       "parent_device_id": null,
+       "sensors": [
+        {
+         "acknowledged": false,
+         "enabled": false,
+         "id": 8,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Ping",
+         "pending_notification": null,
+         "primary_channel": "latency_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "paused",
+         "status_message": "",
+         "type": "ping"
+        }
+       ],
+       "status": "paused",
+       "status_counts": {
+        "down": 0,
+        "paused": 1,
+        "total": 1,
+        "unknown": 0,
+        "unreachable": 0,
+        "up": 0,
+        "warning": 0
+       }
+      },
+      {
+       "enabled": true,
+       "host": "10.20.1.5",
+       "id": "device:srv-db",
+       "in_maintenance": false,
+       "incident": null,
+       "name": "srv-db",
+       "parent_device_id": null,
+       "sensors": [
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 4,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Ping",
+         "pending_notification": null,
+         "primary_channel": "latency_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "up",
+         "status_message": "",
+         "type": "ping"
+        },
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 5,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Port 5432",
+         "pending_notification": null,
+         "primary_channel": "connect_time_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "down",
+         "status_message": "connection refused",
+         "type": "tcp_port"
+        }
+       ],
+       "status": "down",
+       "status_counts": {
+        "down": 1,
+        "paused": 0,
+        "total": 2,
+        "unknown": 0,
+        "unreachable": 0,
+        "up": 1,
+        "warning": 0
+       }
+      },
+      {
+       "enabled": true,
+       "host": "10.20.1.6",
+       "id": "device:srv-web",
+       "in_maintenance": false,
+       "incident": null,
+       "name": "srv-web",
+       "parent_device_id": null,
+       "sensors": [
+        {
+         "acknowledged": true,
+         "enabled": true,
+         "id": 7,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "HTTPS",
+         "pending_notification": null,
+         "primary_channel": "response_time_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "warning",
+         "status_message": "certificate expires in 5 days",
+         "type": "http"
+        },
+        {
+         "acknowledged": false,
+         "enabled": true,
+         "id": 6,
+         "impact": "critical",
+         "last_check_at": "<ts>",
+         "name": "Ping",
+         "pending_notification": null,
+         "primary_channel": "latency_ms",
+         "primary_unit": "ms",
+         "primary_value": null,
+         "status": "up",
+         "status_message": "",
+         "type": "ping"
+        }
+       ],
+       "status": "warning",
+       "status_counts": {
+        "down": 0,
+        "paused": 0,
+        "total": 2,
+        "unknown": 0,
+        "unreachable": 0,
+        "up": 1,
+        "warning": 1
+       }
+      }
+     ],
+     "id": "group:Site B",
+     "name": "Site B",
+     "parent_id": null,
+     "status": "down",
+     "status_counts": {
+      "down": 1,
+      "paused": 1,
+      "total": 5,
+      "unknown": 0,
+      "unreachable": 0,
+      "up": 2,
+      "warning": 1
+     }
+    }
+   ]
+  }
+ },
  "settings": {
   "alert_grouping_enabled": true,
   "alert_grouping_join_max_age_h": 24,
