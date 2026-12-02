@@ -2206,7 +2206,7 @@ problem/escalation/reminder). **Email:** a button-styled link "Acknowledge" with
 link is admin-only) and `new_mac` (from `new_device` events). Available when the respective features have data.
 
 ### [3] Audit actions (feature `audit`)
-`config.view`, `config.export`, `config.backup_all`, `config.host_key_accept`, `config.host_key_reset`,
+`config.view`, `config.export`, `config.backup_all`, `config.remask` [1.8.1], `config.host_key_accept`, `config.host_key_reset`,
 `device.update` covers `ssh_credentials` (secrets as `***`), `flows.exporter_update`, `newdev.acknowledge`,
 `newdev.forget`, `newdev.restart_learning`, `newdev.allowlist_create|delete`, `sso.keytab_upload`,
 `sso.keytab_delete`, `sso.settings_update`, `report.create|update|delete|run|resend`,

@@ -1124,7 +1124,7 @@ export type Settings = {
   /** [1.4.1] webhook / Teams / HTTP-sensor targets on this server (loopback) are allowed */
   egress_allow_loopback?: boolean;
   /**
-   * [1.8.1] PROPOSED, not yet in docs/api.md: set when the upgrade (migration 0028) turned
+   * [1.8.1] set when the upgrade (migration 0028) turned
    * egress_allow_loopback on because these targets are on this server; null / absent otherwise,
    * and cleared once an admin saves egress_allow_loopback. Read-only.
    */
@@ -2940,7 +2940,7 @@ export type ApiToken = {
   state: ApiTokenState;
 };
 
-/** [1.8.1] PROPOSED (see Settings.egress_allow_loopback_auto) */
+/** [1.8.1] see Settings.egress_allow_loopback_auto */
 export type EgressLoopbackAuto = {
   /** when the upgrade turned the setting on (ISO) */
   at: string;
