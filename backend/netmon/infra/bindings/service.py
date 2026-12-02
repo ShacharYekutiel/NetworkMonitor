@@ -450,6 +450,14 @@ def query_status(rt: Any, binding_id: int) -> dict[str, Any]:
         return {}
 
 
+def collector_changed(rt: Any, binding_id: int) -> None:
+    """A binding changed or was removed: the collector re-reads its plan (F0-03)."""
+    runtime = getattr(rt, "infra_collector", None)
+    fn = getattr(runtime, "binding_changed", None)
+    if fn is not None:
+        fn(binding_id)
+
+
 def run_soon(rt: Any, binding_id: int) -> None:
     """The first collection and sync at once (api.md `run_soon`): handed to the collector
     runtime when it runs (F0-03 / F0-05)."""

@@ -1,0 +1,244 @@
+"""[infra-F0] Collector sessions: run one `CollectJob` and return its `CollectResult`
+(architecture § IT.3.2). **Collector code**: job in, result out, both plain serialisable data;
+no database, no runtime (tests/test_infra_import_rules.py) — so a job can later run in another
+process or on a remote collector unchanged.
+
+- One `SourceSession` per (device, source) is kept open between jobs (HTTP keep-alive) and
+  reused while the device's host and the credential handle are unchanged; at most
+  `sessions_per_target` (setting `infra_sessions_per_target`, default 1: protection of the
+  target) are used at once for one (device, source).
+- The queries of a job run one after another on that session, each bounded by its
+  `timeout_s` and all by the job's `deadline_s`; a query never fails the job (its status says
+  what happened).
+- A kind whose source needs a credential, with none resolved, fails the collection with
+  `error_step: auth`, `error_class: no_credentials` ("No <source> credentials"), which never
+  counts for back-off (`auth_failed` stays false).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from netmon.infra import kinds
+from netmon.infra.collector.interface import (
+    CollectError,
+    CollectJob,
+    CollectResult,
+    CredentialHandle,
+    ExecCtx,
+    QueryResult,
+    clip_message,
+)
+
+OpenCredential = Callable[[CredentialHandle], Awaitable[Mapping[str, Any] | None]]
+# sources whose kinds may run without a credential (data-model `http_get`: "None when none
+# resolves (the request is sent without authentication)"; `synthetic` has no target)
+CREDENTIAL_OPTIONAL_SOURCES = frozenset({"http", "synthetic"})
+STATUS_ERROR_CLASS = {
+    "timeout": "timeout",
+    "denied": "access_denied",
+    "not_present": "not_present",
+    "unsupported_version": "not_present",
+    "error": "protocol",
+}
+
+
+def utc_iso(ts: float | None = None) -> str:
+    dt = datetime.fromtimestamp(time.time() if ts is None else ts, UTC)
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+@dataclass
+class _Slot:
+    sessions: list[Any] = field(default_factory=list)  # idle open sessions
+    sem: asyncio.Semaphore | None = None
+    host: str = ""
+    cred: CredentialHandle | None = None
+    last_used: float = 0.0
+    opened: int = 0  # sessions opened (tests / metrics)
+
+
+class SessionPool:
+    def __init__(self, sessions_per_target: int = 1) -> None:
+        self.sessions_per_target = max(1, int(sessions_per_target))
+        self._slots: dict[tuple[int, str], _Slot] = {}
+
+    def slot(self, device_id: int, source: str) -> _Slot:
+        key = (device_id, source)
+        s = self._slots.get(key)
+        if s is None:
+            s = self._slots[key] = _Slot(sem=asyncio.Semaphore(self.sessions_per_target))
+        return s
+
+    def opened(self, device_id: int, source: str) -> int:
+        s = self._slots.get((device_id, source))
+        return s.opened if s else 0
+
+    async def _take(
+        self, slot: _Slot, job: CollectJob, spec: Any, open_credential: OpenCredential | None
+    ) -> Any:
+        if slot.host != job.device.host or slot.cred != job.credential:
+            await self._close_all(slot)  # target or credential changed: new sessions
+            slot.host, slot.cred = job.device.host, job.credential
+        if slot.sessions:
+            return slot.sessions.pop()
+        secret = None
+        if job.credential is not None and open_credential is not None:
+            secret = await open_credential(job.credential)
+        sess = spec.session_factory()
+        await sess.open(job.device, secret)
+        slot.opened += 1
+        return sess
+
+    async def _close_all(self, slot: _Slot) -> None:
+        while slot.sessions:
+            sess = slot.sessions.pop()
+            try:
+                await sess.close()
+            except Exception:  # noqa: BLE001, S110 - closing never fails a job
+                pass
+
+    async def close_idle(self, max_idle_s: float, now: float | None = None) -> int:
+        now = time.monotonic() if now is None else now
+        closed = 0
+        for slot in self._slots.values():
+            if slot.sessions and now - slot.last_used >= max_idle_s:
+                closed += len(slot.sessions)
+                await self._close_all(slot)
+        return closed
+
+    async def close(self) -> None:
+        for slot in self._slots.values():
+            await self._close_all(slot)
+        self._slots.clear()
+
+    async def run_job(
+        self,
+        job: CollectJob,
+        ctx: ExecCtx,
+        open_credential: OpenCredential | None = None,
+    ) -> CollectResult:
+        started_wall = time.time()
+        started = time.monotonic()
+        deadline = started + max(job.deadline_s, 0.1)
+        source = job.source
+        specs = {q.query_id: kinds.get(q.kind) for q in job.queries}
+
+        def done(outcome: str, results: list[QueryResult], **kw: Any) -> CollectResult:
+            return CollectResult(
+                job_id=job.job_id,
+                source=source,
+                device_id=job.device.id,
+                started_at=utc_iso(started_wall),
+                finished_at=utc_iso(),
+                outcome=outcome,  # type: ignore[arg-type]
+                results=results,
+                **kw,
+            )
+
+        if job.credential is None and source not in CREDENTIAL_OPTIONAL_SOURCES:
+            return done(
+                "failed",
+                [],
+                error=CollectError("auth", "no_credentials", f"No {source} credentials"),
+            )
+        spec = next((s for s in specs.values() if s is not None), None)
+        if spec is None:
+            return done("failed", [], error=CollectError("query", "internal", "unknown kind"))
+        slot = self.slot(job.device.id, source)
+        assert slot.sem is not None
+        results: list[QueryResult] = []
+        auth_failed = False
+        async with slot.sem:
+            try:
+                sess = await asyncio.wait_for(
+                    self._take(slot, job, spec, open_credential),
+                    max(deadline - time.monotonic(), 0.1),
+                )
+            except TimeoutError:
+                return done(
+                    "failed", [], error=CollectError("connect", "timeout", "connect timed out")
+                )
+            except Exception as exc:  # noqa: BLE001
+                return done(
+                    "failed",
+                    [],
+                    error=CollectError(
+                        "connect", "refused", clip_message(f"{type(exc).__name__}: {exc}") or ""
+                    ),
+                )
+            keep = True
+            try:
+                for q in job.queries:
+                    qspec = specs[q.query_id]
+                    remaining = deadline - time.monotonic()
+                    if qspec is None:
+                        results.append(
+                            QueryResult(q.query_id, q.binding_id, "error", message="unknown kind")
+                        )
+                        continue
+                    if remaining <= 0:
+                        results.append(
+                            QueryResult(
+                                q.query_id,
+                                q.binding_id,
+                                "timeout",
+                                message="not run: the collection's deadline was reached",
+                            )
+                        )
+                        continue
+                    t0 = time.monotonic()
+                    try:
+                        res = await asyncio.wait_for(
+                            qspec.execute(sess, q, ctx), min(q.timeout_s, remaining)
+                        )
+                    except TimeoutError:
+                        res = QueryResult(
+                            q.query_id,
+                            q.binding_id,
+                            "timeout",
+                            message=f"timed out after {min(q.timeout_s, remaining):g} s",
+                            duration_ms=int((time.monotonic() - t0) * 1000),
+                        )
+                    except Exception as exc:  # noqa: BLE001 - one query never fails the job
+                        keep = False
+                        res = QueryResult(
+                            q.query_id,
+                            q.binding_id,
+                            "error",
+                            message=clip_message(f"{type(exc).__name__}: {exc}"),
+                            duration_ms=int((time.monotonic() - t0) * 1000),
+                        )
+                    results.append(res)
+                    if getattr(sess, "auth_failed", False):
+                        auth_failed = True
+            finally:
+                slot.last_used = time.monotonic()
+                if keep and not auth_failed:
+                    slot.sessions.append(sess)
+                else:
+                    try:
+                        await sess.close()
+                    except Exception:  # noqa: BLE001, S110
+                        pass
+        ok = [r for r in results if r.status == "ok"]
+        if auth_failed:
+            return done(
+                "failed",
+                results,
+                auth_failed=True,
+                error=CollectError("auth", "auth_failed", "authentication failed"),
+            )
+        if ok and len(ok) == len(results):
+            return done("ok", results)
+        if ok or any(r.status == "unsupported_version" for r in results):
+            return done("partial", results)
+        first = next((r for r in results), None)
+        cls = STATUS_ERROR_CLASS.get(first.status, "internal") if first else "internal"
+        msg = (first.message if first else None) or "collection failed"
+        return done("failed", results, error=CollectError("query", cls, clip_message(msg) or ""))

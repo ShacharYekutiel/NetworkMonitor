@@ -98,6 +98,7 @@ class Runtime:
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
+        self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -282,6 +283,11 @@ class Runtime:
 
         self.ai_features = AiFeatures(self)
         self.features.register(self.ai_features)
+        if run_poller:  # [infra-F0] binding sensors' collector (runs while an infra area is ON)
+            from netmon.infra.collector.runtime import InfraCollector
+
+            self.infra_collector = InfraCollector(self)
+            self.features.register(self.infra_collector)
         try:
             await assistant_agent.mark_interrupted(self)
         except Exception:  # noqa: BLE001

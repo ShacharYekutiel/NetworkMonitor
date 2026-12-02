@@ -68,6 +68,43 @@ INFRA_AREA_FEATURES = (
 )
 
 
+def _binding_channel_overrides(s: Sensor, channels: Any) -> dict[str, dict[str, float | None]]:
+    """[infra-F0] Threshold overrides of a binding sensor: its channel rows (created from the
+    binding's snapshot) are its channels; same rules and messages as the fixed types."""
+    from netmon.poller.sensor_types import THRESHOLD_KEYS
+
+    keys = {c.key for c in s.channels}
+    if not isinstance(channels, list):
+        raise ApiError(
+            422,
+            "validation_error",
+            "channels must be a list",
+            [{"loc": ["body", "channels"], "msg": "must be a list"}],
+        )
+    errors: list[dict[str, Any]] = []
+    out: dict[str, dict[str, float | None]] = {}
+    for i, entry in enumerate(channels):
+        loc: list[Any] = ["body", "channels", i]
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            errors.append({"loc": loc, "msg": "must be an object with a key"})
+            continue
+        if entry["key"] not in keys:
+            errors.append({"loc": [*loc, "key"], "msg": f"unknown channel {entry['key']!r}"})
+            continue
+        for k, v in entry.items():
+            if k == "key":
+                continue
+            if k not in THRESHOLD_KEYS:
+                errors.append({"loc": [*loc, k], "msg": "unknown field"})
+            elif v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
+                errors.append({"loc": [*loc, k], "msg": "must be a number or null"})
+            else:
+                out.setdefault(entry["key"], {})[k] = float(v) if v is not None else None
+    if errors:
+        raise ApiError(422, "validation_error", "Invalid channel thresholds", errors)
+    return out
+
+
 def _binding_error() -> ApiError:
     return ApiError(
         422,
@@ -443,7 +480,10 @@ async def patch_sensor(
                 s.state = {}
             sync_channel_units(s)
     if "channels" in fields and body.channels is not None:
-        apply_channel_overrides(s, validate_channel_overrides(s.type, body.channels))
+        if SENSOR_TYPES[s.type].binding_only:  # [infra-F0] the channels are the snapshot's
+            apply_channel_overrides(s, _binding_channel_overrides(s, body.channels))
+        else:
+            apply_channel_overrides(s, validate_channel_overrides(s.type, body.channels))
     if "name" in fields and body.name:
         s.name = body.name.strip()
     if "interval_s" in fields and body.interval_s is not None:

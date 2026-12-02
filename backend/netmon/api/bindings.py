@@ -267,6 +267,7 @@ async def patch_binding(
     await session.commit()
     if changes:
         rt.config_changed("binding", b.id, "updated")
+        svc.collector_changed(rt, b.id)
         if "state" in changes and b.state == "active":
             svc.run_soon(rt, b.id)
     return out
@@ -338,6 +339,7 @@ async def delete_binding(
         if rt.scheduler:
             rt.scheduler.remove_many(gone)
         rt.spawn(delete_sensor_measurements(rt, gone))
+    svc.collector_changed(rt, binding_id)
     rt.config_changed("binding", binding_id, "deleted")
     rt.config_changed("device", device.id, "updated")
     return Response(status_code=204)

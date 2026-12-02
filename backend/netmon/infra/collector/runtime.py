@@ -1,0 +1,673 @@
+"""[infra-F0] Collector runtime (architecture § IT.3.2–3.3): schedules the queries of the
+bindings (and of detached sensors), builds **one job per (device, source) per due time** with
+every due query of that device and source in it, runs the jobs through the collector
+interface (`sessions.SessionPool.run_job`: job in, result out — no database access there) with
+bounded concurrency, and hands the results to the bounded result queue of `writer.py`.
+
+- Scheduling is per (binding, query): a binding sensor's interval is the interval of the query
+  it reads (the shortest of the sensors on that query when the user changed one). The network
+  poller never runs binding sensors (poller/scheduler.py `UNSCHEDULED_TYPES`), and nothing here
+  touches network sensors: stretching and back-pressure apply to binding sensors only.
+- The collector reads each binding's snapshot (`template_bindings.resolved`), never the
+  template registry. A paused binding, a disabled device or a binding whose template feature is
+  OFF is not collected; the sensors of the latter read `unknown` "Feature off: <feature>".
+- Back-pressure: a job holds its concurrency slot until its result is enqueued; a full queue
+  makes it wait, so the next jobs start later — visible as lag (`lag_s` stats), never a lost
+  result.
+- Stretching (data-model § Lag … back-pressure): while the load state is `degraded` /
+  `overloaded` (`rt.infra_load`, task F0-09), the queries of templates of priority class
+  `inventory`, `capacity` or `certificate` run at ×2 / ×4 their interval.
+- `no_credentials` never triggers back-off (it is not an authentication failure).
+
+Settings (`SETTINGS`): every limit has a stated reason and an adaptive default; they are read
+from the settings table when registered there, else the defaults below apply."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import dataclasses
+import heapq
+import logging
+import os
+import time
+from collections import deque
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from netmon.infra.bindings import resolve
+from netmon.infra.bindings.service import AREA_FEATURES, STATUS_QUERY, feature_of
+from netmon.infra.collector.cache import ResultCache, SingleFlight
+from netmon.infra.collector.interface import (
+    CollectJob,
+    CollectResult,
+    DeviceRef,
+    ExecCtx,
+    QueryResult,
+    ResolvedQuery,
+)
+from netmon.infra.collector.sessions import SessionPool, utc_iso
+from netmon.infra.collector.writer import ResultWriter, Target, WriteItem, apply_batch
+from netmon.infra.kinds import synthetic
+
+log = logging.getLogger("netmon.infra.collector")
+
+STRETCH_CLASSES = ("inventory", "capacity", "certificate")
+STRETCH_FACTOR = {"degraded": 2, "overloaded": 4}
+JOB_DEADLINE_MAX_S = 600.0  # a job never runs longer than this (sum of its query timeouts)
+IDLE_SESSION_S = 300.0  # an unused open session is closed after this
+LAG_SAMPLES = 2000
+RELOAD_S = 60.0  # the plan is re-read this often (and at once on a binding change)
+
+
+def _cpus() -> int:
+    return max(1, os.cpu_count() or 1)
+
+
+@dataclass(frozen=True)
+class SettingDef:
+    default: Callable[[Any], int | bool]  # rt -> default (adapts to the host / DB mode)
+    reason: str
+
+
+SETTINGS: dict[str, SettingDef] = {
+    "infra_collect_concurrency": SettingDef(
+        lambda rt: min(64, 8 * _cpus()),
+        "concurrent collections in total; each one waits on a remote target, so the default "
+        "follows the CPU count (8 per CPU, at most 64)",
+    ),
+    "infra_sessions_per_target": SettingDef(
+        lambda rt: 1,
+        "concurrent sessions per (device, source): protection of the monitored target",
+    ),
+    "infra_result_queue_max": SettingDef(
+        lambda rt: 10_000,
+        "results waiting to be written; when full, collections wait (back-pressure) instead "
+        "of dropping results",
+    ),
+    "infra_write_batch_max": SettingDef(
+        lambda rt: 500 if getattr(rt, "timescale_enabled", False) else 250,
+        "results written per transaction; TimescaleDB takes larger batches cheaply, plain "
+        "PostgreSQL keeps transactions shorter",
+    ),
+    "infra_response_max_bytes": SettingDef(
+        lambda rt: 4_194_304, "bytes of one remote response held in memory (protects the server)"
+    ),
+    "infra_query_max_rows": SettingDef(
+        lambda rt: 5000, "rows one query may return (protects memory and the write rate)"
+    ),
+    "infra_unknown_on_collection_failure": SettingDef(
+        lambda rt: True,
+        "members unknown instead of down when a collection fails (protection: only the "
+        "collection-status sensor alerts)",
+    ),
+}
+
+
+async def read_settings(rt: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
+    try:
+        from netmon.services import settings as settings_svc
+
+        async with rt.sessionmaker() as session:
+            for key in SETTINGS:
+                if key in settings_svc.DEFAULTS:
+                    out[key] = await settings_svc.get(session, key)
+    except Exception:  # noqa: BLE001 - the defaults apply
+        log.warning("Cannot read the collector settings; the defaults apply")
+    return out
+
+
+# ------------------------------------------------------------------ plan
+@dataclass
+class Unit:
+    """One scheduled query: of a binding (`binding_id` > 0) or of a detached sensor."""
+
+    key: tuple[Any, ...]
+    device_id: int
+    source: str
+    binding_id: int
+    query: ResolvedQuery
+    interval_s: int
+    priority_class: str
+    targets: list[Target]
+    version_text: str | None = None
+
+
+@dataclass
+class Plan:
+    units: dict[tuple[Any, ...], Unit] = field(default_factory=dict)
+    devices: dict[int, DeviceRef] = field(default_factory=dict)
+    status_sensors: dict[tuple[int, str], int] = field(default_factory=dict)
+    feature_off: dict[int, str] = field(default_factory=dict)  # binding -> feature
+
+
+def _interval(sensors: list[Any], default: int) -> int:
+    vals = [int(s.interval_s) for s in sensors if s.interval_s]
+    return max(10, min(vals) if vals else int(default))
+
+
+def plan_binding(b: Any, sensors: list[Any], device: DeviceRef) -> list[Unit]:
+    """The units of one active binding: each query that feeds a sensor (template sensor,
+    rollup or instance sensor), with its variant resolved; a query no variant applies to is
+    not run (its sensors read "not supported on <version>")."""
+    snap = b.resolved
+    pclass = str(snap["template"].get("priority_class") or "availability")
+    by_query: dict[str, list[tuple[Any, Target]]] = {}
+    for s in sensors:
+        cfg = s.config or {}
+        if cfg.get("rollup"):
+            r = next((x for x in snap.get("rollups") or [] if x["id"] == cfg["rollup"]), None)
+            sd = resolve.set_of(snap, r["set"]) if r else None
+            if r is None or sd is None:
+                continue
+            t = Target(s.id, "rollup", sd["query"], b.id, r, sd)
+        elif cfg.get("set"):
+            sd = resolve.set_of(snap, cfg["set"])
+            if sd is None:
+                continue
+            t = Target(s.id, "instance", sd["query"], b.id, None, sd, cfg.get("instance"))
+        elif cfg.get("sensor"):
+            d = next((x for x in snap.get("sensors") or [] if x["id"] == cfg["sensor"]), None)
+            if d is None:
+                continue
+            t = Target(s.id, "sensor", d["query"], b.id, d)
+        else:
+            continue
+        by_query.setdefault(str(t.query_id), []).append((s, t))
+    units = []
+    for qid, items in by_query.items():
+        q = resolve.query_of(snap, qid)
+        if q is None:
+            continue
+        variant = (b.variant_choice or {}).get(qid) if q.get("variants") else None
+        eff = resolve.effective(q, variant)
+        if eff is None:
+            continue
+        rq = ResolvedQuery(
+            binding_id=b.id,
+            query_id=qid,
+            kind=eff["kind"],
+            fields=dict(eff["fields"] or {}),
+            variant=variant if q.get("variants") else None,
+            timeout_s=float(q.get("timeout_s") or 30),
+        )
+        units.append(
+            Unit(
+                key=("b", b.id, qid),
+                device_id=device.id,
+                source=str(eff["source"]),
+                binding_id=b.id,
+                query=rq,
+                interval_s=_interval([s for s, _ in items], q["interval_s"]),
+                priority_class=pclass,
+                targets=[t for _, t in items],
+                version_text=b.detected_version,
+            )
+        )
+    return units
+
+
+def plan_detached(s: Any, device: DeviceRef) -> Unit | None:
+    ds = (s.config or {}).get("detached_snapshot") or {}
+    q = ds.get("query") or {}
+    if not q.get("kind") or not q.get("supported", True):
+        return None
+    qid = f"detached.{s.id}"
+    if ds.get("rollup"):
+        t = Target(s.id, "rollup", qid, 0, ds["rollup"], ds.get("set"))
+    elif ds.get("instance") is not None and ds.get("set"):
+        t = Target(s.id, "instance", qid, 0, None, ds["set"], ds["instance"])
+    elif ds.get("sensor"):
+        t = Target(s.id, "sensor", qid, 0, ds["sensor"])
+    else:
+        return None
+    rq = ResolvedQuery(
+        binding_id=0,
+        query_id=qid,
+        kind=str(q["kind"]),
+        fields=dict(q.get("fields") or {}),
+        variant=q.get("variant"),
+        timeout_s=float(q.get("timeout_s") or 30),
+    )
+    return Unit(
+        key=("d", s.id),
+        device_id=device.id,
+        source=str(ds.get("source") or q.get("source")),
+        binding_id=0,
+        query=rq,
+        interval_s=_interval([s], int(q.get("interval_s") or s.interval_s or 60)),
+        priority_class="availability",
+        targets=[t],
+    )
+
+
+# ------------------------------------------------------------------ the component
+class InfraCollector:
+    """Runtime component (features manager): runs while at least one infra area is ON."""
+
+    features = AREA_FEATURES
+
+    def __init__(self, rt: Any, clock: Callable[[], float] = time.monotonic) -> None:
+        self.rt = rt
+        self.clock = clock
+        self.settings: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
+        self.pool = SessionPool(int(self.settings["infra_sessions_per_target"]))
+        self.cache = ResultCache(clock)
+        self.flight = SingleFlight()
+        self.writer = self._make_writer()
+        self.plan = Plan()
+        self._due: dict[tuple[Any, ...], float] = {}
+        self._heap: list[tuple[float, tuple[Any, ...]]] = []
+        self._last: dict[int, dict[str, dict[str, Any]]] = {}
+        self._sem = asyncio.Semaphore(int(self.settings["infra_collect_concurrency"]))
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._task: asyncio.Task[None] | None = None
+        self._wake = asyncio.Event()
+        self.lag_s: deque[float] = deque(maxlen=LAG_SAMPLES)
+        self.jobs_run = 0
+        self.queries_run = 0
+        self.running = False
+
+    # ---------------------------------------------------------------- settings / writer
+    def _make_writer(self) -> ResultWriter:
+        async def process(batch: list[WriteItem]) -> int:
+            return await apply_batch(
+                self.rt,
+                batch,
+                unknown_on_failure=bool(self.settings["infra_unknown_on_collection_failure"]),
+            )
+
+        async def failed(count: int, error: str) -> None:
+            from netmon.services import events as events_svc
+
+            await events_svc.write_system_event(
+                self.rt,
+                f"{count} infrastructure collection results could not be written to the "
+                f"database after 3 retries ({error})"[:4000],
+            )
+
+        return ResultWriter(
+            process,
+            queue_max=int(self.settings["infra_result_queue_max"]),
+            batch_max=int(self.settings["infra_write_batch_max"]),
+            on_failure=failed,
+        )
+
+    async def load_settings(self) -> None:
+        new = await read_settings(self.rt)
+        old, self.settings = self.settings, new
+        if new["infra_sessions_per_target"] != old["infra_sessions_per_target"]:
+            await self.pool.close()
+            self.pool = SessionPool(int(new["infra_sessions_per_target"]))
+        if new["infra_collect_concurrency"] != old["infra_collect_concurrency"]:
+            self._sem = asyncio.Semaphore(int(new["infra_collect_concurrency"]))
+        self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
+        if (
+            new["infra_result_queue_max"] != old["infra_result_queue_max"]
+            and self.writer.depth == 0
+        ):
+            running = self.writer._task is not None  # noqa: SLF001
+            await self.writer.stop()
+            self.writer = self._make_writer()
+            if running:
+                self.writer.start()
+
+    def exec_ctx(self) -> ExecCtx:
+        return ExecCtx(
+            response_max_bytes=int(self.settings["infra_response_max_bytes"]),
+            query_max_rows=int(self.settings["infra_query_max_rows"]),
+            load_harness=synthetic.harness_enabled(),
+        )
+
+    # ---------------------------------------------------------------- lifecycle
+    def _any_on(self) -> bool:
+        return any(self.rt.features.enabled(f) for f in AREA_FEATURES)
+
+    async def start(self, snapshot: Mapping[str, bool] | None = None) -> None:
+        if self._any_on():
+            await self.begin()
+
+    async def feature_changed(self, name: str, on: bool) -> None:
+        if self._any_on():
+            await self.begin()
+        else:
+            await self.end()
+
+    async def begin(self) -> None:
+        await self.load_settings()
+        await self.reload()
+        self.writer.start()
+        if self._task is None or self._task.done():
+            self.running = True
+            self._task = asyncio.create_task(self._loop(), name="netmon-infra-collector")
+        self._wake.set()
+
+    async def end(self) -> None:
+        self.running = False
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+            self._task = None
+        await self.idle()
+        await self.writer.stop()
+        await self.pool.close()
+
+    async def stop(self) -> None:
+        await self.end()
+
+    async def idle(self) -> None:
+        while pending := [t for t in self._tasks if not t.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    # ---------------------------------------------------------------- plan
+    async def reload(self) -> None:
+        """Re-read the bindings, their sensors and the detached sensors; keep the due times
+        of units that still exist (a reload never makes everything run at once)."""
+        from sqlalchemy import select
+
+        from netmon.models import Device, Sensor
+        from netmon.models.infra import TemplateBinding
+
+        plan = Plan()
+        feature_off_sensors: list[tuple[int, str]] = []
+        async with self.rt.sessionmaker() as session:
+            devices = {
+                d.id: d
+                for d in (
+                    await session.execute(
+                        select(Device).where(
+                            Device.id.in_(select(TemplateBinding.device_id).distinct())
+                            | Device.id.in_(
+                                select(Sensor.device_id).where(
+                                    Sensor.config["detached_snapshot"].isnot(None)
+                                )
+                            )
+                        )
+                    )
+                ).scalars()
+            }
+            for d in devices.values():
+                plan.devices[d.id] = DeviceRef(d.id, d.name, d.host, d.infra_kind)
+            bindings = (await session.execute(select(TemplateBinding))).scalars().all()
+            infra_sensors = (
+                (
+                    await session.execute(
+                        select(Sensor).where(
+                            Sensor.config["binding_id"].isnot(None)
+                            | Sensor.config["detached_snapshot"].isnot(None)
+                            | (Sensor.config["query"].astext == STATUS_QUERY)
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            by_binding: dict[int, list[Any]] = {}
+            for s in infra_sensors:
+                cfg = s.config or {}
+                if cfg.get("query") == STATUS_QUERY and cfg.get("binding_id") is None:
+                    plan.status_sensors[(s.device_id, str(cfg.get("source")))] = s.id
+                elif isinstance(cfg.get("binding_id"), int):
+                    by_binding.setdefault(cfg["binding_id"], []).append(s)
+                elif cfg.get("detached_snapshot") and s.enabled:
+                    dev = plan.devices.get(s.device_id)
+                    d = devices.get(s.device_id)
+                    if dev is not None and d is not None and d.enabled:
+                        u = plan_detached(s, dev)
+                        if u is not None:
+                            plan.units[u.key] = u
+            for b in bindings:
+                d = devices.get(b.device_id)
+                if d is None or not d.enabled or b.state != "active":
+                    continue
+                feat = feature_of(b.resolved)
+                if not self.rt.features.enabled(feat):
+                    plan.feature_off[b.id] = feat
+                    feature_off_sensors += [(s.id, feat) for s in by_binding.get(b.id, [])]
+                    continue
+                live = [s for s in by_binding.get(b.id, []) if s.enabled]
+                for u in plan_binding(b, live, plan.devices[b.device_id]):
+                    plan.units[u.key] = u
+        self.plan = plan
+        now = self.clock()
+        due = {key: self._due.get(key, now) for key in plan.units}
+        self._due = due
+        self._heap = [(t, k) for k, t in due.items()]
+        heapq.heapify(self._heap)
+        if feature_off_sensors:
+            await self._mark_feature_off(feature_off_sensors)
+        self._wake.set()
+
+    async def _mark_feature_off(self, items: list[tuple[int, str]]) -> None:
+        from sqlalchemy import select
+
+        from netmon.models import Device, Sensor
+        from netmon.services import events as events_svc
+        from netmon.services.sensors import set_sensor_status
+
+        evs = []
+        async with self.rt.sessionmaker() as session:
+            ids = [i for i, _ in items]
+            feats = dict(items)
+            rows = (
+                await session.execute(
+                    select(Sensor, Device)
+                    .join(Device, Device.id == Sensor.device_id)
+                    .where(Sensor.id.in_(ids))
+                )
+            ).all()
+            for s, d in rows:
+                msg = f"Feature off: {feats[s.id]}"
+                if s.status == "unknown" and s.status_message == msg:
+                    continue
+                if s.status == "unknown":
+                    s.status_message = msg
+                    continue
+                ev = await set_sensor_status(session, s, d, "unknown", msg)
+                if ev is not None:
+                    evs.append(ev)
+            await session.commit()
+        events_svc.published(self.rt, evs)
+
+    # ---------------------------------------------------------------- scheduling
+    def _stretch(self, u: Unit) -> int:
+        load = getattr(self.rt, "infra_load", None)
+        state = getattr(load, "state", "ok") if load is not None else "ok"
+        if u.priority_class in STRETCH_CLASSES:
+            return STRETCH_FACTOR.get(state, 1)
+        return 1
+
+    def due_groups(
+        self, now: float | None = None
+    ) -> list[tuple[tuple[int, str], list[Unit], float]]:
+        """Pop the due units, grouped by (device, source): one job each. A group whose job is
+        still running keeps its units due (they join the next job)."""
+        now = self.clock() if now is None else now
+        groups: dict[tuple[int, str], list[Unit]] = {}
+        first_due: dict[tuple[int, str], float] = {}
+        keep = []
+        while self._heap and self._heap[0][0] <= now:
+            when, key = heapq.heappop(self._heap)
+            if self._due.get(key) != when:
+                continue  # superseded
+            u = self.plan.units.get(key)
+            if u is None:
+                continue
+            gk = (u.device_id, u.source)
+            if self.flight.busy(gk):
+                keep.append((when, key))
+                continue
+            groups.setdefault(gk, []).append(u)
+            first_due[gk] = min(first_due.get(gk, when), when)
+            nxt = when + u.interval_s * self._stretch(u)
+            if nxt <= now:
+                nxt = now + u.interval_s * self._stretch(u)
+            self._due[key] = nxt
+            heapq.heappush(self._heap, (nxt, key))
+        for item in keep:
+            heapq.heappush(self._heap, item)
+        return [(gk, units, first_due[gk]) for gk, units in groups.items()]
+
+    def run_binding_soon(self, binding_id: int) -> None:
+        """The first collection at once after a bind / resume (api.md `run_soon`)."""
+        if not self.running:
+            return
+        task = asyncio.create_task(self._soon(binding_id))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _soon(self, binding_id: int) -> None:
+        await self.reload()
+        now = self.clock()
+        for key, u in self.plan.units.items():
+            if u.binding_id == binding_id:
+                self._due[key] = now
+                heapq.heappush(self._heap, (now, key))
+        self._wake.set()
+
+    async def run_due(self, now: float | None = None) -> int:
+        """Start the jobs of every due group (bounded by `infra_collect_concurrency`) and wait
+        for them; returns the number of jobs (tests drive the collector with this)."""
+        groups = self.due_groups(now)
+        tasks = [asyncio.create_task(self._run_group(gk, units, due)) for gk, units, due in groups]
+        if tasks:
+            await asyncio.gather(*tasks)
+        return len(tasks)
+
+    def binding_changed(self, binding_id: int) -> None:
+        """A binding was changed or removed: forget its cached results and statuses and
+        re-read the plan."""
+        self.forget_binding(binding_id)
+        if not self.running:
+            return
+        task = asyncio.create_task(self.reload())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _loop(self) -> None:
+        last_reload = self.clock()
+        while self.running:
+            self._wake.clear()
+            try:
+                if self.clock() - last_reload >= RELOAD_S:
+                    last_reload = self.clock()
+                    await self.reload()
+                for gk, units, due in self.due_groups():
+                    task = asyncio.create_task(self._run_group(gk, units, due))
+                    self._tasks.add(task)
+                    task.add_done_callback(self._tasks.discard)
+                await self.pool.close_idle(IDLE_SESSION_S)
+            except Exception:  # noqa: BLE001 - the loop never dies
+                log.exception("Infrastructure collector loop failed")
+            timeout = 30.0
+            if self._heap:
+                timeout = max(0.05, min(timeout, self._heap[0][0] - self.clock()))
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout)
+
+    # ---------------------------------------------------------------- one job
+    def build_job(self, gk: tuple[int, str], units: list[Unit]) -> CollectJob:
+        device = self.plan.devices[gk[0]]
+        queries = [u.query for u in units]
+        deadline = min(JOB_DEADLINE_MAX_S, sum(q.timeout_s for q in queries) + 5.0)
+        return CollectJob(
+            job_id=CollectJob.new_id(),
+            source=gk[1],
+            device=device,
+            binding_ids=sorted({u.binding_id for u in units if u.binding_id}),
+            queries=queries,
+            credential=None,  # F0-08: the device's effective credential of this source
+            deadline_s=deadline,
+            previous_facts=None,
+        )
+
+    async def _run_group(self, gk: tuple[int, str], units: list[Unit], due: float) -> None:
+        async with self._sem:
+            started = self.clock()
+            self.lag_s.append(max(0.0, started - due))
+            try:
+                result = await self.flight.run(gk, lambda: self._collect(gk, units))
+            except Exception:  # noqa: BLE001 - a job never kills the collector
+                log.exception("Collection of device %s source %s failed", gk[0], gk[1])
+                return
+            await self._enqueue(gk, units, result)
+
+    async def _collect(self, gk: tuple[int, str], units: list[Unit]) -> CollectResult:
+        cached: list[QueryResult] = []
+        to_run: list[Unit] = []
+        for u in units:
+            hit = self.cache.get((gk[0], gk[1], u.binding_id, u.query.query_id))
+            if hit is not None:
+                cached.append(hit)
+            else:
+                to_run.append(u)
+        if not to_run:
+            ts = utc_iso()
+            return CollectResult(CollectJob.new_id(), gk[1], gk[0], ts, ts, "ok", results=cached)
+        job = self.build_job(gk, to_run)
+        # the job crosses the interface as plain data (as it will to a remote collector)
+        job = CollectJob.from_dict(dataclasses.asdict(job))
+        result = await self.pool.run_job(job, self.exec_ctx())
+        result = CollectResult.from_dict(dataclasses.asdict(result))
+        self.jobs_run += 1
+        self.queries_run += len(job.queries)
+        by_key = {(u.binding_id, u.query.query_id): u for u in to_run}
+        for r in result.results:
+            u = by_key.get((r.binding_id, r.query_id))
+            if u is None:
+                continue
+            self.cache.put((gk[0], gk[1], u.binding_id, r.query_id), r, u.interval_s)
+            if u.binding_id:
+                self._last.setdefault(u.binding_id, {})[r.query_id] = {
+                    "status": r.status,
+                    "message": r.message,
+                }
+        if cached:
+            result = dataclasses.replace(result, results=[*result.results, *cached])
+        return result
+
+    async def _enqueue(self, gk: tuple[int, str], units: list[Unit], result: CollectResult) -> None:
+        targets = [t for u in units for t in u.targets]
+        sid = self.plan.status_sensors.get(gk)
+        if sid is not None:
+            targets.append(Target(sid, "status", None))
+        version_text = next((u.version_text for u in units if u.version_text), None)
+        await self.writer.put(WriteItem(result, targets, None, version_text))
+
+    # ---------------------------------------------------------------- reads
+    def query_status(self, binding_id: int) -> dict[str, dict[str, Any]]:
+        return dict(self._last.get(binding_id) or {})
+
+    def forget_binding(self, binding_id: int) -> None:
+        self._last.pop(binding_id, None)
+        self.cache.drop_binding(binding_id)
+
+    def metrics(self) -> dict[str, Any]:
+        lags = sorted(self.lag_s)
+
+        def pct(p: float) -> float:
+            if not lags:
+                return 0.0
+            return round(lags[min(len(lags) - 1, int(p * (len(lags) - 1) + 0.5))], 3)
+
+        s = self.writer.stats
+        return {
+            "units": len(self.plan.units),
+            "jobs_run": self.jobs_run,
+            "queries_run": self.queries_run,
+            "lag_p50_s": pct(0.5),
+            "lag_p95_s": pct(0.95),
+            "lag_max_s": round(lags[-1], 3) if lags else 0.0,
+            "result_queue": self.writer.depth,
+            "result_queue_max": s.queue_max,
+            "result_queue_depth_max": s.depth_max,
+            "results_written": s.results_written,
+            "rows_written": s.rows_written,
+            "write_failures": s.write_failures,
+            "producer_waits": s.producer_waits,
+            "producer_wait_s": round(s.producer_wait_s, 3),
+            "cache_hits": self.cache.hits,
+        }
