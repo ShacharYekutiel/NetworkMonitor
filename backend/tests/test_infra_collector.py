@@ -607,3 +607,135 @@ def test_set_query_without_sensors_is_scheduled() -> None:
     b = SimpleNamespace(id=7, resolved=snap, variant_choice=None, detected_version=None)
     units = plan_binding(b, [], DeviceRef(1, "d", "127.0.0.1", "server"))
     assert [(u.query.query_id, u.targets, u.interval_s) for u in units] == [("svc", [], 120)]
+
+
+# ---------------------------------------------------------------- IT-X27 first-collection spread
+def _spread_plan(n: int, interval: int = 60, first_binding: int = 1) -> Any:
+    from netmon.infra.collector.runtime import Plan, Unit
+
+    plan = Plan()
+    for i in range(n):
+        bid = first_binding + i
+        for qid, iv in (("fast", interval), ("slow", 300)):
+            q = ResolvedQuery(bid, qid, "synthetic", {})
+            u = Unit((bid, qid), bid, "synthetic", bid, q, iv, "availability", [])
+            plan.units[u.key] = u
+    return plan
+
+
+def _spread_collector(rt: Any = None, spread: int = 60, burst: int = 10) -> Any:
+    now = [1000.0]
+    c = InfraCollector(rt or SimpleRt(), clock=lambda: now[0])
+    c.now = now  # type: ignore[attr-defined]
+    c.settings["infra_first_collection_spread_s"] = spread
+    c.settings["infra_first_collection_burst"] = burst
+    return c
+
+
+class SimpleRt:
+    """Just enough runtime for scheduling without a database."""
+
+    infra_load = None
+
+    class features:  # noqa: N801
+        @staticmethod
+        def enabled(name: str) -> bool:
+            return True
+
+
+def _first_due(c: Any) -> dict[int, float]:
+    out: dict[int, float] = {}
+    for (bid, _), t in c._due.items():  # noqa: SLF001
+        out[bid] = min(out.get(bid, t), t)
+    return out
+
+
+def test_first_collections_spread_after_a_start() -> None:
+    """400 bindings at a collector start: every first due within [now, now + min(I, 60 s)),
+    no 1-s bucket above 3x the mean, each binding's first result within one interval, all
+    units of one (device, source) in one job; the same times after a restart."""
+    c = _spread_collector()
+    c.install_plan(_spread_plan(400))
+    due = _first_due(c)
+    assert len(due) == 400 and all(1000.0 <= t < 1060.0 for t in due.values())
+    assert all(t == due[b] for (b, _), t in c._due.items())  # noqa: SLF001 - one job per (dev, src)
+    buckets: dict[int, int] = {}
+    for t in due.values():
+        buckets[int(t)] = buckets.get(int(t), 0) + 1
+    mean = 400 / 60
+    assert max(buckets.values()) <= 3 * mean, sorted(buckets.items())
+    assert len(buckets) >= 50  # spread over the window, not a few clumps
+    # deterministic: a restarted collector puts every job at the same place in the window
+    again = _spread_collector()
+    again.install_plan(_spread_plan(400))
+    assert _first_due(again) == due
+    # a 20 s interval: first result within that interval
+    short = _spread_collector()
+    short.install_plan(_spread_plan(50, interval=20))
+    assert all(1000.0 <= t < 1020.0 for t in _first_due(short).values())
+    # existing units keep their due time on a reload; only new units are spread
+    c.now[0] = 1500.0
+    c._due[(1, "fast")] = 1234.0  # noqa: SLF001
+    c.install_plan(_spread_plan(401))
+    assert c._due[(1, "fast")] == 1234.0  # noqa: SLF001
+    assert 1500.0 <= _first_due(c)[401] < 1560.0
+    # spread 0: everything at once (the behaviour before IT-X27)
+    zero = _spread_collector(spread=0)
+    zero.install_plan(_spread_plan(400))
+    assert set(_first_due(zero).values()) == {1000.0}
+
+
+async def test_bind_is_immediate_until_a_burst() -> None:
+    c = _spread_collector(burst=10)
+    c.running = True
+    plan = _spread_plan(0)
+
+    async def reload() -> None:
+        c.install_plan(plan)
+
+    c.reload = reload  # type: ignore[method-assign]
+
+    async def bind(bid: int, first: bool = True) -> float:
+        plan.units.update(_spread_plan(1, first_binding=bid).units)
+        await c._soon(bid, first)  # noqa: SLF001
+        return _first_due(c)[bid]
+
+    # one bind on a quiet collector: due now
+    assert await bind(1) == 1000.0
+    # binds 2..10 too; the 11th within the window joins the spread
+    for bid in range(2, 11):
+        assert await bind(bid) == 1000.0
+    eleventh = await bind(11)
+    assert 1000.0 < eleventh < 1060.0
+    # "sync now" (first=False) and "retry now" are never spread, even during the burst
+    plan.units.update(_spread_plan(1, first_binding=12).units)
+    c.install_plan(plan)
+    assert c._first[(12, "synthetic")] is False  # noqa: SLF001 - a first collection, spread
+    await c._soon(12, first=False)  # noqa: SLF001
+    assert _first_due(c)[12] == 1000.0
+    c.run_device_soon(11, "synthetic")
+    assert _first_due(c)[11] == 1000.0
+    # the window passes: a bind is immediate again
+    c.now[0] = 1061.0
+    assert await bind(13) == 1061.0
+    # spread 0: never limited
+    c.settings["infra_first_collection_spread_s"] = 0
+    for bid in range(14, 30):
+        assert await bind(bid) == 1061.0
+
+
+def test_first_collections_of_a_start_count_for_the_burst() -> None:
+    """The first collections a start spread are counted as they start: a user's bind in the
+    same window then joins the spread instead of adding to the burst."""
+    c = _spread_collector(burst=10)
+    c.install_plan(_spread_plan(40))
+    c.now[0] = 1060.0
+    groups = c.due_groups()
+    assert len(groups) == 40  # all due within the window, one job each
+    assert not c.burst_allows(c.now[0])
+    # their next runs are regular ones (not counted again)
+    c.now[0] = 1121.0
+    c.due_groups()
+    assert len(c._first_starts) == 40  # noqa: SLF001
+    c.now[0] = 1200.0
+    assert c.burst_allows(c.now[0])

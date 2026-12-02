@@ -95,6 +95,8 @@ INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_instance_event_threshold": (5, 1, 1000),
     "infra_lag_warning_s": (30, 5, 3600),
     "infra_lag_critical_s": (120, 10, 86_400),  # and > infra_lag_warning_s
+    "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
+    "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
 }
 # the one-line reason of every [infra-F0] setting (data-model § Settings keys; product rule (a)).
 # The UI shows its own he / en help texts (IT-X7); these are for logs, docs and the harness.
@@ -134,6 +136,11 @@ INFRA_REASONS: dict[str, str] = {
     "infra_version_probe_interval_s": "how often each binding re-detects the product version",
     "infra_instance_event_threshold": "more instance additions than this in one sync give one "
     "summary event",
+    "infra_first_collection_spread_s": "spreads first collections after a start or a burst of "
+    "binds over this many seconds (at most one interval), sparing database and screens; "
+    "0 = at once",
+    "infra_first_collection_burst": "first collections a user's bind or resume may start at once "
+    "within the spread window before further ones are spread",
 }
 
 DEFAULTS: dict[str, Any] = {

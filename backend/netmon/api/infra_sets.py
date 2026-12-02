@@ -227,7 +227,7 @@ async def sync_now(binding_id: int, _: Admin, rt: RT, session: DB) -> Response:
     coll = getattr(rt, "infra_collector", None)
     if coll is not None:
         coll.cache.drop_binding(b.id)
-    svc.run_soon(rt, b.id)
+    svc.run_soon(rt, b.id, first=False)  # IT-X27: an explicit action, never spread
     return Response(status_code=202)
 
 

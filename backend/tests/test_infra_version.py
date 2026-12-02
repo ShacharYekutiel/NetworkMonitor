@@ -157,7 +157,9 @@ async def test_collector_probes_daily_and_after_not_present(
         await c.reload()
         assert c._probe_due == {bound["id"]: 1000.0 + 86_400}  # noqa: SLF001
         appliance.set_version("1.9.2")
-        await c.run_due()  # the v2 paths answer 404 now (not_present)
+        # the v2 paths answer 404 now (not_present); IT-X27: a start spreads the first
+        # collections over min(interval, 60 s)
+        await c.run_due(now[0] + 60)
         await c.writer.flush()
         assert c._probe_due[bound["id"]] <= now[0] + 60  # noqa: SLF001
         now[0] += 61

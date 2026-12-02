@@ -56,6 +56,8 @@ class InfraSettingsPut(BaseModel):
     infra_lag_critical_s: int | None = _limit("infra_lag_critical_s")
     infra_version_probe_interval_s: int | None = _limit("infra_version_probe_interval_s")
     infra_instance_event_threshold: int | None = _limit("infra_instance_event_threshold")
+    infra_first_collection_spread_s: int | None = _limit("infra_first_collection_spread_s")
+    infra_first_collection_burst: int | None = _limit("infra_first_collection_burst")
     dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
     dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
     dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")

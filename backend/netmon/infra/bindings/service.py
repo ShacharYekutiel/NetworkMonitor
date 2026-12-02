@@ -486,13 +486,14 @@ def collector_changed(rt: Any, binding_id: int) -> None:
         fn(binding_id)
 
 
-def run_soon(rt: Any, binding_id: int) -> None:
+def run_soon(rt: Any, binding_id: int, first: bool = True) -> None:
     """The first collection and sync at once (api.md `run_soon`): handed to the collector
-    runtime when it runs (F0-03 / F0-05)."""
+    runtime when it runs (F0-03 / F0-05). `first` = a bind / resume (joins the first-collection
+    spread during a burst, IT-X27); `first=False` = "sync now" (never spread)."""
     runtime = getattr(rt, "infra_collector", None)
     fn = getattr(runtime, "run_binding_soon", None)
     if fn is not None:
-        fn(binding_id)
+        fn(binding_id, first)
 
 
 async def device_or_404(session: Any, device_id: int) -> Device:

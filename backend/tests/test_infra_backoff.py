@@ -106,6 +106,9 @@ async def coll(rt: Any, admin: httpx.AsyncClient, templates: None) -> AsyncItera
 
 
 async def _collect(c: Any, rt: Any) -> None:
+    # the run-soon tasks of binds / edits made just before (their plan reload) finish first:
+    # one interleaving with the reload below otherwise leaves a unit not due yet (IT-X27)
+    await c.idle()
     c.now[0] += 4000
     await c.reload()
     await c.run_due()

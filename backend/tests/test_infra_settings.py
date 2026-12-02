@@ -116,6 +116,8 @@ INFRA_KEYS_CONTRACT = {  # data-model § [infra-F0] Settings keys: default (None
     "infra_instance_event_threshold": (5, 1, 1000),
     "infra_lag_warning_s": (30, 5, 3600),
     "infra_lag_critical_s": (120, 10, 86_400),
+    "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
+    "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
 }
 INFRA_FLAGS_CONTRACT = {
     "infra_user_sql_allowed": False,

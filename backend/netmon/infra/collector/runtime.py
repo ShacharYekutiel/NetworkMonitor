@@ -18,6 +18,13 @@ bounded concurrency, and hands the results to the bounded result queue of `write
   `overloaded` (`rt.infra_load`, task F0-09), the queries of templates of priority class
   `inventory`, `capacity` or `certificate` run at ×2 / ×4 their interval.
 - `no_credentials` never triggers back-off (it is not an authentication failure).
+- First-collection spread (IT-X27, data-model § Lag measurement): a (device, source) job's
+  first collection after a start, a plan reload that adds units, a bind or a resume is due at
+  `now + f × min(I, infra_first_collection_spread_s)`, `f` in [0, 1) derived from the
+  (device, source) (deterministic: a restart does not reshuffle into a burst), `I` the
+  shortest interval of the job's units — within one interval. A user's bind / resume starts at
+  once while fewer than `infra_first_collection_burst` first collections have started within
+  the window; "sync now" / "retry now" are never spread.
 
 Settings (`SETTINGS`): every limit has a stated reason and an adaptive default; they are read
 from the settings table when registered there, else the defaults below apply."""
@@ -27,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import hashlib
 import heapq
 import logging
 import time
@@ -83,6 +91,8 @@ COLLECTOR_KEYS = (
     "infra_query_max_rows",
     "infra_version_probe_interval_s",
     "infra_unknown_on_collection_failure",
+    "infra_first_collection_spread_s",
+    "infra_first_collection_burst",
 )
 
 
@@ -142,6 +152,19 @@ class Plan:
     status_sensors: dict[tuple[int, str], int] = field(default_factory=dict)
     feature_off: dict[int, str] = field(default_factory=dict)  # binding -> feature
     probes: set[int] = field(default_factory=set)  # bindings whose template has a version probe
+
+
+def spread_fraction(device_id: int, source: str) -> float:
+    """[IT-X27] A (device, source)'s place in the first-collection window, in [0, 1): uniform
+    over jobs, the same after every restart."""
+    h = hashlib.sha256(f"{device_id}:{source}".encode()).digest()
+    return int.from_bytes(h[:8], "big") / 2**64
+
+
+def first_offset(device_id: int, source: str, interval_s: float, spread_s: float) -> float:
+    """[IT-X27] Seconds from now to a job's first collection: `f × min(I, spread)`."""
+    window = max(0.0, min(float(interval_s), float(spread_s)))
+    return spread_fraction(device_id, source) * window
 
 
 def _interval(sensors: list[Any], default: int) -> int:
@@ -274,6 +297,10 @@ class InfraCollector:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._probe_due: dict[int, float] = {}  # binding -> next version probe
+        # [IT-X27] (device, source) whose next run is its first collection -> already counted
+        # in the burst window (a user's bind started at once); start times of first collections
+        self._first: dict[tuple[int, str], bool] = {}
+        self._first_starts: deque[float] = deque()
         # [F0-08] resolved credentials per (device, source), until the next plan reload or a
         # credential change: (handle or None, credential ref or None)
         self._creds: dict[tuple[int, str], Any] = {}
@@ -489,10 +516,34 @@ class InfraCollector:
                 d = devices.get(dev_id)
                 if d is not None and d.enabled:
                     feature_off_sensors.append((sid, reason))
+        self.install_plan(plan)
+        if feature_off_sensors:
+            await self._mark_feature_off(feature_off_sensors)
+        self._wake.set()
+
+    def install_plan(self, plan: Plan) -> None:
+        """Take a new plan: units that existed keep their due time (a reload never makes
+        everything run at once); new units are due at their job's first-collection time
+        (IT-X27). No database access (tests drive it with a hand-built plan)."""
         self.plan = plan
         self._creds.clear()  # [F0-08] re-resolved at the next job
         now = self.clock()
-        due = {key: self._due.get(key, now) for key in plan.units}
+        due = {key: self._due[key] for key in plan.units if key in self._due}
+        # [IT-X27] units with no due time yet: their job's first collection, spread
+        spread = self._spread_s()
+        fresh: dict[tuple[int, str], list[tuple[Any, ...]]] = {}
+        shortest: dict[tuple[int, str], int] = {}
+        for key, u in plan.units.items():
+            gk = (u.device_id, u.source)
+            shortest[gk] = min(shortest.get(gk, u.interval_s), u.interval_s)
+            if key not in due:
+                fresh.setdefault(gk, []).append(key)
+        self._first = {gk: v for gk, v in self._first.items() if gk in shortest}
+        for gk, keys in fresh.items():
+            when = now + first_offset(gk[0], gk[1], shortest[gk], spread)
+            for key in keys:
+                due[key] = when
+            self._first.setdefault(gk, False)
         interval = float(self.settings.get("infra_version_probe_interval_s") or 86_400)
         probes = {}
         for bid in {u.binding_id for u in plan.units.values() if u.binding_id}:
@@ -502,9 +553,6 @@ class InfraCollector:
         self._due = due
         self._heap = [(t, k) for k, t in due.items()]
         heapq.heapify(self._heap)
-        if feature_off_sensors:
-            await self._mark_feature_off(feature_off_sensors)
-        self._wake.set()
 
     async def _mark_feature_off(self, items: list[tuple[int, str]]) -> None:
         """(sensor id, message): set `unknown` with that message (feature off, binding
@@ -593,6 +641,9 @@ class InfraCollector:
             if self.flight.busy(gk):
                 keep.append((when, key))
                 continue
+            if gk not in groups and gk in self._first:  # [IT-X27] its first collection
+                if not self._first.pop(gk):
+                    self._first_starts.append(now)
             groups.setdefault(gk, []).append(u)
             first_due[gk] = min(first_due.get(gk, when), when)
             nxt = when + u.interval_s * self._stretch(u)
@@ -604,19 +655,50 @@ class InfraCollector:
             heapq.heappush(self._heap, item)
         return [(gk, units, first_due[gk]) for gk, units in groups.items()]
 
-    def run_binding_soon(self, binding_id: int) -> None:
-        """The first collection at once after a bind / resume (api.md `run_soon`)."""
+    def _spread_s(self) -> float:
+        return max(0.0, float(self.settings.get("infra_first_collection_spread_s", 60) or 0))
+
+    def burst_allows(self, now: float) -> bool:
+        """[IT-X27] May a user's bind / resume start its first collection at once? Yes while
+        fewer than `infra_first_collection_burst` first collections started within the last
+        `infra_first_collection_spread_s` (always with a spread of 0)."""
+        spread = self._spread_s()
+        if spread <= 0:
+            return True
+        while self._first_starts and self._first_starts[0] < now - spread:
+            self._first_starts.popleft()
+        return len(self._first_starts) < int(self.settings.get("infra_first_collection_burst", 10))
+
+    def run_binding_soon(self, binding_id: int, first: bool = True) -> None:
+        """The binding's collection soon (api.md `run_soon`). `first` (a bind / resume): at once
+        unless a burst of first collections is under way, then within its spread window
+        (IT-X27); `first=False` ("sync now"): at once, never spread."""
         if not self.running:
             return
-        task = asyncio.create_task(self._soon(binding_id))
+        task = asyncio.create_task(self._soon(binding_id, first))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _soon(self, binding_id: int) -> None:
+    async def _soon(self, binding_id: int, first: bool = True) -> None:
         await self.reload()
         now = self.clock()
+        gks = {
+            (u.device_id, u.source) for u in self.plan.units.values() if u.binding_id == binding_id
+        }
+        if first:
+            # a job already counted (another binding of the same device and source) or a burst
+            # in progress keeps the spread due time the reload gave it
+            gks = {gk for gk in gks if self._first.get(gk) is not True}
+            allowed = set()
+            for gk in sorted(gks):
+                if not self.burst_allows(now):
+                    break
+                self._first_starts.append(now)
+                self._first[gk] = True
+                allowed.add(gk)
+            gks = allowed
         for key, u in self.plan.units.items():
-            if u.binding_id == binding_id:
+            if u.binding_id == binding_id and (u.device_id, u.source) in gks:
                 self._due[key] = now
                 heapq.heappush(self._heap, (now, key))
         self._wake.set()
