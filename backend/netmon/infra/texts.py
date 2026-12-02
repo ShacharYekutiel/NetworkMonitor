@@ -1,0 +1,193 @@
+"""[infra-F0] Localised server-written texts of the collection state (`CollectionState.error_l10n`
+and `credential_l10n`, api.md). Pure: computed at read time (REST and the `infra.collection`
+frame) from what is stored — the error step and class, the sanitised English message (only to
+tell TLS sub-cases apart) and the pause end — so the remaining pause time is current and a
+language added later needs no data migration. The stored English `error` / `credential` stay
+as they are for older clients; a class without a text here gives `None` (the client shows
+`error`). No text holds a secret or an address: only the source label, a span of time and a
+credential's display name."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
+
+L10n = dict[str, str]
+
+# Hebrew source labels, written to follow "מול" / "עבור" (protocol names stay as they are)
+SOURCE_LABELS_HE = {
+    "synthetic": "המקור הסינתטי",
+    "db": "מסד הנתונים",
+    "storage_api": "ממשק האחסון",
+}
+
+# markers in the stored English message (http_get / tlspin wording, httpx / ssl wording)
+_PIN_MISMATCH = "does not match the pinned certificate"
+_UNTRUSTED = ("certificate_verify_failed", "certificate verify failed", "is not trusted")
+_REFUSED = ("connection refused", "connectionrefused", "errno 111", "winerror 10061")
+
+EVERYWHERE_EN = " (this credential is paused on every device)"
+EVERYWHERE_HE = " (פרטי ההתחברות האלה מושהים בכל ההתקנים)"
+
+
+def _labels(source: str) -> tuple[str, str]:
+    from netmon.infra.bindings.service import SOURCE_LABELS
+
+    en = SOURCE_LABELS.get(source, source)
+    return en, SOURCE_LABELS_HE.get(source, en)
+
+
+def span_he(secs: int) -> str:
+    """A remaining time in natural Hebrew, after "לעוד": שעה / שעתיים / 3 שעות / 1.5 שעות,
+    דקה / 2 דקות, שנייה / 30 שניות (the same rounding as `credentials.paused_message`)."""
+    if secs >= 3600:
+        h = round(secs / 3600, 1)
+        if h == 1:
+            return "שעה"
+        if h == 2:
+            return "שעתיים"
+        return f"{h:g} שעות"
+    if secs >= 60:
+        m = secs // 60
+        return "דקה" if m == 1 else f"{m} דקות"
+    return "שנייה" if secs == 1 else f"{secs} שניות"
+
+
+def paused(source: str, until: datetime, now: datetime, everywhere: bool = False) -> L10n:
+    from netmon.infra import credentials as cr
+
+    en_label, he_label = _labels(source)
+    secs = max(0, int((until - now).total_seconds()))
+    en = cr.paused_message(en_label, until, now)
+    he = (
+        f"האימות מול {he_label} נכשל, ולכן האיסוף מושהה לעוד {span_he(secs)} כדי לא לנעול את החשבון"
+    )
+    if everywhere:
+        en += EVERYWHERE_EN
+        he += EVERYWHERE_HE
+    return {"en": en, "he": he}
+
+
+def collection_error(
+    *,
+    source: str,
+    state: str | None,
+    step: str | None,
+    cls: str | None,
+    error: str | None,
+    pause_until: datetime | None,
+    now: datetime,
+    everywhere: bool = False,
+) -> L10n | None:
+    """`error_l10n` of one (device, source). `pause_until` = the pair's back-off end, or the
+    credential's global pause end (`everywhere`) when that is the one in force."""
+    if state == "backoff" and pause_until is not None and pause_until > now:
+        return paused(source, pause_until, now, everywhere)
+    if cls is None or state == "ok":
+        return None
+    en_label, he_label = _labels(source)
+    low = (error or "").lower()
+    if cls == "auth_failed":
+        return {
+            "en": f"{en_label} authentication failed — check the credentials",
+            "he": f"האימות מול {he_label} נכשל — כדאי לבדוק את פרטי ההתחברות",
+        }
+    if cls == "no_credentials":
+        return {
+            "en": f"No {en_label} credentials are set for this device",
+            "he": f"לא הוגדרו להתקן הזה פרטי התחברות עבור {he_label}",
+        }
+    if cls == "timeout":
+        if step == "connect":
+            return {
+                "en": "The device did not answer in time (connecting timed out)",
+                "he": "ההתקן לא ענה בזמן (תם הזמן להתחברות)",
+            }
+        return {"en": "The device did not answer in time", "he": "ההתקן לא ענה בזמן"}
+    if cls in ("tls", "protocol", "refused"):
+        if _PIN_MISMATCH in low:
+            return {
+                "en": "The device's certificate does not match the pinned certificate",
+                "he": "האישור של ההתקן אינו תואם לאישור המוצמד",
+            }
+        if any(m in low for m in _UNTRUSTED):
+            return {
+                "en": "The device's certificate is not trusted "
+                "(add its CA to the credential, or pin this certificate)",
+                "he": "האישור של ההתקן אינו מהימן (אפשר להוסיף לפרטי ההתחברות את רשות "
+                "האישורים שלו, או להצמיד את האישור)",
+            }
+        if any(m in low for m in _REFUSED):
+            return {"en": "The device refused the connection", "he": "ההתקן דחה את החיבור"}
+        if cls == "tls":
+            return {
+                "en": "The secure connection (TLS) to the device failed",
+                "he": "החיבור המאובטח (TLS) להתקן נכשל",
+            }
+        if cls == "refused" or "connecterror" in low or "connection attempts failed" in low:
+            return {"en": "Could not connect to the device", "he": "לא ניתן היה להתחבר להתקן"}
+        return None  # protocol: free text, the client shows `error`
+    if cls == "access_denied":
+        return {
+            "en": "The device denied access with these credentials",
+            "he": "ההתקן סירב לגישה עם פרטי ההתחברות האלה",
+        }
+    if cls == "not_present":
+        return {
+            "en": "The device does not have what this collection reads "
+            "(not present, or an unsupported version)",
+            "he": "בהתקן אין את מה שהאיסוף הזה קורא (הוא לא קיים, או שהגרסה אינה נתמכת)",
+        }
+    return None
+
+
+def credential_label(kind: str, name: str | None) -> L10n:
+    """`credential_l10n`: a profile's name stays a name (the same in both languages); manual
+    credentials of the device or of a group are described."""
+    if kind == "device":
+        return {"en": "manual (device)", "he": "ידניים (בהתקן)"}
+    if kind == "group":
+        return {"en": f"manual (group {name})", "he": f"ידניים (בקבוצה {name})"}
+    return {"en": name or "", "he": name or ""}
+
+
+def state_out(
+    row: Mapping[str, Any],
+    labels: Mapping[str, L10n],
+    *,
+    now: datetime,
+    pause_until: datetime | None = None,
+    everywhere: bool = False,
+) -> dict[str, Any]:
+    """api.md `CollectionState` from an `infra_collection_state` row (a mapping), shared by the
+    REST read and the `infra.collection` frame. `pause_until` overrides the row's
+    `backoff_until` for the text only (the credential's global pause)."""
+    from netmon.services.serialize import iso
+
+    ref = row["credential_ref"]
+    lab = labels.get(ref) if ref else None
+    until = pause_until if pause_until is not None else row["backoff_until"]
+    return {
+        "device_id": int(row["device_id"]),
+        "source": row["source"],
+        "state": row["state"],
+        "last_success_at": iso(row["last_success_at"]),
+        "last_attempt_at": iso(row["last_attempt_at"]),
+        "error_step": row["error_step"],
+        "error_class": row["error_class"],
+        "error": row["error"],
+        "error_l10n": collection_error(
+            source=row["source"],
+            state=row["state"],
+            step=row["error_step"],
+            cls=row["error_class"],
+            error=row["error"],
+            pause_until=until,
+            now=now,
+            everywhere=everywhere,
+        ),
+        "backoff_until": iso(row["backoff_until"]),
+        "credential": lab["en"] if lab else None,
+        "credential_l10n": dict(lab) if lab else None,
+    }

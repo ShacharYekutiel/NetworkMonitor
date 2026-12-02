@@ -20,7 +20,6 @@ from netmon.models import Device, Group
 from netmon.models.infra import NodeCredential
 from netmon.services import audit
 from netmon.services import conn_profiles as cp
-from netmon.services.serialize import iso
 
 router = APIRouter()
 
@@ -292,24 +291,14 @@ async def copy_device(
 
 
 # ---------------------------------------------------------------- collection state
-def state_out(r: Any, names: dict[str, str]) -> dict[str, Any]:
-    """api.md `CollectionState` (`credential`: the credential's name, never a secret)."""
-    return {
-        "device_id": int(r.device_id),
-        "source": r.source,
-        "state": r.state,
-        "last_success_at": iso(r.last_success_at),
-        "last_attempt_at": iso(r.last_attempt_at),
-        "error_step": r.error_step,
-        "error_class": r.error_class,
-        "error": r.error,
-        "backoff_until": iso(r.backoff_until),
-        "credential": names.get(r.credential_ref) if r.credential_ref else None,
-    }
-
-
 @router.get("/api/devices/{device_id}/infra/collection")
 async def collection(device_id: int, _: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    """api.md `CollectionState` (`credential`: the credential's name, never a secret), with the
+    additive `error_l10n` / `credential_l10n` computed now (the remaining pause time)."""
+    from datetime import UTC, datetime
+
+    from netmon.infra import texts
+
     require_infra(rt)
     await _node(session, "device", device_id)
     rows = (
@@ -318,8 +307,24 @@ async def collection(device_id: int, _: Viewer, rt: RT, session: DB) -> dict[str
             {"d": device_id},
         )
     ).all()
-    names = await cr.credential_names(session, {r.credential_ref for r in rows if r.credential_ref})
-    return {"items": [state_out(r, names) for r in rows]}
+    now = datetime.now(UTC)
+    refs = {r.credential_ref for r in rows if r.credential_ref}
+    labels = await cr.credential_labels(session, refs)
+    paused_refs = {
+        r.credential_ref
+        for r in rows
+        if r.state == "backoff"
+        and r.credential_ref
+        and not (r.backoff_until and r.backoff_until > now)
+    }
+    glob = await backoff.global_pauses(session, paused_refs, now)
+    items = []
+    for r in rows:
+        g = glob.get(r.credential_ref) if r.credential_ref in paused_refs else None
+        items.append(
+            texts.state_out(r._mapping, labels, now=now, pause_until=g, everywhere=g is not None)  # noqa: SLF001
+        )
+    return {"items": items}
 
 
 @router.post("/api/devices/{device_id}/infra/collection/{source}/retry", status_code=202)

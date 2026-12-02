@@ -811,7 +811,6 @@ async def _collection_state(
     from sqlalchemy import text
 
     from netmon.services import events as events_svc
-    from netmon.services.serialize import iso
 
     res = item.result
     at = _checked_at(res)
@@ -830,6 +829,7 @@ async def _collection_state(
         "credential_ref": item.credential_ref,
     }
     row = dict((await session.execute(text(_UPSERT_STATE), params)).mappings().one())
+    everywhere = False
     if failed and bo_settings is not None:
         from netmon.infra import backoff
         from netmon.infra import credentials as cr
@@ -850,6 +850,7 @@ async def _collection_state(
         paused = await backoff.blocked(
             session, dev.id, res.source, item.credential_ref, at, bo_settings.enabled
         )
+        everywhere = paused is not None and paused.everywhere
         if paused is not None or until is not None:
             label = SOURCE_LABELS.get(res.source, res.source)
             when = paused.until if paused is not None else until
@@ -890,20 +891,16 @@ async def _collection_state(
             device_name=dev.name,
             group_id=dev.group_id,
         )
-    names = {}
-    if row["credential_ref"]:
-        from netmon.infra import credentials as cr
+    from netmon.infra import credentials as cr
+    from netmon.infra import texts
 
-        names = await cr.credential_names(session, {row["credential_ref"]})
-    return {
-        "device_id": dev.id,
-        "source": res.source,
-        "state": row["state"],
-        "last_success_at": iso(row["last_success_at"]),
-        "last_attempt_at": iso(row["last_attempt_at"]),
-        "error_step": row["error_step"],
-        "error_class": row["error_class"],
-        "error": row["error"],
-        "backoff_until": iso(row["backoff_until"]),
-        "credential": names.get(row["credential_ref"]) if row["credential_ref"] else None,
-    }, item
+    labels = {}
+    if row["credential_ref"]:
+        labels = await cr.credential_labels(session, {row["credential_ref"]})
+    frame = texts.state_out(
+        {**row, "device_id": dev.id, "source": res.source},
+        labels,
+        now=at,
+        everywhere=everywhere,
+    )
+    return frame, item

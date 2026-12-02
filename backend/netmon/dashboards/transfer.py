@@ -491,8 +491,19 @@ def _count_line(n: int, one: str, many: str) -> str:
     return f"1 {one}" if n == 1 else f"{n} {many}"
 
 
-def warnings(refs: list[dict[str, Any]], templates: list[dict[str, Any]]) -> list[str]:
-    """One count line per problem class (api.md "[infra-F0] Binding references")."""
+def _count_he(n: int, one: str, many: str) -> str:
+    """Hebrew count of widgets (masculine noun "רכיב"): "רכיב אחד …", "שני רכיבים …",
+    "3 רכיבים …"; `one` / `many` hold the noun and verb in agreement."""
+    if n == 1:
+        return f"רכיב אחד {one}"
+    return f"{'שני' if n == 2 else n} רכיבים {many}"
+
+
+def warnings_l10n(
+    refs: list[dict[str, Any]], templates: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """One count line per problem class (api.md "[infra-F0] Binding references") in en / he;
+    `warnings` is the English of these, index by index."""
     unmatched = {
         w
         for r in refs
@@ -504,30 +515,55 @@ def warnings(refs: list[dict[str, Any]], templates: list[dict[str, Any]]) -> lis
     off = {w for t in templates if t["state"] == "feature_off" for w in t["widgets"]}
     out = []
     if unmatched:
+        n = len(unmatched)
         out.append(
-            _count_line(
-                len(unmatched),
-                "widget uses bindings that could not be matched",
-                "widgets use bindings that could not be matched",
-            )
+            {
+                "en": _count_line(
+                    n,
+                    "widget uses bindings that could not be matched",
+                    "widgets use bindings that could not be matched",
+                ),
+                "he": _count_he(
+                    n,
+                    "משתמש בשיוכי תבנית שלא נמצאה להם התאמה",
+                    "משתמשים בשיוכי תבנית שלא נמצאה להם התאמה",
+                ),
+            }
         )
     if missing:
+        n = len(missing)
         out.append(
-            _count_line(
-                len(missing),
-                "widget uses templates not installed here",
-                "widgets use templates not installed here",
-            )
+            {
+                "en": _count_line(
+                    n,
+                    "widget uses templates not installed here",
+                    "widgets use templates not installed here",
+                ),
+                "he": _count_he(
+                    n,
+                    "משתמש בתבניות שאינן מותקנות כאן",
+                    "משתמשים בתבניות שאינן מותקנות כאן",
+                ),
+            }
         )
     if off:
+        n = len(off)
         out.append(
-            _count_line(
-                len(off),
-                "widget needs an infrastructure feature that is OFF",
-                "widgets need an infrastructure feature that is OFF",
-            )
+            {
+                "en": _count_line(
+                    n,
+                    "widget needs an infrastructure feature that is OFF",
+                    "widgets need an infrastructure feature that is OFF",
+                ),
+                "he": _count_he(n, "דורש תכונת תשתית כבויה", "דורשים תכונת תשתית כבויה"),
+            }
         )
     return out
+
+
+def warnings(refs: list[dict[str, Any]], templates: list[dict[str, Any]]) -> list[str]:
+    """One count line per problem class (api.md "[infra-F0] Binding references")."""
+    return [w["en"] for w in warnings_l10n(refs, templates)]
 
 
 def valid_target(

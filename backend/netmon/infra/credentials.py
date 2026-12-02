@@ -269,18 +269,21 @@ def handle_name_key(ref: str | None) -> tuple[str, int] | None:
     return (kind, int(sid)) if sid.isdigit() else None
 
 
-async def credential_names(session: Any, refs: set[str]) -> dict[str, str]:
-    """ref -> display name (profile name; "manual (device)" / "manual (group X)")."""
+async def credential_labels(session: Any, refs: set[str]) -> dict[str, dict[str, str]]:
+    """ref -> display name in en / he (`infra.texts.credential_label`): a profile's name; manual
+    credentials "manual (device)" / "manual (group X)" and their Hebrew."""
     from sqlalchemy import text
 
-    out: dict[str, str] = {}
+    from netmon.infra import texts
+
+    out: dict[str, dict[str, str]] = {}
     pids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "profile"]
     nids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "node"]
     if pids:
         for r in await session.execute(
             text("SELECT id, name FROM connection_profiles WHERE id = ANY(:i)"), {"i": pids}
         ):
-            out[f"profile:{r.id}"] = str(r.name)
+            out[f"profile:{r.id}"] = texts.credential_label("profile", str(r.name))
     if nids:
         for r in await session.execute(
             text(
@@ -290,9 +293,16 @@ async def credential_names(session: Any, refs: set[str]) -> dict[str, str]:
             {"i": nids},
         ):
             out[f"node:{r.id}"] = (
-                "manual (device)" if r.device_id is not None else f"manual (group {r.name})"
+                texts.credential_label("device", None)
+                if r.device_id is not None
+                else texts.credential_label("group", r.name)
             )
     return out
+
+
+async def credential_names(session: Any, refs: set[str]) -> dict[str, str]:
+    """ref -> display name (profile name; "manual (device)" / "manual (group X)")."""
+    return {k: v["en"] for k, v in (await credential_labels(session, refs)).items()}
 
 
 # ====================================================================== back-off (pure)

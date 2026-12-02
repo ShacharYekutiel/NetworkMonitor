@@ -660,13 +660,15 @@ async def import_dashboard(
         raise ApiError(422, "import_invalid", exc.issues[0].msg, exc.details()) from None
     if body.dry_run:
         templates = transfer.preview_templates(file["definition"], file["refs"], infra)
+        warns = transfer.warnings_l10n(refs, templates)
         return {
             "name": name,
             "widget_count": len(definition["widgets"]),
             "digest": digest,
             "refs": refs,
             "templates": templates,
-            "warnings": transfer.warnings(refs, templates),
+            "warnings": [w["en"] for w in warns],
+            "warnings_l10n": warns,  # [infra-F0] additive, index by index with `warnings`
         }
     owner_user_id, team_id = await _target_owner(rt, session, viewer, body.owner, False, limits)
     did = await store.insert(

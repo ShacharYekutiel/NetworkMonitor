@@ -514,6 +514,12 @@ async def test_binding_refs_unmatched_templates_and_states(
             "3 widgets use bindings that could not be matched",
             "1 widget uses templates not installed here",
         ]
+        # [infra-F0] additive en / he, index by index with `warnings` (unchanged above)
+        assert [w["en"] for w in prev["warnings_l10n"]] == prev["warnings"]
+        assert [w["he"] for w in prev["warnings_l10n"]] == [
+            "3 רכיבים משתמשים בשיוכי תבנית שלא נמצאה להם התאמה",
+            "רכיב אחד משתמש בתבניות שאינן מותקנות כאן",
+        ]
         # mapping: a binding of another template / a missing binding -> 422 on the ref
         for bad in (other_tpl, 999999):
             r = await _import(
@@ -566,6 +572,8 @@ async def test_binding_refs_unmatched_templates_and_states(
             "1 widget uses templates not installed here",
             "4 widgets need an infrastructure feature that is OFF",
         ]
+        assert [w["en"] for w in prev["warnings_l10n"]] == prev["warnings"]
+        assert prev["warnings_l10n"][2]["he"] == "4 רכיבים דורשים תכונת תשתית כבויה"
         r = await _import(admin, file, dry_run=False, digest=prev["digest"], mapping={"r4": tb1})
         assert r.status_code == 201, r.text
         data = (await admin.post(f"/api/dashboards/{r.json()['id']}/data", json={})).json()
@@ -573,3 +581,53 @@ async def test_binding_refs_unmatched_templates_and_states(
         assert (w3["state"], w3["reason"]) == ("unavailable", "feature_off")
     finally:
         rt.features.values.pop("infra_servers", None)
+
+
+def test_import_warnings_l10n_counts() -> None:
+    """[infra-F0] `warnings_l10n`: en / he count lines aligned with `warnings`, Hebrew singular
+    ("רכיב אחד …" with a singular verb), dual ("שני רכיבים …") and plural forms; none when
+    nothing is wrong."""
+    from netmon.dashboards import transfer
+
+    def case(n_unmatched: int, n_missing: int, n_off: int) -> list[dict[str, str]]:
+        refs = [
+            {
+                "wanted": {"kind": "binding"},
+                "status": "unresolved",
+                "used_by": [f"u{i}" for i in range(n_unmatched)] + ["var:b"],
+            }
+        ]
+        templates = [
+            {"state": "not_installed", "widgets": [f"m{i}" for i in range(n_missing)]},
+            {"state": "feature_off", "widgets": [f"o{i}" for i in range(n_off)]},
+            {"state": "available", "widgets": ["a1"]},
+        ]
+        l10n = transfer.warnings_l10n(refs, templates)
+        assert [w["en"] for w in l10n] == transfer.warnings(refs, templates)
+        return l10n
+
+    assert case(0, 0, 0) == []
+    assert case(1, 1, 1) == [
+        {
+            "en": "1 widget uses bindings that could not be matched",
+            "he": "רכיב אחד משתמש בשיוכי תבנית שלא נמצאה להם התאמה",
+        },
+        {
+            "en": "1 widget uses templates not installed here",
+            "he": "רכיב אחד משתמש בתבניות שאינן מותקנות כאן",
+        },
+        {
+            "en": "1 widget needs an infrastructure feature that is OFF",
+            "he": "רכיב אחד דורש תכונת תשתית כבויה",
+        },
+    ]
+    assert [w["he"] for w in case(2, 2, 2)] == [
+        "שני רכיבים משתמשים בשיוכי תבנית שלא נמצאה להם התאמה",
+        "שני רכיבים משתמשים בתבניות שאינן מותקנות כאן",
+        "שני רכיבים דורשים תכונת תשתית כבויה",
+    ]
+    assert [w["en"] for w in case(2, 0, 11)] == [
+        "2 widgets use bindings that could not be matched",
+        "11 widgets need an infrastructure feature that is OFF",
+    ]
+    assert [w["he"] for w in case(0, 11, 0)] == ["11 רכיבים משתמשים בתבניות שאינן מותקנות כאן"]

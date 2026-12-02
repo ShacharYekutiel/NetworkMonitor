@@ -73,6 +73,22 @@ async def blocked(
     return None
 
 
+async def global_pauses(session: Any, refs: set[str], now: datetime) -> dict[str, datetime]:
+    """credential ref -> the end of its global pause, for the credentials paused now (read by
+    the collection-state texts: a pair paused only through its credential has no
+    `backoff_until` of its own)."""
+    if not refs:
+        return {}
+    rows = await session.execute(
+        text(
+            "SELECT credential_ref, paused_until FROM infra_credential_backoff "
+            "WHERE credential_ref = ANY(:r) AND paused_until > :n"
+        ),
+        {"r": sorted(refs), "n": now},
+    )
+    return {r.credential_ref: r.paused_until for r in rows}
+
+
 async def after_result(
     session: Any,
     rt: Any,
