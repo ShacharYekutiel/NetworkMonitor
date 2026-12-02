@@ -349,7 +349,9 @@ export type DashboardExport = {
   exported_at: string;
   product_version: string;
   name: string;
-  definition: DashboardDefinition;
+  /** A definition whose ids (sensor_id, device_id, group_id, binding_id, variable default) are
+   * `{"ref": "r1"}` (api.md § [dash-D1] Export); not a loadable DashboardDefinition. */
+  definition: Record<string, unknown>;
   refs: Record<string, DashboardRef>;
 };
 export type DashboardImportPreview = {
