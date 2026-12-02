@@ -457,3 +457,73 @@ async def test_http_api_connection_test_port(
         json={"kind": "snmp", "host": "127.0.0.1", "port": 161, "credentials": {}},
     )
     assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["body", "port"]
+
+
+@requires_db
+async def test_devices_effective_counts_inherited_http_api(
+    rt: Any, infra: httpx.AsyncClient
+) -> None:
+    """IT-X17: `devices_effective` of an `http_api` profile counts the devices whose effective
+    credential resolves to it (direct or inherited through groups), with the resolver's rules
+    (an assignment, else a manual node row, decides at each node)."""
+    from netmon.infra import credentials as cr
+    from netmon.models import Device
+
+    root = await default_group_id(infra)
+
+    async def group(name: str, parent: int) -> int:
+        r = await infra.post("/api/groups", json={"name": name, "parent_id": parent})
+        assert r.status_code == 201, r.text
+        return int(r.json()["id"])
+
+    g1 = await group("G1", root)
+    g2 = await group("G2", g1)
+    p = (
+        await infra.post(
+            "/api/connection-profiles",
+            json={
+                "kind": "http_api",
+                "name": "API",
+                "credentials": {"auth": "bearer", "token": TOKEN},
+            },
+        )
+    ).json()
+    devs = {
+        "d0": await make_device(infra, name="d0", group_id=root),
+        "d1": await make_device(infra, name="d1", group_id=g1),
+        "d2": await make_device(infra, name="d2", group_id=g2),
+        "d3": await make_device(infra, name="d3", group_id=g2),
+        "d4": await make_device(infra, name="d4", group_id=g1),
+    }
+    manual = {"credentials": {"auth": "basic", "username": "u", "password": PW}}
+    on = {"profile_id": p["id"]}
+    assert (
+        await infra.put(f"/api/groups/{root}/node-credentials/http_api", json=on)
+    ).status_code == 200
+    assert (
+        await infra.put(f"/api/groups/{g2}/node-credentials/http_api", json=manual)
+    ).status_code == 200
+    r = await infra.put(f"/api/devices/{devs['d4']['id']}/node-credentials/http_api", json=on)
+    assert r.status_code == 200
+
+    async def effective() -> tuple[int, int, set[str]]:
+        a = (await infra.get(f"/api/connection-profiles/{p['id']}")).json()["usage"]
+        b = (await infra.get(f"/api/connection-profiles/{p['id']}/usage")).json()
+        names = set()
+        async with rt.sessionmaker() as s:  # the collector's resolver agrees, device by device
+            for name, d in devs.items():
+                res = await cr.resolve_device(s, await s.get(Device, d["id"]), "http_api")
+                if res.handle is not None and res.handle.ref == f"profile:{p['id']}":
+                    names.add(name)
+        return a["devices_effective"], b["devices_effective"], names
+
+    # d0 (root), d1 (G1 inherits root), d4 (direct); d2 / d3 take G2's manual row
+    assert await effective() == (3, 3, {"d0", "d1", "d4"})
+    # a manual row on G1 now stops the inheritance for d1; d4's own assignment wins
+    assert (
+        await infra.put(f"/api/groups/{g1}/node-credentials/http_api", json=manual)
+    ).status_code == 200
+    assert await effective() == (2, 2, {"d0", "d4"})
+    # the list endpoint carries the same count
+    items = (await infra.get("/api/connection-profiles")).json()["items"]
+    assert next(i for i in items if i["id"] == p["id"])["usage"]["devices_effective"] == 2

@@ -91,7 +91,7 @@ async def _counts(session: DB) -> tuple[dict[int, dict[str, int]], dict[int, int
     from netmon.services.status import load_inventory
 
     direct = await conn_profiles.direct_counts(session)
-    eff = conn_profiles.effective_device_counts(await load_inventory(session))
+    eff = await conn_profiles.effective_counts(session, await load_inventory(session))
     return direct, eff
 
 

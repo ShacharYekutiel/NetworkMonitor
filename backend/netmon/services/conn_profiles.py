@@ -797,6 +797,71 @@ def effective_device_counts(inv: Any) -> dict[int, int]:
     return out
 
 
+def _node_kind_counts(
+    kind: str, inv: Any, manual: set[tuple[str, int]], out: dict[int, int]
+) -> None:
+    """One node-table kind of `node_table_effective_counts` (pure, in memory)."""
+    decided: dict[int, int | None] = {}  # group -> profile id its chain resolves to
+
+    def from_group(gid: int | None) -> int | None:
+        if gid is None:
+            return None
+        walked: list[int] = []
+        result: int | None = None
+        for g in inv.ancestors(gid)[:MAX_GROUP_DEPTH]:
+            if g in decided:
+                result = decided[g]
+                break
+            walked.append(g)
+            pid = inv.assignments.get((kind, "group", g))
+            if pid is not None:
+                result = pid
+                break
+            if ("group", g) in manual:
+                break
+        for g in walked:
+            decided[g] = result
+        return result
+
+    for did, d in inv.devices.items():
+        pid = inv.assignments.get((kind, "device", did))
+        if pid is None and ("device", did) not in manual:
+            pid = from_group(d.get("group_id"))
+        if pid is not None:
+            out[pid] = out.get(pid, 0) + 1
+
+
+async def node_table_effective_counts(session: AsyncSession, inv: Any) -> dict[int, int]:
+    """[infra-F0] IT-X17: profile id -> devices whose effective credential of a node-table
+    kind (`http_api`, ...) resolves to it, with the resolver's rules (`resolve`): at each node
+    of the chain (the device, then its group up to the root) an assignment decides (profile),
+    else a `node_credentials` row decides (manual), else the parent. One query per kind (the
+    manual rows); the chain is walked in memory over the preloaded inventory, each group
+    decided once."""
+    out: dict[int, int] = {}
+    for kind, sp in ALL_KINDS.items():
+        if not sp.node_table:
+            continue
+        manual: set[tuple[str, int]] = set()
+        for r in await session.execute(
+            text("SELECT group_id, device_id FROM node_credentials WHERE kind = :k"), {"k": kind}
+        ):
+            if r.group_id is not None:
+                manual.add(("group", int(r.group_id)))
+            else:
+                manual.add(("device", int(r.device_id)))
+        _node_kind_counts(kind, inv, manual, out)
+    return out
+
+
+async def effective_counts(session: AsyncSession, inv: Any) -> dict[int, int]:
+    """`devices_effective` of every profile, every kind (IT-X17: node-table kinds included)."""
+    out = effective_device_counts(inv)
+    for pid, n in (await node_table_effective_counts(session, inv)).items():
+        out[pid] = out.get(pid, 0) + n
+    return out
+
+
 def usage_out(
     profile_id: int, direct: Mapping[int, Mapping[str, int]], eff: Mapping[int, int]
 ) -> dict[str, int]:
@@ -865,7 +930,7 @@ async def usage(session: AsyncSession, profile_id: int) -> dict[str, Any]:
         "groups": groups_out,
         "devices": devices_out,
         "discovery_profiles": dps,
-        "devices_effective": effective_device_counts(inv).get(profile_id, 0),
+        "devices_effective": (await effective_counts(session, inv)).get(profile_id, 0),
         "truncated": truncated,
     }
 
