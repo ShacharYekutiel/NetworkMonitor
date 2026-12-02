@@ -198,15 +198,17 @@ async def test_core_down_cascade_keeps_screens_open(
     devices: int,
     per_device: int,
 ) -> None:
-    """Reproduction: 10 × 50 = 500 child sensors (1 000 frames in one tick), 20 × 50 = 1 000
-    and 40 × 26 = 1 040 (> 1 000 frames). Every screen stays open and ends with the true
-    status of every child sensor."""
+    """Reproduction: 10 × 50 = 500 child sensors (1 000 frames in one tick: the most the old
+    hub survived), 3 × 167 = 501 (1 002 frames: every socket was closed with 1008), 20 × 50 and
+    40 × 26. Every screen stays open and ends with the true status of every child sensor
+    (above the bound through the `resync` refetch)."""
     ping_id, child_ids = await build_core(admin, rt, devices, per_device)
     sensors = await child_sensor_ids(rt, child_ids)
     screens = [await open_screen(server, admin), await open_screen(server, viewer)]
     for s in screens:
         await s.refetch()  # what the page shows when it opens
         s.frames.clear()
+        s.refetches = 0
 
     await persist(rt, ping_id, DOWN, 1.0, now_utc())
     await settle(rt, screens)
@@ -219,5 +221,121 @@ async def test_core_down_cascade_keeps_screens_open(
             f"({sent} sensor.update/event.created) for {len(sensors)} child sensors"
         )
         assert all(s.status[i] == "unreachable" for i in sensors)
+        if len(sensors) * 2 > rt.hub.queue_max:
+            assert s.types().count("resync") >= 1 and s.refetches >= 1
+        else:
+            assert "resync" not in s.types() and s.refetches == 0
+            child = [f for f in s.frames if f["type"] == "sensor.update"]
+            assert sorted(f["data"]["id"] for f in child if f["data"]["id"] in set(sensors)) == (
+                sensors
+            )
     for s in screens:
         await s.close()
+
+
+async def test_settings_key(rt: Any, admin: httpx.AsyncClient) -> None:
+    r = await admin.get("/api/settings")
+    assert r.json()["ws_queue_max_frames"] == 1000
+    assert r.json()["ws_send_timeout_s"] == 30
+    for bad in (
+        {"ws_queue_max_frames": 99},
+        {"ws_queue_max_frames": 100_001},
+        {"ws_send_timeout_s": 4},
+        {"ws_send_timeout_s": 601},
+    ):
+        r = await admin.put("/api/settings", json=bad)
+        assert r.status_code == 422, bad
+    try:
+        r = await admin.put(
+            "/api/settings", json={"ws_queue_max_frames": 2500, "ws_send_timeout_s": 60}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["ws_queue_max_frames"] == 2500
+        assert rt.hub.queue_max == 2500 and rt.hub.send_timeout_s == 60
+    finally:
+        rt.hub.configure({})
+
+
+async def test_viewer_put_settings_forbidden(viewer: httpx.AsyncClient) -> None:
+    r = await viewer.put("/api/settings", json={"ws_queue_max_frames": 2000})
+    assert r.status_code == 403
+
+
+@pytest.mark.parametrize("n", [1000, 1001, 5000])
+async def test_frames_in_one_tick_over_real_sockets(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, server: int, n: int
+) -> None:
+    """`n` event frames plus state frames of `n` sensors in one tick: the sockets stay open,
+    events arrive in order, and whatever is missing is covered by a `resync`."""
+    screens = [await open_screen(server, admin), await open_screen(server, viewer)]
+    for s in screens:
+        s.frames.clear()
+    for i in range(n):
+        rt.hub.broadcast("event.created", {"id": i, "kind": "system", "message": str(i)})
+    await settle(rt, screens, 0.3)
+    for s in screens:
+        assert s.code is None
+        ids = [f["data"]["id"] for f in s.frames if f["type"] == "event.created"]
+        assert ids == sorted(ids) and ids[-1] == n - 1
+        if n <= rt.hub.queue_max:
+            assert ids == list(range(n)) and "resync" not in s.types()
+        else:
+            assert s.types().count("resync") >= 1
+        s.frames.clear()
+    # state frames of a few entities never overflow, however many
+    for i in range(n * 3):
+        rt.hub.broadcast(
+            "sensor.update",
+            {"id": i % 7, "device_id": 1, "status": "up", "status_changed": False, "channels": []},
+        )
+    await settle(rt, screens, 0.3)
+    for s in screens:
+        assert s.code is None and "resync" not in s.types()
+        assert s.types().count("sensor.update") <= 7 * 3
+        await s.close()
+
+
+async def test_admin_only_frames_never_reach_a_viewer(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, server: int
+) -> None:
+    a, v = await open_screen(server, admin), await open_screen(server, viewer)
+    for s in (a, v):
+        s.frames.clear()
+    for i in range(3000):
+        rt.hub.broadcast("discovery.result", {"scan_id": 1, "result": {"id": i}}, admin_only=True)
+    rt.hub.broadcast("event.created", {"id": 1, "kind": "system", "message": "x"})
+    await settle(rt, [a, v], 0.3)
+    assert a.code is None and v.code is None
+    assert "resync" in a.types()
+    assert v.types() == ["event.created"]  # no admin frame, no resync caused by them
+    await a.close()
+    await v.close()
+
+
+async def test_kiosk_socket_survives_a_burst(
+    rt: Any, admin: httpx.AsyncClient, server: int, feats: Any, app: Any
+) -> None:
+    """Kiosk sockets (`/ws/kiosk`) are fed by the hub's listener queue, not by an outbox; a
+    burst still ends in one debounced `kiosk.refresh` and the socket stays open."""
+    feats(noc=True)
+    if getattr(app.state, "kiosk_limiter", None) is not None:
+        app.state.kiosk_limiter.clear()
+    await rt.kiosk.feature_changed("noc", True)
+    rt.kiosk.debounce_s = 0.1
+    try:
+        r = await admin.post(
+            "/api/kiosk-screens",
+            json={"name": "Wall", "allowed_sources": ["127.0.0.0/8"], "widgets": ["summary"]},
+        )
+        assert r.status_code == 201, r.text
+        token = r.json()["token"]
+        async with websockets.connect(f"ws://127.0.0.1:{server}/ws/kiosk") as ws:
+            await ws.send(json.dumps({"type": "kiosk_auth", "token": token}))
+            assert json.loads(await asyncio.wait_for(ws.recv(), 5)) == {"type": "kiosk.ready"}
+            for i in range(5000):
+                rt.hub.broadcast("device.status", {"id": i, "status": "down", "status_counts": {}})
+            assert json.loads(await asyncio.wait_for(ws.recv(), 5)) == {"type": "kiosk.refresh"}
+            await ws.ping()
+    finally:
+        rt.kiosk.debounce_s = 5.0
+        await rt.kiosk.feature_changed("noc", False)
