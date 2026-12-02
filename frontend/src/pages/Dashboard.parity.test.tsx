@@ -138,7 +138,7 @@ type Opts = {
 };
 
 function routes(o: Opts): Route {
-  return (method, url) => {
+  return (_method, url) => {
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
@@ -212,7 +212,7 @@ function routes(o: Opts): Route {
 }
 
 /** useId values depend on the component tree, not on what is shown: folded for the comparison. */
-const stable = (html: string) => html.replace(/«r[0-9a-z]+»|:r[0-9a-z]+:/g, '«id»');
+const stable = (html: string) => html.replace(/«r[0-9a-z]+»|:r[0-9a-z]+:|_r_[0-9a-z]+_/g, '«id»');
 
 async function renderPage(o: Opts, path = '/') {
   mockFetch(routes(o));
