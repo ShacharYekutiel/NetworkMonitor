@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import os
 import re
 from pathlib import Path
 from typing import Annotated, Any
@@ -204,14 +205,74 @@ def _require_infra(rt: Any) -> None:
     require(rt, *INFRA_AREA_FEATURES)
 
 
+# ---- paths built from request data: validated components only, then contained (realpath of the
+# result inside the realpath of the base). Every user-controlled part is checked before use:
+# the id against the loader's id rule, the suffix taken from a fixed table, the vendor folder
+# from its own strict rule.
+TEMPLATE_SUFFIXES = {".yaml": ".yaml", ".yml": ".yml", ".json": ".json"}
+_ID_FULL = re.compile(r"[a-z][a-z0-9_]{1,31}")  # library.ID_RE, matched with fullmatch
+_IMPORT_NAME = re.compile(r"([a-z][a-z0-9_]{1,31})(\.(?:yaml|yml|json))", re.IGNORECASE)
+_VENDOR_DIR = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# Windows device names: not usable as a file or folder name there (native installs)
+WINDOWS_RESERVED = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+
+
+def safe_id(v: Any) -> str | None:
+    """`v` when it is a valid template id (`^[a-z][a-z0-9_]{1,31}$`, whole string), else None."""
+    return v if isinstance(v, str) and _ID_FULL.fullmatch(v) else None
+
+
+def import_name(file_name: str) -> tuple[str, str] | None:
+    """(id, suffix) of an import file name `<id>.yaml|.yml|.json`; the suffix is the constant
+    of `TEMPLATE_SUFFIXES`, never the request's text. None for any other name."""
+    m = _IMPORT_NAME.fullmatch(file_name)
+    if m is None or safe_id(m.group(1)) is None or m.group(1) in WINDOWS_RESERVED:
+        return None
+    return m.group(1), TEMPLATE_SUFFIXES[m.group(2).lower()]
+
+
+def vendor_dir(vendor: Any) -> str:
+    v = re.sub(r"[^a-z0-9_-]+", "_", str(vendor or "custom").lower()).strip("_-")
+    return v if _VENDOR_DIR.fullmatch(v) and v not in WINDOWS_RESERVED else "custom"
+
+
+def contained(base: Path, *parts: str) -> Path | None:
+    """The real path of `base/parts…` when it lies inside the real path of `base` (symlinks
+    resolved), else None."""
+    root = os.path.realpath(base)
+    candidate = os.path.realpath(os.path.join(root, *parts))
+    if not candidate.startswith(root + os.sep):
+        return None
+    path = Path(candidate)
+    return path if path.is_relative_to(Path(root)) else None
+
+
 def _user_files(udir: Path, tid: str) -> list[Path]:
-    if not udir.is_dir():
+    """The directory entries `<id>.yaml|.yml|.json` of template `tid` inside the user directory
+    (no pattern is built from `tid`; symlinked directories are not followed; an entry that is
+    itself a symlink is listed by its own location, so removing it removes only the link)."""
+    if safe_id(tid) is None or not udir.is_dir():
         return []
-    return [
-        p
-        for p in udir.rglob(f"{tid}.*")
-        if p.is_file() and p.suffix.lower() in (".yaml", ".yml", ".json") and p.stem == tid
-    ]
+    root = os.path.realpath(udir)
+    out: list[Path] = []
+    for dirpath, _dirs, files in os.walk(root, followlinks=False):
+        real_dir = os.path.realpath(dirpath)
+        if real_dir != root and not real_dir.startswith(root + os.sep):
+            continue
+        for name in files:
+            stem, dot, ext = name.rpartition(".")
+            if dot and stem == tid and f".{ext.lower()}" in TEMPLATE_SUFFIXES:
+                out.append(Path(real_dir) / name)
+    return sorted(out)
 
 
 def _exists(reg: registry.Registry, tid: str | None, disk: list[Path]) -> str:
@@ -239,7 +300,8 @@ async def import_template(
     digest = schema2.content_digest(body.content)
     reg = registry.current()
     udir = registry.user_dir(rt)
-    tid = tpl["id"] if tpl is not None else (errors[0]["template_id"] if errors else None)
+    raw_id = tpl["id"] if tpl is not None else (errors[0]["template_id"] if errors else None)
+    tid = safe_id(raw_id)  # a rejected file's id may be anything: used only when valid
     disk = await asyncio.to_thread(_user_files, udir, tid) if tid else []
     exists = _exists(reg, tid, disk)
     overrides = tid is not None and tid in _builtin_ids(reg)
@@ -270,23 +332,23 @@ async def import_template(
     if exists != "none" and not body.replace:
         what = "A user template" if exists == "user" else "A built-in template"
         raise conflict("id", f"{what} {tpl['id']} already exists (replace: true overrides it)")
-    vendor = (
-        re.sub(r"[^a-z0-9_-]+", "_", str(tpl.get("vendor") or "custom").lower()).strip("_")
-        or "custom"
-    )
-    suffix = "." + body.file_name.rsplit(".", 1)[1].lower()
-    rel = f"{vendor}/{tpl['id']}{suffix}"
-    target = (udir / vendor / f"{tpl['id']}{suffix}").resolve()
-    if udir.resolve() not in target.parents:  # vendor and id are sanitised; belt and braces
-        raise validation_error(["body", "content"], "invalid template location")
+    name = import_name(body.file_name)
+    if name is None or name[0] != tpl["id"] or tid != tpl["id"]:
+        raise validation_error(["body", "file_name"], "invalid file name")
+    tid, suffix = name
+    vendor = vendor_dir(tpl.get("vendor"))
+    rel = f"{vendor}/{tid}{suffix}"
+    target = await asyncio.to_thread(contained, udir, vendor, f"{tid}{suffix}")
+    if target is None or target.parent != await asyncio.to_thread(contained, udir, vendor):
+        raise validation_error(["body", "file_name"], "invalid template location")
 
     def write() -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_name(target.name + ".tmp")
         tmp.write_text(body.content.removeprefix("\ufeff"), encoding="utf-8")
         tmp.replace(target)
-        for p in disk:
-            if p.resolve() != target:
+        for p in disk:  # entries of this id inside the user directory (see _user_files)
+            if p != target:
                 with contextlib.suppress(OSError):
                     p.unlink()
 
@@ -343,8 +405,9 @@ async def export_template(template_id: str, _: Admin, rt: RT) -> Response:
     if t is None:
         raise not_found("Template")
     root = registry.BUILTIN_DIR if t.get("source") == "builtin" else registry.user_dir(rt)
-    path = (root / str(t["file"])).resolve()
-    if root.resolve() not in path.parents:
+    # `file` comes from the loader (a path it found under `root`), never from the request
+    path = await asyncio.to_thread(contained, root, *str(t["file"]).split("/"))
+    if path is None:
         raise not_found("Template")
     try:
         data = await asyncio.to_thread(path.read_bytes)

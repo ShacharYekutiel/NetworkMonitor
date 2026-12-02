@@ -404,3 +404,136 @@ async def test_settings_toggles_and_user_sql_switch(
     assert (await _import(admin, content, name="t_mixed.yaml")).json()["ok"] is True
     r = await admin.put("/api/settings", json={"infra_user_sql_allowed": False})
     assert "t_mixed" not in registry.current().service_by_id
+
+
+# ------------------------------------------------------------------ hostile file names and ids
+@pytest.fixture
+def outside(tmp_path: Path) -> Path:
+    """A directory outside the user template directory with a file that must stay untouched."""
+    d = tmp_path / "outside"
+    d.mkdir()
+    (d / "qa_appliance.yaml").write_text("keep", encoding="utf-8")
+    return d
+
+
+def _tree(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+HOSTILE_NAMES = (
+    "../qa_appliance.yaml",
+    "qa_appliance.yaml/../../a.yaml",
+    "..\\qa_appliance.yaml",
+    "a\\b.yaml",
+    "qa_appliance\x00.yaml",
+    " qa_appliance.yaml",
+    "qa_appliance.yaml ",
+    "qa_appliance.",
+    "qa_appliance",
+    "qa_appliance.yaml.",
+    "qa_appliance..yaml",
+    "qa_appliance.yaml.yaml",
+    ".yaml",
+    "-qa_appliance.yaml",
+    "QA_APPLIANCE.yaml",
+    "qa_appliance.txt",
+    "x" * 200 + ".yaml",
+)
+
+
+@pytest.mark.parametrize("name", HOSTILE_NAMES)
+async def test_hostile_file_names(
+    admin: httpx.AsyncClient, rt: Runtime, lib: Path, outside: Path, name: str
+) -> None:
+    """Nothing is written, listed or removed, the answer is a clean 422 (or a dry run with
+    errors), never a server error."""
+    await _on(rt, "infra_applications")
+    (lib / "keep").mkdir()
+    (lib / "keep" / "qa_appliance.yaml").write_text(V1, encoding="utf-8")
+    before, before_out = _tree(lib), _tree(outside)
+    r = await _import(admin, V1, name=name)
+    assert r.status_code in (200, 422), r.text
+    if r.status_code == 200:
+        assert r.json()["ok"] is False and r.json()["errors"]
+    r = await _apply(admin, V1, name=name, replace=True)
+    assert r.status_code == 422, r.text
+    assert _tree(lib) == before and _tree(outside) == before_out
+    assert (outside / "qa_appliance.yaml").read_text(encoding="utf-8") == "keep"
+
+
+HOSTILE_IDS = ("*", "..", "../outside/qa_appliance", "a/b", "a\\b", "qa_*", "x\x00y", "", "CON")
+
+
+@pytest.mark.parametrize("bad_id", HOSTILE_IDS)
+async def test_hostile_ids(
+    admin: httpx.AsyncClient, rt: Runtime, lib: Path, outside: Path, bad_id: str
+) -> None:
+    await _on(rt, "infra_applications")
+    (lib / "x").mkdir()
+    (lib / "x" / "qa_appliance.yaml").write_text(V1, encoding="utf-8")
+    content = yaml.safe_dump({**yaml.safe_load(V1), "id": bad_id})
+    before, before_out = _tree(lib), _tree(outside)
+    r = await _import(admin, content)
+    assert r.status_code == 200 and r.json()["ok"] is False
+    assert r.json()["exists"] == "none"  # a rejected id is never looked up on disk
+    r = await _apply(admin, content, replace=True)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_template"
+    assert _tree(lib) == before and _tree(outside) == before_out
+
+
+def test_user_files_builds_no_pattern(tmp_path: Path, outside: Path) -> None:
+    from netmon.api.templates import _user_files, contained, import_name, safe_id, vendor_dir
+
+    udir = tmp_path / "templates"
+    (udir / "v").mkdir(parents=True)
+    for name in ("qa_appliance.yaml", "qa_appliance.json", "qa_appliance.bak", "other.yaml"):
+        (udir / "v" / name).write_text("x", encoding="utf-8")
+    (udir / "linked").symlink_to(outside, target_is_directory=True)
+    assert [p.name for p in _user_files(udir, "qa_appliance")] == [
+        "qa_appliance.json",
+        "qa_appliance.yaml",
+    ]  # the symlinked directory (outside) is not walked
+    for bad in HOSTILE_IDS:
+        assert _user_files(udir, bad) == []
+    assert safe_id("qa_appliance") == "qa_appliance" and safe_id("qa_appliance\n") is None
+    assert import_name("qa_appliance.YAML") == ("qa_appliance", ".yaml")
+    assert import_name("con.yaml") is None and import_name("qa_appliance.yaml\n") is None
+    assert vendor_dir("../../etc") == "etc" and vendor_dir("..") == "custom"
+    assert vendor_dir("NUL") == "custom" and vendor_dir(None) == "custom"
+    assert contained(udir, "v", "qa_appliance.yaml") == (udir / "v" / "qa_appliance.yaml").resolve()
+    assert contained(udir, "..", "x.yaml") is None
+    assert contained(udir, "linked", "qa_appliance.yaml") is None  # resolves outside
+    assert contained(udir) is None  # the base itself is not a file inside it
+
+
+async def test_symlinked_vendor_dir_and_target(
+    admin: httpx.AsyncClient, rt: Runtime, lib: Path, outside: Path
+) -> None:
+    await _on(rt, "infra_applications")
+    # a vendor folder that is a symlink to a directory outside
+    (lib / "custom").symlink_to(outside, target_is_directory=True)
+    r = await _apply(admin, V1)
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == [
+        "body",
+        "file_name",
+    ]
+    assert _tree(outside) == ["qa_appliance.yaml"]
+    assert (outside / "qa_appliance.yaml").read_text(encoding="utf-8") == "keep"
+    (lib / "custom").unlink()
+    # a target file that is a symlink to a file outside: not written through
+    (lib / "custom").mkdir()
+    (lib / "custom" / "qa_appliance.yaml").symlink_to(outside / "qa_appliance.yaml")
+    r = await _apply(admin, V1, replace=True)
+    assert r.status_code == 422
+    assert (outside / "qa_appliance.yaml").read_text(encoding="utf-8") == "keep"
+
+
+async def test_export_does_not_follow_symlinks_out(
+    admin: httpx.AsyncClient, rt: Runtime, lib: Path, outside: Path
+) -> None:
+    await _on(rt, "infra_applications")
+    (outside / "qa_appliance.yaml").write_text(V1, encoding="utf-8")
+    (lib / "qa_appliance.yaml").symlink_to(outside / "qa_appliance.yaml")
+    await registry.reload(rt, broadcast=False)
+    assert "qa_appliance" in registry.current().service_by_id  # the loader read it
+    assert (await admin.get("/api/device-templates/qa_appliance/export")).status_code == 404
