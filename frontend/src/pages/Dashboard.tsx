@@ -1,18 +1,6 @@
 import { useEffect } from 'react';
 import { ErrorBox, Loading } from '../components/ui';
-import {
-  Acknowledged,
-  AiIncidents,
-  HomeHeader,
-  HomeMapBlock,
-  MaintenanceBanner,
-  Problems,
-  QuickActions,
-  RecentEvents,
-  ScreensNav,
-  StatusCounts,
-  Unreachable,
-} from '../components/home/blocks';
+import { HomeBlocksLayout } from '../components/home/HomeBlocksLayout';
 import {
   useHomeDashboard,
   useHomeMap,
@@ -25,7 +13,8 @@ import {
  * quick actions, counters, then "needs attention" and "network" side by side, recent events last.
  *
  * [dash-D1] Each part is a block of components/home/blocks, shared with the built-in Overview
- * dashboard (architecture § IT.2.5); this page only arranges them, exactly as before the split.
+ * dashboard (architecture § IT.2.5); `HomeBlocksLayout` arranges them, exactly as before the split, and
+ * also renders the unmodified built-in Overview (D1-F4b).
  */
 export function DashboardPage() {
   const { data, isLoading, error } = useHomeDashboard();
@@ -40,36 +29,5 @@ export function DashboardPage() {
   if (isLoading) return <Loading />;
   if (error || !data) return <ErrorBox error={error} />;
 
-  return (
-    <div className="grid grid-cols-1">
-      <HomeHeader />
-
-      {/* The map hero: only when the server has the map (older servers: counters + lists). */}
-      <HomeMapBlock />
-
-      <QuickActions />
-
-      <StatusCounts />
-
-      <MaintenanceBanner />
-
-      {/* [3b] open incidents (feature ai_correlation) */}
-      <div className="mt-6 empty:hidden">
-        <AiIncidents />
-      </div>
-
-      <div className="mt-[30px] grid grid-cols-1 items-start gap-7 lg:grid-cols-2">
-        <div className="grid min-w-0 gap-0">
-          <Problems scrollToRule={false} />
-          <Acknowledged />
-          <Unreachable />
-        </div>
-        <ScreensNav />
-      </div>
-
-      <div className="mt-[30px]">
-        <RecentEvents />
-      </div>
-    </div>
-  );
+  return <HomeBlocksLayout />;
 }

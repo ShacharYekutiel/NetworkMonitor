@@ -363,33 +363,28 @@ describe('[dash-D1] home route', () => {
     expect(calls.some((c) => c.url.startsWith('/api/dashboards'))).toBe(false);
   });
 
-  it('feature ON: the Overview, bare (no header), built from today’s blocks', async () => {
+  it('feature ON, home = the Overview: exactly today’s page, no builder call (D1-F4b)', async () => {
+    const off = home({ dashboards: false });
+    const a = renderHome();
+    await screen.findByTestId('problem-row');
+    await new Promise((r) => setTimeout(r, 30));
+    const offHtml = a.container.innerHTML;
+    a.unmount();
+    vi.unstubAllGlobals();
     const calls = home();
-    renderHome();
-    const grid = await screen.findByTestId('dash-grid');
-    expect(await within(grid).findByTestId('problem-row')).toHaveTextContent('Ping');
-    expect(screen.queryByTestId('dash-edit')).toBeNull();
-    expect(screen.queryByTestId('dash-duplicate')).toBeNull();
-    // today's endpoint, not the batch payload, feeds the unscoped blocks
-    expect(calls.some((c) => c.url === '/api/dashboard')).toBe(true);
-    // blocks with nothing to show collapse
-    await waitFor(() =>
-      expect(
-        (grid.querySelector('[data-cell="maintenance_banner"]') as HTMLElement).className,
-      ).toContain('hidden'),
-    );
-    expect((grid.querySelector('[data-cell="problems"]') as HTMLElement).className).not.toContain(
-      'hidden',
-    );
-    // the screens list moved up with the collapsed rows (map 8 rows, banner and incidents taken out)
-    const nav = grid.querySelector('[data-cell="screens_nav"]') as HTMLElement;
-    expect(nav.style.gridRow).toBe('8 / span 12');
+    const b = renderHome();
+    await screen.findByTestId('problem-row');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(b.container.innerHTML).toBe(offHtml);
+    expect(screen.queryByTestId('dash-grid')).toBeNull();
+    expect(calls.some((c) => c.url.startsWith('/api/dashboards'))).toBe(false);
+    expect(off.some((c) => c.url.startsWith('/api/dashboards'))).toBe(false);
   });
 
   it('a home dashboard that no longer exists: the Overview, and the key is removed', async () => {
     const calls = home({ home: 9 });
     renderHome();
-    expect(await screen.findByTestId('dash-grid')).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/dashboards/9')).toBe(true));
     await waitFor(() =>
       expect(
         calls.some(
@@ -398,6 +393,55 @@ describe('[dash-D1] home route', () => {
             JSON.stringify(c.body) === JSON.stringify({ preferences: { 'dashboard.home': null } }),
         ),
       ).toBe(true),
+    );
+    expect(await screen.findByTestId('problem-row')).toBeInTheDocument();
+    expect(screen.queryByTestId('dash-grid')).toBeNull();
+  });
+
+  it('/dashboards/<Overview>: the title bar above today’s composition, no grid, no data call', async () => {
+    const calls = home();
+    render(
+      <DashWrap path="/dashboards/1" pattern="/dashboards/:id">
+        <DashboardViewPage />
+      </DashWrap>,
+    );
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getByTestId('dash-duplicate')).toHaveTextContent('Duplicate to edit');
+    expect(await screen.findByTestId('problem-row')).toHaveTextContent('Ping');
+    expect(screen.queryByTestId('dash-grid')).toBeNull();
+    expect(screen.getByTestId('dash-view').getAttribute('data-overview')).toBe('true');
+    expect(calls.some((c) => c.url.endsWith('/data'))).toBe(false);
+  });
+
+  it('a duplicated Overview is a normal grid dashboard', async () => {
+    const dup = {
+      ...overviewDashboard(7),
+      owner: { kind: 'personal' as const, user_id: 1 },
+      name: 'Copy',
+    };
+    home({
+      more: (m, url) =>
+        m === 'GET' && url === '/api/dashboards/7'
+          ? { status: 200, body: dup }
+          : m === 'POST' && url === '/api/dashboards/7/data'
+            ? { status: 200, body: overviewData() }
+            : undefined,
+    });
+    render(
+      <DashWrap path="/dashboards/7" pattern="/dashboards/:id">
+        <DashboardViewPage />
+      </DashWrap>,
+    );
+    const grid = await screen.findByTestId('dash-grid');
+    expect(await within(grid).findByTestId('problem-row')).toHaveTextContent('Ping');
+    await waitFor(() =>
+      expect(
+        (grid.querySelector('[data-cell="maintenance_banner"]') as HTMLElement).className,
+      ).toContain('hidden'),
+    );
+    // collapsed rows taken out: the screens list moved up (map 8 rows, banner and incidents gone)
+    expect((grid.querySelector('[data-cell="screens_nav"]') as HTMLElement).style.gridRow).toBe(
+      '8 / span 12',
     );
   });
 

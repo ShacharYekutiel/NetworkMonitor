@@ -1,7 +1,8 @@
 // [dash-D1] A dashboard in view mode (architecture § IT.2.2, § IT.2.3): the definition, the
 // viewer's variables (`dashvars.<id>`), one batch data call, the grid. `/` shows the home
-// dashboard (`dashboard.home`, default the Overview); the Overview at `/` renders bare, exactly
-// like today's home page (parity, § IT.2.5).
+// dashboard (`dashboard.home`, default the Overview). The unmodified built-in Overview is today's
+// page composition, not the grid: at `/` exactly today's page, at `/dashboards/<id>` the title bar
+// above the same body (D1-F4b, data-model § [dash-D1] "How the Overview renders").
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -245,31 +246,34 @@ export function DashboardViewPage() {
   return <DashboardView id={n} />;
 }
 
-export function DashboardView({ id, bare }: { id: number; bare?: boolean }) {
+export function DashboardView({ id }: { id: number }) {
   const phone = !useMinWidth(PHONE_MAX);
   const q = useQuery({ queryKey: qkDash.one(id), queryFn: () => dashApi.get(id) });
   useEffect(() => noteOpened(id), [id]);
   if (q.isLoading) return <Loading />;
   if (isApiError(q.error) && q.error.status === 404) return <NotFoundPage />;
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
+  // D1-F4b: the unmodified built-in Overview is today's page composition, not the grid
+  const builtin = q.data.owner.kind === 'builtin';
   return (
-    <div data-testid="dash-view" data-dashboard-id={id}>
-      {!bare && <DashHeader d={q.data} />}
-      <DashboardBody d={q.data} phone={phone} />
+    <div data-testid="dash-view" data-dashboard-id={id} data-overview={builtin || undefined}>
+      <DashHeader d={q.data} />
+      {builtin ? <DashboardPage /> : <DashboardBody d={q.data} phone={phone} />}
     </div>
   );
 }
 
 /**
- * `/` while `dashboards` is ON: the home dashboard. The Overview (and any failure to reach the
- * builder's API) shows exactly what today's page shows; a home dashboard that no longer exists
- * falls back to the Overview and the key is removed.
+ * `/` while `dashboards` is ON: the home dashboard (`dashboard.home`). The Overview (the default) is
+ * today's page itself — nothing is added above it and no builder call is made, so `/` is
+ * identical with the feature ON and OFF (D1-F4b). A home dashboard that no longer exists falls back
+ * to the Overview and the key is removed.
  */
 export function HomeDashboard() {
   const [home, setHome] = useHomePref();
   const custom = typeof home === 'number' ? home : null;
   const q = useQuery({
-    queryKey: custom === null ? ['dashboards', 'none'] : qkDash.one(custom),
+    queryKey: qkDash.one(custom ?? 0),
     queryFn: () => dashApi.get(custom as number),
     enabled: custom !== null,
     retry: false,
@@ -278,20 +282,10 @@ export function HomeDashboard() {
   useEffect(() => {
     if (gone) setHome(null);
   }, [gone, setHome]);
-  const overview = useQuery({
-    queryKey: qkDash.list('builtin'),
-    queryFn: () => dashApi.list('builtin'),
-    enabled: custom === null || gone,
-    retry: false,
-    staleTime: 60_000,
-  });
-  if (custom !== null && !gone) {
-    if (q.isLoading) return <Loading />;
-    if (q.data) return <DashboardView id={custom} />;
-  }
-  const ov = overview.data?.items.find((x) => x.owner.kind === 'builtin');
-  if (overview.isLoading) return <Loading />;
-  // the Overview's blocks are today's page; without the builder's API, today's page itself
-  if (!ov) return <DashboardPage />;
-  return <DashboardView id={ov.id} bare />;
+  if (custom === null || gone || (q.data && q.data.owner.kind === 'builtin'))
+    return <DashboardPage />;
+  if (q.isLoading) return <Loading />;
+  if (q.data) return <DashboardView id={custom} />;
+  // the builder's API failed: today's page
+  return <DashboardPage />;
 }
