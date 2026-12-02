@@ -5123,9 +5123,39 @@ type DashboardExport = { netmon_dashboard: 1; exported_at: string; product_versi
 type DashboardImportPreview = { name: string; widget_count: number; digest: string;   // SHA-256 of the canonical file
   refs: { ref: string; wanted: DashboardRef; status: "matched" | "ambiguous" | "unresolved";
           match: { id: number; label: string } | null;                 // the proposed target
-          candidates: { id: number; label: string }[] }[];             // ≤ 10, for ambiguous
-  warnings: string[] };                                // e.g. "2 widgets use infrastructure bindings that are not available"
+          candidates: { id: number; label: string }[];                 // ≤ 10, for ambiguous
+          used_by: string[];                           // [infra-F0] IT-X13, additive: widget ids, and "var:<key>"
+          reason: null | "no_device" | "not_bound" }[];  // [infra-F0] unresolved binding refs only (else null)
+  templates: { template: string; name: L10n | null;    // [infra-F0] IT-X13, additive: every template id the file's
+               state: "available" | "not_installed" | "feature_off";   //   view / template_sensor / selector.template
+               widgets: string[] }[];                  //   / binding-variable filter names; name null when not installed
+  warnings: string[] };                                // one line per problem class, counts only (below)
 ```
+
+**[infra-F0] Binding references (task IT-X13; replaces the D1 placeholder that exported every binding id as `0`).**
+- **Export:** a `binding_id` (a `{binding_id}` scope or a `binding` variable's `default`) becomes a ref
+  `{kind: "binding", template, device: {name, host}, instance_key}` — the template id and the device's natural
+  identity, never a database id; `instance_key` is the binding's instance param value (`""` for the default
+  instance; params hold no secrets). A binding that no longer exists is exported as `0` (unresolved), as for every
+  kind.
+- **Import matching:** the device by the device rule above (only devices the caller can see), then the bindings of
+  that `template` on the matched device(s) with exactly that `instance_key` (case-sensitive: it is a value, not a
+  name). One = `matched`, several (several devices matched) = `ambiguous`, none = `unresolved` with `reason`
+  `no_device` (no visible device matched) or `not_bound` (the device exists, the template is not bound there with
+  that instance). A binding whose template's feature is OFF still matches (the binding exists); the `templates`
+  list says `feature_off`. Label: `<device name> / <template name in the caller's language>` plus ` (<instance_key>)`
+  when not empty. A `mapping` id for a binding ref must be a binding of the ref's template whose device the caller
+  can see, else `422 validation_error` (`loc: ["body","mapping","<ref>"]`).
+- **Visible, per widget, never silent:** every ref lists the widgets and variables that use it (`used_by`), and
+  `templates` lists every referenced template with its state and widgets — so a widget scoped to a group or device
+  (no binding ref at all) whose template is not installed here is reported too. `warnings` holds one count line per
+  problem class ("3 widgets use bindings that could not be matched", "2 widgets use templates not installed here",
+  "1 widget needs an infrastructure feature that is OFF"); the D1 text "… not available" is removed. The import
+  wizard shows, before apply, each affected widget by title with its problem. After apply nothing is hidden: an
+  unresolved binding scope is stored as `0` and the widget renders `not_found` ("not found — edit or remove"); an
+  unresolved binding-variable default becomes `null` (`misconfigured / variable_unset` until the viewer picks one);
+  a template not installed renders `not_found`; a feature OFF renders `unavailable / feature_off`.
+- Importing needs no infra feature ON (the dashboard is stored; its infra widgets render the states above).
 
 - Matching (in this order, case-insensitive names): device by (name, host) → by host → by name; sensor by (name,
   type) on the matched device; group by full path; binding by (template, device, instance_key). Exactly one candidate
@@ -5447,9 +5477,18 @@ type Instance = { id: number; key: string; label: string; attributes: Record<str
 type ViewColumn = { field: string; title: L10n; address: boolean };
 type ViewPage = { binding_id: number | null; template: string; view: string; title: L10n; columns: ViewColumn[];
   rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
-          status: Status | null; since: string | null }[];
+          status: Status | null; since: string | null;
+          cell_status: Record<string, "up" | "warning" | "down" | "unknown"> }[];   // IT-X12, additive (below)
   total: number; capped: boolean;            // capped: more than infra_view_max_rows matched
   next_cursor: string | null; prev_cursor: string | null };
+// cell_status (IT-X12): the status of single cells, so a table of volumes can show the one red column. Always
+// present ({} when nothing applies). Keys are only `channel.<k>` fields that are columns of the page; the value is
+// that channel's own stored status (sensor_channels.status) of the row's instance sensor. A key is present only when
+// the row has an instance sensor whose `status` is "up", "warning" or "down" (a paused / unknown / unreachable sensor
+// gives no cell statuses: its row status already says why) and the cell is not blanked for the principal (an
+// `address` column on a kiosk without show_addresses has neither value nor status). `cells` stay scalars, unchanged;
+// the row `status` stays the sensor's status (the worst channel), unchanged. Read in the same statement as the channel
+// values (no extra statement per page). Lookup and attribute cells never carry a status.
 type CollectionState = { device_id: number; source: string; state: "ok" | "failed" | "backoff" | "disabled";
   last_success_at: string | null; last_attempt_at: string | null; error_step: string | null;
   error_class: string | null; error: string | null; backoff_until: string | null; credential: string | null };
@@ -5500,7 +5539,7 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | `GET /api/groups/{id}/node-credentials`, `GET /api/devices/{id}/node-credentials` | admin | — | `{"items": NodeCredentialState[]}` — one per registered node-table kind |
 | `PUT /api/groups/{id}/node-credentials/{kind}`, `PUT /api/devices/{id}/node-credentials/{kind}` | admin | `{"profile_id"?: int \| null, "credentials"?: {…} \| null}` — **the [profiles] mode table applies unchanged** (`K_profile_id` → `profile_id`, `K_credentials` → `credentials`) | `200 NodeCredentialState`; `422 profile_kind_mismatch`; unknown kind → `404`. Audit `group.update` / `device.update` with keys `<kind>_mode`, `<kind>_profile`, `<kind>_credentials` (secrets as `"***"`) |
 | `POST /api/{groups\|devices}/{id}/node-credentials/{kind}/copy-from-profile` | admin | as [profiles] | `200 NodeCredentialState` |
-| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/"}` | `200 {"ok": true, "kind": "http_api", "host", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200}`; `502 http_error` with the failing step |
+| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/", "port"?: 1–65535}` — always HTTPS (the test sends the credential, so never plain HTTP); `port` default **443** (correction IT-X16: appliances on other ports are common, e.g. 8443 / 5986); `422` outside the range | `200 {"ok": true, "kind": "http_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200, "certificate_sha256": "<hex>" \| null}`; `502 http_error` with the failing step (`details` also carry `certificate_sha256` when a certificate was received). `certificate_sha256` (ratified, F0-08) is the server certificate's public fingerprint, offered for "pin this certificate" — not a secret |
 
 **Unbind choices (normative).** Design § 4.8 said "keep the sensors as manual sensors"; binding-only types cannot be
 manual sensors (they have no manual config), so "keep" is made precise as **detached** sensors:
@@ -5511,6 +5550,35 @@ manual sensors (they have no manual config), so "keep" is made precise as **deta
 - `pause` — as `keep`, and every sensor is paused.
 - `delete` — the sensors and their history are deleted (the dialog states the count and that history goes).
 - Sets, instances and views of the binding are removed in every case (instance rows are inventory of the binding).
+
+**Readings confirmed (F0-05 / F0-06: 5b465c6, c940b83, 4b408ca).** Sync readings: data-model § `infra_instances`.
+- Instances list: default `limit` 100 (max 500); `q` matches label or key (case-insensitive). `monitor: on` on an
+  attributes-only set → `409 conflict`. `POST …/sync` only marks the sets due and asks for an immediate collection.
+- View cells: `channel.<k>` = the channel's latest value (its status: `cell_status`, IT-X12); `device` = the device
+  **name**, never the host; `status` / `since` are `null` for a row without an instance sensor.
+- Sorting: one field — the request's `sort`, else the view's first `default_sort`, else `label`; ties by instance id.
+  `lookup.*` fields are joined per page and are **not** sortable → `422` (`loc: ["query","sort"]`); an unknown sort
+  field or a malformed cursor → `422`; a cursor made for another `sort` / `dir` / `q` → the first page.
+- `q` searches label, key, the view's `attr.*` columns and the device name; a column blanked for the principal
+  (`address` on a kiosk without `show_addresses`) is neither searchable nor sortable for it.
+- `GET /api/views` without `group_id` = every binding of the template **whose device the caller can see** (the same
+  visibility as `GET /api/bindings/{id}/views/{view}`, so the aggregate never shows a row the per-binding endpoint
+  would not); the view definition is taken from the newest bound template version that holds it (bindings follow
+  their snapshot), else from the registry's template (an empty page); unknown group or view → `404`.
+- `scope=service`: accepted now; until S1 creates `member_of` relations it means the binding itself (S1 widens it
+  with no client change).
+- Dashboard widgets over infra (§ [dash-D1] Batch data): computed with the viewer's principal exactly as these
+  endpoints (a binding is visible when its device is; kiosk: inside the screen's scope; `address` columns blanked
+  without `show_addresses`). `template_sensor` on `value` / `gauge` = the **first** visible sensor of that template
+  sensor (or rollup) in the scope, ordered by device name then sensor id — the payload names the sensor and its
+  device, so the choice is visible; on `chart` up to `options.top` (else `dashboards_max_chart_series`) of them, with
+  `truncated: true` when more matched; `channel: null` = each sensor's primary channel. `status_grid` /
+  `status_list` over a view: one item per row **that has an instance sensor** (`of: "sensors"`, `id` = sensor id,
+  `name` = instance label); rows without a sensor have no status and are not items (the view table lists them);
+  bounded by `dashboards_max_selector_items` and the view cap, `truncated: true` when cut. A view `table` left at the
+  selector-table option defaults shows the view's columns and default sort; otherwise `columns` picks view fields and
+  `sort.col` is a view field; a stale page sort / cursor → the first page. Template's feature OFF →
+  `unavailable / feature_off` (`reason_detail` = the feature).
 
 ### [infra-F0] Errors
 

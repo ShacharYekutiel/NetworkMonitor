@@ -4808,6 +4808,11 @@ or a saved discovery profile whose `options.snmp_profile_ids` or `options.ssh_pr
 (`409 profile_in_use`, with the counts); the "used by" list is `GET /api/connection-profiles/{id}/usage`.
 Devices that only **inherit** the profile through a group are not direct uses (removing the group's reference
 removes theirs) but are counted (`devices_effective`) so the UI can say how many devices an edit affects.
+**[infra-F0] Correction (IT-X17):** this holds for **every** kind, the node-table kinds (`http_api`, later ones)
+included: `devices_effective` counts the devices whose effective credential of that kind resolves to the profile
+(direct assignment, or inherited through the group chain from a `node_credentials` row referencing it), computed with
+the same resolution as the collector's resolver (one set-based query per kind, never per device). Undercounting would
+tell an admin that an edit affects fewer devices than it does.
 
 Not a use: a finished or running discovery scan (it keeps its own sealed snapshot of the credentials), audit rows
 (they hold the name as text).
@@ -6789,6 +6794,9 @@ All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to vie
   unknown version the variant without a version condition is used, else the newest variant; upgrades never delete
   sensors (unfed ones are paused, user-edited thresholds kept unless `take_new_defaults`); an upgrade item whose new
   form only adds is listed as `changed`, and the preview's `only_adds` is true when every change is additive.
+- **Ratified (IT-X8, 5713bc3):** `UpgradePreview.only_adds` is `false` when any param is removed, when a kept value
+  no longer validates under the new definition, or when an added param needs a value; an added param **with** a
+  default keeps `only_adds` true (auto-upgrade applies it with the default). None of the others is "only adds".
 - **Correction (state `paused`):** pausing a binding makes the collector skip it and does **not** pause its sensors
   (resuming restores them as they were; only the unbind choice "pause" pauses sensors) — but its sensors must not
   show stale values as current: while the binding is paused they read `unknown` "Template binding paused" (no
@@ -6834,7 +6842,8 @@ One row per (binding, instance set declared by the template).
 
 **Attribute refresh at every collection** of the set's query (design § 4.5): the collector result's rows are
 compared with the stored ones in memory; only rows whose `label`, `attributes` or `present` changed are written, in
-**one** batched `UPDATE … FROM (VALUES …)` per collection (no per-row statements); `last_seen` is written at most once
+**one** batched `UPDATE … FROM unnest(<arrays>)` per write batch (no per-row statements; arrays rather than
+`VALUES` so the statement has the same few parameters for any row count and never meets the driver's parameter limit); `last_seen` is written at most once
 per `sync_interval_s` per row (otherwise every collection would rewrite every row). New keys and disappeared keys
 are **not** acted on by the attribute refresh: they wait for the sync (below).
 
@@ -6850,6 +6859,41 @@ automatically**. A query that returns **zero rows where it returned rows before*
 `track: event` attributes: a change writes `infra_attr_change` after it has been stable for one more collection
 (debounce); more than 3 changes of one attribute in 1 h are collapsed into one event "changed N times" (the 1.7.0
 flapping pattern).
+
+**Readings confirmed (F0-05, 5b465c6).**
+- Whole set gone = the query's **raw** row count is zero while present instances are stored; an answer truncated at
+  `infra_query_max_rows` marks nothing missing and `last_sync_result.error` says so. In both cases `last_sync_at` is
+  not advanced, so the sync is retried at the next collection (visible on the set, never silent).
+- Rule 2 "grace of one interval": the first result of a **new** instance sensor that is `down` is stored as
+  `unknown` "New instance, confirming at the next collection"; from then on the normal noise debounce applies.
+- Cap: every instance that has a sensor counts (also `monitor = on` ones); a stored row with `monitor = auto` and no
+  sensor gets one at a later sync when room appears (a larger `max_instances`, changed rules). The `infra_sync` cap
+  event is written only when the cap is **newly** hit or more instances are capped than at the last sync — the set's
+  `capped` flag and `counts` keep showing it at every read, so repeating the event would add noise, not information.
+- Missing policies: `alert` → `down`, `warning` → `warning`, `pause_after_days` → `down`, then paused after
+  `missing_days` (flagged in the sensor's state as paused by the sync); an instance that comes back resumes **only**
+  a sensor paused that way (a user's pause is kept). Missing rows are never deleted.
+- Rollups are computed over the set's **instances** (duplicate keys, rows without key and excluded rows are not
+  instances); their rows carry `key`, `label`, the attributes and `channel.<key>` of the instance sensors evaluated in
+  the same batch; a paused instance sensor contributes no channel value.
+- Instance sensor names are written in the language of the account that created the binding (`en` when that account
+  no longer exists); a label change renames the sensor only while its name equals the template's name for the old
+  label in `en` or `he` (a user's rename is never overwritten, rule 5).
+- "Sync now" sets `last_sync_at = NULL` and asks the collector for an immediate collection; the sync always runs in
+  the batch writer, never in the request. `monitor: on` for an instance of an attributes-only set (no `sensor:`
+  defined) → `409 conflict`.
+
+**Correction (`track: event` across a restart; task IT-X15, backend 1).** The debounce / collapse tracker lives in
+memory (kept: persisting it would add a write per collection for a rare case). A **pending** change survives a
+restart by itself (the stored value is still the old one, so it is detected again). An **open collapse episode** must
+not be lost silently, so:
+- when an attribute's changes start being collapsed (the 4th confirmed change within 1 h), **one** event is written
+  at once: "changing often: N changes in the last hour, now X; further changes are summarised" — so the episode is on
+  record before anything is suppressed; the closing "changed N times in the last hour, now X" follows when the
+  attribute has been quiet for 1 h, as before (at most two events per episode instead of one);
+- a graceful stop writes the closing event of every open episode that suppressed a change;
+- after an unclean stop only the closing count of an open episode is lost; its opening event is on record and the
+  instance's stored attribute is current. The contract states this; nothing else is dropped.
 
 ## [infra-F0] Rollups
 
@@ -6933,6 +6977,11 @@ as a whole, the member sensors of that (device, source) are set:
   into one "MULTIPLE PROBLEMS — <cause>" message);
 - otherwise: `unknown` "No data: collection failed" when `infra_unknown_on_collection_failure` (ON, protection), so
   only the collection-status sensor alerts; `down` when it is OFF.
+
+**Ratified as built (F0-08, 3ec31b9):** grouping is "in effect" per device exactly as [grouping] decides it (it is ON
+by default, so the common case is `down` + one grouped message; tests of the `unknown` branch turn grouping off for
+the device). Back-off counts only `auth_failed` (never timeouts or `no_credentials`); the global pause counts the
+credential's collection-state rows with an authentication failure attempted within `infra_auth_backoff_window_s`.
 
 ## [infra-F0] Lag measurement, visible degradation, back-pressure (product rule (a))
 
@@ -7020,7 +7069,8 @@ from a connection profile)`. Param values are stored in `template_bindings.param
 
 **Human-facing texts (all schema-2 l10n values).** Every text a user sees is an l10n object `{en, he}`: param
 `label` (1–64) and `help` (0–500); query `name` (optional, 1–64; the UI falls back to the query id) and `description`
-(optional, 0–300) and **`grant`** (optional, 0–300: what the target's administrator grants when the query is
+(optional, 0–300) and **`grant`** (optional, **1–300** — an empty grant text would say nothing, so absent means
+"use the kind's built-in text", and the shipped-files en + he rule applies to it; ratified from IT-X8, 5713bc3: what the target's administrator grants when the query is
 denied; replaces the kind's built-in text); instance set **`name` (required, 1–64)** and `description` (optional); sensor / rollup `name`,
 channel `name`, view `title`, view column `title`, dashboard `title`, template `name` / `description` as before.
 - **Shipped files** (`templates/library`): both `en` and `he` are required and non-empty wherever the text is
@@ -7097,6 +7147,29 @@ thresholds…}], list_field?: <attribute or "label"> }` — `unknown set: X`.
 }` — `field` ∈ `label`, `key`, `status`, `since`, `device`, `attr.<attribute>`, `channel.<channel key>`,
 `lookup.attr.<attribute>`, `lookup.label` — `unknown field: X`; `address: true` marks a column hidden on kiosks
 without `show_addresses` (and for `device` columns the device host is never shown there).
+
+**`lookup.on` and YAML (no trap for authors).** YAML 1.1 (PyYAML, `yaml.safe_load`) reads an unquoted `on` (also
+`On` / `ON`, and `yes` / `true`) as the boolean `true`, so `lookup: {set: hosts, key: host_id, on: key}` arrives as
+the key `true`. The schema-2 loader therefore accepts **the boolean key `true` inside `lookup` as `on`**; quoting it
+(`"on": key`) is equally valid and is what every product writer emits (PyYAML's own representer quotes it). Rules
+(task IT-X11, backend 1):
+- only inside `views[].lookup`; nowhere else is a boolean key renamed;
+- both a boolean `true` key and a string `"on"` key in the same `lookup` (`on: key` plus `"on": label`) →
+  `duplicate key: on`;
+- **duplicate keys in schema-2 files.** PyYAML keeps the last of two equal keys silently (`on:` plus `On:` are one
+  key `true`; so are two `name:` lines). A YAML file whose `schema` is `2` is therefore parsed a second time with a
+  `yaml.SafeLoader` subclass that refuses a repeated key in a mapping — `duplicate key: X` at the mapping's path (a
+  boolean key reported as `on` / `off` inside `lookup`, else as `true` / `false`). Schema-1 files keep today's parse
+  (identity guarantee); no new dependency;
+- the normalised template always holds the string key `on` (so exports of a normalised form, previews and the
+  template detail endpoint never show `true`);
+- anywhere else in a schema-2 file a boolean **key** is refused with `unknown key: true (YAML reads an unquoted on /
+  off / yes / no as true / false; put the key in quotes)` (or `false`), instead of the bare `unknown key: True`;
+  schema-1 messages are unchanged (identity guarantee).
+- A boolean **value** where a string is required in a schema-2 file gets the same hint appended to the existing
+  message (e.g. an enum `values: [on, off]`).
+Authoring note (this section is the format guide): keys and values `on`, `off`, `yes`, `no` are best quoted; the
+loader accepts `on:` unquoted inside `lookup` and explains every other case in its error message.
 
 ### `dashboards[]`
 
