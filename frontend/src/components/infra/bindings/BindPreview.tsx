@@ -108,8 +108,9 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                 {q.right_to_grant && (
                   <span className="text-[13px]" data-testid="preview-grant">
                     {ti('f0.bind.grant', { right: '' })}
-                    <bdi dir="ltr" className="font-medium">
-                      {q.right_to_grant}
+                    {/* IT-X8: an l10n text (a plain string before it lands) */}
+                    <bdi dir="auto" className="font-medium">
+                      {l10n(q.right_to_grant, lang)}
                     </bdi>
                   </span>
                 )}

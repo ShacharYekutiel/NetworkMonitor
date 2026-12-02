@@ -87,7 +87,8 @@ export type BindingPreview = {
     variant: number | null;
     status: QueryStatus;
     message: string | null;
-    right_to_grant: string | null;
+    /** l10n since IT-X8 (the query's `grant`, else the kind's built-in text); a string before */
+    right_to_grant: L10n | string | null;
     rows: number;
   }[];
   sensors: { key: string; name: string; channels: string[] }[];
@@ -118,6 +119,22 @@ export type UpgradePreview = {
   sets_changed: string[];
   views_changed: string[];
   dashboards_changed: string[];
+  /** IT-X8 (5842131): parameters of the new version; may be absent on a backend before IT-X8 */
+  params_added?: {
+    key: string;
+    label: L10n;
+    help: L10n | null;
+    type: TemplateParam['type'];
+    required: boolean;
+    default: unknown;
+    min: number | null;
+    max: number | null;
+    unit: string | null;
+    values: { value: string; label: L10n }[] | null;
+    needs_value: boolean;
+  }[];
+  params_removed?: { key: string; value: unknown }[];
+  params_changed?: { key: string; change: string }[];
 };
 
 export type ViewColumn = { field: string; title: L10n; address: boolean };
@@ -283,7 +300,10 @@ export const infraApi = {
   patchBinding: (id: number, body: { state?: 'active' | 'paused'; params?: Record<string, unknown> }) =>
     api.patch<Binding>(`/bindings/${id}`, body),
   upgradePreview: (id: number) => api.get<UpgradePreview>(`/bindings/${id}/upgrade`),
-  upgrade: (id: number, body: { to_version: number; digest: string; take_new_defaults: boolean }) =>
+  upgrade: (
+    id: number,
+    body: { to_version: number; digest: string; take_new_defaults: boolean; params?: Record<string, unknown> },
+  ) =>
     api.post<Binding>(`/bindings/${id}/upgrade`, body),
   skipUpgrade: (id: number, version: number) =>
     api.post<Binding>(`/bindings/${id}/upgrade/skip`, { version }),

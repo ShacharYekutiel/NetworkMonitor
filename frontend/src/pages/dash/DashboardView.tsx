@@ -84,7 +84,23 @@ function OwnerChip({ d }: { d: Dashboard }) {
 }
 
 /** The body of a dashboard: variables bar and grid, with the data of the viewer's variables. */
-export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
+/**
+ * [infra-F0] Until F0-06 turns the infrastructure views on, a dashboard copied from a template has
+ * widgets answered `unavailable / needs_infra`; the backend refuses editing or duplicating it.
+ */
+export function infraLocked(data: { widgets: Record<string, { state: string; reason: string | null }> } | undefined) {
+  return Object.values(data?.widgets ?? {}).some((r) => r.state === 'unavailable' && r.reason === 'needs_infra');
+}
+
+export function DashboardBody({
+  d,
+  phone,
+  onInfraLocked,
+}: {
+  d: Dashboard;
+  phone: boolean;
+  onInfraLocked?: (locked: boolean) => void;
+}) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const toast = useToast();
@@ -109,6 +125,8 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
     d.revision,
     requestVars,
   );
+  const locked = infraLocked(data);
+  useEffect(() => onInfraLocked?.(locked), [locked, onInfraLocked]);
   const live = useDashboardLive({
     id: d.id,
     definition: d.definition,
@@ -234,7 +252,7 @@ function DashSwitcher({ current }: { current: number }) {
 }
 
 /** The page header of a dashboard: name, owner, Edit / Duplicate / Set as home. */
-function DashHeader({ d }: { d: Dashboard }) {
+function DashHeader({ d, locked = false }: { d: Dashboard; locked?: boolean }) {
   const ti = useInfraT();
   const toast = useToast();
   const navigate = useNavigate();
@@ -258,16 +276,27 @@ function DashHeader({ d }: { d: Dashboard }) {
         meta={<OwnerChip d={d} />}
         actions={
           <>
-            {d.rights.can_edit && (
-              <Link
-                to={`/dashboards/${d.id}/edit`}
-                className={buttonClass('primary')}
-                data-testid="dash-edit"
-              >
-                {ti('dash.edit')}
-              </Link>
-            )}
-            <Button busy={dup.isPending} onClick={() => dup.mutate()} data-testid="dash-duplicate">
+            {d.rights.can_edit &&
+              (locked ? (
+                <Button variant="primary" disabled title={ti('dash.view.infraLocked')} data-testid="dash-edit">
+                  {ti('dash.edit')}
+                </Button>
+              ) : (
+                <Link
+                  to={`/dashboards/${d.id}/edit`}
+                  className={buttonClass('primary')}
+                  data-testid="dash-edit"
+                >
+                  {ti('dash.edit')}
+                </Link>
+              ))}
+            <Button
+              busy={dup.isPending}
+              disabled={locked}
+              title={locked ? ti('dash.view.infraLocked') : undefined}
+              onClick={() => dup.mutate()}
+              data-testid="dash-duplicate"
+            >
               {builtin ? ti('dash.duplicateToEdit') : ti('dash.duplicate')}
             </Button>
             <DashSwitcher current={d.id} />
@@ -293,6 +322,13 @@ function DashHeader({ d }: { d: Dashboard }) {
           </>
         }
       />
+      {locked && (
+        <div data-testid="dash-infra-locked">
+          <Notice tone="info" className="mb-4">
+            {ti('dash.view.infraLocked')}
+          </Notice>
+        </div>
+      )}
       <ErrorBox error={dup.error} className="mb-4" />
       {revs && <Revisions d={d} onClose={() => setRevs(false)} />}
     </>
@@ -310,6 +346,7 @@ export function DashboardViewPage() {
 export function DashboardView({ id }: { id: number }) {
   const phone = !useMinWidth(PHONE_MAX);
   const q = useQuery({ queryKey: qkDash.one(id), queryFn: () => dashApi.get(id) });
+  const [locked, setLocked] = useState(false);
   useEffect(() => noteOpened(id), [id]);
   if (q.isLoading) return <Loading />;
   if (isApiError(q.error) && q.error.status === 404) return <NotFoundPage />;
@@ -318,8 +355,8 @@ export function DashboardView({ id }: { id: number }) {
   const builtin = q.data.owner.kind === 'builtin';
   return (
     <div data-testid="dash-view" data-dashboard-id={id} data-overview={builtin || undefined}>
-      <DashHeader d={q.data} />
-      {builtin ? <TodayHome /> : <DashboardBody d={q.data} phone={phone} />}
+      <DashHeader d={q.data} locked={locked} />
+      {builtin ? <TodayHome /> : <DashboardBody d={q.data} phone={phone} onInfraLocked={setLocked} />}
     </div>
   );
 }

@@ -208,7 +208,7 @@ describe('[dash-D1] widget states', () => {
     expect(box.textContent).toContain('Needs the feature “');
     show(<DashWidgetView widget={w} result={state('unavailable', 'needs_infra')} ctx={ctx()} />);
     expect(screen.getAllByTestId('widget-unavailable')[1].textContent).toContain(
-      'Needs infrastructure monitoring',
+      'Needs the infrastructure views — not available in this build yet',
     );
   });
 

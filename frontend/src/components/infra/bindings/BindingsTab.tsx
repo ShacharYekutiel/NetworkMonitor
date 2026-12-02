@@ -10,6 +10,7 @@ import {
   infraApi,
   qkInfra,
   type Binding,
+  type TemplateParam,
   type BindingPreview,
   type UnbindChoice,
 } from '../../../api/infra';
@@ -19,7 +20,7 @@ import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { RADIO } from '../../kit';
 import { useToast } from '../../toast';
-import { Button, Checkbox, Chip, Empty, ErrorBox, Field, Loading, Modal, Select } from '../../ui';
+import { Button, Checkbox, Chip, Empty, ErrorBox, Field, Loading, Modal, Notice, Select } from '../../ui';
 import { bindingHealth, useBindings } from '../server/ServerStrips';
 import { BindPreview } from './BindPreview';
 import { initialParamValues, ParamsForm, paramErrors, paramsBody, serverParamErrors, type ParamValues } from './ParamsForm';
@@ -159,12 +160,43 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
   const qc = useQueryClient();
   const [takeNew, setTakeNew] = useState(false);
   const pv = useQuery({ queryKey: qkInfra.upgrade(b.id), queryFn: () => infraApi.upgradePreview(b.id), retry: false });
+  // IT-X8: new params get the bind dialog's typed fields; a changed definition re-asks the value
+  // (the registry's template is the new version: its definition gives the field for a changed key)
+  const tpl = useQuery({
+    queryKey: ['infra', 'template', b.template_id],
+    queryFn: () => infraApi.template(b.template_id),
+    enabled: !!pv.data?.params_changed?.length,
+  });
+  const added: TemplateParam[] = (pv.data?.params_added ?? []).map((x) => ({
+    ...x,
+    default: x.default ?? undefined,
+    // a field the user must fill is the "needs_value" one
+    required: x.needs_value,
+  }));
+  const changed: TemplateParam[] = (pv.data?.params_changed ?? [])
+    .map((c) => tpl.data?.params?.find((x) => x.key === c.key))
+    .filter((x): x is TemplateParam => !!x)
+    .map((x) => ({ ...x, default: b.params[x.key] ?? x.default }));
+  const fields = [...added, ...changed];
+  const [values, setValues] = useState<ParamValues>({});
+  const fieldsKey = fields.map((f) => f.key).join(',');
+  useEffect(() => {
+    setValues(initialParamValues(fields));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per set of fields
+  }, [fieldsKey]);
+  const invalid = Object.keys(paramErrors(fields, values)).length > 0;
   const done = () => {
     void qc.invalidateQueries({ queryKey: qkInfra.bindings(b.device_id) });
     onClose();
   };
   const apply = useMutation({
-    mutationFn: () => infraApi.upgrade(b.id, { to_version: pv.data!.to_version, digest: pv.data!.digest, take_new_defaults: takeNew }),
+    mutationFn: () =>
+      infraApi.upgrade(b.id, {
+        to_version: pv.data!.to_version,
+        digest: pv.data!.digest,
+        take_new_defaults: takeNew,
+        ...(fields.length ? { params: paramsBody(fields, values) } : {}),
+      }),
     onSuccess: () => {
       toast.push('success', ti('f0.upg.done'));
       done();
@@ -193,7 +225,7 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
           <Button onClick={() => skip.mutate()} disabled={!p} busy={skip.isPending} data-testid="upgrade-skip">
             {ti('f0.upg.skip')}
           </Button>
-          <Button variant="primary" disabled={!p} busy={apply.isPending} onClick={() => apply.mutate()} data-testid="upgrade-apply">
+          <Button variant="primary" disabled={!p || invalid} busy={apply.isPending} onClick={() => apply.mutate()} data-testid="upgrade-apply">
             {ti('f0.upg.apply')}
           </Button>
         </>
@@ -201,6 +233,9 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
     >
       {pv.isLoading ? (
         <Loading />
+      ) : isApiError(pv.error) && pv.error.status === 404 ? (
+        // the architect: 404 = no newer version (any more)
+        <Notice tone="info">{ti('f0.upg.none')}</Notice>
       ) : pv.error ? (
         <ErrorBox error={pv.error} />
       ) : p ? (
@@ -229,9 +264,48 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
           {p.thresholds_changed.some((t) => t.user_edited) && (
             <Checkbox label={ti('f0.upg.takeNew')} checked={takeNew} onChange={setTakeNew} />
           )}
+          {!!p.params_removed?.length && (
+            <section data-testid="upgrade-params-removed">
+              <h3 className="m-0 text-[13px] font-semibold text-ink-muted">{ti('f0.upg.paramsRemoved')}</h3>
+              <ul className="m-0 list-none p-0 text-[13.5px]">
+                {p.params_removed.map((r) => (
+                  <li key={r.key}>
+                    {ti('f0.upg.paramDropped', { key: '' })}
+                    <bdi dir="ltr" className="font-medium">
+                      {r.key} = {Array.isArray(r.value) ? r.value.join(', ') : String(r.value)}
+                    </bdi>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {!!p.params_changed?.length && (
+            <ul className="m-0 list-none p-0 text-[13.5px]" data-testid="upgrade-params-changed">
+              {p.params_changed.map((c) => (
+                <li key={c.key}>
+                  {ti('f0.upg.paramChanged', { key: '' })}
+                  <bdi dir="ltr" className="font-medium">
+                    {c.key}
+                  </bdi>
+                  : <bdi dir="auto">{c.change}</bdi>
+                </li>
+              ))}
+            </ul>
+          )}
+          {fields.length > 0 && (
+            <div data-testid="upgrade-params">
+              <p className="m-0 mb-2 text-[13.5px]">{ti('f0.upg.paramsIntro')}</p>
+              <ParamsForm
+                params={fields}
+                values={values}
+                onChange={setValues}
+                serverErrors={serverParamErrors(apply.error)}
+              />
+            </div>
+          )}
           {isApiError(apply.error) && apply.error.code === 'upgrade_stale' ? (
             <ErrorBox error={new Error(ti('f0.upg.stale'))} />
-          ) : (
+          ) : Object.keys(serverParamErrors(apply.error)).length ? null : (
             <ErrorBox error={apply.error ?? skip.error} />
           )}
         </div>
@@ -325,6 +399,11 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                   <Chip tone="accent">{ti('f0.upg.available', { version: x.upgrade_available })}</Chip>
                 )}
               </div>
+              {x.state === 'paused' && (
+                <p className="m-0 text-[13px] text-ink-muted" data-testid="binding-paused-note">
+                  {ti('f0.bind.pausedNote')}
+                </p>
+              )}
               <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
                 {x.queries.map((q) => (
                   <li key={q.id} data-testid="binding-query" data-status={q.last_status ?? 'none'}>

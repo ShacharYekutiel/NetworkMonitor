@@ -405,6 +405,61 @@ describe('[infra-F0] F0-F1 server layout', () => {
     });
   });
 
+  it('IT-X8 upgrade: a new required param asks for a value; dropped values said plainly; 422 on the field', async () => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url) => {
+        if (m === 'GET' && url === '/api/bindings/31/upgrade')
+          return {
+            status: 200,
+            body: {
+              binding_id: 31, from_version: 3, to_version: 4, digest: 'abc', only_adds: false,
+              queries_changed: [], sensors_added: [], sensors_unfed: [], thresholds_changed: [],
+              sets_added: [], sets_changed: [], views_changed: [], dashboards_changed: [],
+              params_added: [
+                { key: 'instance', label: { en: 'Instance name', he: 'שם המופע' }, help: null, type: 'string', required: true,
+                  default: null, min: null, max: null, unit: null, values: null, needs_value: true },
+              ],
+              params_removed: [{ key: 'legacy_port', value: 1434 }],
+              params_changed: [],
+            },
+          };
+        if (m === 'POST' && url === '/api/bindings/31/upgrade')
+          return { status: 422, body: { error: { code: 'validation_error', message: 'bad', details: [{ loc: ['body', 'params', 'instance'], msg: 'no such instance' }] } } };
+        return undefined;
+      }),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('upgrade-open'));
+    const dlg = await screen.findByTestId('upgrade-dialog');
+    const inst = (await within(dlg).findByLabelText(/^Instance name/)) as HTMLInputElement;
+    expect((within(dlg).getByTestId('upgrade-apply') as HTMLButtonElement).disabled).toBe(true);
+    expect(within(dlg).getByTestId('upgrade-params-removed').textContent).toContain('legacy_port = 1434');
+    fireEvent.change(inst, { target: { value: 'SQL01' } });
+    fireEvent.click(within(dlg).getByTestId('upgrade-apply'));
+    expect(await within(dlg).findByText('no such instance')).toBeTruthy();
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/bindings/31/upgrade')?.body).toEqual({
+      to_version: 4, digest: 'abc', take_new_defaults: false, params: { instance: 'SQL01' },
+    });
+  });
+
+  it('upgrade: 404 means no newer version any more', async () => {
+    mockFetch(routes(ON, device(), (m, url) => (m === 'GET' && url === '/api/bindings/31/upgrade' ? { status: 404, body: { error: { code: 'not_found', message: 'nf', details: null } } } : undefined)));
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('upgrade-open'));
+    expect(await within(await screen.findByTestId('upgrade-dialog')).findByText(/no newer version/i)).toBeTruthy();
+  });
+
+  it('a paused binding says what its sensors show; a query not collected yet reads so', async () => {
+    mockFetch(routes(ON, device(), (m, url) =>
+      m === 'GET' && url.startsWith('/api/devices/7/bindings')
+        ? { status: 200, body: { items: [binding({ state: 'paused', queries: [{ id: 'dbs', kind: 'db_query', variant: null, supported: true, verified: false, last_status: null, last_message: null }] })] } }
+        : undefined,
+    ));
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    expect((await screen.findByTestId('binding-paused-note')).textContent).toContain('Template binding paused');
+    expect(screen.getByTestId('binding-query').textContent).toBe('dbs: Not collected yet');
+  });
+
   it.each(['keep', 'pause', 'delete'] as const)('unbind with sensors=%s', async (choice) => {
     const calls = mockFetch(
       routes(ON, device(), (m, url) => (m === 'DELETE' && url.startsWith('/api/bindings/31') ? { status: 204 } : undefined)),

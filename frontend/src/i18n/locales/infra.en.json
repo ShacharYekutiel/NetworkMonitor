@@ -49,7 +49,7 @@
       },
       "featureOff": "Needs the feature “{{name}}”",
       "featureOn": "Turn it on in Settings",
-      "needsInfra": "Needs infrastructure monitoring",
+      "needsInfra": "Needs the infrastructure views — not available in this build yet",
       "tooLarge": "Too much data — narrow the selection",
       "failed": "This widget could not be loaded.",
       "pending": "Loading the widget…",
@@ -424,6 +424,9 @@
       "up": "Move {{name}} up",
       "down": "Move {{name}} down",
       "badSeconds": "Enter 10 to 3600 seconds."
+    },
+    "view": {
+      "infraLocked": "This dashboard uses infrastructure views, which are not available in this build yet: it cannot be edited or duplicated."
     }
   },
   "features": {
@@ -638,7 +641,8 @@
       },
       "tagsHint": "Type a value and press Enter",
       "tagRemove": "Remove {{value}}",
-      "paramsNone": "This template has no settings."
+      "paramsNone": "This template has no settings.",
+      "pausedNote": "Paused: nothing is collected, and its sensors show “unknown — Template binding paused” (no alerts) until you resume it."
     },
     "upg": {
       "available": "Version {{version}} available",
@@ -656,7 +660,12 @@
       "apply": "Update",
       "skip": "Skip this version",
       "stale": "The template changed since this preview. Review it again.",
-      "done": "The template was updated."
+      "done": "The template was updated.",
+      "none": "There is no newer version of this template any more.",
+      "paramsRemoved": "Settings that the new version no longer has (their values will be dropped)",
+      "paramDropped": "Dropped: {{key}}",
+      "paramChanged": "Changed setting {{key}}",
+      "paramsIntro": "The new version needs these settings. Check the values before updating:"
     },
     "unbind": {
       "open": "Unbind",
@@ -757,7 +766,67 @@
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
       "templates_auto_upgrade": "When a newer version of a bound template only adds things (queries, sensors, tables), apply it without asking. Updates that change or remove anything still wait for you.",
       "infra_auth_backoff_enabled": "After a login to a device fails, wait longer and longer before trying again, so monitoring never locks out an account.",
-      "infra_unknown_on_collection_failure": "When collecting from a device fails, its sensors show “unknown” (no data) instead of “down”, so one broken login does not page as many outages."
+      "infra_unknown_on_collection_failure": "When collecting from a device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of “down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one grouped message."
+    }
+  },
+  "limits": {
+    "title": "Advanced — limits and tuning",
+    "intro": "Leave these as they are unless support asks you to change them. Each one says why it exists.",
+    "range": "{{min}}–{{max}}",
+    "default": "default {{value}}",
+    "automatic": "automatic",
+    "automaticN": "automatic ({{n}})",
+    "save": "Save limits",
+    "reset": "Undo changes",
+    "unit": {
+      "s": "seconds",
+      "bytes": "bytes"
+    },
+    "err": {
+      "number": "Enter a whole number",
+      "range": "Must be from {{min}} to {{max}}",
+      "order": "Must be above the degraded delay",
+      "required": "Required"
+    },
+    "name": {
+      "infra_auth_backoff_failures": "Failed logins before pausing",
+      "infra_auth_backoff_initial_s": "First pause",
+      "infra_auth_backoff_max_s": "Longest pause",
+      "infra_auth_backoff_targets": "Devices before a login is paused everywhere",
+      "infra_auth_backoff_window_s": "Window for that count",
+      "infra_collect_concurrency": "Collections at the same time",
+      "infra_sessions_per_target": "Sessions per device and source",
+      "infra_result_queue_max": "Results waiting to be written",
+      "infra_write_batch_max": "Results per database write",
+      "infra_response_max_bytes": "Largest answer accepted",
+      "infra_query_max_rows": "Rows per query",
+      "infra_set_max_instances": "Items per list (ceiling)",
+      "infra_view_max_rows": "Rows a table evaluates",
+      "infra_binding_snapshot_max_bytes": "Size of a bound template",
+      "infra_version_probe_interval_s": "Version check interval",
+      "infra_instance_event_threshold": "Additions before one summary event",
+      "infra_lag_warning_s": "Delay counted as degraded",
+      "infra_lag_critical_s": "Delay counted as overloaded"
+    },
+    "why": {
+      "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
+      "infra_auth_backoff_initial_s": "The first back-off; it doubles each time.",
+      "infra_auth_backoff_max_s": "The longest back-off.",
+      "infra_auth_backoff_targets": "One credential failing on more devices than this within the window is paused everywhere.",
+      "infra_auth_backoff_window_s": "The window for that count.",
+      "infra_collect_concurrency": "Collections running at the same time in total.",
+      "infra_sessions_per_target": "Concurrent sessions per device and source: protects the monitored system.",
+      "infra_result_queue_max": "Results waiting to be written; when full, collection waits (never data loss).",
+      "infra_write_batch_max": "Results per database transaction (smaller on plain PostgreSQL to keep transactions short).",
+      "infra_response_max_bytes": "The largest answer accepted from a monitored system.",
+      "infra_query_max_rows": "Rows one query may return.",
+      "infra_set_max_instances": "Ceiling for a list’s maximum; each item can become a sensor.",
+      "infra_view_max_rows": "Rows a table evaluates on the server (paged).",
+      "infra_binding_snapshot_max_bytes": "Size of one bound template as stored.",
+      "infra_version_probe_interval_s": "How often the monitored product’s version is detected again.",
+      "infra_instance_event_threshold": "More additions than this in one sync give one summary event.",
+      "infra_lag_warning_s": "Delay (95th percentile) at which monitoring counts as degraded.",
+      "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value."
     }
   }
 }

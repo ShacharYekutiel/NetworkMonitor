@@ -15,6 +15,7 @@ import {
 } from '../../../lib/infraFeatures';
 import { Toggle, useSaveSettings } from '../../features/common';
 import { Card, cx, ErrorBox } from '../../ui';
+import { InfraLimits } from './InfraLimits';
 import { InfraProtections, INFRA_PROTECTIONS_ANCHOR } from './InfraProtections';
 
 export function InfraFeatureSection({ settings }: { settings: Settings }) {
@@ -74,7 +75,13 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
           ))}
         </ul>
         {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
-        {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && <InfraProtections settings={settings} />}
+        {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && (
+          <>
+            <InfraProtections settings={settings} />
+            {/* IT-X7: collapsed, admins (this page is admin-only) */}
+            <InfraLimits settings={settings} />
+          </>
+        )}
       </Card>
     </div>
   );
