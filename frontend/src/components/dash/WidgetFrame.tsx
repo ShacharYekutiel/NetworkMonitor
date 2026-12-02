@@ -23,6 +23,8 @@ export type WidgetCtx = {
   onRetry?: (id: string) => void;
   /** kiosk: plain text, no controls */
   kiosk?: boolean;
+  /** inside the editor's frame, which shows the name itself (no second title) */
+  editing?: boolean;
   /** one column (< 640 px): tables become cards, chart legends go below */
   phone?: boolean;
   /** the current page / sort of a table widget, and asking for another one */
@@ -190,7 +192,7 @@ export function WidgetFrame({
   fill: boolean;
 }) {
   const { i18n } = useTranslation();
-  const title = widgetTitle(widget, result, i18n.language);
+  const title = ctx.editing ? '' : widgetTitle(widget, result, i18n.language);
   const state =
     result?.state === 'ok' ? null : <WidgetState widget={widget} result={result} ctx={ctx} />;
   return (

@@ -71,7 +71,22 @@ export function chartOption(
       max: Date.parse(data.to),
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: tk.inkSubtle, ...mono, hideOverlap: true },
+      axisLabel: {
+        color: tk.inkSubtle,
+        ...mono,
+        hideOverlap: true,
+        // day boundaries show a date ("4/11"), never a bare day number (as HistoryChart)
+        formatter: {
+          year: '{yyyy}',
+          month: '{d}/{M}',
+          day: '{d}/{M}',
+          hour: '{HH}:{mm}',
+          minute: '{HH}:{mm}',
+          second: '{HH}:{mm}:{ss}',
+          millisecond: '{HH}:{mm}:{ss}',
+          none: '{d}/{M} {HH}:{mm}',
+        },
+      },
       splitLine: { show: false },
     },
     yAxis: {

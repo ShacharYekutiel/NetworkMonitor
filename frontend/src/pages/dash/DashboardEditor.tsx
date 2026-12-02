@@ -283,7 +283,12 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
     }
   };
 
-  const ctx: WidgetCtx = { canEdit: false, variables: d.definition.variables, phone };
+  const ctx: WidgetCtx = {
+    canEdit: false,
+    variables: d.definition.variables,
+    phone,
+    editing: true,
+  };
   const def = s.draft.definition;
   const grabId = s.grab?.id ?? null;
 
