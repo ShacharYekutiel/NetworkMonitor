@@ -1,0 +1,243 @@
+"""[infra-F0] The collector interface (architecture.md § IT.3.2, normative).
+
+Every type here is plain data: `dataclasses.asdict(x)` → `json.dumps` → `json.loads` →
+`<Type>.from_dict` gives back an equal object, so a job and its result can later cross a process
+or network boundary (the scale-out slice) unchanged. No secret is ever part of a job or a result:
+`CredentialHandle` names a credential, `ExecCtx.open_credential` (injected) turns it into the
+secret inside the collector.
+
+Pure module: imports nothing from the database layer or the runtime (import rule)."""
+
+from __future__ import annotations
+
+import dataclasses
+import uuid
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal, Protocol
+
+Cell = str | int | float | bool | None
+Row = dict[str, Cell]
+
+QueryStatus = Literal["ok", "denied", "not_present", "unsupported_version", "timeout", "error"]
+QUERY_STATUSES: tuple[str, ...] = (
+    "ok",
+    "denied",
+    "not_present",
+    "unsupported_version",
+    "timeout",
+    "error",
+)
+Outcome = Literal["ok", "partial", "failed"]
+OUTCOMES: tuple[str, ...] = ("ok", "partial", "failed")
+
+CELL_MAX_CHARS = 1024  # "cells ≤ 1 KiB text" (§ IT.3.2): a contract value, not a setting
+MESSAGE_MAX_CHARS = 500  # sanitised result / error messages
+
+
+@dataclass(frozen=True)
+class DeviceRef:
+    id: int
+    name: str
+    host: str
+    infra_kind: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> DeviceRef:
+        return cls(
+            id=int(d["id"]),
+            name=str(d["name"]),
+            host=str(d["host"]),
+            infra_kind=d.get("infra_kind"),
+        )
+
+
+@dataclass(frozen=True)
+class CredentialHandle:
+    """Names a credential; never carries the secret. `ref` is e.g. "profile:5" or "node:9"."""
+
+    kind: str
+    ref: str
+    version: int = 0
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> CredentialHandle:
+        return cls(kind=str(d["kind"]), ref=str(d["ref"]), version=int(d.get("version", 0)))
+
+
+@dataclass(frozen=True)
+class ResolvedQuery:
+    """One query of a binding's snapshot, params already substituted into its typed fields."""
+
+    binding_id: int
+    query_id: str
+    kind: str
+    fields: dict[str, Any]
+    variant: int | None = None
+    timeout_s: float = 30.0
+    cursor: dict[str, Any] | None = None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> ResolvedQuery:
+        return cls(
+            binding_id=int(d["binding_id"]),
+            query_id=str(d["query_id"]),
+            kind=str(d["kind"]),
+            fields=dict(d.get("fields") or {}),
+            variant=d.get("variant"),
+            timeout_s=float(d.get("timeout_s", 30.0)),
+            cursor=d.get("cursor"),
+        )
+
+
+@dataclass(frozen=True)
+class CollectJob:
+    job_id: str
+    source: str
+    device: DeviceRef
+    binding_ids: list[int]
+    queries: list[ResolvedQuery]
+    credential: CredentialHandle | None
+    deadline_s: float
+    previous_facts: dict[str, Any] | None = None
+
+    @staticmethod
+    def new_id() -> str:
+        return uuid.uuid4().hex
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> CollectJob:
+        cred = d.get("credential")
+        return cls(
+            job_id=str(d["job_id"]),
+            source=str(d["source"]),
+            device=DeviceRef.from_dict(d["device"]),
+            binding_ids=[int(b) for b in d.get("binding_ids") or []],
+            queries=[ResolvedQuery.from_dict(q) for q in d.get("queries") or []],
+            credential=CredentialHandle.from_dict(cred) if cred is not None else None,
+            deadline_s=float(d["deadline_s"]),
+            previous_facts=d.get("previous_facts"),
+        )
+
+
+@dataclass(frozen=True)
+class QueryResult:
+    query_id: str
+    binding_id: int
+    status: QueryStatus
+    rows: list[Row] = field(default_factory=list)
+    truncated: bool = False
+    message: str | None = None
+    cursor: dict[str, Any] | None = None
+    duration_ms: int = 0
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> QueryResult:
+        status = str(d["status"])
+        if status not in QUERY_STATUSES:
+            raise ValueError(f"unknown query status: {status}")
+        return cls(
+            query_id=str(d["query_id"]),
+            binding_id=int(d["binding_id"]),
+            status=status,  # type: ignore[arg-type]
+            rows=[dict(r) for r in d.get("rows") or []],
+            truncated=bool(d.get("truncated", False)),
+            message=d.get("message"),
+            cursor=d.get("cursor"),
+            duration_ms=int(d.get("duration_ms", 0)),
+        )
+
+
+@dataclass(frozen=True)
+class CollectError:
+    step: str  # "connect", "auth", "probe", "query", …
+    cls: str  # error class: "auth_failed", "unreachable", "timeout", "tls", "error", …
+    message: str  # sanitised
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> CollectError:
+        return cls(step=str(d["step"]), cls=str(d["cls"]), message=str(d["message"]))
+
+
+@dataclass(frozen=True)
+class CollectResult:
+    job_id: str
+    source: str
+    device_id: int
+    started_at: str  # ISO UTC
+    finished_at: str  # ISO UTC
+    outcome: Outcome
+    error: CollectError | None = None
+    auth_failed: bool = False
+    results: list[QueryResult] = field(default_factory=list)
+    facts: dict[str, Any] | None = None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> CollectResult:
+        outcome = str(d["outcome"])
+        if outcome not in OUTCOMES:
+            raise ValueError(f"unknown outcome: {outcome}")
+        err = d.get("error")
+        return cls(
+            job_id=str(d["job_id"]),
+            source=str(d["source"]),
+            device_id=int(d["device_id"]),
+            started_at=str(d["started_at"]),
+            finished_at=str(d["finished_at"]),
+            outcome=outcome,  # type: ignore[arg-type]
+            error=CollectError.from_dict(err) if err is not None else None,
+            auth_failed=bool(d.get("auth_failed", False)),
+            results=[QueryResult.from_dict(r) for r in d.get("results") or []],
+            facts=d.get("facts"),
+        )
+
+
+def to_dict(obj: Any) -> dict[str, Any]:
+    """`dataclasses.asdict` (kept as one name so callers do not depend on the representation)."""
+    return dataclasses.asdict(obj)
+
+
+# ------------------------------------------------------------------ execution contracts
+@dataclass(frozen=True)
+class ExecCtx:
+    """What an executor may use besides its session and query. Limits are the installation's
+    settings, passed in by the runtime (collector code never reads the database)."""
+
+    response_max_bytes: int = 4_194_304  # setting infra_response_max_bytes
+    query_max_rows: int = 5000  # setting infra_query_max_rows
+    cell_max_chars: int = CELL_MAX_CHARS
+    load_harness: bool = False  # NETMON_LOAD_HARNESS=1 (kind `synthetic`)
+
+
+class SourceSession(Protocol):
+    """One open session to one device for one source (`infra_sessions_per_target` of them at
+    most). Sync libraries run in a bounded thread pool per source (F0-03)."""
+
+    async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None: ...
+
+    async def close(self) -> None: ...
+
+
+class KindExecutor(Protocol):
+    async def __call__(
+        self, session: SourceSession, q: ResolvedQuery, ctx: ExecCtx
+    ) -> QueryResult: ...
+
+
+# credentials.open(handle) → the secret, injected by the runtime (F0-08); a remote collector
+# later receives per-job secrets over an authenticated channel.
+OpenCredential = Callable[[CredentialHandle], Awaitable[Mapping[str, Any] | None]]
+
+
+def clip_cell(value: Any, max_chars: int = CELL_MAX_CHARS) -> Cell:
+    """A row cell: scalars kept (text cut at `max_chars`), anything else as its text."""
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    text = value if isinstance(value, str) else str(value)
+    return text[:max_chars]
+
+
+def clip_message(text: str | None) -> str | None:
+    if text is None:
+        return None
+    return " ".join(str(text).split())[:MESSAGE_MAX_CHARS]

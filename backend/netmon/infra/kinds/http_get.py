@@ -1,0 +1,353 @@
+"""[infra-F0] Kind `http_get` (source `http`, safety class R1; data-model § `queries[]`).
+
+Fields: `{scheme: "https"|"http" (default https), port: 1–65535 | null, path: "/…" (≤ 512
+characters; segments may be `{param: key}`), headers: {name: value} (≤ 10, allow-listed names),
+extract: [{field, json_pointer | regex}] (1–32; RE2 ≤ 200), rows: json_pointer | null,
+expect_status: [int] (default [200])}`.
+
+Run time: a GET to the **bound device's own host** only (the template never names a host),
+through the egress guard (`netmon.util.egress`: every resolved address checked, connection pinned
+to the checked address), redirects never followed, the body read up to `infra_response_max_bytes`
+(`ExecCtx.response_max_bytes`), rows capped at `infra_query_max_rows`, cells at 1 KiB. Credentials
+come from the session's secret (connection profile), never from the template."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from netmon import __version__
+from netmon.infra import denylist
+from netmon.infra.collector.interface import (
+    DeviceRef,
+    ExecCtx,
+    QueryResult,
+    ResolvedQuery,
+    Row,
+    clip_cell,
+    clip_message,
+)
+from netmon.infra.kinds.base import (
+    PARAM_KEY_RE,
+    KindFieldError,
+    ValidatedFields,
+    field_name,
+    int_in,
+    join,
+    json_pointer,
+    known_keys,
+    mapping,
+    text,
+)
+from netmon.tlsutil import httpx_verify
+from netmon.util.egress import EgressBlocked, guarded_client
+from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
+
+KEYS = ("scheme", "port", "path", "headers", "extract", "rows", "expect_status")
+MAX_HEADERS = 10
+MAX_EXTRACT = 32
+MAX_REGEX = 200
+MAX_PATH = 512
+MAX_HEADER_VALUE = 256
+MAX_EXPECT = 20
+
+_PLACEHOLDER = re.compile(r"\{\s*param\s*:\s*([^}\s]*)\s*\}")
+_PATH_CHARS = re.compile(r"^[A-Za-z0-9\-._~!$&'()*+,;=:@/%?]*$")
+_PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
+
+
+# ------------------------------------------------------------------ field schema
+def _path(v: Any, path: str) -> tuple[str, tuple[str, ...]]:
+    p = text(v, path, 1, MAX_PATH)
+    if not p.startswith("/") or p.startswith("//"):
+        raise KindFieldError(path, "invalid value: the path must start with a single /")
+    params: list[str] = []
+    for m in _PLACEHOLDER.finditer(p):
+        key = m.group(1)
+        if not PARAM_KEY_RE.match(key):
+            raise KindFieldError(path, f"invalid value: invalid parameter name: {key}")
+        params.append(key)
+    bare = _PLACEHOLDER.sub("x", p)
+    if "{" in bare or "}" in bare:
+        raise KindFieldError(path, "invalid value: a path segment may only be {param: key}")
+    if not _PATH_CHARS.match(bare) or _PCT.search(bare):
+        raise KindFieldError(
+            path, "invalid value: the path contains characters not allowed in a URL"
+        )
+    return p, tuple(dict.fromkeys(params))
+
+
+def _headers(v: Any, path: str) -> dict[str, str]:
+    d = mapping(v, path)
+    if len(d) > MAX_HEADERS:
+        raise KindFieldError(path, f"invalid value: at most {MAX_HEADERS} headers")
+    out: dict[str, str] = {}
+    for name, value in d.items():
+        if not isinstance(name, str) or denylist.http_header_denied(name):
+            raise KindFieldError(join(path, str(name)), denylist.http_header_message(str(name)))
+        out[name] = text(value, join(path, name), 0, MAX_HEADER_VALUE)
+    return out
+
+
+def _extract(v: Any, path: str) -> list[dict[str, str]]:
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_EXTRACT:
+        raise KindFieldError(path, f"invalid value: must be a list of 1-{MAX_EXTRACT} items")
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for i, e in enumerate(v):
+        p = join(path, i)
+        d = mapping(e, p)
+        known_keys(d, p, ("field", "json_pointer", "regex"))
+        if "field" not in d:
+            raise KindFieldError(p, "missing key: field")
+        name = field_name(d["field"], join(p, "field"))
+        if name in seen:
+            raise KindFieldError(join(p, "field"), f"duplicate field: {name}")
+        seen.add(name)
+        has_ptr, has_rx = "json_pointer" in d, "regex" in d
+        if has_ptr == has_rx:
+            raise KindFieldError(p, "invalid value: exactly one of json_pointer and regex")
+        if has_ptr:
+            out.append(
+                {
+                    "field": name,
+                    "json_pointer": json_pointer(d["json_pointer"], join(p, "json_pointer")),
+                }
+            )
+        else:
+            rx = text(d["regex"], join(p, "regex"), 1, MAX_REGEX)
+            try:
+                check_safe(rx, max_len=MAX_REGEX, ignorecase=False)
+            except SafePatternError as exc:
+                raise KindFieldError(join(p, "regex"), f"invalid regex: {exc}") from None
+            out.append({"field": name, "regex": rx})
+    return out
+
+
+def _expect(v: Any, path: str) -> list[int]:
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_EXPECT:
+        raise KindFieldError(path, f"invalid value: must be a list of 1-{MAX_EXPECT} items")
+    return sorted({int_in(s, join(path, i), 100, 599) for i, s in enumerate(v)})
+
+
+def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
+    d = mapping(fields, path)
+    known_keys(d, path, KEYS)
+    for k in ("path", "extract"):
+        if k not in d:
+            raise KindFieldError(path, f"missing key: {k}")
+    scheme = d.get("scheme", "https")
+    if scheme not in ("https", "http"):
+        raise KindFieldError(join(path, "scheme"), "invalid value: must be https or http")
+    port = d.get("port")
+    if port is not None:
+        port = int_in(port, join(path, "port"), 1, 65535)
+    p, params = _path(d["path"], join(path, "path"))
+    rows = d.get("rows")
+    if rows is not None:
+        rows = json_pointer(rows, join(path, "rows"))
+    extract = _extract(d["extract"], join(path, "extract"))
+    out = {
+        "scheme": scheme,
+        "port": port,
+        "path": p,
+        "headers": _headers(d.get("headers") or {}, join(path, "headers")),
+        "extract": extract,
+        "rows": rows,
+        "expect_status": _expect(d.get("expect_status", [200]), join(path, "expect_status")),
+    }
+    return ValidatedFields(
+        fields=out, row_fields=tuple(e["field"] for e in extract), params_used=params
+    )
+
+
+def substitute_path(path: str, params: Mapping[str, Any]) -> str:
+    """Put param values into the `{param: key}` segments, percent-encoded as one path segment
+    (a value can never add a segment, a query or another host). Used by the binding resolver."""
+
+    def _one(m: re.Match[str]) -> str:
+        key = m.group(1)
+        if key not in params:
+            raise KindFieldError("path", f"missing parameter: {key}")
+        value = str(params[key])
+        if value in ("", ".", ".."):
+            raise KindFieldError("path", f"invalid value for parameter {key}")
+        return quote(value, safe="")
+
+    return _PLACEHOLDER.sub(_one, path)
+
+
+# ------------------------------------------------------------------ session and executor
+def host_for_url(host: str) -> str:
+    h = host.strip().strip("[]")
+    return f"[{h}]" if ":" in h else h
+
+
+class HttpSession:
+    """One httpx client per (device, source). The secret (from the connection profile, F0-08)
+    may carry `username` / `password` (basic), `token` (bearer) and `verify_tls` (default
+    true)."""
+
+    def __init__(self) -> None:
+        self.device: DeviceRef | None = None
+        self.client: httpx.AsyncClient | None = None
+
+    async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
+        s = dict(secret or {})
+        auth: httpx.Auth | None = None
+        headers = {"User-Agent": f"NetworkMonitor/{__version__}"}
+        if s.get("username") is not None:
+            auth = httpx.BasicAuth(str(s["username"]), str(s.get("password") or ""))
+        elif s.get("token"):
+            headers["Authorization"] = f"Bearer {s['token']}"
+        self.device = device
+        self.client = guarded_client(
+            verify=httpx_verify(bool(s.get("verify_tls", True))),
+            follow_redirects=False,
+            trust_env=False,
+            auth=auth,
+            headers=headers,
+        )
+
+    async def close(self) -> None:
+        if self.client is not None:
+            await self.client.aclose()
+        self.client = None
+
+
+_MISSING = object()
+
+
+def resolve_pointer(doc: Any, pointer: str) -> Any:
+    """RFC 6901; `_MISSING` when the pointer does not resolve."""
+    if pointer == "":
+        return doc
+    cur = doc
+    for raw in pointer[1:].split("/"):
+        part = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, dict):
+            if part not in cur:
+                return _MISSING
+            cur = cur[part]
+        elif isinstance(cur, list):
+            if not part.isdigit() or (len(part) > 1 and part[0] == "0") or int(part) >= len(cur):
+                return _MISSING
+            cur = cur[int(part)]
+        else:
+            return _MISSING
+    return cur
+
+
+def _cell(v: Any, max_chars: int) -> Any:
+    if v is _MISSING:
+        return None
+    if isinstance(v, dict | list):
+        return clip_cell(json.dumps(v, ensure_ascii=False, separators=(",", ":")), max_chars)
+    return clip_cell(v, max_chars)
+
+
+def _regex_value(rx_text: str, subject: str, max_chars: int) -> Any:
+    rx = compile_safe(rx_text, ignorecase=False, max_input=max(len(subject), 1))
+    if rx is None:
+        return None
+    m = rx.search(subject)
+    if m is None:
+        return None
+    return clip_cell(m.group(1) if rx.groups else m.group(0), max_chars)
+
+
+def _row(item: Any, item_text: str, extract: list[dict[str, str]], max_chars: int) -> Row:
+    row: Row = {}
+    for e in extract:
+        if "json_pointer" in e:
+            row[e["field"]] = _cell(resolve_pointer(item, e["json_pointer"]), max_chars)
+        else:
+            row[e["field"]] = _regex_value(e["regex"], item_text, max_chars)
+    return row
+
+
+def _result(q: ResolvedQuery, started: float, status: str, **kw: Any) -> QueryResult:
+    if "message" in kw:
+        kw["message"] = clip_message(kw["message"])
+    return QueryResult(
+        q.query_id,
+        q.binding_id,
+        status,  # type: ignore[arg-type]
+        duration_ms=int((time.perf_counter() - started) * 1000),
+        **kw,
+    )
+
+
+async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    started = time.perf_counter()
+    f = q.fields
+    if session.client is None or session.device is None:
+        return _result(q, started, "error", message="session not open")
+    path = str(f.get("path") or "/")
+    if _PLACEHOLDER.search(path) or not path.startswith("/") or path.startswith("//"):
+        return _result(q, started, "error", message="unresolved or invalid path")
+    port = f.get("port")
+    url = f"{f.get('scheme', 'https')}://{host_for_url(session.device.host)}"
+    url += f":{int(port)}{path}" if port else path
+    headers = {
+        k: v for k, v in (f.get("headers") or {}).items() if not denylist.http_header_denied(k)
+    }
+    expect = list(f.get("expect_status") or [200])
+    limit = ctx.response_max_bytes
+    try:
+        async with session.client.stream("GET", url, headers=headers, timeout=q.timeout_s) as resp:
+            status = resp.status_code
+            if status not in expect:
+                if status in (401, 403):
+                    return _result(q, started, "denied", message=f"HTTP {status}")
+                if status == 404:
+                    return _result(q, started, "not_present", message="HTTP 404")
+                if 300 <= status < 400:
+                    return _result(
+                        q, started, "error", message=f"HTTP {status}: redirect not followed"
+                    )
+                return _result(q, started, "error", message=f"unexpected HTTP status {status}")
+            body = bytearray()
+            async for chunk in resp.aiter_bytes():
+                body += chunk
+                if len(body) > limit:
+                    return _result(
+                        q, started, "error", message=f"response larger than {limit} bytes"
+                    )
+            encoding = resp.encoding or "utf-8"
+    except EgressBlocked as exc:
+        return _result(q, started, "error", message=str(exc))
+    except httpx.TimeoutException:
+        return _result(q, started, "timeout", message=f"timed out after {q.timeout_s:g} s")
+    except httpx.HTTPError as exc:
+        return _result(q, started, "error", message=f"{type(exc).__name__}: {exc}"[:300])
+    text_body = bytes(body).decode(encoding, errors="replace")
+    extract = list(f.get("extract") or [])
+    needs_json = f.get("rows") is not None or any("json_pointer" in e for e in extract)
+    doc: Any = None
+    if needs_json:
+        try:
+            doc = json.loads(text_body)
+        except ValueError:
+            return _result(q, started, "error", message="response is not JSON")
+    max_chars = ctx.cell_max_chars
+    rows_ptr = f.get("rows")
+    if rows_ptr is None:
+        rows = [_row(doc, text_body, extract, max_chars)]
+    else:
+        items = resolve_pointer(doc, rows_ptr)
+        if not isinstance(items, list):
+            return _result(q, started, "error", message="rows pointer does not point to a list")
+        rows = []
+        for item in items[: ctx.query_max_rows]:
+            item_text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
+            rows.append(_row(item, item_text, extract, max_chars))
+        if len(items) > ctx.query_max_rows:
+            return _result(q, started, "ok", rows=rows, truncated=True)
+    return _result(q, started, "ok", rows=rows)

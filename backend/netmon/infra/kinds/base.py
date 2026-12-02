@@ -1,0 +1,122 @@
+"""[infra-F0] Kind registry entry type and field-validation helpers shared by the kinds.
+
+Field errors carry a `path` and a `message` in the style of the schema-1 template loader
+(`queries[3].path`, `invalid value: …`), so the schema-2 loader (F0-04a) can report them
+unchanged. Pure module."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from netmon.infra.collector.interface import ExecCtx, QueryResult, ResolvedQuery
+
+SafetyClass = Literal["R1", "R2", "X"]
+UserAuthorable = Literal["yes", "switch", "reference_only"]
+
+FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+PARAM_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
+
+class KindFieldError(ValueError):
+    def __init__(self, path: str, message: str) -> None:
+        super().__init__(f"{path}: {message}" if path else message)
+        self.path = path
+        self.message = message
+
+
+@dataclass(frozen=True)
+class ValidatedFields:
+    """What a kind's field schema returns: the normalised fields (defaults filled), the row
+    fields the query declares (None when the kind cannot know them), and the param keys used in
+    typed fields (the loader checks they are declared in `params`)."""
+
+    fields: dict[str, Any]
+    row_fields: tuple[str, ...] | None = None
+    params_used: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class KindSpec:
+    kind: str
+    source: str
+    safety_class: SafetyClass
+    user_authorable: UserAuthorable
+    field_schema: Callable[[Mapping[str, Any], str], ValidatedFields]
+    deny_checks: tuple[str, ...]
+    executor: Callable[[Any, ResolvedQuery, ExecCtx], Any]  # async → QueryResult
+    session_factory: Callable[[], Any]  # → SourceSession
+    reference_field: str | None = None  # reference_only kinds: the field naming the shipped id
+    harness_only: bool = False
+    notes: tuple[str, ...] = field(default_factory=tuple)
+
+    async def execute(self, session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+        return await self.executor(session, q, ctx)
+
+
+# ------------------------------------------------------------------ helpers
+def join(path: str, key: str | int) -> str:
+    if isinstance(key, int):
+        return f"{path}[{key}]"
+    return f"{path}.{key}" if path else key
+
+
+def mapping(v: Any, path: str) -> Mapping[str, Any]:
+    if not isinstance(v, Mapping):
+        raise KindFieldError(path, "invalid value: must be a mapping")
+    return v
+
+
+def known_keys(d: Mapping[str, Any], path: str, allowed: tuple[str, ...]) -> None:
+    for k in d:
+        if k not in allowed:
+            raise KindFieldError(path, f"unknown key: {k}")
+
+
+def is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def int_in(v: Any, path: str, lo: int, hi: int) -> int:
+    if not is_int(v):
+        raise KindFieldError(path, "invalid value: must be an integer")
+    if not lo <= v <= hi:
+        raise KindFieldError(path, f"invalid value: must be {lo}-{hi}")
+    return int(v)
+
+
+def number_in(v: Any, path: str, lo: float, hi: float) -> float:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        raise KindFieldError(path, "invalid value: must be a number")
+    if not lo <= v <= hi:
+        raise KindFieldError(path, f"invalid value: must be {lo:g}-{hi:g}")
+    return float(v)
+
+
+def text(v: Any, path: str, lo: int, hi: int) -> str:
+    if not isinstance(v, str):
+        raise KindFieldError(path, "invalid value: must be a string")
+    if not lo <= len(v) <= hi:
+        raise KindFieldError(path, f"invalid value: must be {lo}-{hi} characters")
+    if any(ord(c) < 32 or ord(c) == 127 for c in v):
+        raise KindFieldError(path, "invalid value: control characters are not allowed")
+    return v
+
+
+def json_pointer(v: Any, path: str) -> str:
+    """RFC 6901: "" (the whole document) or "/a/b~1c"."""
+    p = text(v, path, 0, 512)
+    if p and not p.startswith("/"):
+        raise KindFieldError(path, "invalid value: a JSON pointer starts with /")
+    for i, ch in enumerate(p):
+        if ch == "~" and (i + 1 >= len(p) or p[i + 1] not in "01"):
+            raise KindFieldError(path, "invalid value: ~ must be followed by 0 or 1")
+    return p
+
+
+def field_name(v: Any, path: str) -> str:
+    if not isinstance(v, str) or not FIELD_NAME_RE.match(v):
+        raise KindFieldError(path, "invalid value: field must match ^[a-z][a-z0-9_]{0,31}$")
+    return v

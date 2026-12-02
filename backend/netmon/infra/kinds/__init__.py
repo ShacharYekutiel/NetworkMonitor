@@ -1,0 +1,124 @@
+"""[infra-F0] Query-kind registry (data-model § [infra-F0] Safety classes, kind registry and
+deny-lists; architecture § IT.3.4).
+
+`REGISTRY` maps a kind to its `KindSpec`: `{source, safety_class, user_authorable, field_schema,
+deny_checks, executor}` (+ the session factory). It is the single place a template validator asks
+"may this file use this kind, with these fields": `kind_refusal()` and `validate_query_fields()`.
+F0 ships `http_get` (R1) and `synthetic` (harness only); the protocol kinds arrive with their
+slices, each registered here, each importing its protocol package lazily inside its own module.
+
+Pure: no import from the database layer or the runtime (tests/test_infra_import_rules.py)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from netmon.infra import denylist
+from netmon.infra.kinds import http_get, synthetic
+from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
+
+FILE_SOURCES = ("shipped", "user", "community")
+# keys of a query (or of a variant) the schema-2 loader validates itself; everything else in
+# the query is the kind's fields
+COMMON_QUERY_KEYS = ("id", "kind", "interval_s", "timeout_s", "variants", "when", "verified")
+
+REGISTRY: dict[str, KindSpec] = {
+    "http_get": KindSpec(
+        kind="http_get",
+        source="http",
+        safety_class="R1",
+        user_authorable="yes",
+        field_schema=http_get.validate_fields,
+        deny_checks=(denylist.HTTP_HEADERS,),
+        executor=http_get.execute,
+        session_factory=http_get.HttpSession,
+    ),
+    "synthetic": KindSpec(
+        kind="synthetic",
+        source="synthetic",
+        safety_class="R1",
+        user_authorable="yes",
+        field_schema=synthetic.validate_fields,
+        deny_checks=(),
+        executor=synthetic.execute,
+        session_factory=synthetic.SyntheticSession,
+        harness_only=True,
+    ),
+}
+
+SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
+
+
+def get(kind: str) -> KindSpec | None:
+    return REGISTRY.get(kind)
+
+
+def kind_refusal(
+    kind: Any,
+    file_source: str,
+    *,
+    user_sql_allowed: bool = False,
+    fields: Mapping[str, Any] | None = None,
+    load_harness: bool | None = None,
+    registry: Mapping[str, KindSpec] | None = None,
+) -> str | None:
+    """The contract's message when a file of `file_source` ("shipped", "user", "community" —
+    imported files are user files) may not use `kind`; None when it may.
+
+    `fields` (the query's kind fields) matter only for `reference_only` kinds: a user file may
+    use them only by naming a shipped id in the kind's `reference_field`."""
+    reg = REGISTRY if registry is None else registry
+    spec = reg.get(kind) if isinstance(kind, str) else None
+    if spec is None:
+        return f"unknown query kind: {kind}"
+    if spec.harness_only:
+        enabled = synthetic.harness_enabled() if load_harness is None else load_harness
+        if not enabled:
+            return synthetic.HARNESS_MESSAGE
+    if file_source == "shipped":
+        return None
+    if file_source not in FILE_SOURCES:
+        raise ValueError(f"unknown file source: {file_source}")
+    # user directory, imported and community files
+    if spec.user_authorable == "yes":
+        return None
+    if spec.user_authorable == "switch":
+        return (
+            None if user_sql_allowed else "user SQL is turned off (setting infra_user_sql_allowed)"
+        )
+    # reference_only
+    if spec.safety_class == "R2":
+        return f"kind {spec.kind} is not allowed in user templates (safety class R2)"
+    ref = spec.reference_field
+    only_ref = ref is not None and fields is not None and set(fields) == {ref}
+    if only_ref:
+        return None
+    return f"kind {spec.kind} can only be referenced by id (safety class {spec.safety_class})"
+
+
+def validate_query_fields(
+    kind: str, fields: Mapping[str, Any], path: str, registry: Mapping[str, KindSpec] | None = None
+) -> ValidatedFields:
+    """The kind's field schema over a query's (or variant's) kind fields — the query minus
+    `COMMON_QUERY_KEYS`. Raises KindFieldError(path, message)."""
+    reg = REGISTRY if registry is None else registry
+    spec = reg.get(kind)
+    if spec is None:
+        raise KindFieldError(f"{path}.kind" if path else "kind", f"unknown query kind: {kind}")
+    own = {k: v for k, v in fields.items() if k not in COMMON_QUERY_KEYS}
+    return spec.field_schema(own, path)
+
+
+__all__ = [
+    "COMMON_QUERY_KEYS",
+    "FILE_SOURCES",
+    "REGISTRY",
+    "SOURCES",
+    "KindFieldError",
+    "KindSpec",
+    "ValidatedFields",
+    "get",
+    "kind_refusal",
+    "validate_query_fields",
+]
