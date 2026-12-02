@@ -48,7 +48,7 @@ instance_sets:
     missing_policy: alert
     sensor:
       name: {en: "Copy {label}"}
-      channels: [{key: v, from: f1, warning_max: 90}]
+      channels: [{key: v, from: f1, warning_max: 90}, {key: w, from: f1}]
   - id: dbs
     name: {en: Databases}
     query: rows
@@ -80,6 +80,16 @@ views:
       - {field: lookup.attr.f5, title: {en: Owner}}
       - {field: device, title: {en: Server}, address: true}
     default_sort: [{field: channel.v, dir: desc}]
+  - id: cells
+    title: {en: Cells}
+    set: copies
+    columns:
+      - {field: label, title: {en: Copy}}
+      - {field: channel.v, title: {en: Value}}
+      - {field: channel.w, title: {en: Other}, address: true}
+      - {field: attr.f2, title: {en: F2}}
+      - {field: lookup.label, title: {en: Database}}
+    lookup: {set: dbs, key: f3, on: key}  # IT-X11: the bare on is read as "on"
   - id: plain
     title: {en: Plain}
     set: copies
@@ -735,6 +745,87 @@ async def test_widgets_follow_the_viewers_principal(
         pages={"t": {"sort": {"col": "device", "dir": "asc"}, "q": "in1"}},
     )
     assert k["t"]["state"] == "ok" and k["t"]["data"]["total"] == 0
+
+
+@requires_db
+async def test_cell_status_per_channel_column(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    """IT-X12: `rows[].cell_status` — the stored status of each `channel.<k>` column of the page,
+    only while the row's sensor is up / warning / down and the cell is not blanked."""
+    from netmon.dashboards.data.principal import Principal
+
+    root = await default_group_id(admin)
+    b = await _bind(admin, "srv1", group_id=root)
+    rows = _copies(3) + [{"key": "c9", "label": "Copy cold", "f1": 1, "f2": "odd", "f3": "x"}]
+    await _feed(rt, coll, b, rows + DBS, T0)
+    await _feed(rt, coll, b, rows + DBS, T0 + timedelta(seconds=60))
+    sid = {
+        r["key"]: r["sensor_id"]
+        for r in await _q(
+            rt,
+            "SELECT i.key, i.sensor_id FROM infra_instances i JOIN infra_instance_sets s "
+            "ON s.id = i.set_id WHERE s.binding_id = :b AND s.set_key = 'copies'",
+            b=b["id"],
+        )
+    }
+    assert sid["c9"] is None and all(sid[k] for k in ("c0", "c1", "c2"))
+    # c0: one channel down (the sensor's worst); c1: the sensor paused; c2: all up
+    await _x(
+        rt,
+        "UPDATE sensor_channels SET status = 'down' WHERE sensor_id = :s AND key = 'v'",
+        s=sid["c0"],
+    )
+    await _x(rt, "UPDATE sensors SET status = 'down' WHERE id = :s", s=sid["c0"])
+    await _x(rt, "UPDATE sensors SET status = 'paused' WHERE id = :s", s=sid["c1"])
+
+    def by_key(page: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {r["cells"]["label"].split()[-1]: r for r in page["rows"]}
+
+    page = (await _view(admin, b, "cells")).json()
+    got = by_key(page)
+    assert got["c000"]["cell_status"] == {"channel.v": "down", "channel.w": "up"}
+    assert got["c000"]["status"] == "down"  # the row status is the sensor's, unchanged
+    assert got["c001"]["cell_status"] == {} and got["c001"]["status"] == "paused"
+    assert got["c002"]["cell_status"] == {"channel.v": "up", "channel.w": "up"}
+    assert got["cold"]["cell_status"] == {} and got["cold"]["status"] is None
+    assert got["c000"]["cells"]["channel.v"] == 20.0  # cells stay scalars
+    # the default view: only its channel column; lookup / attr / status cells never carry one
+    page = (await _view(admin, b)).json()
+    assert by_key(page)["c000"]["cell_status"] == {"channel.v": "down"}
+    assert all(set(r["cell_status"]) <= {"channel.v"} for r in page["rows"])
+
+    # dashboard view tables: a column choice keeps only its keys; a kiosk without addresses
+    # gets neither the value nor the status of the address column
+    scope = {"binding_id": b["id"]}
+    doc = {
+        "widgets": [
+            _w(
+                "all",
+                "table",
+                0,
+                {"view": {"template": "qa_views", "view": "cells", "scope": scope}},
+            ),
+            _w(
+                "some",
+                "table",
+                2,
+                {"view": {"template": "qa_views", "view": "cells", "scope": scope}},
+                columns=["label", "channel.w"],
+            ),
+        ]
+    }
+    w = await _compute(rt, doc, Principal("user", user_id=1, is_admin=True))
+    assert by_key(w["all"]["data"])["c000"]["cell_status"] == {
+        "channel.v": "down",
+        "channel.w": "up",
+    }
+    assert by_key(w["some"]["data"])["c000"]["cell_status"] == {"channel.w": "up"}
+    kiosk = Principal.for_kiosk(screen_id=1, scope_group_id=root, show_addresses=False)
+    k = await _compute(rt, doc, kiosk)
+    row = by_key(k["all"]["data"])["c000"]
+    assert row["cells"]["channel.w"] is None and row["cell_status"] == {"channel.v": "down"}
+    assert by_key(k["some"]["data"])["c000"]["cell_status"] == {}
 
 
 @requires_db

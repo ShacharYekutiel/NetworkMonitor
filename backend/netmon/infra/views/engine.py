@@ -7,11 +7,16 @@ inside a group subtree — the callers choose the bindings, this module only eva
 - **Columns.** `label`, `key`, `status` / `since` (the instance sensor's status and last status
   change; null for a row without a sensor), `device` (the device name — never the host),
   `attr.<a>` (the instance attribute), `channel.<k>` (the instance sensor's
-  `sensor_channels.last_value`), `lookup.label` / `lookup.attr.<a>` (the one lookup into another
+  `sensor_channels.last_value`; its stored `status` in the row's `cell_status`, IT-X12),
+  `lookup.label` / `lookup.attr.<a>` (the one lookup into another
   set of the same binding: this row's attribute `lookup.key` equals the other row's `lookup.on`,
   an attribute or `key`; the first match by instance id). A column flagged `address` is blanked
   (null) for a principal that hides addresses (kiosk screens without `show_addresses`), and is
   then neither searchable nor sortable (the sort falls back to `label`).
+- **Cell status (IT-X12).** `rows[].cell_status`: `channel.<k>` column -> that channel's stored
+  status, only while the row's instance sensor is up / warning / down (a paused / unknown /
+  unreachable sensor's row status already says why) and the cell is not blanked; read with the
+  channel values (no extra statement). Lookup and attribute cells never carry one.
 - **Bounded.** A page costs a fixed number of statements whatever the set size: one count
   (stopped at `max_rows` + 1), one page query (instances ⋈ sets ⋈ devices ⟕ sensors, and the
   channel of a `channel.*` sort), one read of the page's channel values, one hash-join read of
@@ -64,6 +69,8 @@ LIMIT_DEFAULT = 25
 Q_MAX = 200
 # "desc" = problems first (as the dashboard tables' status column)
 STATUS_RANK = {"down": 5, "unreachable": 4, "warning": 3, "unknown": 2, "paused": 1, "up": 0}
+CELL_STATUS_ROW = ("up", "warning", "down")  # row statuses whose channel cells carry a status
+CELL_STATUSES = ("up", "warning", "down", "unknown")  # api.md ViewPage cell_status values
 
 I = InfraInstance  # noqa: E741 - the table alias of every query here
 ST = InfraInstanceSet
@@ -382,14 +389,22 @@ async def evaluate(
     chan_keys = [c["field"][len("channel.") :] for c in cols if c["field"].startswith("channel.")]
     sensor_ids = sorted({r.sensor_id for r in rows if r.sensor_id is not None})
     chans: dict[tuple[int, str], float | None] = {}
+    chan_status: dict[tuple[int, str], str] = {}
     if chan_keys and sensor_ids:
         res = await session.execute(
-            select(SensorChannel.sensor_id, SensorChannel.key, SensorChannel.last_value).where(
+            select(
+                SensorChannel.sensor_id,
+                SensorChannel.key,
+                SensorChannel.last_value,
+                SensorChannel.status,
+            ).where(
                 _in(SensorChannel.sensor_id, sensor_ids, Integer),
                 _in(SensorChannel.key, chan_keys, Text),
             )
         )
-        chans = {(r.sensor_id, r.key): r.last_value for r in res}
+        for r in res:
+            chans[(r.sensor_id, r.key)] = r.last_value
+            chan_status[(r.sensor_id, r.key)] = r.status
     lookups = await _lookup(session, view, rows, cols)
 
     lookup_key = (view.get("lookup") or {}).get("key")
@@ -398,6 +413,8 @@ async def evaluate(
         attrs = r.attributes or {}
         other = lookups.get((r.binding_id, text_of(attrs.get(lookup_key)))) if lookup_key else None
         cells: dict[str, Any] = {}
+        cell_status: dict[str, str] = {}
+        with_status = r.sensor_id is not None and r.status in CELL_STATUS_ROW
         for c in cols:
             f = c["field"]
             if f in hidden:
@@ -416,6 +433,9 @@ async def evaluate(
                 cells[f] = attrs.get(f[len("attr.") :])
             elif f.startswith("channel."):
                 cells[f] = chans.get((r.sensor_id, f[len("channel.") :])) if r.sensor_id else None
+                st = chan_status.get((r.sensor_id, f[len("channel.") :])) if with_status else None
+                if st in CELL_STATUSES:
+                    cell_status[f] = st
             elif f == "lookup.label":
                 cells[f] = other["label"] if other else None
             elif f.startswith("lookup.attr."):
@@ -430,6 +450,7 @@ async def evaluate(
                 "cells": cells,
                 "status": r.status if r.sensor_id is not None else None,
                 "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
+                "cell_status": cell_status,
             }
         )
     nxt = prv = None
