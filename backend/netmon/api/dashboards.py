@@ -42,8 +42,8 @@ _CATEGORY = {"builtin": 0, "personal": 1, "team": 2, "shared": 3}
 
 # ---------------------------------------------------------------- helpers
 def _teams_on(rt: Any) -> bool:
-    """[teams-T] feature `teams` (absent until task T-B2 registers it: then always OFF)."""
-    return "teams" in FEATURES and bool(rt.features.enabled("teams"))
+    """[teams-T] feature `user_teams` (absent until task T-B2 registers it: then always OFF)."""
+    return "user_teams" in FEATURES and bool(rt.features.enabled("user_teams"))
 
 
 def _not_found() -> ApiError:
@@ -119,7 +119,7 @@ async def _target_owner(
         _limit(n, limits, "dashboards_max_per_user")
         return viewer.user_id, None
     if not _teams_on(rt):
-        raise feature_error("teams")
+        raise feature_error("user_teams")
     if owner.team_id is None:
         raise _invalid((*loc, "team_id"), "required for a team owner")
     exists = (

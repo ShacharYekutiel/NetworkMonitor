@@ -1,9 +1,10 @@
 """[dash-D1] / [teams-T] D1-B9: the infrastructure keys of `PUT /api/settings`.
 
 `InfraSettingsPut` is mixed into `SettingsPut`. The two toggles are written by the existing feature
-loop of `api/settings.py` (it iterates the feature registry, so `feature_teams_enabled` takes
-effect only once the `teams` feature is registered by T-B2; until then it is ignored exactly as
-today). The [dash-D1] limit keys (data-model § [dash-D1] Limits) are written by `put_limits`, the
+loop of `api/settings.py` (it iterates the feature registry, so `feature_user_teams_enabled`
+takes effect only once the `user_teams` feature is registered by T-B2; until then it is ignored).
+The legacy 2b-3 key `feature_teams_enabled` is not a field: it stays ignored like any unknown key.
+The [dash-D1] limit keys (data-model § [dash-D1] Limits) are written by `put_limits`, the
 one call in `api/settings.py`. Ranges: `services.settings.DASHBOARD_LIMITS` (one source)."""
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ def _limit(key: str) -> Any:
 
 class InfraSettingsPut(BaseModel):
     feature_dashboards_enabled: bool | None = None
-    feature_teams_enabled: bool | None = None
+    feature_user_teams_enabled: bool | None = None  # [teams-T] (not the legacy 2b-3 key)
     dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
     dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
     dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")

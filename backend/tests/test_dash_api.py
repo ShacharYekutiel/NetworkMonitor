@@ -504,14 +504,14 @@ async def test_team_paths_wait_for_the_teams_feature(
     assert r.status_code == 409
     assert r.json()["error"] == {
         "code": "feature_disabled",
-        "message": "The feature teams is turned off",
-        "details": [{"feature": "teams"}],
+        "message": "The feature user_teams is turned off",
+        "details": [{"feature": "user_teams"}],
     }
     d = await _create(admin)
     r = await admin.patch(
         f"/api/dashboards/{d['id']}", json={"owner": {"kind": "team", "team_id": tid}}
     )
-    assert r.status_code == 409 and r.json()["error"]["details"] == [{"feature": "teams"}]
+    assert r.status_code == 409 and r.json()["error"]["details"] == [{"feature": "user_teams"}]
     r = await admin.post(
         f"/api/dashboards/{d['id']}/duplicate", json={"owner": {"kind": "team", "team_id": tid}}
     )

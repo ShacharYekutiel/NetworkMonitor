@@ -84,13 +84,20 @@ async def test_ws_limit_reaches_the_socket_reader(rt: Runtime, admin: httpx.Asyn
     await admin.put("/api/settings", json={"ws_subscription_max_ids": 5000})
 
 
-async def test_teams_toggle_before_t_b2_is_ignored_as_today(admin: httpx.AsyncClient) -> None:
-    """Until the `teams` feature is registered (T-B2) the key is accepted and ignored, exactly
-    as the 2b-3 legacy key is today (not stored, not returned)."""
-    if "teams" in FEATURES:
-        pytest.skip("teams registered: covered by tests/test_teams_api.py")
+async def test_legacy_teams_key_is_ignored(admin: httpx.AsyncClient) -> None:
+    """[teams-T] the 2b-3 Teams-channel toggle key is never the teams feature: accepted and
+    ignored (not stored, not returned), whatever the registry holds."""
     r = await admin.put("/api/settings", json={"feature_teams_enabled": True})
     assert r.status_code == 200 and "feature_teams_enabled" not in r.json()
+    if "user_teams" in FEATURES:
+        assert r.json()["feature_user_teams_enabled"] is False
+
+
+async def test_user_teams_toggle_before_t_b2_is_ignored(admin: httpx.AsyncClient) -> None:
+    if "user_teams" in FEATURES:
+        pytest.skip("user_teams registered: covered by tests/test_teams_api.py")
+    r = await admin.put("/api/settings", json={"feature_user_teams_enabled": True})
+    assert r.status_code == 200 and "feature_user_teams_enabled" not in r.json()
 
 
 async def test_viewer_cannot_write(viewer: httpx.AsyncClient) -> None:
