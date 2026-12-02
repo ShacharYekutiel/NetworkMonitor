@@ -4804,3 +4804,109 @@ BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the he
 link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
 (≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
 as every alert message.
+
+## [1.8.1] Release 1.8.1 contract (security hardening)
+
+Additive unless marked **changed**. Every protection is on by default and has an off switch (a setting, a request
+field, or — where a setting cannot work because nobody is logged in yet — an environment variable). Behaviour
+changes and what to check after upgrading: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+### [1.8.1] Errors
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_value` | a request value the database cannot hold (a NUL character in a text, a number out of range, …), and any NUL character (`%00`) in the URL path or query. Before 1.8.1: `500` |
+| 403 | `setup_token_invalid` | `POST /api/setup` without the right one-time setup token; `details: [{loc: ["body","setup_token"]}]` |
+| 413 | `payload_too_large` | request body above the size limit (`NETMON_MAX_BODY_BYTES`, default 2 MiB); answered before authentication, the body is not read |
+| 422 | `secret_required` | a connection test would send a stored secret to a target that does not use it; `details[].loc` names each secret to enter (`["body","credentials","community"]`, `["body","ldap","bind_password"]`, …) |
+
+### [1.8.1] Order of checks — **changed**
+- Authentication comes before the feature state: an endpoint of a feature that is OFF answers an anonymous caller
+  `401 unauthenticated` (was `409 feature_disabled`); a signed-in caller still gets `409 feature_disabled`. Public
+  endpoints (login, setup, health, `GET /api/settings/public`, the SSO sign-in flows, the kiosk view) are unchanged.
+- `GET /api/docs` (Swagger UI) and `GET /api/openapi.json` need a login (any role): `401` otherwise. ReDoc is not
+  served (`404`).
+- No `server` response header. WebSocket frames from the browser are limited to 64 KiB.
+
+### [1.8.1] Request body size
+Every request with a body larger than `NETMON_MAX_BODY_BYTES` (bytes; default `2097152`; `0` = no limit) is answered
+`413 payload_too_large`. A declared `Content-Length` above the limit is refused before the body is read; a chunked
+body is refused as soon as the limit is crossed. An invalid `Content-Length` → `400 bad_request`. No endpoint needs
+more (the keytab and certificate uploads keep their own 64 KiB limits).
+
+### [1.8.1] Setup — **changed**
+`GET /api/setup/status` → `{ "setup_required": boolean, "setup_token_required": boolean }`.
+
+`POST /api/setup` gains `setup_token: string | null` (≤ 256). While `setup_token_required` is true the token must
+match the one-time setup token: the server creates it at startup while no user exists, prints it once in the server
+log and stores it in the file `setup-token` in the data directory (owner-only); it is deleted after the setup.
+Missing / wrong → `403 setup_token_invalid` (10 wrong tokens per 5 minutes per address → `429 rate_limited`).
+Off switch for automated installations: `NETMON_SETUP_TOKEN_REQUIRED=0`; `NETMON_SETUP_TOKEN=<value>` presets a
+known token instead (then it is not printed or written). Order: `409 setup_already_done` first, then the token.
+
+### [1.8.1] Auth — **changed**
+- `POST /api/auth/change-password` gains `revoke_api_tokens: boolean` (default **true**): the new password also
+  revokes every active API token of the user. Audit: one `api_token.revoke` row per token with
+  `changes.reason = [null, "password_change"]`; the `user.update` row carries `api_tokens_revoked: [null, n]`.
+- `POST /api/auth/logout` with `{ "everywhere": true }` gains `revoke_api_tokens` (default **true**, reason
+  `logout_everywhere`; the `auth.logout` row carries `api_tokens_revoked`). A plain logout (this browser) never
+  touches API tokens.
+- `PATCH /api/users/{id}` with `password` (admin reset) gains `revoke_api_tokens` (default **true**, reason
+  `password_reset`).
+- `POST /api/auth/login`: per user name, across all addresses: after `login_user_slowdown_after` failed password
+  logins for that name in 15 minutes, attempts for it are answered one at a time, each after a delay that doubles
+  from 1 s to 10 s. Never a lockout: the right password still signs in, and the answers are identical for an existing
+  and an unknown user name. More than 20 waiting attempts for one name → `429 rate_limited` at once (the same body as
+  the other throttles). A successful login clears the name's counter.
+
+### [1.8.1] Settings
+`GET /api/settings` returns, `PUT /api/settings` accepts (admin):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | failed logins per user name (any address) in 15 min before the slowdown; `0` = off |
+| `ingest_unknown_sources` | `"store"` \| `"drop"` | **changed**: `"drop"` for a new installation | syslog / traps from an address that is not a device. An upgraded installation keeps `"store"` (migration 0028). The Unknown sources page still lists dropped senders, so one can be assigned to a device. |
+| `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
+
+### [1.8.1] Egress filter — **changed**
+The filter of [1.4.1] now also applies to the SMTP server, the Active Directory servers, the SIEM / syslog / trap
+forwarding targets and the Telegram Bot API base: the name is resolved once, every address is checked and the
+connection goes to the checked address (TLS still verifies the configured name). Additionally blocked everywhere:
+`0.0.0.0/8`, `fd00:ec2::254`, and IPv6 forms of a blocked IPv4 address (`::ffff:a.b.c.d`, NAT64 `64:ff9b::/96` and
+`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo, `::a.b.c.d`). Private ranges stay allowed; monitoring checks of devices
+are not filtered. Failures: SMTP `502 smtp_error`, SIEM test `502 forward_error`, AD test a server row with the
+message, Telegram `502 telegram_error`, each with the `Blocked target: …` text; the send log classifies them as
+`egress_blocked`.
+
+### [1.8.1] Connection tests with stored secrets — **changed**
+- `POST /api/connection-profiles/{id}/test` (every kind): the profile's stored secrets are used only when the target is
+  a `device_id` whose device or one of its groups references the profile for that kind. For a typed `host`, or a
+  device outside the profile's use, every secret the test would send (SNMP v1/v2c `community`; v3 `v3_auth_key` /
+  `v3_priv_key`; SSH `password`, `private_key`, `passphrase`, `enable_password` that are set) must be entered in
+  `credentials` in the same request, else `422 secret_required`. Nothing is sent before this check.
+  `POST /api/connection-profiles/test` (unsaved profile) is unchanged: it never uses a stored secret.
+- `POST /api/ldap/test` and `/api/ldap/test-user`: a test whose `ldap` object changes `servers`, `domain`, `security`
+  or `tls_verify` must carry `bind_password`, else `422 secret_required` (`loc: ["body","ldap","bind_password"]`).
+
+### [1.8.1] Webhook channel secrets — **changed**
+`config.url` and the values of `config.headers` are write-only, like the Teams URL. Responses:
+
+```ts
+type WebhookConfigOut = {
+  url: null; url_set: boolean; url_host: string | null;   // host only
+  headers: Record<string, null>; headers_set: boolean;    // header names, never values
+  verify_tls: boolean; timeout_s: number;
+};
+```
+Requests: `url` omitted / null keeps the stored URL (required when creating); `headers` omitted / null keeps all; a
+`headers` object replaces the set of headers, where a `null` value keeps that header's stored value (a new header
+needs a value: `422`). `url_set`, `url_host`, `headers_set` are ignored on input.
+
+### [1.8.1] HTTP sensor URL — **changed**
+For a non-admin (viewer, or a viewer-role API token) every sensor `config.url` of an `http` sensor is returned with
+its secret parts replaced by `***`: the user info (`https://***@host/…`) and the value of any query / fragment
+parameter whose name looks like a credential (token, key, secret, pass, auth, sig, session, code, …) or whose value
+looks like one (16+ token characters). Admins see the full URL. Status messages and event texts of HTTP checks never
+contain these parts (for anyone).
+
+### [1.8.1] Unchanged on purpose
+CSRF checks for mutating requests without an `Origin` header (decided: no change).

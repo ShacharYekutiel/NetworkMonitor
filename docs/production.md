@@ -557,6 +557,22 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.8.1] Upgrade and rollback (security hardening)
+
+Full list of behaviour changes, defaults and off switches: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+- **Migration `0028`** (no schema change, seconds): an existing installation keeps storing syslog / traps from unknown
+  sources; *Allow targets on this server (loopback)* is turned on when the SMTP server, an AD server or a SIEM target
+  is on this server (logged); the plaintext copies of encrypted secrets are removed.
+- **Deploy.** As usual (the pre-deploy dump is taken because the app image changes). No new environment variable is
+  needed in `compose.yaml`: the defaults apply (`NETMON_MAX_BODY_BYTES` 2 MiB; the setup token only matters before the
+  first administrator exists).
+- **Verify.** `sudo ./ops/status.sh` (1.8.1, healthy); in `docker compose logs netmon` no "blocked by the egress
+  filter" warning, or only for targets you expect; *Send test email*, the AD test and the SIEM test once.
+- **Rollback to 1.8.0: fully reversible** by reverting `release.env` only. 1.8.0 starts on the 0028 database without
+  migrating and reads the encrypted secrets and the settings rows as 1.8.1 left them (stored unknown-source policy,
+  loopback setting). A rollback further back than 1.4.2 needs `netmon secrets restore-plaintext` first.
+
 ## [1.8.0] Upgrade and rollback (read before deploying)
 
 1.8.0 = 1.7.0 (section below) + per-device alert grouping with pending-notification visibility, and "existing

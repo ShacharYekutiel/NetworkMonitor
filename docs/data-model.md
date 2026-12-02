@@ -6240,3 +6240,48 @@ One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report`
 Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
 `detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
 the log.
+
+## [1.8.1] Security hardening: settings and migration `0028`
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | `netmon.services.security`; failed password logins per user name (any address) in 15 min before attempts for it are slowed down (one at a time, 1 s doubling to 10 s); `0` = off. In memory (one process), like the other login throttles. |
+| `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing) |
+| `egress_allow_loopback` | bool | `false` | unchanged default; now also covers SMTP, AD, SIEM targets and the Telegram API base |
+| `secrets_plaintext_removed` | bool | `true` after 0028 | `true` = every secret is stored encrypted only (the default from 1.8.1); `false` only after `netmon secrets restore-plaintext` |
+
+### Process settings (environment / `netmon.env`)
+| Variable | Default | Notes |
+|---|---|---|
+| `NETMON_MAX_BODY_BYTES` | `2097152` | request body limit in bytes, `0` = none (`netmon.util.bodylimit`) |
+| `NETMON_SETUP_TOKEN_REQUIRED` | `true` | the first-admin setup needs the one-time setup token (`netmon.services.setup_token`) |
+| `NETMON_SETUP_TOKEN` | unset | presets the setup token (automated installations); not printed, not written |
+
+### Files
+`${NETMON_DATA_DIR}/setup-token`: the one-time setup token (one line, owner-only permissions; on Windows the same
+ACL as `secret.key`). Exists only while no user exists and the token is required; deleted by the setup (and at a
+start that finds users).
+
+### Secrets at rest — **changed**
+From 1.8.1 every secret listed in [1.4.2] Secrets at rest is stored **encrypted only** (`<field>_enc`, or
+`{"_sealed": …}` for the non-object values); the plaintext copy that 1.4.2 – 1.8.0 kept for a rollback to 1.4.1 is
+gone. `netmon secrets restore-plaintext` brings the copies back on purpose (required before a rollback to 1.4.1 only),
+`netmon secrets remove-plaintext` removes them again; the server re-synchronises the stored form at every start
+(`secrets_plaintext_removed`). Webhook channels: `url` and `headers` (as before, encrypted) are now also write-only
+in the API.
+
+### Migration `0028`
+File `backend/netmon/migrations/versions/0028_security_181.py`, `revision = "0028"`, `down_revision = "0027"`. No
+schema change; plain SQL / Python on `settings` and the secret columns, the same in both database modes. Idempotent.
+
+`upgrade()`:
+1. An **existing installation** (`users` has a row): `ingest_unknown_sources = "store"` inserted when the row is
+   missing (an explicit value is kept); when the SMTP server, an AD server (`ldap.servers`) or a SIEM target
+   (`siem_targets[].host`) is on this server (`localhost`, a loopback literal, or a name that resolves to loopback
+   within 3 s) and `egress_allow_loopback` is not already true, it is set to `true` and the targets are logged.
+   A new installation gets no rows (the code defaults apply).
+2. `secretbox.transform_all(keep_plaintext=False)`: every plaintext copy removed (needs `secret.key` only when a row
+   holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.
+
+`downgrade()`: nothing (1.8.0 reads the encrypted copies and honours the rows as written).
