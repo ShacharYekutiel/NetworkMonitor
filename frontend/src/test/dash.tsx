@@ -47,7 +47,7 @@ export function dashRoutes(
         status: 200,
         body: {
           default_language: opts.lang ?? 'en',
-          features: { dashboards: !!opts.dashboards, teams: !!opts.teams },
+          features: { dashboards: !!opts.dashboards, user_teams: !!opts.teams },
         },
       };
     return more?.(method, url, body);

@@ -121,7 +121,9 @@ describe('[teams-T] Teams tab', () => {
     expect(rows[1]).toHaveTextContent('Active Directory / LDAP group');
     expect(rows[1]).toHaveTextContent('Dashboards: 3');
     expect(rows[1]).toHaveTextContent('Directory group not found');
-    expect(screen.getByRole('tab', { name: 'Teams' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tab', { name: 'User teams' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
     fireEvent.click(screen.getByRole('tab', { name: 'Users' }));
     expect(await screen.findAllByTestId('user-row')).toHaveLength(2);
   });
@@ -258,7 +260,7 @@ describe('[teams-T] Teams tab', () => {
     await i18n.changeLanguage('he');
     setup({ on: true, lang: 'he' });
     page();
-    expect(await screen.findByRole('tab', { name: 'צוותים' })).toBeInTheDocument();
+    expect(await screen.findByRole('tab', { name: 'צוותי משתמשים' })).toBeInTheDocument();
     expect((await screen.findAllByTestId('team-row'))[1]).toHaveTextContent('לוחות: 3');
   });
 });

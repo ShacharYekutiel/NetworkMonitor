@@ -26,12 +26,20 @@ function setup(saved: (b: unknown) => { status: number; body?: unknown }) {
 
 describe('[dash-D1] infra feature switches', () => {
   it('its own list; never in the network FEATURE_NAMES', () => {
-    expect([...INFRA_FEATURE_NAMES]).toEqual(['dashboards', 'teams']);
+    expect([...INFRA_FEATURE_NAMES]).toEqual(['dashboards', 'user_teams']);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
-    expect(infraFeaturesFromSettings({})).toEqual({ dashboards: false, teams: false });
+    expect(infraFeaturesFromSettings({})).toEqual({ dashboards: false, user_teams: false });
+    // the legacy key of the former Microsoft Teams channel toggle is never read
+    expect(infraFeaturesFromSettings({ feature_teams_enabled: true })).toEqual({
+      dashboards: false,
+      user_teams: false,
+    });
     expect(
-      infraFeaturesFromSettings({ feature_dashboards_enabled: true, feature_teams_enabled: 'yes' }),
-    ).toEqual({ dashboards: true, teams: false });
+      infraFeaturesFromSettings({
+        feature_dashboards_enabled: true,
+        feature_user_teams_enabled: 'yes',
+      }),
+    ).toEqual({ dashboards: true, user_teams: false });
   });
 
   it('both switches OFF by default; a switch PUTs its key', async () => {
@@ -43,7 +51,7 @@ describe('[dash-D1] infra feature switches', () => {
     );
     expect(screen.getByText('Infrastructure and dashboards')).toBeInTheDocument();
     const sw = screen.getAllByRole('switch');
-    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Dashboards', 'Teams']);
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Dashboards', 'User teams']);
     expect(sw.map((s) => s.getAttribute('aria-checked'))).toEqual(['false', 'false']);
     fireEvent.click(sw[0]);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
@@ -59,15 +67,19 @@ describe('[dash-D1] infra feature switches', () => {
     }));
     render(
       <DashWrap>
-        <InfraFeatureSection settings={{ feature_teams_enabled: true } as unknown as Settings} />
+        <InfraFeatureSection
+          settings={{ feature_user_teams_enabled: true } as unknown as Settings}
+        />
       </DashWrap>,
     );
-    const row = document.querySelector('[data-feature="teams"]') as HTMLElement;
+    const row = document.querySelector('[data-feature="user_teams"]') as HTMLElement;
     const sw = within(row).getByRole('switch');
     expect(sw.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(sw);
     await waitFor(() => expect(within(row).getByRole('alert')).toBeInTheDocument());
-    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ feature_teams_enabled: false });
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      feature_user_teams_enabled: false,
+    });
   });
 
   it('in Hebrew', async () => {
@@ -81,7 +93,7 @@ describe('[dash-D1] infra feature switches', () => {
     expect(screen.getByText('תשתיות ולוחות מחוונים')).toBeInTheDocument();
     expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
       'לוחות מחוונים',
-      'צוותים',
+      'צוותי משתמשים',
     ]);
   });
 });

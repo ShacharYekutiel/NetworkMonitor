@@ -347,7 +347,7 @@
       "team": "Team: {{name}}",
       "teamEdit": "Team members may edit",
       "create": "Create",
-      "noTeams": "Team dashboards need the Teams feature and a team you belong to."
+      "noTeams": "Team dashboards need the User teams feature and a user team you belong to."
     },
     "vmenu": {
       "open": "More actions",
@@ -423,22 +423,22 @@
     "intro": "Features of infrastructure monitoring. Each is off by default; turning one off keeps its data.",
     "name": {
       "dashboards": "Dashboards",
-      "teams": "Teams"
+      "user_teams": "User teams"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
-      "teams": "Group users into teams (by hand or from directory groups) so that teams can own and share dashboards. Teams grant no permissions."
+      "user_teams": "Group users into teams (by hand or from directory groups) so teams can own and share dashboards. Not related to Microsoft Teams notifications; grants no permissions."
     }
   },
   "teams": {
     "tab": {
       "users": "Users",
-      "teams": "Teams"
+      "teams": "User teams"
     },
-    "title": "Teams",
-    "intro": "Teams group users so that a team can own and share dashboards. A team grants no permissions.",
-    "add": "New team",
-    "none": "No teams yet.",
+    "title": "User teams",
+    "intro": "User teams group users so that a team can own and share dashboards. Not related to Microsoft Teams notifications; a team grants no permissions.",
+    "add": "New user team",
+    "none": "No user teams yet.",
     "members": "Members: {{count}}",
     "dashboards": "Dashboards: {{count}}",
     "source": {
@@ -448,8 +448,8 @@
     },
     "missing": "Directory group not found — save the team again to re-bind it",
     "form": {
-      "new": "New team",
-      "edit": "Team: {{name}}",
+      "new": "New user team",
+      "edit": "User team: {{name}}",
       "name": "Name",
       "description": "Description",
       "source": "Members come from",

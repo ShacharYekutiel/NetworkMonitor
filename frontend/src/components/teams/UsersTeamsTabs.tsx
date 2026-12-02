@@ -8,7 +8,7 @@ import { SegmentedControl } from '../ui';
 export type UsersTab = 'users' | 'teams';
 
 export function useUsersTab(): [UsersTab, (t: UsersTab) => void, boolean] {
-  const on = useInfraFeature('teams').on;
+  const on = useInfraFeature('user_teams').on;
   const [params, setParams] = useSearchParams();
   const tab: UsersTab = on && params.get('tab') === 'teams' ? 'teams' : 'users';
   const set = (t: UsersTab) => {
