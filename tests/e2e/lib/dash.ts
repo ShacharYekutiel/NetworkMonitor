@@ -3,8 +3,9 @@
 // inventory on the HTTP simulator, and the "today" model of the home page and the ☰ menu that the
 // OFF-is-today and Overview-parity specs compare the UI against (structure, texts, counts, order).
 import { expect, type Page } from '@playwright/test';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execSync } from 'node:child_process';
+import { existsSync, mkdirSync as mkdirSync2, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { Api, HTTP_TARGET_URL, defaultGroupId, getPrefs, setPrefs, uid } from './helpers';
 
 // ---------------------------------------------------------------- toggles (data-model § [teams-T],
@@ -367,11 +368,12 @@ export function socketFiltered(log: WsLog): boolean {
   return on;
 }
 
-/** A value-only `sensor.update` (status unchanged, no acknowledgement) of `sensorId` received after `from`. */
+/**
+ * Value `sensor.update` frames (status unchanged) of `sensorId` received after `from`. (The poller's frames
+ * always carry the `acknowledged` key — 1.8.0 behaviour of poller/processor.py — so it is not used here.)
+ */
 export function valueFrames(log: WsLog, sensorId: number, from = 0): any[] {
-  return log.received
-    .slice(from)
-    .filter((m) => m.type === 'sensor.update' && m.data?.id === sensorId && !m.data?.status_changed && !('acknowledged' in (m.data ?? {})));
+  return log.received.slice(from).filter((m) => m.type === 'sensor.update' && m.data?.id === sensorId && !m.data?.status_changed);
 }
 
 // ---------------------------------------------------------------- screenshot comparison (no baseline files)
@@ -403,4 +405,76 @@ export function pngDiff(a: Buffer, b: Buffer, channel = 40): { ratio: number; co
       }
     }
   return { ratio: count / (pa.width * pa.height), count, size: [pa.width, pa.height], box: count ? [x0, y0, x1, y1] : null };
+}
+
+// ---------------------------------------------------------------- the 1.8.0 SPA on the same backend
+// "OFF is today" by direct comparison: the frontend of the branch point with main (git merge-base of HEAD
+// and INFRA_BASE_REF, default origin/main) is built once per run (vite, the shared node_modules, no install)
+// and served to a page through request interception, against the same backend and data as this build.
+
+const REPO = join(__dirname, '..', '..', '..');
+let baseDist: string | null = null;
+
+export function baseSpaDist(): string {
+  if (baseDist) return baseDist;
+  const ref = process.env.INFRA_BASE_REF ?? 'origin/main';
+  const sha = execSync(`git -C "${REPO}" merge-base HEAD ${ref}`, { encoding: 'utf8' }).trim();
+  const root = join(__dirname, '..', 'test-results', `base-spa-${sha.slice(0, 10)}`);
+  const dist = join(root, 'frontend', 'dist');
+  if (!existsSync(join(dist, 'index.html'))) {
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync2(root, { recursive: true });
+    execSync(`git -C "${REPO}" archive ${sha} frontend | tar -x -C "${root}"`, { stdio: 'pipe' });
+    symlinkSync(join(REPO, 'frontend', 'node_modules'), join(root, 'frontend', 'node_modules'));
+    execSync('npx vite build --logLevel error', { cwd: join(root, 'frontend'), stdio: 'pipe', timeout: 600_000 });
+  }
+  baseDist = dist;
+  return dist;
+}
+
+const MIME: Record<string, string> = {
+  '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json',
+};
+
+/** Serves the 1.8.0 SPA to `page` (API and WebSocket still go to the real backend). */
+export async function useBaseSpa(page: Page): Promise<void> {
+  const dist = baseSpaDist();
+  await page.route(
+    (url) => !/^\/(api|ws)(\/|$)/.test(url.pathname),
+    async (route) => {
+      const p = new URL(route.request().url()).pathname;
+      const file = join(dist, decodeURIComponent(p));
+      const isFile = p !== '/' && existsSync(file) && extname(file) !== '';
+      const target = isFile ? file : join(dist, 'index.html');
+      await route.fulfill({ status: 200, body: readFileSync(target), contentType: MIME[extname(target)] ?? 'application/octet-stream' });
+    },
+  );
+}
+
+/** Visible texts, link targets and control names of the page body in document order (times folded). */
+export async function bodyDump(page: Page, exclude: string[] = [], root = 'main'): Promise<string[]> {
+  return page.locator(root).first().evaluate((main, excl) => {
+    const out: string[] = [];
+    // an excluded element takes its whole card (<section>) with it
+    const skip = new Set(excl.flatMap((sel) => [...main.querySelectorAll(sel)].map((e) => e.closest('section') ?? e)));
+    const fold = (t: string) => t.replace(/\d{1,2}:\d{2}(:\d{2})?/g, '<t>').replace(/\d+(\.\d+)?\s?(ms|s|m|h|d|sec|min)\b/g, '<dur>');
+    const walk = (el: Element) => {
+      if (skip.has(el)) return;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') return;
+      if (el.tagName === 'A') out.push(`a:${el.getAttribute('href')}`);
+      if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'switch' || el.getAttribute('role') === 'tab')
+        out.push(`${el.tagName.toLowerCase()}[${el.getAttribute('role') ?? ''}]:${el.getAttribute('aria-label') ?? ''}:${el.getAttribute('aria-checked') ?? el.getAttribute('aria-selected') ?? ''}`);
+      if (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') out.push(`${el.tagName.toLowerCase()}:${(el as HTMLInputElement).name || el.getAttribute('aria-label') || ''}`);
+      for (const n of el.childNodes) {
+        if (n.nodeType === 3) {
+          const t = fold((n.textContent ?? '').replace(/\s+/g, ' ').trim());
+          if (t) out.push(t);
+        } else if (n.nodeType === 1) walk(n as Element);
+      }
+    };
+    walk(main);
+    return out;
+  }, exclude);
 }
