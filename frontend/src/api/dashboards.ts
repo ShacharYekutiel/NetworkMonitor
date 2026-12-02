@@ -479,6 +479,15 @@ export const dashApi = {
     api.post<DashboardImportPreview>('/dashboards/import', body),
   importApply: (body: Extract<DashboardImportRequest, { dry_run: false }>) =>
     api.post<Dashboard>('/dashboards/import', body),
+  /** User delete with the dashboards choice (api.md § [dash-D1], shared `DELETE /api/users/{id}`). */
+  deleteUser: (
+    id: number,
+    choice:
+      | { dashboards: 'delete' }
+      | { dashboards: 'transfer'; to_user_id?: number; to_team_id?: number },
+  ) => api.del(`/users/${id}`, choice),
+  /** [teams-T] every team (admins; `409 feature_disabled` while `teams` is OFF) */
+  teams: () => api.get<{ items: TeamRef[] }>('/teams'),
   /** [teams-T] the caller's teams (`{"items": []}` while `teams` is OFF) */
   teamsMine: () => api.get<{ items: TeamRef[] }>('/teams/mine'),
 };

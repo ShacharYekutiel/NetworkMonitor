@@ -2,19 +2,12 @@
 // `dashboards/*` inside the app shell; every route shows the feature-off page while `dashboards`
 // is OFF. `/` is `HomeRoute` (today's page while OFF).
 import { Route, Routes } from 'react-router';
-import { PageHeader } from '../../components/ui';
 import { DashGate } from './DashFeatureOff';
 import { DashboardViewPage, HomeDashboard, TodayHome } from './DashboardView';
 import { DashboardEditorPage } from './DashboardEditor';
 import { DashboardList, NewDashboardPage } from './DashboardList';
+import { ImportWizard } from './ImportWizard';
 import { useInfraFeature } from '../../hooks/infraFeatures';
-import { useInfraT } from '../../i18n/infra';
-
-/** Until the list / view / editor pages land (D1-F4, D1-F7, D1-F10). */
-function DashPlaceholder() {
-  const ti = useInfraT();
-  return <PageHeader title={ti('dash.title')} />;
-}
 
 export function DashRoutes() {
   return (
@@ -22,10 +15,10 @@ export function DashRoutes() {
       <Routes>
         <Route index element={<DashboardList />} />
         <Route path="new" element={<NewDashboardPage />} />
-        <Route path="import" element={<DashPlaceholder />} />
+        <Route path="import" element={<ImportWizard />} />
         <Route path=":id" element={<DashboardViewPage />} />
         <Route path=":id/edit" element={<DashboardEditorPage />} />
-        <Route path="*" element={<DashPlaceholder />} />
+        <Route path="*" element={<DashboardList />} />
       </Routes>
     </DashGate>
   );

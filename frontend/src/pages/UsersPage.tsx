@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { isApiError } from '../api/client';
+import { UserDeleteDashboards } from '../components/dash/UserDeleteDashboards';
 import { endpoints, qk, type UserInput } from '../api/endpoints';
 import type { Language, Role, User } from '../api/types';
 import { EditIcon, PlusIcon, TrashIcon } from '../components/icons';
@@ -189,6 +191,10 @@ export function UsersPage() {
       setDeleting(null);
     },
   });
+  const dashboardsChoice =
+    isApiError(del.error) && del.error.code === 'user_has_dashboards'
+      ? (del.error.details?.[0] ?? {})
+      : null;
   const items = q.data?.items ?? [];
   const admins = items.filter((u) => u.role === 'admin').length;
 
@@ -307,8 +313,20 @@ export function UsersPage() {
           del.reset();
         }}
         busy={del.isPending}
-        error={del.error}
+        error={dashboardsChoice ? null : del.error}
       />
+      {/* [dash-D1] the user owns personal dashboards: the admin chooses what happens to them */}
+      {deleting && dashboardsChoice && (
+        <UserDeleteDashboards
+          user={deleting}
+          count={Number(dashboardsChoice.count ?? 0)}
+          onDone={() => {
+            setDeleting(null);
+            del.reset();
+          }}
+          onClose={() => del.reset()}
+        />
+      )}
     </div>
   );
 }

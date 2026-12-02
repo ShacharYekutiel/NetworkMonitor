@@ -363,7 +363,46 @@
       "deleted": "The dashboard was deleted.",
       "exported": "The file was saved."
     },
-    "menu": "Dashboards"
+    "menu": "Dashboards",
+    "udel": {
+      "title": "{{name}} has personal dashboards",
+      "body": "{{name}} owns {{count}} personal dashboards. What should happen to them?",
+      "delete": "Delete them",
+      "toUser": "Give them to a user",
+      "toTeam": "Give them to a team",
+      "pickUser": "User",
+      "pickTeam": "Team",
+      "confirm": "Delete the user"
+    },
+    "imp": {
+      "title": "Import a dashboard",
+      "file": "Dashboard file (.json)",
+      "fileHint": "A file exported from NetworkMonitor.",
+      "badFile": "This is not a dashboard file (it is not valid JSON).",
+      "preview": "Preview",
+      "name": "Name",
+      "refs": "What the dashboard refers to",
+      "wanted": "In the file",
+      "match": "Here",
+      "status": {
+        "matched": "Found",
+        "ambiguous": "Several found — choose one",
+        "unresolved": "Not found"
+      },
+      "leave": "Leave unresolved (the widget shows “not found”)",
+      "warnings": "Notes",
+      "apply": "Import",
+      "applied": "The dashboard was imported.",
+      "digest": "The file changed since the preview. Preview it again.",
+      "refKind": {
+        "sensor": "Sensor",
+        "device": "Device",
+        "group": "Group",
+        "binding": "Binding"
+      },
+      "widgets": "Widgets: {{count}}",
+      "back": "Choose another file"
+    }
   },
   "features": {
     "title": "Infrastructure and dashboards",
