@@ -377,7 +377,7 @@ summary (Hebrew): [infra-monitoring-summary.he.md](infra-monitoring-summary.he.m
 | Order | Slice | Content | Toggle (OFF by default) | Real-equipment stop |
 |---|---|---|---|---|
 | from the start, in parallel | **D1 Dashboard builder** | personal / team / shared dashboards over today's sensors, built-in "Overview" = today's home page, drag to move and resize (desktop and phone), variables, import / export, kiosk rotation, server-side WebSocket subscription | `dashboards` | owner tries it on the network side |
-| from the start, in parallel | **T Teams** (membership only) | teams per scoped-permissions § 9.1: local, AD group, Entra group / app role; membership refreshed at login; team dashboards | `teams` | — |
+| from the start, in parallel | **T Teams** (membership only) | teams per scoped-permissions § 9.1: local, AD group, Entra group / app role; membership refreshed at login; team dashboards | `user_teams` | — |
 | from the start, in parallel | **F0 Foundations** | collector framework, query kinds and safety classes, service templates `schema: 2`, bindings with preview, instance sets, rollups, views, server page skeleton, template import / export, load harness. **If the measured one-server ceiling is below the design target, the owner decides before S1 starts** | five area toggles `infra_*` | — |
 | 1 | S1 VMware | vCenter / ESXi, VM list, promote, maintenance follow | `infra_virtualization` | vCenter |
 | 2 | S2 NetApp | ONTAP REST, capacity forecast | `infra_storage` | NetApp |

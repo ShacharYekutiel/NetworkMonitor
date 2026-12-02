@@ -1784,6 +1784,7 @@ New whitelisted keys (data-model § [prefs]): `infra.server.tab`, `infra.vms.fil
 | Changed by someone else (conflict) | שונה על ידי משתמש אחר |
 | Rotation (kiosk) / Seconds per dashboard | סבב / שניות לכל לוח |
 | Teams / Team members / Directory group | צוותים / חברי צוות / קבוצת מדריך (Directory) |
+| User teams (the feature toggle `user_teams`; not Microsoft Teams) | צוותי משתמשים |
 
 ---
 

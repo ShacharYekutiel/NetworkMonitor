@@ -6265,12 +6265,12 @@ permissions, on top of these two tables, without migrating them.
 | `teams` — every column exactly as § 9.1 | **created**, all columns. Used now: `name`, `description`, `source`, `directory_ref`, `directory_sid`, `last_directory_check_at`, `directory_missing`, timestamps | `outside_visibility` and `allowed_cidrs` are created with their § 9.1 defaults (`'inherit'`, `'{}'`) and are **dormant**: not in the API, never read by code. Scoped permissions starts using them with no DDL |
 | `ux_teams_name` (unique `lower(name)`) | **created** | — |
 | `team_members` — every column exactly as § 9.1 | **created** and used (`origin` `manual` / `directory`, `synced_at`) | — |
-| directory membership refresh at login (§ 5) | **built** (LDAP / Kerberos / OIDC), only while `feature_teams_enabled` | the optional periodic sync (§ 5, "later") |
+| directory membership refresh at login (§ 5) | **built** (LDAP / Kerberos / OIDC), only while `feature_user_teams_enabled` | the optional periodic sync (§ 5, "later") |
 | DN + objectSid binding, "directory group not found" badge (§ 5, § 8.1) | **built** (`directory_sid`, `directory_missing`) | — |
 | `roles`, `role_permissions`, `access_assignments`, `connection_profile_teams`, `notification_channel_teams` | **not created** | created by `00NN_scoped_access` with FKs to `teams(id)` |
 | `users.scoped_only`, `users.outside_visibility`, `api_tokens.scope_*`, `reports.owner_user_id`, `alert_rules.scope_kind/scope_id` | **not created** | scoped permissions |
 | login rule "member of any team is enough to sign in" (§ 5), `access` in `/me`, `scoped_only_feature_off` | **not built**: login still needs the admin / viewer group exactly as today | scoped permissions |
-| settings `scoped_*`, `feature_scoped_access_enabled` | **not created** | scoped permissions; `scoped_access` will declare a dependency on `teams` (`422 feature_dependency` when `teams` is OFF) |
+| settings `scoped_*`, `feature_scoped_access_enabled` | **not created** | scoped permissions; `scoped_access` will declare a dependency on `user_teams` (`422 feature_dependency` when `user_teams` is OFF) |
 
 Rule for the later work: the scoped-permissions migration must not alter or rewrite `teams` / `team_members`; it
 only adds tables and FKs. The scoped-permissions owner reviews this section (shared contract, infra-monitoring.md
@@ -6309,7 +6309,7 @@ PK `(team_id, user_id)`; index `ix_team_members_user (user_id)` (the "my teams" 
 - A deactivated user (`users.is_active = false`) keeps his rows; he is not counted as a member anywhere (lists show
   him greyed). A deleted user's rows cascade.
 
-## [teams-T] Membership refresh at login (only while `feature_teams_enabled`)
+## [teams-T] Membership refresh at login (only while `feature_user_teams_enabled`)
 
 Runs inside the existing sign-in paths after the role decision, in the same database transaction that updates the
 user row, so a sign-in never sees half a refresh. It never blocks a sign-in: any error is logged (no secrets), the
@@ -6331,8 +6331,21 @@ test → `directory_missing = true` (once; event-free; the Teams screen shows th
 
 | Key | Type | Default | Reason / meaning |
 |---|---|---|---|
-| `feature_teams_enabled` | bool | **false** | the toggle (2b-3 feature registry name `teams`) |
+| `feature_user_teams_enabled` | bool | **false** | the toggle (feature registry name `user_teams`) |
 | `teams_ldap_max_groups_per_login` | int 1–1000 | 50 | each LDAP team is one directory search during a sign-in; the cap bounds the sign-in time. Teams beyond it are refreshed on later sign-ins (rotation above) |
+
+**Why `user_teams`, not `teams`.** `feature_teams_enabled` was the 2b-3 toggle of the Microsoft Teams notification
+channel; that channel became always available and upgraded installs may still hold a row `feature_teams_enabled =
+true`, which every release ignores and never removes (§ [2b-3] above). Registering a feature named `teams` would read
+that row and switch the feature **ON at upgrade**. So the feature is named **`user_teams`** (key
+`feature_user_teams_enabled`); the old key is neither reused nor deleted (it stays ignored), and a test
+(`tests/test_infra_off.py`) upgrades a database holding `feature_teams_enabled = true` and asserts `user_teams` is OFF.
+The name also keeps the feature apart from the Teams *channel* in the UI: display name **"User teams"** /
+**"צוותי משתמשים"** (Settings › Features and the Users page tab); help text "Group users into teams (by hand or from
+directory groups) so teams can own and share dashboards. Not related to Microsoft Teams notifications; grants no
+permissions." / "קיבוץ משתמשים לצוותים (ידנית או לפי קבוצות מהמדריך) כדי שצוותים יוכלו להחזיק ולשתף לוחות מחוונים.
+אין קשר להתראות Microsoft Teams, ולא מעניק הרשאות.". Routes (`/api/teams*`), tables (`teams`, `team_members`),
+audit actions (`team.*`) and the `config.changed` entity `team` keep their names (no collision there).
 
 **Toggle OFF** (default, also after the upgrade): `/api/teams*` answer `409 feature_disabled`; no refresh at login
 (membership is frozen as stored); the Teams tab is hidden. Stored teams and members are kept, and team dashboards
@@ -6432,7 +6445,7 @@ For user U (role `admin` or `viewer`; `T(U)` = the teams with a `team_members` r
 - "Shared with everyone" makes a dashboard **readable** by every user and duplicable; it never grants edit.
 - Admins do **not** see other users' personal dashboards (privacy); they see only counts in the user-delete dialog.
 - Membership is evaluated at request time (a user removed from a team loses the team dashboards at once).
-- With `feature_teams_enabled` OFF the stored membership is used as is (frozen), so team dashboards stay readable.
+- With `feature_user_teams_enabled` OFF the stored membership is used as is (frozen), so team dashboards stay readable.
 - **A dashboard never grants data** (infra-monitoring.md § 5.3): widget data is computed with the viewer's
   principal. Today that is "everything a signed-in user can read through the API" — so in D1 two viewers see the
   same data, and an admin's widget data differs only where the existing API reveals more to admins (nothing in the D1
@@ -6611,6 +6624,12 @@ help.
 | `dashboards_chart_max_points` | 2000 (100–20 000) | points per chart series after downsampling |
 | `kiosk_rotation_max` | 20 (1–100) | dashboards in one kiosk rotation: a longer wall rotation is unreadable |
 | `ws_subscription_max_ids` | 5000 (100–100 000) | ids one WebSocket may subscribe to (memory per socket); above it the socket falls back to unfiltered |
+
+**Strict parsing** (every infrastructure-line settings key: these limits, `teams_ldap_max_groups_per_login`, the
+[infra-F0] keys, the `feature_*` toggles of `dashboards` / `user_teams` / `infra_*`): an integer key accepts only a
+JSON integer (not `true`, not `"5"`, not `1.5`) within its range; a boolean only `true` / `false`; anything else →
+`422 validation_error` (`loc: ["body", "<key>"]`), nothing applied. The network line's existing keys keep their
+current (lax) parsing — unchanged by the infra line.
 
 Lowering a limit never deletes anything: existing dashboards over the new limit keep working and can be saved only
 with fewer items (`409 dashboard_limit` / `422 too_many_widgets` name the limit and the setting).
@@ -6830,8 +6849,13 @@ assignment table ([profiles]) is unchanged and decides mode `profile`; a `node_c
 `snmp` / `ssh` and this table for other kinds; `netmon secrets rekey` and `transform_all` cover it.
 
 F0 registers one kind, **`http_api`**: `{"auth": "none" | "basic" | "bearer", "username": str | null, "password":
-secret | null, "token": secret | null, "verify_tls": true, "ca_pem": str | null}` — used by `http_get` (and by S2's
-`rest_get` login style `basic`). Test: one `GET /` (or the template's probe path) on the target with the credentials,
+secret | null, "token": secret | null, "verify_tls": true, "ca_pem": str | null, "pinned_sha256": str | null}` — used
+by `http_get` (and by S2's `rest_get` login style `basic`). **TLS for `http_get`** (task F0-08): verification comes
+from the device's effective `http_api` credential: `verify_tls` (default **true**) with the system trust store
+(`netmon.tlsutil`) plus `ca_pem` when set; `verify_tls: false` is accepted only together with `pinned_sha256` (the
+certificate's SHA-256 fingerprint, offered by the connection test's "pin this certificate"), else `422` — protection
+ON, off switch per credential with a pin (design § 8.8). No credential resolves → verification ON with the system
+trust store, no authentication. Test: one `GET /` (or the template's probe path) on the target with the credentials,
 steps `connect`, `tls`, `auth`, reported like the SSH test; nothing stored.
 
 ## [infra-F0] `infra_collection_state` and `infra_credential_backoff`
@@ -6845,7 +6869,7 @@ steps `connect`, `tls`, `auth`, reported like the SSH test; nothing stored.
 | state | text | NOT NULL `CHECK (state IN ('ok','failed','backoff','disabled'))` |
 | last_success_at, last_attempt_at | timestamptz | NULL |
 | error_step | text | NULL — `resolve`, `connect`, `tls`, `auth`, `query`, `parse` |
-| error_class | text | NULL — `timeout`, `refused`, `auth_failed`, `access_denied`, `not_present`, `tls`, `protocol`, `internal` |
+| error_class | text | NULL — `timeout`, `refused`, `auth_failed`, `no_credentials`, `access_denied`, `not_present`, `tls`, `protocol`, `internal` |
 | error | text | NULL — sanitised (≤ 300 characters; no secrets; usernames kept, passwords never) |
 | auth_failures | smallint | NOT NULL DEFAULT 0 — consecutive |
 | backoff_until | timestamptz | NULL |
@@ -6977,10 +7001,16 @@ kind, …kind fields}, …]}` (1–10 variants).
 `header X is not allowed (credentials come from the profile)`), extract: [{field, json_pointer | regex}] (1–32;
 RE2 ≤ 200), rows: json_pointer | null (a list → one row per element), expect_status: [int] (default [200])}`. Always
 to the bound device's own host; no redirects followed; response cap `infra_response_max_bytes`.
+**Credentials:** `CollectJob.credential` is `CredentialHandle | None`. For `http_get` it is the device's effective
+`http_api` credential, or `None` when none resolves (the request is sent without authentication; a `401` is then the
+query status `denied`, not an authentication failure, so it never triggers back-off). A kind that needs a credential
+(every later protocol kind) with none resolved fails the collection with `error_step: auth`, `error_class:
+no_credentials` (message "No <kind> credentials"), which does not count for back-off.
 
 **`synthetic`** (F0, harness/test only): `{rows: 1–5000, fields: 1–16, latency_ms: 0–60 000, fail_rate: 0–1,
-churn: 0–1}` — deterministic pseudo-random rows for the load harness; rejected in any file unless
-`NETMON_LOAD_HARNESS=1` — `kind synthetic is only available to the load harness`.
+churn: 0–1}` — deterministic pseudo-random rows for the load harness; rejected in **every** file (shipped, user,
+community, import) unless the process runs with `NETMON_LOAD_HARNESS=1` — `kind synthetic is only available to the
+load harness`; not listed by `GET /api/infra/kinds` either unless that variable is set.
 
 ### `sensors[]`
 
@@ -7033,6 +7063,16 @@ The **kind registry** (`netmon.infra.kinds.REGISTRY`, code) maps a kind to `{sou
 | user directory / imported | yes | `sql_query` only while `infra_user_sql_allowed` (OFF); `mgmt_cmdlet` never | only by reference to a shipped command id (`command: linux.df`); never a command text |
 | community (`templates/community`, loaded only on import) | treated as user files | | |
 
+**"Reference only"** (`user_authorable: "reference_only"`: `ssh_command`, `mgmt_cmdlet`, `wmi_method_read`): the
+operation lives in a **code-shipped list** (`netmon.infra.kinds.<kind>.CATALOG`, reviewed like code). A query of such
+a kind — in **any** file, shipped ones included — has exactly the keys `{id, kind, ref, args?, interval_s,
+timeout_s?}`: `ref` names a catalog entry (`unknown <kind> reference: X`), `args` gives values only for the typed
+parameters that entry declares (each a literal of the declared type or `{param: key}`; `unknown argument X for Y`,
+`invalid value …`); any other kind field → `unknown key: X`. The executor takes the command / cmdlet / method text,
+fixed arguments and parsing from the catalog entry; nothing in the file reaches the target except the validated
+argument values. A user file may use a reference-only kind subject to the class rules above (`mgmt_cmdlet`: never in
+user files).
+
 Deny-lists (code constants in `netmon.infra.denylist`, applied to every file and again at run time to the returned
 data; comparisons case-insensitive):
 - WMI / CIM properties: `CommandLine`; any property whose name contains `Password`, `Secret` or `Key`, except the
@@ -7040,7 +7080,29 @@ data; comparisons case-insensitive):
 - LDAP attributes: `unicodePwd`, `userPassword`, `supplementalCredentials`, `ms-Mcs-AdmPwd`, `msLAPS-Password`,
   `msLAPS-EncryptedPassword`, `msLAPS-EncryptedDSRMPassword`, `ms-FVE-RecoveryPassword`, `msDS-ManagedPassword`,
   `msPKIAccountCredentials`, `msPKIDPAPIMasterKeys`, `msPKIRoamingTimeStamp`.
-- SQL: the statement checker tokens (design § 4.4), used by S5; F0 ships the tokeniser and its unit tests.
+- SQL (`netmon.infra.sqlcheck`, used by S5; F0 ships the tokeniser and its tests). **This checker is defence in
+  depth only: the real control is the least-privilege login** (no write grants; the connection test warns on
+  `sysadmin` / `db_owner` / write grants), plus `SET TRANSACTION READ ONLY` on PostgreSQL. Rules, applied to the
+  token stream outside string literals, quoted identifiers and comments, case-insensitive:
+  1. the statement starts with `SELECT` or `WITH`;
+  2. **one statement**: no `;` except one trailing; no `GO` batch separator line; and at parenthesis depth 0 the
+     keyword `SELECT` occurs once, plus once more after each set operator (`UNION`, `INTERSECT`, `EXCEPT`, `MINUS`,
+     optionally followed by `ALL` / `DISTINCT`) — this catches T-SQL's `SELECT 1 SELECT 2` without a semicolon (a
+     `WITH` statement: the final depth-0 `SELECT`, the CTE bodies are inside parentheses);
+  3. forbidden tokens anywhere: `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `UPSERT`, `REPLACE` (as a statement keyword:
+     MySQL), `TRUNCATE`, `DROP`, `ALTER`, `CREATE`, `RENAME`, `GRANT`, `REVOKE`, `DENY`, `EXEC`, `EXECUTE`, `CALL`, `DO`,
+     `DECLARE`, `SET`, `USE`, `INTO` (covers `SELECT … INTO`, `INTO OUTFILE` / `DUMPFILE`), `OPENROWSET`, `OPENQUERY`,
+     `OPENDATASOURCE`, `OPENXML`, `BULK`, `BACKUP`, `RESTORE`, `SHUTDOWN`, `KILL`, `RECONFIGURE`, `DBCC`, `WAITFOR`,
+     `LOAD`, `LOAD_FILE`, `COPY`, `VACUUM`, `ANALYZE`, `REINDEX`, `CLUSTER`, `LISTEN`, `NOTIFY`, `LOCK`, `UNLOCK`,
+     `HANDLER`, `PREPARE`, `DEALLOCATE`, `COMMENT`, `SECURITY`, `CHECKPOINT`, `REFRESH`; identifiers starting with
+     `xp_` or `sp_` (any schema prefix); PostgreSQL functions `pg_*`, `lo_*`, `dblink*` except the read allow-list
+     (`pg_database_size`, `pg_relation_size`, `pg_total_relation_size`, `pg_size_pretty`, `pg_is_in_recovery`,
+     `pg_last_xact_replay_timestamp`, `pg_postmaster_start_time`, `pg_current_wal_lsn`, `pg_wal_lsn_diff`);
+  4. a token the tokeniser cannot classify (unterminated literal, unknown quoting) → refused.
+  5. locking clauses `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`, `LOCK IN SHARE MODE` and the
+     T-SQL hints `UPDLOCK`, `XLOCK`, `TABLOCKX` are refused (they take locks on the monitored database).
+  Refusal messages: `SQL statement refused: <rule>` naming the token (e.g. `SQL statement refused: more than one
+  statement (second SELECT at position 9)`).
 - HTTP headers: as `http_get` above.
 
 ## [infra-F0] Settings keys (`GET/PUT /api/settings`, admin; code defaults)

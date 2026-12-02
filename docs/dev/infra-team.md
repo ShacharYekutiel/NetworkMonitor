@@ -21,7 +21,7 @@ contracts are in `docs/data-model.md`, `docs/api.md` and `docs/architecture.md` 
 | Command | What it does |
 |---|---|
 | `$S/rinfra/betest.sh [pytest args]` | backend tests against DB `netmon_infra` (override with `DB=name`). Add `NETMON_DISABLE_TIMESCALE=1` in front for plain-PostgreSQL mode |
-| `$S/rinfra/be-both.sh` | the full backend suite in both DB modes; logs in `$S/rinfra/be-ts.log` and `$S/rinfra/be-plain.log` |
+| `$S/rinfra/be-both.sh` | the full backend suite in both DB modes; logs in `$S/rinfra/be-ts.log` and `$S/rinfra/be-plain.log` — **shared names**: a run queued behind the lock truncates them, so until the wrapper takes a log prefix, run the two modes yourself with your own names: `flock -o $S/suite.lock $S/rinfra/betest.sh -q > $S/rinfra/be-ts-<you>.log 2>&1` and `NETMON_DISABLE_TIMESCALE=1 flock -o $S/suite.lock $S/rinfra/betest.sh -q > $S/rinfra/be-plain-<you>.log 2>&1`, `<you>` ∈ `b1`, `b2`, `fe`, `qa`, `ar` (same convention for `e2e.sh` output: `> $S/rinfra/e2e-<you>.log`) |
 | `$S/rinfra/e2e.sh specs/<file>` | one Playwright spec against a server started from this worktree |
 
 - All **full** runs (`be-both.sh`, `e2e.sh`) take the lock `$S/suite.lock`, which the network line uses too: they

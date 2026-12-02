@@ -4815,7 +4815,7 @@ as every alert message.
 Infrastructure line, slice T. Membership only: a team grants nothing yet; it owns and shares dashboards
 ([dash-D1]). Tables, what is built now and what waits for scoped permissions, the login refresh:
 [data-model.md § [teams-T]](data-model.md#teams-t-teams-membership-only-infrastructure-line-slice-t). Feature
-`teams` (`feature_teams_enabled`), **OFF by default**: every endpoint below except `GET /api/teams/mine` answers
+`user_teams` (`feature_user_teams_enabled`), **OFF by default**: every endpoint below except `GET /api/teams/mine` answers
 `409 feature_disabled` while OFF (`/mine` answers `200 {"items": []}`, so the dashboard UI needs no special case).
 
 ### [teams-T] Types
@@ -4842,7 +4842,7 @@ type TeamRef = { id: number; name: string };
 
 | Method & path | Role | Request | Response |
 |---|---|---|---|
-| `GET /api/teams` | admin | Query `q` (substring of the name, case-insensitive), `source` | `{"items": Team[]}` sorted by `lower(name)` (no paging: teams are few; the list is bounded by what admins create) |
+| `GET /api/teams` | admin (feature `user_teams` ON; OFF → `409 feature_disabled`, `details: [{"feature": "user_teams"}]`) | Query `q` (substring of the name, case-insensitive), `source` | `{"items": Team[]}` sorted by `lower(name)` (no paging: teams are few; the list is bounded by what admins create) |
 | `POST /api/teams` | admin | `{"name": "Server team", "description": "", "source": "ldap", "directory_ref": "CN=Srv,OU=Groups,DC=example,DC=net"}` | `201 Team`. `409 conflict` (`details: [{"field": "name"}]`); `422` (`directory_ref` missing for ldap / oidc, present for local; > 1024 characters). For `ldap` the DN is resolved once (objectSid read); an unresolvable DN still saves with `directory_missing: true` and a warning in the UI. Audit `team.create` |
 | `GET /api/teams/{id}` | admin | — | `Team` |
 | `PATCH /api/teams/{id}` | admin | subset of `name`, `description`, `directory_ref` (`source` only with its current value, else `422`) | `Team`. A changed `directory_ref` re-resolves the SID and clears `directory_missing`; saving the unchanged `directory_ref` also re-binds (the "re-save" of a suspended team). Audit `team.update` |
@@ -4882,7 +4882,7 @@ dashboard list is refetched on focus and on `config.changed` entity `dashboard`)
 
 ## [dash-D1] Dashboard builder
 
-**Turning the toggles on** (`dashboards`, `teams`, and later the `infra_*` toggles): Settings › Features gains a
+**Turning the toggles on** (`dashboards`, `user_teams`, and later the `infra_*` toggles): Settings › Features gains a
 section **"Infrastructure and dashboards"** with one switch per toggle, OFF by default, written through
 `PUT /api/settings` (`feature_<name>_enabled`) and readable by every user in `GET /api/settings/public` `features`
 (the backend registry already lists them). The section is rendered by an infrastructure component from its own list
@@ -4964,7 +4964,7 @@ A dashboard that does not exist **or is not visible** → `404 not_found` (no ex
 | Method & path | Role | Request | Response |
 |---|---|---|---|
 | `GET /api/dashboards` | viewer | Query `kind` = `all` (default) \| `personal` \| `team` \| `shared` \| `builtin`; `team_id` | `{"items": DashboardListItem[]}`: the Overview first, then personal, team (by team name), shared-with-everyone of others; each by `lower(name)`. Admins: team dashboards of **every** team (admin console), never other users' personal ones. The UI applies `dashboard.order` |
-| `POST /api/dashboards` | viewer | `{"name": "Core", "owner": {"kind": "personal"} \| {"kind": "team", "team_id": 4}, "definition": DashboardDefinition?, "team_can_edit": false}` (no definition = empty dashboard) | `201 Dashboard`. Team: caller must be a member (admins: any team) else `403 forbidden`; feature `teams` OFF → `409 feature_disabled` (`teams`). Limit → `409 dashboard_limit` (`details: [{"setting": "dashboards_max_per_user", "max": 100}]`). `422` per data-model. Audit `dashboard.create` |
+| `POST /api/dashboards` | viewer | `{"name": "Core", "owner": {"kind": "personal"} \| {"kind": "team", "team_id": 4}, "definition": DashboardDefinition?, "team_can_edit": false}` (no definition = empty dashboard) | `201 Dashboard`. Team: caller must be a member (admins: any team) else `403 forbidden`; feature `user_teams` OFF → `409 feature_disabled` (`user_teams`). Limit → `409 dashboard_limit` (`details: [{"setting": "dashboards_max_per_user", "max": 100}]`). `422` per data-model. Audit `dashboard.create` |
 | `GET /api/dashboards/{id}` | visible | — | `Dashboard` |
 | `PUT /api/dashboards/{id}` | edit | Header **`If-Match: "<revision>"`** (required: `428 precondition_required` without it); body `{"name": "…", "definition": DashboardDefinition}` (both required: a whole-document save) | `200 Dashboard` with `revision` +1 (unchanged when nothing changed; no revision row then). Stale → **`409 dashboard_changed`** `details: [{"current_revision": 9, "updated_by_name": "dana", "updated_at": "…"}]`. Overview → `409 dashboard_builtin`. Not audited (revisions keep the history) |
 | `PATCH /api/dashboards/{id}` | see column | `{"shared_all": bool}` (admin only, else `403`); `{"team_can_edit": bool}` (team dashboards; creator or admin, else `403`; personal → `422`); `{"owner": {"kind": "team", "team_id": 4} \| {"kind": "personal"}}` (move: caller may delete it and is a member of the target team / is the creator for personal) | `200 Dashboard` (no revision change, no `If-Match`). Audit `dashboard.share` (`shared_all`), `dashboard.update` (`team_can_edit`, `owner`) |
@@ -4983,6 +4983,7 @@ User and team deletion (**shared contract change** to `DELETE /api/users/{id}`, 
 | Method & path | Change |
 |---|---|
 | `DELETE /api/users/{id}` | When the user owns personal dashboards: query `dashboards` = `delete` \| `transfer` required (with `transfer`: `to_user_id` or `to_team_id`), else `409 user_has_dashboards` (`details: [{"count": 4}]`). Without dashboards (always the case while the builder was never used): **unchanged**. Transfer to a user → his personal dashboards (his limit is not enforced on transfer); to a team → team dashboards (`created_by` NULL). Audit `dashboard.transfer` per dashboard plus today's `user.delete` |
+| (UI note) | The user-delete dialog lists `GET /api/teams` for "give to a team"; a `409 feature_disabled` there means the team option is not offered (delete / give to a user only). `to_team_id` while `user_teams` is OFF → `409 feature_disabled` |
 | `DELETE /api/teams/{id}` | [teams-T] above |
 
 ### [dash-D1] Batch data
@@ -5174,7 +5175,7 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
 |---|---|---|
 | Create / edit / delete own personal dashboards; duplicate any visible one; import; export visible ones | yes | yes |
 | View team dashboards | of his teams | of every team |
-| Create a team dashboard | for a team he belongs to (feature `teams` ON) | any team |
+| Create a team dashboard | for a team he belongs to (feature `user_teams` ON) | any team |
 | Edit a team dashboard | its creator; other members when `team_can_edit` | yes |
 | Delete a team dashboard; set `team_can_edit` | its creator | yes |
 | Set "shared with everyone" | no (`403`) | yes |
