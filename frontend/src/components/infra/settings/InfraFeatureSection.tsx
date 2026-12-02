@@ -1,0 +1,76 @@
+// [dash-D1] [teams-T] Settings › Features: the section "Infrastructure and dashboards" with one
+// switch per infrastructure toggle (D1-F12), from INFRA_FEATURE_NAMES. Written through
+// PUT /api/settings like the network switches; OFF by default.
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
+import { useTranslation } from 'react-i18next';
+import type { Settings, SettingsInput } from '../../../api/types';
+import { useInfraT } from '../../../i18n/infra';
+import {
+  INFRA_FEATURE_NAMES,
+  INFRA_FEATURES_ANCHOR,
+  infraFeaturesFromSettings,
+  infraSettingKey,
+  type InfraFeatureName,
+} from '../../../lib/infraFeatures';
+import { Toggle, useSaveSettings } from '../../features/common';
+import { Card, cx, ErrorBox } from '../../ui';
+
+export function InfraFeatureSection({ settings }: { settings: Settings }) {
+  const ti = useInfraT();
+  const { t } = useTranslation();
+  const f = infraFeaturesFromSettings(settings);
+  const save = useSaveSettings({ toast: false });
+  const [pending, setPending] = useState<InfraFeatureName | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<InfraFeatureName, unknown>>>({});
+  const ref = useRef<HTMLDivElement>(null);
+  const { hash } = useLocation();
+
+  // the feature-off page links here (`#infra-features`)
+  useEffect(() => {
+    if (hash === `#${INFRA_FEATURES_ANCHOR}`) ref.current?.scrollIntoView?.({ block: 'start' });
+  }, [hash]);
+
+  const toggle = (name: InfraFeatureName, v: boolean) => {
+    setPending(name);
+    setErrors((e) => ({ ...e, [name]: null }));
+    save.mutate({ [infraSettingKey(name)]: v } as unknown as SettingsInput, {
+      onError: (e) => setErrors((x) => ({ ...x, [name]: e })),
+      onSettled: () => setPending(null),
+    });
+  };
+
+  return (
+    <div ref={ref} id={INFRA_FEATURES_ANCHOR} className="scroll-mt-24">
+      <Card title={ti('features.title')} bodyClassName="p-0">
+        <p className="border-b border-line px-4 py-2 text-xs text-ink-muted">
+          {ti('features.intro')}
+        </p>
+        <ul className="divide-y divide-line" data-testid="infra-features">
+          {INFRA_FEATURE_NAMES.map((n) => (
+            <li key={n} className="flex items-start gap-3 px-4 py-3" data-feature={n}>
+              <div className="pt-0.5">
+                <Toggle
+                  checked={f[n]}
+                  onChange={(v) => toggle(n, v)}
+                  label={ti(`features.name.${n}`)}
+                  busy={pending === n}
+                />
+              </div>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <span className="font-medium">{ti(`features.name.${n}`)}</span>
+                  <span className={cx('text-xs', f[n] ? 'text-status-up' : 'text-ink-muted')}>
+                    {f[n] ? t('features.on') : t('features.off')}
+                  </span>
+                </div>
+                <p className="text-sm text-ink-muted">{ti(`features.desc.${n}`)}</p>
+                {!!errors[n] && <ErrorBox error={errors[n]} className="mt-1" />}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </div>
+  );
+}

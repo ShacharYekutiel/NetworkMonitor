@@ -46,7 +46,7 @@ describe('[dash-D1] routes behind the feature', () => {
       </DashWrap>,
     );
     const link = await screen.findByRole('link', { name: 'Turn on in Settings → Features' });
-    expect(link.getAttribute('href')).toBe('/settings?tab=features');
+    expect(link.getAttribute('href')).toBe('/settings?tab=features#infra-features');
     unmount();
     vi.unstubAllGlobals();
     mockFetch(dashRoutes({ dashboards: false, role: 'viewer' }));

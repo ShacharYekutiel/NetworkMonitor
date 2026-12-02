@@ -7,6 +7,7 @@ import { DashboardIcon } from '../../components/icons';
 import { buttonClass, Loading } from '../../components/ui';
 import { useAuth } from '../../hooks/auth';
 import { useInfraFeature } from '../../hooks/infraFeatures';
+import { INFRA_FEATURES_ANCHOR } from '../../lib/infraFeatures';
 import { useInfraT } from '../../i18n/infra';
 
 export function DashFeatureOff() {
@@ -19,7 +20,10 @@ export function DashFeatureOff() {
         title={ti('dash.off.title')}
         actions={
           isAdmin ? (
-            <Link to="/settings?tab=features" className={buttonClass('primary')}>
+            <Link
+              to={`/settings?tab=features#${INFRA_FEATURES_ANCHOR}`}
+              className={buttonClass('primary')}
+            >
               {ti('dash.off.admin')}
             </Link>
           ) : undefined

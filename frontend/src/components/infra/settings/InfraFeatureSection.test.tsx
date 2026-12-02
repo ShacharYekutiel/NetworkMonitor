@@ -1,0 +1,87 @@
+// [dash-D1] D1-F12: the "Infrastructure and dashboards" switches in Settings › Features.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import i18n from '../../../i18n';
+import type { Settings } from '../../../api/types';
+import { mockFetch } from '../../../test/v13';
+import { DashWrap, dashRoutes } from '../../../test/dash';
+import { INFRA_FEATURE_NAMES, infraFeaturesFromSettings } from '../../../lib/infraFeatures';
+import { FEATURE_NAMES } from '../../../api/types';
+import { InfraFeatureSection } from './InfraFeatureSection';
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const base = {} as Settings;
+
+function setup(saved: (b: unknown) => { status: number; body?: unknown }) {
+  return mockFetch(
+    dashRoutes({}, (m, url, body) =>
+      m === 'PUT' && url === '/api/settings' ? saved(body) : undefined,
+    ),
+  );
+}
+
+describe('[dash-D1] infra feature switches', () => {
+  it('its own list; never in the network FEATURE_NAMES', () => {
+    expect([...INFRA_FEATURE_NAMES]).toEqual(['dashboards', 'teams']);
+    for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
+    expect(infraFeaturesFromSettings({})).toEqual({ dashboards: false, teams: false });
+    expect(
+      infraFeaturesFromSettings({ feature_dashboards_enabled: true, feature_teams_enabled: 'yes' }),
+    ).toEqual({ dashboards: true, teams: false });
+  });
+
+  it('both switches OFF by default; a switch PUTs its key', async () => {
+    const calls = setup((b) => ({ status: 200, body: { ...(b as object) } }));
+    render(
+      <DashWrap>
+        <InfraFeatureSection settings={base} />
+      </DashWrap>,
+    );
+    expect(screen.getByText('Infrastructure and dashboards')).toBeInTheDocument();
+    const sw = screen.getAllByRole('switch');
+    expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual(['Dashboards', 'Teams']);
+    expect(sw.map((s) => s.getAttribute('aria-checked'))).toEqual(['false', 'false']);
+    fireEvent.click(sw[0]);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      feature_dashboards_enabled: true,
+    });
+  });
+
+  it('shows the stored state; turning off PUTs false; an error is shown on the row', async () => {
+    const calls = setup(() => ({
+      status: 422,
+      body: { error: { code: 'validation_error', message: 'nope', details: null } },
+    }));
+    render(
+      <DashWrap>
+        <InfraFeatureSection settings={{ feature_teams_enabled: true } as unknown as Settings} />
+      </DashWrap>,
+    );
+    const row = document.querySelector('[data-feature="teams"]') as HTMLElement;
+    const sw = within(row).getByRole('switch');
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sw);
+    await waitFor(() => expect(within(row).getByRole('alert')).toBeInTheDocument());
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({ feature_teams_enabled: false });
+  });
+
+  it('in Hebrew', async () => {
+    await i18n.changeLanguage('he');
+    setup((b) => ({ status: 200, body: b }));
+    render(
+      <DashWrap>
+        <InfraFeatureSection settings={base} />
+      </DashWrap>,
+    );
+    expect(screen.getByText('תשתיות ולוחות מחוונים')).toBeInTheDocument();
+    expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
+      'לוחות מחוונים',
+      'צוותים',
+    ]);
+  });
+});

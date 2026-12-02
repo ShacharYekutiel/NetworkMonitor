@@ -6,7 +6,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../api/endpoints';
 
-export type InfraFeature = 'dashboards' | 'teams';
+import type { InfraFeatureName } from '../lib/infraFeatures';
+
+export type InfraFeature = InfraFeatureName;
 
 export function infraFeatureOn(features: unknown, name: InfraFeature): boolean {
   return (

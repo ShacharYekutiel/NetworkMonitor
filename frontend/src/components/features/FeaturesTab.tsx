@@ -7,6 +7,7 @@ import { FeatureToggleList } from './FeatureToggle';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { AI_FEATURES } from '../../api/types';
 import { useAssistantStatus, useStatusLineText } from '../assistant/common';
+import { InfraFeatureSection } from '../infra/settings/InfraFeatureSection';
 
 /** [3b] state / idle reason / status line of an assistant feature (GET /api/assistant/status). */
 function AiStatusLine({ name }: { name: FeatureName }) {
@@ -113,6 +114,7 @@ export function FeaturesTab({ settings }: { settings: Settings }) {
           ))}
         </div>
       </Card>
+      <InfraFeatureSection settings={settings} />
     </div>
   );
 }

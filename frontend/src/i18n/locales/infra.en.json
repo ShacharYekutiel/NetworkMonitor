@@ -158,5 +158,17 @@
         "removed": "Widget {{name}} removed."
       }
     }
+  },
+  "features": {
+    "title": "Infrastructure and dashboards",
+    "intro": "Features of infrastructure monitoring. Each is off by default; turning one off keeps its data.",
+    "name": {
+      "dashboards": "Dashboards",
+      "teams": "Teams"
+    },
+    "desc": {
+      "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
+      "teams": "Group users into teams (by hand or from directory groups) so that teams can own and share dashboards. Teams grant no permissions."
+    }
   }
 }
