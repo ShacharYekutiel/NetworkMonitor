@@ -76,6 +76,9 @@ FEATURES: tuple[str, ...] = (
     "alert_severity",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
 )
+# [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
+# tests count `FEATURES` without these, so neither line's additions break the other's count.
+INFRA_FEATURES: tuple[str, ...] = ("dashboards",)
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1
 ]

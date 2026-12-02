@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from netmon.assistant.errors import AssistantError
 from netmon.db.migrate import migration_head
 from netmon.runtime import Runtime
-from netmon.services.features import FEATURES, PHASE3B_FEATURES
+from netmon.services.features import FEATURES, INFRA_FEATURES, PHASE3B_FEATURES
 from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, requires_db
 
 pytestmark = requires_db
@@ -116,7 +116,9 @@ def pki_file(mock: Any, name: str) -> bytes:
 async def test_feature_registration_and_dependencies(rt: Runtime, env: httpx.AsyncClient) -> None:
     c = env
     assert (
-        len(FEATURES) == 30 and PHASE3B_FEATURES[0] == "assistant" and len(PHASE3B_FEATURES) == 11
+        len([f for f in FEATURES if f not in INFRA_FEATURES]) == 29  # infra: test_infra_features
+        and PHASE3B_FEATURES[0] == "assistant"
+        and len(PHASE3B_FEATURES) == 11
     )
     pub = (await c.get("/api/settings/public")).json()["features"]
     assert set(PHASE3B_FEATURES) <= set(pub) and not any(pub[n] for n in PHASE3B_FEATURES)
