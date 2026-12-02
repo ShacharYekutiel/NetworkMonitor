@@ -34,21 +34,30 @@ class Registry:
     user_count: int = 0
     overridden: list[str] = field(default_factory=list)
     user_dir: str = ""
+    # [infra-F0] schema-2 service templates (priority desc, id asc). Kept apart from
+    # `templates` / `by_id`, which every schema-1 consumer (suggest, apply, list) reads, so a
+    # schema-2 file is never suggested or applied as a device template; listed / bound only
+    # through the infra code paths, while its `requires.feature` is ON.
+    service_templates: list[dict[str, Any]] = field(default_factory=list)
+    service_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def sort_key(t: dict[str, Any]) -> tuple[int, str]:
     return (-int(t["priority"]), str(t["id"]))
 
 
-def build(builtin_root: Path, user_root: Path | None) -> Registry:
+def build(
+    builtin_root: Path, user_root: Path | None, *, user_sql_allowed: bool = False
+) -> Registry:
     """Synchronous file I/O: load both sources and merge (a valid user template replaces the
-    built-in template with the same id)."""
+    built-in template with the same id). [infra-F0] `user_sql_allowed` = the setting
+    `infra_user_sql_allowed` at load time (user `sql_query` queries)."""
     builtin, errors = load_dir(builtin_root, "builtin")
     for e in errors:
         log.error("Built-in template error in %s (%s): %s", e["file"], e["path"], e["message"])
     user: list[dict[str, Any]] = []
     if user_root is not None:
-        user, user_errors = load_dir(user_root, "user")
+        user, user_errors = load_dir(user_root, "user", user_sql_allowed=user_sql_allowed)
         for e in user_errors:
             log.warning("User template error in %s (%s): %s", e["file"], e["path"], e["message"])
         errors = errors + user_errors
@@ -60,10 +69,13 @@ def build(builtin_root: Path, user_root: Path | None) -> Registry:
             t["overrides_builtin"] = True
             overridden.append(t["id"])
         merged[t["id"]] = t
-    templates = sorted(merged.values(), key=sort_key)
+    templates = sorted((t for t in merged.values() if t.get("schema") != 2), key=sort_key)
+    services = sorted((t for t in merged.values() if t.get("schema") == 2), key=sort_key)
     return Registry(
         templates=templates,
         by_id={t["id"]: t for t in templates},
+        service_templates=services,
+        service_by_id={t["id"]: t for t in services},
         errors=errors,
         loaded_at=datetime.now(UTC),
         builtin_count=len(builtin),

@@ -1,9 +1,9 @@
 """[infra-F0] Kind `http_get` (source `http`, safety class R1; data-model § `queries[]`).
 
-Fields: `{scheme: "https"|"http" (default https), port: 1–65535 | null, path: "/…" (≤ 512
-characters; segments may be `{param: key}`), headers: {name: value} (≤ 10, allow-listed names),
-extract: [{field, json_pointer | regex}] (1–32; RE2 ≤ 200), rows: json_pointer | null,
-expect_status: [int] (default [200])}`.
+Fields: `{scheme: "https"|"http" (default https), port: 1–65535 | {param: key} | null, path:
+"/…" (≤ 512 characters; segments may be `{param: key}`), headers: {name: value} (≤ 10,
+allow-listed names), extract: [{field, json_pointer | regex}] (1–32; RE2 ≤ 200), rows:
+json_pointer | null, expect_status: [int] (default [200])}`.
 
 Run time: a GET to the **bound device's own host** only (the template never names a host),
 through the egress guard (`netmon.util.egress`: every resolved address checked, connection pinned
@@ -35,6 +35,7 @@ from netmon.infra.collector.interface import (
 )
 from netmon.infra.kinds.base import (
     PARAM_KEY_RE,
+    PATH_PARAM_TYPES,
     KindFieldError,
     ValidatedFields,
     field_name,
@@ -43,6 +44,7 @@ from netmon.infra.kinds.base import (
     json_pointer,
     known_keys,
     mapping,
+    param_ref,
     text,
 )
 from netmon.tlsutil import httpx_verify
@@ -146,9 +148,21 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     if scheme not in ("https", "http"):
         raise KindFieldError(join(path, "scheme"), "invalid value: must be https or http")
     port = d.get("port")
-    if port is not None:
+    param_fields: list[tuple[str, str, tuple[str, ...]]] = []
+    port_param = param_ref(port)
+    if port_param is not None:  # [F0-04a] `port: {param: key}` (an integer param)
+        if not PARAM_KEY_RE.match(port_param):
+            raise KindFieldError(
+                join(path, "port"), f"invalid value: invalid parameter name: {port_param}"
+            )
+        port = {"param": port_param}
+        param_fields.append(("port", port_param, ("integer",)))
+    elif port is not None:
         port = int_in(port, join(path, "port"), 1, 65535)
     p, params = _path(d["path"], join(path, "path"))
+    param_fields += [("path", k, PATH_PARAM_TYPES) for k in params]
+    if port_param is not None:
+        params = tuple(dict.fromkeys((*params, port_param)))
     rows = d.get("rows")
     if rows is not None:
         rows = json_pointer(rows, join(path, "rows"))
@@ -163,7 +177,10 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         "expect_status": _expect(d.get("expect_status", [200]), join(path, "expect_status")),
     }
     return ValidatedFields(
-        fields=out, row_fields=tuple(e["field"] for e in extract), params_used=params
+        fields=out,
+        row_fields=tuple(e["field"] for e in extract),
+        params_used=params,
+        param_fields=tuple(param_fields),
     )
 
 
@@ -299,6 +316,8 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     if _PLACEHOLDER.search(path) or not path.startswith("/") or path.startswith("//"):
         return _result(q, started, "error", message="unresolved or invalid path")
     port = f.get("port")
+    if port is not None and not isinstance(port, int):
+        return _result(q, started, "error", message="unresolved or invalid port")
     url = f"{f.get('scheme', 'https')}://{host_for_url(session.device.host)}"
     url += f":{int(port)}{path}" if port else path
     headers = {

@@ -1,0 +1,1337 @@
+"""[infra-F0] Service template files, `schema: 2` (data-model § [infra-F0] Service template file
+format; architecture § IT.3.5).
+
+`library.validate_template` dispatches here for `schema: 2` when the caller passes a
+`LoadContext` (the file's source and the `infra_user_sql_allowed` value at load time); without a
+context the schema-1 path answers as before (`unsupported schema version: 2`), so every existing
+caller is unchanged. Errors are `library.TemplateError(path, message)` in the schema-1 style; the
+first error rejects the file. Pure: no database, no runtime.
+
+Also exported for the binding code (F0-07a / F0-07b): version parsing and range matching
+(`parse_version`, `parse_range`, `range_matches`), `validate_param_value`, `substitute_refs`,
+`template_digest`."""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from netmon.infra import kinds
+from netmon.infra.kinds.base import KindFieldError, param_ref
+from netmon.templates import library as lib
+from netmon.templates.library import TemplateError
+from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
+
+SCHEMA_VERSION = 2
+
+# requires.feature: the infrastructure area toggles (data-model § [infra-F0] Settings keys)
+INFRA_AREA_FEATURES = (
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+)
+INFRA_KINDS = ("server", "hypervisor", "vm", "storage", "bmc", "service")
+# requires.source: the collectors of data-model § [infra-F0] Sensor types (a source whose kinds
+# arrive with a later slice is a valid name; its queries fail on the kind until then)
+DOCUMENTED_SOURCES = (
+    "http",
+    "synthetic",
+    "winrm",
+    "psrp",
+    "vsphere",
+    "storage_api",
+    "db",
+    "ldap",
+    "ssh",
+    "exporter",
+    "redfish",
+    "ipmi",
+)
+SOURCES = tuple(dict.fromkeys((*DOCUMENTED_SOURCES, *kinds.SOURCES)))
+PRIORITY_CLASSES = ("availability", "performance", "capacity", "inventory", "certificate")
+PARAM_TYPES = ("string", "string_list", "integer", "number", "boolean", "enum")
+MISSING_POLICIES = ("alert", "warning", "pause_after_days")
+RULE_OPS = ("equals", "ne", "in", "not_in", "regex", "prefix", "gt", "lt")
+STATUS_VALUES = ("up", "warning", "down", "unknown")
+AGE_FORMATS = ("iso", "wmi_datetime", "epoch")
+SORT_DIRS = ("asc", "desc")
+VIEW_FIXED_FIELDS = ("label", "key", "status", "since", "device")
+
+# Format limits: constants, not settings (a shared template validates the same everywhere).
+MAX_PARAMS = 30
+MAX_QUERIES = 40
+MAX_SENSORS = 100
+MAX_SETS = 20
+MAX_ROLLUPS = 40
+MAX_VIEWS = 20
+MAX_DASHBOARDS = 5
+MAX_DASHBOARD_WIDGETS = 60
+MAX_VARIANTS = 10
+MAX_CHANNELS = 64
+MAX_ATTRIBUTES = 16
+MAX_RULES = 20
+MAX_RULE_LISTS = 10
+MAX_RULE_LIST_VALUES = 500
+MAX_REGEX = 200
+MAX_SET_INSTANCES = 500
+MAX_VIEW_COLUMNS = 24
+MAX_SORT = 3
+MAX_CARD_FIELDS = 2
+MAX_VALUE_MAP = 100
+MAX_VERSION_RANGES = 50
+MAX_FACT_VALUES = 32
+STRING_MAX_LEN = 1024
+STRING_DEFAULT_LEN = 128
+LIST_MAX_ITEMS = 500
+LIST_DEFAULT_ITEMS = 64
+ENUM_MAX_VALUES = 50
+
+CHANNEL_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+ID_MESSAGE = "invalid value: id must match ^[a-z][a-z0-9_]{1,31}$"
+
+# source of a library file → the file source of the safety rules
+FILE_SOURCE = {"builtin": "shipped", "shipped": "shipped", "user": "user", "community": "community"}
+
+
+@dataclass(frozen=True)
+class LoadContext:
+    """`source`: "shipped" (the package library), "user" (user directory, imports) or
+    "community" (treated as user files). `load_harness`: None = the process environment."""
+
+    source: str = "user"
+    user_sql_allowed: bool = False
+    load_harness: bool | None = None
+
+    @property
+    def file_source(self) -> str:
+        return FILE_SOURCE.get(self.source, "user")
+
+
+join = lib._join
+
+
+# ------------------------------------------------------------------ versions
+_VERSION_RE = re.compile(r"^\d{1,9}(\.\d{1,9}){0,3}$")
+_TERM_RE = re.compile(r"^(>=|<=|==|>|<)\s*(\S+)$")
+VERSION_PARTS = 4
+
+
+def parse_version(text: Any) -> tuple[int, ...] | None:
+    """A dotted version of 1-4 numeric components as a comparable 4-tuple (missing components
+    are 0); None when not one."""
+    if not isinstance(text, str) or not _VERSION_RE.match(text.strip()):
+        return None
+    parts = [int(x) for x in text.strip().split(".")]
+    return tuple(parts + [0] * (VERSION_PARTS - len(parts)))
+
+
+def parse_range(text: Any) -> list[tuple[str, tuple[int, ...]]]:
+    """`">=16.0,<17.0"` → [(">=", (16,0,0,0)), ("<", (17,0,0,0))]; comma = AND. ValueError when
+    the text is not a range."""
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty")
+    terms: list[tuple[str, tuple[int, ...]]] = []
+    for raw in text.split(","):
+        m = _TERM_RE.match(raw.strip())
+        if m is None:
+            raise ValueError(raw)
+        v = parse_version(m.group(2))
+        if v is None:
+            raise ValueError(raw)
+        terms.append((m.group(1), v))
+    return terms
+
+
+def range_matches(terms: list[tuple[str, tuple[int, ...]]], version: tuple[int, ...]) -> bool:
+    for op, v in terms:
+        if not {
+            ">=": version >= v,
+            ">": version > v,
+            "<=": version <= v,
+            "<": version < v,
+            "==": version == v,
+        }[op]:
+            return False
+    return True
+
+
+def range_empty(terms: list[tuple[str, tuple[int, ...]]]) -> bool:
+    """Whether no version can satisfy every term (bounds treated as on a continuous line)."""
+    lo: tuple[tuple[int, ...], bool] | None = None  # (bound, inclusive)
+    hi: tuple[tuple[int, ...], bool] | None = None
+    for op, v in terms:
+        if op in (">=", ">", "=="):
+            inc = op != ">"
+            if lo is None or v > lo[0] or (v == lo[0] and not inc):
+                lo = (v, inc)
+        if op in ("<=", "<", "=="):
+            inc = op != "<"
+            if hi is None or v < hi[0] or (v == hi[0] and not inc):
+                hi = (v, inc)
+    if lo is None or hi is None:
+        return False
+    if lo[0] > hi[0]:
+        return True
+    return lo[0] == hi[0] and not (lo[1] and hi[1])
+
+
+def _range(v: Any, path: str) -> str:
+    try:
+        parse_range(v)
+    except ValueError:
+        raise TemplateError(path, f"invalid version range: {v}") from None
+    return str(v).strip()
+
+
+# ------------------------------------------------------------------ primitives
+def _items(v: Any, path: str, name: str, hi: int, lo: int = 0) -> list[Any]:
+    if v is None and lo == 0:
+        return []
+    if not isinstance(v, list):
+        raise TemplateError(path, "invalid value: must be a list")
+    if len(v) > hi:
+        raise TemplateError(path, f"too many {name} (max {hi})")
+    if len(v) < lo:
+        raise TemplateError(path, f"invalid value: must be a list of {lo}-{hi} items")
+    return v
+
+
+def _id(obj: Mapping[str, Any], path: str, seen: set[str]) -> str:
+    v = obj.get("id")
+    if not isinstance(v, str) or not lib.ID_RE.match(v):
+        raise TemplateError(join(path, "id"), ID_MESSAGE)
+    if v in seen:
+        raise TemplateError(join(path, "id"), f"duplicate id: {v}")
+    seen.add(v)
+    return v
+
+
+def _number(v: Any, path: str) -> float | int:
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        raise TemplateError(path, "invalid value: must be a number")
+    return v
+
+
+def _opt_number(v: Any, path: str) -> float | int | None:
+    return None if v is None else _number(v, path)
+
+
+def _scalar(v: Any, path: str) -> str | int | float | bool:
+    if isinstance(v, bool | int | float):
+        return v
+    if isinstance(v, str):
+        return lib._str(v, path, 0, 256)
+    raise TemplateError(path, "invalid value: must be a string, number or boolean")
+
+
+def _regex(v: Any, path: str) -> str:
+    if not isinstance(v, str):
+        raise TemplateError(path, "invalid value: must be a string")
+    try:
+        check_safe(v, max_len=MAX_REGEX, ignorecase=False)
+    except SafePatternError as exc:
+        raise TemplateError(path, f"invalid regex: {exc}") from None
+    return v
+
+
+def _fact_list(v: Any, path: str) -> list[str] | None:
+    if v is None:
+        return None
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_FACT_VALUES:
+        raise TemplateError(path, f"invalid value: must be a list of 1-{MAX_FACT_VALUES} items")
+    return lib._str_list(v, path, 64)
+
+
+# ------------------------------------------------------------------ params
+PARAM_KEYS = (
+    "key",
+    "type",
+    "default",
+    "label",
+    "help",
+    "required",
+    "min",
+    "max",
+    "max_items",
+    "max_len",
+    "values",
+)
+PARAM_ONLY_FOR = {
+    "min": ("integer", "number"),
+    "max": ("integer", "number"),
+    "max_len": ("string", "string_list"),
+    "max_items": ("string_list",),
+    "values": ("enum",),
+}
+
+
+def validate_param_value(spec: Mapping[str, Any], value: Any) -> bool:
+    """Whether `value` is valid for the normalised param `spec` (also used for binding params)."""
+    t = spec["type"]
+    if t == "boolean":
+        return isinstance(value, bool)
+    if t in ("integer", "number"):
+        if isinstance(value, bool):
+            return False
+        if t == "integer" and not isinstance(value, int):
+            return False
+        if t == "number" and not isinstance(value, int | float):
+            return False
+        lo, hi = spec.get("min"), spec.get("max")
+        return (lo is None or value >= lo) and (hi is None or value <= hi)
+    if t == "string":
+        return isinstance(value, str) and len(value) <= spec["max_len"]
+    if t == "enum":
+        return isinstance(value, str) and value in spec["values"]
+    if t == "string_list":
+        return (
+            isinstance(value, list)
+            and len(value) <= spec["max_items"]
+            and all(isinstance(x, str) and len(x) <= spec["max_len"] for x in value)
+        )
+    return False
+
+
+def _params(v: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, p in enumerate(_items(v, "params", "params", MAX_PARAMS)):
+        path = join("params", i)
+        d = lib._mapping(p, path)
+        lib._keys(d, path, PARAM_KEYS, ("key", "type", "default", "label"))
+        key = d["key"]
+        if not isinstance(key, str) or not lib.ID_RE.match(key):
+            raise TemplateError(
+                join(path, "key"), "invalid value: key must match ^[a-z][a-z0-9_]{1,31}$"
+            )
+        if key in seen:
+            raise TemplateError(join(path, "key"), f"duplicate key: {key}")
+        seen.add(key)
+        t = d["type"]
+        if t not in PARAM_TYPES:
+            raise TemplateError(
+                join(path, "type"), f"invalid value: must be one of {', '.join(PARAM_TYPES)}"
+            )
+        for k, types in PARAM_ONLY_FOR.items():
+            if k in d and t not in types:
+                raise TemplateError(
+                    join(path, k), f"invalid value: {k} applies only to {' / '.join(types)}"
+                )
+        spec: dict[str, Any] = {
+            "key": key,
+            "type": t,
+            "label": lib._l10n(d["label"], join(path, "label"), 1, 128),
+            "help": None
+            if d.get("help") is None
+            else lib._l10n(d["help"], join(path, "help"), 0, 500),
+            "required": lib._bool(d.get("required", False), join(path, "required")),
+        }
+        if t == "integer":
+            for b in ("min", "max"):
+                spec[b] = None if d.get(b) is None else lib._int(d[b], join(path, b))
+        elif t == "number":
+            for b in ("min", "max"):
+                spec[b] = _opt_number(d.get(b), join(path, b))
+        if t in ("integer", "number"):
+            if spec["min"] is not None and spec["max"] is not None and spec["min"] > spec["max"]:
+                raise TemplateError(join(path, "max"), "invalid value: max is below min")
+        if t in ("string", "string_list"):
+            spec["max_len"] = lib._int(
+                d.get("max_len", STRING_DEFAULT_LEN), join(path, "max_len"), 1, STRING_MAX_LEN
+            )
+        if t == "string_list":
+            spec["max_items"] = lib._int(
+                d.get("max_items", LIST_DEFAULT_ITEMS), join(path, "max_items"), 1, LIST_MAX_ITEMS
+            )
+        if t == "enum":
+            vals = d.get("values")
+            vpath = join(path, "values")
+            if not isinstance(vals, list) or not 1 <= len(vals) <= ENUM_MAX_VALUES:
+                raise TemplateError(
+                    vpath, f"invalid value: must be a list of 1-{ENUM_MAX_VALUES} items"
+                )
+            spec["values"] = lib._str_list(vals, vpath, 128)
+        if not validate_param_value(spec, d["default"]):
+            raise TemplateError(join(path, "default"), f"invalid default for param {key}")
+        spec["default"] = copy.deepcopy(d["default"])
+        out.append(spec)
+    return out
+
+
+def _check_param(
+    key: Any, types: tuple[str, ...] | None, path: str, params: Mapping[str, dict[str, Any]]
+) -> None:
+    if not isinstance(key, str) or key not in params:
+        raise TemplateError(path, f"unknown param: {key}")
+    if types is not None and params[key]["type"] not in types:
+        raise TemplateError(
+            path, f"invalid value: param {key} must be of type {' or '.join(types)}"
+        )
+
+
+# ------------------------------------------------------------------ queries
+QUERY_VARIANT_KEYS = ("id", "interval_s", "timeout_s", "variants")
+
+
+def _kind_part(
+    d: Mapping[str, Any], path: str, ctx: LoadContext, params: Mapping[str, dict[str, Any]]
+) -> dict[str, Any]:
+    kind = d.get("kind")
+    if "kind" not in d:
+        raise TemplateError(path, "missing key: kind")
+    own = {k: v for k, v in d.items() if k not in kinds.COMMON_QUERY_KEYS}
+    refusal = kinds.kind_refusal(
+        kind,
+        ctx.file_source,
+        user_sql_allowed=ctx.user_sql_allowed,
+        fields=own,
+        load_harness=ctx.load_harness,
+    )
+    if refusal is not None:
+        raise TemplateError(join(path, "kind"), refusal)
+    try:
+        vf = kinds.validate_query_fields(kind, d, path)
+    except KindFieldError as exc:
+        raise TemplateError(exc.path, exc.message) from None
+    typed = set()
+    for fpath, key, types in vf.param_fields:
+        _check_param(key, types, join(path, fpath), params)
+        typed.add(key)
+    for key in vf.params_used:
+        if key not in typed:
+            _check_param(key, None, path, params)
+    spec = kinds.get(kind)
+    assert spec is not None
+    return {
+        "kind": kind,
+        "source": spec.source,
+        "fields": copy.deepcopy(vf.fields),
+        "row_fields": None if vf.row_fields is None else list(vf.row_fields),
+    }
+
+
+def _when(v: Any, path: str) -> dict[str, Any]:
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("version", "edition", "platform"), ())
+    version = None
+    if d.get("version") is not None:
+        vpath = join(path, "version")
+        version = _range(d["version"], vpath)
+        if range_empty(parse_range(version)):
+            raise TemplateError(vpath, f"variant never matches: {d['version']}")
+    return {
+        "version": version,
+        "edition": _fact_list(d.get("edition"), join(path, "edition")),
+        "platform": _fact_list(d.get("platform"), join(path, "platform")),
+    }
+
+
+def _queries(
+    v: Any, ctx: LoadContext, params: Mapping[str, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, q in enumerate(_items(v, "queries", "queries", MAX_QUERIES, lo=1)):
+        path = join("queries", i)
+        d = lib._mapping(q, path)
+        qid = _id(d, path, seen)
+        if "interval_s" not in d:
+            raise TemplateError(path, "missing key: interval_s")
+        item: dict[str, Any] = {
+            "id": qid,
+            "interval_s": lib._int(d["interval_s"], join(path, "interval_s"), 10, 86400),
+            "timeout_s": lib._int(d.get("timeout_s", 30), join(path, "timeout_s"), 1, 120),
+        }
+        if "variants" in d:
+            lib._keys(d, path, QUERY_VARIANT_KEYS, ())
+            vpath = join(path, "variants")
+            raw = d["variants"]
+            if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_VARIANTS:
+                raise TemplateError(
+                    vpath, f"invalid value: must be a list of 1-{MAX_VARIANTS} items"
+                )
+            variants = []
+            for j, var in enumerate(raw):
+                p = join(vpath, j)
+                vd = lib._mapping(var, p)
+                for k in ("id", "interval_s", "timeout_s", "variants"):
+                    if k in vd:
+                        raise TemplateError(p, f"unknown key: {k}")
+                if "when" not in vd:
+                    raise TemplateError(p, "missing key: when")
+                when = _when(vd["when"], join(p, "when"))
+                verified = lib._bool(vd.get("verified", False), join(p, "verified"))
+                variants.append(
+                    {"when": when, "verified": verified, **_kind_part(vd, p, ctx, params)}
+                )
+            rows: list[str] | None = []
+            for var in variants:
+                if var["row_fields"] is None or rows is None:
+                    rows = None
+                else:
+                    rows = list(dict.fromkeys((*rows, *var["row_fields"])))
+            item.update(kind=None, source=variants[0]["source"], fields=None, row_fields=rows)
+            item["variants"] = variants
+        else:
+            for k in ("when", "verified"):
+                if k in d:
+                    raise TemplateError(path, f"unknown key: {k}")
+            item.update(_kind_part(d, path, ctx, params))
+            item["variants"] = None
+        out.append(item)
+    return out
+
+
+# ------------------------------------------------------------------ rules, compute, channels
+def _field_ref(v: Any, path: str, fields: tuple[str, ...] | list[str] | None, query: bool) -> str:
+    if not isinstance(v, str) or not v:
+        raise TemplateError(path, "invalid value: must be a field name")
+    if fields is not None and v not in fields:
+        suffix = " (not in the query's fields)" if query else ""
+        raise TemplateError(path, f"unknown field: {v}{suffix}")
+    return v
+
+
+def _rule(
+    v: Any,
+    path: str,
+    fields: list[str] | None,
+    params: Mapping[str, dict[str, Any]],
+    query: bool,
+) -> dict[str, Any]:
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("field", "op", "value"), ("field", "op", "value"))
+    field = _field_ref(d["field"], join(path, "field"), fields, query)
+    op = d["op"]
+    if op not in RULE_OPS:
+        raise TemplateError(
+            join(path, "op"), f"invalid value: must be one of {', '.join(RULE_OPS)}"
+        )
+    vpath = join(path, "value")
+    value = d["value"]
+    ref = param_ref(value)
+    if ref is not None:
+        if op in ("in", "not_in"):
+            types: tuple[str, ...] = ("string_list",)
+        elif op in ("gt", "lt"):
+            types = ("integer", "number")
+        else:
+            types = ("string", "integer", "number", "boolean", "enum")
+        _check_param(ref, types, vpath, params)
+        value = {"param": ref}
+    elif op in ("in", "not_in"):
+        if not isinstance(value, list) or len(value) > MAX_RULE_LIST_VALUES:
+            raise TemplateError(
+                vpath, f"invalid value: must be a list of at most {MAX_RULE_LIST_VALUES} values"
+            )
+        value = [_scalar(x, join(vpath, k)) for k, x in enumerate(value)]
+    elif op == "regex":
+        value = _regex(value, vpath)
+    elif op in ("gt", "lt"):
+        value = _number(value, vpath)
+    else:
+        value = _scalar(value, vpath)
+    return {"field": field, "op": op, "value": value}
+
+
+def _rules(v: Any, path: str, fields: list[str] | None, params: Any, query: bool) -> list[dict]:
+    if not isinstance(v, list):
+        raise TemplateError(path, "invalid value: must be a list of rules")
+    if len(v) > MAX_RULES:
+        raise TemplateError(path, f"invalid value: at most {MAX_RULES} rules")
+    return [_rule(r, join(path, i), fields, params, query) for i, r in enumerate(v)]
+
+
+def _where(v: Any, path: str, fields: list[str] | None, params: Any, query: bool) -> list[dict]:
+    """A rule or a list of rules (AND); normalised to a list."""
+    if isinstance(v, dict):
+        return [_rule(v, path, fields, params, query)]
+    return _rules(v, path, fields, params, query)
+
+
+def _map_value(v: Any, path: str) -> str | int | float:
+    if isinstance(v, str) and v in STATUS_VALUES:
+        return v
+    if isinstance(v, int | float) and not isinstance(v, bool):
+        return v
+    raise TemplateError(path, f"invalid value: must be {', '.join(STATUS_VALUES)} or a number")
+
+
+def _value_map(v: Any, path: str) -> dict[str, Any]:
+    d = lib._mapping(v, path)
+    if not 1 <= len(d) <= MAX_VALUE_MAP:
+        raise TemplateError(path, f"invalid value: must have 1-{MAX_VALUE_MAP} entries")
+    out: dict[str, Any] = {}
+    for k, val in d.items():
+        if isinstance(k, bool):
+            key = "true" if k else "false"
+        elif isinstance(k, int | float | str):
+            key = str(k)
+        else:
+            raise TemplateError(path, "invalid value: keys must be strings or numbers")
+        out[key] = _map_value(val, join(path, key))
+    return out
+
+
+# op → (required args, allowed args)
+SENSOR_OPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "pct_used": (("total",), ("total", "free", "used")),
+    "pct": (("part", "total"), ("part", "total")),
+    "rate": (("field",), ("field",)),
+    "delta": (("field",), ("field",)),
+    "age_s": (("field", "format"), ("field", "format")),
+    "count": ((), ("where",)),
+    "count_where": (("where",), ("where",)),
+    "sum": (("field",), ("field", "where")),
+    "min": (("field",), ("field", "where")),
+    "max": (("field",), ("field", "where")),
+    "first": (("field",), ("field",)),
+    "value_map": (("field", "map", "default"), ("field", "map", "default")),
+}
+ROLLUP_OPS = ("count", "count_where", "sum", "min", "max")
+FIELD_ARGS = ("total", "free", "used", "part", "field")
+
+
+def _compute(
+    v: Any,
+    path: str,
+    fields: list[str] | None,
+    params: Any,
+    ops: tuple[str, ...],
+    query: bool,
+) -> dict[str, Any]:
+    d = lib._mapping(v, path)
+    op = d.get("op")
+    if "op" not in d:
+        raise TemplateError(path, "missing key: op")
+    if not isinstance(op, str) or op not in ops:
+        raise TemplateError(join(path, "op"), f"unknown compute op: {op}")
+    required, allowed = SENSOR_OPS[op]
+    lib._keys(d, path, ("op", *allowed), ())
+    for a in required:
+        if a not in d:
+            raise TemplateError(path, f"missing argument {a} for op {op}")
+    if op == "pct_used" and ("free" in d) == ("used" in d):
+        raise TemplateError(path, "missing argument free or used for op pct_used")
+    out: dict[str, Any] = {"op": op}
+    for a in allowed:
+        if a not in d:
+            continue
+        apath = join(path, a)
+        if a in FIELD_ARGS:
+            out[a] = _field_ref(d[a], apath, fields, query)
+        elif a == "where":
+            out[a] = _where(d[a], apath, fields, params, query)
+        elif a == "format":
+            if d[a] not in AGE_FORMATS:
+                raise TemplateError(
+                    apath, f"invalid value: must be one of {', '.join(AGE_FORMATS)}"
+                )
+            out[a] = d[a]
+        elif a == "map":
+            out[a] = _value_map(d[a], apath)
+        elif a == "default":
+            out[a] = _map_value(d[a], apath)
+    return out
+
+
+CHANNEL_KEYS = (
+    "key",
+    "name",
+    "unit",
+    "from",
+    "compute",
+    "value_map",
+    "value_map_default",
+    *lib.BOUNDS,
+    "primary",
+)
+
+
+def _channels(
+    v: Any,
+    path: str,
+    fields: list[str] | None,
+    params: Any,
+    *,
+    ops: tuple[str, ...] = tuple(SENSOR_OPS),
+    allow_from: bool = True,
+    query: bool = True,
+) -> list[dict[str, Any]]:
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_CHANNELS:
+        raise TemplateError(path, f"invalid value: must be a list of 1-{MAX_CHANNELS} items")
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    allowed = (
+        CHANNEL_KEYS
+        if allow_from
+        else tuple(k for k in CHANNEL_KEYS if k not in ("from", "value_map", "value_map_default"))
+    )
+    for i, c in enumerate(v):
+        p = join(path, i)
+        d = lib._mapping(c, p)
+        lib._keys(d, p, allowed, ("key",))
+        key = d["key"]
+        if not isinstance(key, str) or not CHANNEL_KEY_RE.match(key):
+            raise TemplateError(
+                join(p, "key"), "invalid value: key must match ^[a-z][a-z0-9_]{0,31}$"
+            )
+        if key in seen:
+            raise TemplateError(join(p, "key"), f"duplicate key: {key}")
+        seen.add(key)
+        if allow_from and ("from" in d) == ("compute" in d):
+            raise TemplateError(p, "invalid value: exactly one of from and compute")
+        if not allow_from and "compute" not in d:
+            raise TemplateError(p, "missing key: compute")
+        ch: dict[str, Any] = {
+            "key": key,
+            "name": None if d.get("name") is None else lib._l10n(d["name"], join(p, "name"), 1, 64),
+            "unit": lib._str(d.get("unit", ""), join(p, "unit"), 0, 16),
+            "from": None,
+            "compute": None,
+        }
+        if "from" in d:
+            ch["from"] = _field_ref(d["from"], join(p, "from"), fields, query)
+        else:
+            ch["compute"] = _compute(d["compute"], join(p, "compute"), fields, params, ops, query)
+        if allow_from:
+            vm = d.get("value_map")
+            ch["value_map"] = None if vm is None else _value_map(vm, join(p, "value_map"))
+            vmd = d.get("value_map_default")
+            if vmd is not None and vm is None:
+                raise TemplateError(
+                    join(p, "value_map_default"), "invalid value: value_map_default needs value_map"
+                )
+            ch["value_map_default"] = (
+                None
+                if vm is None
+                else _map_value(vmd if vmd is not None else "warning", join(p, "value_map_default"))
+            )
+        for b in lib.BOUNDS:
+            ch[b] = _opt_number(d.get(b), join(p, b))
+        ch["primary"] = lib._bool(d.get("primary", False), join(p, "primary"))
+        out.append(ch)
+    primaries = [c for c in out if c["primary"]]
+    if len(primaries) > 1:
+        raise TemplateError(path, "invalid value: only one channel may be primary")
+    if not primaries:
+        out[0]["primary"] = True
+    return out
+
+
+# ------------------------------------------------------------------ sensors, sets, rollups
+def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[dict[str, Any]]:
+    out = []
+    seen: set[str] = set()
+    for i, s in enumerate(_items(v, "sensors", "sensors", MAX_SENSORS)):
+        path = join("sensors", i)
+        d = lib._mapping(s, path)
+        lib._keys(
+            d,
+            path,
+            ("id", "name", "query", "interval_s", "channels"),
+            ("id", "name", "query", "channels"),
+        )
+        sid = _id(d, path, seen)
+        q = d["query"]
+        if q not in queries:
+            raise TemplateError(join(path, "query"), f"unknown query: {q}")
+        out.append(
+            {
+                "id": sid,
+                "name": lib._l10n(d["name"], join(path, "name"), 1, 128),
+                "query": q,
+                "interval_s": lib._opt_int(
+                    d.get("interval_s"), join(path, "interval_s"), 10, 86400
+                ),
+                "channels": _channels(
+                    d["channels"], join(path, "channels"), queries[q]["row_fields"], params
+                ),
+            }
+        )
+    return out
+
+
+SET_KEYS = (
+    "id",
+    "query",
+    "key",
+    "label",
+    "attributes",
+    "track",
+    "auto_add",
+    "exclude",
+    "max",
+    "missing_policy",
+    "missing_days",
+    "sync_interval_s",
+    "sensor",
+)
+
+
+def _label_name(v: Any, path: str) -> dict[str, str]:
+    name = lib._l10n(v, path, 1, 128)
+    for lang, text in name.items():
+        if "{label}" not in text:
+            raise TemplateError(join(path, lang), "invalid value: needs {label}")
+    return name
+
+
+def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[dict[str, Any]]:
+    out = []
+    seen: set[str] = set()
+    for i, s in enumerate(_items(v, "instance_sets", "instance_sets", MAX_SETS)):
+        path = join("instance_sets", i)
+        d = lib._mapping(s, path)
+        lib._keys(
+            d,
+            path,
+            SET_KEYS,
+            ("id", "query", "key", "label", "attributes", "max", "missing_policy"),
+        )
+        sid = _id(d, path, seen)
+        q = d["query"]
+        if q not in queries:
+            raise TemplateError(join(path, "query"), f"unknown query: {q}")
+        fields = queries[q]["row_fields"]
+        apath = join(path, "attributes")
+        attrs = d["attributes"]
+        if not isinstance(attrs, list):
+            raise TemplateError(apath, "invalid value: must be a list")
+        if len(attrs) > MAX_ATTRIBUTES:
+            raise TemplateError(apath, f"invalid value: at most {MAX_ATTRIBUTES} attributes")
+        attributes: list[str] = []
+        for j, a in enumerate(attrs):
+            a = _field_ref(a, join(apath, j), fields, True)
+            if a in attributes:
+                raise TemplateError(join(apath, j), f"duplicate field: {a}")
+            attributes.append(a)
+        track: list[str] = []
+        if d.get("track") is not None:
+            tpath = join(path, "track")
+            if not isinstance(d["track"], list):
+                raise TemplateError(tpath, "invalid value: must be a list")
+            for j, t in enumerate(d["track"]):
+                if t not in attributes:
+                    raise TemplateError(join(tpath, j), f"invalid value: {t} is not an attribute")
+                if t not in track:
+                    track.append(t)
+        auto_add = None
+        if d.get("auto_add") is not None:
+            aapath = join(path, "auto_add")
+            if not isinstance(d["auto_add"], list):
+                raise TemplateError(aapath, "invalid value: must be a list of rule lists")
+            if len(d["auto_add"]) > MAX_RULE_LISTS:
+                raise TemplateError(aapath, f"invalid value: at most {MAX_RULE_LISTS} rule lists")
+            auto_add = [
+                _rules(lst, join(aapath, j), fields, params, True)
+                for j, lst in enumerate(d["auto_add"])
+            ]
+        exclude = (
+            None
+            if d.get("exclude") is None
+            else _rules(d["exclude"], join(path, "exclude"), fields, params, True)
+        )
+        policy = d["missing_policy"]
+        if policy not in MISSING_POLICIES:
+            raise TemplateError(
+                join(path, "missing_policy"),
+                f"invalid value: must be one of {', '.join(MISSING_POLICIES)}",
+            )
+        sensor = None
+        if d.get("sensor") is not None:
+            spath = join(path, "sensor")
+            sd = lib._mapping(d["sensor"], spath)
+            lib._keys(sd, spath, ("name", "channels"), ("name", "channels"))
+            sensor = {
+                "name": _label_name(sd["name"], join(spath, "name")),
+                "channels": _channels(sd["channels"], join(spath, "channels"), fields, params),
+            }
+        out.append(
+            {
+                "id": sid,
+                "query": q,
+                "key": _field_ref(d["key"], join(path, "key"), fields, True),
+                "label": _field_ref(d["label"], join(path, "label"), fields, True),
+                "attributes": attributes,
+                "track": track,
+                "auto_add": auto_add,
+                "exclude": exclude,
+                "max": lib._int(d["max"], join(path, "max"), 1, MAX_SET_INSTANCES),
+                "missing_policy": policy,
+                "missing_days": lib._int(
+                    d.get("missing_days", 7), join(path, "missing_days"), 1, 365
+                ),
+                "sync_interval_s": lib._int(
+                    d.get("sync_interval_s", 3600), join(path, "sync_interval_s"), 600, 86400
+                ),
+                "sensor": sensor,
+            }
+        )
+    return out
+
+
+def _set_fields(s: Mapping[str, Any]) -> list[str]:
+    """Fields a rollup / view may read of a set's instances."""
+    chans = [f"channel.{c['key']}" for c in (s["sensor"] or {}).get("channels", [])]
+    return ["key", "label", *s["attributes"], *chans]
+
+
+def _rollups(
+    v: Any, sets: Mapping[str, dict[str, Any]], sensor_ids: set[str], params: Any
+) -> list[dict[str, Any]]:
+    out = []
+    seen: set[str] = set()
+    for i, r in enumerate(_items(v, "rollups", "rollups", MAX_ROLLUPS)):
+        path = join("rollups", i)
+        d = lib._mapping(r, path)
+        lib._keys(
+            d,
+            path,
+            ("id", "name", "set", "channels", "list_field"),
+            ("id", "name", "set", "channels"),
+        )
+        rid = _id(d, path, seen)
+        if rid in sensor_ids:  # a template sensor and a rollup share one id space (dashboards)
+            raise TemplateError(join(path, "id"), f"duplicate id: {rid}")
+        sk = d["set"]
+        if sk not in sets:
+            raise TemplateError(join(path, "set"), f"unknown set: {sk}")
+        s = sets[sk]
+        list_field = d.get("list_field")
+        if list_field is not None and list_field != "label" and list_field not in s["attributes"]:
+            raise TemplateError(join(path, "list_field"), f"unknown field: {list_field}")
+        out.append(
+            {
+                "id": rid,
+                "name": lib._l10n(d["name"], join(path, "name"), 1, 128),
+                "set": sk,
+                "channels": _channels(
+                    d["channels"],
+                    join(path, "channels"),
+                    _set_fields(s),
+                    params,
+                    ops=ROLLUP_OPS,
+                    allow_from=False,
+                    query=False,
+                ),
+                "list_field": list_field,
+            }
+        )
+    return out
+
+
+# ------------------------------------------------------------------ views
+def _view_field(v: Any, path: str, s: Mapping[str, Any], other: Mapping[str, Any] | None) -> str:
+    ok = False
+    if isinstance(v, str):
+        if v in VIEW_FIXED_FIELDS:
+            ok = True
+        elif v.startswith("attr."):
+            ok = v[5:] in s["attributes"]
+        elif v.startswith("channel."):
+            ok = v in _set_fields(s)
+        elif v == "lookup.label":
+            ok = other is not None
+        elif v.startswith("lookup.attr."):
+            ok = other is not None and v[12:] in other["attributes"]
+    if not ok:
+        raise TemplateError(path, f"unknown field: {v}")
+    return str(v)
+
+
+def _views(v: Any, sets: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    seen: set[str] = set()
+    keys = ("id", "title", "set", "lookup", "columns", "default_sort", "card_fields")
+    for i, w in enumerate(_items(v, "views", "views", MAX_VIEWS)):
+        path = join("views", i)
+        d = lib._mapping(w, path)
+        lib._keys(d, path, keys, ("id", "title", "set", "columns"))
+        vid = _id(d, path, seen)
+        sk = d["set"]
+        if sk not in sets:
+            raise TemplateError(join(path, "set"), f"unknown set: {sk}")
+        s = sets[sk]
+        lookup = None
+        other = None
+        if d.get("lookup") is not None:
+            lpath = join(path, "lookup")
+            ld = lib._mapping(d["lookup"], lpath)
+            lib._keys(ld, lpath, ("set", "key", "on"), ("set", "key", "on"))
+            if ld["set"] not in sets:
+                raise TemplateError(join(lpath, "set"), f"unknown set: {ld['set']}")
+            other = sets[ld["set"]]
+            if ld["key"] not in s["attributes"]:
+                raise TemplateError(join(lpath, "key"), f"unknown field: {ld['key']}")
+            if ld["on"] != "key" and ld["on"] not in other["attributes"]:
+                raise TemplateError(join(lpath, "on"), f"unknown field: {ld['on']}")
+            lookup = {"set": ld["set"], "key": ld["key"], "on": ld["on"]}
+        cpath = join(path, "columns")
+        cols = d["columns"]
+        if not isinstance(cols, list) or not 1 <= len(cols) <= MAX_VIEW_COLUMNS:
+            raise TemplateError(
+                cpath, f"invalid value: must be a list of 1-{MAX_VIEW_COLUMNS} items"
+            )
+        columns = []
+        for j, c in enumerate(cols):
+            p = join(cpath, j)
+            cd = lib._mapping(c, p)
+            lib._keys(cd, p, ("field", "title", "address"), ("field", "title"))
+            columns.append(
+                {
+                    "field": _view_field(cd["field"], join(p, "field"), s, other),
+                    "title": lib._l10n(cd["title"], join(p, "title"), 1, 64),
+                    "address": lib._bool(cd.get("address", False), join(p, "address")),
+                }
+            )
+        sort = []
+        if d.get("default_sort") is not None:
+            spath = join(path, "default_sort")
+            sv = d["default_sort"]
+            if not isinstance(sv, list) or len(sv) > MAX_SORT:
+                raise TemplateError(spath, f"invalid value: must be a list of 0-{MAX_SORT} items")
+            for j, e in enumerate(sv):
+                p = join(spath, j)
+                ed = lib._mapping(e, p)
+                lib._keys(ed, p, ("field", "dir"), ("field",))
+                direction = ed.get("dir", "asc")
+                if direction not in SORT_DIRS:
+                    raise TemplateError(join(p, "dir"), "invalid value: must be asc or desc")
+                sort.append(
+                    {
+                        "field": _view_field(ed["field"], join(p, "field"), s, other),
+                        "dir": direction,
+                    }
+                )
+        cards = []
+        if d.get("card_fields") is not None:
+            kpath = join(path, "card_fields")
+            kv = d["card_fields"]
+            if not isinstance(kv, list) or not 1 <= len(kv) <= MAX_CARD_FIELDS:
+                raise TemplateError(
+                    kpath, f"invalid value: must be a list of 1-{MAX_CARD_FIELDS} items"
+                )
+            cards = [_view_field(f, join(kpath, j), s, other) for j, f in enumerate(kv)]
+        out.append(
+            {
+                "id": vid,
+                "title": lib._l10n(d["title"], join(path, "title"), 1, 128),
+                "set": sk,
+                "lookup": lookup,
+                "columns": columns,
+                "default_sort": sort,
+                "card_fields": cards,
+            }
+        )
+    return out
+
+
+# ------------------------------------------------------------------ dashboards
+def _loc_path(loc: tuple[Any, ...]) -> str:
+    path = ""
+    for part in loc:
+        path = join(path, part if isinstance(part, int) else str(part))
+    return path
+
+
+def _dashboards(
+    v: Any,
+    tid: str,
+    sensor_channels: Mapping[str, list[str]],
+    view_ids: set[str],
+) -> list[dict[str, Any]]:
+    from netmon.dashboards import definition
+
+    out = []
+    seen: set[str] = set()
+    ctx = definition.Context(max_widgets=MAX_DASHBOARD_WIDGETS, infra_bindings=True)
+    for i, dash in enumerate(_items(v, "dashboards", "dashboards", MAX_DASHBOARDS)):
+        path = join("dashboards", i)
+        d = lib._mapping(dash, path)
+        lib._keys(
+            d, path, ("id", "title", "variables", "widgets", "mobile"), ("id", "title", "widgets")
+        )
+        did = _id(d, path, seen)
+        title = lib._l10n(d["title"], join(path, "title"), 1, 128)
+        doc = {k: copy.deepcopy(d[k]) for k in ("variables", "widgets", "mobile") if k in d}
+        doc["schema"] = definition.SCHEMA
+        try:
+            norm = definition.validate(doc, ctx, loc=("dashboards", i))
+        except definition.DefinitionInvalid as exc:
+            first = exc.issues[0]
+            raise TemplateError(_loc_path(first.loc), first.msg) from None
+        for j, var in enumerate(norm["variables"]):
+            t = (var.get("filter") or {}).get("template")
+            if var["type"] == "binding" and t != tid:
+                raise TemplateError(
+                    join(join(join(path, "variables"), j), "filter"),
+                    f"dashboard variable {var['key']} references template {t} "
+                    "(only this template is allowed)",
+                )
+        index = {
+            w.get("id"): k for k, w in enumerate(d.get("widgets") or []) if isinstance(w, dict)
+        }
+        for w in norm["widgets"]:
+            wid = w["id"]
+            wpath = join(join(path, "widgets"), index.get(wid, 0))
+            bind = w.get("bind")
+            if not bind:
+                continue
+            kind, body = next(iter(bind.items()))
+            bpath = join(join(wpath, "bind"), kind)
+            if kind not in ("template_sensor", "view", "selector") or (
+                kind == "selector" and body.get("template") is None
+            ):
+                what = "selector without template" if kind == "selector" else kind
+                raise TemplateError(
+                    join(wpath, "bind"),
+                    f"dashboard widget {wid} uses a {what} binding (template dashboards allow "
+                    "template_sensor, view and selector with template)",
+                )
+            if body.get("template") != tid:
+                raise TemplateError(
+                    join(bpath, "template"),
+                    f"dashboard widget {wid} references template {body.get('template')} "
+                    "(only this template is allowed)",
+                )
+            if kind == "template_sensor":
+                sid = body.get("sensor")
+                if sid not in sensor_channels:
+                    raise TemplateError(join(bpath, "sensor"), f"unknown sensor: {sid}")
+                ch = body.get("channel")
+                if ch is not None and ch not in sensor_channels[sid]:
+                    raise TemplateError(join(bpath, "channel"), f"unknown channel: {ch}")
+            elif kind == "view" and body.get("view") not in view_ids:
+                raise TemplateError(join(bpath, "view"), f"unknown view: {body.get('view')}")
+        out.append({"id": did, "title": title, **norm})
+    return out
+
+
+# ------------------------------------------------------------------ top level
+TOP_KEYS = (
+    "schema",
+    "id",
+    "version",
+    "vendor",
+    "verified",
+    "verified_note",
+    "name",
+    "description",
+    "priority",
+    "match",
+    "replaces",
+    "entries",
+    "requires",
+    "applies_to",
+    "coverage_date",
+    "supported_versions",
+    "best_effort_below",
+    "version_probe",
+    "instance_param",
+    "priority_class",
+    "params",
+    "queries",
+    "sensors",
+    "instance_sets",
+    "rollups",
+    "views",
+    "dashboards",
+)
+REQUIRED_KEYS = ("id", "name", "priority", "match", "requires", "queries")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _requires(v: Any) -> dict[str, str]:
+    d = lib._mapping(v, "requires")
+    lib._keys(d, "requires", ("source", "feature"), ("source", "feature"))
+    if not isinstance(d["source"], str) or d["source"] not in SOURCES:
+        raise TemplateError("requires.source", f"unknown source: {d['source']}")
+    if not isinstance(d["feature"], str) or d["feature"] not in INFRA_AREA_FEATURES:
+        raise TemplateError(
+            "requires.feature",
+            f"the requires.feature {d['feature']} is not an infrastructure feature",
+        )
+    return {"source": d["source"], "feature": d["feature"]}
+
+
+def _applies_to(v: Any) -> dict[str, list[str]] | None:
+    if v is None:
+        return None
+    d = lib._mapping(v, "applies_to")
+    lib._keys(d, "applies_to", ("infra_kind",), ("infra_kind",))
+    path = "applies_to.infra_kind"
+    vals = d["infra_kind"]
+    if not isinstance(vals, list) or not 1 <= len(vals) <= len(INFRA_KINDS):
+        raise TemplateError(path, f"invalid value: must be a list of 1-{len(INFRA_KINDS)} items")
+    out: list[str] = []
+    for i, k in enumerate(vals):
+        if k not in INFRA_KINDS:
+            raise TemplateError(join(path, i), f"invalid value: unknown infra kind {k}")
+        if k not in out:
+            out.append(k)
+    return {"infra_kind": out}
+
+
+def _coverage_date(v: Any) -> str | None:
+    if v is None:
+        return None
+    msg = "invalid value: must be a date YYYY-MM-DD"
+    if not isinstance(v, str | date) or (isinstance(v, str) and not _DATE_RE.match(v)):
+        raise TemplateError("coverage_date", msg)
+    if isinstance(v, date):  # YAML reads an unquoted 2026-12-01 as a date
+        return v.isoformat()
+    try:
+        date.fromisoformat(v)
+    except ValueError:
+        raise TemplateError("coverage_date", msg) from None
+    return v
+
+
+def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
+    if v is None:
+        return None
+    path = "version_probe"
+    d = lib._mapping(v, path)
+    keys = ("query", "field", "parse", "edition_field", "platform_field")
+    lib._keys(d, path, keys, ("query", "field", "parse"))
+    if d["query"] not in queries:
+        raise TemplateError(
+            join(path, "query"), "version_probe.query must be a query of this template"
+        )
+    fields = queries[d["query"]]["row_fields"]
+    out: dict[str, Any] = {"query": d["query"]}
+    for k in ("field", "edition_field", "platform_field"):
+        out[k] = None if d.get(k) is None else _field_ref(d[k], join(path, k), fields, True)
+    parse = d["parse"]
+    ppath = join(path, "parse")
+    if parse in ("dotted", "semver"):
+        out["parse"] = parse
+    elif isinstance(parse, dict) and set(parse) == {"regex"}:
+        rx = _regex(parse["regex"], join(ppath, "regex"))
+        compiled = compile_safe(rx, ignorecase=False)
+        if compiled is None or compiled.groups != 1:
+            raise TemplateError(join(ppath, "regex"), "invalid regex: needs exactly one group")
+        out["parse"] = {"regex": rx}
+    else:
+        raise TemplateError(ppath, "invalid value: must be dotted, semver or {regex: …}")
+    return out
+
+
+def validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, Any]:
+    """Validate one parsed `schema: 2` file; returns the normalised template (every key
+    present, without the source keys). Raises TemplateError on the first problem."""
+    lib._keys(data, "", TOP_KEYS, REQUIRED_KEYS)
+    tid = data["id"]
+    if not isinstance(tid, str) or not lib.ID_RE.match(tid):
+        raise TemplateError("id", ID_MESSAGE)
+    if tid != stem:
+        raise TemplateError("id", f'id must match the file name (expected "{stem}")')
+    desc = data.get("description")
+    entries = [
+        lib._entry(e, join("entries", i))
+        for i, e in enumerate(lib._list(data.get("entries", []), "entries", 0, 100))
+    ]
+    out: dict[str, Any] = {
+        "schema": SCHEMA_VERSION,
+        "id": tid,
+        "name": lib._l10n(data["name"], "name", 1, 128),
+        "description": {"en": "", "he": ""}
+        if desc is None
+        else lib._l10n(desc, "description", 0, 500),
+        "priority": lib._int(data["priority"], "priority", 0, 1000),
+        "match": [
+            lib._rule(r, join("match", i))
+            for i, r in enumerate(lib._list(data["match"], "match", 0, 20))
+        ],
+        "entries": entries,
+        "version": lib._int(data.get("version", 1), "version", 1),
+        "verified": lib._bool(data.get("verified", False), "verified"),
+        "verified_note": lib._str(data.get("verified_note", ""), "verified_note", 0, 200),
+        "vendor": lib._opt_str(data.get("vendor"), "vendor", 64),
+    }
+    out["replaces"] = lib._replaces(data.get("replaces"), entries)
+    out["requires"] = _requires(data["requires"])
+    out["applies_to"] = _applies_to(data.get("applies_to"))
+    supported = [
+        _range(r, join("supported_versions", i))
+        for i, r in enumerate(
+            _items(
+                data.get("supported_versions"),
+                "supported_versions",
+                "supported_versions",
+                MAX_VERSION_RANGES,
+            )
+        )
+    ]
+    out["coverage_date"] = _coverage_date(data.get("coverage_date"))
+    if supported and out["coverage_date"] is None:
+        raise TemplateError("", "missing key: coverage_date")
+    out["supported_versions"] = supported
+    below = data.get("best_effort_below")
+    if below is not None and parse_version(below) is None:
+        raise TemplateError("best_effort_below", f"invalid version: {below}")
+    out["best_effort_below"] = None if below is None else str(below).strip()
+    params = _params(data.get("params"))
+    by_param = {p["key"]: p for p in params}
+    out["params"] = params
+    queries = _queries(data["queries"], ctx, by_param)
+    by_query = {q["id"]: q for q in queries}
+    out["queries"] = queries
+    out["version_probe"] = _version_probe(data.get("version_probe"), by_query)
+    ip = data.get("instance_param")
+    if ip is not None and (ip not in by_param or by_param[ip]["type"] != "string"):
+        raise TemplateError("instance_param", f"unknown param: {ip}")
+    out["instance_param"] = ip
+    pc = data.get("priority_class", "availability")
+    if pc not in PRIORITY_CLASSES:
+        raise TemplateError(
+            "priority_class", f"invalid value: must be one of {', '.join(PRIORITY_CLASSES)}"
+        )
+    out["priority_class"] = pc
+    sensors = _sensors(data.get("sensors"), by_query, by_param)
+    out["sensors"] = sensors
+    sets = _sets(data.get("instance_sets"), by_query, by_param)
+    by_set = {s["id"]: s for s in sets}
+    out["instance_sets"] = sets
+    rollups = _rollups(data.get("rollups"), by_set, {s["id"] for s in sensors}, by_param)
+    out["rollups"] = rollups
+    views = _views(data.get("views"), by_set)
+    out["views"] = views
+    channels = {s["id"]: [c["key"] for c in s["channels"]] for s in (*sensors, *rollups)}
+    out["dashboards"] = _dashboards(data.get("dashboards"), tid, channels, {v["id"] for v in views})
+    return copy.deepcopy(out)
+
+
+# ------------------------------------------------------------------ helpers for bindings
+SOURCE_KEYS = ("source", "overrides_builtin", "file")
+
+
+def template_digest(template: Mapping[str, Any]) -> str:
+    """SHA-256 of the canonical JSON (sorted keys, UTF-8) of the normalised template, without
+    the registry's source keys (`resolved_digest`, the import digest uses the file text)."""
+    body = {k: v for k, v in template.items() if k not in SOURCE_KEYS}
+    text = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def substitute_refs(obj: Any, params: Mapping[str, Any]) -> Any:
+    """A deep copy of `obj` with every typed-field reference `{param: key}` replaced by the
+    param value (text segments such as an http_get path are the kind's own business:
+    `http_get.substitute_path`). KeyError for an undeclared key."""
+    ref = param_ref(obj)
+    if ref is not None:
+        return copy.deepcopy(params[ref])
+    if isinstance(obj, dict):
+        return {k: substitute_refs(v, params) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [substitute_refs(v, params) for v in obj]
+    return obj

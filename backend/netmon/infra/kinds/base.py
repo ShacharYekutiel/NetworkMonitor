@@ -36,6 +36,22 @@ class ValidatedFields:
     fields: dict[str, Any]
     row_fields: tuple[str, ...] | None = None
     params_used: tuple[str, ...] = ()
+    # [F0-04a] the param types each typed field accepts, by the field's path relative to the
+    # query (e.g. {"port": ("integer",)}); the loader checks a `{param: key}` there names a param
+    # of one of these types. A param used only in text segments (an http_get path) accepts any
+    # scalar type: `PATH_PARAM_TYPES`.
+    param_fields: tuple[tuple[str, str, tuple[str, ...]], ...] = ()  # (field path, key, types)
+
+
+PATH_PARAM_TYPES = ("string", "integer", "enum")
+
+
+def param_ref(v: Any) -> str | None:
+    """The param key when `v` is a typed-field parameter reference `{param: key}`, else None."""
+    if isinstance(v, Mapping) and len(v) == 1 and "param" in v:
+        key = v["param"]
+        return key if isinstance(key, str) else ""
+    return None
 
 
 @dataclass(frozen=True)
