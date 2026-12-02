@@ -354,6 +354,42 @@ describe('[infra-F0] F0-F1 server layout', () => {
     expect(calls.find((c) => c.method === 'DELETE')?.url).toBe(`/api/bindings/31?sensors=${choice}`);
   });
 
+  const withPref = (pref: string) => (_m: string, url: string) =>
+    url.startsWith('/api/auth/me') && _m === 'GET'
+      ? { status: 200, body: { user: { ...adminUser, preferences: { 'infra.server.tab': pref } } } }
+      : undefined;
+
+  it('tab preference: the remembered tab opens without ?tab=', async () => {
+    mockFetch(routes(ON, device(), withPref('bindings')));
+    wrap(<DevicePage />);
+    await screen.findByTestId('bindings-tab');
+    expect(within(screen.getByTestId('server-tabs')).getByRole('tab', { selected: true }).textContent).toBe('Templates');
+  });
+
+  it('tab preference: ?tab= wins; choosing a tab writes the preference', async () => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url, body) =>
+        m === 'PATCH' && url.startsWith('/api/auth/me')
+          ? { status: 200, body: { user: { ...adminUser, preferences: (body as { preferences: object }).preferences } } }
+          : withPref('bindings')(m, url),
+      ),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=views');
+    await screen.findByTestId('views-tab');
+    fireEvent.click(within(screen.getByTestId('server-tabs')).getByRole('tab', { name: 'Sensors' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.url.startsWith('/api/auth/me'))).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ preferences: { 'infra.server.tab': 'sensors' } });
+  });
+
+  it('tab preference: an unknown remembered id opens the first tab', async () => {
+    mockFetch(routes(ON, device(), withPref('nope')));
+    wrap(<DevicePage />);
+    await screen.findByTestId('server-tabs');
+    await waitFor(() =>
+      expect(within(screen.getByTestId('server-tabs')).getByRole('tab', { selected: true }).textContent).toBe('Sensors'),
+    );
+  });
+
   it('Hebrew: tab labels translated', async () => {
     await i18n.changeLanguage('he');
     mockFetch(

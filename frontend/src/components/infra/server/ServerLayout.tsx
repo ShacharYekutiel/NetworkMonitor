@@ -2,9 +2,15 @@
 // (one branch) when the device has `infra_kind` and an infra area is ON: header / health strips, the
 // tab bar with the device's own tabs plus Views and Templates (a select on a phone), and the body of
 // the two infra tabs. The device's own tab bodies stay in DevicePage.
+// Tab choice (architecture § IT.3.11, IT-X3): the account preference `infra.server.tab`; `?tab=` wins;
+// choosing a tab writes both. Without `?tab=` a remembered tab is put into the URL (replace), so the
+// device page's own tab logic keeps reading the URL only; an unknown remembered id → the first tab.
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { deviceInfraKind, type InfraKind } from '../../../api/infra';
 import { useInfraAreasOn } from '../../../hooks/infraFeatures';
+import { useAccountPref } from '../../../hooks/prefs';
+import type { PrefKey } from '../../../lib/prefs';
 import { useInfraT } from '../../../i18n/infra';
 import { SEG_TRACK, Select, cx, tabClass } from '../../ui';
 import { BindingsTab } from '../bindings/BindingsTab';
@@ -15,6 +21,11 @@ export const SERVER_TABS = ['views', 'bindings'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
 export const isServerTab = (k: string | null): k is ServerTab =>
   (SERVER_TABS as readonly string[]).includes(k ?? '');
+
+const TAB_PREF = 'infra.server.tab' as PrefKey;
+const TAB_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+export const normalizeServerTab = (v: unknown): string | null | undefined =>
+  typeof v === 'string' && TAB_RE.test(v) ? v : undefined;
 
 /** The device's infra kind while an infra area is ON; null = today's device page. */
 export function useServerKind(device: object | undefined): InfraKind | null {
@@ -42,14 +53,24 @@ export function ServerLayout({
 }) {
   const { t } = useTranslation();
   const ti = useInfraT();
-  const current = isServerTab(tab) ? tab : fallback;
   const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...SERVER_TABS, ...tabs.slice(tabs.indexOf('sensors') + 1)];
+  const [saved, setSaved] = useAccountPref<string | null>(TAB_PREF, null, { normalize: normalizeServerTab });
+  const current = isServerTab(tab) ? tab : fallback;
+  // no `?tab=`: the remembered tab (unknown → the first tab) goes into the URL
+  const remembered = tab === null && saved ? (all.includes(saved) ? saved : all[0]) : null;
+  useEffect(() => {
+    if (remembered && remembered !== current) onTab(remembered);
+  }, [remembered, current, onTab]);
+  const choose = (k: string) => {
+    onTab(k);
+    if (k !== saved) setSaved(k);
+  };
   const label = (k: string) => (isServerTab(k) ? ti(`f0.tab.${k}`) : t(`devices.tab.${k}`));
   return (
     <>
       <ServerStrips deviceId={deviceId} kind={kind} />
       <div className="sm:hidden">
-        <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => onTab(e.target.value)} data-testid="server-tab-select">
+        <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (
             <option key={k} value={k}>
               {label(k)}
@@ -59,7 +80,7 @@ export function ServerLayout({
       </div>
       <div role="tablist" aria-label={t('ports.tabs')} className={cx(SEG_TRACK, 'hidden sm:flex')} data-testid="server-tabs">
         {all.map((k) => (
-          <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => onTab(k)} className={tabClass(current === k)}>
+          <button key={k} type="button" role="tab" aria-selected={current === k} onClick={() => choose(k)} className={tabClass(current === k)}>
             {label(k)}
           </button>
         ))}
