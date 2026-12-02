@@ -449,6 +449,11 @@ test('7: test connection: SNMP (device, address, failure) and SSH (ok, wrong pas
   await page.getByRole('button', { name: `Test ${P.ssh.name}` }).last().click();
   await expect(dlg).toContainText('no backup or other command is sent and no host key is pinned');
   await pickDevice(`${tag}-sw`);
+  // [1.8.1] the device does not use the SSH profile: the stored password is not sent; the dialog asks for it
+  await run(422);
+  await expect(dlg.getByTestId('profile-test-secret-required')).toContainText('This device does not use this profile');
+  await expect(dlg.getByTestId('profile-test-secret-password')).toHaveAttribute('aria-invalid', 'true');
+  await dlg.getByTestId('profile-test-secret-password').fill(SSH_PASS);
   await run(200);
   const result = dlg.getByTestId('profile-test-result');
   await expect(result).toContainText('ssh-ed25519 SHA256:');
