@@ -28,7 +28,8 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const sec = screen.getByTestId('infra-limits') as HTMLDetailsElement;
     expect(sec.open).toBe(false);
     expect(sec.querySelector('summary')!.textContent).toBe('Advanced — limits and tuning');
-    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length);
+    // a server before IT-X27 (no first-collection keys in its answer): those two rows are not offered
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 2);
     const conc = sec.querySelector('[data-limit="infra_sessions_per_target"]')!;
     expect(conc.textContent).toContain('protects the monitored system');
     expect(conc.textContent).toContain('1–8');
@@ -99,6 +100,46 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     show({ feature_infra_servers_enabled: true });
     expect(screen.getByTestId('infra-limits').querySelector('summary')!.textContent).toBe('מתקדם — מגבלות וכוונון');
     expect(document.querySelector('[data-protection="infra_unknown_on_collection_failure"]')!.textContent).toContain('קיבוץ ההתראות');
+    await i18n.changeLanguage('en');
+  });
+
+  const X27 = { infra_first_collection_spread_s: 60, infra_first_collection_burst: 10 };
+
+  it('IT-X27: the two first-collection rows with their reasons, ranges and units; 0 allowed for the spread', async () => {
+    const calls = setup();
+    show({ feature_infra_servers_enabled: true, ...AUTO, ...X27 });
+    const sec = screen.getByTestId('infra-limits');
+    expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length);
+    const spread = sec.querySelector('[data-limit="infra_first_collection_spread_s"]')!;
+    expect(spread.textContent).toContain('First collections spread over');
+    expect(spread.textContent).toContain('0 = all at once');
+    expect(spread.textContent).toContain('0–600');
+    expect(spread.textContent).toContain('default 60');
+    expect(spread.textContent).toContain('s');
+    const burst = sec.querySelector('[data-limit="infra_first_collection_burst"]')!;
+    expect(burst.textContent).toContain('A single bind stays immediate');
+    expect(burst.textContent).toContain('1–10,000');
+    fireEvent.change(field('infra_first_collection_spread_s'), { target: { value: '0' } });
+    fireEvent.change(field('infra_first_collection_burst'), { target: { value: '0' } });
+    expect(screen.getAllByTestId('limit-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 10,000']);
+    fireEvent.change(field('infra_first_collection_burst'), { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('limits-save'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      infra_first_collection_spread_s: 0,
+      infra_first_collection_burst: 25,
+    });
+  });
+
+  it('IT-X27 in Hebrew', async () => {
+    setup('he');
+    await i18n.changeLanguage('he');
+    show({ feature_infra_servers_enabled: true, ...AUTO, ...X27 });
+    const spread = document.querySelector('[data-limit="infra_first_collection_spread_s"]')!;
+    expect(spread.textContent).toContain('פיזור האיסופים הראשונים על פני');
+    expect(document.querySelector('[data-limit="infra_first_collection_burst"]')!.textContent).toContain(
+      'שיוך בודד מתבצע מיד',
+    );
     await i18n.changeLanguage('en');
   });
 });

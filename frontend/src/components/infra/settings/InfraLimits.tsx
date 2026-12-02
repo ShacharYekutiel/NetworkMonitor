@@ -11,7 +11,15 @@ import { useInfraT } from '../../../i18n/infra';
 import { useSaveSettings } from '../../features/common';
 import { Button, ErrorBox, Field, Input } from '../../ui';
 
-type Limit = { key: string; def: number | null; min: number | null; max: number | null; unit?: 's' | 'bytes' };
+type Limit = {
+  key: string;
+  def: number | null;
+  min: number | null;
+  max: number | null;
+  unit?: 's' | 'bytes';
+  /** shown only when the server's settings answer has the key (added after the first F0 build) */
+  since?: string;
+};
 /** The automatic signal (local to this component: the shared Settings type is not widened). */
 type Automatic = Record<string, { value: number; active: boolean }>;
 
@@ -35,6 +43,9 @@ export const LIMITS: Limit[] = [
   { key: 'infra_instance_event_threshold', def: 5, min: 1, max: 1000 },
   { key: 'infra_lag_warning_s', def: 30, min: 5, max: 3600, unit: 's' },
   { key: 'infra_lag_critical_s', def: 120, min: 10, max: 86_400, unit: 's' },
+  // IT-X27 first-collection spread (data-model § Lag measurement "First-collection spread")
+  { key: 'infra_first_collection_spread_s', def: 60, min: 0, max: 600, unit: 's', since: 'IT-X27' },
+  { key: 'infra_first_collection_burst', def: 10, min: 1, max: 10_000, since: 'IT-X27' },
 ];
 
 export function automaticOf(settings: object): Automatic | null {
@@ -58,6 +69,7 @@ export function limitErrors(
 ): Record<string, 'number' | 'range' | 'order' | 'required'> {
   const out: Record<string, 'number' | 'range' | 'order' | 'required'> = {};
   for (const l of limitsOf(auto)) {
+    if (l.since && !(l.key in values)) continue; // not offered by this server
     const raw = (values[l.key] ?? '').trim();
     if (raw === '') {
       if (!auto?.[l.key]) out[l.key] = 'required';
@@ -80,7 +92,8 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   const lang = i18n.language;
   const s = settings as unknown as Record<string, unknown>;
   const auto = automaticOf(settings);
-  const limits = limitsOf(auto);
+  // a key added later is offered only by a server that has it (an older one would refuse it)
+  const limits = limitsOf(auto).filter((l) => !l.since || l.key in s);
   const initial = useMemo(
     () =>
       Object.fromEntries(

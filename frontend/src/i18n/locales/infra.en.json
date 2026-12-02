@@ -908,7 +908,9 @@
       "infra_version_probe_interval_s": "Version check interval",
       "infra_instance_event_threshold": "Additions before one summary event",
       "infra_lag_warning_s": "Delay counted as degraded",
-      "infra_lag_critical_s": "Delay counted as overloaded"
+      "infra_lag_critical_s": "Delay counted as overloaded",
+      "infra_first_collection_spread_s": "First collections spread over",
+      "infra_first_collection_burst": "First collections at once"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -928,7 +930,9 @@
       "infra_version_probe_interval_s": "How often the monitored product’s version is detected again.",
       "infra_instance_event_threshold": "More additions than this in one sync give one summary event.",
       "infra_lag_warning_s": "Delay (95th percentile) at which monitoring counts as degraded.",
-      "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value."
+      "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value.",
+      "infra_first_collection_spread_s": "After a start, or when many devices are bound at once, their first collections are spread over this time (each still within its interval), so the database and open screens are not flooded. 0 = all at once.",
+      "infra_first_collection_burst": "How many first collections a bind or a resume may start at once within that time before further ones are spread. A single bind stays immediate."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
