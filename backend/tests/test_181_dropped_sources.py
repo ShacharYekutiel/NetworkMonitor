@@ -494,3 +494,15 @@ async def test_migration_0030_up_down_up(mode: str, rt: Runtime) -> None:
         await engine.dispose()
         await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
         await admin.close()
+
+
+def test_test_listener_ports_are_outside_the_ephemeral_range() -> None:
+    """CI (plain mode, 39510d6): a client UDP socket the suite leaves bound to
+    0.0.0.0:<ephemeral> took the syslog port while the receiver was stopped, and every later
+    bind failed. The listener ports of the suite are chosen below the ephemeral range."""
+    from tests.conftest import _ephemeral_range, ingest_ports
+
+    lo, hi = _ephemeral_range()
+    ports = [int(v) for k, v in ingest_ports().items() if k.endswith("_PORT")]
+    assert len(set(ports)) == len(ports) == 5
+    assert all(not lo <= p <= hi for p in ports), (ports, lo, hi)

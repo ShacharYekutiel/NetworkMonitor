@@ -142,30 +142,74 @@ def free_port(kind: int) -> int:
         s.close()
 
 
-def ingest_ports() -> dict[str, str]:
-    """[2b-3] trap / syslog listeners on free loopback ports (UDP and TCP free for syslog)."""
+def _ephemeral_range() -> tuple[int, int]:
+    """The kernel's ephemeral port range (Linux); the IANA range elsewhere."""
+    try:
+        with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
+            lo, hi = (int(x) for x in f.read().split())
+        return lo, hi
+    except (OSError, ValueError):
+        return 49152, 65535
+
+
+def listener_port(*kinds: int) -> int:
+    """A port free on 127.0.0.1 for every socket kind in `kinds`, chosen OUTSIDE the ephemeral
+    range. The suite leaves client UDP sockets bound to 0.0.0.0:<ephemeral> open (SNMP / DNS
+    clients); while a receiver is stopped between tests such a socket can take its port, and
+    every later bind of the receiver then fails with "Address already in use" for the rest of
+    the session (seen in CI: syslog_udp in state error). Ports below the ephemeral range are
+    never handed out by the kernel for an unbound socket."""
+    import random
     import socket
 
-    for _ in range(50):
-        sp = free_port(socket.SOCK_DGRAM)
-        t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            t.bind(("127.0.0.1", sp))
-        except OSError:
-            continue
-        finally:
-            t.close()
-        return {
-            "NETMON_TRAP_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_SYSLOG_PORT": str(sp),
-            "NETMON_INGEST_HOST": "127.0.0.1",
-            # [3] flow sockets on free loopback ports
-            "NETMON_NETFLOW_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_IPFIX_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_SFLOW_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_FLOW_HOST": "127.0.0.1",
-        }
-    raise RuntimeError("no free port")
+    lo, hi = _ephemeral_range()
+    candidates = (
+        range(20000, lo) if lo > 20500 else [p for p in range(10000, 32768) if not lo <= p <= hi]
+    )
+    rnd = random.SystemRandom()
+    for _ in range(200):
+        port = rnd.choice(candidates)
+        ok = True
+        for kind in kinds:
+            s = socket.socket(socket.AF_INET, kind)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                ok = False
+            finally:
+                s.close()
+            if not ok:
+                break
+        if ok:
+            return port
+    return free_port(kinds[0])
+
+
+def ingest_ports() -> dict[str, str]:
+    """[2b-3] trap / syslog listeners on free loopback ports (UDP and TCP free for syslog), all
+    outside the ephemeral range (`listener_port`)."""
+    import socket
+
+    udp, tcp = socket.SOCK_DGRAM, socket.SOCK_STREAM
+    ports: set[int] = set()
+
+    def pick(*kinds: int) -> str:
+        while True:
+            p = listener_port(*kinds)
+            if p not in ports:
+                ports.add(p)
+                return str(p)
+
+    return {
+        "NETMON_SYSLOG_PORT": pick(udp, tcp),
+        "NETMON_TRAP_PORT": pick(udp),
+        "NETMON_INGEST_HOST": "127.0.0.1",
+        # [3] flow sockets on free loopback ports
+        "NETMON_NETFLOW_PORT": pick(udp),
+        "NETMON_IPFIX_PORT": pick(udp),
+        "NETMON_SFLOW_PORT": pick(udp),
+        "NETMON_FLOW_HOST": "127.0.0.1",
+    }
 
 
 @pytest.fixture(scope="session")
