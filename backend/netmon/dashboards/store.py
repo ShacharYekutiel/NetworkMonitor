@@ -1,7 +1,8 @@
-"""[dash-D1] Dashboard storage.
+"""[dash-D1] Dashboard storage: the start-up re-sync of the Overview row from the code
+constant (D1-B1); limits, reads, writes, revisions (write + prune) and duplicates (D1-B3).
 
-D1-B1: the start-up re-sync of the Overview row from the code constant. CRUD, revisions,
-duplicate and transfer follow in D1-B3.
+Rights are decided by `netmon.dashboards.access`; HTTP concerns (status codes, audit,
+`config.changed`) live in `netmon.api.dashboards`. Callers commit.
 """
 
 from __future__ import annotations
@@ -62,3 +63,269 @@ async def sync_overview_at_start(rt: Any) -> None:
             log.info("Overview dashboard %s from the code definition", result)
     except Exception:  # noqa: BLE001 - the server always starts
         log.exception("Re-syncing the Overview dashboard failed")
+
+
+# ---------------------------------------------------------------- limits (settings)
+async def load_limits(session: AsyncSession) -> dict[str, int]:
+    """The dashboard limit settings (code defaults unless stored)."""
+    from netmon.services.settings import DASHBOARD_LIMITS
+
+    out = {k: v[0] for k, v in DASHBOARD_LIMITS.items()}
+    rows = await session.execute(
+        text("SELECT key, value FROM settings WHERE key = ANY(:keys)"),
+        {"keys": list(DASHBOARD_LIMITS)},
+    )
+    for key, value in rows:
+        try:
+            lo, hi = DASHBOARD_LIMITS[key][1:]
+            out[key] = min(max(int(value), lo), hi)
+        except (TypeError, ValueError):
+            pass  # a damaged row: keep the default
+    return out
+
+
+def definition_context(limits: dict[str, int]) -> Any:
+    from netmon.dashboards.definition import Context
+
+    return Context(
+        max_widgets=limits["dashboards_max_widgets"],
+        max_variables=limits["dashboards_max_variables"],
+        max_chart_series=limits["dashboards_max_chart_series"],
+        definition_max_bytes=limits["dashboards_definition_max_bytes"],
+    )
+
+
+# ---------------------------------------------------------------- reads
+_COLUMNS = (
+    "d.id, d.name, d.owner_user_id, d.team_id, d.builtin_key, d.shared_all, d.team_can_edit, "
+    "d.revision, d.source, d.created_by, d.updated_by, d.created_at, d.updated_at, "
+    "t.name AS team_name, cu.username AS created_by_name, uu.username AS updated_by_name"
+)
+_FROM = (
+    "FROM dashboards d LEFT JOIN teams t ON t.id = d.team_id "
+    "LEFT JOIN users cu ON cu.id = d.created_by LEFT JOIN users uu ON uu.id = d.updated_by"
+)
+
+
+async def get_row(session: AsyncSession, dashboard_id: int, *, lock: bool = False) -> Any:
+    """The dashboard row (with team / user names and the definition), or None."""
+    sql = f"SELECT {_COLUMNS}, d.definition {_FROM} WHERE d.id = :id"
+    if lock:
+        sql += " FOR UPDATE OF d"
+    return (await session.execute(text(sql), {"id": dashboard_id})).first()
+
+
+async def list_rows(session: AsyncSession, visible_sql: str, params: dict[str, Any]) -> list[Any]:
+    sql = (
+        f"SELECT {_COLUMNS}, "
+        "COALESCE(jsonb_array_length(d.definition -> 'widgets'), 0) AS widget_count, "
+        "EXISTS (SELECT 1 FROM kiosk_screen_dashboards k WHERE k.dashboard_id = d.id) "
+        f"AS on_kiosk {_FROM} WHERE {visible_sql}"
+    )
+    return list((await session.execute(text(sql), params)).all())
+
+
+async def kiosk_screens(session: AsyncSession, dashboard_id: int) -> list[dict[str, Any]]:
+    rows = await session.execute(
+        text(
+            "SELECT DISTINCT k.id, k.name FROM kiosk_screen_dashboards r "
+            "JOIN kiosk_screens k ON k.id = r.screen_id WHERE r.dashboard_id = :d ORDER BY k.name"
+        ),
+        {"d": dashboard_id},
+    )
+    return [{"id": r.id, "name": r.name} for r in rows]
+
+
+def owner_of(row: Any) -> dict[str, Any]:
+    if row.builtin_key is not None:
+        return {"kind": "builtin", "key": row.builtin_key}
+    if row.team_id is not None:
+        return {"kind": "team", "team_id": row.team_id, "team_name": row.team_name}
+    return {"kind": "personal", "user_id": row.owner_user_id}
+
+
+def source_out(source: Any) -> Any:
+    if isinstance(source, dict) and source.get("kind") == "template":
+        return {**source, "newer_version": source.get("newer_version")}  # [infra-F0] fills it
+    return source
+
+
+def item_out(row: Any, rights: dict[str, bool]) -> dict[str, Any]:
+    """`DashboardListItem` (and the common part of `Dashboard`)."""
+    return {
+        "id": row.id,
+        "name": row.name,
+        "owner": owner_of(row),
+        "shared_all": row.shared_all,
+        "team_can_edit": row.team_can_edit,
+        "revision": row.revision,
+        "source": source_out(row.source),
+        "rights": rights,
+        "created_by_name": row.created_by_name,
+        "updated_by_name": row.updated_by_name,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    }
+
+
+# ---------------------------------------------------------------- writes
+async def lock_owner(session: AsyncSession, kind: str, owner_id: int) -> None:
+    """Serialise creations per owner, so a limit cannot be overrun by parallel requests."""
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"netmon.dash.{kind}.{owner_id}"}
+    )
+
+
+async def count_owned(session: AsyncSession, *, user_id: int | None, team_id: int | None) -> int:
+    if team_id is not None:
+        sql, params = "SELECT count(*) FROM dashboards WHERE team_id = :t", {"t": team_id}
+    else:
+        sql, params = "SELECT count(*) FROM dashboards WHERE owner_user_id = :u", {"u": user_id}
+    return int((await session.execute(text(sql), params)).scalar_one())
+
+
+async def insert(
+    session: AsyncSession,
+    *,
+    name: str,
+    owner_user_id: int | None,
+    team_id: int | None,
+    team_can_edit: bool,
+    definition: dict[str, Any],
+    source: dict[str, Any] | None,
+    actor_id: int | None,
+) -> int:
+    """A new dashboard at revision 1, with its first revision row."""
+    did = (
+        await session.execute(
+            text(
+                "INSERT INTO dashboards (name, owner_user_id, team_id, team_can_edit, definition, "
+                "source, created_by, updated_by) VALUES (:n, :o, :t, :e, CAST(:d AS jsonb), "
+                "CAST(:s AS jsonb), :a, :a) RETURNING id"
+            ),
+            {
+                "n": name,
+                "o": owner_user_id,
+                "t": team_id,
+                "e": team_can_edit,
+                "d": json.dumps(definition),
+                "s": None if source is None else json.dumps(source),
+                "a": actor_id,
+            },
+        )
+    ).scalar_one()
+    await write_revision(session, did, 1, name, definition, actor_id, keep=None)
+    return int(did)
+
+
+async def write_revision(
+    session: AsyncSession,
+    dashboard_id: int,
+    revision: int,
+    name: str,
+    definition: dict[str, Any],
+    actor_id: int | None,
+    *,
+    keep: int | None,
+) -> None:
+    """Store the new state as a revision row (same transaction as the save), then keep only
+    the newest `keep` rows (None = no pruning)."""
+    await session.execute(
+        text(
+            "INSERT INTO dashboard_revisions (dashboard_id, revision, name, definition, saved_by, "
+            "saved_at) VALUES (:d, :r, :n, CAST(:def AS jsonb), :a, now()) "
+            "ON CONFLICT (dashboard_id, revision) DO UPDATE SET name = EXCLUDED.name, "
+            "definition = EXCLUDED.definition, saved_by = EXCLUDED.saved_by, "
+            "saved_at = EXCLUDED.saved_at"
+        ),
+        {"d": dashboard_id, "r": revision, "n": name, "def": json.dumps(definition), "a": actor_id},
+    )
+    if keep is not None:
+        await session.execute(
+            text(
+                "DELETE FROM dashboard_revisions WHERE dashboard_id = :d AND revision NOT IN "
+                "(SELECT revision FROM dashboard_revisions WHERE dashboard_id = :d "
+                "ORDER BY revision DESC LIMIT :k)"
+            ),
+            {"d": dashboard_id, "k": keep},
+        )
+
+
+async def save(
+    session: AsyncSession,
+    row: Any,
+    *,
+    name: str,
+    definition: dict[str, Any],
+    actor_id: int | None,
+    keep: int,
+) -> bool:
+    """Whole-document save of a locked row: revision + 1 and a revision row, unless nothing
+    changed (then nothing is written). Returns True when saved."""
+    if name == row.name and definition == row.definition:
+        return False
+    new_rev = row.revision + 1
+    await session.execute(
+        text(
+            "UPDATE dashboards SET name = :n, definition = CAST(:d AS jsonb), revision = :r, "
+            "updated_by = :a, updated_at = now() WHERE id = :id"
+        ),
+        {"n": name, "d": json.dumps(definition), "r": new_rev, "a": actor_id, "id": row.id},
+    )
+    await write_revision(session, row.id, new_rev, name, definition, actor_id, keep=keep)
+    return True
+
+
+async def set_flags(session: AsyncSession, dashboard_id: int, **values: Any) -> None:
+    """Owner / sharing columns (no revision change)."""
+    allowed = {"shared_all", "team_can_edit", "owner_user_id", "team_id"}
+    assert values and set(values) <= allowed, values
+    sets = ", ".join(f"{k} = :{k}" for k in values)
+    await session.execute(
+        text(f"UPDATE dashboards SET {sets}, updated_at = now() WHERE id = :id"),
+        {**values, "id": dashboard_id},
+    )
+
+
+async def delete(session: AsyncSession, dashboard_id: int) -> None:
+    await session.execute(text("DELETE FROM dashboards WHERE id = :id"), {"id": dashboard_id})
+
+
+async def revisions(session: AsyncSession, dashboard_id: int) -> list[Any]:
+    rows = await session.execute(
+        text(
+            "SELECT r.revision, r.name, u.username AS saved_by_name, r.saved_at, "
+            "COALESCE(jsonb_array_length(r.definition -> 'widgets'), 0) AS widget_count "
+            "FROM dashboard_revisions r LEFT JOIN users u ON u.id = r.saved_by "
+            "WHERE r.dashboard_id = :d ORDER BY r.revision DESC"
+        ),
+        {"d": dashboard_id},
+    )
+    return list(rows.all())
+
+
+async def revision(session: AsyncSession, dashboard_id: int, number: int) -> Any:
+    return (
+        await session.execute(
+            text(
+                "SELECT r.revision, r.name, u.username AS saved_by_name, r.saved_at, r.definition, "
+                "COALESCE(jsonb_array_length(r.definition -> 'widgets'), 0) AS widget_count "
+                "FROM dashboard_revisions r LEFT JOIN users u ON u.id = r.saved_by "
+                "WHERE r.dashboard_id = :d AND r.revision = :n"
+            ),
+            {"d": dashboard_id, "n": number},
+        )
+    ).first()
+
+
+def revision_out(row: Any, *, with_definition: bool) -> dict[str, Any]:
+    out = {
+        "revision": row.revision,
+        "name": row.name,
+        "saved_by_name": row.saved_by_name,
+        "saved_at": row.saved_at,
+        "widget_count": row.widget_count,
+    }
+    if with_definition:
+        out["definition"] = row.definition
+    return out

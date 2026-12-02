@@ -74,6 +74,7 @@ FEATURES: tuple[str, ...] = (
     "ai_report_summary",
     # [severity] alert severity (netmon.services.severity)
     "alert_severity",
+    "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
 )
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1

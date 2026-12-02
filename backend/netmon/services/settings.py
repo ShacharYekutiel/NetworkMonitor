@@ -20,6 +20,26 @@ from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
 from netmon.services.settings_p3c import DEFAULTS as P3C_DEFAULTS
 from netmon.services.severity import DEFAULT_MAPPING as SEVERITY_DEFAULT_MAPPING
 
+# [dash-D1] dashboard builder limits (data-model § [dash-D1] Limits; owner rule (a): no
+# hard-coded ceilings, every limit is a setting whose reason the UI shows): key -> (default,
+# minimum, maximum). Code defaults, no rows; `ws_subscription_max_ids` is read by api/ws.py.
+DASHBOARD_LIMITS: dict[str, tuple[int, int, int]] = {
+    "dashboards_max_per_user": (100, 1, 10_000),
+    "dashboards_max_per_team": (200, 1, 10_000),
+    "dashboards_max_widgets": (60, 1, 500),
+    "dashboards_max_variables": (3, 0, 10),
+    "dashboards_max_chart_series": (8, 1, 50),
+    "dashboards_max_selector_items": (2000, 10, 100_000),
+    "dashboards_data_budget_ms": (3000, 500, 30_000),
+    "dashboards_data_max_bytes": (2_097_152, 262_144, 16_777_216),
+    "dashboards_definition_max_bytes": (262_144, 16_384, 2_097_152),
+    "dashboards_revisions_kept": (20, 1, 200),
+    "dashboards_cache_s": (5, 0, 60),
+    "dashboards_chart_max_points": (2000, 100, 20_000),
+    "kiosk_rotation_max": (20, 1, 100),
+    "ws_subscription_max_ids": (5000, 100, 100_000),
+}
+
 DEFAULTS: dict[str, Any] = {
     "smtp": {
         "host": "",
@@ -143,6 +163,7 @@ DEFAULTS: dict[str, Any] = {
     # [notif-log] notification send log (netmon.services.notification_log)
     "notification_log_retention_days": 30,
     "notification_log_unmatched": True,
+    **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -279,6 +300,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
+        **{k: values[k] for k in DASHBOARD_LIMITS},  # [dash-D1]
     }
 
 
