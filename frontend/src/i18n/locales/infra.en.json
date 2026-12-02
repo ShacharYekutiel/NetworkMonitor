@@ -775,6 +775,10 @@
       "loadingCoverage": "Loading the version coverage…"
     },
     "cred": {
+      "nodeSavedCredsFailed": {
+        "device": "The device was saved. Its HTTPS API credentials were not saved: {{reason}}",
+        "group": "The group was saved. Its HTTPS API credentials were not saved: {{reason}}"
+      },
       "title": "HTTPS API credentials",
       "kindName": "HTTPS API",
       "intro": "Used by service templates that read the device's web API (HTTPS). Read-only: nothing is ever changed on the device.",

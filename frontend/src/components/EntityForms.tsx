@@ -45,6 +45,8 @@ import {
 } from './ui';
 import { useInfraKindField } from './infra/server/InfraKindField';
 import { useHttpApiNodeField } from './infra/credentials/NodeHttpApiSection';
+import { nodeSaveErrorText, useNodeSave, withoutCreateOnly } from './infra/credentials/nodeSave';
+import { useInfraT } from '../i18n/infra';
 
 export function GroupSelect({
   value,
@@ -91,6 +93,7 @@ export function GroupFormModal({
   parentId?: number | null;
 }) {
   const { t } = useTranslation();
+  const ti = useInfraT(); // [infra-F0] IT-X19
   const qc = useQueryClient();
   const toast = useToast();
   const { data: tree } = useTree();
@@ -125,14 +128,17 @@ export function GroupFormModal({
     return g ? descendantGroupIds(g) : [group.id];
   }, [group, tree]);
 
+  // [infra-F0] IT-X19: a retry after a failed credential PUT never creates the group twice
+  const saveGroup = useNodeSave({
+    open,
+    existing: creds.saved,
+    create: endpoints.createGroup,
+    update: endpoints.updateGroup,
+    saveCreds: httpCreds.save, // [infra-F0] a PUT only when that choice changed
+    onNodeSaved: () => void qc.invalidateQueries({ queryKey: qk.tree }),
+  });
   const m = useMutation({
-    mutationFn: async (body: GroupInput) => {
-      const g = await (creds.saved
-        ? endpoints.updateGroup(creds.saved.id, body)
-        : endpoints.createGroup(body));
-      await httpCreds.save(g.id); // [infra-F0] a PUT only when that choice changed
-      return g;
-    },
+    mutationFn: saveGroup,
     onSuccess: (g) => {
       qc.setQueryData(qk.group(g.id), g);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -215,7 +221,10 @@ export function GroupFormModal({
           selfId={group?.id}
           effective={group?.effective_alert_grouping}
         />
-        <ErrorBox error={m.error} context={{ deviceName }} />
+        <ErrorBox
+          error={m.error}
+          format={(tf, e) => nodeSaveErrorText(tf, ti, e, 'group', { deviceName })}
+        />
         <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button
@@ -258,6 +267,7 @@ export function DeviceFormModal({
   initial?: { name?: string; host?: string; description?: string };
 }) {
   const { t } = useTranslation();
+  const ti = useInfraT(); // [infra-F0] IT-X19
   const qc = useQueryClient();
   const toast = useToast();
   const { data: tree } = useTree();
@@ -313,14 +323,18 @@ export function DeviceFormModal({
       setGroup(tree.groups[0].id);
   }, [open, group, device, groupId, tree]);
 
+  // [infra-F0] IT-X19: a retry after a failed credential PUT never creates the device twice
+  const saveDevice = useNodeSave({
+    open,
+    existing: creds.saved,
+    create: endpoints.createDevice,
+    update: endpoints.updateDevice,
+    saveCreds: httpCreds.save, // [infra-F0] a PUT only when that choice changed
+    forUpdate: withoutCreateOnly,
+    onNodeSaved: () => void qc.invalidateQueries({ queryKey: qk.tree }),
+  });
   const m = useMutation({
-    mutationFn: async (body: DeviceInput) => {
-      const d = await (creds.saved
-        ? endpoints.updateDevice(creds.saved.id, body)
-        : endpoints.createDevice(body));
-      await httpCreds.save(d.id); // [infra-F0] a PUT only when that choice changed
-      return d;
-    },
+    mutationFn: saveDevice,
     onSuccess: (d) => {
       qc.setQueryData(qk.device(d.id), d);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -508,7 +522,10 @@ export function DeviceFormModal({
             </div>
           </fieldset>
         )}
-        <ErrorBox error={m.error} context={{ deviceName }} />
+        <ErrorBox
+          error={m.error}
+          format={(tf, e) => nodeSaveErrorText(tf, ti, e, 'device', { deviceName })}
+        />
         <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button

@@ -797,6 +797,10 @@
       "loadingCoverage": "טוען את כיסוי הגרסאות…"
     },
     "cred": {
+      "nodeSavedCredsFailed": {
+        "device": "ההתקן נשמר. פרטי ההתחברות שלו ל-API ב-HTTPS לא נשמרו: {{reason}}",
+        "group": "הקבוצה נשמרה. פרטי ההתחברות שלה ל-API ב-HTTPS לא נשמרו: {{reason}}"
+      },
       "title": "פרטי התחברות ל-API ב-HTTPS",
       "kindName": "API ב-HTTPS",
       "intro": "משמשים תבניות שירות שקוראות מממשק ה-API של ההתקן (HTTPS). קריאה בלבד: שום דבר בהתקן לא משתנה.",
