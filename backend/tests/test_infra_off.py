@@ -125,7 +125,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_lag_critical_s": 120,
     "infra_version_probe_interval_s": 86_400,
     "infra_instance_event_threshold": 5,
-    # contract 1acf2e2 (IT-X27): first collections spread over up to 60 s when more than 10 start in the window
+    # contract 1acf2e2 (IT-X27): first collections spread over up to 60 s above a burst of 10
     "infra_first_collection_spread_s": 60,
     "infra_first_collection_burst": 10,
     # contract 2308a04: always present, the automatic values and whether they are in effect
