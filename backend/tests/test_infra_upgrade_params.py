@@ -345,6 +345,56 @@ async def test_collector_marks_paused_binding(rt: Any, env: Any) -> None:
     )
 
 
+async def test_collection_status_sensor_follows_paused_bindings(rt: Any, env: Any) -> None:
+    """Coordinator reading (until the architect writes it): when every binding using a
+    collection source on the device is paused, its collection-status sensor reads unknown
+    "Template binding paused" too; while one is active it reports that one's collections only
+    (left alone here)."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    _c, _v, b = env
+    stale = "Some queries failed: services"
+    status_sql = (
+        "SELECT status, status_message FROM sensors WHERE config->>'query' = 'collector.status'"
+    )
+    await _x(
+        rt,
+        "UPDATE sensors SET status = 'up', status_message = :m "
+        "WHERE config->>'query' = 'collector.status'",
+        m=stale,
+    )
+    # a second, active binding of the same source on the device (another instance)
+    cols = [
+        r["column_name"]
+        for r in await _q(
+            rt,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'template_bindings' AND column_name NOT IN ('id', 'instance_key')",
+        )
+    ]
+    col_list = ", ".join(cols)
+    await _x(
+        rt,
+        f"INSERT INTO template_bindings ({col_list}, instance_key) "
+        f"SELECT {col_list}, 'second' FROM template_bindings WHERE id = :b",
+        b=b["id"],
+    )
+    await _x(rt, "UPDATE template_bindings SET state = 'paused' WHERE id = :b", b=b["id"])
+    coll = InfraCollector(rt)
+    await coll.reload()
+    [st] = await _q(rt, status_sql)
+    assert (st["status"], st["status_message"]) == ("up", stale)  # one binding still active
+    # every binding of the source paused -> the status sensor reads unknown with the reason
+    await _x(
+        rt, "UPDATE template_bindings SET state = 'paused' WHERE device_id = :d", d=b["device_id"]
+    )
+    await coll.reload()
+    [st] = await _q(rt, status_sql)
+    assert (st["status"], st["status_message"]) == ("unknown", "Template binding paused")
+    ev = await _q(rt, "SELECT count(*) AS n FROM alert_state")
+    assert ev[0]["n"] == 0  # unknown never alerts
+
+
 async def _q(rt: Any, sql: str, **p: Any) -> list[dict[str, Any]]:
     async with rt.sessionmaker() as session:
         return [dict(r._mapping) for r in await session.execute(text(sql), p)]  # noqa: SLF001

@@ -394,6 +394,9 @@ class InfraCollector:
 
         plan = Plan()
         feature_off_sensors: list[tuple[int, str]] = []
+        # (device, source) -> collected by an active binding / why not (paused, feature off)
+        active_sources: set[tuple[int, str]] = set()
+        idle_sources: dict[tuple[int, str], str] = {}
         async with self.rt.sessionmaker() as session:
             devices = {
                 d.id: d
@@ -440,17 +443,22 @@ class InfraCollector:
                         u = plan_detached(s, dev)
                         if u is not None:
                             plan.units[u.key] = u
+                            active_sources.add((u.device_id, u.source))
             for b in bindings:
                 d = devices.get(b.device_id)
                 if d is None or not d.enabled:
                     continue
                 if b.state != "active":  # IT-X8: paused -> its sensors read unknown
+                    for src in resolve.sources(b.resolved):
+                        idle_sources[(b.device_id, src)] = PAUSED_MESSAGE
                     feature_off_sensors += [
                         (s.id, PAUSED_MESSAGE) for s in by_binding.get(b.id, []) if s.enabled
                     ]
                     continue
                 feat = feature_of(b.resolved)
                 if not self.rt.features.enabled(feat):
+                    for src in resolve.sources(b.resolved):
+                        idle_sources.setdefault((b.device_id, src), f"Feature off: {feat}")
                     plan.feature_off[b.id] = feat
                     feature_off_sensors += [
                         (s.id, f"Feature off: {feat}") for s in by_binding.get(b.id, [])
@@ -458,9 +466,21 @@ class InfraCollector:
                     continue
                 if b.resolved["template"].get("version_probe"):
                     plan.probes.add(b.id)
+                active_sources.update((b.device_id, src) for src in resolve.sources(b.resolved))
                 live = [s for s in by_binding.get(b.id, []) if s.enabled]
                 for u in plan_binding(b, live, plan.devices[b.device_id]):
                     plan.units[u.key] = u
+        # the collection-status sensor of a (device, source) that no active binding collects
+        # any more (every binding using it paused / its feature off) reads unknown with that
+        # reason instead of keeping its last collection outcome; while one binding is active,
+        # it reports that binding's collections only (a paused binding's queries are not run,
+        # so they are never "failed")
+        for (dev_id, src), sid in plan.status_sensors.items():
+            reason = idle_sources.get((dev_id, src))
+            if reason is not None and (dev_id, src) not in active_sources:
+                d = devices.get(dev_id)
+                if d is not None and d.enabled:
+                    feature_off_sensors.append((sid, reason))
         self.plan = plan
         self._creds.clear()  # [F0-08] re-resolved at the next job
         now = self.clock()
