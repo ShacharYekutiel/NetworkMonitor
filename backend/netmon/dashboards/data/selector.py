@@ -236,7 +236,9 @@ async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
     if opts["sort"] == "name":
         items.sort(key=lambda i: (i.name.lower(), i.id))
     elif opts["sort"] == "since":  # most recent change first
-        items.sort(key=lambda i: (since(i) is None, -(since(i).timestamp() if since(i) else 0), i.id))
+        items.sort(
+            key=lambda i: (since(i) is None, -(since(i).timestamp() if since(i) else 0), i.id)
+        )
     else:  # problems first, then longest in state
         items.sort(
             key=lambda i: (

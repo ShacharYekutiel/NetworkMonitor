@@ -14,6 +14,7 @@ import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Query, Response
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from netmon.api.deps import DB, RT, Audit, Viewer
@@ -25,6 +26,7 @@ from netmon.schemas.dashboards import (
     DashboardCreate,
     DashboardDataRequest,
     DashboardDuplicate,
+    DashboardImport,
     DashboardPatch,
     DashboardPreviewRequest,
     DashboardPut,
@@ -572,3 +574,108 @@ async def dashboard_data(
         pages={k: v.model_dump() for k, v in body.pages.items()},
         definition_changed=body.revision is not None and body.revision != row.revision,
     )
+
+
+# ---------------------------------------------------------------- export / import
+@router.get("/api/dashboards/{dashboard_id}/export")
+async def export_dashboard(dashboard_id: int, user: Viewer, session: DB, rt: RT) -> Response:
+    """api.md § [dash-D1] Import / export: natural references only, never ids or values."""
+    from netmon import __version__
+    from netmon.dashboards import transfer
+    from netmon.services.serialize import iso
+    from netmon.services.status import load_inventory
+
+    viewer = await access.viewer_of(session, user)
+    row = await _visible(session, viewer, dashboard_id)
+    inv = await load_inventory(session)
+    doc = transfer.export(inv, row.name, row.definition, __version__, iso(rt.clock.now()))
+    name = f"netmon-dashboard-{transfer.slug(row.name)}.json"
+    return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/api/dashboards/import")
+async def import_dashboard(
+    body: DashboardImport, user: Viewer, session: DB, rt: RT, actx: Audit, response: Response
+) -> dict[str, Any]:
+    from netmon.dashboards import transfer
+    from netmon.dashboards.data.principal import Principal
+    from netmon.dashboards.definition import DefinitionInvalid
+    from netmon.services.status import load_inventory
+
+    viewer = await access.viewer_of(session, user)
+    limits = await store.load_limits(session)
+    try:
+        transfer.check_file(body.file, 2 * limits["dashboards_definition_max_bytes"])
+    except transfer.ImportInvalid as exc:
+        raise ApiError(422, "import_invalid", exc.msg, exc.details()) from None
+    digest = transfer.digest(body.file)
+    if not body.dry_run and body.digest != digest:
+        raise ApiError(
+            409, "import_digest_mismatch", "The file differs from the one previewed; preview again"
+        )
+    file = body.file
+    name = check_name(body.name) if body.name is not None else check_name(file["name"])
+    inv = await load_inventory(session)
+    principal = Principal.for_user(user)
+    refs = transfer.preview_refs(inv, principal, file["refs"])
+    ids: dict[str, int] = {}
+    for r in refs:
+        ids[r["ref"]] = r["match"]["id"] if r["match"] is not None else 0
+    kinds = {r["ref"]: r["wanted"]["kind"] for r in refs}
+    for key, target in body.mapping.items():
+        if key not in kinds:
+            raise _invalid(("body", "mapping", key), "not a reference of this file")
+        if target is not None and not transfer.valid_target(inv, principal, kinds[key], target):
+            raise _invalid(("body", "mapping", key), f"no such {kinds[key]}")
+        ids[key] = target or 0
+    try:
+        definition = validate(
+            transfer.substitute(file["definition"], ids),
+            store.definition_context(limits),
+            loc=("body", "file", "definition"),
+        )
+    except DefinitionInvalid as exc:
+        raise ApiError(422, "import_invalid", exc.issues[0].msg, exc.details()) from None
+    if body.dry_run:
+        return {
+            "name": name,
+            "widget_count": len(definition["widgets"]),
+            "digest": digest,
+            "refs": refs,
+            "warnings": transfer.warnings(file["refs"], file["definition"]),
+        }
+    owner_user_id, team_id = await _target_owner(rt, session, viewer, body.owner, False, limits)
+    did = await store.insert(
+        session,
+        name=name,
+        owner_user_id=owner_user_id,
+        team_id=team_id,
+        team_can_edit=False,
+        definition=definition,
+        source={
+            "kind": "import",
+            "file_name": body.file_name,
+            "imported_at": rt.clock.now().isoformat().replace("+00:00", "Z"),
+        },
+        actor_id=user.id,
+    )
+    row = await store.get_row(session, did)
+    resolved = sum(1 for v in ids.values() if v)
+    await audit.record(session, actx, "dashboard.create", _entity(row), {"via": [None, "import"]})
+    await audit.record(
+        session,
+        actx,
+        "dashboard.import",
+        _entity(row),
+        {
+            "file_name": [None, body.file_name],
+            "matched": [None, resolved],
+            "unresolved": [None, len(ids) - resolved],
+        },
+    )
+    users = await access.recipients(session, row)
+    out = await _dashboard_out(session, viewer, did)
+    await session.commit()
+    _notify(rt, users, did, "created")
+    response.status_code = 201
+    return out

@@ -76,6 +76,19 @@ class DashboardPreviewRequest(_In):
     pages: dict[str, PageIn] = Field(default_factory=dict)
 
 
+class DashboardImport(_In):
+    """`POST /api/dashboards/import`: a dry run (preview) or the apply with the preview's
+    digest and the user's mapping (ref -> id, or null = leave unresolved)."""
+
+    file_name: str = Field(min_length=1, max_length=255)
+    file: Any
+    owner: OwnerIn = Field(default_factory=lambda: OwnerIn(kind="personal"))
+    name: str | None = None
+    dry_run: bool = True
+    digest: str | None = Field(default=None, max_length=128)
+    mapping: dict[str, StrictInt | None] = Field(default_factory=dict)
+
+
 DashKind = Literal["all", "personal", "team", "shared", "builtin"]
 
 
