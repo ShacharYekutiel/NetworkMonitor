@@ -14,6 +14,9 @@ Per batch (all statements are per batch or per synced set, never per row):
   one UPDATE of the missing rows, the set row, ≤ 1 `infra_sync` event, ≤ 1 audit row (actor
   `system`, `infra_set.sync`).
 
+On a graceful stop (`flush_episodes`, from `ResultWriter.stop()` through `on_writer_stop`) the
+closing events of open `track: event` collapse episodes that suppressed a change (IT-X15).
+
 It returns what the writer needs for the targets of the same batch: per result item, the
 instances of each set (rows for rollups: the classified rows with `key`, `label`, the
 attributes and, filled in by the writer, `channel.<key>`), and the missing instances' status
@@ -594,3 +597,57 @@ def after_commit(rt: Any, out: Outcome) -> None:
         if isinstance(tasks, set):
             tasks.add(task)
             task.add_done_callback(tasks.discard)
+
+
+# ------------------------------------------------------------------ graceful stop (IT-X15)
+_EPISODE_DEVICES = """
+SELECT i.id, s.device_id FROM infra_instances i JOIN infra_instance_sets s ON s.id = i.set_id
+WHERE i.id = ANY(:ids)
+"""
+
+
+async def flush_episodes(rt: Any) -> int:
+    """Write the closing `infra_attr_change` event of every open collapse episode that
+    suppressed a change (data-model § `infra_instances` "Correction (`track: event` across a
+    restart)"). One transaction; returns the number of events written."""
+    from netmon.models import Device
+    from netmon.services import events as events_svc
+
+    tracker = _TRACKERS.get(rt)
+    closing = tracker.flush() if tracker is not None else []
+    if not closing:
+        return 0
+    written = []
+    async with rt.sessionmaker() as session:
+        ids = sorted({e.instance_id for e in closing})
+        dev_of = {
+            r.id: r.device_id for r in await session.execute(text(_EPISODE_DEVICES), {"ids": ids})
+        }
+        devices = {
+            d.id: d
+            for d in (
+                await session.execute(select(Device).where(Device.id.in_(set(dev_of.values()))))
+            ).scalars()
+        }
+        for ev in closing:  # an instance removed meanwhile: the event without its device
+            dev = devices.get(dev_of.get(ev.instance_id, -1))
+            written.append(
+                await _add_event(session, "infra_attr_change", ev.message(), dev, ev.sensor_id)
+            )
+        await session.commit()
+    events_svc.published(rt, written)
+    return len(written)
+
+
+async def on_writer_stop(writer: Any) -> None:
+    """Called by `ResultWriter.stop()`: when the stopping writer is the collector's own and the
+    collector is no longer running (a graceful stop: feature OFF or shutdown — not a writer
+    replaced by a queue-size change while running), flush the open episodes."""
+    for rt in list(_TRACKERS.keys()):
+        coll = getattr(rt, "infra_collector", None)
+        if coll is None or getattr(coll, "writer", None) is not writer:
+            continue
+        if getattr(coll, "running", False):
+            return
+        await flush_episodes(rt)
+        return

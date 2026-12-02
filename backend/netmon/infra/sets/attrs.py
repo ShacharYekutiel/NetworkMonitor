@@ -12,11 +12,15 @@
 - `track: event` attributes (`AttrTracker`): a changed value is written, with its
   `infra_attr_change` event, only once a second collection confirms it (debounce); until then
   the stored value stays. More than `COLLAPSE_AFTER` confirmed changes of one attribute within
-  `COLLAPSE_WINDOW_S` are collapsed: the further ones write no event each, and one event
-  "changed N times" is written when the attribute has been quiet for the window (the 1.7.0
-  flapping pattern). The tracker lives in memory: after a restart a pending change is simply
-  detected again (the stored value is still the old one), an open collapse episode is lost
-  (its first three changes were written as events)."""
+  `COLLAPSE_WINDOW_S` are collapsed (the 1.7.0 flapping pattern; IT-X15, data-model
+  § `infra_instances` "Correction (`track: event` across a restart)"): the change that opens
+  the episode writes **one** event at once ("changing often: N changes in the last hour, now X;
+  further changes are summarised"), the further ones write no event each, and one closing event
+  "changed N times" is written when the attribute has been quiet for the window. The tracker
+  lives in memory: after a restart a pending change is simply detected again (the stored value
+  is still the old one); a graceful stop writes the closing event of every open episode that
+  suppressed a change (`AttrTracker.flush`, called from the writer's stop); after an unclean stop
+  only that closing count is lost (the opening event is on record, the stored value current)."""
 
 from __future__ import annotations
 
@@ -100,8 +104,14 @@ class AttrEvent:
     new: Any
     count: int = 1  # > 1: a collapsed episode ("changed N times")
     sensor_id: int | None = None
+    opening: bool = False  # IT-X15: the event written when the collapsing starts
 
     def message(self) -> str:
+        if self.opening:
+            return (
+                f"{self.label}: {self.field} changing often: {self.count} changes in the last "
+                f"hour, now {self.new}; further changes are summarised"
+            )[:4000]
         if self.count > 1:
             return (
                 f"{self.label}: {self.field} changed {self.count} times in the last hour, "
@@ -119,6 +129,19 @@ class _Episode:
     label: str
     instance_id: int
     sensor_id: int | None
+    opened: int = COLLAPSE_AFTER + 1  # the count in the opening event
+
+    def closing(self, tk: tuple[int, str, str]) -> AttrEvent:
+        return AttrEvent(
+            self.instance_id,
+            tk[1],
+            self.label,
+            tk[2],
+            self.old,
+            self.new,
+            self.count,
+            self.sensor_id,
+        )
 
 
 @dataclass
@@ -150,17 +173,31 @@ class AttrTracker:
             return True, False  # collapsed: counted in the episode by the caller
         return True, True
 
-    def collapse(self, tk: tuple[int, str, str], ev: AttrEvent, now: float) -> None:
+    def collapse(self, tk: tuple[int, str, str], ev: AttrEvent, now: float) -> AttrEvent | None:
+        """Count a collapsed change; the change that opens an episode returns its opening
+        event (written at once, so the episode is on record before anything is suppressed)."""
         ep = self.episodes.get(tk)
         if ep is None:
-            self.episodes[tk] = _Episode(
+            ep = self.episodes[tk] = _Episode(
                 COLLAPSE_AFTER + 1, now, ev.old, ev.new, ev.label, ev.instance_id, ev.sensor_id
+            )
+            return AttrEvent(
+                ev.instance_id,
+                tk[1],
+                ev.label,
+                tk[2],
+                ev.old,
+                ev.new,
+                ep.count,
+                ev.sensor_id,
+                opening=True,
             )
         else:
             ep.count += 1
             ep.last_at = now
             ep.new = ev.new
             ep.label = ev.label
+        return None
 
     def settled(self, set_id: int, now: float) -> list[AttrEvent]:
         """Episodes of the set quiet for the window: one "changed N times" event each."""
@@ -169,11 +206,17 @@ class AttrTracker:
             if tk[0] != set_id or now - ep.last_at < COLLAPSE_WINDOW_S:
                 continue
             del self.episodes[tk]
-            out.append(
-                AttrEvent(
-                    ep.instance_id, tk[1], ep.label, tk[2], ep.old, ep.new, ep.count, ep.sensor_id
-                )
-            )
+            out.append(ep.closing(tk))
+        return out
+
+    def flush(self) -> list[AttrEvent]:
+        """Graceful stop: the closing event of every open episode that suppressed a change
+        (removed); an episode with nothing suppressed stays (its opening event says it all)."""
+        out = []
+        for tk, ep in list(self.episodes.items()):
+            if ep.count > ep.opened:
+                del self.episodes[tk]
+                out.append(ep.closing(tk))
         return out
 
     def forget_set(self, set_id: int) -> None:
@@ -215,8 +258,8 @@ def refresh_plan(
                 ev = AttrEvent(st.id, inst.key, inst.label, f, old_v, new_v, 1, st.sensor_id)
                 if event:
                     events.append(ev)
-                else:
-                    tracker.collapse((set_id, inst.key, f), ev, ts)
+                elif (opening := tracker.collapse((set_id, inst.key, f), ev, ts)) is not None:
+                    events.append(opening)
             order = set_spec.get("attributes") or []
             new_attrs = {k: new_attrs[k] for k in order if k in new_attrs}
         stale = (now - st.last_seen).total_seconds() >= sync_interval_s

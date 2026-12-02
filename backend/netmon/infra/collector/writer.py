@@ -340,13 +340,21 @@ class ResultWriter:
             self._task = asyncio.create_task(self._loop(), name="netmon-infra-writer")
 
     async def stop(self) -> None:
-        """Write what is queued, then stop."""
+        """Write what is queued, then stop. [IT-X15] Then the closing events of the open
+        `track: event` collapse episodes (`sets.executor.on_writer_stop`: only for the
+        collector's own writer on a graceful stop)."""
         await self.flush()
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await self._task
             self._task = None
+        from netmon.infra.sets import executor as sets_exec
+
+        try:
+            await sets_exec.on_writer_stop(self)
+        except Exception:  # noqa: BLE001 - a stop never fails; lost = the unclean-stop case
+            log.exception("Writing the closing events of attribute episodes failed")
 
     async def _take_batch(self) -> list[WriteItem]:
         first = await self.queue.get()

@@ -243,11 +243,55 @@ def test_track_event_debounce_and_collapse() -> None:
     seq = ["EX1", "EX1", "EX2", "EX2", "EX1", "EX1", "EX2", "EX2"]
     for i, v in enumerate(seq):
         msgs += step(v, 10 + i)
-    assert msgs == ["DB03: owner EX2 → EX1", "DB03: owner EX1 → EX2"]  # 3 in the hour
-    assert step("EX2", 30) == []  # 4th onwards collapsed, episode open
+    # IT-X15: 3 single events in the hour, then the 4th change opens the episode with one event
+    assert msgs == [
+        "DB03: owner EX2 → EX1",
+        "DB03: owner EX1 → EX2",
+        "DB03: owner changing often: 4 changes in the last hour, now EX1; "
+        "further changes are summarised",
+    ]
+    assert step("EX2", 30) == []  # the 5th change (minute 17) was counted, not written
     assert step("EX2", 18 + 61) == [
         "DB03: owner changed 5 times in the last hour, now EX2"
-    ]  # quiet for an hour: one event
+    ]  # quiet for an hour: the closing event, N = 5
+    assert tr.episodes == {} and tr.flush() == []
+
+
+def _flap(tr: AttrTracker, stored: dict[str, Any], values: list[str], start: int) -> list[str]:
+    """Each value confirmed by two collections a minute apart; the event messages."""
+    out = []
+    for i, v in enumerate(values):
+        for j in range(2):
+            _, kept = classify(SPEC, [_row("db3", owner=v, label="DB03")])
+            at = T0 + timedelta(minutes=start + 2 * i + j)
+            out += [e.message() for e in refresh_plan(7, SPEC, stored, kept, at, 10**6, tr)[1]]
+    return out
+
+
+def test_track_event_episode_across_a_restart_and_a_graceful_stop() -> None:
+    stored = {"db3": _stored("db3", 1, attributes={"mode": "auto", "owner": "A"})}
+    tr = AttrTracker()
+    msgs = _flap(tr, stored, ["B", "A", "B", "A"], 0)
+    assert len(msgs) == 4 and msgs[3].startswith("DB03: owner changing often: 4 changes")
+    assert tr.flush() == []  # nothing suppressed yet: the opening event says it all
+    assert list(tr.episodes) == [(7, "db3", "owner")]
+    # a restart (new tracker) right after the opening event: no second opening; the next
+    # changes are counted afresh (3 single events, the 4th opens a new episode)
+    tr2 = AttrTracker()
+    msgs = _flap(tr2, stored, ["B", "A", "B", "A"], 10)
+    assert msgs[:3] == ["DB03: owner A → B", "DB03: owner B → A", "DB03: owner A → B"]
+    assert "changing often" in msgs[3] and len(msgs) == 4
+    # a suppressed change, then a graceful stop: the closing event, once
+    assert _flap(tr2, stored, ["B"], 20) == []
+    closing = tr2.flush()
+    assert [e.message() for e in closing] == ["DB03: owner changed 5 times in the last hour, now B"]
+    assert tr2.flush() == [] and tr2.episodes == {}
+    # three changes or fewer: exactly as before
+    tr3 = AttrTracker()
+    stored3 = {"db3": _stored("db3", 1, attributes={"mode": "auto", "owner": "A"})}
+    msgs = _flap(tr3, stored3, ["B", "A", "B"], 0)
+    assert msgs == ["DB03: owner A → B", "DB03: owner B → A", "DB03: owner A → B"]
+    assert tr3.episodes == {} and tr3.flush() == []
 
 
 # ---------------------------------------------------------------- with the database
@@ -445,6 +489,39 @@ async def test_sync_through_the_writer(
     assert "collection failure" in sets["svc"]["last_sync_result"]["error"]
     # pause_after_days on the attributes-only set has no sensors to pause: rows stay
     assert sets["inv"]["counts"]["present"] + sets["inv"]["counts"]["missing"] == 10
+
+
+@requires_db
+async def test_graceful_stop_writes_the_closing_event_once(
+    rt: Any, admin: httpx.AsyncClient, sets_template: None, coll: InfraCollector
+) -> None:
+    """IT-X15: an open episode that suppressed a change is closed by the writer's stop."""
+    b = await _bind(admin)
+    await _feed(rt, coll, b, _rows(1), T0)  # the sync: instance i0 with f2 = "a"
+    minute = 1
+    for v in ["b", "a", "b", "a", "b"]:  # 5 confirmed changes within the hour
+        for _ in range(2):
+            await _feed(rt, coll, b, _rows(1, f2=v), T0 + timedelta(minutes=minute))
+            minute += 1
+
+    async def messages() -> list[str]:
+        rows = await _q(
+            rt, "SELECT message FROM events WHERE kind = 'infra_attr_change' ORDER BY id"
+        )
+        return [r["message"] for r in rows]
+
+    before = await messages()
+    assert len(before) == 4 and "changing often: 4 changes" in before[3]
+    assert rt.infra_collector is coll and not coll.running
+    coll.running = True  # a writer replaced while running (queue size change): not a stop
+    await coll.writer.stop()
+    assert await messages() == before
+    coll.running = False
+    await coll.end()  # feature OFF / shutdown: the writer stops
+    after = await messages()
+    assert after[4:] == ["Item i0000: f2 changed 5 times in the last hour, now b"]
+    await coll.end()  # a second stop writes nothing more
+    assert await messages() == after
 
 
 @requires_db
