@@ -41,7 +41,11 @@ async def public_settings(rt: RT, session: DB) -> dict:
 
 @router.get("/api/settings")
 async def get_settings(_: Admin, rt: RT, session: DB) -> dict:
-    return settings_svc.settings_out(await settings_svc.get_all(session), rt.secret_key)
+    return settings_svc.settings_out(
+        await settings_svc.get_all(session),
+        rt.secret_key,
+        await settings_svc.automatic_keys(session),  # [infra-F0] IT-X9
+    )
 
 
 @router.put("/api/settings")
@@ -121,7 +125,11 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         "alert_grouping_enabled"
     ):  # [grouping] collecting incidents of devices now off are released at once
         await rt.alerts.grouping_changed(None)
-    return settings_svc.settings_out(values, rt.secret_key)
+    return settings_svc.settings_out(
+        values,
+        rt.secret_key,
+        await settings_svc.automatic_keys(session),  # [infra-F0] IT-X9
+    )
 
 
 async def _put_2b3_auth(

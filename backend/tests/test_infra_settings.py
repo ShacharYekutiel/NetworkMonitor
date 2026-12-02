@@ -276,3 +276,70 @@ async def test_change_reaches_the_running_collector(rt: Runtime, admin: httpx.As
                 "infra_unknown_on_collection_failure": True,
             },
         )
+
+
+# ---------------------------------------------------------------- [infra-F0] IT-X9
+async def test_settings_automatic_signal(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    s = (await admin.get("/api/settings")).json()
+    auto = s["settings_automatic"]
+    assert set(auto) == {"infra_collect_concurrency", "infra_write_batch_max"}
+    for key, e in auto.items():  # fresh database: automatic, value = the top-level key
+        assert e == {"value": _automatic(rt, key), "active": True}
+        assert type(e["value"]) is int and s[key] == e["value"]
+    assert auto["infra_write_batch_max"]["value"] == (500 if rt.timescale_enabled else 250)
+    try:
+        r = await admin.put("/api/settings", json={"infra_write_batch_max": 100})
+        put = r.json()
+        assert put["infra_write_batch_max"] == 100
+        assert put["settings_automatic"]["infra_write_batch_max"] == {
+            "value": _automatic(rt, "infra_write_batch_max"),
+            "active": False,
+        }
+        assert put["settings_automatic"]["infra_collect_concurrency"]["active"] is True
+        assert (await admin.get("/api/settings")).json() == put  # PUT answer = following GET
+        same = _automatic(rt, "infra_collect_concurrency")  # pinned at the same number
+        r = await admin.put("/api/settings", json={"infra_collect_concurrency": same})
+        assert r.json()["settings_automatic"]["infra_collect_concurrency"] == {
+            "value": same,
+            "active": False,
+        }
+        # read-only: ignored in a PUT body
+        r = await admin.put(
+            "/api/settings",
+            json={"settings_automatic": {"infra_write_batch_max": {"value": 1, "active": True}}},
+        )
+        assert r.status_code == 200 and r.json() == put | {
+            "infra_collect_concurrency": same,
+            "settings_automatic": r.json()["settings_automatic"],
+        }
+        assert r.json()["settings_automatic"]["infra_write_batch_max"]["active"] is False
+    finally:
+        r = await admin.put(
+            "/api/settings",
+            json={"infra_write_batch_max": None, "infra_collect_concurrency": None},
+        )
+    assert all(e["active"] for e in r.json()["settings_automatic"].values())
+    assert r.json()["infra_write_batch_max"] == _automatic(rt, "infra_write_batch_max")
+
+
+async def test_settings_automatic_follows_the_registry(
+    admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.services import settings as s
+
+    before = (await admin.get("/api/settings")).json()
+    monkeypatch.setitem(s.ADAPTIVE, "infra_dummy_auto", lambda: 7)
+    after = (await admin.get("/api/settings")).json()
+    assert after["settings_automatic"]["infra_dummy_auto"] == {"value": 7, "active": True}
+    assert {k: v for k, v in after.items() if k != "settings_automatic"} == {
+        k: v for k, v in before.items() if k != "settings_automatic"
+    }
+
+
+def test_no_automatic_key_is_a_secret() -> None:
+    from netmon.services import audit, secretbox
+    from netmon.services import settings as s
+
+    for key in s.ADAPTIVE:
+        assert key not in secretbox.SEALED_SETTINGS
+        assert not any(key.endswith(n) for n in audit.SECRET_NAMES), key

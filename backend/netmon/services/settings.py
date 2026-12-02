@@ -360,9 +360,25 @@ async def ensure_defaults(session: AsyncSession) -> None:
             await put(session, key, copy.deepcopy(value))
 
 
-def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[str, Any]:
+async def automatic_keys(session: AsyncSession) -> set[str]:
+    """[infra-F0] IT-X9: the ADAPTIVE keys with no stored value (no row, or a null row)."""
+    rows = await session.execute(select(Setting).where(Setting.key.in_(list(ADAPTIVE))))
+    stored = {r.key for r in rows.scalars() if r.value is not None}
+    return set(ADAPTIVE) - stored
+
+
+def automatic_out(automatic: set[str]) -> dict[str, dict[str, Any]]:
+    """`settings_automatic` (api.md § [infra-F0] Settings): every ADAPTIVE key, its automatic
+    value now and whether it is in force (no admin value stored)."""
+    return {k: {"value": int(fn()), "active": k in automatic} for k, fn in ADAPTIVE.items()}
+
+
+def settings_out(
+    values: dict[str, Any], secret_key: str | None = None, automatic: set[str] | None = None
+) -> dict[str, Any]:
     """API shape. `secret_key` lets the [2b-3] `ldap` object report an unreadable stored bind
-    password (`bind_password_unreadable`)."""
+    password (`bind_password_unreadable`). `automatic` ([infra-F0] IT-X9, from
+    `automatic_keys`): which automatic keys are in force (None: all of them)."""
     from netmon.auth.ldap_config import ldap_out
 
     smtp = dict(values["smtp"])
@@ -415,6 +431,8 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
         **{k: bool(values[k]) for k in INFRA_FLAGS},  # [infra-F0]
         **{k: values[k] for k in INFRA_LIMITS},  # [infra-F0] IT-X6
+        # [infra-F0] IT-X9 read-only automatic signal
+        "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }
 
 
