@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -109,6 +110,41 @@ async def _on(c: httpx.AsyncClient, policy: str, **extra: Any) -> None:
         },
     )
     assert r.status_code == 200, r.text
+    st = (await c.get("/api/ingest/status")).json()["receivers"]
+    bad = [x for x in st if x["state"] != "listening"]
+    assert not bad, f"receivers not listening: {bad}; holders: {_udp_holders(bad)}"
+
+
+def _udp_holders(bad: list[dict[str, Any]]) -> list[str]:
+    """Diagnostics (Linux): which process holds the UDP port a receiver could not bind."""
+    out: list[str] = []
+    ports = {f"{x['port']:04X}" for x in bad}
+    inodes: dict[str, str] = {}
+    for table in ("/proc/net/udp", "/proc/net/udp6"):
+        try:
+            lines = Path(table).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            f = line.split()
+            if f[1].rsplit(":", 1)[1] in ports:
+                inodes[f[9]] = f"{table} local={f[1]} remote={f[2]} uid={f[7]}"
+    for pid in Path("/proc").iterdir():
+        if not pid.name.isdigit():
+            continue
+        try:
+            for fd in (pid / "fd").iterdir():
+                link = os.readlink(fd)
+                ino = link[8:-1] if link.startswith("socket:[") else ""
+                if ino in inodes:
+                    cmd = (pid / "cmdline").read_bytes().replace(b"\0", b" ")[:200]
+                    out.append(
+                        f"{inodes[ino]} pid={pid.name} self={pid.name == str(os.getpid())} "
+                        f"cmd={cmd.decode(errors='replace')}"
+                    )
+        except OSError:
+            continue
+    return out or [f"no holder found; sockets: {list(inodes.values())}"]
 
 
 def _ports(rt: Runtime) -> tuple[int, int]:
