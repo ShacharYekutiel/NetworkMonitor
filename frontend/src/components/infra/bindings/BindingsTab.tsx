@@ -177,7 +177,12 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
           />
         </Field>
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
-        <ErrorBox error={dry.error} />
+        {/* the backend refuses a duplicate already at the dry run (409 binding_exists) */}
+        {isApiError(dry.error) && dry.error.code === 'binding_exists' ? (
+          <ErrorBox error={new Error(ti('f0.bind.exists'))} />
+        ) : (
+          <ErrorBox error={dry.error} />
+        )}
         {preview && <PreviewView p={preview} />}
         {kc && (
           <div role="radiogroup" className="grid gap-1.5 text-[14.5px]">

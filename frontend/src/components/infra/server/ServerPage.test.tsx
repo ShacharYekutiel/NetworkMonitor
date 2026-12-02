@@ -299,6 +299,24 @@ describe('[infra-F0] F0-F1 server layout', () => {
     });
   });
 
+  it('bind: a duplicate refused at the dry run (409 binding_exists, as the backend does) says so', async () => {
+    mockFetch(
+      routes(ON, device(), (m, url) =>
+        m === 'POST' && url === '/api/devices/7/bindings'
+          ? { status: 409, body: { error: { code: 'binding_exists', message: 'x', details: [{ field: 'template_id' }] } } }
+          : undefined,
+      ),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('bind-open'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBe(2));
+    fireEvent.change(sel, { target: { value: 'mssql' } });
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await within(dlg).findByText(/already bound/i);
+  });
+
   it('upgrade preview: diff, user-edited threshold, apply with version and digest', async () => {
     const calls = mockFetch(
       routes(ON, device(), (m, url) => {
