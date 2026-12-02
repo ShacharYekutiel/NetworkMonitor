@@ -56,6 +56,19 @@ port in any case, so a port scan can see 514/tcp open on the host while the feat
 connection and closes it because nothing listens behind it. Not using syslog over TCP: remove the `514:1514/tcp`
 line in a compose override, or set `NETMON_SYSLOG_TCP_PORT=0` (native installations).
 
+## Network: an important port gets its interface sensor
+
+Fix: since 1.7.0 a port could be marked *important* on the device's Ports tab, but its interface sensor appeared only
+after the device template was applied again. Now marking a port important creates the port's interface sensor at
+once — the one the device's template defines for interfaces (the generic SNMP interface sensor when the device has
+no template) — with impact *critical*; a sensor that already exists is kept and raised to *critical*, never
+duplicated. Removing the mark deletes the port's interface sensor and its history, also one a template created,
+after a confirmation that says so; returning the port to *automatic* keeps the sensor only when the important-port
+criteria make the port important. Ports that are important by the criteria alone are not affected. Re-applying the
+template neither duplicates the sensor nor removes it. Switch: Settings › General › Important ports › *Create and
+remove the interface sensor with the mark* (on by default; off = the 1.8.0 behaviour). API:
+[api.md § 1.8.1 Important port](api.md#181-important-port-automatic-interface-sensor).
+
 ## Not changed
 
 Requests that change data and carry no `Origin` header (non-browser clients) are not subject to an additional CSRF

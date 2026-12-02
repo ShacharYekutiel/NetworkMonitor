@@ -6285,3 +6285,35 @@ schema change; plain SQL / Python on `settings` and the secret columns, the same
    holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.
 
 `downgrade()`: nothing (1.8.0 reads the encrypted copies and honours the rows as written).
+
+## [1.8.1] Important port: automatic interface sensor
+
+No schema change, no migration (the setting's code default applies to new and upgraded installations alike).
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` | `netmon.ports.mark_sensor`; the manual importance mark (`port_importance_overrides`) creates / deletes the port's `snmp_interface` sensor; `false` = the 1.8.0 behaviour |
+
+### Rules (`netmon.ports.mark_sensor`)
+- **Port's sensors**: `sensors` rows of the device with `type = 'snmp_interface'` and `config.if_index` = the port's
+  ifIndex (identity as in template apply).
+- **Mark `true`**: no such sensor → one new row: `impact = 'critical'`, `name` = `switch_ports.name` (else `descr`,
+  else `Interface <n>`), `config = {if_index, if_name}`, channels from `build_channels` with the template entry's
+  overrides, `interval_s` = the entry's or `default_interval_s`, `enabled = true`, `status = 'unknown'` (`'paused'`
+  for a disabled device), `sort_order` = max + 1, `origin = 'template:<id>'` (the device's template) or `'auto'`
+  (generic SNMP fallback). Existing sensors: `impact` set to `critical` where it was not.
+- **Device's template**: over `sensors.origin LIKE 'template:%'` of the device by descending `id`, the first template
+  that exists in the library and has an `snmp_interfaces` entry; none → `generic_snmp`.
+- **Mark removed** (`true` → `false`; `true` → `null` unless the criteria without `marked` make the port important):
+  the port's sensors deleted through `api.sensors.delete_rows` / `after_delete` (the manual delete path: audit,
+  passive opt-out, what the database does on any sensor delete (rule-scope references dropped, the rule kept),
+  incident membership, scheduler, measurements,
+  WebSocket).
+- **Template apply** (`remove_unselected_interfaces`): sensors whose ifIndex has `port_importance_overrides.important =
+  true` are skipped while the setting is ON (`kept_important` in the result).
+- **Locking**: the mark runs under `templates.apply.device_lock(device_id)` (the per-device lock of template apply /
+  discovery import); impact changes and deletes lock the sensor rows in ascending id (`FOR UPDATE`), as the bulk
+  sensor endpoints do.
+- **Audit `reason`**: `port_marked_important` (`sensor.create`, `sensor.update`), `port_mark_removed`
+  (`sensor.delete`).

@@ -4910,3 +4910,80 @@ contain these parts (for anyone).
 
 ### [1.8.1] Unchanged on purpose
 CSRF checks for mutating requests without an `Origin` header (decided: no change).
+
+## [1.8.1] Important port: automatic interface sensor
+
+Fix of 1.7.0 behaviour (owner report): marking a port important did not create its interface sensor (a template
+re-apply was needed). Additive; one setting switches it off (then everything below is as in 1.8.0).
+Implementation: `netmon.ports.mark_sensor`.
+
+### [1.8.1] Settings
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` (also after an upgrade) | the manual mark of a port manages the port's `snmp_interface` sensor (below); `false` = 1.8.0 |
+
+### [1.8.1] What the mark does (switch ON)
+Only the **manual** mark acts (`PUT …/importance`); a port important by the criteria alone gets no sensor.
+
+| Change of `importance_override` | Port's interface sensor(s) |
+|---|---|
+| any → `true` (also `true` again) | none: **created**, impact `critical`; one or more: kept (never a second one), impact raised to `critical` |
+| `true` → `false` | **deleted** (every `snmp_interface` sensor of that ifIndex, also one a template created) |
+| `true` → `null` (auto) | kept when the criteria make the port important without the mark (counted criteria or `description`), else **deleted** |
+| any other (`null` ↔ `false`) | nothing |
+
+- **The created sensor** is the one the device's template defines for interfaces, as a template apply makes it:
+  type `snmp_interface`, `config {if_index, if_name}`, the entry's channel overrides, interval (the entry's or
+  `default_interval_s`), name = the port name (`switch_ports.name`, else `descr`, else `Interface <n>`), status
+  `unknown` (`paused` on a paused device), `origin` `template:<id>`. *The device's template* = the template of the
+  device's most recently created sensor with `origin` `template:<id>` that still exists and has an
+  `snmp_interfaces` entry. No such template: the `generic_snmp` interface entry, `origin` `auto`. The entry's type /
+  name filters, `oper_up_only` and `max` do not apply (the user chose the port explicitly).
+- **No SNMP is needed**: the sensor is built from the stored port inventory row. A device that is unreachable at the
+  moment still gets the sensor; it reports what it reports (down / error) like any new sensor. A port that is no
+  longer in the inventory cannot be marked (`404`, unchanged).
+- **First status and alerts** follow the rules for every new sensor (as a template apply): `unknown` until the first
+  poll; a port that is down then changes `unknown → down` and alert rules treat it as any such change (per-device
+  grouping, maintenance, dependencies and acknowledgements apply as usual).
+- **Deletion** uses the manual sensor-delete path (`DELETE /api/sensors/{id}`): history deleted, `sensor.delete`
+  audit row, the sensor dropped from its incident, WebSocket `config.changed`; an alert rule that named the sensor
+  (scope `selected`) stays and, emptied, matches nothing.
+- Serialized per device with template applies and discovery imports (no duplicate under concurrent calls).
+- Audit (when the audit feature is ON), actor = the admin who changed the mark: `sensor.create` /
+  `sensor.update` (`changes.impact`) / `sensor.delete` with `reason` **`port_marked_important`** (create, raise) or
+  **`port_mark_removed`** (delete); the `switch_port.update` row also carries `sensor_created: [null, id]` /
+  `sensors_deleted: [[ids], null]`.
+- Nothing is ever sent to the device; maintenance windows, dependencies, grouping and config-backup sensors are not
+  touched.
+
+### [1.8.1] `PUT /api/devices/{id}/ports/{if_index}/importance` — **changed** (additive)
+Request unchanged. Response: the `Port` as before plus `sensor_effect: PortSensorEffect`:
+```ts
+type PortSensorRef = { sensor_id: number; name: string };
+type PortSensorEffect = {
+  auto_sensor: boolean;            // the setting; false -> every field below empty / null
+  dry_run: boolean;                // true only from /preview
+  sensor_created: { sensor_id: number | null;   // null in a preview
+                    name: string; impact: "critical"; template_id: string;
+                    device_template: boolean } | null;   // false = generic SNMP interface sensor
+  impact_raised: (PortSensorRef & { old_impact: "warning" | "none" })[];
+  sensor_deleted: PortSensorRef[];
+  sensor_kept: PortSensorRef[];    // existing sensors that stay as they are
+};
+```
+The `Port`'s `sensor_id` / `sensor_status` already reflect the change. WebSocket `ports.updated` is also sent when
+only the sensor changed; `config.changed` for the sensor (`created` / `deleted`) or the device (impact raised).
+
+### [1.8.1] `POST /api/devices/{id}/ports/{if_index}/importance/preview` — new
+Admin. Body as the PUT (`{"important": true | false | null}`). Returns the `PortSensorEffect` the PUT would produce
+now (`dry_run: true`); nothing is written. `404` unknown device / port, `422` invalid body, `403` viewer. The Ports tab
+builds its confirmation from it ("the sensor *X* and its history will be deleted").
+
+### [1.8.1] Apply template — **changed** (additive)
+With `remove_unselected_interfaces`, an interface sensor of a port the user marked important is **not** removed (switch
+ON); the result gains `kept_important: {sensor_id, name}[]`. A re-apply never duplicates the mark's sensor (same
+identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
+
+### [1.8.1] Not done
+- No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
+  return one combined preview.
