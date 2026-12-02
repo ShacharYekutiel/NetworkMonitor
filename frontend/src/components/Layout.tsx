@@ -3,6 +3,8 @@ import { Outlet, useLocation, useNavigationType } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { DOCK_MIN_WIDTH, useMinWidth } from '../hooks/media';
 import { useSensorTypes } from '../hooks/queries';
+import { useAllValuesClaim } from '../hooks/useDashboardData';
+import { declaresOwnValues } from '../lib/dashLive';
 import { useAccountPref } from '../hooks/prefs';
 import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
 import { asBool, asEnum } from '../lib/prefs';
@@ -53,6 +55,9 @@ export function Layout() {
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const [open, setOpen] = useState(false);
+  // [dash-D1] value interest on the shared socket (architecture § IT.2.4): every page but a
+  // dashboard view, and the tree while it is visible, render values they did not declare
+  useAllValuesClaim(!declaresOwnValues(location.pathname) || pinned || open);
   const [tabPref, setTabPref] = useAccountPref<MenuTab>('menu.tab', 'screens', {
     normalize: asMenuTab,
     legacy: { read: () => legacyMenuTab(), write: (t) => writeMenuTab(t) },

@@ -23,10 +23,15 @@ import {
   PageHeader,
   buttonClass,
   Chip,
+  Notice,
 } from '../../components/ui';
 import { noteOpened, useDashVars, useHomePref } from '../../hooks/dashPrefs';
 import { useMinWidth } from '../../hooks/media';
-import { useDashboardData } from '../../hooks/useDashboardData';
+import {
+  useAllValuesClaim,
+  useDashboardData,
+  useDashboardLive,
+} from '../../hooks/useDashboardData';
 import { useInfraT } from '../../i18n/infra';
 import { cleanMobile } from '../../lib/dashGrid';
 import { useTranslation } from 'react-i18next';
@@ -95,11 +100,18 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
       ),
     [values],
   );
-  const { data, query, refetchWidgets, setPage, pages } = useDashboardData(
+  const { data, query, refetchWidgets, setPage, pages, queryKey } = useDashboardData(
     d.id,
     d.revision,
     requestVars,
   );
+  const live = useDashboardLive({
+    id: d.id,
+    definition: d.definition,
+    queryKey,
+    data,
+    refetchWidgets,
+  });
 
   const remove = useMutation({
     mutationFn: (wid: string) =>
@@ -135,6 +147,17 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
 
   return (
     <>
+      {live.stale && live.updatedAt && (
+        <Notice tone="warning" className="mb-4">
+          <span data-testid="dash-stale">
+            {ti('dash.stale', {
+              time: new Date(live.updatedAt).toLocaleTimeString(
+                i18n.language === 'he' ? 'he-IL' : 'en-GB',
+              ),
+            })}
+          </span>
+        </Notice>
+      )}
       <VariablesBar
         variables={d.definition.variables}
         values={values}
@@ -258,9 +281,18 @@ export function DashboardView({ id }: { id: number }) {
   return (
     <div data-testid="dash-view" data-dashboard-id={id} data-overview={builtin || undefined}>
       <DashHeader d={q.data} />
-      {builtin ? <DashboardPage /> : <DashboardBody d={q.data} phone={phone} />}
+      {builtin ? <TodayHome /> : <DashboardBody d={q.data} phone={phone} />}
     </div>
   );
+}
+
+/**
+ * Today's home page (also the unmodified Overview): it renders values it did not declare, so it
+ * holds an "all values" claim and the socket stays unfiltered (architecture § IT.2.4).
+ */
+export function TodayHome() {
+  useAllValuesClaim();
+  return <DashboardPage />;
 }
 
 /**
@@ -282,10 +314,9 @@ export function HomeDashboard() {
   useEffect(() => {
     if (gone) setHome(null);
   }, [gone, setHome]);
-  if (custom === null || gone || (q.data && q.data.owner.kind === 'builtin'))
-    return <DashboardPage />;
+  if (custom === null || gone || (q.data && q.data.owner.kind === 'builtin')) return <TodayHome />;
   if (q.isLoading) return <Loading />;
   if (q.data) return <DashboardView id={custom} />;
   // the builder's API failed: today's page
-  return <DashboardPage />;
+  return <TodayHome />;
 }

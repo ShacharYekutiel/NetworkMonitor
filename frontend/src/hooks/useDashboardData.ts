@@ -2,15 +2,19 @@
 // § IT.2.2): one POST /api/dashboards/{id}/data, then the `pending` widgets again after
 // `retry_after_ms` (merged into the same cache entry), single-widget refetches (a table page),
 // and a refetch of the definition when the server says it changed.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   dashApi,
   qkDash,
   type DashboardData,
   type DashboardDataRequest,
+  type DashboardDefinition,
   type TablePageRequest,
 } from '../api/dashboards';
+import type { WsMessage } from '../api/types';
+import { applyFrame, needsAllValues, type LiveFrame } from '../lib/dashLive';
+import { LiveSocketContext, useLiveMessages, useLiveState } from './live';
 
 /** Merges a partial answer (some widgets) into the full one. */
 export function mergeData(prev: DashboardData | undefined, next: DashboardData): DashboardData {
@@ -102,4 +106,111 @@ export function useDashboardData(
   );
 
   return { query: q, data: q.data, refetchWidgets, setPage, pages, queryKey: key };
+}
+
+const LIVE_TYPES: WsMessage['type'][] = [
+  'sensor.update',
+  'device.status',
+  'group.status',
+  'config.changed',
+];
+/** A selector widget whose items changed status is fetched again after this (api.md). */
+export const STATUS_REFETCH_MS = 5000;
+/** Without the socket the view polls (the kiosk's pattern). */
+export const POLL_MS = 60_000;
+
+/** [dash-D1] An "all values" claim on the shared socket while mounted (`active`). */
+export function useAllValuesClaim(active = true): void {
+  const socket = useContext(LiveSocketContext);
+  useEffect(() => {
+    if (!socket || !active) return;
+    return socket.claimAllValues();
+  }, [socket, active]);
+}
+
+/**
+ * [dash-D1] Live updates of a dashboard view (architecture § IT.2.4): declares the view's
+ * `subscribe` ids on the shared socket (or claims all values when unscoped home blocks are on
+ * it), patches frames into the data, refetches widgets on config changes and status changes,
+ * refetches everything after a reconnect, and polls while the socket is down.
+ */
+export function useDashboardLive({
+  id,
+  definition,
+  queryKey,
+  data,
+  refetchWidgets,
+}: {
+  id: number;
+  definition: DashboardDefinition;
+  queryKey: readonly unknown[];
+  data: DashboardData | undefined;
+  refetchWidgets: (ids: string[]) => Promise<void>;
+}): { stale: boolean; updatedAt: string | null } {
+  const qc = useQueryClient();
+  const socket = useContext(LiveSocketContext);
+  const wsState = useLiveState();
+  const needAll = needsAllValues(data);
+  const sensors = data?.subscribe.sensor_ids ?? [];
+  const devices = data?.subscribe.device_ids ?? [];
+  const interestKey = `${sensors.join(',')}|${devices.join(',')}`;
+
+  useEffect(() => {
+    if (!socket || !data) return;
+    if (needAll) return socket.claimAllValues();
+    const [s, d] = interestKey.split('|');
+    const ids = (x: string) => (x ? x.split(',').map(Number) : []);
+    return socket.declareValues({ sensors: ids(s), devices: ids(d) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `data` only gates the first declaration
+  }, [socket, needAll, interestKey, !!data]);
+
+  const defRef = useRef(definition);
+  defRef.current = definition;
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const t = timers.current;
+    return () => t.forEach((x) => clearTimeout(x));
+  }, []);
+
+  useLiveMessages(LIVE_TYPES, (msg) => {
+    const cur = qc.getQueryData<DashboardData>(queryKey);
+    if (!cur) return;
+    const r = applyFrame(cur, defRef.current, msg as LiveFrame, id);
+    if (r.data !== cur) qc.setQueryData(queryKey, r.data);
+    if (r.definition) void qc.invalidateQueries({ queryKey: qkDash.one(id) });
+    if (r.refetch.length) void refetchWidgets(r.refetch).catch(() => undefined);
+    for (const wid of r.refetchSoon) {
+      if (timers.current.has(wid)) continue;
+      timers.current.set(
+        wid,
+        setTimeout(() => {
+          timers.current.delete(wid);
+          void refetchWidgets([wid]).catch(() => undefined);
+        }, STATUS_REFETCH_MS),
+      );
+    }
+  });
+
+  // reconnect → refetch everything (frames may have been missed)
+  const wasOpen = useRef(wsState === 'open');
+  const dropped = useRef(false);
+  useEffect(() => {
+    if (wsState === 'open') {
+      if (dropped.current) void qc.invalidateQueries({ queryKey });
+      dropped.current = false;
+      wasOpen.current = true;
+    } else if (wasOpen.current) dropped.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key is stable per view
+  }, [wsState, qc]);
+
+  // socket down → poll
+  const stale = !!socket && wsState !== 'open';
+  useEffect(() => {
+    if (!stale) return;
+    const t = setInterval(() => void qc.invalidateQueries({ queryKey }), POLL_MS);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key is stable per view
+  }, [stale, qc]);
+
+  return { stale, updatedAt: data?.generated_at ?? null };
 }

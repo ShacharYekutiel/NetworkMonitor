@@ -3,9 +3,8 @@
 // is OFF. `/` is `HomeRoute` (today's page while OFF).
 import { Route, Routes } from 'react-router';
 import { PageHeader } from '../../components/ui';
-import { DashboardPage } from '../Dashboard';
 import { DashGate } from './DashFeatureOff';
-import { DashboardViewPage, HomeDashboard } from './DashboardView';
+import { DashboardViewPage, HomeDashboard, TodayHome } from './DashboardView';
 import { DashboardEditorPage } from './DashboardEditor';
 import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useInfraT } from '../../i18n/infra';
@@ -37,5 +36,5 @@ export function DashRoutes() {
  */
 export function HomeRoute() {
   const { on } = useInfraFeature('dashboards');
-  return on ? <HomeDashboard /> : <DashboardPage />;
+  return on ? <HomeDashboard /> : <TodayHome />;
 }

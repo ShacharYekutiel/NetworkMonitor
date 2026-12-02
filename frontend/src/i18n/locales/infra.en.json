@@ -157,7 +157,8 @@
         "cancelled": "Move cancelled.",
         "removed": "Widget {{name}} removed."
       }
-    }
+    },
+    "stale": "Live updates are paused — updated at {{time}}"
   },
   "features": {
     "title": "Infrastructure and dashboards",
