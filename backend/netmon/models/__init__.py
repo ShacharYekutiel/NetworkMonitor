@@ -9,6 +9,11 @@ from netmon.models.alerts import (
     NotificationChannel,
 )
 from netmon.models.base import Base
+from netmon.models.dashboards import (  # [dash-D1]
+    Dashboard,
+    DashboardRevision,
+    KioskScreenDashboard,
+)
 from netmon.models.discovery import (
     DiscoveryKnownHost,
     DiscoveryProfile,
@@ -32,6 +37,8 @@ __all__ = [
     "Base",
     "ConnectionProfile",
     "ConnectionProfileAssignment",
+    "Dashboard",
+    "DashboardRevision",
     "Device",
     "DeviceIncident",
     "DeviceIncidentMember",
@@ -41,6 +48,7 @@ __all__ = [
     "DiscoveryScan",
     "Event",
     "Group",
+    "KioskScreenDashboard",
     "MaintenanceWindow",
     "NotificationChannel",
     "Sensor",

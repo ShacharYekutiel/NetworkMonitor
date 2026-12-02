@@ -212,6 +212,8 @@ class Runtime:
             await template_registry.reload(self, broadcast=False)
         except Exception:  # noqa: BLE001 - the server always starts
             log.exception("Loading the template library failed")
+        # [dash-D1] the Overview dashboard follows the code constant (logs, never fails)
+        await __import__("netmon.dashboards.store", fromlist=["x"]).sync_overview_at_start(self)
         # [2b-2] the OUI vendor table (~40k rows) is parsed once, off the event loop
         from netmon.ports import oui
 
