@@ -7,7 +7,7 @@ import type { Team } from '../../api/teams';
 import { adminUser } from '../../test/v13';
 import { DashWrap, dashRoutes, mockFetchHeaders, type HCall } from '../../test/dash';
 import { UsersPage } from '../../pages/UsersPage';
-import { teamFormErrors } from './TeamForm';
+import { teamFormErrors, teamPatch } from './TeamForm';
 
 const team = (p: Partial<Team>): Team => ({
   id: 1,
@@ -262,5 +262,25 @@ describe('[teams-T] Teams tab', () => {
     page();
     expect(await screen.findByRole('tab', { name: 'צוותי משתמשים' })).toBeInTheDocument();
     expect((await screen.findAllByTestId('team-row'))[1]).toHaveTextContent('לוחות: 3');
+  });
+});
+
+describe('[teams-T] PATCH body (T-B2 comparison)', () => {
+  const body = (p: Partial<{ name: string; description: string; directory_ref: string | null }>) => ({
+    name: 'Network',
+    description: '',
+    directory_ref: 'CN=Net,OU=G,DC=ex,DC=net',
+    ...p,
+  });
+  it('only the changed fields; an unchanged directory_ref is not a re-save', () => {
+    const t = { ...TEAMS[1], directory_missing: false };
+    expect(teamPatch(t, body({ name: 'Net2' }))).toEqual({ name: 'Net2' });
+    expect(teamPatch(t, body({ directory_ref: 'CN=X' }))).toEqual({ directory_ref: 'CN=X' });
+    expect(teamPatch(TEAMS[0], { name: 'Servers', description: 'd', directory_ref: null })).toEqual({
+      description: 'd',
+    });
+  });
+  it('a suspended directory team: saving re-sends the reference (the re-save)', () => {
+    expect(teamPatch(TEAMS[1], body({}))).toEqual({ directory_ref: 'CN=Net,OU=G,DC=ex,DC=net' });
   });
 });

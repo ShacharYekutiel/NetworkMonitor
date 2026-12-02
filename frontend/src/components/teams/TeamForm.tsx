@@ -9,6 +9,7 @@ import {
   TEAM_SOURCES,
   type DirectoryTest,
   type Team,
+  type TeamInput,
   type TeamSource,
 } from '../../api/teams';
 import { useInfraT } from '../../i18n/infra';
@@ -24,6 +25,19 @@ export function teamFormErrors(v: {
   if (!v.name.trim()) e.push('nameRequired');
   if (v.source !== 'local' && !v.directory_ref.trim()) e.push('refRequired');
   return e;
+}
+
+/** The PATCH body of an edited team: only what changed (+ the re-save of a suspended directory team). */
+export function teamPatch(
+  team: Team,
+  body: { name: string; description: string; directory_ref: string | null },
+): Partial<TeamInput> {
+  const out: Partial<TeamInput> = {};
+  if (body.name !== team.name) out.name = body.name;
+  if (body.description !== team.description) out.description = body.description;
+  if (team.source !== 'local' && (body.directory_ref !== team.directory_ref || team.directory_missing))
+    out.directory_ref = body.directory_ref;
+  return out;
 }
 
 function DirectoryTestBox({ team }: { team: Team }) {
@@ -94,7 +108,10 @@ export function TeamForm({ team, onClose }: { team: Team | null; onClose: () => 
         description,
         directory_ref: source === 'local' ? null : ref.trim(),
       };
-      return team ? teamsApi.update(team.id, body) : teamsApi.create({ ...body, source });
+      if (!team) return teamsApi.create({ ...body, source });
+      // PATCH = the changed subset (api.md § [teams-T]): sending an unchanged `directory_ref` is the
+      // "re-save" that re-binds a directory team, so it goes only with a change or for a suspended team.
+      return teamsApi.update(team.id, teamPatch(team, body));
     },
     onSuccess: (t) => {
       void qc.invalidateQueries({ queryKey: qkTeams.all });
