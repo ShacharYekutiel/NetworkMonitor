@@ -18,6 +18,7 @@ import {
   Notice,
   PageHeader,
   SegmentedControl,
+  Switch,
   TAG,
   TAG_TONE,
 } from '../components/ui';
@@ -30,12 +31,14 @@ import { parseUserAgent, userAgentLabel } from '../lib/userAgent';
 import { useAuth } from '../hooks/auth';
 import { useTheme, type ThemeChoice } from '../hooks/theme';
 import { ChatAccountsCard } from '../components/chatack/ChatAccounts';
+import { useReportButtonPref } from '../components/shell/ReportButton';
 
 /** Theme and language of this browser / user (prototype: segmented control + language in the profile card). */
 function Preferences() {
   const { t, i18n } = useTranslation();
   const { choice, setChoice } = useTheme();
   const { user, setUser } = useAuth();
+  const [reportShown, setReportShown] = useReportButtonPref();
   const lang = (i18n.language === 'he' ? 'he' : 'en') as Language;
   const chooseLang = (l: Language) => {
     if (l === lang) return;
@@ -74,6 +77,14 @@ function Preferences() {
           ]}
         />
         <span className="text-xs text-ink-subtle">{t('account.languageHint')}</span>
+      </div>
+      {/* [1.8.1] the floating report button (hidden from its own menu, brought back here) */}
+      <div className="flex items-center justify-between gap-4" data-testid="account-report-button">
+        <div className="grid min-w-0 gap-0.5">
+          <span className="text-[14px] text-ink">{t('account.reportButton')}</span>
+          <span className="text-xs text-ink-subtle">{t('account.reportButtonHint')}</span>
+        </div>
+        <Switch checked={reportShown} onChange={setReportShown} label={t('account.reportButton')} />
       </div>
     </div>
   );

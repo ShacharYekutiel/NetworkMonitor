@@ -28,6 +28,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={t.id}
               role="status"
+              data-fab-avoid
               className="pointer-events-auto flex max-w-[min(560px,100%)] items-center gap-2.5 rounded-full bg-accent px-5 py-3 text-sm font-medium text-accent-on shadow-[0_10px_30px_rgba(0,0,0,0.25)] motion-safe:animate-[nm-toast-in_.5s_cubic-bezier(.32,.72,0,1)]"
             >
               <Icon

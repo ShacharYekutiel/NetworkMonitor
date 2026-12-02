@@ -287,6 +287,7 @@ export function ProgressCard({
     <div
       role="status"
       aria-live="polite"
+      data-fab-avoid
       className="fixed bottom-6 end-6 z-[60] grid w-[340px] gap-2.5 rounded-[20px] bg-surface px-[18px] py-4 shadow-[0_18px_60px_rgba(0,0,0,0.2),0_0_0_1px_var(--border)]"
     >
       <div className="flex items-center justify-between gap-2.5 font-medium">

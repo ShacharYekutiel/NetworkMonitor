@@ -52,6 +52,17 @@
   "prefs": {
     "saveFailed": "Could not save your view settings to your account; the previous setting is back."
   },
+  "report": {
+    "button": "Report a bug or request a feature",
+    "menu": "Report",
+    "bug": "Report a bug",
+    "feature": "Request a feature",
+    "opensGithub": "Opens GitHub in a new tab",
+    "privacy": "The report is public. Don't paste passwords, IP addresses or other details of your network.",
+    "hide": "Hide this button",
+    "hideHint": "You can bring it back in My account",
+    "hidden": "The report button is hidden. You can bring it back in My account."
+  },
   "live": {
     "open": "Live",
     "connecting": "Connecting…",
@@ -614,7 +625,9 @@
     "signOutSession": "Sign out {{name}}",
     "sessionsAll_one": "Show all {{count}}",
     "sessionsAll_other": "Show all {{count}}",
-    "sessionsFewer": "Show fewer"
+    "sessionsFewer": "Show fewer",
+    "reportButton": "Show the report button",
+    "reportButtonHint": "A small button in the corner of the screen for reporting a bug or requesting a feature on GitHub."
   },
   "validation": {
     "required": "Required.",

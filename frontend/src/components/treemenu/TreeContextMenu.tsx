@@ -827,6 +827,7 @@ function TreeMenuProviderInner({ children }: { children: ReactNode }) {
           role="status"
           aria-live="polite"
           data-testid="tree-bulk-progress"
+          data-fab-avoid
           // premium progress toast (prototype .ptoast): card at the bottom end, n / total, bar
           className="fixed bottom-6 end-6 z-[60] grid w-[340px] gap-2.5 rounded-[20px] bg-surface px-[18px] py-4 text-sm shadow-[0_18px_60px_rgba(0,0,0,0.2),0_0_0_1px_var(--border)]"
         >

@@ -507,3 +507,29 @@ export const DownloadIcon = (p: P) => (
     <path d="M12 4v12M7 11l5 5 5-5M4 20h16" />
   </Svg>
 );
+/** [1.8.1] A speech bubble with "!" (the floating report button). */
+export const FeedbackIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 5h16v11H9l-5 4z" />
+    <path d="M12 8.5v3M12 14h.01" />
+  </Svg>
+);
+/** [1.8.1] A bug ("Report a bug"). */
+export const BugIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="8" y="7" width="8" height="12" rx="4" />
+    <path d="M9.5 7.5L8 5M14.5 7.5L16 5M12 11v8M4 13h4M16 13h4M5 9l3 1.5M19 9l-3 1.5M5 18l3-1.5M19 18l-3-1.5" />
+  </Svg>
+);
+/** [1.8.1] A light bulb ("Request a feature"). */
+export const BulbIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0012 3z" />
+  </Svg>
+);
+/** [1.8.1] An eye struck through ("Hide this button"). */
+export const EyeOffIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 8.5 4.5 9 6-.3.8-1.2 2.3-2.6 3.6M6.4 7.6C4.5 8.9 3.3 10.8 3 12c.5 1.5 4 6 9 6 1.6 0 3-.4 4.2-1.1M9.9 9.9a3 3 0 004.2 4.2" />
+  </Svg>
+);
