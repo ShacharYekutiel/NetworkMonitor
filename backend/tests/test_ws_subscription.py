@@ -22,7 +22,7 @@ from netmon.realtime.hub import (
     _Client,
     parse_id_topic,
 )
-from tests.conftest import ADMIN, requires_db
+from tests.conftest import ADMIN, make_device, make_sensor, requires_db
 
 
 class _WS:
@@ -212,8 +212,9 @@ async def test_filtered_socket_value_frames() -> None:
             _upd(12, 5),  # sensor of a subscribed device
             _upd(13, 6),  # neither -> dropped
             _upd(14, 6, status_changed=True),  # status change -> always
-            _upd(15, 6, acknowledged=True),  # acknowledgement change -> always
-            _upd(16, 6, acknowledged=None),  # the key is what counts, not the value
+            # [IT-X5] the `acknowledged` key (on every poller frame) is no delivery signal
+            _upd(15, 6, acknowledged=True),  # dropped
+            _upd(16, 6, acknowledged=False),  # dropped
             _upd(17, 6, status_changed="yes"),  # not `true` -> dropped
         ]
         for d in frames:
@@ -222,7 +223,7 @@ async def test_filtered_socket_value_frames() -> None:
             hub.broadcast(t, d)
         await _drain()
         got = [m["data"]["id"] for m in fws.sent if m["type"] == "sensor.update"]
-        assert got == [10, 12, 14, 15, 16]
+        assert got == [10, 12, 14]
         # every other message type is unfiltered
         assert [m["type"] for m in fws.sent if m["type"] != "sensor.update"] == [
             t for t, _ in OTHER_FRAMES
@@ -478,3 +479,90 @@ async def test_ws_overflow_uses_the_limit(server: int, rt: Any) -> None:
         assert reply["device_ids"] == 0
         rt.hub.broadcast("sensor.update", _upd(1, 2))
         assert (await _recv(ws, "sensor.update"))["data"]["id"] == 1
+
+
+@requires_db
+async def test_ws_filtered_with_real_poller_frames(server: int, rt: Any) -> None:
+    """[IT-X5] QA defect i02: the poller puts `acknowledged` on every `sensor.update`, which let
+    every frame through a filtered socket. Subscribe `filtered` + sensor A; sensor B's runs do
+    not arrive, B's status change does, B's ack / unack arrive as `sensor.ack`; a socket that
+    never subscribes receives every frame as today."""
+    from datetime import UTC, datetime
+
+    from netmon.poller.processor import persist
+    from netmon.poller.types import CheckResult
+
+    up = CheckResult(True, "", {"latency_ms": 1.0, "packet_loss_pct": 0.0})
+    down = CheckResult(False, "Host unreachable")
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server}") as c:
+        r = await c.post("/api/setup", json=ADMIN)
+        assert r.status_code == 201
+        c.cookies.set("netmon_session", r.cookies["netmon_session"])
+        headers = {"Cookie": f"netmon_session={r.cookies['netmon_session']}"}
+        dev = await make_device(c, name="ws-dev", host="127.0.0.1")
+        a = await make_sensor(c, dev["id"], "ping", name="A")
+        b = await make_sensor(c, dev["id"], "ping", name="B")
+        url = f"ws://127.0.0.1:{server}/ws"
+        async with (
+            websockets.connect(url, additional_headers=headers) as fws,
+            websockets.connect(url, additional_headers=headers) as uws,
+        ):
+            await _recv(fws, "hello")
+            await _recv(uws, "hello")
+            await fws.send(
+                json.dumps({"type": "subscribe", "topics": ["filtered", f"sensors:{a['id']}"]})
+            )
+            assert (await _recv(fws, "subscribed"))["data"]["filtered"] is True
+
+            async def run(sid: int, raw: CheckResult) -> None:
+                await persist(rt, sid, raw, 1.0, datetime.now(UTC))
+                await rt.drain()
+
+            await run(b["id"], up)  # first result: unknown -> up, a status change
+            await run(b["id"], up)  # same status: a value frame (acknowledged: false on it)
+            await run(b["id"], down)  # status change
+            await run(a["id"], up)  # the subscribed sensor
+            r = await c.post(f"/api/sensors/{b['id']}/acknowledge", json={})
+            assert r.status_code == 200, r.text
+            await run(b["id"], down)  # value frame of an acknowledged sensor
+            r = await c.delete(f"/api/sensors/{b['id']}/acknowledge")
+            assert r.status_code == 200, r.text
+            marker = {"id": 999_999, "device_id": 999_999, "status_changed": True}
+            rt.hub.broadcast("sensor.update", marker)  # end marker
+
+            async def collect(ws: Any) -> list[dict]:
+                out = []
+                while True:
+                    msg = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                    if msg["type"] in ("sensor.update", "sensor.ack"):
+                        if msg["data"]["id"] == 999_999:
+                            return out
+                        out.append(msg)
+
+            got = [
+                (m["type"], m["data"]["id"], m["data"].get("status")) for m in await collect(fws)
+            ]
+            assert got == [
+                ("sensor.update", b["id"], "up"),  # status change
+                ("sensor.update", b["id"], "down"),  # status change
+                ("sensor.update", a["id"], "up"),  # subscribed
+                ("sensor.ack", b["id"], None),  # ack
+                ("sensor.ack", b["id"], None),  # unack
+            ]
+            every = await collect(uws)
+            acks = [m for m in every if m["type"] == "sensor.ack"]
+            assert [m["data"]["acknowledgement"] is None for m in acks] == [False, True]
+            # a socket that never subscribed: every run's frame, as today
+            updates = [
+                (m["data"]["id"], m["data"]["status"])
+                for m in every
+                if m["type"] == "sensor.update"
+            ]
+            assert updates == [
+                (b["id"], "up"),
+                (b["id"], "up"),
+                (b["id"], "down"),
+                (a["id"], "up"),
+                (b["id"], "down"),
+            ]
+            assert all("acknowledged" in m["data"] for m in every if m["type"] == "sensor.update")

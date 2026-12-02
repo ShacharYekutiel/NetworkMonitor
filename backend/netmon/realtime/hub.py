@@ -135,9 +135,10 @@ class _Client:
         if type_ == "sensor.update":
             if not self.filtered:
                 return True
+            # [IT-X5] the `acknowledged` key is not a delivery signal: the poller puts it on every
+            # frame; acknowledgement changes travel as `sensor.ack` (never filtered)
             return (
                 data.get("status_changed") is True
-                or "acknowledged" in data
                 or data.get("id") in self.sensor_ids
                 or data.get("device_id") in self.device_ids
             )
