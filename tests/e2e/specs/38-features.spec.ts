@@ -175,8 +175,14 @@ test('syslog: ON opens UDP+TCP, OFF closes them (TCP refused), toggle broadcast 
   await expect(logsNav).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => (window as any).__e2eNoReload === true)).toBe(true);
   const m = marker('qa38s');
-  sendSyslog({ tcp: true, messages: [`<13>Nov  8 12:00:00 sw qa: ${m}`] });
-  await waitItems(admin, 'syslog', { q: m }, (it) => it.length === 1 && it[0].transport === 'tcp');
+  // [1.8.1] the sender (127.0.0.1) is not a device: stored only while unknown senders are stored
+  const restoreUnknown = await storeUnknownSources(admin);
+  try {
+    sendSyslog({ tcp: true, messages: [`<13>Nov  8 12:00:00 sw qa: ${m}`] });
+    await waitItems(admin, 'syslog', { q: m }, (it) => it.length === 1 && it[0].transport === 'tcp');
+  } finally {
+    await restoreUnknown();
+  }
   await featureOff(admin, 'syslog');
   await expect(logsNav).toHaveCount(0, { timeout: 10_000 });
   const refused = await new Promise<boolean>((res) => {
