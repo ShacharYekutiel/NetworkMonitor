@@ -259,6 +259,11 @@ class LoadMonitor:
     def _collector(self) -> Any:
         return getattr(self.rt, "infra_collector", None)
 
+    def infra_on(self) -> bool:
+        """At least one infrastructure area is ON (events, frames and the health key only
+        then: OFF = exactly as before)."""
+        return self._infra_on()
+
     def _infra_on(self) -> bool:
         feats = getattr(self.rt, "features", None)
         if feats is None:

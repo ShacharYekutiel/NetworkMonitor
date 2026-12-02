@@ -520,3 +520,48 @@ async def test_network_scheduler_runs_waiting_for_a_slot_are_sampled(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+
+
+# ---------------------------------------------------------------- IT-X22 health details
+HEALTH_KEYS_BEFORE = {  # GET /api/health/details as built before IT-X22
+    "status",
+    "version",
+    "database",
+    "timescale",
+    "poller",
+    "sensors_scheduled",
+    "uptime_s",
+    "test_mode",
+    "trgm",
+    "ingest",
+    "flows_rollup",
+    "kerberos",
+    "assistant",
+}
+
+
+@requires_db
+async def test_health_details_infra_load_word(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mon = ld.LoadMonitor(rt)
+    monkeypatch.setattr(rt, "infra_load", mon)
+    dev = await make_device(admin, name="health-secret-dev")
+    s = await make_sensor(admin, dev["id"], "ping", name="Health secret sensor", interval_s=60)
+    mon.observe(s["id"], 500.0)  # a slow sensor the answer must not name
+    # every area OFF: exactly the keys of before
+    body = (await viewer.get("/api/health/details")).json()
+    assert set(body) == HEALTH_KEYS_BEFORE
+    # one area ON: the state word, following the state; `status` unchanged
+    rt.features.values["infra_servers"] = True
+    try:
+        for state in ("ok", "degraded", "overloaded"):
+            mon.st = ld.LoadState(state)
+            r = await viewer.get("/api/health/details")
+            body = r.json()
+            assert set(body) == HEALTH_KEYS_BEFORE | {"infra_load"}
+            assert body["infra_load"] == state and body["status"] == "ok"
+            assert "secret" not in r.text
+    finally:
+        rt.features.values.pop("infra_servers", None)
+    assert "infra_load" not in (await viewer.get("/api/health/details")).json()
