@@ -730,7 +730,8 @@
         "off": "Turn on an infrastructure area in Settings › Features to import templates.",
         "again": "Check again",
         "cancel": "Cancel",
-        "at": "at"
+        "at": "at",
+        "userSqlLink": "Allow user SQL in Settings › Features › Protections"
       },
       "bound_one": "Bound to 1 device",
       "bound_other": "Bound to {{count}} devices",
@@ -738,6 +739,25 @@
       "upgrades_one": "Update available for 1 bound device",
       "upgrades_other": "Update available for {{count}} bound devices",
       "loadingCoverage": "Loading the version coverage…"
+    }
+  },
+  "protect": {
+    "title": "Protections",
+    "on": "On",
+    "off": "Off",
+    "confirmTitle": "Allow user-written SQL?",
+    "confirm": "Allow user SQL",
+    "name": {
+      "infra_user_sql_allowed": "Allow user SQL",
+      "templates_auto_upgrade": "Update bound templates automatically",
+      "infra_auth_backoff_enabled": "Pause after failed logins",
+      "infra_unknown_on_collection_failure": "“Unknown” when collection fails"
+    },
+    "desc": {
+      "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
+      "templates_auto_upgrade": "When a newer version of a bound template only adds things (queries, sensors, tables), apply it without asking. Updates that change or remove anything still wait for you.",
+      "infra_auth_backoff_enabled": "After a login to a device fails, wait longer and longer before trying again, so monitoring never locks out an account.",
+      "infra_unknown_on_collection_failure": "When collecting from a device fails, its sensors show “unknown” (no data) instead of “down”, so one broken login does not page as many outages."
     }
   }
 }

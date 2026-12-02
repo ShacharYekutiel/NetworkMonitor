@@ -134,10 +134,12 @@ describe('[infra-F0] F0-F2 Templates page', () => {
     fireEvent.change(within(dlg).getByTestId('tpl-import-file'), { target: { files: [new File(['schema: 2'], 'x.yaml')] } });
     const errs = await within(dlg).findAllByTestId('tpl-import-error');
     expect(errs.map((e) => e.textContent)).toEqual([
-      'queries[0].statement: user SQL is turned off (setting infra_user_sql_allowed)',
+      'queries[0].statement: user SQL is turned off (setting infra_user_sql_allowed) — Allow user SQL in Settings › Features › Protections',
       'requires.feature: the requires.feature dashboards is not an infrastructure feature',
     ]);
     expect((within(dlg).getByTestId('tpl-import-save') as HTMLButtonElement).disabled).toBe(true);
+    // IT-X4: the user-SQL refusal links to the switch
+    expect(within(dlg).getByTestId('tpl-import-usersql-link').getAttribute('href')).toBe('/settings?tab=features#infra-protections');
     expect(calls.filter((c) => c.method === 'POST').map((c) => (c.body as { dry_run: boolean }).dry_run)).toEqual([true]);
   });
 

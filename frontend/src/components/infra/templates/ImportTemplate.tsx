@@ -4,6 +4,7 @@
 // is read in the browser and sent as text; nothing is stored before the confirmation.
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router';
 import { isApiError } from '../../../api/client';
 import { qk } from '../../../api/endpoints';
 import { infraApi, TEMPLATE_IMPORT_MAX_CHARS, type TemplateImportPreview } from '../../../api/infra';
@@ -11,6 +12,7 @@ import { useInfraAreasOn } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { useToast } from '../../toast';
 import { Button, Checkbox, ErrorBox, Field, Modal, Notice } from '../../ui';
+import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
 import { SafetySummaryView } from './SafetySummaryView';
 
 type Picked = { name: string; content: string };
@@ -125,6 +127,20 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
                     </>
                   )}
                   <bdi dir="auto">{e.message}</bdi>
+                  {/* IT-X4: a refusal for user SQL links to the switch */}
+                  {e.message.includes('infra_user_sql_allowed') && (
+                    <>
+                      {' — '}
+                      <Link
+                        to={`/settings?tab=features#${INFRA_PROTECTIONS_ANCHOR}`}
+                        onClick={onClose}
+                        className="font-medium text-accent-ink hover:underline"
+                        data-testid="tpl-import-usersql-link"
+                      >
+                        {ti('f0.tpl.imp.userSqlLink')}
+                      </Link>
+                    </>
+                  )}
                 </li>
               ))}
             </ul>

@@ -15,6 +15,7 @@ import {
 } from '../../../lib/infraFeatures';
 import { Toggle, useSaveSettings } from '../../features/common';
 import { Card, cx, ErrorBox } from '../../ui';
+import { InfraProtections, INFRA_PROTECTIONS_ANCHOR } from './InfraProtections';
 
 export function InfraFeatureSection({ settings }: { settings: Settings }) {
   const ti = useInfraT();
@@ -29,6 +30,8 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
   // the feature-off page links here (`#infra-features`)
   useEffect(() => {
     if (hash === `#${INFRA_FEATURES_ANCHOR}`) ref.current?.scrollIntoView?.({ block: 'start' });
+    if (hash === `#${INFRA_PROTECTIONS_ANCHOR}`)
+      document.getElementById(INFRA_PROTECTIONS_ANCHOR)?.scrollIntoView?.({ block: 'start' });
   }, [hash]);
 
   const toggle = (name: InfraFeatureName, v: boolean) => {
@@ -70,6 +73,8 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
             </li>
           ))}
         </ul>
+        {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
+        {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && <InfraProtections settings={settings} />}
       </Card>
     </div>
   );
