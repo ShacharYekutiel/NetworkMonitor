@@ -34,6 +34,7 @@ import {
   PageHeader,
   Select,
   Table,
+  cx,
   td,
   th,
 } from '../../components/ui';
@@ -272,6 +273,11 @@ function BindingFinder({
   );
 }
 
+// below 640 px the mapping table's two columns stack, so no select is squeezed to a few letters
+const STACK_ROW = 'block sm:table-row';
+const STACK_FIRST = 'block max-sm:border-b-0 max-sm:px-5 max-sm:pb-1 sm:table-cell';
+const STACK_LAST = 'block max-sm:px-5 max-sm:pt-1 sm:table-cell';
+
 const TEMPLATE_STATUS = { available: 'up', not_installed: 'down', feature_off: 'paused' } as const;
 
 export function ImportWizard() {
@@ -407,7 +413,8 @@ export function ImportWizard() {
             <section aria-label={ti('dash.imp.refs')}>
               <h2 className="m-0 mb-2 text-[17px] font-semibold">{ti('dash.imp.refs')}</h2>
               <Table>
-                <thead>
+                {/* a phone stacks each ref (wanted above match): the selects get the full width */}
+                <thead className="hidden sm:table-header-group">
                   <tr>
                     <th className={th}>{ti('dash.imp.wanted')}</th>
                     <th className={th}>{ti('dash.imp.match')}</th>
@@ -427,8 +434,13 @@ export function ImportWizard() {
                           ? null
                           : (r.match?.id ?? null);
                     return (
-                      <tr key={r.ref} data-testid="import-ref" data-status={r.status}>
-                        <td className={td}>
+                      <tr
+                        key={r.ref}
+                        data-testid="import-ref"
+                        data-status={r.status}
+                        className={STACK_ROW}
+                      >
+                        <td className={cx(td, STACK_FIRST)}>
                           <span className="block text-[12px] text-ink-muted">
                             {ti(`dash.imp.refKind.${r.wanted.kind}`)}
                           </span>
@@ -443,7 +455,7 @@ export function ImportWizard() {
                           )}
                           <UsedBy ids={r.used_by ?? []} names={names} />
                         </td>
-                        <td className={td}>
+                        <td className={cx(td, STACK_LAST)}>
                           <span className="mb-1 block text-[12px] text-ink-muted">
                             {ti(`dash.imp.status.${r.status}`)}
                           </span>

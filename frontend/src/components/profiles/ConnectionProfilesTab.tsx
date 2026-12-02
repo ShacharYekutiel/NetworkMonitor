@@ -171,7 +171,7 @@ export function ConnectionProfilesTab() {
     {
       id: 'kind',
       label: t('profiles.kindLabel'),
-      width: 90,
+      width: 120, // [infra-F0] fits "HTTPS API" / "API ב-HTTPS" (was 90: the http_api kind was cut)
       cell: (p) => t(`profiles.kind.${p.kind}`),
     },
     {
