@@ -269,6 +269,12 @@ jobs:
             -d '{"feature_traps_enabled": true, "feature_syslog_enabled": true}' \
             http://localhost:8080/api/settings -o /dev/null
           python3 .github/scripts/ingest-check.py listening
+          # [1.8.1] a new installation drops syslog / traps from senders that are not a device:
+          # send-and-find checks that, then adds the runner as a device. The receivers see the
+          # runner as the gateway of the compose network (docker-proxy / NAT).
+          NETMON_CI_SENDER_IPS="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}},{{end}}' "$($COMPOSE ps -q netmon)")"
+          export NETMON_CI_SENDER_IPS
+          echo "sender addresses seen by the receivers: $NETMON_CI_SENDER_IPS"
           python3 .github/scripts/ingest-check.py send-and-find
 
       # [3] Flow ports 2055/4739/6343 (UDP) are published 1:1; nothing listens until the
@@ -451,6 +457,9 @@ jobs:
             -d '{"feature_traps_enabled": true, "feature_syslog_enabled": true, "feature_flows_enabled": true}' \
             "$B/api/settings" -o /dev/null
           export NETMON_CI_BASE="$B" NETMON_CI_CAFILE="$PWD/ca.pem"
+          NETMON_CI_SENDER_IPS="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}},{{end}}' "$($PCOMPOSE ps -q netmon)")"
+          export NETMON_CI_SENDER_IPS
+          echo "sender addresses seen by the receivers: $NETMON_CI_SENDER_IPS"
           python3 .github/scripts/ingest-check.py listening
           python3 .github/scripts/ingest-check.py send-and-find
           python3 .github/scripts/ingest-check.py flows-listening
