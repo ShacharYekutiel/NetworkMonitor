@@ -38,12 +38,12 @@ export function SensorDeleteConfirm({
   return (
     <ConfirmDialog
       open={!!effect}
-      title={t('portSensor.confirmTitle', { count: del.length })}
+      title={t(del.length > 1 ? 'portSensor.confirmTitleMany' : 'portSensor.confirmTitle')}
       message={
         <span data-testid="port-sensor-confirm">
           {del.length === 1
             ? t('portSensor.confirmOne', { name: del[0].name, port })
-            : t('portSensor.confirmMany', { count: del.length, port })}
+            : t('portSensor.confirmMany', { n: del.length, port })}
           {target === null && <> {t('portSensor.confirmAuto')}</>}
         </span>
       }
@@ -56,7 +56,7 @@ export function SensorDeleteConfirm({
           </ul>
         ) : undefined
       }
-      confirmLabel={t('portSensor.confirmButton', { count: del.length })}
+      confirmLabel={t(del.length > 1 ? 'portSensor.confirmButtonMany' : 'portSensor.confirmButton')}
       busy={busy}
       error={error}
       onConfirm={onConfirm}
@@ -92,6 +92,7 @@ export function ImportanceChooser({ deviceId, port }: { deviceId: number; port: 
       if (changed) {
         void qc.invalidateQueries({ queryKey: ['sensors'] });
         void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
+        void qc.invalidateQueries({ queryKey: qk.tree });
       }
       setConfirm(null);
       const sc = e?.sensor_created;
@@ -102,7 +103,9 @@ export function ImportanceChooser({ deviceId, port }: { deviceId: number; port: 
       else if (e && e.sensor_deleted.length > 0)
         toast.push(
           'success',
-          t('portSensor.deleted', { count: e.sensor_deleted.length, port: port.name }),
+          e.sensor_deleted.length > 1
+            ? t('portSensor.deletedMany', { n: e.sensor_deleted.length, port: port.name })
+            : t('portSensor.deleted', { port: port.name }),
         );
       else toast.push('success', t('portImportance.saved'));
     },

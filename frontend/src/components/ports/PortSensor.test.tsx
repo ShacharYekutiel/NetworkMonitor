@@ -207,7 +207,7 @@ describe('[1.8.1] Settings › Important ports: the switch', () => {
       'portSensor.confirmAuto',
     ])
       expect(he(k)).not.toBe(k);
-    expect(he('portSensor.deleted', { count: 1, port: 'GE1' })).toBe('החיישן של הפורט GE1 נמחק');
-    expect(he('portSensor.confirmButton', { count: 2 })).toBe('למחוק את החיישנים ולשמור');
+    expect(he('portSensor.deleted', { port: 'GE1' })).toBe('החיישן של הפורט GE1 נמחק');
+    expect(he('portSensor.confirmButtonMany')).toBe('למחוק את החיישנים ולשמור');
   });
 });
