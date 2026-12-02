@@ -206,7 +206,7 @@ async def test_backup_versions_diff_search_export(
     lst = (await viewer.get("/api/config-backups")).json()
     assert lst["total"] == 1 and lst["items"][0]["versions"] == 2
     rs = (await viewer.get("/api/config-backups/status")).json()
-    assert rs["eligible_devices"] == 1 and len(rs["drivers"]) == 8 and rs["driver_errors"] == []
+    assert rs["eligible_devices"] == 1 and len(rs["drivers"]) == 10 and rs["driver_errors"] == []
     assert rs["next_schedule_at"] is not None
     actions = [
         a["action"] for a in (await admin.get("/api/audit", params={"limit": 200})).json()["items"]

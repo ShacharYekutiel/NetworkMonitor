@@ -1,6 +1,6 @@
 id: aruba_cx
 name: 'Aruba AOS-CX'
-version: 1
+version: 2
 confidence: verified
 priority: 120
 match:
@@ -19,4 +19,6 @@ secrets:
   - '\bciphertext (\S+)'
   - '\bplaintext (\S+)'
   - '^\s*snmp-server community (\S+)'
+  # [1.8.1] v1/v2c trap receivers carry the community too
+  - '^\s*snmp-server host .*?\bcommunity (?:(?:ciphertext|plaintext) )?(\S+)'
 notes: 'Verified on an Aruba CX in production (1.2.1).'

@@ -1,6 +1,6 @@
 id: mellanox_onyx
 name: 'Mellanox / NVIDIA Onyx (MLNX-OS)'
-version: 1
+version: 2
 confidence: unverified
 priority: 150
 match:
@@ -23,7 +23,10 @@ ignore_lines: ['^#+ ?Generated at ']
 secrets:
   - '^\s*snmp-server community (\S+)'
   - '^\s*username \S+ password(?: \d+)? (\S+)'
-  - '(?<![\w-])password(?: \d+)? (\S+)'
-  - '(?<![\w-])key(?: \d+)? (\S+)'
+  - '(?:^|[^\w-])password(?: \d+)? (\S+)'
+  - '(?:^|[^\w-])key(?: \d+)? (\S+)'
   - '\b(?:auth|priv)\s+(?:md5|sha\S*|des|3des|aes\S*)\s+(\S+)'
+  # [1.8.1] (unverified) v1/v2c trap hosts, NTP keys
+  - '^\s*snmp-server host \S+ (?:informs|traps)(?: port \d+)?(?: version (?:1|2c))? (\S+)'
+  - '\bauthentication-key \d+ \S+ (\S+)'
 notes: 'Not verified on real equipment. Read-only: enable, a session-only paging command and show running-config. Needs an account allowed to enter enable mode.'

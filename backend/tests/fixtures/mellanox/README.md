@@ -1,7 +1,8 @@
 # Mellanox / NVIDIA switch templates: sources and certainty
 
 Templates: `netmon/templates/library/mellanox/{mellanox_onyx,nvidia_cumulus,sonic}.yaml`.
-Config backup driver: `netmon/configbackup/drivers/mellanox_onyx.yaml` (SONiC and Cumulus: none, see below).
+Config backup drivers: `netmon/configbackup/drivers/{mellanox_onyx,sonic,nvidia_cumulus}.yaml` (1.8.1: SONiC and
+Cumulus with the context-aware masking, see below).
 Tests: `tests/test_mellanox_templates.py`.
 
 **None of this was checked against a real switch.** There was no device and no SNMP walk. Every
@@ -61,18 +62,18 @@ width / speed) is not monitored.
 | Onyx secrets: `snmp-server community`, `username <u> password <n> <hash>` | (b) | [X1] |
 | Onyx secrets: `key`, SNMPv3 `auth`/`priv` keys; error lines starting with `%` | (c) | — |
 | SONiC `show runningconfiguration all` | (b) | [S1] (`admin@sonic:~$ show runningconfiguration all`) |
-| SONiC: SNMP community names are the keys of the `SNMP_COMMUNITY` table in the config_db JSON | (c) | config_db layout from memory |
+| SONiC: SNMP community names are the keys of the `SNMP_COMMUNITY` table in the config_db JSON | (b) | [S4] `sonic-snmp.yang` (`SNMP_COMMUNITY_LIST` keyed by `name`), [S5] sample config_db (`"SNMP_COMMUNITY": {"public": {"TYPE": "RO"}, …}`) |
 | Cumulus NVUE `nv config show` (now allowed as an exact command, owner decision) | (b) | [X1] |
 | Cumulus NVUE: the community is the key under `readonly-community:` (NVUE YAML mirrors the CLI path `nv set system snmp-server readonly-community <community> access <ip>` [C2]) | (c) inferred | — |
 
-**No SONiC and no Cumulus driver ships.** In both outputs an SNMP community string is a mapping *key*, not a
-value; the masking engine masks per line with regexes and cannot tell a community key from any other key
-(interface names, IP addresses) without knowing the parent block. A backup would store the community in
-clear text. Needed engine change (not done): an optional, fail-closed block rule per driver, e.g.
-`secret_keys_under: ['SNMP_COMMUNITY', 'readonly-community']`, applied in `normalize_output` before hashing:
-on a line whose key matches, remember its indentation and mask the key token of every line one level deeper
-until the indentation returns; if the parent key is followed by content on the same line (compact JSON / YAML
-flow style) mask the rest of that line. Needs a driver-schema key, validation and tests on real output.
+**1.8.1: SONiC and Cumulus drivers ship (unverified)**, masked with the context-aware engine
+(`netmon/configbackup/masking.py`; data-model § [3] Config backup drivers, keys `structure` and the "Masking
+audit"): the keys directly below `SNMP_COMMUNITY` (SONiC) and below the NVUE identifier secrets
+(`readonly-community`, `readonly-community-v6`, `community-password`, `auth-md5`, `auth-sha`, `encrypt-aes`,
+`encrypt-des`: command shapes from [C4]) are masked; compact / inline forms fail closed (the rest of the line is
+masked and the backup status says the output was only partially understood). Synthetic fixtures:
+`tests/fixtures/configbackup/{sonic.json,nvidia_cumulus.yaml}`. Still to check on a real switch: the exact output
+shape of both commands.
 
 ## Sources
 
@@ -89,6 +90,9 @@ flow style) mask the rest of that line. Needs a driver-schema key, validation an
 - [L2] LibreNMS OS discovery `mellanox`: https://raw.githubusercontent.com/librenms/librenms/master/resources/definitions/os_discovery/mellanox.yaml
 - [S1] SONiC Command Reference: https://raw.githubusercontent.com/sonic-net/sonic-utilities/master/doc/Command-Reference.md
 - [S2] sonic-snmpagent README (MIB-II, RFC 2737, IF-MIB, RFC 3433, LLDP-MIB ...): https://raw.githubusercontent.com/sonic-net/sonic-snmpagent/master/README.md
+- [S4] sonic-buildimage YANG models (`sonic-snmp.yang`, `sonic-ntp.yang`, `sonic-system-tacacs.yang`, `sonic-system-radius.yang`, `sonic-bgp-common.yang`, `sonic-macsec.yang`): https://github.com/sonic-net/sonic-buildimage/tree/master/src/sonic-yang-models/yang-models
+- [S5] sonic-buildimage sample config_db: https://github.com/sonic-net/sonic-buildimage/blob/master/src/sonic-yang-models/tests/files/sample_config_db.json
+- [C4] NVUE reference, SNMP server set commands: https://docs.nvidia.com/networking-ethernet-software/nvue-reference/Set-and-Unset-Commands/SNMP-Server
 - [S3] SONiC sysDescr sample (IXP Manager mailing list): https://inex.ie/pipermail/ixpmanager/2022-February/003386.html
 - [X1] Oxidized models `mlnxos` and `cumulus`: https://raw.githubusercontent.com/ytti/oxidized/master/lib/oxidized/model/mlnxos.rb , .../cumulus.rb
 - [X2] netmiko `MellanoxMlnxosSSH`: https://raw.githubusercontent.com/ktbyers/netmiko/develop/netmiko/mellanox/mellanox_mlnxos_ssh.py
@@ -98,7 +102,8 @@ flow style) mask the rest of that line. Needs a driver-schema key, validation an
 - Onyx: MELLANOX-* tables (none cited with column layout here): per-module CPU / memory, the
   power-supply / fan tables, `mellanoxIfVPITable`. Whether HOST-RESOURCES, ENTITY-SENSOR and
   ENTITY-STATE answer at all.
-- Config backup for SONiC and Cumulus NVUE: needs the block masking above and a real config to test it.
+- Config backup for SONiC and Cumulus NVUE: check the masking on a real `show runningconfiguration all` /
+  `nv config show` output.
 - Cumulus: CUMULUS-RESOURCE-QUERY-MIB (40310.1), CUMULUS-COUNTERS-MIB (40310.2) discard counters,
   PoE (40310.3). UCD-SNMP CPU / memory (1.3.6.1.4.1.2021.11 / .4) need a view change on the switch.
 - SONiC: the real sysObjectID; whether HOST-RESOURCES reflects the host or the container; the

@@ -29,6 +29,8 @@ def test_builtin_drivers_load() -> None:
         "hpe_comware",
         "mellanox_onyx",
         "mikrotik_routeros",
+        "nvidia_cumulus",
+        "sonic",
     ]
     assert D["hpe_comware"].mode == "shell" and D["checkpoint_gaia"].mode == "exec"
     assert D["checkpoint_gaia"].commands[0].fallback == 'clish -c "show configuration"'

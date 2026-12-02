@@ -1948,12 +1948,13 @@ Feature `config_backup`.
 - **No restore**, no push, no "golden config" remediation.
 
 #### 13.2.2 Drivers (data-driven, like the 2b-2 template library)
-One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 7 shipped drivers:
+One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 10 shipped drivers:
 data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes),
 connection mode (`shell` = PTY interactive, or `exec` = one SSH exec channel per command), prompt regex,
 optional `enable` step, pre-prompt handling (`Press any key to continue`), session setup commands, the backup
 commands (optionally with an exec `fallback`), error patterns, `ignore_lines` (volatile lines such as
-timestamps), `secrets` (regexes whose group 1 is replaced by `<secret removed>`), legacy algorithm needs,
+timestamps), `secrets` (per-line regexes whose capture groups are replaced by `<secret removed>`), **[1.8.1]**
+context-aware masking rules as data (`blocks`, `multiline_secrets`, `structure`: § 13.2.5), legacy algorithm needs,
 timeouts, `confidence` (`verified` only after a test on real equipment).
 
 | Driver id | Devices | Mode | Command(s) | Confidence |
@@ -2034,9 +2035,28 @@ data-model). No driver → state `no_driver` (shown, not an error).
   the command echo (first line equal to the command) and the trailing prompt line; drop lines matching the
   driver's `ignore_lines` (e.g. Cisco `! Last configuration change at …`, MikroTik `# 2026-11-08 02:47:03 by
   RouterOS 7.16`); strip trailing whitespace; collapse more than 2 trailing blank lines; one final newline; when
-  `config_backup_mask_secrets` (default **true**) replace the group-1 captures of the driver's `secrets` with
+  `config_backup_mask_secrets` (default **true**) mask the driver's secrets with the fixed placeholder
   `<secret removed>`. Consequence (shown in the UI): a change of only a masked secret is not detected. With
   more than one backup command the outputs are joined with a header line `# ==== <command> ====`.
+- **[1.8.1] Masking engine** (`netmon.configbackup.masking`, pure, one engine, vendors are data): per-line
+  `secrets`; `blocks` (a rule that applies only inside a named block: FortiOS `config … / end` nesting,
+  RouterOS `/export` sections; lines inside a quoted string that spans lines are never structure);
+  `multiline_secrets` (start marker to end marker masked as one token; PEM `PRIVATE KEY` blocks for every driver);
+  `structure` (indented JSON / YAML: the keys directly below a parent key are secrets, e.g. SONiC
+  `SNMP_COMMUNITY`, NVUE `readonly-community`; values of named keys). **Fail closed**: compact one-line JSON,
+  inline YAML maps, an `end` without a block, a block / string / multi-line value that never closes and mixed
+  tab / space indentation inside a secret region mask more (to the end of the line, the region, or the output)
+  and add a fixed note; the status `last_message` then says the output was only partially understood (no
+  content). Deterministic (fixed placeholder) and idempotent (masked text masks to itself). New rule types run
+  on RE2 (`util.saferegex`, linear time); per-line rules use RE2 where they compile there.
+- **[1.8.1] Re-masking stored versions** (`netmon.configbackup.remask`): `config_versions.mask_rev` (migration
+  0029) holds the masking revision a row was written with (`masking.MASK_REV`). After start-up a background task
+  (whatever the feature says) rewrites every `masked` row below the revision through the current rules: content,
+  sha256, size, lines change; id, timestamps, order, added / removed stay; one row per transaction, resumable,
+  idempotent. A background task, not a data migration: a large history must not hold up the start-up. The
+  runner re-masks a device's latest row before comparing (`ensure_latest`), so the first backup after the upgrade
+  is `unchanged` for an unchanged device. Unmasked rows (`masked = false`) and rows of an unknown driver are left
+  as they are. When rows changed: one system event and one audit record `config.remask` with the counts.
 - **Store on change only:** `sha256(normalized)` equal to the latest version's → no new row, `last_unchanged_at`
   updated (result `unchanged`). Otherwise a new `config_versions` row (text content — PostgreSQL TOAST
   compresses it; `is_latest` moved in the same transaction; `lines`, `added`, `removed` vs the previous

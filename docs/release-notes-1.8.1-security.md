@@ -24,6 +24,37 @@ API details: [api.md § 1.8.1](api.md#181-release-181-contract-security-hardenin
 | 9b | **One-time setup token.** Until the first administrator exists, the setup page asks for a one-time token that only someone with access to the server can read: it is printed once in the server log and stored in the file `setup-token` in the data directory. It is deleted after the setup. | on | `NETMON_SETUP_TOKEN_REQUIRED=0` (automated installations that create the first administrator themselves), or `NETMON_SETUP_TOKEN=<value>` to set the token to a known value. |
 | — | **Clean errors for invalid input.** Values the database cannot store (for example a NUL character) are answered `400` instead of an internal error. | on | none. |
 
+## Configuration backups: secrets that were stored in clear text
+
+**What was wrong.** Configuration backups remove secrets before a version is stored, line by line. Some secrets can
+only be recognised from where they stand in the configuration, not from the line alone. Up to 1.8.0 these were
+stored in clear text in the database:
+
+- **FortiGate:** SNMP community names, and the private keys of local certificates and SSH keys (they span several
+  lines).
+- Smaller gaps in other drivers: SNMP communities given for trap receivers (Aruba CX, ArubaOS-Switch, Comware,
+  Check Point, MikroTik), HSRP / VRRP / NHRP authentication strings (Cisco), WireGuard preshared keys and BGP keys
+  (MikroTik), NTP keys (ArubaOS-Switch, Onyx), and on Cisco an `enable password` with a privilege level.
+
+**What 1.8.1 does.** The masking now follows the structure of the output (blocks, values over several lines,
+entries of JSON and YAML configurations) and removes these secrets too. Private keys in PEM form are removed for
+every driver. When the output has a shape the backup cannot follow, it removes more rather than less, and the
+backup status says that part of the output was only partially understood. Removed secrets are replaced by the
+same placeholder as before, so a change of only a secret is still not reported as a configuration change.
+
+**Versions already stored are re-masked at the upgrade.** After the first start of 1.8.1 a background task
+rewrites every stored version through the new rules (it does not delay the start). Version numbers, dates and the
+order of versions stay as they were, and the first backup after the upgrade does not report a configuration change
+for a device that did not change. When it has finished, the event log and the audit log say how many versions of
+how many devices were changed (counts only). Not rewritten: versions stored while *Mask secrets* was turned off
+(the administrator chose to keep secrets), and versions of a driver this release does not know.
+
+**If you exported or downloaded backups before upgrading, treat the SNMP communities in them as exposed and
+consider changing them** — FortiGate in particular, and the private keys of FortiGate local certificates and SSH
+keys. The same applies to copies that left the server in other ways before the upgrade: database backups and
+dumps, the ZIP export, single-version downloads, and answers of the assistant that quoted a configuration. Only
+administrators can view, download or export configurations; viewers never could.
+
 ## After upgrading — what to check
 
 1. **Server log at the first start.** If it reports that *Allow targets on this server (loopback)* was turned on, or
@@ -39,8 +70,14 @@ API details: [api.md § 1.8.1](api.md#181-release-181-contract-security-hardenin
 5. **Connection profile tests.** Testing a profile against a device that does not use it, or against a typed address,
    now asks for the secret.
 6. **Very large requests.** If an integration sends request bodies larger than 2 MiB, raise `NETMON_MAX_BODY_BYTES`.
-7. **Rollback to 1.8.0** needs nothing: 1.8.0 reads the encrypted secrets and the settings as 1.8.1 left them.
-   A rollback to 1.4.1 needs `netmon secrets restore-plaintext` first (as before).
+7. **Configuration backups.** Check the event log for *Stored configuration backups were re-masked* (it appears
+   when stored versions changed). If backups were exported or downloaded earlier, see *Configuration backups:
+   secrets that were stored in clear text* above. A backup status that says part of the output could not be
+   followed means the stored version has more removed than the secrets alone; tell us the device type.
+8. **Rollback to 1.8.0** needs nothing: 1.8.0 reads the encrypted secrets and the settings as 1.8.1 left them.
+   A rollback to 1.4.1 needs `netmon secrets restore-plaintext` first (as before). Configuration versions
+   re-masked by 1.8.1 stay masked after a rollback; the first 1.8.0 backup of a device may then record one
+   change where 1.8.0 removes less.
 
 ## New installations
 

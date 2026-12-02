@@ -21,14 +21,19 @@ skipped when the template is applied, nothing fails.
 These switches are classed as **switches** when they are identified (also Cumulus and SONiC switches that report a
 generic Linux identity), so the port inventory, important ports and the important-port sensors work automatically.
 
-Config backup: a read-only driver for **Onyx** (`enable`, a session-only paging command, `show running-config`).
-Nothing on the switch is changed. SONiC and Cumulus Linux have no backup driver yet: their configuration output
-carries SNMP community names in a form the backup cannot mask yet, and a backup must never store them in clear
-text. (`nv config show`, the Cumulus command, is already accepted as an exact read-only command for a later
-driver.)
+Config backup: read-only drivers for all three. Nothing on the switch is changed.
+
+- **Onyx**: `enable`, a session-only paging command, `show running-config`.
+- **SONiC**: `show runningconfiguration all` (the configuration database as JSON).
+- **Cumulus Linux**: `nv config show` (the NVUE configuration as YAML; this exact command only).
+
+In the SONiC and Cumulus outputs, SNMP community names (and on Cumulus the SNMPv3 keys) are written as names of
+entries rather than as values. The backup recognises these places and removes them like every other secret; where
+the output has a shape it cannot follow, it removes more rather than less and the backup status says so.
 
 **Not yet verified on real equipment.** The templates and drivers were written from vendor documentation without a
-switch to test on, and they are marked *unverified* in the product. On Cumulus Linux, LLDP neighbours (topology)
+switch to test on, and they are marked *unverified* in the product. If you back up one of these switches, check a
+stored version once (Configuration backups, admin) and tell us if anything secret is still visible. On Cumulus Linux, LLDP neighbours (topology)
 need the switch's LLDP SNMP subagent to be enabled.
 
 ### Help us verify them

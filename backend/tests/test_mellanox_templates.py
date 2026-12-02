@@ -183,9 +183,16 @@ def test_drivers_load_read_only() -> None:
     assert onyx.mode == "shell" and onyx.enable is not None
     assert onyx.session_setup == ("no cli session paging enable",)
     assert [c.command for c in onyx.commands] == ["show running-config"]
-    # SONiC (config_db JSON) and Cumulus NVUE (YAML) print SNMP community names as keys, which
-    # the per-line masking cannot mask: no driver ships for them (fixtures/mellanox/README.md)
-    assert "sonic" not in D and "nvidia_cumulus" not in D
+    # [1.8.1] SONiC (config_db JSON) and Cumulus NVUE (YAML) print SNMP community names as keys:
+    # masked by the structure rules of the context-aware masking (fixtures/mellanox/README.md)
+    for did, cmd in (
+        ("sonic", "show runningconfiguration all"),
+        ("nvidia_cumulus", "nv config show"),
+    ):
+        d = D[did]
+        assert d.confidence == "unverified" and d.mode == "exec"
+        assert [c.command for c in d.commands] == [cmd]
+        assert d.structure is not None and d.structure.keys_under
 
 
 @pytest.mark.parametrize(
@@ -221,9 +228,9 @@ def test_paging_allow_list_is_exact(setup: str) -> None:
         (["mellanox_onyx"], None, ("mellanox_onyx", "template")),
         ([], "1.3.6.1.4.1.33049.1.1.1.2410", ("mellanox_onyx", "sys_object_id")),
         ([], "1.3.6.1.4.1.33049.1.1.2.1", (None, None)),  # UFM appliance
-        (["sonic"], NET_SNMP_LINUX, (None, None)),  # no SONiC driver
+        (["sonic"], NET_SNMP_LINUX, ("sonic", "template")),
         ([], NET_SNMP_LINUX, (None, None)),
-        (["nvidia_cumulus"], NET_SNMP_LINUX, (None, None)),  # no Cumulus driver
+        (["nvidia_cumulus"], NET_SNMP_LINUX, ("nvidia_cumulus", "template")),
     ],
 )
 def test_match_driver(templates: list[str], oid: str | None, want: tuple) -> None:
