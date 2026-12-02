@@ -5,9 +5,12 @@ from email.utils import formataddr, make_msgid
 from typing import Any
 
 import aiosmtplib
+import httpx
 
 from netmon.services.notification_log import note_transport
 from netmon.tlsutil import client_ssl_context
+from netmon.util import egress
+from netmon.util.egress import EgressBlocked
 
 
 class SmtpError(Exception):
@@ -39,11 +42,24 @@ async def send_email(
     if html:
         msg.add_alternative(html, subtype="html")
     security = smtp.get("security", "starttls")
+    host = str(smtp["host"]).strip()
+    port = int(smtp.get("port") or 587)
+    try:
+        # [1.8.1] egress filter: the server name is resolved once, every address checked and
+        # the connection made to the checked address (TLS still verifies `host`)
+        sock = await egress.connect_checked_socket(host, port, timeout=20)
+    except EgressBlocked as exc:
+        raise SmtpError(str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise SmtpError(str(exc) or type(exc).__name__) from exc
+    except (OSError, TimeoutError) as exc:
+        raise SmtpError(str(exc) or type(exc).__name__) from exc
     try:
         await aiosmtplib.send(
             msg,
-            hostname=smtp["host"],
-            port=int(smtp.get("port") or 587),
+            hostname=host,
+            port=None,
+            sock=sock,
             username=smtp.get("username") or None,
             password=smtp.get("password") or None,
             use_tls=security == "ssl",
@@ -52,6 +68,7 @@ async def send_email(
             timeout=20,
         )
     except (aiosmtplib.SMTPException, OSError, TimeoutError) as exc:
+        sock.close()
         raise SmtpError(str(exc) or type(exc).__name__) from exc
     note_transport("250")  # [notif-log] the server accepted the message (2xx after DATA)
     return str(msg["Message-ID"])

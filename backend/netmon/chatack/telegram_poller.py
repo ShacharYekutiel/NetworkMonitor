@@ -172,7 +172,9 @@ class TelegramPollers:
         else:
             kw["verify"] = client_ssl_context()
             kw["trust_env"] = True
-        return httpx.AsyncClient(**kw)
+        from netmon.util.egress import guard_client
+
+        return guard_client(httpx.AsyncClient(**kw))  # [1.8.1] SSRF egress filter
 
     async def call(
         self, token: str, method: str, body: dict[str, Any], read_timeout: float = 15.0

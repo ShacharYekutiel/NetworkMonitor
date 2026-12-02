@@ -14,6 +14,7 @@ from ipaddress import ip_address, ip_network
 from typing import Any
 
 from netmon.ingest.limits import FORWARD_QUEUE
+from netmon.util import egress
 
 log = logging.getLogger("netmon.ingest.forward")
 
@@ -240,10 +241,12 @@ class Forwarder:
     async def _connect(self) -> None:
         t = self.target
         self.state = "connecting"
+        # [1.8.1] egress filter: resolve once, check every address, send to the checked one
         if t.protocol == "udp":
             loop = asyncio.get_running_loop()
+            remote = await egress.checked_datagram_target(t.host, t.port)
             transport, _ = await loop.create_datagram_endpoint(
-                asyncio.DatagramProtocol, remote_addr=(t.host, t.port)
+                asyncio.DatagramProtocol, remote_addr=remote
             )
             self._udp = transport  # type: ignore[assignment]
         else:
@@ -251,7 +254,7 @@ class Forwarder:
             if t.protocol == "tls":
                 ctx = await asyncio.to_thread(client_ssl, t.tls_verify)  # reads trust stores
             _, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(
+                egress.open_checked_connection(
                     t.host, t.port, ssl=ctx, server_hostname=t.host if ctx else None
                 ),
                 10,
@@ -327,10 +330,11 @@ async def send_test(target: Target, version: str, timeout_s: float = 10.0) -> No
     data = frame(line, target.protocol)
     if target.protocol == "udp":
         loop = asyncio.get_running_loop()
+        remote = await asyncio.wait_for(
+            egress.checked_datagram_target(target.host, target.port), timeout_s
+        )
         transport, _ = await asyncio.wait_for(
-            loop.create_datagram_endpoint(
-                asyncio.DatagramProtocol, remote_addr=(target.host, target.port)
-            ),
+            loop.create_datagram_endpoint(asyncio.DatagramProtocol, remote_addr=remote),
             timeout_s,
         )
         try:
@@ -343,7 +347,7 @@ async def send_test(target: Target, version: str, timeout_s: float = 10.0) -> No
         await asyncio.to_thread(client_ssl, target.tls_verify) if target.protocol == "tls" else None
     )
     _, writer = await asyncio.wait_for(
-        asyncio.open_connection(
+        egress.open_checked_connection(
             target.host, target.port, ssl=ctx, server_hostname=target.host if ctx else None
         ),
         timeout_s,
