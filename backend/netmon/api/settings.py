@@ -57,6 +57,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     for key in (
         *settings_svc.NOISE_KEYS,  # [if-noise]
         *settings_svc.IMPORTANT_PORT_KEYS,
+        *settings_svc.PORT_SENSOR_KEYS,  # [1.8.1]
         *settings_svc.GROUPING_KEYS,  # [grouping]
         *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
     ):

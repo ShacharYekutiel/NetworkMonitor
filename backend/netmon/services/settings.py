@@ -100,6 +100,9 @@ DEFAULTS: dict[str, Any] = {
     "sensor_event_flap_enabled": True,
     "important_port_criteria": ["uplink", "lag", "trunk", "irf"],
     "important_port_description_pattern": "",
+    # [1.8.1] marking a port important creates its interface sensor, removing the mark deletes
+    # it (netmon.ports.mark_sensor); ON also after an upgrade (a fix, not a new feature)
+    "important_port_auto_sensor": True,
     # internal: version of the one-time interface-sensor impact backfill that has run
     "impact_backfill_version": "",
     "siem_targets": [],
@@ -155,6 +158,7 @@ NOISE_KEYS = (
     "sensor_event_flap_enabled",
 )
 IMPORTANT_PORT_KEYS = ("important_port_criteria", "important_port_description_pattern")
+PORT_SENSOR_KEYS = ("important_port_auto_sensor",)  # [1.8.1] plain keys
 GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
 # [notif-log] plain keys written by PUT /api/settings
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
@@ -279,6 +283,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in ASSISTANT_DEFAULTS},  # [3b]
         **{k: values[k] for k in SECURITY_DEFAULTS},  # [1.4.1]
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
+        **{k: values[k] for k in PORT_SENSOR_KEYS},  # [1.8.1]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
     }
