@@ -5292,7 +5292,9 @@ and QA's OFF golden compares whole responses). Clients read an absent key as `nu
 overrides the general "the API never omits a key" convention for these keys only. New infrastructure objects and new
 endpoints follow the normal always-present convention. Already landed exceptions, kept as documented (always
 present, additive): `KioskScreen.dashboards` / `rotation_s`, `KioskView.rotation` / `dashboard`, the `subscribed`
-reply's new keys.
+reply's new keys, and the admin `Settings` object (`GET` / `PUT /api/settings`): every [teams-T] / [dash-D1] /
+[infra-F0] settings key and `settings_automatic` (§ [infra-F0] Settings below) are always present, at their defaults
+while the features are OFF (QA's "OFF is today" golden lists each of them in `NEW_SETTINGS`).
 
 | Type | Change |
 |---|---|
@@ -5301,6 +5303,55 @@ reply's new keys.
 | `Sensor` | binding-only sensors carry `binding: {id, template_id, template_name} \| null` (null until F0-07a fills it, and for detached / collection-status sensors) and `stretched_interval_s: number \| null`; other sensors carry neither key |
 | Template list items (`GET /api/device-templates`) | schema-1 items unchanged. Schema-2 items: **exactly** the `ServiceTemplateListItem` shape below (a summary; the full normalised template is `GET /api/device-templates/{id}`). Listed only while their `requires.feature` is ON |
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` (a new value, not a new key) |
+
+### [infra-F0] Settings (`GET` / `PUT /api/settings`, admin)
+
+The [infra-F0] keys of data-model § [infra-F0] Settings keys are top-level keys of `Settings`, each carrying its
+**effective** value (unchanged by this section). Some keys are **automatic**: their default is computed by the server
+(registry `ADAPTIVE` in `services/settings.py`; today `infra_collect_concurrency` and `infra_write_batch_max`). The
+effective number alone cannot say whether it is automatic or an admin's value, so `Settings` carries **one** extra
+read-only key (task IT-X9):
+
+```ts
+settings_automatic: {
+  [key: string]: {          // every key registered as automatic, and only those; each is also a top-level key
+    value: number;          // the automatic value now (computed at request time: CPUs, DB mode, …)
+    active: boolean;        // true = no admin value stored: the top-level key equals `value` and follows the host
+  };                        // false = the admin's value is stored: the top-level key is that value
+};
+```
+
+```json
+"infra_collect_concurrency": 16, "infra_write_batch_max": 100,
+"settings_automatic": {
+  "infra_collect_concurrency": { "value": 16,  "active": true },
+  "infra_write_batch_max":     { "value": 500, "active": false } }
+```
+
+- **Always present**, also with every infra feature OFF (the automatic keys exist and are automatic then: on a fresh
+  or upgraded database every entry has `active: true`). Its key set is exactly the automatic registry; it never
+  changes the shape or value of another key. `PUT /api/settings` answers with the same object. QA's OFF golden
+  (`backend/tests/test_infra_off.py` `NEW_SETTINGS`) lists it as
+  `"settings_automatic": lambda v: set(v) == {"infra_collect_concurrency", "infra_write_batch_max"} and
+  all(e["active"] is True and type(e["value"]) is int for e in v.values())` — safe to add before the backend lands
+  (the golden checks only keys present); no golden JSON is regenerated (it is not a 1.8.0 key).
+- **General:** a later automatic key (any line) is registered in `ADAPTIVE` and appears here with no other API or UI
+  change; no per-key special case, no `<key>_automatic` keys.
+- **No secret:** entries hold only the computed default of a registered key, never a stored value; a key that is a
+  secret or holds one (secretbox-sealed settings, names in the audit `SECRET_NAMES`) can never be registered as
+  automatic (asserted by a test).
+- **Writes** (the key's own name, never `settings_automatic`, which is read-only and ignored in a `PUT` body like
+  every unknown key): `<key>: N` (in range, strict integer) stores N → `active: false`, also when N equals `value`
+  (the admin pinned it; it no longer follows the host); `<key>: null` deletes the stored value → `active: true`, the
+  top-level key becomes `value`; omitted → unchanged. For keys that are not automatic `null` still means "keep".
+  Audit: `settings.update` diffs effective values as for every key, so pinning or un-pinning at the same number writes
+  no audit entry (accepted: behaviour is unchanged until the host changes).
+- **UI** (Settings › Features › Infrastructure › Limits and tuning, task IT-X10): a key is shown as automatic when it
+  is in `settings_automatic` — read from the response, not from a list in the client. `active: true`: the field is
+  empty with the placeholder and the line "automatic (N)"; saving without typing sends nothing for it. `active:
+  false`: the field holds the admin's value, the help line says "automatic: N", and a "Use automatic" button empties
+  the field (saving sends `null`). Emptying the field by hand does the same. A server without `settings_automatic`
+  (older build) → the field shows the effective number with no automatic marks.
 
 ### [infra-F0] Types
 
