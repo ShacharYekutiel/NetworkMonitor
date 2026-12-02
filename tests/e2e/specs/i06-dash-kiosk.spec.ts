@@ -156,7 +156,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       expect(offered).toContain('qa-i06 B');
       expect(offered, 'a dashboard the admin cannot see is not offered').not.toContain('qa-i06 viewer private');
       const name = `qa-i06 form ${lang}`;
-      await dlg.getByLabel(tr('common.name', {}, lang), { exact: true }).fill(name);
+      await dlg.getByRole('textbox').first().fill(name); // Name (label carries the required mark)
       await dlg.getByRole('textbox').nth(1).fill('127.0.0.1/32');
       await add.selectOption(String(dashA));
       await add.selectOption(String(dashB));

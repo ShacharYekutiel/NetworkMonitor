@@ -301,7 +301,7 @@ test('Settings › Users and the kiosk screen form are 1.8.0\'s while OFF (en 12
       const dlg = page.getByRole('dialog');
       await expect(dlg).toBeVisible();
       await expect(dlg.getByTestId('kiosk-rotation')).toHaveCount(0);
-      await dlg.getByLabel(tr('common.name', {}, lang), { exact: true }).fill(`qa-i01 form ${lang}`);
+      await dlg.getByRole('textbox').first().fill(`qa-i01 form ${lang}`); // Name (label carries the required mark)
       await dlg.getByRole('textbox').nth(1).fill('127.0.0.1/32');
       const req = page.waitForRequest((r) => r.url().endsWith('/api/kiosk-screens') && r.method() === 'POST');
       await dlg.getByRole('button', { name: tr('common.save', {}, lang) }).click();
