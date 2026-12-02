@@ -109,6 +109,7 @@ export function useDashboardData(
 }
 
 const LIVE_TYPES: WsMessage['type'][] = [
+  'sensor.ack', // [infra-F0] IT-X5: acknowledgement state, never filtered
   'sensor.update',
   'device.status',
   'group.status',

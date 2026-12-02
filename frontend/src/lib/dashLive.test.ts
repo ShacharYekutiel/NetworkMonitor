@@ -197,10 +197,12 @@ describe('[dash-D1] dashLive: sensor.update', () => {
     );
   });
 
-  it('acknowledged is applied only when the frame carries it', () => {
-    const r = applyFrame(DATA, DEF, update({ acknowledged: true }), 5);
-    expect((r.data.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(true);
-    expect((r.data.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(true);
+  it('IT-X5: a value frame never sets the acknowledgement; a status-change frame does', () => {
+    const v = applyFrame(DATA, DEF, update({ acknowledged: true }), 5);
+    expect((v.data.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(false);
+    expect((v.data.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(false);
+    const c = applyFrame(DATA, DEF, update({ acknowledged: false, status_changed: true }), 5);
+    expect((c.data.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(false);
   });
 
   it('a frame of another sensor, an older chart point, a missing channel change nothing', () => {
@@ -227,6 +229,44 @@ describe('[dash-D1] dashLive: sensor.update', () => {
   it('widgets that are not ok are never patched', () => {
     const d = mkData({ v: { ...ok(valuePayload(), deps), state: 'pending', data: null } });
     expect(applyFrame(d, DEF, update(), 5).data).toBe(d);
+  });
+});
+
+const ack = (acknowledgement: object | null, id = 812): LiveFrame => ({
+  type: 'sensor.ack',
+  ts: '2026-11-30T10:01:00Z',
+  data: { id, device_id: 7, acknowledgement },
+});
+
+describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgement state)', () => {
+  it('an ack (no value frame needed, the sensor need not be subscribed) sets the marks without a refetch', () => {
+    const r = applyFrame(DATA, DEF, ack({ comment: 'on it' }), 5);
+    expect((r.data.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(true);
+    expect((r.data.widgets.g.data as ValuePayload).sensor.acknowledged).toBe(true);
+    expect((r.data.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(true);
+    expect((r.data.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(true);
+    expect(r.data.widgets.c).toBe(DATA.widgets.c);
+    expect(r.refetch).toEqual([]);
+    expect(r.refetchSoon).toEqual([]);
+  });
+
+  it('an unack clears the mark; a later value frame claiming "acknowledged" cannot bring it back', () => {
+    const acked = applyFrame(DATA, DEF, ack({ comment: 'x' }), 5).data;
+    const un = applyFrame(acked, DEF, ack(null), 5).data;
+    expect((un.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(false);
+    const stale = applyFrame(un, DEF, update({ acknowledged: true }), 5).data;
+    expect((stale.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(false);
+    expect((stale.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(false);
+  });
+
+  it('a list without acknowledged sensors and scoped blocks are fetched again; other sensors: nothing', () => {
+    const def = mkDefinition([
+      mkWidget('sl', 'status_list', 0, 0, 6, 4, { bind: sel('sensors'), options: { include_acknowledged: false } }),
+      mkWidget('b', 'builtin', 0, 4, 12, 4, { bind: { builtin: { block: 'problems', scope: { group_id: 1 } } } }),
+    ]);
+    const d = mkData({ sl: ok(list, deps), b: ok({ problem_sensors: [] }, deps) });
+    expect(applyFrame(d, def, ack({}), 5).refetchSoon.sort()).toEqual(['b', 'sl']);
+    expect(applyFrame(DATA, DEF, ack({}, 999), 5).data).toBe(DATA);
   });
 });
 

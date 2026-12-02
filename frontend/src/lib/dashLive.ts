@@ -7,6 +7,9 @@
 // device.status / group.status → tiles and rows of `of: devices / groups`;
 // config.changed of a sensor / device / group in a widget's deps → refetch that widget;
 // config.changed `dashboard` with this id → refetch the definition.
+// sensor.ack → acknowledged marks (IT-X5, a424205): the acknowledgement state comes only from this
+//   message (never filtered) and from status-change frames, never from a value frame — a filtered
+//   socket does not receive the value frames of sensors it did not subscribe.
 import type {
   ChartPayload,
   DashboardData,
@@ -37,7 +40,12 @@ export type LiveFrame =
       ts: string;
       data: { id: number; status: Status; status_counts?: unknown };
     }
-  | { type: 'config.changed'; ts: string; data: { entity: string; id: number; action: string } };
+  | { type: 'config.changed'; ts: string; data: { entity: string; id: number; action: string } }
+  | { type: 'sensor.ack'; ts: string; data: { id: number; device_id: number; acknowledgement: object | null } };
+
+/** The acknowledgement a frame may set: only a status-change frame (IT-X5). */
+const ackOf = (f: SensorFrame) =>
+  f.status_changed && f.acknowledged !== undefined ? { acknowledged: f.acknowledged } : {};
 
 export type LiveResult = {
   data: DashboardData;
@@ -70,7 +78,7 @@ function patchValue<T extends ValuePayload | GaugePayload>(
       ...p.sensor,
       status: f.status,
       status_message: f.status_message,
-      ...(f.acknowledged !== undefined ? { acknowledged: f.acknowledged } : {}),
+      ...ackOf(f),
     },
     channel: c ? { ...p.channel, value: c.value, status: c.status as Status } : p.channel,
   };
@@ -131,6 +139,38 @@ export function applyFrame(
     return out;
   }
 
+  if (frame.type === 'sensor.ack') {
+    const { id, device_id } = frame.data;
+    const acknowledged = frame.data.acknowledgement !== null;
+    for (const [wid, r] of Object.entries(data.widgets)) {
+      if (r.state !== 'ok' || !r.data) continue;
+      if (!r.deps.sensor_ids.includes(id) && !r.deps.device_ids.includes(device_id)) continue;
+      const type = byId.get(wid)?.type;
+      if (type === 'value' || type === 'gauge') {
+        const p = r.data as ValuePayload;
+        if (p.sensor?.id === id && p.sensor.acknowledged !== acknowledged)
+          set(wid, { ...r, data: { ...p, sensor: { ...p.sensor, acknowledged } } });
+      } else if (type === 'status_grid' || type === 'status_list') {
+        const p = r.data as StatusGridPayload | StatusListPayload;
+        if (p.of !== 'sensors') continue;
+        if ('items' in p) {
+          if (p.items.some((i) => i.id === id && i.acknowledged !== acknowledged))
+            set(wid, { ...r, data: { ...p, items: p.items.map((i) => (i.id === id ? { ...i, acknowledged } : i)) } });
+        } else {
+          if (p.rows.some((i) => i.id === id && i.acknowledged !== acknowledged))
+            set(wid, { ...r, data: { ...p, rows: p.rows.map((i) => (i.id === id ? { ...i, acknowledged } : i)) } });
+          // a list that leaves acknowledged sensors out changes membership: the server decides
+          if (byId.get(wid)?.options.include_acknowledged === false) out.refetchSoon.push(wid);
+        }
+      } else if (type === 'builtin') {
+        // scoped blocks (problems / acknowledged / header counts) move the sensor between lists
+        out.refetchSoon.push(wid);
+      }
+    }
+    if (touched) out.data = { ...data, widgets };
+    return out;
+  }
+
   for (const [wid, r] of Object.entries(data.widgets)) {
     if (r.state !== 'ok' || !r.data) continue;
     const w = byId.get(wid);
@@ -159,7 +199,7 @@ export function applyFrame(
                   ? {
                       ...i,
                       status: f.status,
-                      ...(f.acknowledged !== undefined ? { acknowledged: f.acknowledged } : {}),
+                      ...ackOf(f),
                     }
                   : i,
               ),
@@ -181,7 +221,7 @@ export function applyFrame(
                       status: f.status,
                       message: f.status_message,
                       ...(f.status_changed ? { since: frame.ts } : {}),
-                      ...(f.acknowledged !== undefined ? { acknowledged: f.acknowledged } : {}),
+                      ...ackOf(f),
                     }
                   : i,
               ),

@@ -139,6 +139,20 @@ describe('[dash-D1] live dashboard view', () => {
     expect(s.valueInterest().filtered).toBe(false);
   });
 
+  it('IT-X5: sensor.ack on a filtered page sets and clears the mark without a refetch', async () => {
+    const calls = setup();
+    const s = new LiveSocket();
+    renderWith(s, 'open', <DashboardViewPage />);
+    await waitFor(() => expect(screen.getByTestId('value-text').textContent).toBe('1 ms'));
+    await waitFor(() => expect(s.valueInterest().filtered).toBe(true));
+    const fetches = calls.filter((c) => c.url.endsWith('/data')).length;
+    emit(s, { type: 'sensor.ack', ts: '2026-11-30T10:00:00Z', data: { id: 812, device_id: 7, acknowledgement: { comment: 'on it' } } });
+    await waitFor(() => expect(screen.getByText(/Acknowledged/)).toBeTruthy());
+    emit(s, { type: 'sensor.ack', ts: '2026-11-30T10:01:00Z', data: { id: 812, device_id: 7, acknowledgement: null } });
+    await waitFor(() => expect(screen.queryByText(/Acknowledged/)).toBeNull());
+    expect(calls.filter((c) => c.url.endsWith('/data')).length).toBe(fetches);
+  });
+
   it('config.changed of a sensor in the deps refetches that widget only', async () => {
     const calls = setup();
     const s = new LiveSocket();
