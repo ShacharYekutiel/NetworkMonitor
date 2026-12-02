@@ -81,7 +81,7 @@ export function buttonClass(variant: Variant = 'secondary', size: 'sm' | 'md' = 
  * is found on grey pages; focus draws a 2px ink ring. Disabled fields are flat and dim.
  */
 const inputBase =
-  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
+  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--status-down)] disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
 
 /** Full width unless the caller sets a width (`w-44` would otherwise lose to `w-full`). */
 function fieldClass(className: string | undefined, extra?: string): string {
@@ -512,10 +512,13 @@ export function ConfirmDialog({
   onClose,
   busy,
   error,
+  extra,
 }: {
   open: boolean;
   title: ReactNode;
   message: ReactNode;
+  /** controls below the message (e.g. an option for the action) */
+  extra?: ReactNode;
   confirmLabel?: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
@@ -538,6 +541,7 @@ export function ConfirmDialog({
       }
     >
       <p className="text-sm">{message}</p>
+      {extra && <div className="mt-3">{extra}</div>}
       {!!error && <ErrorBox className="mt-3" error={error} />}
     </Modal>
   );

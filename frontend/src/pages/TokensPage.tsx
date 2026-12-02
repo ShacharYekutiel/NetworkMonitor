@@ -176,6 +176,19 @@ export function TokensPage() {
       <PageHeader
         title={t('tokens.title')}
         subtitle={t('tokens.intro')}
+        meta={
+          // [1.8.1] Swagger UI needs a login: this page is only reached signed in, so the link
+          // opens with the session of this browser
+          <a
+            href="/api/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-accent-ink hover:underline"
+            data-testid="api-docs-link"
+          >
+            {t('tokens.apiDocs')}
+          </a>
+        }
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
             <PlusIcon size={14} /> {t('tokens.create')}

@@ -64,7 +64,6 @@ import {
   GroupTitle,
   Input,
   Loading,
-  Ltr,
   Modal,
   ModalActions,
   Notice,
@@ -74,7 +73,7 @@ import {
   Textarea,
 } from '../components/ui';
 import { errorMessage } from '../lib/errors';
-import { headersToText, textToHeaders } from '../lib/sensorConfig';
+import { storedHeadersText, webhookHeadersInput, webhookUrlError } from '../lib/webhook';
 import { isTelegramChatId, isTelegramToken } from '../lib/telegram';
 import { ChatAckFields } from '../components/chatack/ChannelAckFields';
 import type { TeamsChannelConfig, TeamsChannelConfigInput } from '../api/types';
@@ -103,7 +102,8 @@ function channelTarget(c: NotificationChannel): string {
   if (c.type === 'email') return (c.config as EmailChannelConfig).to?.join(', ') ?? '';
   if (c.type === 'telegram') return (c.config as TelegramChannelConfig).chat_id ?? '';
   if (c.type === 'teams') return (c.config as TeamsChannelConfig).url_host ?? '';
-  return (c.config as WebhookChannelConfig).url ?? '';
+  // [1.8.1] the webhook URL is write-only: only its host is shown
+  return (c.config as WebhookChannelConfig).url_host ?? '';
 }
 
 /** LTR isolate for tokens (@BotFather, /newbot, -100…) inside translated sentences. */
@@ -195,8 +195,8 @@ function ChannelModal({
     const ec = channel?.type === 'email' ? (channel.config as EmailChannelConfig) : null;
     const wc = channel?.type === 'webhook' ? (channel.config as WebhookChannelConfig) : null;
     setTo(ec?.to.join('\n') ?? '');
-    setUrl(wc?.url ?? '');
-    setHeaders(headersToText(wc?.headers ?? {}));
+    setUrl('');
+    setHeaders(storedHeadersText(wc?.headers));
     setVerifyTls(wc?.verify_tls ?? true);
     setTimeoutS(String(wc?.timeout_s ?? 10));
     const tc = channel?.type === 'telegram' ? (channel.config as TelegramChannelConfig) : null;
@@ -245,6 +245,13 @@ function ChannelModal({
   const teamsErr = type === 'teams' ? teamsUrlError(teamsUrl, !teamsCfg?.url_set) : null;
   const teamsLegacy = teamsUrl.trim() ? isLegacyTeamsHost(urlHost(teamsUrl)) : !!teamsCfg?.legacy;
 
+  // [1.8.1] webhook: the URL and header values are write-only too
+  const webhookCfg = channel?.type === 'webhook' ? (channel.config as WebhookChannelConfig) : null;
+  const webhookUrlErr = type === 'webhook' ? webhookUrlError(url, !webhookCfg?.url_set) : null;
+  const webhookHeaders =
+    type === 'webhook' ? webhookHeadersInput(headers, webhookCfg?.headers) : null;
+  const webhookHeadersErr = !!webhookHeaders?.missing.length;
+
   const test = useMutation({
     mutationFn: () => endpoints.testChannel(channel!.id),
     onSuccess: setTestResult,
@@ -287,7 +294,7 @@ function ChannelModal({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tokenErr || chatErr || teamsErr) return;
+    if (tokenErr || chatErr || teamsErr || webhookUrlErr || webhookHeadersErr) return;
     const telegram: TelegramChannelConfigInput = {
       chat_id: chatId.trim(),
       parse_mode: parseMode || null,
@@ -315,8 +322,9 @@ function ChannelModal({
                 ai_note_email: aiNoteEmail,
               }
             : {
-                url: url.trim(),
-                headers: textToHeaders(headers),
+                // empty keeps the stored URL (edit); a header with an empty value keeps its value
+                ...(url.trim() ? { url: url.trim() } : {}),
+                headers: webhookHeaders?.headers ?? {},
                 verify_tls: verifyTls,
                 timeout_s: Number(timeout) || 10,
               };
@@ -464,22 +472,60 @@ function ChannelModal({
           </Field>
         ) : (
           <>
-            <Field label={t('channels.url')} required>
+            <Field
+              label={t('channels.url')}
+              required={!webhookCfg?.url_set}
+              hint={
+                touched && webhookUrlErr ? (
+                  <span className="text-status-down">{t(webhookUrlErr)}</span>
+                ) : webhookCfg?.url_set ? (
+                  <span data-testid="webhook-url-stored">
+                    {t('webhook.storedHint', { host: webhookCfg.url_host ?? '' })}
+                  </span>
+                ) : (
+                  t('webhook.urlHint')
+                )
+              }
+            >
               <Input
-                type="url"
+                type="password"
+                autoComplete="new-password"
                 value={url}
+                placeholder={
+                  webhookCfg?.url_set ? t('secret.stored') : 'https://hooks.example.net/…'
+                }
                 onChange={(e) => setUrl(e.target.value)}
                 dir="ltr"
-                required
+                aria-invalid={touched && !!webhookUrlErr}
+                data-testid="webhook-url"
               />
             </Field>
-            <Field label={t('channels.headers')} hint={t('sensors.headersHint')}>
+            <Field
+              label={t('channels.headers')}
+              hint={
+                webhookHeadersErr ? (
+                  <span className="text-status-down">
+                    {t('webhook.headerNeedsValue', {
+                      names: webhookHeaders!.missing.join(', '),
+                    })}
+                  </span>
+                ) : webhookCfg?.headers_set ? (
+                  t('webhook.headersStoredHint')
+                ) : (
+                  t('sensors.headersHint')
+                )
+              }
+            >
               <Textarea
                 rows={3}
                 value={headers}
                 onChange={(e) => setHeaders(e.target.value)}
                 dir="ltr"
                 className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={webhookHeadersErr}
+                data-testid="webhook-headers"
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
@@ -1339,7 +1385,15 @@ export function NotificationsPage() {
                           {channelTarget(c) && (
                             <>
                               {' · '}
-                              <Ltr>{channelTarget(c)}</Ltr>
+                              {/* [1.8.1] a long host without spaces: cut with the full text as title */}
+                              <bdi
+                                dir="ltr"
+                                title={channelTarget(c)}
+                                className="inline-block max-w-full truncate align-bottom"
+                                data-testid="channel-target"
+                              >
+                                {channelTarget(c)}
+                              </bdi>
                             </>
                           )}
                           {legacy && (

@@ -32,6 +32,7 @@ import { useAuth } from '../hooks/auth';
 import { useTheme, type ThemeChoice } from '../hooks/theme';
 import { ChatAccountsCard } from '../components/chatack/ChatAccounts';
 import { useReportButtonPref } from '../components/shell/ReportButton';
+import { RevokeTokensCheckbox, activeTokenCount } from '../components/RevokeTokens';
 
 /** Theme and language of this browser / user (prototype: segmented control + language in the profile card). */
 function Preferences() {
@@ -222,6 +223,7 @@ function SessionList({
 export function AccountPage() {
   const { t } = useTranslation();
   const toast = useToast();
+  const qc = useQueryClient();
   const { user, setUser, logout } = useAuth();
   const [endingAll, setEndingAll] = useState(false);
   const [confirmAll, setConfirmAll] = useState(false);
@@ -230,6 +232,9 @@ export function AccountPage() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [confirm, setConfirm] = useState('');
+  // [1.8.1] both default to revoking the API tokens (the server's default)
+  const [pwRevoke, setPwRevoke] = useState(true);
+  const [allRevoke, setAllRevoke] = useState(true);
   const tokens = useQuery({ queryKey: qk.tokens(false), queryFn: () => endpoints.tokens(false) });
   const logoutHere = () => {
     setEndingOne(true);
@@ -244,12 +249,30 @@ export function AccountPage() {
     },
   });
   const pw = useMutation({
-    mutationFn: () => endpoints.changePassword(current, next),
-    onSuccess: () => {
+    mutationFn: async () => {
+      const before = activeTokenCount(tokens.data?.items);
+      await endpoints.changePassword(current, next, pwRevoke);
+      if (!pwRevoke) return null;
+      // the response carries no count: compare the active tokens before and after
+      const after = await qc.fetchQuery({
+        queryKey: qk.tokens(false),
+        queryFn: () => endpoints.tokens(false),
+        staleTime: 0,
+      });
+      const left = activeTokenCount(after.items) ?? 0;
+      return before === undefined ? null : Math.max(0, before - left);
+    },
+    onSuccess: (revoked) => {
       setCurrent('');
       setNext('');
       setConfirm('');
-      toast.push('success', t('account.passwordChanged'));
+      setPwRevoke(true);
+      toast.push(
+        'success',
+        revoked
+          ? `${t('account.passwordChanged')} ${t('revokeTokens.revoked', { count: revoked })}`
+          : t('account.passwordChanged'),
+      );
     },
   });
 
@@ -395,6 +418,11 @@ export function AccountPage() {
                     />
                   </Field>
                 </div>
+                <RevokeTokensCheckbox
+                  checked={pwRevoke}
+                  onChange={setPwRevoke}
+                  count={activeTokens}
+                />
                 <ErrorBox error={pw.error} />
                 <div className="flex justify-start">
                   <Button type="submit" variant="primary" busy={pw.isPending} disabled={!pwOk}>
@@ -435,14 +463,25 @@ export function AccountPage() {
         open={confirmAll}
         title={t('account.logoutEverywhere')}
         message={t('account.logoutEverywhereConfirm')}
+        extra={
+          <RevokeTokensCheckbox
+            checked={allRevoke}
+            onChange={setAllRevoke}
+            count={activeTokens}
+            disabled={endingAll}
+          />
+        }
         confirmLabel={
           <span data-testid="logout-everywhere-confirm">{t('account.logoutEverywhereGo')}</span>
         }
         onConfirm={() => {
           setEndingAll(true);
-          void logout(true);
+          void logout(true, allRevoke);
         }}
-        onClose={() => setConfirmAll(false)}
+        onClose={() => {
+          setConfirmAll(false);
+          setAllRevoke(true);
+        }}
         busy={endingAll}
       />
     </div>

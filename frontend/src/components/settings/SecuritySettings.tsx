@@ -15,6 +15,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
     loopback: settings.egress_allow_loopback ?? false,
     maxAge: String(settings.session_max_age_h ?? 168),
     ipCap: String(settings.login_ip_max_failures ?? 20),
+    userSlow: String(settings.login_user_slowdown_after ?? 5),
     ancestors: (settings.frame_ancestors ?? []).join('\n'),
   });
   const [form, setForm] = useState(init);
@@ -22,7 +23,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
   useEffect(() => setForm(init()), [settings]);
   const save = useSaveSettings();
   const err = securitySettingsErrors(form);
-  const invalid = err.maxAge || err.ipCap || err.ancestors;
+  const invalid = err.maxAge || err.ipCap || err.userSlow || err.ancestors;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
@@ -30,6 +31,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
       egress_allow_loopback: form.loopback,
       session_max_age_h: Number(form.maxAge),
       login_ip_max_failures: Number(form.ipCap),
+      login_user_slowdown_after: Number(form.userSlow),
       frame_ancestors: parseFrameAncestors(form.ancestors).origins,
     });
   };
@@ -84,6 +86,27 @@ export function SecurityCard({ settings }: { settings: Settings }) {
               dir="ltr"
               aria-invalid={err.ipCap}
               data-anchor="security-login-ip-cap"
+            />
+          </Field>
+          {/* [1.8.1] per user name, any address: slows down, never locks the account */}
+          <Field
+            label={t('settings.security.loginUserSlowdown')}
+            hint={hint(
+              err.userSlow,
+              t('settings.security.loginUserSlowdownHint'),
+              'settings.security.loginUserSlowdownErr',
+            )}
+          >
+            <Input
+              type="number"
+              min={0}
+              max={1000}
+              value={form.userSlow}
+              onChange={(e) => setForm((x) => ({ ...x, userSlow: e.target.value }))}
+              dir="ltr"
+              aria-invalid={err.userSlow}
+              data-anchor="security-login-user-slowdown"
+              data-testid="security-login-user-slowdown"
             />
           </Field>
         </div>

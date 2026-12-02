@@ -186,6 +186,12 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         anchor: 'security-login-ip-cap',
       },
       {
+        labelKey: 'settings.security.loginUserSlowdown',
+        hintKey: 'settings.security.loginUserSlowdownHint',
+        terms: ['throttle', 'slow down', 'user name', 'brute force', 'lockout'],
+        anchor: 'security-login-user-slowdown',
+      },
+      {
         labelKey: 'settings.security.allowLoopback',
         hintKey: 'settings.security.allowLoopbackHint',
         terms: ['loopback', 'localhost', '127.0.0.1', 'ssrf', 'webhook', 'http'],

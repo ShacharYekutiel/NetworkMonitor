@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { isApiError } from '../../api/client';
 import { endpoints } from '../../api/endpoints';
 import type {
   LdapSettingsInput,
@@ -211,6 +212,22 @@ export function LdapUserTestView({ r }: { r: LdapUserTestResult }) {
 }
 
 /** [2b-3] Settings → Active Directory: connection, service account (write-only password), groups, tests. */
+/** [1.8.1] 422 secret_required of /api/ldap/test(-user) */
+function isSecretRequired(e: unknown): boolean {
+  return isApiError(e) && e.code === 'secret_required';
+}
+
+function SecretRequiredNotice() {
+  const { t } = useTranslation();
+  return (
+    <div data-testid="ldap-secret-required">
+      <Notice tone="warning" className="text-sm">
+        {t('ldap.secretRequired')}
+      </Notice>
+    </div>
+  );
+}
+
 export function LdapCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const stored = settings.ldap;
@@ -243,6 +260,10 @@ export function LdapCard({ settings }: { settings: Settings }) {
     mutationFn: () => endpoints.ldapTestUser(testUser.trim(), testPw, ldapInput(f)),
     onSettled: () => setTestPw(''),
   });
+  // [1.8.1] a test against other servers / domain / TLS settings than the saved ones needs the
+  // service account password entered again (422 secret_required): ask for it at the field
+  const needsBindPw =
+    (isSecretRequired(test.error) || isSecretRequired(testU.error)) && !f.password;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!invalid) {
@@ -361,6 +382,8 @@ export function LdapCard({ settings }: { settings: Settings }) {
               onValue={(v) => set({ password: v })}
               onClear={(v) => set({ clearPassword: v })}
               emptyHint={t('ldap.bindPasswordHint')}
+              error={needsBindPw ? t('ldap.bindPasswordForTest') : undefined}
+              testId="ldap-bind-password"
             />
             <Field
               label={t('ldap.adminGroup')}
@@ -412,7 +435,11 @@ export function LdapCard({ settings }: { settings: Settings }) {
             </Button>
           </div>
           <p className="text-xs text-ink-muted">{t('ldap.testHint')}</p>
-          <ErrorBox error={test.error} />
+          {isSecretRequired(test.error) ? (
+            <SecretRequiredNotice />
+          ) : (
+            <ErrorBox error={test.error} />
+          )}
           {test.data && <LdapTestView r={test.data} />}
         </form>
       </Card>
@@ -452,7 +479,11 @@ export function LdapCard({ settings }: { settings: Settings }) {
               {t('ldap.testUser')}
             </Button>
           </div>
-          <ErrorBox error={testU.error} />
+          {isSecretRequired(testU.error) ? (
+            <SecretRequiredNotice />
+          ) : (
+            <ErrorBox error={testU.error} />
+          )}
           {testU.data && <LdapUserTestView r={testU.data} />}
         </form>
       </Card>

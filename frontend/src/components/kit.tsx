@@ -688,21 +688,32 @@ export function ActionRow({
       <span className="grid min-w-0 flex-1">
         <b className="truncate text-[15.5px] font-medium">{title}</b>
         {subtitle && (
-          <span className={cx('text-[13.5px] text-ink-muted', !wrap && 'truncate')}>
+          <span
+            className={cx(
+              'min-w-0 text-[13.5px] text-ink-muted',
+              // [1.8.1] a long token without spaces (a webhook host) breaks instead of overflowing
+              wrap ? '[overflow-wrap:anywhere]' : 'truncate',
+            )}
+          >
             {subtitle}
           </span>
         )}
       </span>
     </>
   );
-  const main =
-    'flex min-w-0 flex-1 items-center gap-3.5 py-4 ps-5 text-start text-ink no-underline';
+  // [1.8.1] rows with several controls (wrap): on a phone the controls take their own line under
+  // the text; wider, they share the line and wrap among themselves (at most 60% of it)
+  const main = cx(
+    'flex min-w-0 flex-1 items-center gap-3.5 py-4 ps-5 text-start text-ink no-underline',
+    wrap && 'max-sm:basis-full max-sm:pe-4',
+  );
   return (
     <li
       {...rowProps}
       data-testid={testId}
       className={cx(
-        'flex items-center gap-2 pe-4 transition-colors',
+        'flex min-w-0 items-center gap-2 pe-4 transition-colors',
+        wrap && 'max-sm:flex-wrap',
         selected ? 'bg-chip' : (to || onClick) && 'hover:bg-surface-hover',
         dim && 'opacity-60',
       )}
@@ -724,7 +735,19 @@ export function ActionRow({
       ) : (
         <div className={main}>{body}</div>
       )}
-      {end && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{end}</div>}
+      {end && (
+        <div
+          className={cx(
+            'flex flex-wrap items-center justify-end gap-1',
+            wrap
+              ? 'min-w-0 max-w-[60%] max-sm:-mt-2 max-sm:w-full max-sm:max-w-full max-sm:justify-start max-sm:pb-3 max-sm:ps-5 sm:shrink-0'
+              : 'shrink-0',
+          )}
+          data-testid={testId ? `${testId}-end` : undefined}
+        >
+          {end}
+        </div>
+      )}
     </li>
   );
 }

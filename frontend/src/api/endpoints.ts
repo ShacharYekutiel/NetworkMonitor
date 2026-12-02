@@ -32,6 +32,7 @@ import type {
   TrapStats,
   UnknownSource,
   TeamsChannelConfigInput,
+  WebhookChannelConfigInput,
   DependencyBulkItem,
   DependencyInput,
   DependencySuggestions,
@@ -272,10 +273,16 @@ export type UserInput = {
   role?: Role;
   language?: Language;
   is_active?: boolean;
+  /** [1.8.1] with `password` (admin reset): also revoke the user's API tokens (default true) */
+  revoke_api_tokens?: boolean;
 };
 
 export type ChannelInput = Partial<Pick<NotificationChannel, 'name' | 'type' | 'enabled'>> & {
-  config?: NotificationChannel['config'] | TelegramChannelConfigInput | TeamsChannelConfigInput;
+  config?:
+    | NotificationChannel['config']
+    | TelegramChannelConfigInput
+    | TeamsChannelConfigInput
+    | WebhookChannelConfigInput;
 };
 
 /** [2b-3] shared filters of /api/syslog and /api/syslog/stats */
@@ -406,7 +413,11 @@ export type TopologyQuery = { group_id?: number; include_stale?: boolean };
 export const endpoints = {
   // setup / auth
   setupStatus: () =>
-    api.get<{ setup_required: boolean }>('/setup/status', undefined, { skipAuthRedirect: true }),
+    api.get<{ setup_required: boolean; setup_token_required?: boolean }>(
+      '/setup/status',
+      undefined,
+      { skipAuthRedirect: true },
+    ),
   setup: (body: {
     username: string;
     password: string;
@@ -414,6 +425,8 @@ export const endpoints = {
     language: Language;
     /** [2b-1] optional IANA zone (the browser's) */
     timezone?: string;
+    /** [1.8.1] the one-time setup token (while setup_token_required) */
+    setup_token?: string | null;
   }) => api.post<{ user: User }>('/setup', body, { skipAuthRedirect: true }),
   publicSettings: () =>
     api.get<PublicSettings>('/settings/public', undefined, {
@@ -432,16 +445,20 @@ export const endpoints = {
   login: (username: string, password: string) =>
     api.post<{ user: User }>('/auth/login', { username, password }, { skipAuthRedirect: true }),
   /** [1.4.1] ends this session server-side; `everywhere` ends every session of the user */
-  logout: (everywhere = false) =>
-    api.post<void>('/auth/logout', everywhere ? { everywhere: true } : undefined, {
-      skipAuthRedirect: true,
-    }),
+  logout: (everywhere = false, revoke_api_tokens = true) =>
+    api.post<void>(
+      '/auth/logout',
+      // [1.8.1] with `everywhere`, the API tokens end too unless revoke_api_tokens is false
+      everywhere ? { everywhere: true, revoke_api_tokens } : undefined,
+      { skipAuthRedirect: true },
+    ),
   /** [premium] the caller's signed-in browsers */
   sessions: () => api.get<{ items: BrowserSession[] }>('/auth/sessions'),
   /** [premium] ends one of them (the current one = a logout; the server clears the cookie) */
   endSession: (id: string) => api.del(`/auth/sessions/${encodeURIComponent(id)}`),
-  changePassword: (current_password: string, new_password: string) =>
-    api.post<void>('/auth/change-password', { current_password, new_password }),
+  /** [1.8.1] revoke_api_tokens (default true): the new password ends the API tokens too */
+  changePassword: (current_password: string, new_password: string, revoke_api_tokens = true) =>
+    api.post<void>('/auth/change-password', { current_password, new_password, revoke_api_tokens }),
 
   // users
   users: () => api.get<Page<User>>('/users', { page_size: 1000 }),

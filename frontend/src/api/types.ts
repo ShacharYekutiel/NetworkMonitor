@@ -875,11 +875,23 @@ export type EmailChannelConfig = {
   /** [3] */ ack_link?: boolean;
   /** [3b] */ ai_note_email?: boolean;
 };
+/** [1.8.1] url and header values are write-only (responses: url null, url_set, url_host, names) */
 export type WebhookChannelConfig = {
-  url: string;
-  headers: Record<string, string>;
+  url: null;
+  url_set: boolean;
+  url_host: string | null;
+  /** header names; the values are never returned */
+  headers: Record<string, null>;
+  headers_set: boolean;
   verify_tls: boolean;
   timeout_s: number;
+};
+/** omitted / null url keeps the stored one; a null header value keeps that header's value */
+export type WebhookChannelConfigInput = {
+  url?: string | null;
+  headers?: Record<string, string | null> | null;
+  verify_tls?: boolean;
+  timeout_s?: number;
 };
 /** [2a] */
 export type TelegramChannelConfig = {
@@ -1115,6 +1127,8 @@ export type Settings = {
   session_max_age_h?: number;
   /** [1.4.1] failed logins per client address in 5 minutes, all user names; 0 = off */
   login_ip_max_failures?: number;
+  /** [1.8.1] failed logins per user name (any address) in 15 min before the slowdown; 0 = off */
+  login_user_slowdown_after?: number;
   /** [1.4.1] origins that may embed the app in a frame, besides the app itself */
   frame_ancestors?: string[];
   /** [if-noise] sensor event debounce (ON by default) */

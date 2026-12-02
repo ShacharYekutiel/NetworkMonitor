@@ -163,7 +163,9 @@
     "welcome": "Welcome to",
     "titleAdmin": "Create the administrator",
     "steps": "Setup steps",
-    "title": "Welcome to NetworkMonitor"
+    "title": "Welcome to NetworkMonitor",
+    "token": "Setup token",
+    "tokenHint": "Proves that you have access to the server. It was printed once in the server log (docker logs, journalctl -u netmon or the Windows service log) and is also in the file setup-token in the data folder."
   },
   "dashboard": {
     "title": "Dashboard",
@@ -527,10 +529,13 @@
       "loginIpCapHint": "After this many failed password logins from one address, across all user names, new logins from it wait until the 5 minutes pass. Signed-in users are not affected. 0 = off (default 20).",
       "loginIpCapErr": "Enter 0–10000.",
       "allowLoopback": "Allow monitoring and notification targets on this server (loopback)",
-      "allowLoopbackHint": "Off: HTTP sensors, webhooks and Teams channels cannot reach 127.0.0.1 / localhost. Turn on only to monitor a service on the NetworkMonitor server itself. Link-local and cloud metadata addresses are always blocked; private network addresses are always allowed.",
+      "allowLoopbackHint": "Off: HTTP sensors, webhooks and Teams channels, the mail (SMTP) server, Active Directory servers, SIEM forwarding targets and the Telegram API cannot reach 127.0.0.1 / localhost. Turn on only when one of them runs on the NetworkMonitor server itself. Link-local and cloud metadata addresses are always blocked; private network addresses are always allowed.",
       "frameAncestors": "Sites that may embed NetworkMonitor in a frame",
       "frameAncestorsHint": "One origin per line, for example https://wall.example.com. Empty = only NetworkMonitor itself (recommended). Needed only when a wall screen page embeds the NOC view.",
-      "frameAncestorsErr": "Each line must be an origin such as https://wall.example.com (scheme and host, optional port), at most 20."
+      "frameAncestorsErr": "Each line must be an origin such as https://wall.example.com (scheme and host, optional port), at most 20.",
+      "loginUserSlowdown": "Slow down logins for a user name after N failed attempts",
+      "loginUserSlowdownHint": "Slow down logins for a user name after N failed attempts (0 = off). Counts failures for one user name from any address in 15 minutes; further attempts then wait their turn, 1 to 10 seconds each. It only slows down and never locks an account: the right password still signs in. Default 5.",
+      "loginUserSlowdownErr": "Enter 0–1000."
     },
     "timezone": "Time zone",
     "timezoneHint": "Used for weekly maintenance windows and the times in notifications.",
@@ -614,7 +619,7 @@
     "activeTokens_other": "{{count}} active tokens",
     "myTokens": "My API tokens",
     "logoutHere": "Sign out",
-    "logoutEverywhereConfirm": "Every session of yours ends, including this one. You will sign in again on each device. API tokens keep working.",
+    "logoutEverywhereConfirm": "Every session of yours ends, including this one. You will sign in again on each device.",
     "logoutEverywhereGo": "Sign out of everything",
     "sessionsDirectoryHint": "Directory and Microsoft sign-ins end after 12 hours at the latest.",
     "sessionEnded": "That browser is signed out.",
@@ -755,7 +760,11 @@
     "profile_in_use": "This connection profile is in use and cannot be deleted.",
     "profile_in_use_counts": "This connection profile is in use ({{groups}} groups, {{devices}} devices, {{discovery}} discovery profiles) and cannot be deleted.",
     "profile_kind_mismatch": "The connection profile is of the wrong kind.",
-    "profile_kind_mismatch_named": "Choose a {{expected}} connection profile."
+    "profile_kind_mismatch_named": "Choose a {{expected}} connection profile.",
+    "payload_too_large": "The request is too large for the server (limit 2 MiB by default).",
+    "invalid_value": "A value cannot be stored (for example a hidden control character or a number out of range). Check what you entered.",
+    "setup_token_invalid": "The setup token is missing or wrong. Copy it from the server log or from the file setup-token in the data folder.",
+    "secret_required": "Enter the secret again to test against this target."
   },
   "sensorType": {
     "ping": "Ping",
@@ -2420,8 +2429,8 @@
       "drop": "Drop"
     },
     "unknownHint": {
-      "store": "Stored without a device; assign them later.",
-      "drop": "Records from unknown senders are dropped (counted)."
+      "store": "Stored without a device; assign them later. New installations start with Drop; an upgraded installation keeps Store.",
+      "drop": "Messages from addresses that are not a device are dropped (counted). The default for new installations; the Unknown sources page still lists the senders, so you can assign one to a device."
     },
     "trapAuth": "Trap authentication",
     "communityCheck": "Community check",
@@ -2595,7 +2604,9 @@
       "tooManyServers": "At most 8 servers.",
       "dn": "Not a valid DN (CN=…,DC=…).",
       "timeout": "1–30 seconds."
-    }
+    },
+    "secretRequired": "The servers, domain or connection security differ from the saved ones, so the saved service account password is not sent. Enter the service account password again above, then run the test.",
+    "bindPasswordForTest": "Enter the password again to test these servers (nothing is saved until you save)."
   },
   "audit": {
     "title": "Audit log",
@@ -2776,7 +2787,8 @@
     "noneHint": "Create a token for a script that reads or changes NetworkMonitor.",
     "noneAllHint": "No user has created an API token yet.",
     "showOnceTitle": "Shown only once",
-    "yourToken": "Your token"
+    "yourToken": "Your token",
+    "apiDocs": "API reference (Swagger)"
   },
   "teams": {
     "help": "In Teams: channel → Workflows → \"Post to a channel when a webhook request is received\", then paste the URL here.",
@@ -3765,7 +3777,9 @@
         "not_found": "This table is no longer available.",
         "export_timeout": "Building the file took too long. Try a narrower question.",
         "export_unavailable": "This table can no longer be rebuilt."
-      }
+      },
+      "dataNote": "The file holds the full data behind this answer, read again from the system, so it can have more rows than the table above (up to 5,000).",
+      "shownNote": "The file holds exactly the cells shown in the chat."
     },
     "tool": {
       "export_table": "Preparing the file…",
@@ -5001,15 +5015,15 @@
     "created": "Sensor created for {{port}}",
     "createdLine": "Interface sensor:",
     "raised": "The sensor of {{port}} now has critical impact",
-    "deleted_one": "The sensor of {{port}} was deleted",
-    "deleted_other": "{{count}} sensors of {{port}} were deleted",
-    "confirmTitle_one": "Delete the port's sensor?",
-    "confirmTitle_other": "Delete the port's sensors?",
+    "deleted": "The sensor of {{port}} was deleted",
+    "deletedMany": "{{n}} sensors of {{port}} were deleted",
+    "confirmTitle": "Delete the port's sensor?",
+    "confirmTitleMany": "Delete the port's sensors?",
     "confirmOne": "This deletes the sensor “{{name}}” of port {{port}} together with all its history. This cannot be undone.",
-    "confirmMany": "This deletes {{count}} sensors of port {{port}} together with all their history. This cannot be undone.",
+    "confirmMany": "This deletes {{n}} sensors of port {{port}} together with all their history. This cannot be undone.",
     "confirmAuto": "By the settings, this port is not important without the mark.",
-    "confirmButton_one": "Delete sensor and save",
-    "confirmButton_other": "Delete sensors and save"
+    "confirmButton": "Delete sensor and save",
+    "confirmButtonMany": "Delete sensors and save"
   },
   "grouping": {
     "dur": {
@@ -5474,7 +5488,23 @@
     "moreActions": "Actions for {{name}}",
     "edit": "Edit {{name}}",
     "delete": "Delete {{name}}",
-    "testOne": "Test {{name}}"
+    "testOne": "Test {{name}}",
+    "modeDevice": "A device that uses this profile (itself or through its group) is tested with the stored secret. Any other device needs the secret entered again for this test.",
+    "modeHost": "The stored secret is never sent to a typed address: enter it below for this test.",
+    "secretForTest": "Secret for this test",
+    "secretNotSaved": "Used for this test only; nothing is saved.",
+    "secretMissing": "Required for this target.",
+    "secretRequiredDevice": "This device does not use this profile, so the stored secret is not sent to it. Enter the secret below for this test, or choose a device that uses the profile.",
+    "secretRequiredHost": "The stored secret is not sent to a typed address. Enter the highlighted secret for this test.",
+    "secretField": {
+      "community": "Community",
+      "v3_auth_key": "Authentication key (SNMPv3)",
+      "v3_priv_key": "Privacy key (SNMPv3)",
+      "password": "Password",
+      "private_key": "Private key",
+      "passphrase": "Private key passphrase",
+      "enable_password": "Enable password"
+    }
   },
   "ruleScope": {
     "modeAll": "All sensors",
@@ -5699,5 +5729,24 @@
     "notNotified": "This rule does not notify on {{status}}.",
     "add": "Also notify on {{status}}",
     "backupRunReport": "Failures of the same backup run arrive as one report."
+  },
+  "revokeTokens": {
+    "label": "Also revoke API tokens",
+    "why": "Recommended: an API token keeps working without the password, so a token made by someone who knew the old password would stay valid. Uncheck to keep scripts and integrations running.",
+    "none": "No active API tokens right now.",
+    "count_one": "{{count}} active API token will be revoked.",
+    "count_other": "{{count}} active API tokens will be revoked.",
+    "revoked_one": "{{count}} API token was revoked.",
+    "revoked_other": "{{count}} API tokens were revoked.",
+    "countKept_one": "{{count}} active API token stays valid.",
+    "countKept_other": "{{count}} active API tokens stay valid."
+  },
+  "webhook": {
+    "storedHint": "Saved (hidden) · host {{host}}. Leave empty to keep it; enter a new URL to replace it.",
+    "urlHint": "The full URL, including any token. After saving it is never shown again (only its host).",
+    "urlInvalid": "Enter a URL that starts with http:// or https://.",
+    "urlLong": "The URL is too long (at most 2048 characters).",
+    "headersStoredHint": "One \"Name: value\" per line. The saved values are hidden: a header with an empty value keeps its saved value, a new value replaces it, and a removed line deletes the header.",
+    "headerNeedsValue": "A new header needs a value: {{names}}."
   }
 }
