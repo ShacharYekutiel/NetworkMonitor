@@ -480,9 +480,25 @@ async function rowFits(page: Page, testId: string) {
   return page.evaluate((tid) => {
     const vw = window.innerWidth;
     const bad: string[] = [];
+    /** the part of the element that can be seen: clipped by every ancestor that hides overflow
+     * (a `truncate` text is wider than its box, but only the box shows) */
+    const visible = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      let left = r.left, right = r.right, top = r.top, bottom = r.bottom;
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        const cs = getComputedStyle(a);
+        if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+          const c = a.getBoundingClientRect();
+          left = Math.max(left, c.left); right = Math.min(right, c.right);
+          top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom);
+        }
+        if (a.tagName === 'BODY') break;
+      }
+      return { left, right, top, bottom, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+    };
     for (const row of Array.from(document.querySelectorAll(`[data-testid="${tid}"]`))) {
       for (const el of Array.from(row.querySelectorAll('*')).concat([row])) {
-        const r = (el as HTMLElement).getBoundingClientRect();
+        const r = visible(el);
         if (!r.width || !r.height) continue;
         if (r.left < -0.5 || r.right > vw + 0.5)
           bad.push(`${(row.textContent ?? '').slice(0, 40)} | <${el.tagName.toLowerCase()}> ${Math.round(r.left)}..${Math.round(r.right)} of ${vw}`);
@@ -492,7 +508,7 @@ async function rowFits(page: Page, testId: string) {
       if (text && end) {
         // the text spans inside the main block vs. the controls
         for (const s of Array.from(text.querySelectorAll('b, span, bdi'))) {
-          const a = s.getBoundingClientRect();
+          const a = visible(s);
           if (!a.width) continue;
           for (const c of Array.from(end.children)) {
             const b = c.getBoundingClientRect();
