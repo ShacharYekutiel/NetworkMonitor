@@ -31,8 +31,14 @@ contracts are in `docs/data-model.md`, `docs/api.md` and `docs/architecture.md` 
   `NETMON_DISABLE_TIMESCALE=1 betest.sh tests/test_infra_migrations.py`).
 - PostgreSQL may be down after a container restart: `pg_isready -h localhost`; if it is down:
   `rm -f /var/lib/postgresql/16/main/postmaster.pid; pg_ctlcluster 16 main start`.
-- Frontend: `cd $S/wt-infrateam/frontend && npx vitest run <path>` and `npx tsc -b` (no `npm install`). A full
-  `npm run build` only when the task needs the built SPA for E2E (disk is tight).
+- Frontend: `cd $S/wt-infrateam/frontend && npx vitest run <path>`. Type-check with
+  **`npx tsc -p tsconfig.app.json --noEmit`** — never `tsc -b`: it writes build-info into `node_modules`, which is a
+  symlink shared with the network worktree. A full `npm run build` only when the task needs the built SPA for E2E
+  (disk is tight).
+- No coverage tool is installed: "done" criteria are stated as named test cases / asserted code sets, never as a
+  coverage percentage.
+- `backend/.gitignore` ignores `data/`: files under `backend/netmon/dashboards/data/` must be added with
+  `git add -f <path>`.
 
 ## Disk
 
@@ -80,12 +86,16 @@ Playwright traces (`--trace off` is the wrapper's default).
 
 ## Working agreements
 
-- One task = one branch from `infra`, named `it/<task id>-<slug>` (e.g. `it/d1-03-data-endpoint`), merged into
-  `infra` by pull request after QA review. Commit messages: `area: summary` (conventions.md), trailer as instructed by
-  the team lead.
+- **Commit directly to `infra`** (no task branches, no pull requests: the owner opens PRs only when he asks). Several
+  developers commit to the same worktree concurrently, so: re-read a file right before you edit it; `git add` **only
+  explicit paths** of your task (never `git add -A` / `.`, never someone else's untracked files); if git reports
+  `index.lock`, wait a few seconds and retry (never delete the lock while another git command may be running); one
+  commit per finished task step, message `area: [tag] task id summary` (conventions.md), with the contract readings /
+  deviations listed in the body — the architect reads them and folds them into the contracts. The team lead gives the
+  commit trailer.
 - Each task owns the files listed for it in architecture § IT.4. Editing a file owned by another open task needs a
   word with its owner first; editing a **network-line file** (marked "shared" in the task) needs the change described
-  in the task and a note in the PR for the network architect.
+  in the task and a note in the commit message for the network architect.
 - Contract wrong or unbuildable? Report it to the architect with file:line; do not diverge silently.
 - i18n: infra strings go in their own files `frontend/src/i18n/locales/infra.en.json` / `infra.he.json`, merged into
   the default namespace under the top-level key `infra` (keys `infra.dash.*`, `infra.teams.*`, `infra.f0.*`) by a

@@ -4882,6 +4882,15 @@ dashboard list is refetched on focus and on `config.changed` entity `dashboard`)
 
 ## [dash-D1] Dashboard builder
 
+**Turning the toggles on** (`dashboards`, `teams`, and later the `infra_*` toggles): Settings › Features gains a
+section **"Infrastructure and dashboards"** with one switch per toggle, OFF by default, written through
+`PUT /api/settings` (`feature_<name>_enabled`) and readable by every user in `GET /api/settings/public` `features`
+(the backend registry already lists them). The section is rendered by an infrastructure component from its own list
+(`INFRA_FEATURE_NAMES`), not by adding to the network line's `FEATURE_NAMES`; the network rows, their order and their
+i18n keys do not change. Until the `infra` branch is merged into a release, none of this exists on the network
+branches; after the merge the section appears with every switch OFF and nothing else on the Settings page moves.
+Tasks D1-B9 / D1-F12 (architecture § IT.4.1).
+
 Infrastructure line, slice D1 (design infra-monitoring.md § 5). Personal, team and shared dashboards over today's
 sensors, devices and groups; the built-in read-only **Overview** = today's home page; kiosk rotation; a server-side
 WebSocket subscription. Data model and the definition document (every field, validation rule and error code):
@@ -5001,7 +5010,8 @@ type DashboardData = {
   dashboard_id: number | null; revision: number | null; definition_changed: boolean; generated_at: string;
   variables: Record<string, { id: number | null; name: string | null; exists: boolean }>;
   widgets: Record<string, WidgetResult>;
-  subscribe: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // union of deps (≤ ws limit)
+  subscribe: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // union of deps, never cut: a list longer than
+                                               //   ws_subscription_max_ids makes the socket overflow to unfiltered (fail-open)
   pending: string[];                           // widget ids not computed within the budget
   retry_after_ms: number | null };             // when pending is non-empty: call again with widgets = pending
 ```
@@ -5018,7 +5028,7 @@ type DashboardData = {
 | `chart` | `{ range, from, to, series: {sensor_id, sensor_name, device_name, channel, unit, points: [iso, number \| null][], downsampled: boolean}[] }` — ≤ `dashboards_chart_max_points` per series, long ranges from the existing rollups (data-model § history) |
 | `top_n` | `{ rows: {sensor_id, sensor_name, device_id, device_name, value, unit, status}[], candidates: number }` |
 | `text` | `null` with state `ok` (the client renders `options.markdown`) |
-| `builtin` | session, block without scope: `{ client_source: "dashboard" }` — the client renders today's component from today's queries (`GET /api/dashboard` etc.), which keeps parity and today's live patching; block with a `group_id` scope, and every block in the kiosk: the block's payload, the same shapes as the corresponding `GET /api/dashboard` / `KioskView` parts restricted to the scope |
+| `builtin` | session, block without scope: `{ client_source: "dashboard" }` — the client renders today's component from today's queries (`GET /api/dashboard` etc.), which keeps parity and today's live patching; block with a `group_id` scope, and every block in the kiosk: the exact per-block payload of § Built-in block payloads below |
 
 Rules:
 - **Principal.** Computed with the caller's principal (kiosk: the screen, § Kiosk). Secrets are never part of
@@ -5040,6 +5050,29 @@ Rules:
   whole call.
 - **Errors of the call itself:** `404` (dashboard), `409 feature_disabled`, `422` (body shape: `variables` values must
   be integers, `widgets` ids ≤ 500, `pages` keys must be widget ids).
+
+**Built-in block payloads (scoped blocks in a session; every block in the kiosk).** `data` is an object holding
+**exactly** the listed keys, each with the **same shape and limits as the key of the same name in `GET /api/dashboard`**
+(or of `KioskView` / `GET /api/overview/map` where named), computed only over the scope (the group and its subgroups;
+kiosk: intersected with the screen's scope). Reading it as a partial `/api/dashboard` object merged over an empty one
+(the frontend's implementation) is therefore correct for the first eight blocks.
+
+| `block` | `data` keys |
+|---|---|
+| `home_header` | `sensor_counts`, `device_counts`, `problem_sensors` (the headline counts `problem_sensors.length`, as today) |
+| `status_counts` | `sensor_counts`, `device_counts`, `group_count` |
+| `maintenance_banner` | `maintenance` |
+| `problems` | `problem_sensors`, `severity_counts`, `severity_counts_unacknowledged` (both `null` while `alert_severity` is OFF) |
+| `acknowledged` | `acknowledged_sensors`, `acknowledged_count` |
+| `unreachable` | `unreachable_devices` |
+| `recent_events` | `recent_events` |
+| `home_map` | `overview_map`: the `GET /api/overview/map` response for the scope group (kiosk only; in a session the block always uses its own query) |
+| `group_tiles` | `group_tiles`: `KioskView.group_tiles` items for the **direct child groups** of the scope group (no scope: the top-level groups) |
+| `topology_map` | `map`: `KioskView.map` for the devices of the scope |
+| `quick_actions`, `screens_nav`, `ai_incidents` | kiosk: state `ok`, `data: null` (rendered as nothing); session: `client_source` (they take no scope) |
+
+`group_tiles` and `topology_map` read from this endpoint **also without a scope** (today's `GET /api/dashboard` has no
+such parts), so in a session their `data` is always this payload, never `client_source`.
 
 **Live updates (client contract, architecture § IT.2.4).** After a data call the client subscribes the socket to
 `subscribe` (§ WebSocket) and applies: `sensor.update` → `value` / `gauge` (value, status), `chart` (append a point
@@ -5063,6 +5096,8 @@ arrangement (data-model § [dash-D1] Built-in blocks). Requirements:
   session, rt, principal, scope)` so scoped blocks and the kiosk reuse it, with a golden test proving the endpoint's
   output identical (shared contract: the network line keeps owning the endpoint's content; a network change to
   today's page is made in the shared block components and `home_dashboard.build`, and so reaches both).
+- The unmodified Overview is rendered with today's page composition and breakpoints, not with the dashboard grid
+  (data-model § [dash-D1] "How the Overview renders"), so `/` is pixel-identical with the feature ON and OFF.
 - The Overview cannot be edited or deleted; **"Duplicate to edit"** creates a personal (or team) copy whose blocks
   then accept a `group_id` scope.
 
@@ -5199,7 +5234,10 @@ the same filter). `infra.instances` ([infra-F0]) goes only to sockets that subsc
 
 **Limits.** Ids per socket (all families together) ≤ `ws_subscription_max_ids`. A subscribe that would exceed it adds
 nothing of that message, sets `overflow: true` and **turns filtering off** for the socket (it then receives every
-frame, exactly as an unfiltered socket — fail-open to today's behaviour, so no value is ever missed). Malformed id
+frame, exactly as an unfiltered socket — fail-open to today's behaviour, so no value is ever missed). The plain topics
+of that same message (`syslog`, `trap`) are still applied, its `filtered` is not, and `overflow: true` is set in the
+reply to that message only. The server never cuts a list to fit; the client sends the whole `subscribe` list of the
+data call and relies on this fail-open. Malformed id
 topics are ignored like unknown topics today. Ids need not exist (a deleted sensor simply never matches).
 
 **Backward compatibility.** A socket that never subscribes `filtered` behaves exactly as today, whatever else it

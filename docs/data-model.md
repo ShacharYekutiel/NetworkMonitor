@@ -6473,7 +6473,7 @@ is always present in the normalised form (defaults filled), so stored documents 
 | `key` | string | `^[a-z][a-z0-9_]{0,15}$`, unique in the document | `invalid_value`, `variable_key_duplicate` |
 | `type` | string | `device` \| `group`; `binding` only once [infra-F0] is merged | `variable_type_unknown` |
 | `label` | string \| `{"en", "he"?}` | string 1–64 characters (free text, shown as is), or l10n object (`en` required, `he` defaults to `en`) | `invalid_value` |
-| `default` | integer \| null | an id ≥ 1 of the variable's type, or null (the viewer must pick) | `invalid_value` |
+| `default` | integer \| null | an id ≥ 0 of the variable's type, or null (the viewer must pick); `0` = an unresolved import reference, treated as null | `invalid_value` |
 | `filter` | object | `device`: `{"group_id": int \| null}` (offer devices of this group and its subgroups); `group`: `{"parent_group_id": int \| null}`; `binding` (F0): `{"template": "<template id>"}` (required) | `invalid_value` |
 
 The viewer's chosen values are an account preference (`dashvars.<dashboard id>`, § Preferences); the kiosk uses
@@ -6507,9 +6507,9 @@ device/group is required → `variable_type_mismatch`.
 
 | Kind | JSON | Fields | Allowed for types |
 |---|---|---|---|
-| `sensor` | `{"sensor": {"sensor_id": 812, "channel": "used_pct"}}` | `sensor_id` int ≥ 1; `channel` string ≤ 64 or null (= the sensor type's primary channel) | `value`, `gauge` |
+| `sensor` | `{"sensor": {"sensor_id": 812, "channel": "used_pct"}}` | `sensor_id` int ≥ 0 (`0` = an unresolved import reference, renders `not_found`; the same applies to every id in a binding or scope); `channel` string ≤ 64 or null (= the sensor type's primary channel) | `value`, `gauge` |
 | `series` | `{"series": [{"sensor_id": 812, "channel": "in_bps"}, …]}` | 1–`dashboards_max_chart_series` items, each as `sensor`; duplicates rejected | `chart` |
-| `selector` | `{"selector": {"of": "sensors", "scope": Scope \| null, "sensor_types": [], "name_regex": null, "status": [], "channel": null, "template": null}}` | `of` ∈ `sensors` \| `devices` \| `groups`; `scope` null = everything visible; `sensor_types` ≤ 16 registered types (`of: sensors` only); `name_regex` RE2 ≤ 200 characters, matched case-insensitively against the item name (`netmon.util.saferegex`); `status` ⊆ {`up`,`warning`,`down`,`unreachable`,`paused`,`unknown`} (empty = all); `channel` (sensors; required for `top_n` and for `chart` from a selector); `template` (F0 only; sensors created by that template) | `status_grid`, `status_list`, `table`, `top_n`, `chart` (`of: sensors`, with `options.top`) |
+| `selector` | `{"selector": {"of": "sensors", "scope": Scope \| null, "sensor_types": [], "name_regex": null, "status": [], "channel": null, "template": null}}` | `of` ∈ `sensors` \| `devices` \| `groups`; `scope` null = everything visible; `sensor_types` ≤ 16 registered types (`of: sensors` only); `name_regex` RE2 ≤ 200 characters, matched case-insensitively against the item name (`netmon.util.saferegex`); `status` ⊆ {`up`,`warning`,`down`,`unreachable`,`paused`,`unknown`} (empty = all); `channel` (sensors; required for `top_n` and for `chart` from a selector — missing → `missing_key`; `chart` with a selector also requires `options.top` — missing → `missing_key`); `template` (F0 only; sensors created by that template) | `status_grid`, `status_list`, `table`, `top_n`, `chart` (`of: sensors`, with `options.top`) |
 | `builtin` | `{"builtin": {"block": "problems", "scope": null}}` | `block` from § Built-in blocks; `scope` null or `{"group_id"}` where the block supports it | `builtin` |
 | `view` (F0) | `{"view": {"template": "exchange_org", "view": "db_copies", "scope": Scope}}` | [infra-F0] | `table`, `status_grid`, `status_list` |
 | `template_sensor` (F0) | `{"template_sensor": {"template": "windows_server", "sensor": "memory", "channel": "used_pct", "scope": Scope}}` | [infra-F0] | `value`, `gauge`, `chart` |
@@ -6536,8 +6536,9 @@ F0 is merged → `binding_not_allowed` (with `details[].msg` "needs infrastructu
 
 `{"order": [widget ids] | null, "heights": {"<widget id>": 1–48}}`. `order` null = reading order `(y, x)`. When set
 it must be a permutation of a subset of the widget ids (unknown ids → `invalid_value`); widgets missing from it are
-appended in reading order (so a widget added on desktop appears on the phone). `heights` overrides `h` on the phone
-only; entries of removed widgets are dropped on save. Editing on a phone writes only `mobile`; editing on desktop
+appended in reading order **when rendering** (so a widget added on desktop appears on the phone); the stored `order`
+is kept as the client sent it. `heights` overrides `h` on the phone only; entries of removed widgets are dropped on
+save. Editing on a phone writes only `mobile`; editing on desktop
 writes only `x, y, w, h` (architecture § IT.2.6).
 
 ### Validation error envelope
@@ -6576,8 +6577,18 @@ titles): `home_header` (0,0,12,3), `home_map` (0,3,12,8), `quick_actions` (0,11,
 `maintenance_banner` (0,15,12,1), `ai_incidents` (0,16,12,1), `problems` (0,17,6,6), `acknowledged` (0,23,6,3),
 `unreachable` (0,26,6,3), `screens_nav` (6,17,6,12), `recent_events` (0,29,12,6) — `(x, y, w, h)`. Blocks that
 render nothing today (no map, no maintenance, no incidents, no acknowledged, no unreachable) collapse to zero height
-in view mode exactly as today (empty rows take no space: architecture § IT.2.6 "collapsible"). On a phone the order
-is the reading order above, which is today's phone order.
+in view mode exactly as today (empty rows take no space: architecture § IT.2.6 "collapsible"). The Overview carries
+an **explicit** `mobile.order` = the list above (today's phone order: the pure `(y, x)` order would put `screens_nav`
+right after `problems`).
+
+**How the Overview renders (decision 2026-12, replaces "the Overview is a grid"):** the unmodified built-in Overview
+is **not** laid out by the dashboard grid. Wherever it is shown in a session (`/` and `/dashboards/<its id>`) its body
+is today's page composition (`components/home/blocks` arranged exactly as `pages/Dashboard.tsx` does: same
+breakpoints — two columns from 1024 px —, gaps, margins, no extra header), so turning `dashboards` ON does not change
+the home page by a single pixel. At `/` nothing is added above it; at `/dashboards/<id>` the standard dashboard title
+bar (name, "Duplicate to edit") is shown above the identical body. The definition above is used for "Duplicate to
+edit" (the copy is a normal grid dashboard and so follows the grid rules of architecture § IT.2.6 — close to, but not
+pixel-identical with, today's page) and by the kiosk (which renders blocks without controls on the grid).
 
 ## [dash-D1] Limits (settings keys; `GET/PUT /api/settings`, admin; code defaults, no rows)
 
@@ -6610,9 +6621,13 @@ with fewer items (`409 dashboard_limit` / `422 too_many_widgets` name the limit 
 |---|---|---|---|
 | `dashboard.home` | `"overview"` \| integer id ≥ 1 | `"overview"` | the dashboard shown at `/` while the feature is ON. A dashboard that no longer exists or is no longer visible → the Overview, and the UI removes the key |
 | `dashboard.order` | list of integer ids, ≤ 200, distinct | by name | order of the dashboard list / switcher; unknown ids ignored |
-| `dashvars.<dashboard id>` (family, ≤ 30 keys; key pattern `dashvars\.[1-9][0-9]{0,9}`) | object `{"<var key>": integer id ≥ 1}`, ≤ 10 entries | the variable's `default` | the viewer's chosen variable values; the oldest-written key is **not** evicted automatically: at 30 the UI removes the key of the least recently opened dashboard before adding one (it keeps the open order in memory) |
+| `dashvars.<dashboard id>` (family; key pattern `^dashvars\.[1-9][0-9]{0,9}$`; **at most 30 such keys** per account, counted separately from the 30 `table.*` keys) | object `{"<var key>": integer id ≥ 1}` with 1–10 entries; var key `^[a-z][a-z0-9_]{0,15}$` (the definition's variable key pattern) | the variable's `default` | the viewer's chosen variable values. The server never evicts: a PATCH that would leave more than 30 keys → `422 validation_error`, nothing applied. **The UI evicts** (the frontend's 30-key eviction is confirmed): when adding a 31st key it sends, in the **same** PATCH, `null` for the key of the least recently opened dashboard (open order kept in memory for the session; keys of dashboards not opened this session first, lowest id first). Keys of deleted dashboards are left until evicted (harmless) |
 
-These keys are accepted whatever the feature state (they are view options); the UI ignores them while OFF.
+These keys are accepted whatever the feature state (they are view options); the UI ignores them while OFF. All three
+are added to `netmon.services.preferences` by task D1-B10 (`dashboard.home` and `dashboard.order` in `PREFERENCES`,
+`dashvars` in `FAMILIES`), **append-only**: new entries at the end of each table, no existing key, checker or cap
+changed (the whitelist is shared with the network line). Worst case added size: 30 × 10 entries ≈ 9 KiB, inside the
+existing 32 KiB per-account cap, which stays the overall guard.
 
 ## [dash-D1] Feature toggle
 
