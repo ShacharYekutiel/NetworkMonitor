@@ -113,7 +113,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     mutationFn: () =>
       infraApi.createBinding(deviceId, {
         ...body(),
-        ...(preview?.infra_kind_change ? { infra_kind: kind === 'change' ? preview.infra_kind_change.to : null } : {}),
+        // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
+        ...(preview?.infra_kind_change && kind === 'change' ? { infra_kind: preview.infra_kind_change.to } : {}),
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });

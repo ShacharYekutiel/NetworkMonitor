@@ -270,7 +270,33 @@ describe('[infra-F0] F0-F1 server layout', () => {
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await within(dlg).findByText(/already bound/i);
     const apply = calls.find((c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run);
-    expect(apply?.body).toEqual({ template_id: 'mssql', params: { port: 1433, ssl: true }, infra_kind: null, dry_run: false });
+    // "keep" omits infra_kind (omitted = unchanged)
+    expect(apply?.body).toEqual({ template_id: 'mssql', params: { port: 1433, ssl: true }, dry_run: false });
+  });
+
+  it('bind: the kind question answered "change" sends the new kind', async () => {
+    const calls = mockFetch(
+      routes(ON, device({ infra_kind: 'vm' }), (m, url, body) => {
+        if (m === 'POST' && url === '/api/devices/7/bindings')
+          return (body as { dry_run: boolean }).dry_run
+            ? { status: 200, body: preview({ infra_kind_change: { from: 'vm', to: 'server' } }) }
+            : { status: 201, body: binding() };
+        return undefined;
+      }),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('bind-open'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBe(2));
+    fireEvent.change(sel, { target: { value: 'mssql' } });
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await within(dlg).findByTestId('bind-preview');
+    fireEvent.click(within(dlg).getByTestId('bind-apply'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run)).toBe(true));
+    expect(calls.find((c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run)?.body).toMatchObject({
+      infra_kind: 'server',
+    });
   });
 
   it('upgrade preview: diff, user-edited threshold, apply with version and digest', async () => {
