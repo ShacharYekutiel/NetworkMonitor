@@ -17,6 +17,7 @@ from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select, update
 
+from netmon.api import infra_views
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.bindings import service as svc
@@ -30,6 +31,9 @@ from netmon.templates import schema2
 from netmon.templates.library import TemplateError
 
 router = APIRouter()
+# [infra-F0] F0-06: the view endpoints ride on this router (registered in app.py), so app.py,
+# shared with the other infra tasks, is not touched
+router.include_router(infra_views.router)
 
 MONITOR_OFF_FLAG = "infra_monitor_off"  # sensor.state: paused by "never add"
 INSTANCES_LIMIT_MAX = 500  # api.md: `limit` (≤ 500)

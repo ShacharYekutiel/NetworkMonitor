@@ -1,0 +1,525 @@
+"""[infra-F0] F0-06 views engine and endpoints (architecture § IT.3.8; data-model § `views[]`;
+api.md `ViewPage`, `GET /api/bindings/{id}/views/{view}`, `GET /api/views`): columns of every
+field kind, the lookup, sort / search / keyset paging stability (forward and back, rows added
+between pages), the cap (`capped`), aggregation over a group subtree, a fixed number of
+statements per page at 5 000 instances, OFF / not-found answers."""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import event, text
+
+from netmon.infra.collector import writer as wr
+from netmon.infra.collector.interface import CollectResult, QueryResult
+from netmon.infra.collector.runtime import InfraCollector
+from netmon.infra.views import engine
+from netmon.templates import registry
+from tests.conftest import default_group_id, make_device, requires_db
+
+T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+
+VIEWS_TEMPLATE = """
+schema: 2
+id: qa_views
+version: 1
+name: {en: "Views"}
+priority: 0
+match: []
+requires: {source: synthetic, feature: infra_servers}
+queries:
+  - {id: rows, kind: synthetic, interval_s: 60, rows: 5, fields: 8}
+instance_sets:
+  - id: copies
+    name: {en: Copies}
+    query: rows
+    key: key
+    label: label
+    attributes: [f1, f2, f3]
+    auto_add: [[{field: f1, op: gt, value: 10}]]
+    max: 500
+    missing_policy: alert
+    sensor:
+      name: {en: "Copy {label}"}
+      channels: [{key: v, from: f1, warning_max: 90}]
+  - id: dbs
+    name: {en: Databases}
+    query: rows
+    key: f4
+    label: f4
+    attributes: [f5]
+    max: 100
+    missing_policy: warning
+rollups:
+  - id: hot
+    name: {en: "Hot copies"}
+    set: copies
+    channels:
+      - key: n
+        compute: {op: count_where, where: {field: channel.v, op: gt, value: 50}}
+views:
+  - id: copies
+    title: {en: Copies, he: עותקים}
+    set: copies
+    lookup: {set: dbs, key: f3, "on": key}  # quoted: YAML 1.1 reads a bare on as true
+    columns:
+      - {field: label, title: {en: Copy}}
+      - {field: key, title: {en: Key}}
+      - {field: status, title: {en: Status}}
+      - {field: since, title: {en: Since}}
+      - {field: channel.v, title: {en: Value}}
+      - {field: attr.f2, title: {en: F2}}
+      - {field: lookup.label, title: {en: Database}}
+      - {field: lookup.attr.f5, title: {en: Owner}}
+      - {field: device, title: {en: Server}, address: true}
+    default_sort: [{field: channel.v, dir: desc}]
+  - id: plain
+    title: {en: Plain}
+    set: copies
+    columns:
+      - {field: label, title: {en: Copy}}
+      - {field: attr.f1, title: {en: F1}}
+dashboards:
+  - id: main
+    title: {en: Main}
+    variables:
+      - {key: b, type: binding, label: {en: Server}, default: null, filter: {template: qa_views}}
+    widgets:
+      - id: table
+        type: table
+        x: 0
+        y: 0
+        w: 12
+        h: 6
+        title: null
+        bind: {view: {template: qa_views, view: copies, scope: {var: b}}}
+        options: {}
+      - id: hot
+        type: value
+        x: 0
+        y: 6
+        w: 3
+        h: 3
+        title: null
+        bind: {template_sensor: {template: qa_views, sensor: hot, channel: n, scope: {var: b}}}
+        options: {sparkline: false}
+"""
+
+
+# ---------------------------------------------------------------- pure
+def test_text_of_matches_postgres_text_form() -> None:
+    assert engine.text_of(True) == "true" and engine.text_of(False) == "false"
+    assert engine.text_of(3) == "3" and engine.text_of(2.5) == "2.5"
+    assert engine.text_of("x") == "x" and engine.text_of(None) is None
+
+
+VIEW: dict[str, Any] = {
+    "id": "v",
+    "title": {"en": "V", "he": "V"},
+    "set": "s",
+    "lookup": {"set": "o", "key": "db", "on": "key"},
+    "columns": [
+        {"field": "label", "title": {"en": "L"}, "address": False},
+        {"field": "lookup.label", "title": {"en": "D"}, "address": False},
+        {"field": "attr.ip", "title": {"en": "IP"}, "address": True},
+    ],
+    "default_sort": [{"field": "attr.ip", "dir": "desc"}],
+}
+
+
+def test_sort_resolution() -> None:
+    assert engine.sortable_fields(VIEW) == ["label", "attr.ip"]  # lookup columns excluded
+    s = engine._sort_of(VIEW, engine.PageRequest(), set())  # noqa: SLF001
+    assert (s.field, s.dir, s.kind) == ("attr.ip", "desc", "json")
+    # an address column the principal may not see is never an order
+    s = engine._sort_of(VIEW, engine.PageRequest(), {"attr.ip"})  # noqa: SLF001
+    assert (s.field, s.dir) == ("label", "desc")
+    with pytest.raises(engine.ViewRequestError) as exc:
+        engine._sort_of(VIEW, engine.PageRequest(sort="lookup.label"), set())  # noqa: SLF001
+    assert exc.value.field == "sort"
+
+
+def test_cursor_round_trip_and_rejection() -> None:
+    s = engine._Sort("label", "asc", "text")  # noqa: SLF001
+    c = engine._encode("n", s, "q", False, "abc", 7, 25)  # noqa: SLF001
+    assert engine._decode(c, s, "q")["i"] == 7  # noqa: SLF001
+    assert engine._decode(c, s, "other") is None  # noqa: SLF001 - another search: first page
+    other = engine._Sort("label", "desc", "text")  # noqa: SLF001
+    assert engine._decode(c, other, "q") is None  # noqa: SLF001
+    bad = base64.urlsafe_b64encode(json.dumps({"d": "x"}).encode()).decode()
+    for cur in ("!!!", bad):
+        with pytest.raises(engine.ViewRequestError):
+            engine._decode(cur, s, "q")  # noqa: SLF001
+
+
+# ---------------------------------------------------------------- with the database
+@pytest.fixture
+def views_template(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("NETMON_LOAD_HARNESS", "1")
+    (tmp_path / "qa_views.yaml").write_text(VIEWS_TEMPLATE)
+    before = registry.current()
+    registry.install(registry.build(registry.BUILTIN_DIR, tmp_path))
+    assert "qa_views" in registry.current().service_by_id, registry.current().errors
+    try:
+        yield
+    finally:
+        registry.install(before)
+
+
+@pytest.fixture
+async def coll(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[InfraCollector]:
+    rt.features.values["infra_servers"] = True
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = False  # driven by the tests through the writer
+    old = rt.infra_collector
+    rt.infra_collector = c
+    try:
+        yield c
+    finally:
+        rt.infra_collector = old
+        await c.end()
+        rt.features.values.pop("infra_servers", None)
+
+
+async def _q(rt: Any, sql: str, **p: Any) -> list[dict[str, Any]]:
+    async with rt.sessionmaker() as session:
+        return [dict(r._mapping) for r in await session.execute(text(sql), p)]  # noqa: SLF001
+
+
+async def _x(rt: Any, sql: str, **p: Any) -> None:
+    async with rt.sessionmaker() as session:
+        await session.execute(text(sql), p)
+        await session.commit()
+
+
+async def _feed(
+    rt: Any, coll: InfraCollector, b: dict[str, Any], rows: list[dict[str, Any]], at: datetime
+) -> None:
+    await coll.reload()
+    targets = [t for u in coll.plan.units.values() if u.binding_id == b["id"] for t in u.targets]
+    ts = at.isoformat()
+    qr = QueryResult("rows", b["id"], "ok", rows=rows)
+    res = CollectResult("j", "synthetic", b["device_id"], ts, ts, "ok", results=[qr])
+    await wr.apply_batch(rt, [wr.WriteItem(res, targets)])
+    await rt.drain()
+
+
+async def _bind(admin: httpx.AsyncClient, name: str, **kw: Any) -> dict[str, Any]:
+    d = await make_device(admin, name=name, host=f"10.9.9.{len(name)}", **kw)
+    r = await admin.post(f"/api/devices/{d['id']}/bindings", json={"template_id": "qa_views"})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _copies(n: int, prefix: str = "c") -> list[dict[str, Any]]:
+    return [
+        {
+            "key": f"{prefix}{i}",
+            "label": f"Copy {prefix}{i:03d}",
+            "f1": 20 + i,
+            "f2": "even" if i % 2 == 0 else "odd",
+            "f3": f"db{i % 3}",
+        }
+        for i in range(n)
+    ]
+
+
+DBS = [{"f4": f"db{i}", "f5": f"team{i}"} for i in range(3)]
+
+
+async def _set_id(rt: Any, b: dict[str, Any], key: str) -> int:
+    rows = await _q(
+        rt,
+        "SELECT id FROM infra_instance_sets WHERE binding_id = :b AND set_key = :k",
+        b=b["id"],
+        k=key,
+    )
+    return int(rows[0]["id"])
+
+
+async def _bulk(rt: Any, set_id: int, n: int, prefix: str) -> None:
+    """`n` rows without sensors straight into the set (fast; the engine reads rows only)."""
+    await _x(
+        rt,
+        "INSERT INTO infra_instances (set_id, key, label, attributes, present, first_seen, "
+        "last_seen) SELECT :s, :p || g, 'Bulk ' || :p || lpad(g::text, 5, '0'), "
+        "jsonb_build_object('f1', g, 'f2', CASE WHEN g % 2 = 0 THEN 'even' ELSE 'odd' END, "
+        "'f3', 'db' || (g % 3)), true, now(), now() FROM generate_series(1, :n) g",
+        s=set_id,
+        p=prefix,
+        n=n,
+    )
+
+
+async def _view(c: httpx.AsyncClient, b: dict[str, Any], view: str = "copies", **q: Any) -> Any:
+    return await c.get(f"/api/bindings/{b['id']}/views/{view}", params=q)
+
+
+async def _all_pages(c: httpx.AsyncClient, b: dict[str, Any], **q: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    cursor = None
+    for _ in range(100):
+        r = await _view(c, b, **q, **({"cursor": cursor} if cursor else {}))
+        assert r.status_code == 200, r.text
+        page = r.json()
+        out += page["rows"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return out
+    raise AssertionError("paging did not end")
+
+
+@requires_db
+async def test_columns_of_every_field_kind_and_lookup(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    b = await _bind(admin, "srv1")
+    rows = _copies(4) + [{"key": "c9", "label": "Copy cold", "f1": 1, "f2": "odd", "f3": "nope"}]
+    await _feed(rt, coll, b, rows + DBS, T0)  # first sync: rows and instance sensors
+    await _feed(rt, coll, b, rows + DBS, T0 + timedelta(seconds=60))  # sensors get values
+    r = await _view(viewer, b)
+    assert r.status_code == 200, r.text
+    page = r.json()
+    assert page["binding_id"] == b["id"] and page["template"] == "qa_views"
+    assert page["view"] == "copies" and page["title"]["he"] == "עותקים"
+    assert [c["field"] for c in page["columns"]][:3] == ["label", "key", "status"]
+    assert page["columns"][-1] == {
+        "field": "device",
+        "title": {"en": "Server", "he": "Server"},
+        "address": True,
+    }
+    assert page["total"] == 5 and page["capped"] is False
+    assert page["next_cursor"] is None and page["prev_cursor"] is None
+    # the view's default sort: channel.v desc; the cold copy (no sensor) last
+    labels = [x["cells"]["label"] for x in page["rows"]]
+    assert labels == ["Copy c003", "Copy c002", "Copy c001", "Copy c000", "Copy cold"]
+    top = page["rows"][0]
+    assert top["device_id"] == b["device_id"] and top["status"] == "up" and top["since"]
+    assert top["cells"] == {
+        "label": "Copy c003",
+        "key": "c3",
+        "status": "up",
+        "since": top["since"],
+        "channel.v": 23.0,
+        "attr.f2": "odd",
+        "lookup.label": "db0",
+        "lookup.attr.f5": "team0",
+        "device": "srv1",  # the device name, never the host
+    }
+    cold = page["rows"][-1]
+    assert cold["status"] is None and cold["since"] is None
+    assert cold["cells"]["channel.v"] is None and cold["cells"]["status"] is None
+    assert cold["cells"]["lookup.label"] is None  # no database "nope"
+    # attr of a number keeps its type; the plain view sorts by label by default
+    p2 = (await _view(viewer, b, "plain")).json()
+    assert [x["cells"]["attr.f1"] for x in p2["rows"]][:2] == [20, 21]
+    assert p2["rows"][-1]["cells"]["label"] == "Copy cold"
+    # search: label, key, attr columns and the device name
+    assert (await _view(viewer, b, q="C001")).json()["total"] == 1
+    assert (await _view(viewer, b, q="even")).json()["total"] == 2
+    assert (await _view(viewer, b, q="srv1")).json()["total"] == 5
+    assert (await _view(viewer, b, q="100%")).json()["total"] == 0  # LIKE wildcards literal
+
+
+@requires_db
+async def test_sort_and_keyset_paging_stability(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    b = await _bind(admin, "srv1")
+    await _feed(rt, coll, b, _copies(30) + DBS, T0)
+    await _feed(rt, coll, b, _copies(30) + DBS, T0 + timedelta(seconds=60))
+    await _bulk(rt, await _set_id(rt, b, "copies"), 50, "z")  # rows without sensors
+    expected_ids = {
+        r["id"]
+        for r in await _q(
+            rt,
+            "SELECT i.id FROM infra_instances i JOIN infra_instance_sets s ON s.id = i.set_id "
+            "WHERE s.binding_id = :b AND s.set_key = 'copies'",
+            b=b["id"],
+        )
+    }
+    assert len(expected_ids) == 80
+    for sort, direction in [
+        ("label", "asc"),
+        ("label", "desc"),
+        ("key", "asc"),
+        ("attr.f2", "desc"),
+        ("status", "desc"),
+        ("since", "asc"),
+        ("channel.v", "desc"),
+        ("channel.v", "asc"),
+        ("device", "asc"),
+    ]:
+        rows = await _all_pages(admin, b, sort=sort, dir=direction, limit=25)
+        ids = [r["instance_id"] for r in rows]
+        assert len(ids) == len(set(ids)) == 80 and set(ids) == expected_ids, sort
+        cell = {"since": "since", "status": "status"}.get(sort, sort)
+        vals = [r["cells"].get(cell) for r in rows]
+        present = [v for v in vals if v is not None]
+        assert vals[: len(present)] == present, f"{sort}: nulls last"
+        if sort == "status":
+            rank = [engine.STATUS_RANK[v] for v in present]
+            assert rank == sorted(rank, reverse=True)
+        elif sort in ("label", "device"):
+            low = [v.lower() for v in present]
+            assert low == sorted(low, reverse=direction == "desc")
+        elif sort != "since":
+            assert present == sorted(present, reverse=direction == "desc"), sort
+    # back and forth: prev of page 2 is page 1; a row added before the cursor shifts nothing
+    p1 = (await _view(admin, b, sort="label", limit=25)).json()
+    p2 = (await _view(admin, b, sort="label", limit=25, cursor=p1["next_cursor"])).json()
+    assert p2["prev_cursor"] and p1["prev_cursor"] is None
+    back = (await _view(admin, b, sort="label", limit=25, cursor=p2["prev_cursor"])).json()
+    assert [r["instance_id"] for r in back["rows"]] == [r["instance_id"] for r in p1["rows"]]
+    await _bulk(rt, await _set_id(rt, b, "copies"), 3, "A")  # sorts first ("Bulk A…")
+    p2b = (await _view(admin, b, sort="label", limit=25, cursor=p1["next_cursor"])).json()
+    assert [r["instance_id"] for r in p2b["rows"]] == [r["instance_id"] for r in p2["rows"]]
+    # a cursor of another sort: the first page of the new sort; bad input: 422
+    other = (await _view(admin, b, sort="key", limit=25, cursor=p1["next_cursor"])).json()
+    assert other["prev_cursor"] is None
+    for params, loc in [
+        ({"cursor": "garbage!"}, "cursor"),
+        ({"sort": "lookup.label"}, "sort"),
+        ({"sort": "attr.nope"}, "sort"),
+        ({"limit": 24}, "limit"),
+        ({"limit": 101}, "limit"),
+        ({"dir": "up"}, "dir"),
+    ]:
+        r = await _view(admin, b, **params)
+        assert r.status_code == 422, (params, r.text)
+        assert r.json()["error"]["details"][0]["loc"][-1] == loc
+
+
+@requires_db
+async def test_cap_is_visible(rt: Any, admin: httpx.AsyncClient, views_template: None) -> None:
+    rt.features.values["infra_servers"] = True
+    try:
+        b = await _bind(admin, "srv1")
+        await _bulk(rt, await _set_id(rt, b, "copies"), 150, "k")
+        r = await admin.put("/api/settings", json={"infra_view_max_rows": 100})
+        assert r.status_code == 200, r.text
+        page = (await _view(admin, b, sort="label", limit=100)).json()
+        assert page["total"] == 100 and page["capped"] is True
+        assert len(page["rows"]) == 100 and page["next_cursor"] is None
+        page = (await _view(admin, b, sort="label", limit=60)).json()
+        nxt = (await _view(admin, b, sort="label", limit=60, cursor=page["next_cursor"])).json()
+        assert len(nxt["rows"]) == 40 and nxt["next_cursor"] is None and nxt["capped"]
+        filtered = (await _view(admin, b, q="k00001")).json()  # under the cap: not capped
+        assert filtered["capped"] is False and filtered["total"] == 1
+    finally:
+        rt.features.values.pop("infra_servers", None)
+
+
+@requires_db
+async def test_aggregated_over_a_group_subtree(
+    rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, views_template: None
+) -> None:
+    rt.features.values["infra_servers"] = True
+    try:
+        root = await default_group_id(admin)
+        r = await admin.post("/api/groups", json={"name": "Site", "parent_id": root})
+        site = r.json()["id"]
+        r = await admin.post("/api/groups", json={"name": "Rack", "parent_id": site})
+        rack = r.json()["id"]
+        r = await admin.post("/api/groups", json={"name": "Other", "parent_id": root})
+        other = r.json()["id"]
+        b1 = await _bind(admin, "a1", group_id=site)
+        b2 = await _bind(admin, "b22", group_id=rack)
+        b3 = await _bind(admin, "c333", group_id=other)
+        for b, p in ((b1, "a"), (b2, "b"), (b3, "c")):
+            await _bulk(rt, await _set_id(rt, b, "copies"), 3, p)
+        q = {"template": "qa_views", "view": "copies", "group_id": site, "sort": "device"}
+        r = await viewer.get("/api/views", params=q)
+        assert r.status_code == 200, r.text
+        page = r.json()
+        assert page["binding_id"] is None and page["template"] == "qa_views"
+        assert page["total"] == 6
+        assert [x["cells"]["device"] for x in page["rows"]] == ["a1"] * 3 + ["b22"] * 3
+        assert {x["device_id"] for x in page["rows"]} == {b1["device_id"], b2["device_id"]}
+        everything = (
+            await viewer.get("/api/views", params={"template": "qa_views", "view": "copies"})
+        ).json()
+        assert everything["total"] == 9
+        rack_only = (await viewer.get("/api/views", params={**q, "group_id": rack})).json()
+        assert rack_only["total"] == 3
+        missing = await viewer.get("/api/views", params={**q, "group_id": 999_999})
+        assert missing.status_code == 404
+        nope = await viewer.get("/api/views", params={**q, "view": "nope"})
+        assert nope.status_code == 404
+        # no binding inside the group: the registry's view, empty
+        r = await admin.post("/api/groups", json={"name": "Empty", "parent_id": root})
+        empty = (await viewer.get("/api/views", params={**q, "group_id": r.json()["id"]})).json()
+        assert empty["total"] == 0 and empty["rows"] == [] and empty["view"] == "copies"
+    finally:
+        rt.features.values.pop("infra_servers", None)
+
+
+@requires_db
+async def test_fixed_statements_per_page_at_5000_instances(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    b = await _bind(admin, "srv1")
+    await _feed(rt, coll, b, _copies(40) + DBS, T0)
+    await _feed(rt, coll, b, _copies(40) + DBS, T0 + timedelta(seconds=60))
+    await _bulk(rt, await _set_id(rt, b, "copies"), 5000, "x")
+    stmts: list[str] = []
+
+    def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
+        stmts.append(statement)
+
+    eng = rt.engine.sync_engine
+    event.listen(eng, "before_cursor_execute", count)
+    try:
+        r = await _view(admin, b, sort="channel.v", dir="desc", limit=100)
+        assert r.status_code == 200, r.text
+        first = len(stmts)
+        page = r.json()
+        r = await _view(
+            admin, b, sort="channel.v", dir="desc", limit=100, cursor=page["next_cursor"]
+        )
+        assert r.status_code == 200, r.text
+        agg = await admin.get(
+            "/api/views", params={"template": "qa_views", "view": "copies", "limit": 100}
+        )
+        assert agg.status_code == 200
+    finally:
+        event.remove(eng, "before_cursor_execute", count)
+    assert page["total"] == 5000 and page["capped"]  # the default cap is 5 000
+    assert page["rows"][0]["cells"]["lookup.attr.f5"]  # the lookup was joined
+    # one request: auth, binding, setting, then count + page + channel values + lookup — the
+    # same 7 statements whatever the set size (5 040 rows here); the three requests together:
+    # 7 + 6 (page 2 holds no sensor: no channel read) + 8 (aggregated: bindings + definition)
+    assert first == 7, stmts[:first]
+    assert len(stmts) <= 21, stmts
+    touching = [x for x in stmts if "infra_instances" in x]
+    assert len(touching) == 9, touching  # count, page, lookup per request — never per row
+
+
+@requires_db
+async def test_off_and_not_found(rt: Any, admin: httpx.AsyncClient, views_template: None) -> None:
+    rt.features.values["infra_servers"] = True
+    b = await _bind(admin, "srv1")
+    assert (await _view(admin, b, "nope")).status_code == 404
+    assert (await admin.get("/api/bindings/999999/views/copies")).status_code == 404
+    assert (await _view(admin, b, scope="service")).status_code == 200  # no members before S1
+    rt.features.values.pop("infra_servers", None)
+    r = await _view(admin, b)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    r = await admin.get("/api/views", params={"template": "qa_views", "view": "copies"})
+    assert r.status_code == 409
+    rt.features.values["infra_applications"] = True  # infra ON, the template's feature OFF
+    try:
+        r = await _view(admin, b)
+        assert r.status_code == 409 and "infra_servers" in r.text
+        r = await admin.get("/api/views", params={"template": "qa_views", "view": "copies"})
+        assert r.status_code == 409 and "infra_servers" in r.text
+    finally:
+        rt.features.values.pop("infra_applications", None)

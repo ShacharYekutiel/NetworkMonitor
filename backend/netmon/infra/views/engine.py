@@ -1,0 +1,533 @@
+"""[infra-F0] F0-06 views engine (architecture § IT.3.8; data-model § `views[]`; api.md `ViewPage`).
+
+A view is a table over one instance set of a template, evaluated over a list of bindings of
+that template (one binding, a service device and its members, or every binding of the template
+inside a group subtree — the callers choose the bindings, this module only evaluates).
+
+- **Columns.** `label`, `key`, `status` / `since` (the instance sensor's status and last status
+  change; null for a row without a sensor), `device` (the device name — never the host),
+  `attr.<a>` (the instance attribute), `channel.<k>` (the instance sensor's
+  `sensor_channels.last_value`), `lookup.label` / `lookup.attr.<a>` (the one lookup into another
+  set of the same binding: this row's attribute `lookup.key` equals the other row's `lookup.on`,
+  an attribute or `key`; the first match by instance id). A column flagged `address` is blanked
+  (null) for a principal that hides addresses (kiosk screens without `show_addresses`), and is
+  then neither searchable nor sortable (the sort falls back to `label`).
+- **Bounded.** A page costs a fixed number of statements whatever the set size: one count
+  (stopped at `max_rows` + 1), one page query (instances ⋈ sets ⋈ devices ⟕ sensors, and the
+  channel of a `channel.*` sort), one read of the page's channel values, one hash-join read of
+  the lookup rows for the page's keys. No per-row statement.
+- **Sort and keyset paging.** One sort field (the request's, else the view's first
+  `default_sort`, else `label`) then the instance id; rows without a value sort last in both
+  directions. A cursor carries the sort value and id of the row it follows / precedes and the
+  row's position (for the cap); a cursor made for another sort or search is ignored (first page),
+  a malformed one is a request error.
+- **Cap.** At most `max_rows` rows (setting `infra_view_max_rows`) are evaluated: `total` is the
+  count up to the cap, `capped` says more matched — visible, never silent.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import (
+    DateTime,
+    Float,
+    Integer,
+    Text,
+    and_,
+    any_,
+    case,
+    cast,
+    func,
+    literal,
+    or_,
+    select,
+)
+from sqlalchemy import text as sql_text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.orm import aliased
+
+from netmon.models import Device, Sensor, SensorChannel
+from netmon.models.infra import InfraInstance, InfraInstanceSet
+from netmon.services.serialize import iso
+from netmon.templates import registry
+
+LIMIT_MIN = 25  # api.md: `limit` (25–100)
+LIMIT_MAX = 100
+LIMIT_DEFAULT = 25
+Q_MAX = 200
+# "desc" = problems first (as the dashboard tables' status column)
+STATUS_RANK = {"down": 5, "unreachable": 4, "warning": 3, "unknown": 2, "paused": 1, "up": 0}
+
+I = InfraInstance  # noqa: E741 - the table alias of every query here
+ST = InfraInstanceSet
+D = Device
+S = Sensor
+
+
+class ViewRequestError(ValueError):
+    """A request parameter the view cannot use (the API answers 422 on `loc: ["query", field]`)."""
+
+    def __init__(self, field: str, message: str) -> None:
+        super().__init__(message)
+        self.field = field
+        self.message = message
+
+
+@dataclass(frozen=True)
+class PageRequest:
+    cursor: str | None = None
+    limit: int = LIMIT_DEFAULT
+    sort: str | None = None
+    dir: str | None = None  # "asc" | "desc"; None = the field's default
+    q: str = ""
+
+
+@dataclass
+class Page:
+    columns: list[dict[str, Any]]
+    rows: list[dict[str, Any]]
+    total: int
+    capped: bool
+    next_cursor: str | None
+    prev_cursor: str | None
+    sort: tuple[str, str]
+    sensor_ids: list[int] = field(default_factory=list)  # of the page's rows (live updates)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "columns": self.columns,
+            "rows": self.rows,
+            "total": self.total,
+            "capped": self.capped,
+            "next_cursor": self.next_cursor,
+            "prev_cursor": self.prev_cursor,
+        }
+
+
+# ---------------------------------------------------------------- snapshot helpers
+def view_of(snapshot: Mapping[str, Any], view_id: str) -> dict[str, Any] | None:
+    for v in snapshot.get("views") or []:
+        if v.get("id") == view_id:
+            return dict(v)
+    return None
+
+
+def columns_out(view: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"field": c["field"], "title": c["title"], "address": bool(c.get("address"))}
+        for c in view.get("columns") or []
+    ]
+
+
+def text_of(v: Any) -> str | None:
+    """A JSON scalar as PostgreSQL's `->>` prints it (the lookup join compares text)."""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int | float):
+        return json.dumps(v)
+    return str(v)
+
+
+def _in(col: Any, values: Sequence[Any], item_type: Any) -> Any:
+    """`col = ANY(:array)`: one parameter whatever the number of values (no IN-list limit)."""
+    return col == any_(literal(list(values), ARRAY(item_type)))
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+# ---------------------------------------------------------------- sort
+@dataclass(frozen=True)
+class _Sort:
+    field: str
+    dir: str
+    kind: str  # text | int | float | ts | json
+    channel: str | None = None  # channel.<k>: the joined channel key
+
+
+def sortable_fields(view: Mapping[str, Any]) -> list[str]:
+    """The fields a request may sort by: the view's own columns and default sort fields, except
+    lookup columns (joined per page, after the sort)."""
+    seen: list[str] = []
+    for f in [c["field"] for c in view.get("columns") or []] + [
+        s["field"] for s in view.get("default_sort") or []
+    ]:
+        if not f.startswith("lookup.") and f not in seen:
+            seen.append(f)
+    return seen
+
+
+def _sort_of(view: Mapping[str, Any], req: PageRequest, hidden: set[str]) -> _Sort:
+    if req.dir is not None and req.dir not in ("asc", "desc"):
+        raise ViewRequestError("dir", "must be asc or desc")
+    if req.sort:
+        if req.sort not in sortable_fields(view):
+            raise ViewRequestError("sort", f"unknown sort field: {req.sort}")
+        fld, direction = req.sort, req.dir or "asc"
+    else:
+        default = next(
+            (s for s in view.get("default_sort") or [] if not s["field"].startswith("lookup.")),
+            None,
+        )
+        fld = default["field"] if default else "label"
+        direction = req.dir or (default["dir"] if default else "asc")
+    if fld in hidden:  # an address column the principal may not see: never an order oracle
+        fld = "label"
+    if fld in ("label", "key", "device"):
+        return _Sort(fld, direction, "text")
+    if fld == "status":
+        return _Sort(fld, direction, "int")
+    if fld == "since":
+        return _Sort(fld, direction, "ts")
+    if fld.startswith("attr."):
+        return _Sort(fld, direction, "json")
+    if fld.startswith("channel."):
+        return _Sort(fld, direction, "float", fld[len("channel.") :])
+    raise ViewRequestError("sort", f"unknown sort field: {fld}")
+
+
+def _sort_expr(s: _Sort, sc: Any) -> Any:
+    if s.field == "label":
+        return func.lower(I.label)
+    if s.field == "key":
+        return I.key
+    if s.field == "device":
+        return func.lower(D.name)
+    if s.field == "status":
+        return case(*((S.status == k, v) for k, v in STATUS_RANK.items()), else_=None)
+    if s.field == "since":
+        return S.last_status_change_at
+    if s.kind == "json":
+        return I.attributes.op("->")(s.field[len("attr.") :])
+    return sc.last_value
+
+
+def _bind_value(kind: str, v: Any) -> Any:
+    try:
+        if kind == "text":
+            return literal(str(v), Text)
+        if kind == "int":
+            return literal(int(v), Integer)
+        if kind == "float":
+            return literal(float(v), Float)
+        if kind == "ts":
+            return literal(datetime.fromisoformat(str(v)), DateTime(timezone=True))
+        return cast(literal(json.dumps(v), Text), JSONB)
+    except (TypeError, ValueError):
+        raise ViewRequestError("cursor", "invalid cursor") from None
+
+
+def _json_value(kind: str, v: Any) -> Any:
+    if v is None:
+        return None
+    if kind == "ts":
+        return v.isoformat()
+    return v
+
+
+# ---------------------------------------------------------------- cursors
+def _encode(d: str, s: _Sort, q: str, is_null: bool, value: Any, iid: int, n: int) -> str:
+    doc = {"d": d, "f": s.field, "o": s.dir, "q": q, "x": [is_null, value], "i": iid, "n": n}
+    raw = json.dumps(doc, separators=(",", ":"), ensure_ascii=False)
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def _decode(cursor: str | None, s: _Sort, q: str) -> dict[str, Any] | None:
+    if not cursor:
+        return None
+    try:
+        doc = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        if not isinstance(doc, dict):
+            raise ValueError
+        d, x, iid, n = doc["d"], doc["x"], doc["i"], doc["n"]
+        if d not in ("n", "p") or not isinstance(x, list) or len(x) != 2:
+            raise ValueError
+        if not isinstance(iid, int) or not isinstance(n, int) or n < 0:
+            raise ValueError
+    except (ValueError, KeyError, TypeError, binascii.Error):
+        raise ViewRequestError("cursor", "invalid cursor") from None
+    if doc.get("f") != s.field or doc.get("o") != s.dir or doc.get("q") != q:
+        return None  # made for another sort or search: the first page
+    return doc
+
+
+def _keyset(expr: Any, s: _Sort, cur: Mapping[str, Any], forward: bool) -> Any:
+    """Rows after (forward) / before the cursor row in the order (value IS NULL, value
+    asc|desc, id asc)."""
+    is_null, value = cur["x"]
+    iid = cur["i"]
+    desc = s.dir == "desc"
+    if is_null:
+        if forward:
+            return and_(expr.is_(None), I.id > iid)
+        return or_(expr.isnot(None), and_(expr.is_(None), I.id < iid))
+    v = _bind_value(s.kind, value)
+    if forward:
+        beyond = expr < v if desc else expr > v
+        return or_(expr.is_(None), beyond, and_(expr == v, I.id > iid))
+    before = expr > v if desc else expr < v
+    return and_(expr.isnot(None), or_(before, and_(expr == v, I.id < iid)))
+
+
+def _order(expr: Any, s: _Sort, forward: bool) -> list[Any]:
+    desc = s.dir == "desc"
+    if forward:
+        return [expr.is_(None).asc(), expr.desc() if desc else expr.asc(), I.id.asc()]
+    return [expr.is_(None).desc(), expr.asc() if desc else expr.desc(), I.id.desc()]
+
+
+# ---------------------------------------------------------------- evaluation
+def _search(view: Mapping[str, Any], q: str, hidden: set[str]) -> Any:
+    pat = _like(q)
+    terms = [I.label.ilike(pat, escape="\\"), I.key.ilike(pat, escape="\\")]
+    for c in view.get("columns") or []:
+        f = c["field"]
+        if f in hidden:
+            continue
+        if f.startswith("attr."):
+            terms.append(I.attributes.op("->>")(f[len("attr.") :]).ilike(pat, escape="\\"))
+        elif f == "device":
+            terms.append(D.name.ilike(pat, escape="\\"))
+    return or_(*terms)
+
+
+async def evaluate(
+    session: Any,
+    *,
+    view: Mapping[str, Any],
+    binding_ids: Sequence[int],
+    req: PageRequest,
+    max_rows: int,
+    hide_addresses: bool = False,
+) -> Page:
+    """One page of `view` over the instances of `binding_ids` (callers check visibility).
+    Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`."""
+    cols = columns_out(view)
+    hidden = {c["field"] for c in cols if c["address"]} if hide_addresses else set()
+    s = _sort_of(view, req, hidden)
+    q = (req.q or "").strip()[:Q_MAX]
+    cur = _decode(req.cursor, s, q)
+    limit = max(1, int(req.limit))
+    bids = sorted({int(b) for b in binding_ids})
+    if not bids:
+        return Page(cols, [], 0, False, None, None, (s.field, s.dir))
+
+    sc = aliased(SensorChannel)
+    expr = _sort_expr(s, sc)
+
+    def base(*columns: Any) -> Any:
+        stmt = (
+            select(*columns)
+            .select_from(I)
+            .join(ST, ST.id == I.set_id)
+            .join(D, D.id == ST.device_id)
+            .outerjoin(S, S.id == I.sensor_id)
+        )
+        if s.channel is not None:
+            stmt = stmt.outerjoin(sc, and_(sc.sensor_id == I.sensor_id, sc.key == s.channel))
+        stmt = stmt.where(_in(ST.binding_id, bids, Integer), ST.set_key == view["set"])
+        if q:
+            stmt = stmt.where(_search(view, q, hidden))
+        return stmt
+
+    # 1. the count, stopped at the cap
+    sub = base(I.id).limit(max_rows + 1).subquery()
+    matched = int((await session.execute(select(func.count()).select_from(sub))).scalar_one())
+    total = min(matched, max_rows)
+    capped = matched > max_rows
+
+    # 2. the page
+    cols_sel = (
+        I.id,
+        I.key,
+        I.label,
+        I.attributes,
+        I.sensor_id,
+        ST.binding_id,
+        ST.device_id,
+        D.name.label("device_name"),
+        S.status,
+        S.last_status_change_at,
+        expr.label("sv"),
+        expr.is_(None).label("sn"),
+    )
+    if cur is None:
+        start, forward, take = 0, True, min(limit, total)
+    elif cur["d"] == "n":
+        start, forward, take = cur["n"], True, min(limit, total - cur["n"])
+    else:
+        start = max(0, cur["n"] - limit)
+        forward, take = False, min(cur["n"], total) - start
+    rows: list[Any] = []
+    if take > 0:
+        stmt = base(*cols_sel)
+        if cur is not None:
+            stmt = stmt.where(_keyset(expr, s, cur, forward))
+        stmt = stmt.order_by(*_order(expr, s, forward)).limit(take)
+        rows = list((await session.execute(stmt)).all())
+        if not forward:
+            rows.reverse()
+
+    # 3. channel values of the page; 4. the lookup (hash join per page)
+    chan_keys = [c["field"][len("channel.") :] for c in cols if c["field"].startswith("channel.")]
+    sensor_ids = sorted({r.sensor_id for r in rows if r.sensor_id is not None})
+    chans: dict[tuple[int, str], float | None] = {}
+    if chan_keys and sensor_ids:
+        res = await session.execute(
+            select(SensorChannel.sensor_id, SensorChannel.key, SensorChannel.last_value).where(
+                _in(SensorChannel.sensor_id, sensor_ids, Integer),
+                _in(SensorChannel.key, chan_keys, Text),
+            )
+        )
+        chans = {(r.sensor_id, r.key): r.last_value for r in res}
+    lookups = await _lookup(session, view, rows, cols)
+
+    lookup_key = (view.get("lookup") or {}).get("key")
+    out_rows = []
+    for r in rows:
+        attrs = r.attributes or {}
+        other = lookups.get((r.binding_id, text_of(attrs.get(lookup_key)))) if lookup_key else None
+        cells: dict[str, Any] = {}
+        for c in cols:
+            f = c["field"]
+            if f in hidden:
+                cells[f] = None
+            elif f == "label":
+                cells[f] = r.label
+            elif f == "key":
+                cells[f] = r.key
+            elif f == "status":
+                cells[f] = r.status if r.sensor_id is not None else None
+            elif f == "since":
+                cells[f] = iso(r.last_status_change_at) if r.sensor_id is not None else None
+            elif f == "device":
+                cells[f] = r.device_name
+            elif f.startswith("attr."):
+                cells[f] = attrs.get(f[len("attr.") :])
+            elif f.startswith("channel."):
+                cells[f] = chans.get((r.sensor_id, f[len("channel.") :])) if r.sensor_id else None
+            elif f == "lookup.label":
+                cells[f] = other["label"] if other else None
+            elif f.startswith("lookup.attr."):
+                o_attrs = (other["attributes"] or {}) if other else {}
+                cells[f] = o_attrs.get(f[len("lookup.attr.") :])
+            else:
+                cells[f] = None
+        out_rows.append(
+            {
+                "instance_id": r.id,
+                "device_id": r.device_id,
+                "cells": cells,
+                "status": r.status if r.sensor_id is not None else None,
+                "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
+            }
+        )
+    nxt = prv = None
+    if rows:
+        first, last = rows[0], rows[-1]
+        if start + len(rows) < total:
+            nxt = _encode(
+                "n", s, q, bool(last.sn), _json_value(s.kind, last.sv), last.id, start + len(rows)
+            )
+        if start > 0:
+            prv = _encode("p", s, q, bool(first.sn), _json_value(s.kind, first.sv), first.id, start)
+    return Page(cols, out_rows, total, capped, nxt, prv, (s.field, s.dir), sensor_ids)
+
+
+async def _lookup(
+    session: Any, view: Mapping[str, Any], rows: Iterable[Any], cols: list[dict[str, Any]]
+) -> dict[tuple[int, str | None], dict[str, Any]]:
+    """(binding id, join value) -> the first matching row of the lookup set, for this page."""
+    lk = view.get("lookup")
+    if not lk or not any(c["field"].startswith("lookup.") for c in cols):
+        return {}
+    wanted: dict[int, set[str]] = {}
+    for r in rows:
+        v = text_of((r.attributes or {}).get(lk["key"]))
+        if v is not None:
+            wanted.setdefault(r.binding_id, set()).add(v)
+    if not wanted:
+        return {}
+    on = I.key if lk["on"] == "key" else I.attributes.op("->>")(lk["on"])
+    values = sorted({v for vs in wanted.values() for v in vs})
+    res = await session.execute(
+        select(ST.binding_id, on.label("jv"), I.label, I.attributes)
+        .select_from(I)
+        .join(ST, ST.id == I.set_id)
+        .where(
+            _in(ST.binding_id, sorted(wanted), Integer),
+            ST.set_key == lk["set"],
+            _in(on, values, Text),
+        )
+        .order_by(I.id)
+    )
+    out: dict[tuple[int, str | None], dict[str, Any]] = {}
+    for r in res:
+        out.setdefault((r.binding_id, r.jv), {"label": r.label, "attributes": r.attributes})
+    return out
+
+
+# ---------------------------------------------------------------- bindings of a template
+def _feature_of(template: Mapping[str, Any]) -> str:
+    return str((template.get("requires") or {}).get("feature") or "")
+
+
+_GROUP_BINDINGS = """
+WITH RECURSIVE sub(id) AS (
+    SELECT id FROM groups WHERE id = :g
+    UNION ALL
+    SELECT g.id FROM groups g JOIN sub ON g.parent_id = sub.id
+)
+SELECT b.id FROM template_bindings b JOIN devices d ON d.id = b.device_id
+WHERE b.template_id = :t AND d.group_id IN (SELECT id FROM sub)
+"""
+
+_NEWEST_VIEW = """
+SELECT jsonb_path_query_first(resolved, '$.views[*] ? (@.id == $v)',
+                              jsonb_build_object('v', CAST(:v AS text))) AS view,
+       resolved #>> '{template,requires,feature}' AS feature
+FROM template_bindings
+WHERE id = ANY(:ids)
+  AND jsonb_path_exists(resolved, '$.views[*] ? (@.id == $v)',
+                        jsonb_build_object('v', CAST(:v AS text)))
+ORDER BY template_version DESC, id DESC
+LIMIT 1
+"""
+
+
+async def template_bindings(session: Any, template: str, group_id: int | None) -> list[int]:
+    """Every binding of `template` whose device is in the group subtree (None: all)."""
+    if group_id is None:
+        rows = await session.execute(
+            sql_text("SELECT id FROM template_bindings WHERE template_id = :t"), {"t": template}
+        )
+    else:
+        rows = await session.execute(sql_text(_GROUP_BINDINGS), {"g": group_id, "t": template})
+    return sorted(r.id for r in rows)
+
+
+async def view_definition(
+    session: Any, template: str, view_id: str, binding_ids: list[int]
+) -> tuple[dict[str, Any], str] | None:
+    """(view, feature) of the newest bound version holding the view; else the registry's."""
+    if binding_ids:
+        row = (
+            await session.execute(sql_text(_NEWEST_VIEW), {"ids": binding_ids, "v": view_id})
+        ).first()
+        if row is not None and row.view is not None:
+            return dict(row.view), row.feature or ""
+    t = registry.current().service_by_id.get(template)
+    if t is None:
+        return None
+    view = view_of(t, view_id)
+    return (view, _feature_of(t)) if view is not None else None
