@@ -355,7 +355,18 @@ test('sets: preview and sync agree; the cap bites; attributes-only rows get no s
   await ctl('/volumes', { remove: gone.key });
   const sy = await admin.ctx.post(`/api/bindings/${b.id}/sync`);
   expect(sy.status(), await sy.text()).toBe(202);
-  await expect.poll(async () => (await inst(ss.volumes, 'false')).map((i) => i.key), { timeout: 60_000 }).toEqual([gone.key]);
+  const setBefore = (await sets()).volumes;
+  await expect
+    .poll(async () => (await inst(ss.volumes, 'false')).map((i) => i.key), {
+      timeout: 60_000,
+      message: `the vanished volume marked missing after "sync now" (set before: ${JSON.stringify({ at: setBefore.last_sync_at, r: setBefore.last_sync_result })})`,
+    })
+    .toEqual([gone.key])
+    .catch(async (e) => {
+      const v = (await sets()).volumes;
+      const log = ((await ctl('/log')) as any[]).slice(-8).map((r) => `${r.t} ${r.path} ${r.status}`);
+      throw new Error(`${e.message}\nset now: ${JSON.stringify({ at: v.last_sync_at, r: v.last_sync_result, counts: v.counts })}\nappliance log: ${log.join(' | ')}`);
+    });
   const g = (await inst(ss.volumes)).find((i) => i.key === gone.key)!;
   expect(g.present).toBe(false);
   expect(g.missing_since).not.toBeNull();
