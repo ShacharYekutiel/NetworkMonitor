@@ -5290,7 +5290,7 @@ reply's new keys.
 | `Device` | `infra_kind: "server" \| "hypervisor" \| "vm" \| "storage" \| "bmc" \| "service"` — present only when not null; `POST` / `PATCH /api/devices` accept it (admin; `null` clears; other values → `422`); audited in `device.update` |
 | `SensorType` (`GET /api/sensor-types`) | binding-only types carry `binding_only: true` and `source: string` (for a type with several sources the **first** in data-model's source table: `app_probe` → `http`, `win_query` → `winrm`); other types carry neither key. Binding-only types are **listed only while at least one `infra_*` area toggle is ON**. The add-sensor UI hides them; rule scope lists them while listed |
 | `Sensor` | binding-only sensors carry `binding: {id, template_id, template_name} \| null` (null until F0-07a fills it, and for detached / collection-status sensors) and `stretched_interval_s: number \| null`; other sensors carry neither key |
-| Template list items (`GET /api/device-templates`) | schema-2 items carry `schema: 2`, `requires`, `applies_to`, `safety: SafetySummary`, `coverage_date`, `supported_versions`, `bound_count`, `upgrade_available_count`, `maturity`; schema-1 items are unchanged (no new keys). Schema-2 items are listed only while their `requires.feature` is ON |
+| Template list items (`GET /api/device-templates`) | schema-1 items unchanged. Schema-2 items: **exactly** the `ServiceTemplateListItem` shape below (a summary; the full normalised template is `GET /api/device-templates/{id}`). Listed only while their `requires.feature` is ON |
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` (a new value, not a new key) |
 
 ### [infra-F0] Types
@@ -5309,6 +5309,21 @@ type SafetySummary = { template_id: string; schema: 2; version: number; source: 
   by_reference: string[];                                         // shipped command / cmdlet ids referenced
   user_sql: number;                                               // sql_query statements (needs infra_user_sql_allowed)
   features_required: string[]; warnings: string[] };
+type ServiceTemplateListItem = {                   // GET /api/device-templates, schema-2 items (summary only:
+  id: string; schema: 2; version: number; vendor: string | null;   //   size matters on a large library, rule (a))
+  name: L10n; description: L10n; verified: boolean; verified_note: string;
+  source: "builtin" | "user"; file: string; overrides_builtin: boolean;           // as schema-1 items
+  maturity: "shipped" | "community" | "user";        // shipped: templates/library; community: an import whose file
+                                                     //   came from templates/community (kept in the user directory
+                                                     //   with a marker); user: any other user-directory / imported file
+  requires: { source: string; feature: string }; applies_to: { infra_kind: InfraKind[] } | null;
+  coverage_date: string | null; supported_versions: string[]; best_effort_below: string | null;
+  counts: { params: number; queries: number; sensors: number; instance_sets: number; rollups: number;
+            views: number; dashboards: number };
+  safety: SafetySummary; bound_count: number; upgrade_available_count: number };
+// GET /api/device-templates/{id} for a schema-2 template: the item above plus the full normalised template
+// (params with labels, queries with names and variants incl. `when` / `verified` — the version-coverage table —,
+// sensors, instance_sets, rollups, views, dashboards, version_probe, priority_class, instance_param).
 type TemplateLoadError = { source: string; file: string; template_id: string | null; path: string; message: string };  // as 2b-2
 
 type Binding = {
@@ -5332,8 +5347,19 @@ type BindingPreview = {                      // dry run: every query run once ag
              status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error";
              message: string | null; right_to_grant: string | null; rows: number }[];
   sensors: { key: string; name: string; channels: string[] }[];                // scalar + rollup sensors to create
-  sets: { set: string; matching: number; with_sensor: number; capped: number; rows_only: number;
+  sets: { set: string; name: L10n; query: string;
+          rows: number;                                // rows the set's query returned
+          dropped: { duplicate_key: number;            // a row whose key repeats an earlier row (first kept)
+                     missing_key: number;              // key or label field empty / absent
+                     excluded: number };               // matched the set's exclude rules
+          instances: number;                           // = rows − all dropped
+          with_sensor: number;                         // matched auto_add, within max: get a sensor
+          capped: number;                              // matched auto_add beyond max
+          rows_only: number;                           // no auto_add match, or an attributes-only set
+          max: number; max_clamped_from: number | null; // the template's max clamped by infra_set_max_instances
           sample: { key: string; label: string; will_monitor: boolean }[] }[]; // ≤ 20 sample rows per set
+  // Invariants: instances = with_sensor + capped + rows_only; rows = instances + Σ dropped. The dialog states every
+  // non-zero difference ("4 rows → 3 instances: 1 excluded by the template's rules"; "… 2 over the limit of 64").
   views: string[]; dashboards: string[]; collection_status_sensor: boolean;    // a new (device, source) pair
   warnings: string[] };
 type UpgradePreview = { binding_id: number; from_version: number; to_version: number; digest: string;
@@ -5381,6 +5407,7 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | `GET /api/infra/kinds` | viewer | — | `{"items": QueryKindInfo[]}` |
 | `GET /api/infra/load` | admin | — | `InfraLoad` (available whatever the toggles: it measures every sensor's lag) |
 | `POST /api/device-templates/import` | admin (cookie session, as user-template save) | `{"file_name": "x.yaml", "content": "<text>", "dry_run": true}` | `200 {"ok": bool, "summary": SafetySummary \| null, "errors": TemplateLoadError[], "digest": "<sha256>", "exists": "none" \| "user" \| "builtin"}` |
+| (digest rules) | | | The apply needs `digest` from the dry run: missing or not a 64-character lowercase hex string → `422 validation_error` (`loc: ["body","digest"]`); well-formed but not the SHA-256 of the sent `content` → `409 import_digest_mismatch` (`details: [{"digest": "<the content's digest>"}]`), nothing written |
 | same | admin | `{"file_name", "content", "dry_run": false, "digest", "replace": bool}` | `201 {"template": TemplateListItem, "summary": SafetySummary}` — written to the user directory, registry reloaded. `409 import_digest_mismatch`; an existing user file needs `replace: true` (else `409 conflict`); a built-in id is an override and also needs `replace: true` (the summary says `overrides_builtin`). Schema-1 files are accepted too (summary `null`). Audit `template.import` with the summary |
 | `GET /api/device-templates/{id}/export` | admin | — | the file as stored (`text/yaml` or `application/json`, attachment); built-in templates: the shipped file |
 | `GET /api/device-templates/{id}/dashboards` | viewer (`dashboards` ON) | — | `{"items": [{id, title: L10n, widget_count}]}` |
