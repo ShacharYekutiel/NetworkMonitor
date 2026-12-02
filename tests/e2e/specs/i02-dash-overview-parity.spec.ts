@@ -245,7 +245,10 @@ test('shared socket with the feature ON: network pages and the Overview unfilter
       await admin.post(`/api/sensors/${fx!.up}/run`);
       await page.waitForTimeout(3000);
     }
-    expect(valueFrames(log, fx!.up, from), 'filtered: no value frame of other sensors').toEqual([]);
+    // Regression guard for the defect fixed in f24421e (IT-X5, contract a424205): the hub let every poller
+    // `sensor.update` frame through a filtered socket because the frame always carries `acknowledged`.
+    // Soft, so a regression still fails the test but the un-filter checks below run too.
+    expect.soft(valueFrames(log, fx!.up, from), 'filtered: no value frame of other sensors (IT-X5)').toEqual([]);
     // client-side navigation back home: the socket is unfiltered again and value frames arrive
     await goHome(page);
     await expect(page.locator('#nm-problems')).toBeVisible();

@@ -412,7 +412,8 @@ export function pngDiff(a: Buffer, b: Buffer, channel = 40): { ratio: number; co
 // and INFRA_BASE_REF, default origin/main) is built once per run (vite, the shared node_modules, no install)
 // and served to a page through request interception, against the same backend and data as this build.
 
-const REPO = join(__dirname, '..', '..', '..');
+// INFRA_REPO: the git checkout to take the merge-base from when the specs run from an exported copy
+const REPO = process.env.INFRA_REPO ?? join(__dirname, '..', '..', '..');
 let baseDist: string | null = null;
 
 export function baseSpaDist(): string {

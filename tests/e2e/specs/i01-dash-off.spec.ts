@@ -12,6 +12,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, closeMenu, httpTarget, loginViaApi, menuNav, setPrefs } from '../lib/helpers';
 import {
+  INFRA_FEATURES,
   INFRA_I18N,
   bodyDump,
   useBaseSpa,
@@ -308,6 +309,59 @@ test('Settings › Users and the kiosk screen form are 1.8.0\'s while OFF (en 12
   } finally {
     for (const id of created) await admin.del(`/api/kiosk-screens/${id}`).catch(() => undefined);
     if (!nocWas) await setFeatures(admin, { noc: false });
+  }
+});
+
+// [infra-F0] what landed with F0 (F0-F1 server page, F0-F2 Templates page, D1-F12 Features section, the
+// binding-only sensor types): with every toggle OFF the device page of a device with `infra_kind` has no
+// server tabs, the Templates page has no service template and no Import button, the add-sensor type list
+// has no binding-only type, and Settings › Features shows the infrastructure switches — all OFF — and
+// nothing else new (the rest of the tab is compared with 1.8.0 above).
+test('F0 pieces are invisible while OFF: server page, Templates, sensor types, Features section (he / en, 1280 / 390)', async ({ browser }) => {
+  const dev = fx!.deviceIds[0];
+  const registered = Object.keys(await publicFeatures(admin)).filter((n) => (INFRA_FEATURES as readonly string[]).includes(n));
+  const types = (await admin.get('/api/sensor-types')).items as any[];
+  expect(types.filter((t) => 'binding_only' in t || 'source' in t), 'no binding-only type listed while OFF').toEqual([]);
+  try {
+    await admin.patch(`/api/devices/${dev}`, { infra_kind: 'server' });
+    const d = await admin.get(`/api/devices/${dev}`);
+    expect(d.infra_kind, 'infra_kind stored (present: not null)').toBe('server');
+    for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
+      const page = await signedIn(browser, ADMIN, width);
+      if (!adminState) adminState = await saveAccount(page);
+      await setLook(page, lang, 'light');
+      // device page: today's page, no server tab bar / select
+      await page.goto(`/devices/${dev}`);
+      await expect(page.locator('main h1')).toBeVisible();
+      await expect(page.getByTestId('server-tabs')).toHaveCount(0);
+      await expect(page.getByTestId('server-tab-select')).toHaveCount(0);
+      // Templates: no Import button, no service template card
+      await page.goto('/templates');
+      await expect(page.locator('main h1')).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await expect(page.getByTestId('tpl-import-open')).toHaveCount(0);
+      await expect(page.getByTestId('service-template')).toHaveCount(0);
+      // Settings › Features: exactly the registered infra switches, each OFF, nothing else in the card
+      await page.goto('/settings?tab=features');
+      const sec = page.getByTestId('infra-features');
+      if (registered.length === 0) {
+        await expect(sec).toHaveCount(0);
+      } else {
+        await expect(sec).toBeVisible();
+        const rows = sec.locator(':scope > li');
+        await expect(rows).toHaveCount(registered.length);
+        expect((await rows.evaluateAll((ls) => ls.map((l) => l.getAttribute('data-feature')))).sort()).toEqual([...registered].sort());
+        const switches = sec.getByRole('switch');
+        await expect(switches).toHaveCount(registered.length);
+        for (const s of await switches.all()) await expect(s).toHaveAttribute('aria-checked', 'false');
+        const card = page.locator('section').filter({ has: sec });
+        await expect(card.locator('input, select, textarea, a')).toHaveCount(0);
+        await expect(card.getByRole('button')).toHaveCount(0);
+      }
+      await page.context().close();
+    }
+  } finally {
+    await admin.patch(`/api/devices/${dev}`, { infra_kind: null }).catch(() => undefined);
   }
 });
 
