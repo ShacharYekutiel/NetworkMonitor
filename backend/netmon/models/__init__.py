@@ -19,6 +19,7 @@ from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
 from netmon.models.settings import Setting
+from netmon.models.teams import Team, TeamMember  # [teams-T]
 from netmon.models.users import ApiToken, User
 
 __all__ = [
@@ -45,6 +46,8 @@ __all__ = [
     "Sensor",
     "SensorChannel",
     "Setting",
+    "Team",
+    "TeamMember",
     "TopologyLayout",
     "TopologyLink",
     "TopologyNeighbor",
