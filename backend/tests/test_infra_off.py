@@ -125,6 +125,11 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_lag_critical_s": 120,
     "infra_version_probe_interval_s": 86_400,
     "infra_instance_event_threshold": 5,
+    # contract 2308a04: always present, the automatic values and whether they are in effect
+    "settings_automatic": lambda v: (
+        set(v) == {"infra_collect_concurrency", "infra_write_batch_max"}
+        and all(e["active"] is True and type(e["value"]) is int for e in v.values())
+    ),
 }
 ADDITIVE_KIOSK_SCREEN = {"dashboards": [], "rotation_s": 30}  # api.md § [dash-D1] Kiosk screens
 ADDITIVE_KIOSK_VIEW = {"rotation": None, "dashboard": None}
