@@ -13,13 +13,14 @@ import re
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Body, Depends, Query, Request, Response
 from sqlalchemy import func, select
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer, request_audit_ctx
 from netmon.api.errors import ApiError, conflict, not_found, validation_error
 from netmon.models import Device
 from netmon.schemas import ApplyTemplateRequest
+from netmon.schemas.infra import TemplateDashboardCopy  # [infra-F0] F0-11
 from netmon.schemas.infra_templates import TemplateImportIn
 from netmon.templates import registry
 from netmon.templates.apply import apply_template
@@ -420,3 +421,96 @@ async def export_template(template_id: str, _: Admin, rt: RT) -> Response:
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
+
+
+# ---------------------------------------------------------------- [infra-F0] F0-11
+def _template_with_dashboards(rt: Any, template_id: str) -> dict[str, Any]:
+    """A schema-2 template visible now (its `requires.feature` ON), else 404."""
+    t = registry.current().service_by_id.get(template_id)
+    if t is None or not _listed(rt, t):
+        raise not_found("Template")
+    return t
+
+
+@router.get("/api/device-templates/{template_id}/dashboards")
+async def template_dashboards(template_id: str, _: Viewer, rt: RT) -> dict[str, Any]:
+    from netmon.services.features import require
+
+    require(rt, "dashboards")
+    t = _template_with_dashboards(rt, template_id)
+    return {
+        "items": [
+            {"id": d["id"], "title": d["title"], "widget_count": len(d.get("widgets") or [])}
+            for d in t.get("dashboards") or []
+        ]
+    }
+
+
+@router.post("/api/device-templates/{template_id}/dashboards/{dashboard}/copy", status_code=201)
+async def copy_template_dashboard(
+    template_id: str,
+    dashboard: str,
+    user: Viewer,
+    rt: RT,
+    session: DB,
+    actx: Audit,
+    body: Annotated[TemplateDashboardCopy | None, Body()] = None,
+) -> dict[str, Any]:
+    """Copy a template's dashboard to the caller (or a team): a new, independent dashboard
+    (never live-linked to the template); the owner is chosen now, as for a new dashboard."""
+    from netmon.api import dashboards as dash_api
+    from netmon.dashboards import access, store
+    from netmon.dashboards.definition import Context, DefinitionInvalid, validate
+    from netmon.schemas.dashboards import check_name
+    from netmon.services import audit
+    from netmon.services.features import require
+
+    require(rt, "dashboards")
+    req = body if body is not None else TemplateDashboardCopy()
+    t = _template_with_dashboards(rt, template_id)
+    d = next((x for x in t.get("dashboards") or [] if x["id"] == dashboard), None)
+    if d is None:
+        raise not_found("Template dashboard")
+    viewer = await access.viewer_of(session, user)
+    lang = user.language if user.language in ("en", "he") else "en"
+    title = d["title"].get(lang) or d["title"].get("en") or d["id"]
+    name = check_name(req.name if req.name is not None else title)
+    limits = await store.load_limits(session)
+    ctx = store.definition_context(limits)
+    doc = {k: copy.deepcopy(d[k]) for k in ("schema", "variables", "widgets", "mobile") if k in d}
+    try:  # the installation's limits apply; infra bindings are what a template dashboard holds
+        definition = validate(doc, Context(**{**ctx.__dict__, "infra_bindings": True}))
+    except DefinitionInvalid as exc:
+        first = exc.issues[0]
+        raise ApiError(422, "validation_error", first.msg, exc.details()) from None
+    owner_user_id, team_id = await dash_api._target_owner(  # noqa: SLF001
+        rt, session, viewer, req.owner, req.team_can_edit, limits
+    )
+    did = await store.insert(
+        session,
+        name=name,
+        owner_user_id=owner_user_id,
+        team_id=team_id,
+        team_can_edit=req.team_can_edit,
+        definition=definition,
+        source={
+            "kind": "template",
+            "template": t["id"],
+            "template_version": int(t["version"]),
+            "dashboard": d["id"],
+        },
+        actor_id=user.id,
+    )
+    row = await store.get_row(session, did)
+    await audit.record(
+        session,
+        actx,
+        "dashboard.create",
+        audit.entity("dashboard", did, name),
+        {"via": [None, "template"]},
+    )
+    users = await access.recipients(session, row)
+    out = await dash_api._dashboard_out(session, viewer, did)  # noqa: SLF001
+    await session.commit()
+    dash_api._notify(rt, users, did, "created")  # noqa: SLF001
+    return out

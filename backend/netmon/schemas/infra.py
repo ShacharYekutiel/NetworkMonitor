@@ -9,6 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from netmon.schemas.dashboards import OwnerIn
+
 InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]
 
 
@@ -38,3 +40,12 @@ class UpgradeApply(_In):
 
 class UpgradeSkip(_In):
     version: int = Field(ge=1)
+
+
+class TemplateDashboardCopy(_In):
+    """`POST /api/device-templates/{id}/dashboards/{dash}/copy` (as `POST /api/dashboards`;
+    `shared_all` only by admins afterwards)."""
+
+    name: str | None = None
+    owner: OwnerIn = Field(default_factory=lambda: OwnerIn(kind="personal"))
+    team_can_edit: bool = False

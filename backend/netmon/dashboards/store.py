@@ -146,8 +146,28 @@ def owner_of(row: Any) -> dict[str, Any]:
 
 def source_out(source: Any) -> Any:
     if isinstance(source, dict) and source.get("kind") == "template":
-        return {**source, "newer_version": source.get("newer_version")}  # [infra-F0] fills it
+        return {**source, "newer_version": newer_template_version(source)}  # [infra-F0] F0-11
     return source
+
+
+def newer_template_version(source: dict[str, Any]) -> int | None:
+    """[infra-F0] "the template has a newer dashboard": the registry's version of the template
+    when it is above the copied one and still ships that dashboard; else None. A copy is never
+    live-linked: this only tells the user (a new copy is a new dashboard)."""
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id.get(str(source.get("template")))
+    if t is None:
+        return None
+    try:
+        copied = int(source.get("template_version") or 0)
+    except (TypeError, ValueError):
+        return None
+    if int(t["version"]) <= copied:
+        return None
+    if not any(d.get("id") == source.get("dashboard") for d in t.get("dashboards") or []):
+        return None
+    return int(t["version"])
 
 
 def item_out(row: Any, rights: dict[str, bool]) -> dict[str, Any]:
