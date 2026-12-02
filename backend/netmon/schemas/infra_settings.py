@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from netmon.services.settings import DASHBOARD_LIMITS, TEAMS_SETTINGS
+from netmon.services.settings import DASHBOARD_LIMITS, INFRA_FLAGS, TEAMS_SETTINGS
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +27,13 @@ def _limit(key: str) -> Any:
 class InfraSettingsPut(BaseModel):
     feature_dashboards_enabled: bool | None = None
     feature_user_teams_enabled: bool | None = None  # [teams-T] (not the legacy 2b-3 key)
+    # [infra-F0] the area toggles (written by the feature loop) and the boolean settings
+    feature_infra_servers_enabled: bool | None = None
+    feature_infra_virtualization_enabled: bool | None = None
+    feature_infra_storage_enabled: bool | None = None
+    feature_infra_hardware_enabled: bool | None = None
+    feature_infra_applications_enabled: bool | None = None
+    infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
     dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
     dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")
@@ -51,3 +58,17 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
+    for key in INFRA_FLAGS:  # [infra-F0]
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, bool(getattr(body, key)))
+
+
+async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> None:
+    """[infra-F0] After the commit: a change of `infra_user_sql_allowed` reloads the template
+    registry, so user templates with `sql_query` queries become errors (switch OFF) or load
+    again (ON) — architecture § IT.3.5."""
+    if bool(before.get("infra_user_sql_allowed")) == bool(after.get("infra_user_sql_allowed")):
+        return
+    from netmon.templates import registry
+
+    await registry.reload(rt)

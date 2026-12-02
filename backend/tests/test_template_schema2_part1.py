@@ -816,3 +816,9 @@ def test_registry_user_sql_switch(tmp_path: Path, fake_kinds: None) -> None:
     assert off.errors[0]["message"] == "user SQL is turned off (setting infra_user_sql_allowed)"
     on = registry.build(registry.BUILTIN_DIR, tmp_path, user_sql_allowed=True)
     assert not on.errors and "t_svc" in on.service_by_id
+
+
+def test_area_features_match_the_registry() -> None:
+    from netmon.services.features import INFRA_AREA_FEATURES
+
+    assert schema2.INFRA_AREA_FEATURES == INFRA_AREA_FEATURES

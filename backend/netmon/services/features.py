@@ -76,10 +76,26 @@ FEATURES: tuple[str, ...] = (
     "alert_severity",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
+    # [infra-F0] infrastructure areas: a schema-2 template's `requires.feature` names one
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
 # tests count `FEATURES` without these, so neither line's additions break the other's count.
-INFRA_FEATURES: tuple[str, ...] = ("dashboards", "user_teams")
+INFRA_FEATURES: tuple[str, ...] = (
+    "dashboards",
+    "user_teams",
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+)
+# [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
+INFRA_AREA_FEATURES: tuple[str, ...] = INFRA_FEATURES[2:]
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1
 ]

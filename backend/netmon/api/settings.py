@@ -114,6 +114,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _apply_2b3_ingest(rt, current, values)
     await _apply_3(rt, current, values)
     await flow_settings.after_put(rt, current, values)  # [3] flows
+    await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     await _apply_noise(rt, current, values)  # [if-noise]
     if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(

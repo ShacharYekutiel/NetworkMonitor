@@ -123,7 +123,8 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
     for bad user files (they are reported in `errors`)."""
     udir = user_dir(rt)
     await asyncio.to_thread(_ensure_dir, udir)
-    reg = await asyncio.to_thread(build, BUILTIN_DIR, udir)
+    sql = await user_sql_allowed(rt)
+    reg = await asyncio.to_thread(build, BUILTIN_DIR, udir, user_sql_allowed=sql)
     install(reg)
     log.info(
         "Loaded %d templates (%d built-in, %d user, %d errors)",
@@ -142,6 +143,21 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
             },
         )
     return reg
+
+
+async def user_sql_allowed(rt: Runtime) -> bool:
+    """[infra-F0] The setting `infra_user_sql_allowed` (False when it cannot be read)."""
+    maker = getattr(rt, "sessionmaker", None)
+    if maker is None:
+        return False
+    try:
+        from netmon.services import settings as settings_svc
+
+        async with maker() as session:
+            return bool(await settings_svc.get(session, "infra_user_sql_allowed"))
+    except Exception:  # noqa: BLE001 - a reload never fails for this
+        log.warning("Cannot read infra_user_sql_allowed; user SQL stays off for this load")
+        return False
 
 
 def _iso(dt: datetime) -> str:

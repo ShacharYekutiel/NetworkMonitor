@@ -66,6 +66,8 @@ class KindSpec:
     session_factory: Callable[[], Any]  # → SourceSession
     harness_only: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # [F0-04b] one line for the safety summary's `reads[].what` from the normalised fields
+    describe: Callable[[Mapping[str, Any]], str] | None = None
 
     async def execute(self, session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return await self.executor(session, q, ctx)

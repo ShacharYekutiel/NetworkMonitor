@@ -184,6 +184,19 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     )
 
 
+def describe(fields: Mapping[str, Any]) -> str:
+    """Safety summary line: `HTTP GET :8080/api/about (version, edition)` (the host is always
+    the bound device)."""
+    port = fields.get("port")
+    if isinstance(port, Mapping):
+        port_text = f":{{param: {port.get('param')}}}"
+    else:
+        port_text = f":{port}" if port else ""
+    names = ", ".join(str(e.get("field")) for e in fields.get("extract") or [])
+    scheme = str(fields.get("scheme") or "https").upper()
+    return f"{scheme} GET {port_text}{fields.get('path')} ({names})"
+
+
 def substitute_path(path: str, params: Mapping[str, Any]) -> str:
     """Put param values into the `{param: key}` segments, percent-encoded as one path segment
     (a value can never add a segment, a query or another host). Used by the binding resolver."""

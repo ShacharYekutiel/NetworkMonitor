@@ -1335,3 +1335,41 @@ def substitute_refs(obj: Any, params: Mapping[str, Any]) -> Any:
     if isinstance(obj, list):
         return [substitute_refs(v, params) for v in obj]
     return obj
+
+
+# ------------------------------------------------------------------ import (F0-04b)
+IMPORT_SOURCE = "user"  # an imported file is a user file (community files too)
+
+
+def content_digest(content: str) -> str:
+    """The import digest: SHA-256 of the file text (UTF-8) as uploaded."""
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def check_import(
+    file_name: str, content: str, *, user_sql_allowed: bool = False
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Validate an uploaded template file exactly as the loader would validate it in the user
+    directory. Returns (normalised template, []) or (None, [TemplateLoadError])."""
+    suffix = ""
+    if "." in file_name:
+        suffix = "." + file_name.rsplit(".", 1)[1].lower()
+    stem = file_name[: -len(suffix)] if suffix else file_name
+    tid: str | None = None
+    try:
+        if suffix not in lib.EXTENSIONS:
+            raise TemplateError("", "invalid value: the file name must end in .yaml, .yml or .json")
+        if len(content.encode("utf-8")) > lib.MAX_FILE_BYTES:
+            raise TemplateError("", f"file too large (max {lib.MAX_FILE_BYTES // 1024} KiB)")
+        data = lib.parse_text(content.removeprefix("\ufeff"), suffix)
+        if isinstance(data, dict) and isinstance(data.get("id"), str):
+            tid = data["id"]
+        ctx = LoadContext(source=IMPORT_SOURCE, user_sql_allowed=user_sql_allowed)
+        return lib.validate_template(data, stem, ctx), []
+    except TemplateError as exc:
+        return None, [lib._error(IMPORT_SOURCE, file_name, tid, exc.path, exc.message)]
+    except RecursionError:
+        kind = "JSON" if suffix == ".json" else "YAML"
+        return None, [
+            lib._error(IMPORT_SOURCE, file_name, tid, "", f"invalid {kind}: nesting too deep")
+        ]

@@ -34,6 +34,7 @@ REGISTRY: dict[str, KindSpec] = {
         deny_checks=(denylist.HTTP_HEADERS,),
         executor=http_get.execute,
         session_factory=http_get.HttpSession,
+        describe=http_get.describe,
     ),
     "synthetic": KindSpec(
         kind="synthetic",

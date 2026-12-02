@@ -43,6 +43,11 @@ DASHBOARD_LIMITS: dict[str, tuple[int, int, int]] = {
 TEAMS_SETTINGS: dict[str, tuple[int, int, int]] = {
     "teams_ldap_max_groups_per_login": (50, 1, 1000),
 }
+# [infra-F0] boolean settings of data-model § [infra-F0] Settings keys, registered by the task
+# that reads them: key -> default
+INFRA_FLAGS: dict[str, bool] = {
+    "infra_user_sql_allowed": False,  # F0-04a/b: user-written SQL in templates (protection)
+}
 
 DEFAULTS: dict[str, Any] = {
     "smtp": {
@@ -169,6 +174,7 @@ DEFAULTS: dict[str, Any] = {
     "notification_log_unmatched": True,
     **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
     **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
+    **INFRA_FLAGS,  # [infra-F0]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -307,6 +313,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
         **{k: values[k] for k in DASHBOARD_LIMITS},  # [dash-D1]
         **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
+        **{k: bool(values[k]) for k in INFRA_FLAGS},  # [infra-F0]
     }
 
 
