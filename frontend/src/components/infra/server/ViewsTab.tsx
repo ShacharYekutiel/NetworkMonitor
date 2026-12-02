@@ -1,20 +1,93 @@
 // [infra-F0] F0-F1: the Views tab — every view of every binding of the device as a table (cards on
 // a phone), with search and cursor paging; address columns stay left-to-right.
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { infraApi, qkInfra, type Binding, type ViewPage } from '../../../api/infra';
+import {
+  infraApi,
+  qkInfra,
+  type Binding,
+  type ServiceTemplateDetail,
+  type ViewPage,
+} from '../../../api/infra';
 import { useMinWidth } from '../../../hooks/media';
 import { useInfraT } from '../../../i18n/infra';
-import { StatusDot } from '../../dash/widgets/common';
+import { formatNumber, formatValue } from '../../../lib/format';
+import { StatusBadge } from '../../Status';
+import { Since, StatusDot } from '../../dash/widgets/common';
 import { l10n } from '../../dash/widgetUtil';
+import { useNow } from '../../home/blocks/shared';
 import { Button, Card, Empty, ErrorBox, Input, Loading, td, th } from '../../ui';
 import { useBindings } from './ServerStrips';
 
-function Cell({ v, address }: { v: string | number | boolean | null; address: boolean }) {
+const ROW_STATUSES = new Set(['up', 'warning', 'down', 'unreachable', 'unknown', 'paused']);
+
+/**
+ * The declared units of a view's `channel.<k>` columns: the channel's `unit` in the template's
+ * definition (the view's set's sensor, else a template sensor or rollup with that channel key).
+ * `ViewColumn` carries no unit (api.md § [infra-F0] Types), so the normalised template
+ * (`GET /api/device-templates/{id}`, viewer) is the source.
+ */
+export function viewUnits(
+  t: ServiceTemplateDetail | undefined,
+  view: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!t) return out;
+  const v = t.views?.find((x) => x.id === view);
+  const setSensor = t.instance_sets?.find((x) => x.id === v?.set)?.sensor;
+  const others = [...(t.sensors ?? []), ...(t.rollups ?? [])];
+  for (const chs of [setSensor?.channels, ...others.map((x) => x.channels)]) {
+    for (const c of chs ?? []) {
+      const field = `channel.${c.key}`;
+      if (!(field in out) && typeof c.unit === 'string') out[field] = c.unit;
+    }
+  }
+  return out;
+}
+
+/** Units of a view's channel columns; none on a kiosk (it has no session for the template endpoint). */
+export function useViewUnits(
+  template: string,
+  view: string,
+  enabled: boolean,
+): Record<string, string> {
+  const q = useQuery({
+    queryKey: ['infra', 'template', template],
+    queryFn: () => infraApi.template(template),
+    enabled: enabled && !!template,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  return useMemo(() => viewUnits(q.data, view), [q.data, view]);
+}
+
+function Cell({
+  field,
+  v,
+  address,
+  unit,
+  now,
+}: {
+  field: string;
+  v: string | number | boolean | null;
+  address: boolean;
+  unit: string | undefined;
+  now: number;
+}) {
   if (v === null || v === undefined) return <span className="text-ink-subtle">—</span>;
+  // the row's sensor status as the product's badge (glyph + localised word), never the raw word
+  if (field === 'status' && typeof v === 'string' && ROW_STATUSES.has(v))
+    return <StatusBadge status={v} />;
+  if (field === 'since' && typeof v === 'string') return <Since iso={v} now={now} />;
+  if (typeof v === 'number')
+    return (
+      <bdi dir="ltr" className="num">
+        {unit !== undefined ? formatValue(v, unit) : formatNumber(v)}
+      </bdi>
+    );
   const text = typeof v === 'boolean' ? (v ? '✓' : '✗') : String(v);
-  return address || typeof v === 'number' ? (
+  return address ? (
     <bdi dir="ltr" className="num">
       {text}
     </bdi>
@@ -23,53 +96,76 @@ function Cell({ v, address }: { v: string | number | boolean | null; address: bo
   );
 }
 
-
 /** The rows of a ViewPage: a table, or cards on a phone (also the dashboard `table` widget over a view). */
-export function ViewPageRows({ p, phone, kiosk }: { p: ViewPage; phone: boolean; kiosk?: boolean }) {
+export function ViewPageRows({
+  p,
+  phone,
+  kiosk,
+}: {
+  p: ViewPage;
+  phone: boolean;
+  kiosk?: boolean;
+}) {
   const { i18n } = useTranslation();
-  void kiosk;
+  const units = useViewUnits(p.template, p.view, !kiosk);
+  const now = useNow(1000);
   return phone ? (
-          <ul className="m-0 grid list-none gap-2 p-0">
-            {p.rows.map((r) => (
-              <li key={r.instance_id} className="rounded-lg bg-chip px-3 py-2" data-testid="view-card">
-                {p.columns.map((c, i) => (
-                  <div key={c.field} className={i === 0 ? 'flex items-center gap-2 font-medium' : 'flex gap-2 text-[13px]'}>
-                    {i === 0 && r.status && <StatusDot status={r.status} />}
-                    {i > 0 && <span className="text-ink-subtle">{l10n(c.title, i18n.language)}</span>}
-                    <Cell v={r.cells[c.field]} address={c.address} />
-                  </div>
-                ))}
-              </li>
+    <ul className="m-0 grid list-none gap-2 p-0">
+      {p.rows.map((r) => (
+        <li key={r.instance_id} className="rounded-lg bg-chip px-3 py-2" data-testid="view-card">
+          {p.columns.map((c, i) => (
+            <div
+              key={c.field}
+              className={i === 0 ? 'flex items-center gap-2 font-medium' : 'flex gap-2 text-[13px]'}
+            >
+              {i === 0 && r.status && <StatusDot status={r.status} />}
+              {i > 0 && <span className="text-ink-subtle">{l10n(c.title, i18n.language)}</span>}
+              <Cell
+                field={c.field}
+                v={r.cells[c.field]}
+                address={c.address}
+                unit={units[c.field]}
+                now={now}
+              />
+            </div>
+          ))}
+        </li>
+      ))}
+    </ul>
+  ) : (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[13.5px]">
+        <thead>
+          <tr>
+            <th className={th} />
+            {p.columns.map((c) => (
+              <th key={c.field} className={th}>
+                {l10n(c.title, i18n.language)}
+              </th>
             ))}
-          </ul>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-[13.5px]">
-              <thead>
-                <tr>
-                  <th className={th} />
-                  {p.columns.map((c) => (
-                    <th key={c.field} className={th}>
-                      {l10n(c.title, i18n.language)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {p.rows.map((r) => (
-                  <tr key={r.instance_id} data-testid="view-row">
-                    <td className={td}>{r.status && <StatusDot status={r.status} />}</td>
-                    {p.columns.map((c) => (
-                      <td key={c.field} className={td}>
-                        <Cell v={r.cells[c.field]} address={c.address} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
+          </tr>
+        </thead>
+        <tbody>
+          {p.rows.map((r) => (
+            <tr key={r.instance_id} data-testid="view-row">
+              <td className={td}>{r.status && <StatusDot status={r.status} />}</td>
+              {p.columns.map((c) => (
+                <td key={c.field} className={td}>
+                  <Cell
+                    field={c.field}
+                    v={r.cells[c.field]}
+                    address={c.address}
+                    unit={units[c.field]}
+                    now={now}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export function ViewTable({ binding, view }: { binding: Binding; view: string }) {
@@ -116,10 +212,18 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
             </span>
             {(p.prev_cursor || p.next_cursor) && (
               <span className="flex gap-2">
-                <Button size="sm" disabled={!p.prev_cursor} onClick={() => setCursor(p.prev_cursor)}>
+                <Button
+                  size="sm"
+                  disabled={!p.prev_cursor}
+                  onClick={() => setCursor(p.prev_cursor)}
+                >
                   {ti('f0.views.prev')}
                 </Button>
-                <Button size="sm" disabled={!p.next_cursor} onClick={() => setCursor(p.next_cursor)}>
+                <Button
+                  size="sm"
+                  disabled={!p.next_cursor}
+                  onClick={() => setCursor(p.next_cursor)}
+                >
                   {ti('f0.views.next')}
                 </Button>
               </span>
@@ -140,7 +244,9 @@ export function ViewsTab({ deviceId }: { deviceId: number }) {
   if (!items.length) return <Empty>{ti('f0.views.none')}</Empty>;
   return (
     <div className="grid gap-4" data-testid="views-tab">
-      {items.flatMap((x) => x.view_ids.map((v) => <ViewTable key={`${x.id}/${v}`} binding={x} view={v} />))}
+      {items.flatMap((x) =>
+        x.view_ids.map((v) => <ViewTable key={`${x.id}/${v}`} binding={x} view={v} />),
+      )}
     </div>
   );
 }

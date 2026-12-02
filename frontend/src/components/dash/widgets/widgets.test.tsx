@@ -84,13 +84,41 @@ describe('[dash-D1] value / gauge / text', () => {
     show(
       <DashWidgetView
         widget={w}
-        result={ok(valuePayload({ value: null }))}
+        result={ok(valuePayload({ value: null, status: 'unknown' }))}
         ctx={ctx({ kiosk: true })}
       />,
     );
-    expect((await screen.findByTestId('value-text')).textContent).toBe('No value yet');
+    const v = await screen.findByTestId('value-text');
+    expect(v.textContent).toBe('No value yet');
+    // no status colour for a missing value
+    expect(v.className).toContain('text-ink-subtle');
     expect(screen.queryByTestId('value-sparkline')).toBeNull();
     expect(screen.queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('value: a status channel (no number, a status) shows the status, localised (he / en)', async () => {
+    const w = mkWidget('w1', 'value', 0, 0, 3, 2, { options: { sparkline: false } });
+    const payload = ok(
+      valuePayload({ key: 'state', name: 'State', unit: '', value: null, status: 'up' }),
+    );
+    const { unmount } = show(<DashWidgetView widget={w} result={payload} ctx={ctx()} />);
+    const s = await screen.findByTestId('value-status');
+    expect(s.textContent).toBe('Up');
+    expect(s.className).toContain('text-status-up');
+    expect(s.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByTestId('value-text')).toBeNull();
+    expect(screen.queryByText('No value yet')).toBeNull();
+    unmount();
+    await i18n.changeLanguage('he');
+    show(
+      <DashWidgetView
+        widget={w}
+        result={ok(valuePayload({ value: null, status: 'down' }))}
+        ctx={ctx()}
+      />,
+    );
+    expect((await screen.findByTestId('value-status')).textContent).toBe(i18n.t('status.down'));
+    await i18n.changeLanguage('en');
   });
 
   it('gauge: bands, the value, left to right in Hebrew too', async () => {

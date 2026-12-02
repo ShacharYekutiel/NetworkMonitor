@@ -46,7 +46,8 @@ export function StatusDot({ status, className }: { status: Status; className?: s
         aria-hidden="true"
         title={t(`status.${status}`)}
         className={cx(
-          'h-2.5 w-2.5 shrink-0 rounded-full',
+          // inline-block: in a table cell (not a flex row) an inline span has no size
+          'inline-block h-2.5 w-2.5 shrink-0 rounded-full',
           statusClass(status, STATUS_DOT),
           className,
         )}

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import type { DashWidget, ValuePayload } from '../../../api/dashboards';
 import { useInfraT } from '../../../i18n/infra';
 import { STATUS_DOT, STATUS_TEXT, statusClass } from '../../../lib/status';
+import { StatusGlyph } from '../../Status';
 import { cx } from '../../ui';
 import { sparkPath, valueText } from '../widgetUtil';
 
@@ -81,21 +82,37 @@ export function ValueWidget({
   data: ValuePayload;
   kiosk?: boolean;
 }) {
+  const { t } = useTranslation();
   const ti = useInfraT();
   const decimals = (widget.options.decimals as number | null | undefined) ?? null;
   const showSpark = widget.options.sparkline !== false;
   const v = data.channel.value;
   const text = valueText(v, data.channel.unit, decimals);
-  const big = (
+  const none = v === null || v === undefined;
+  // A status channel (a template channel with a value map, e.g. `state`) has no number, only its
+  // status: show that status (glyph + word) instead of "No value yet".
+  const statusOnly = none && data.channel.status !== 'unknown';
+  const big = statusOnly ? (
+    <span
+      data-testid="value-status"
+      className={cx(
+        'flex min-w-0 items-center gap-2 text-[clamp(22px,2.6vw,34px)] font-semibold leading-tight',
+        statusClass(data.channel.status, STATUS_TEXT),
+      )}
+    >
+      <StatusGlyph status={data.channel.status} size={26} />
+      <span className="truncate">{t(`status.${data.channel.status}`)}</span>
+    </span>
+  ) : (
     <bdi
       dir="ltr"
       data-testid="value-text"
       className={cx(
         'num block truncate text-[clamp(26px,3vw,40px)] font-semibold leading-tight tracking-[-0.02em]',
-        statusClass(data.channel.status, STATUS_TEXT),
+        none ? 'text-ink-subtle' : statusClass(data.channel.status, STATUS_TEXT),
       )}
     >
-      {v === null || v === undefined ? ti('dash.w.noValue') : text}
+      {none ? ti('dash.w.noValue') : text}
     </bdi>
   );
   return (

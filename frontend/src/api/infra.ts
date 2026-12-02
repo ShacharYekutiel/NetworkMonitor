@@ -19,10 +19,13 @@ export type InfraArea = (typeof INFRA_AREAS)[number];
 /** `Device.infra_kind` (api.md § [infra-F0] Type changes); the shared `Device` type is not widened. */
 export function deviceInfraKind(d: object): InfraKind | null {
   const k = (d as { infra_kind?: unknown }).infra_kind;
-  return typeof k === 'string' && (INFRA_KINDS as readonly string[]).includes(k) ? (k as InfraKind) : null;
+  return typeof k === 'string' && (INFRA_KINDS as readonly string[]).includes(k)
+    ? (k as InfraKind)
+    : null;
 }
 
-export type QueryStatus = 'ok' | 'denied' | 'not_present' | 'unsupported_version' | 'timeout' | 'error';
+export type QueryStatus =
+  'ok' | 'denied' | 'not_present' | 'unsupported_version' | 'timeout' | 'error';
 export type VersionStatus = 'supported' | 'best_effort' | 'newer' | 'unknown';
 
 export type Binding = {
@@ -212,7 +215,11 @@ export type TemplateQueryInfo = {
   kind: string | null;
   source: string;
   variants:
-    | { when: { version: string | null; edition: string | null; platform: string | null }; verified: boolean; kind: string }[]
+    | {
+        when: { version: string | null; edition: string | null; platform: string | null };
+        verified: boolean;
+        kind: string;
+      }[]
     | null;
 };
 /** The [infra-F0] keys of a schema-2 list item, `ServiceTemplateListItem` (schema-1 items carry none). */
@@ -274,57 +281,86 @@ export type ServiceTemplateDetail = {
   name: L10n | string;
   params?: TemplateParam[];
   queries?: TemplateQueryInfo[];
-  sensors?: { id: string; name: L10n | string; query: string }[];
-  instance_sets?: { id: string; name: L10n | string; description?: L10n | string | null; query: string }[];
-  rollups?: { id: string; name: L10n | string; set: string }[];
+  sensors?: { id: string; name: L10n | string; query: string; channels?: TemplateChannel[] }[];
+  instance_sets?: {
+    id: string;
+    name: L10n | string;
+    description?: L10n | string | null;
+    query: string;
+    sensor?: { channels?: TemplateChannel[] } | null;
+  }[];
+  rollups?: { id: string; name: L10n | string; set: string; channels?: TemplateChannel[] }[];
   views?: { id: string; title: L10n | string; set: string }[];
 };
+
+/** A channel of a template sensor / set sensor / rollup: its declared unit (view column units). */
+export type TemplateChannel = { key: string; unit?: string | null };
 
 export type UnbindChoice = 'keep' | 'pause' | 'delete';
 
 export const qkInfra = {
   bindings: (deviceId: number) => ['infra', 'bindings', deviceId] as const,
   collection: (deviceId: number) => ['infra', 'collection', deviceId] as const,
-  view: (bindingId: number, view: string, q: object) => ['infra', 'view', bindingId, view, q] as const,
+  view: (bindingId: number, view: string, q: object) =>
+    ['infra', 'view', bindingId, view, q] as const,
   upgrade: (bindingId: number) => ['infra', 'upgrade', bindingId] as const,
 };
 
 export const infraApi = {
   bindings: (deviceId: number) => api.get<{ items: Binding[] }>(`/devices/${deviceId}/bindings`),
-  previewBinding: (deviceId: number, body: { template_id: string; params: Record<string, unknown> }) =>
-    api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
+  previewBinding: (
+    deviceId: number,
+    body: { template_id: string; params: Record<string, unknown> },
+  ) => api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
   createBinding: (
     deviceId: number,
     body: { template_id: string; params: Record<string, unknown>; infra_kind?: InfraKind | null },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
-  patchBinding: (id: number, body: { state?: 'active' | 'paused'; params?: Record<string, unknown> }) =>
-    api.patch<Binding>(`/bindings/${id}`, body),
+  patchBinding: (
+    id: number,
+    body: { state?: 'active' | 'paused'; params?: Record<string, unknown> },
+  ) => api.patch<Binding>(`/bindings/${id}`, body),
   upgradePreview: (id: number) => api.get<UpgradePreview>(`/bindings/${id}/upgrade`),
   upgrade: (
     id: number,
-    body: { to_version: number; digest: string; take_new_defaults: boolean; params?: Record<string, unknown> },
-  ) =>
-    api.post<Binding>(`/bindings/${id}/upgrade`, body),
+    body: {
+      to_version: number;
+      digest: string;
+      take_new_defaults: boolean;
+      params?: Record<string, unknown>;
+    },
+  ) => api.post<Binding>(`/bindings/${id}/upgrade`, body),
   skipUpgrade: (id: number, version: number) =>
     api.post<Binding>(`/bindings/${id}/upgrade/skip`, { version }),
   unbind: (id: number, sensors: UnbindChoice) => api.del(`/bindings/${id}`, { sensors }),
-  view: (bindingId: number, view: string, q: { cursor?: string | null; limit?: number; q?: string }) =>
-    api.get<ViewPage>(`/bindings/${bindingId}/views/${encodeURIComponent(view)}`, q),
+  view: (
+    bindingId: number,
+    view: string,
+    q: { cursor?: string | null; limit?: number; q?: string },
+  ) => api.get<ViewPage>(`/bindings/${bindingId}/views/${encodeURIComponent(view)}`, q),
   collection: (deviceId: number) =>
     api.get<{ items: CollectionState[] }>(`/devices/${deviceId}/infra/collection`),
   retryCollection: (deviceId: number, source: string) =>
     api.post<void>(`/devices/${deviceId}/infra/collection/${encodeURIComponent(source)}/retry`),
   templates: () => api.get<{ items: TemplateListInfra[] }>('/device-templates'),
-  template: (id: string) => api.get<ServiceTemplateDetail>(`/device-templates/${encodeURIComponent(id)}`),
+  template: (id: string) =>
+    api.get<ServiceTemplateDetail>(`/device-templates/${encodeURIComponent(id)}`),
   importPreview: (file_name: string, content: string) =>
-    api.post<TemplateImportPreview>('/device-templates/import', { file_name, content, dry_run: true }),
-  importApply: (file_name: string, content: string, digest: string, replace: boolean) =>
-    api.post<{ template: { id: string }; summary: SafetySummary | null }>('/device-templates/import', {
+    api.post<TemplateImportPreview>('/device-templates/import', {
       file_name,
       content,
-      dry_run: false,
-      digest,
-      replace,
+      dry_run: true,
     }),
+  importApply: (file_name: string, content: string, digest: string, replace: boolean) =>
+    api.post<{ template: { id: string }; summary: SafetySummary | null }>(
+      '/device-templates/import',
+      {
+        file_name,
+        content,
+        dry_run: false,
+        digest,
+        replace,
+      },
+    ),
   exportUrl: (id: string) => buildUrl(`/device-templates/${encodeURIComponent(id)}/export`),
 };
