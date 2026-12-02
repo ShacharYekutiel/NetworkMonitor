@@ -58,12 +58,37 @@ from netmon.services.status import load_inventory
 router = APIRouter()
 
 
+# [infra-F0] the five infrastructure area toggles (data-model § [infra-F0] Settings keys)
+INFRA_AREA_FEATURES = (
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+)
+
+
+def _binding_error() -> ApiError:
+    return ApiError(
+        422,
+        "binding_only_sensor_type",
+        "Sensors of this type are created by binding a service template to the device",
+    )
+
+
 @router.get("/api/sensor-types")
-async def sensor_types(_: Viewer) -> dict:
+async def sensor_types(_: Viewer, rt: RT) -> dict:
     from netmon.poller.value_maps import api_value_maps
 
+    # [infra-F0] binding-only types are listed only while an infrastructure area is ON: with
+    # every area OFF the list is exactly today's (they cannot exist then)
+    infra_on = any(rt.features.enabled(f) for f in INFRA_AREA_FEATURES)
     return {
-        "items": [SENSOR_TYPES[t].to_api() for t in SENSOR_TYPES_ORDER],
+        "items": [
+            SENSOR_TYPES[t].to_api()
+            for t in SENSOR_TYPES_ORDER
+            if infra_on or not SENSOR_TYPES[t].binding_only
+        ],
         "value_maps": api_value_maps(),  # [1.3.1] named value maps (texts en/he)
     }
 
@@ -298,6 +323,8 @@ async def check_sensor_egress(type_: str, config: dict[str, Any], host: str | No
 @router.post("/api/sensors", status_code=201)
 async def create_sensor(body: SensorCreate, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     tdef = get_type(body.type)
+    if tdef.binding_only:  # [infra-F0]
+        raise _binding_error()
     device = await session.get(Device, body.device_id)
     if device is None:
         raise validation_error(["body", "device_id"], "device does not exist")
@@ -390,6 +417,13 @@ async def patch_sensor(
             "severity_down",  # [severity]
             "severity_warning",
         }
+    if SENSOR_TYPES[s.type].binding_only and (  # [infra-F0] config / type follow the binding
+        ("type" in fields and body.type is not None and body.type != s.type)
+        or ("config" in fields and body.config is not None and body.config != s.config)
+    ):
+        raise _binding_error()
+    if SENSOR_TYPES[s.type].binding_only:
+        fields = fields - {"config", "type"}  # unchanged values: nothing to apply
     if "type" in fields and body.type is not None and body.type != s.type:
         raise ApiError(400, "invalid_sensor_type", "The sensor type cannot be changed")
     if "config" in fields and body.config is not None:
@@ -749,6 +783,8 @@ def _passive_error() -> ApiError:
 @router.post("/api/sensors/test")
 async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict:
     tdef = get_type(body.type)
+    if tdef.binding_only:  # [infra-F0]
+        raise _binding_error()
     if tdef.passive:
         raise _passive_error()
     cfg = validate_config(tdef.type, body.config)

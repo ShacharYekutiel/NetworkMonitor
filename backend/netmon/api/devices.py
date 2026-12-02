@@ -71,6 +71,7 @@ DEVICE_AUDIT_FIELDS = (
     "alert_grouping_min_sensors",
     "alert_grouping_window_s",
     "alert_grouping_join_max_age_h",
+    "infra_kind",  # [infra-F0]
 )
 
 
@@ -170,6 +171,7 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
         config_backup=body.config_backup,
         config_backup_driver=check_driver(body.config_backup_driver),
         newdev_excluded_ports=list(body.newdev_excluded_ports),
+        infra_kind=body.infra_kind,  # [infra-F0]
     )
     deps.apply_dependency(d, dep)
     if body.event_noise is not None:  # [if-noise]
@@ -282,6 +284,8 @@ async def patch_device(
         d.config_backup_driver = check_driver(body.config_backup_driver)
     if "newdev_excluded_ports" in fields and body.newdev_excluded_ports is not None:
         d.newdev_excluded_ports = list(body.newdev_excluded_ports)
+    if "infra_kind" in fields:  # [infra-F0] null clears
+        d.infra_kind = body.infra_kind
     # [if-noise] overrides; a move to another group changes what the sensors inherit
     noise_changed = moved
     if "event_noise" in fields and body.event_noise is not None:

@@ -269,6 +269,9 @@ def _if_indexes(v: list[int] | None) -> list[int] | None:
     return sorted(set(v))
 
 
+InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]  # [infra-F0]
+
+
 class DeviceCreate(_In):
     group_id: int
     name: str = Field(min_length=1, max_length=128)
@@ -291,6 +294,7 @@ class DeviceCreate(_In):
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] null = a network device
 
     _h = field_validator("host")(lambda cls, v: _host(v))
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
@@ -318,6 +322,7 @@ class DevicePatch(_In):
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
     alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
+    infra_kind: InfraKind | None = None  # [infra-F0] omitted = unchanged, null = clear
 
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
     _nex = field_validator("newdev_excluded_ports")(lambda cls, v: _if_indexes(v))

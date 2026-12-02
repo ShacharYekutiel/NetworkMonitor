@@ -29,8 +29,33 @@ SENSOR_TYPES_ORDER = [
     "port_flap",
     "config_backup",  # [3] passive event sensors
     "new_mac",
+    # [infra-F0] binding-only types, one per source (data-model § [infra-F0] Sensor types):
+    # created only by template bindings, never by POST /api/sensors (append-only list)
+    "win_query",
+    "ssh_query",
+    "exporter",
+    "vsphere",
+    "redfish",
+    "ipmi",
+    "storage_api",
+    "db_query",
+    "app_probe",
 ]
 PASSIVE_TYPES = ("trap", "syslog", "port_flap", "config_backup", "new_mac")
+# [infra-F0] binding-only type -> its source (the collector). A type served by several sources
+# names the first of data-model's table (app_probe: http, synthetic, ldap; win_query: winrm,
+# psrp); the binding's query kind carries the actual source.
+BINDING_ONLY_SOURCES: dict[str, str] = {
+    "win_query": "winrm",
+    "ssh_query": "ssh",
+    "exporter": "exporter",
+    "vsphere": "vsphere",
+    "redfish": "redfish",
+    "ipmi": "ipmi",
+    "storage_api": "storage_api",
+    "db_query": "db",
+    "app_probe": "http",
+}
 AUTO_SENSOR_TYPES = {"ping", "snmp_system", "snmp_cpu", "snmp_memory"}
 
 
@@ -66,6 +91,9 @@ class SensorTypeDef:
     channels: list[ChannelDef] = field(default_factory=list)
     # [2b-3] passive: not scheduled, no measurements, status driven by event conditions
     passive: bool = False
+    # [infra-F0] created only by template bindings; channels come from the binding's snapshot
+    binding_only: bool = False
+    source: str | None = None
 
     def channel(self, key: str) -> ChannelDef | None:
         for ch in self.channels:
@@ -81,6 +109,8 @@ class SensorTypeDef:
             "config_fields": [asdict(f) for f in self.config_fields],
             "channels": [asdict(c) for c in self.channels],
             "passive": self.passive,
+            # [infra-F0] on binding-only types only (a network type's item is unchanged)
+            **({"binding_only": True, "source": self.source} if self.binding_only else {}),
         }
 
 
@@ -255,6 +285,11 @@ SENSOR_TYPES: dict[str, SensorTypeDef] = {
         t: SensorTypeDef(t, False, "active", [], [ChannelDef("active", "#")], passive=True)
         for t in PASSIVE_TYPES
     },
+    # [infra-F0] no fixed config fields or channels: both come from the binding's snapshot
+    **{
+        t: SensorTypeDef(t, False, "", [], [], binding_only=True, source=src)
+        for t, src in BINDING_ONLY_SOURCES.items()
+    },
 }
 
 # [2b-2] optional keys that are stored only when given (absent = the default); keeps the
@@ -266,6 +301,11 @@ OID_RE = re.compile(r"^\.?[0-2](\.\d+){1,127}$")
 
 def normalize_oid(v: str) -> str:
     return v.strip().lstrip(".")
+
+
+def is_binding_only(type_: str) -> bool:
+    """[infra-F0] types created only by template bindings."""
+    return type_ in BINDING_ONLY_SOURCES
 
 
 def is_passive(type_: str) -> bool:
@@ -578,6 +618,16 @@ DEFAULT_NAMES = {
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",  # [3]
     "new_mac": "New devices",
+    # [infra-F0] binding-only (the binding names its sensors; these are fallbacks)
+    "win_query": "Windows",
+    "ssh_query": "SSH",
+    "exporter": "Exporter",
+    "vsphere": "vSphere",
+    "redfish": "Redfish",
+    "ipmi": "IPMI",
+    "storage_api": "Storage",
+    "db_query": "Database",
+    "app_probe": "Application",
 }
 
 

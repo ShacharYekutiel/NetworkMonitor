@@ -300,7 +300,12 @@ def _sensor_entry(e: dict[str, Any], path: str) -> dict[str, Any]:
 
     _keys(e, path, SENSOR_KEYS, ("kind", "type", "name"))
     type_ = e["type"]
-    if not isinstance(type_, str) or type_ not in SENSOR_TYPES or SENSOR_TYPES[type_].passive:
+    if (
+        not isinstance(type_, str)
+        or type_ not in SENSOR_TYPES
+        or SENSOR_TYPES[type_].passive
+        or SENSOR_TYPES[type_].binding_only  # [infra-F0] same message as before F0
+    ):
         # [2b-3] passive event sensors are never created by templates
         raise TemplateError(_join(path, "type"), f"unknown sensor type: {type_}")
     name = _l10n(e["name"], _join(path, "name"), 1, 128)

@@ -20,6 +20,14 @@ from netmon.models.discovery import (
     DiscoveryResult,
     DiscoveryScan,
 )
+from netmon.models.infra import (  # [infra-F0]
+    InfraCollectionState,
+    InfraCredentialBackoff,
+    InfraInstance,
+    InfraInstanceSet,
+    NodeCredential,
+    TemplateBinding,
+)
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
@@ -48,14 +56,20 @@ __all__ = [
     "DiscoveryScan",
     "Event",
     "Group",
+    "InfraCollectionState",
+    "InfraCredentialBackoff",
+    "InfraInstance",
+    "InfraInstanceSet",
     "KioskScreenDashboard",
     "MaintenanceWindow",
+    "NodeCredential",
     "NotificationChannel",
     "Sensor",
     "SensorChannel",
     "Setting",
     "Team",
     "TeamMember",
+    "TemplateBinding",
     "TopologyLayout",
     "TopologyLink",
     "TopologyNeighbor",

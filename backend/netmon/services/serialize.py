@@ -189,6 +189,8 @@ def device_out(
         "host": d.host,
         "description": d.description,
         "enabled": d.enabled,
+        # [infra-F0] only on infrastructure devices: a network device's object is unchanged
+        **({"infra_kind": d.infra_kind} if getattr(d, "infra_kind", None) else {}),
         "snmp_credentials": snmp_out(_own_creds("snmp", "device", d, inv), "device", d.id),
         **credential_modes_out("device", d, inv),  # [profiles]
         "effective_snmp_source": source,
@@ -376,6 +378,13 @@ def sensor_out(
         "type": s.type,
         "config": public_config(s.type, s.config, reveal_secrets),
         "interval_s": s.interval_s,
+        # [infra-F0] binding sensors only (a network sensor's object is unchanged): the binding
+        # it belongs to (filled by F0-07a) and the interval used while degraded (F0-09)
+        **(
+            {"binding": None, "stretched_interval_s": None}
+            if tdef is not None and tdef.binding_only
+            else {}
+        ),
         "enabled": s.enabled,
         "status": s.status,
         "status_message": s.status_message,
