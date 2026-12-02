@@ -105,9 +105,17 @@ for (const [lang, width] of [['en', 1280], ['he', 1280], ['en', 390], ['he', 390
     // no horizontal page scroll
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     if (width === 390) {
-      // one column in reading order
-      const xs = await page.locator('[data-testid=dash-widget]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
-      for (const x of xs.filter((v) => v > 0)) expect(x).toBeGreaterThan(300);
+      // one column in reading order; adjacent `value` / `gauge` widgets pair up two per row (§ IT.2.6)
+      const boxes = await page.locator('[data-testid=dash-widget]').evaluateAll((els) =>
+        els.map((e) => ({ id: e.getAttribute('data-widget-id'), type: e.getAttribute('data-widget-type'), ...e.getBoundingClientRect().toJSON() })),
+      );
+      const shown = boxes.filter((b) => b.width > 0);
+      for (const b of shown.filter((x) => x.type !== 'value' && x.type !== 'gauge')) expect(b.width, `${b.id} full width`).toBeGreaterThan(300);
+      const val = shown.find((b) => b.id === 'val')!;
+      const gau = shown.find((b) => b.id === 'gau')!;
+      expect(Math.round(val.top), 'value and gauge share a row').toBe(Math.round(gau.top));
+      for (const b of [val, gau]) expect(b.width, `${b.id} half width`).toBeGreaterThan(140);
+      expect(val.width + gau.width).toBeLessThan(390);
     }
     await page.context().close();
   });
@@ -166,7 +174,9 @@ for (const lang of ['en', 'he'] as const) {
     await page.keyboard.press('Escape');
     await expect(handle).toHaveAttribute('aria-pressed', 'false');
     await done(page);
-    expect(await layoutOf(d.id, 'k1')).toEqual({ x: 2, y: 1, w: 4, h: 3 });
+    // x + 2, w + 1, h + 1; the ArrowDown is undone by the vertical compaction after every move (§ IT.2.6
+    // moveTo -> compactUp): nothing is above k1 at x 2..5, so it floats back to row 0
+    expect(await layoutOf(d.id, 'k1')).toEqual({ x: 2, y: 0, w: 4, h: 3 });
     expect(await layoutOf(d.id, 'k2'), 'the other widget is untouched (no overlap)').toEqual({ x: 6, y: 0, w: 3, h: 2 });
     await page.context().close();
   });

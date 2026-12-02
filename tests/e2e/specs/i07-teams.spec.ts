@@ -46,13 +46,14 @@ test.afterAll(async ({ browser }) => {
     await restoreAccount(p, state);
     await ctx.close();
   }
+  // toggles first: complete AD settings are required only while the `ldap` feature is ON
+  await setFeatures(admin, was);
   // the stored bind password is write-only: put the earlier settings back without it (kept when null)
   if (ldapWas) {
     const { bind_password_set: _s, bind_password_unreadable: _u, ...rest } = ldapWas;
     // secret fields: null keeps the stored value, "" clears it (api.md § Secret fields)
     await admin.put('/api/settings', { ldap: { ...rest, bind_password: ldapWas.bind_password_set ? null : '' } });
   }
-  await setFeatures(admin, was);
 });
 
 async function adminPage(browser: Browser, width: number) {
@@ -78,10 +79,17 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     const t = ((await admin.get('/api/teams')).items as any[]).find((x) => x.name === name);
     teams.push(t.id);
     expect(t).toMatchObject({ source: 'local', directory_ref: null, member_count: 0 });
-    await admin.put(`/api/teams/${t.id}/members`, { user_ids: [viewer!.id] });
-    await page.reload();
+    // local team: the members dialog is a user picker (T-F1); member-row lists only directory members
     await page.getByTestId('team-row').filter({ hasText: name }).click();
-    await expect(page.getByTestId('member-row').filter({ hasText: viewer!.username })).toBeVisible();
+    const pick = page.getByRole('dialog').getByRole('checkbox', { name: viewer!.username });
+    await expect(pick).not.toBeChecked();
+    await pick.check();
+    await page.getByTestId('members-save').click();
+    await expect.poll(async () => (await admin.get(`/api/teams/${t.id}/members`)).items.map((m: any) => m.user_id)).toEqual([viewer!.id]);
+    await page.reload();
+    await expect(page.getByTestId('team-row').filter({ hasText: name })).toContainText(tr('infra.teams.members', { count: 1 }, lang));
+    await page.getByTestId('team-row').filter({ hasText: name }).click();
+    await expect(page.getByRole('dialog').getByRole('checkbox', { name: viewer!.username })).toBeChecked();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no sideways scroll').toBe(true);
     await page.context().close();
   });
