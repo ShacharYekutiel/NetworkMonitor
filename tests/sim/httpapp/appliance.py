@@ -452,6 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     app.daemon_threads = True
     if args.cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # no TLS 1.0 / 1.1 (CodeQL)
         ctx.load_cert_chain(args.cert, args.key)
         app.socket = ctx.wrap_socket(app.socket, server_side=True)
     ctl = ThreadingHTTPServer(("127.0.0.1", args.control_port), Control)

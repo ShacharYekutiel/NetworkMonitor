@@ -4,6 +4,7 @@
 // OFF-is-today and Overview-parity specs compare the UI against (structure, texts, counts, order).
 import { expect, type Page } from '@playwright/test';
 import { execSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync as mkdirSync2, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { Api, HTTP_TARGET_URL, defaultGroupId, getPrefs, setPrefs, uid } from './helpers';
@@ -97,7 +98,7 @@ export function tr(key: string, vars: Record<string, unknown> = {}, lang: 'en' |
 // ---------------------------------------------------------------- API helpers (dashboards, teams, users)
 export async function createUser(api: Api, role: 'admin' | 'viewer', prefix = 'qai'): Promise<{ id: number; username: string; password: string }> {
   const username = `${prefix}${uid('u').replace(/[^a-z0-9]/gi, '').slice(-10)}`.toLowerCase();
-  const password = 'Infra-pass-1x';
+  const password = `Infra-${randomBytes(9).toString('base64url')}-1x`; // node:crypto (CodeQL insecure randomness)
   const u = await api.post('/api/users', { username, password, role, email: null, language: 'en' });
   return { id: u.id ?? u.user?.id, username, password };
 }
