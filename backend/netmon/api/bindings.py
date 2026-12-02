@@ -19,14 +19,16 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
+from netmon.api.errors import ApiError, validation_error
 from netmon.infra.bindings import preview as pv
 from netmon.infra.bindings import resolve
 from netmon.infra.bindings import service as svc
+from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.kinds import synthetic
 from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
-from netmon.schemas.infra import BindingCreate, BindingPatch
+from netmon.schemas.infra import BindingCreate, BindingPatch, UpgradeApply, UpgradeSkip
 from netmon.services import audit
 from netmon.services.retention import delete_sensor_measurements
 from netmon.services.sensors import set_sensor_status
@@ -343,3 +345,105 @@ async def delete_binding(
     rt.config_changed("binding", binding_id, "deleted")
     rt.config_changed("device", device.id, "updated")
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- [F0-07b] upgrades
+def _no_upgrade() -> ApiError:
+    return ApiError(404, "not_found", "No newer version of this template")
+
+
+async def _newer(b: TemplateBinding) -> dict[str, Any]:
+    t = svc.registry_template(b.template_id)
+    if t is None or int(t["version"]) <= b.template_version:
+        raise _no_upgrade()
+    return t
+
+
+@router.get("/api/bindings/{binding_id}/upgrade")
+async def upgrade_preview(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    b = await _binding(session, rt, binding_id)
+    t = await _newer(b)
+    pv, _snap = up.preview(b, await svc.binding_sensors(session, b.id), t)
+    return pv
+
+
+@router.post("/api/bindings/{binding_id}/upgrade")
+async def upgrade_apply(
+    binding_id: int, body: UpgradeApply, user: Admin, rt: RT, session: DB, actx: Audit
+) -> dict[str, Any]:
+    lang = user.language if user.language in ("en", "he") else "en"
+    b = await _binding(session, rt, binding_id)
+    t = svc.registry_template(b.template_id)
+    if (
+        t is None
+        or int(t["version"]) != body.to_version
+        or up.schema2.template_digest(t) != body.digest
+    ):
+        raise svc.upgrade_stale()
+    if int(t["version"]) <= b.template_version:
+        raise _no_upgrade()
+    frm = b.template_version
+    res = await svc.apply_upgrade(session, rt, b, t, body.take_new_defaults, lang)
+    device = await svc.device_or_404(session, b.device_id)
+    await audit.record(
+        session,
+        actx,
+        "binding.upgrade",
+        _entity(b, device.name),
+        {
+            "template_version": [frm, b.template_version],
+            "take_new_defaults": [None, body.take_new_defaults],
+        },
+    )
+    out = await svc.binding_out(session, rt, b)
+    await session.commit()
+    from netmon.services import events as events_svc
+
+    events_svc.published(rt, res["events"])
+    rt.config_changed("binding", b.id, "updated")
+    rt.config_changed("device", b.device_id, "updated")
+    svc.collector_changed(rt, b.id)
+    return out
+
+
+@router.post("/api/bindings/{binding_id}/upgrade/skip")
+async def upgrade_skip(
+    binding_id: int, body: UpgradeSkip, _: Admin, rt: RT, session: DB, actx: Audit
+) -> dict[str, Any]:
+    b = await _binding(session, rt, binding_id)
+    if body.version <= b.template_version:
+        raise validation_error(["body", "version"], "must be newer than the bound version")
+    before = b.skipped_version
+    b.skipped_version = body.version
+    device = await svc.device_or_404(session, b.device_id)
+    await audit.record(
+        session,
+        actx,
+        "binding.update",
+        _entity(b, device.name),
+        {"skipped_version": [before, body.version]},
+    )
+    await session.flush()
+    out = await svc.binding_out(session, rt, b)
+    await session.commit()
+    rt.config_changed("binding", b.id, "updated")
+    return out
+
+
+@router.post("/api/bindings/{binding_id}/probe-version")
+async def probe_version(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    b = await _binding(session, rt, binding_id)
+    device = await svc.device_or_404(session, b.device_id)
+    snap = b.resolved
+    probe = await _probe(session, device, snap)
+    b = await _binding(session, rt, binding_id)
+    events = await svc.probe_and_store(session, rt, b, probe)
+    await session.flush()
+    out = await svc.binding_out(session, rt, b)
+    await session.commit()
+    from netmon.services import events as events_svc
+
+    events_svc.published(rt, events)
+    rt.config_changed("binding", b.id, "updated")
+    svc.collector_changed(rt, b.id)
+    return out

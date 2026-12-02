@@ -58,6 +58,7 @@ STRETCH_FACTOR = {"degraded": 2, "overloaded": 4}
 JOB_DEADLINE_MAX_S = 600.0  # a job never runs longer than this (sum of its query timeouts)
 IDLE_SESSION_S = 300.0  # an unused open session is closed after this
 LAG_SAMPLES = 2000
+NOT_PRESENT_PROBE_DELAY_S = 60.0  # a not_present answer re-detects the version this soon
 RELOAD_S = 60.0  # the plan is re-read this often (and at once on a binding change)
 
 
@@ -96,6 +97,10 @@ SETTINGS: dict[str, SettingDef] = {
     ),
     "infra_query_max_rows": SettingDef(
         lambda rt: 5000, "rows one query may return (protects memory and the write rate)"
+    ),
+    "infra_version_probe_interval_s": SettingDef(
+        lambda rt: 86_400,
+        "how often each binding re-detects the product version (and after a not_present answer)",
     ),
     "infra_unknown_on_collection_failure": SettingDef(
         lambda rt: True,
@@ -141,6 +146,7 @@ class Plan:
     devices: dict[int, DeviceRef] = field(default_factory=dict)
     status_sensors: dict[tuple[int, str], int] = field(default_factory=dict)
     feature_off: dict[int, str] = field(default_factory=dict)  # binding -> feature
+    probes: set[int] = field(default_factory=set)  # bindings whose template has a version probe
 
 
 def _interval(sensors: list[Any], default: int) -> int:
@@ -265,6 +271,7 @@ class InfraCollector:
         self._tasks: set[asyncio.Task[Any]] = set()
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
+        self._probe_due: dict[int, float] = {}  # binding -> next version probe
         self.lag_s: deque[float] = deque(maxlen=LAG_SAMPLES)
         self.jobs_run = 0
         self.queries_run = 0
@@ -428,12 +435,20 @@ class InfraCollector:
                     plan.feature_off[b.id] = feat
                     feature_off_sensors += [(s.id, feat) for s in by_binding.get(b.id, [])]
                     continue
+                if b.resolved["template"].get("version_probe"):
+                    plan.probes.add(b.id)
                 live = [s for s in by_binding.get(b.id, []) if s.enabled]
                 for u in plan_binding(b, live, plan.devices[b.device_id]):
                     plan.units[u.key] = u
         self.plan = plan
         now = self.clock()
         due = {key: self._due.get(key, now) for key in plan.units}
+        interval = float(self.settings.get("infra_version_probe_interval_s") or 86_400)
+        probes = {}
+        for bid in {u.binding_id for u in plan.units.values() if u.binding_id}:
+            if bid in plan.probes:
+                probes[bid] = self._probe_due.get(bid, now + interval)
+        self._probe_due = probes
         self._due = due
         self._heap = [(t, k) for k, t in due.items()]
         heapq.heapify(self._heap)
@@ -559,6 +574,7 @@ class InfraCollector:
                     task = asyncio.create_task(self._run_group(gk, units, due))
                     self._tasks.add(task)
                     task.add_done_callback(self._tasks.discard)
+                self._start_probes()
                 await self.pool.close_idle(IDLE_SESSION_S)
             except Exception:  # noqa: BLE001 - the loop never dies
                 log.exception("Infrastructure collector loop failed")
@@ -567,6 +583,59 @@ class InfraCollector:
                 timeout = max(0.05, min(timeout, self._heap[0][0] - self.clock()))
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
+
+    # ---------------------------------------------------------------- version probes
+    def _start_probes(self, now: float | None = None) -> list[asyncio.Task[Any]]:
+        """Daily (`infra_version_probe_interval_s`) re-detection of each binding's product
+        version, and soon after a query reported `not_present` (data-model § Version
+        detection)."""
+        now = self.clock() if now is None else now
+        interval = float(self.settings.get("infra_version_probe_interval_s") or 86_400)
+        tasks = []
+        for bid, due in list(self._probe_due.items()):
+            if due > now:
+                continue
+            self._probe_due[bid] = now + interval
+            task = asyncio.create_task(self.probe_binding(bid))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+            tasks.append(task)
+        return tasks
+
+    async def probe_binding(self, binding_id: int) -> bool:
+        """Run the version probe of one binding and store it (one `infra_binding_version`
+        event when the version changed). Returns whether the version changed."""
+        from netmon.infra.bindings import preview as pv
+        from netmon.infra.bindings import service as svc
+        from netmon.models import Device
+        from netmon.models.infra import TemplateBinding
+        from netmon.services import events as events_svc
+
+        async with self.rt.sessionmaker() as session:
+            b = await session.get(TemplateBinding, binding_id)
+            if b is None or b.state != "active":
+                return False
+            d = await session.get(Device, b.device_id)
+            if d is None:
+                return False
+            snap = b.resolved
+            runner = pv.Runner(DeviceRef(d.id, d.name, d.host, d.infra_kind), self.exec_ctx())
+            await session.rollback()
+            deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
+            try:
+                probe = await pv.probe_version(snap, runner, deadline, binding_id)
+            finally:
+                await runner.close()
+            b = await session.get(TemplateBinding, binding_id)
+            if b is None:
+                return False
+            events = await svc.probe_and_store(session, self.rt, b, probe)
+            await session.commit()
+        events_svc.published(self.rt, events)
+        if events:
+            self.rt.config_changed("binding", binding_id, "updated")
+            await self.reload()
+        return bool(events)
 
     # ---------------------------------------------------------------- one job
     def build_job(self, gk: tuple[int, str], units: list[Unit]) -> CollectJob:
@@ -620,6 +689,11 @@ class InfraCollector:
             if u is None:
                 continue
             self.cache.put((gk[0], gk[1], u.binding_id, r.query_id), r, u.interval_s)
+            if u.binding_id and r.status == "not_present" and u.binding_id in self._probe_due:
+                # "class / column / path not found": the product may have changed version
+                self._probe_due[u.binding_id] = min(
+                    self._probe_due[u.binding_id], self.clock() + NOT_PRESENT_PROBE_DELAY_S
+                )
             if u.binding_id:
                 self._last.setdefault(u.binding_id, {})[r.query_id] = {
                     "status": r.status,

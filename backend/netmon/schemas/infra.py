@@ -28,3 +28,13 @@ class BindingPatch(_In):
     params: dict[str, Any] | None = None
     state: Literal["active", "paused"] | None = None
     dry_run: bool = False
+
+
+class UpgradeApply(_In):
+    to_version: int = Field(ge=1)
+    digest: str = Field(min_length=64, max_length=64)
+    take_new_defaults: bool = False
+
+
+class UpgradeSkip(_In):
+    version: int = Field(ge=1)

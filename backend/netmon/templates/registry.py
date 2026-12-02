@@ -133,6 +133,7 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
         reg.user_count,
         len(reg.errors),
     )
+    await _after_reload(rt)  # [infra-F0] F0-07b
     if broadcast:
         rt.hub.broadcast(
             "templates.reloaded",
@@ -143,6 +144,20 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
             },
         )
     return reg
+
+
+async def _after_reload(rt: Runtime) -> None:
+    """[infra-F0] `templates_auto_upgrade` (OFF by default): bindings whose new template
+    version only adds things are upgraded now (actor system); never fails a reload."""
+    if getattr(rt, "sessionmaker", None) is None:
+        return
+    try:
+        from netmon.infra.bindings.service import auto_upgrade, infra_on
+
+        if infra_on(rt):
+            await auto_upgrade(rt)
+    except Exception:  # noqa: BLE001
+        log.exception("Automatic template upgrades failed")
 
 
 async def user_sql_allowed(rt: Runtime) -> bool:

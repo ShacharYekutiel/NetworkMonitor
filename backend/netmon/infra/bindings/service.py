@@ -487,3 +487,215 @@ def sensor_binding_ref(config: Mapping[str, Any] | None, origin: str | None) -> 
     t = registry.current().service_by_id.get(tid)
     name = t["name"] if t is not None else {"en": tid, "he": tid}
     return {"id": bid, "template_id": tid, "template_name": name}
+
+
+# ------------------------------------------------------------------ [F0-07b] upgrades
+SETTING_DEFAULTS.update(
+    {
+        "templates_auto_upgrade": 0,  # OFF: auto-apply upgrades whose preview only adds
+        "infra_version_probe_interval_s": 86_400,  # product-version re-detection
+    }
+)
+
+
+def upgrade_stale() -> ApiError:
+    return ApiError(
+        409,
+        "upgrade_stale",
+        "The template changed since the upgrade preview: preview it again",
+    )
+
+
+def registry_template(template_id: str) -> dict[str, Any] | None:
+    return registry.current().service_by_id.get(template_id)
+
+
+def rechoose(b: TemplateBinding, snap: Mapping[str, Any]) -> None:
+    """Variant choice of `snap` for the binding's stored detected version and facts."""
+    from netmon.infra.bindings import version as ver
+
+    probe = snap["template"].get("version_probe") or {}
+    parsed = None
+    if b.detected_version:
+        parsed, _ = ver.parse_detected(b.detected_version, probe.get("parse", "dotted"))
+    status = ver.version_status(snap["template"], parsed)
+    b.version_status = status
+    b.variant_choice = ver.choose_variants(
+        snap.get("queries") or [], parsed, b.detected_facts, status
+    )
+
+
+async def apply_upgrade(
+    session: Any,
+    rt: Any,
+    b: TemplateBinding,
+    template: Mapping[str, Any],
+    take_new_defaults: bool,
+    lang: str,
+) -> dict[str, Any]:
+    """Apply the upgrade to `template` (the registry's version). Sensors are never deleted:
+    new ones are created, unfed ones paused; thresholds the user edited are kept unless
+    `take_new_defaults`. Returns the preview that was applied and the events to publish
+    (`{"preview", "events"}`)."""
+    from netmon.infra.bindings import upgrade as up
+    from netmon.services.sensors import set_sensor_status
+
+    device = await device_or_404(session, b.device_id)
+    sensors = await binding_sensors(session, b.id)
+    pv, snap = up.preview(b, sensors, template)
+    old_defs = {**up._by_id(b.resolved.get("sensors")), **up._by_id(b.resolved.get("rollups"))}  # noqa: SLF001
+    new_defs = {**up._by_id(snap.get("sensors")), **up._by_id(snap.get("rollups"))}  # noqa: SLF001
+    unfed = set(pv["sensors_unfed"])
+    in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(device.id)
+    events = []
+    removed_sets = {s["id"] for s in b.resolved.get("instance_sets") or []} - {
+        s["id"] for s in snap.get("instance_sets") or []
+    }
+    for s in sensors:
+        cfg = s.config or {}
+        key = cfg.get("sensor") or cfg.get("rollup")
+        if (key and (key in unfed or key not in new_defs)) or cfg.get("set") in removed_sets:
+            if s.enabled:
+                s.enabled = False
+                ev = await set_sensor_status(
+                    session,
+                    s,
+                    device,
+                    "paused",
+                    f"No longer fed by {b.template_id} version {template['version']}",
+                    in_maintenance=in_maint,
+                )
+                if ev is not None:
+                    events.append(ev)
+            continue
+        if not key:
+            continue
+        nd, od = new_defs[key], old_defs.get(key) or {}
+        rows = {c.key: c for c in s.channels}
+        och = {c["key"]: c for c in od.get("channels") or []}
+        for c in nd.get("channels") or []:
+            row = rows.get(c["key"])
+            if row is None:
+                s.channels.append(_channels([c])[0])
+                continue
+            row.unit = str(c.get("unit") or "")[:16]
+            prev = och.get(c["key"])
+            edited = prev is not None and any(getattr(row, x) != prev.get(x) for x in BOUNDS)
+            if take_new_defaults or not edited:
+                for x in BOUNDS:
+                    setattr(row, x, c.get(x))
+    b.template_version = int(template["version"])
+    b.template_source = "user" if template.get("source") == "user" else "builtin"
+    b.params = snap["params"]
+    b.resolved = snap
+    b.resolved_digest = schema2.template_digest(template)
+    b.skipped_version = None
+    rechoose(b, snap)
+    added = set(pv["sensors_added"])
+    new_sensors = [
+        s
+        for s in build_binding_sensors(b, snap, lang, device.enabled)
+        if ((s.config or {}).get("sensor") or (s.config or {}).get("rollup")) in added
+    ]
+    session.add_all(new_sensors)
+    if removed_sets:
+        from sqlalchemy import delete
+
+        await session.execute(
+            delete(InfraInstanceSet).where(
+                InfraInstanceSet.binding_id == b.id, InfraInstanceSet.set_key.in_(removed_sets)
+            )
+        )
+    if pv["sets_added"]:
+        cap = await setting(session, "infra_set_max_instances")
+        rows_ = [r for r in set_rows(b, snap, cap) if r.set_key in set(pv["sets_added"])]
+        session.add_all(rows_)
+    for src in resolve.sources(snap):
+        if await status_sensor(session, device.id, src) is None:
+            session.add(build_status_sensor(device.id, src, device.enabled))
+    await session.flush()
+    return {"preview": pv, "events": events}
+
+
+async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any) -> list[Any]:
+    """Store a version-probe outcome (`preview.ProbeOutcome`). A detected version different
+    from the stored one re-chooses the variants and writes one `infra_binding_version` event
+    (every sensor kept: keys unchanged, history continues). Returns the events to publish."""
+    from netmon.services import events as events_svc
+    from netmon.services.serialize import now_utc
+
+    old_version, old_choice = b.detected_version, dict(b.variant_choice or {})
+    if probe.result is not None:
+        b.detected_at = now_utc()
+    if probe.text is None and probe.result is not None and probe.result.status != "ok":
+        b.version_status = "unknown" if b.detected_version is None else b.version_status
+        return []
+    b.detected_version = probe.text
+    b.detected_facts = probe.facts
+    b.version_status = probe.status
+    b.variant_choice = dict(probe.variant_choice)
+    if old_version is None or old_version == probe.text:
+        return []
+    switched = sum(1 for k, v in b.variant_choice.items() if old_choice.get(k) != v)
+    device = await device_or_404(session, b.device_id)
+    name = resolve.l10n(b.resolved["template"]["name"], "en")
+    msg = f"{name} on {device.name} is now {probe.text or 'unknown'} (was {old_version})"
+    if switched:
+        msg += f"; {switched} {'query' if switched == 1 else 'queries'} switched variant"
+    ev = await events_svc.add_event(
+        session,
+        "infra_binding_version",
+        msg[:4000],
+        device_id=device.id,
+        device_name=device.name,
+        group_id=device.group_id,
+    )
+    return [ev]
+
+
+async def auto_upgrade(rt: Any) -> int:
+    """`templates_auto_upgrade` ON: apply, as actor `system`, every pending upgrade whose
+    preview only adds (an upgrade that changes or removes anything always waits for the user).
+    Called after a registry reload; returns the number of bindings upgraded."""
+    from netmon.infra.bindings import upgrade as up
+    from netmon.services import audit
+    from netmon.services import events as events_svc
+
+    done = 0
+    async with rt.sessionmaker() as session:
+        if not bool(await setting(session, "templates_auto_upgrade")):
+            return 0
+        ids = [r[0] for r in await session.execute(select(TemplateBinding.id))]
+    for bid in ids:
+        async with rt.sessionmaker() as session:
+            b = await session.get(TemplateBinding, bid)
+            if b is None or upgrade_available(b) is None:
+                continue
+            template = registry_template(b.template_id)
+            if template is None:
+                continue
+            pv, _ = up.preview(b, await binding_sensors(session, b.id), template)
+            if not pv["only_adds"]:
+                continue
+            frm = b.template_version
+            res = await apply_upgrade(session, rt, b, template, False, "en")
+            device = await device_or_404(session, b.device_id)
+            await audit.record(
+                session,
+                audit.AuditCtx.system(rt),
+                "binding.upgrade",
+                audit.entity(
+                    "binding", b.id, f"{b.template_id} on {device.name}", device_id=device.id
+                ),
+                {
+                    "template_version": [frm, b.template_version],
+                    "take_new_defaults": [None, False],
+                    "auto": [None, True],
+                },
+            )
+            await session.commit()
+            events_svc.published(rt, res["events"])
+            rt.config_changed("binding", bid, "updated")
+            collector_changed(rt, bid)
+            done += 1
+    return done
