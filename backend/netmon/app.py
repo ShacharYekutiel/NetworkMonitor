@@ -55,6 +55,9 @@ from netmon.api import (  # [3]
     ws,
 )
 from netmon.api import (
+    dashboards as dashboards_api,  # [dash-D1] D1-B9
+)
+from netmon.api import (
     notification_log as notification_log_api,  # [notif-log]
 )
 from netmon.api import settings as settings_api
@@ -244,6 +247,7 @@ def create_app(
         events.router,
         device_incidents.router,  # [grouping]
         dashboard.router,
+        dashboards_api.router,  # [dash-D1] 409 feature_disabled while OFF
         alerting.router,
         notification_log_api.router,  # [notif-log]
         settings_api.router,

@@ -13,6 +13,7 @@ from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
+from netmon.schemas.infra_settings import InfraSettingsPut  # [dash-D1] D1-B9
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
 from netmon.schemas.noise import (  # noqa: F401 - re-exported
     BulkEventNoiseIn,
@@ -705,6 +706,7 @@ class SettingsPut(
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
     GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
+    InfraSettingsPut,  # [dash-D1] / [teams-T] toggles and dashboard limits (D1-B9)
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)

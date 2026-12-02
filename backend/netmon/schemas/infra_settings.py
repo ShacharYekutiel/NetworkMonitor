@@ -1,0 +1,51 @@
+"""[dash-D1] / [teams-T] D1-B9: the infrastructure keys of `PUT /api/settings`.
+
+`InfraSettingsPut` is mixed into `SettingsPut`. The two toggles are written by the existing feature
+loop of `api/settings.py` (it iterates the feature registry, so `feature_teams_enabled` takes
+effect only once the `teams` feature is registered by T-B2; until then it is ignored exactly as
+today). The [dash-D1] limit keys (data-model § [dash-D1] Limits) are written by `put_limits`, the
+one call in `api/settings.py`. Ranges: `services.settings.DASHBOARD_LIMITS` (one source)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, Field
+
+from netmon.services.settings import DASHBOARD_LIMITS
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+
+def _limit(key: str) -> Any:
+    _default, lo, hi = DASHBOARD_LIMITS[key]
+    return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
+
+
+class InfraSettingsPut(BaseModel):
+    feature_dashboards_enabled: bool | None = None
+    feature_teams_enabled: bool | None = None
+    dashboards_max_per_user: int | None = _limit("dashboards_max_per_user")
+    dashboards_max_per_team: int | None = _limit("dashboards_max_per_team")
+    dashboards_max_widgets: int | None = _limit("dashboards_max_widgets")
+    dashboards_max_variables: int | None = _limit("dashboards_max_variables")
+    dashboards_max_chart_series: int | None = _limit("dashboards_max_chart_series")
+    dashboards_max_selector_items: int | None = _limit("dashboards_max_selector_items")
+    dashboards_data_budget_ms: int | None = _limit("dashboards_data_budget_ms")
+    dashboards_data_max_bytes: int | None = _limit("dashboards_data_max_bytes")
+    dashboards_definition_max_bytes: int | None = _limit("dashboards_definition_max_bytes")
+    dashboards_revisions_kept: int | None = _limit("dashboards_revisions_kept")
+    dashboards_cache_s: int | None = _limit("dashboards_cache_s")
+    dashboards_chart_max_points: int | None = _limit("dashboards_chart_max_points")
+    kiosk_rotation_max: int | None = _limit("kiosk_rotation_max")
+    ws_subscription_max_ids: int | None = _limit("ws_subscription_max_ids")
+
+
+async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:
+    """Write the limit keys present in the request (null / omitted = keep)."""
+    from netmon.services import settings as settings_svc
+
+    for key in DASHBOARD_LIMITS:
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, int(getattr(body, key)))
