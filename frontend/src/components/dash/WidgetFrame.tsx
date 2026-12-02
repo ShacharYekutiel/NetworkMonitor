@@ -1,7 +1,7 @@
 // [dash-D1] The frame of one widget: its title and, unless the result is `ok`, the state of
 // architecture § IT.2.3 "Empty and error states" (each with a test id). Built-in blocks render
 // bare (no frame), as on today's home page.
-import type { ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type {
@@ -177,6 +177,57 @@ export function WidgetState({
 }
 
 /** A framed widget (every type except `builtin`). */
+/** Rows / tiles of the widgets, for counting what a fixed box does not show. */
+const ITEM_SELECTOR =
+  '[data-testid="grid-tile"],[data-testid="top-row"],[data-testid="list-row"],[data-testid="table-row"],[data-testid="table-card"]';
+
+/**
+ * Content taller than a fixed box: `over` and how many items are not (fully) visible below the
+ * visible area. Measured on layout, on resize and on scroll (a session box scrolls; a kiosk box
+ * cannot, so it only says what is hidden).
+ */
+export function useOverflow(deps: unknown): {
+  ref: (el: HTMLDivElement | null) => void;
+  over: boolean;
+  hidden: number;
+} {
+  const el = useRef<HTMLDivElement | null>(null);
+  const [state, setState] = useState({ over: false, hidden: 0 });
+  const measure = useCallback(() => {
+    const box = el.current;
+    if (!box) return;
+    const over = box.scrollHeight > box.clientHeight + 1;
+    let hidden = 0;
+    if (over) {
+      const bottom = box.getBoundingClientRect().bottom;
+      box.querySelectorAll(ITEM_SELECTOR).forEach((x) => {
+        if (x.getBoundingClientRect().bottom > bottom + 1) hidden += 1;
+      });
+    }
+    setState((p) => (p.over === over && p.hidden === hidden ? p : { over, hidden }));
+  }, []);
+  useLayoutEffect(() => {
+    const box = el.current;
+    if (!box) return;
+    measure();
+    box.addEventListener('scroll', measure, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measure);
+      ro.observe(box);
+      if (box.firstElementChild) ro.observe(box.firstElementChild);
+    }
+    return () => {
+      box.removeEventListener('scroll', measure);
+      ro?.disconnect();
+    };
+  }, [measure, deps]);
+  const ref = useCallback((x: HTMLDivElement | null) => {
+    el.current = x;
+  }, []);
+  return { ref, ...state };
+}
+
 export function WidgetFrame({
   widget,
   result,
@@ -192,7 +243,9 @@ export function WidgetFrame({
   fill: boolean;
 }) {
   const { i18n } = useTranslation();
+  const ti = useInfraT();
   const title = ctx.editing ? '' : widgetTitle(widget, result, i18n.language);
+  const overflow = useOverflow(result);
   const state =
     result?.state === 'ok' ? null : <WidgetState widget={widget} result={result} ctx={ctx} />;
   return (
@@ -215,9 +268,28 @@ export function WidgetFrame({
           {title}
         </h2>
       )}
-      <div className={cx('min-h-0 flex-1 px-4 pb-3', !title && 'pt-3', fill && 'overflow-auto')}>
+      <div
+        ref={fill ? overflow.ref : undefined}
+        className={cx(
+          'min-h-0 flex-1 px-4 pb-3',
+          !title && 'pt-3',
+          // a kiosk cannot scroll: it says what is hidden instead
+          fill && (ctx.kiosk ? 'overflow-hidden' : 'overflow-auto [scrollbar-gutter:stable]'),
+        )}
+      >
         {state ?? children}
       </div>
+      {/* [dash-D1] a fixed box never hides content silently: "+N more" (scroll) / "not all shown" */}
+      {fill && !state && overflow.over && (
+        <p
+          data-testid="widget-more"
+          className="m-0 border-t border-line px-4 py-1 text-[12.5px] font-medium text-ink-muted"
+        >
+          {overflow.hidden > 0
+            ? ti(ctx.kiosk ? 'dash.w.moreHidden' : 'dash.w.moreScroll', { count: overflow.hidden })
+            : ti('dash.w.taller')}
+        </p>
+      )}
     </section>
   );
 }

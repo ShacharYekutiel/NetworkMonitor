@@ -59,6 +59,8 @@
       "acknowledged": "Acknowledged",
       "blockUnavailable": "This block is not available here.",
       "taller": "The content is taller than this box",
+      "moreScroll": "+{{count}} more — scroll to see them",
+      "moreHidden": "+{{count}} more not shown — make the widget taller",
       "truncated": "Showing {{shown}} of {{total}}",
       "outsideScope": "{{count}} more are outside this screen’s scope",
       "nothing": "Nothing to show",

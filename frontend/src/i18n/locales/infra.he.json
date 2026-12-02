@@ -59,6 +59,8 @@
       "acknowledged": "אושר",
       "blockUnavailable": "הרכיב הזה לא זמין כאן.",
       "taller": "התוכן גבוה מהמסגרת",
+      "moreScroll": "עוד {{count}} — יש לגלול כדי לראות",
+      "moreHidden": "עוד {{count}} לא מוצגים — יש להגדיל את הרכיב",
       "truncated": "מוצגים {{shown}} מתוך {{total}}",
       "outsideScope": "עוד {{count}} מחוץ לתחום של המסך הזה",
       "nothing": "אין מה להציג",

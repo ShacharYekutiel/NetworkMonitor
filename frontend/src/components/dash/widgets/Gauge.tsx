@@ -54,13 +54,15 @@ export function GaugeWidget({
           className={statusClass(b.status, STATUS_TEXT)}
         />
       ))}
+      {/* butt caps: a round cap adds half the stroke at each end, which drew a blob at small
+          fractions; the arc is clamped to [min, max] (the text shows the real value) */}
       {v !== null && frac > 0 && (
         <path
-          d={arcPath(0, frac)}
+          data-testid="gauge-value-arc"
+          d={arcPath(0, Math.min(1, frac))}
           fill="none"
           stroke="currentColor"
           strokeWidth={8}
-          strokeLinecap="round"
           className={tone}
         />
       )}
