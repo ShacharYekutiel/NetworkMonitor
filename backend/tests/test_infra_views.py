@@ -878,3 +878,25 @@ async def test_binding_variable_and_unknown_targets(
         assert (await _compute(rt, doc, user))["v"]["state"] == "not_found"
     finally:
         rt.features.values.pop("infra_servers", None)
+
+
+@requires_db
+async def test_rows_carry_present(
+    rt: Any, admin: httpx.AsyncClient, views_template: None, coll: Any
+) -> None:
+    """QA (e): every ViewPage row carries `present` (additive, read in the page statement):
+    false for an instance that no longer exists in the monitored system (kept by its missing
+    policy), so a row without a sensor can show "no longer exists"."""
+    root = await default_group_id(admin)
+    b = await _bind(admin, "srv-present", group_id=root)
+    rows = _copies(2) + [{"key": "c9", "label": "Copy cold", "f1": 1, "f2": "odd", "f3": "x"}]
+    await _feed(rt, coll, b, rows + DBS, T0)
+    await _x(
+        rt,
+        "UPDATE infra_instances SET present = false WHERE key = 'c9' AND set_id IN "
+        "(SELECT id FROM infra_instance_sets WHERE binding_id = :b)",
+        b=b["id"],
+    )
+    page = (await _view(admin, b, "cells")).json()
+    got = {r["cells"]["label"].split()[-1]: r["present"] for r in page["rows"]}
+    assert got == {"c000": True, "c001": True, "cold": False}

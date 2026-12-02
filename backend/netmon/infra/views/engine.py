@@ -385,6 +385,7 @@ async def evaluate(
         I.label,
         I.attributes,
         I.sensor_id,
+        I.present,  # QA (e): additive row flag, same statement
         ST.binding_id,
         ST.device_id,
         D.name.label("device_name"),
@@ -476,6 +477,9 @@ async def evaluate(
                 "status": r.status if r.sensor_id is not None else None,
                 "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
                 "cell_status": cell_status,
+                # QA (e), additive: false = the instance no longer exists in the monitored
+                # system (kept by its missing policy), so a row without a sensor can say so
+                "present": bool(r.present),
             }
         )
     nxt = prv = None
