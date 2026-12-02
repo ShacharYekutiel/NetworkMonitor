@@ -13,6 +13,7 @@ instances = with_sensor + capped + rows_only; rows = instances + Σ dropped."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from netmon.infra.sets.rules import auto_add_matches, is_excluded
@@ -35,14 +36,31 @@ def effective_max(template_max: int, max_setting: int) -> tuple[int, int | None]
     return template_max, None
 
 
-def preview_counts(
-    set_spec: Mapping[str, Any], rows: list[Mapping[str, Any]], *, max_setting: int
-) -> dict[str, Any]:
-    """`BindingPreview.sets[]` for one set (`set_spec`: the snapshot's set, params substituted;
-    `rows`: the set query's rows)."""
+@dataclass(frozen=True)
+class Classified:
+    """One kept row of a set's query result: an instance."""
+
+    key: str
+    label: str
+    row: Mapping[str, Any]
+    match: bool  # matches auto_add (after exclude)
+
+
+def classify(
+    set_spec: Mapping[str, Any],
+    rows: list[Mapping[str, Any]],
+    *,
+    exclude: list[Mapping[str, Any]] | None | object = ...,
+    auto_add: list[list[Mapping[str, Any]]] | None | object = ...,
+) -> tuple[dict[str, int], list[Classified]]:
+    """The row classification shared by the bind preview and the sync (module docstring):
+    (dropped counts by reason, instances in label order). `exclude` / `auto_add` default to the
+    set's own (the template's); the sync passes the set row's user overrides."""
+    excl = set_spec.get("exclude") if exclude is ... else exclude
+    adds = set_spec.get("auto_add") if auto_add is ... else auto_add
     dropped = {"duplicate_key": 0, "missing_key": 0, "excluded": 0}
     seen: set[str] = set()
-    instances: list[tuple[str, str, str, bool]] = []
+    out: list[tuple[str, str, Classified]] = []
     for row in rows:
         key = _text(row.get(set_spec["key"]))[:CELL_CHARS]
         label = _text(row.get(set_spec["label"]))[:CELL_CHARS]
@@ -53,17 +71,27 @@ def preview_counts(
             dropped["duplicate_key"] += 1
             continue
         seen.add(key)
-        if is_excluded(set_spec.get("exclude"), row):
+        if is_excluded(excl, row):  # type: ignore[arg-type]
             dropped["excluded"] += 1
             continue
-        match = auto_add_matches(set_spec.get("auto_add"), None, row)
-        instances.append((label.lower(), key, label, match))
-    instances.sort()
+        match = auto_add_matches(adds, None, row)  # type: ignore[arg-type]
+        out.append((label.lower(), key, Classified(key, label, row, match)))
+    out.sort(key=lambda x: (x[0], x[1]))
+    return dropped, [c for _, _, c in out]
+
+
+def preview_counts(
+    set_spec: Mapping[str, Any], rows: list[Mapping[str, Any]], *, max_setting: int
+) -> dict[str, Any]:
+    """`BindingPreview.sets[]` for one set (`set_spec`: the snapshot's set, params substituted;
+    `rows`: the set query's rows)."""
+    dropped, kept = classify(set_spec, rows)
     limit, clamped_from = effective_max(int(set_spec["max"]), int(max_setting))
     has_sensor = set_spec.get("sensor") is not None
     with_sensor = capped = rows_only = 0
     sample: list[dict[str, Any]] = []
-    for _, key, label, match in instances:
+    for c in kept:
+        key, label, match = c.key, c.label, c.match
         will = False
         if has_sensor and match:
             if with_sensor < limit:
@@ -75,7 +103,7 @@ def preview_counts(
             rows_only += 1
         if len(sample) < SAMPLE_ROWS:
             sample.append({"key": key, "label": label, "will_monitor": will})
-    n = len(instances)
+    n = len(kept)
     assert n == with_sensor + capped + rows_only
     assert len(rows) == n + sum(dropped.values())
     name = set_spec.get("name") or {"en": set_spec["id"], "he": set_spec["id"]}

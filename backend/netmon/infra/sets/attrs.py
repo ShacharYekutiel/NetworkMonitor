@@ -1,0 +1,246 @@
+"""[infra-F0] F0-05 attribute refresh of an instance set at every collection of its query
+(data-model § `infra_instances`, design § 4.5). Pure.
+
+- Attributes: the set's declared fields (≤ 16), each value a string ≤ 256 characters, a number
+  or a boolean (`None` / absent → the key is left out; lists / maps → their text); a row's JSON
+  is kept ≤ 4 KiB by dropping the last declared fields until it fits (declaration order is the
+  template author's priority).
+- Only rows whose `label`, `attributes` or `present` changed are written, plus rows whose
+  `last_seen` is older than the set's `sync_interval_s` (written at most once per interval per
+  row). New and disappeared keys are not acted on here: they wait for the sync.
+- A key stored as missing that is back in the result is present again (that is not a new key).
+- `track: event` attributes (`AttrTracker`): a changed value is written, with its
+  `infra_attr_change` event, only once a second collection confirms it (debounce); until then
+  the stored value stays. More than `COLLAPSE_AFTER` confirmed changes of one attribute within
+  `COLLAPSE_WINDOW_S` are collapsed: the further ones write no event each, and one event
+  "changed N times" is written when the attribute has been quiet for the window (the 1.7.0
+  flapping pattern). The tracker lives in memory: after a restart a pending change is simply
+  detected again (the stored value is still the old one), an open collapse episode is lost
+  (its first three changes were written as events)."""
+
+from __future__ import annotations
+
+import json
+from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from netmon.infra.sets.plan import Classified
+
+ATTR_TEXT_MAX = 256  # contract: each value a string ≤ 256 characters
+ATTR_ROW_MAX_BYTES = 4096  # contract: row ≤ 4 KiB
+COLLAPSE_AFTER = 3  # contract: "more than 3 changes of one attribute in 1 h are collapsed"
+COLLAPSE_WINDOW_S = 3600.0
+
+
+def attr_value(v: Any) -> str | int | float | bool | None:
+    if v is None:
+        return None
+    if isinstance(v, bool | int | float):
+        return v
+    if isinstance(v, dict | list):
+        v = json.dumps(v, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    return str(v)[:ATTR_TEXT_MAX]
+
+
+def _size(d: Mapping[str, Any]) -> int:
+    return len(json.dumps(d, ensure_ascii=False, separators=(",", ":")).encode())
+
+
+def attributes_of(set_spec: Mapping[str, Any], row: Mapping[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for name in set_spec.get("attributes") or []:
+        v = attr_value(row.get(name))
+        if v is not None:
+            out[name] = v
+    while out and _size(out) > ATTR_ROW_MAX_BYTES:
+        out.pop(next(reversed(out)))
+    return out
+
+
+@dataclass
+class StoredInstance:
+    """An `infra_instances` row as the planners see it."""
+
+    id: int
+    key: str
+    label: str
+    attributes: dict[str, Any]
+    present: bool
+    last_seen: datetime
+    missing_since: datetime | None = None
+    monitor: str = "auto"
+    sensor_id: int | None = None
+    first_seen: datetime | None = None
+
+
+@dataclass
+class RowUpdate:
+    id: int
+    label: str
+    attributes: dict[str, Any]
+    present: bool
+    missing_since: datetime | None
+    last_seen: datetime
+    old_label: str = ""
+    reappeared: bool = False
+    sensor_id: int | None = None
+    changed: bool = True  # label / attributes / present changed (else only last_seen)
+
+
+@dataclass
+class AttrEvent:
+    instance_id: int
+    key: str
+    label: str
+    field: str
+    old: Any
+    new: Any
+    count: int = 1  # > 1: a collapsed episode ("changed N times")
+    sensor_id: int | None = None
+
+    def message(self) -> str:
+        if self.count > 1:
+            return (
+                f"{self.label}: {self.field} changed {self.count} times in the last hour, "
+                f"now {self.new}"
+            )[:4000]
+        return f"{self.label}: {self.field} {self.old} → {self.new}"[:4000]
+
+
+@dataclass
+class _Episode:
+    count: int
+    last_at: float
+    old: Any
+    new: Any
+    label: str
+    instance_id: int
+    sensor_id: int | None
+
+
+@dataclass
+class AttrTracker:
+    """Debounce / collapse state of `track: event` attributes, per (set id, key, field)."""
+
+    pending: dict[tuple[int, str, str], Any] = field(default_factory=dict)
+    history: dict[tuple[int, str, str], deque[float]] = field(default_factory=dict)
+    episodes: dict[tuple[int, str, str], _Episode] = field(default_factory=dict)
+
+    def step(
+        self, tk: tuple[int, str, str], stored: Any, new: Any, now: float
+    ) -> tuple[bool, bool]:
+        """One collection's value of a tracked attribute → (write the new value now, write an
+        event for it). Unchanged → nothing; first sight of a change → pending (stored value
+        kept); confirmed → written."""
+        if new == stored:
+            self.pending.pop(tk, None)
+            return False, False
+        if tk not in self.pending or self.pending[tk] != new:
+            self.pending[tk] = new
+            return False, False
+        del self.pending[tk]
+        hist = self.history.setdefault(tk, deque())
+        while hist and now - hist[0] > COLLAPSE_WINDOW_S:
+            hist.popleft()
+        hist.append(now)
+        if len(hist) > COLLAPSE_AFTER or tk in self.episodes:
+            return True, False  # collapsed: counted in the episode by the caller
+        return True, True
+
+    def collapse(self, tk: tuple[int, str, str], ev: AttrEvent, now: float) -> None:
+        ep = self.episodes.get(tk)
+        if ep is None:
+            self.episodes[tk] = _Episode(
+                COLLAPSE_AFTER + 1, now, ev.old, ev.new, ev.label, ev.instance_id, ev.sensor_id
+            )
+        else:
+            ep.count += 1
+            ep.last_at = now
+            ep.new = ev.new
+            ep.label = ev.label
+
+    def settled(self, set_id: int, now: float) -> list[AttrEvent]:
+        """Episodes of the set quiet for the window: one "changed N times" event each."""
+        out = []
+        for tk, ep in list(self.episodes.items()):
+            if tk[0] != set_id or now - ep.last_at < COLLAPSE_WINDOW_S:
+                continue
+            del self.episodes[tk]
+            out.append(
+                AttrEvent(
+                    ep.instance_id, tk[1], ep.label, tk[2], ep.old, ep.new, ep.count, ep.sensor_id
+                )
+            )
+        return out
+
+    def forget_set(self, set_id: int) -> None:
+        for d in (self.pending, self.history, self.episodes):
+            for tk in [k for k in d if k[0] == set_id]:
+                del d[tk]
+
+
+def refresh_plan(
+    set_id: int,
+    set_spec: Mapping[str, Any],
+    stored: Mapping[str, StoredInstance],
+    instances: list[Classified],
+    now: datetime,
+    sync_interval_s: int,
+    tracker: AttrTracker | None = None,
+) -> tuple[list[RowUpdate], list[AttrEvent]]:
+    """The rows to write for one collection and the `infra_attr_change` events (see the module
+    docstring). `stored`: by key. Keys not stored are left to the sync."""
+    track = set(set_spec.get("track") or [])
+    ts = now.timestamp()
+    updates: list[RowUpdate] = []
+    events: list[AttrEvent] = []
+    for inst in instances:
+        st = stored.get(inst.key)
+        if st is None:
+            continue
+        new_attrs = attributes_of(set_spec, inst.row)
+        if track and tracker is not None:
+            for f in sorted(track):
+                old_v, new_v = st.attributes.get(f), new_attrs.get(f)
+                write, event = tracker.step((set_id, inst.key, f), old_v, new_v, ts)
+                if not write:
+                    if old_v is None:
+                        new_attrs.pop(f, None)
+                    else:
+                        new_attrs[f] = old_v  # keep the stored value until confirmed
+                    continue
+                ev = AttrEvent(st.id, inst.key, inst.label, f, old_v, new_v, 1, st.sensor_id)
+                if event:
+                    events.append(ev)
+                else:
+                    tracker.collapse((set_id, inst.key, f), ev, ts)
+            order = set_spec.get("attributes") or []
+            new_attrs = {k: new_attrs[k] for k in order if k in new_attrs}
+        stale = (now - st.last_seen).total_seconds() >= sync_interval_s
+        changed = inst.label != st.label or new_attrs != st.attributes or not st.present
+        if not changed and not stale:
+            continue
+        updates.append(
+            RowUpdate(
+                st.id,
+                inst.label,
+                new_attrs,
+                True,
+                None,
+                now if (stale or not st.present) else st.last_seen,
+                st.label,
+                not st.present,
+                st.sensor_id,
+                changed,
+            )
+        )
+        st.label, st.attributes = inst.label, new_attrs
+        if stale or not st.present:
+            st.last_seen = now
+        st.present, st.missing_since = True, None
+    if tracker is not None:
+        events.extend(tracker.settled(set_id, ts))
+    return updates, events

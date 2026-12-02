@@ -158,8 +158,8 @@ def compute_channel(
         return ChannelValue(key, float(len(_matching(rows, c.get("where")))))
     if op in ("sum", "min", "max"):
         field_name = c["field"]
-        if field_name.startswith("channel."):
-            return ChannelValue(key, None)  # instance sensor values: the set sync (F0-05)
+        if field_name.startswith("channel.") and not any(field_name in r for r in rows):
+            return ChannelValue(key, None)  # no instance sensor value (F0-05 fills `channel.*`)
         vals = [
             x
             for x in (num(r.get(field_name)) for r in _matching(rows, c.get("where")))
@@ -469,9 +469,23 @@ def _no_data(message: str, at: datetime, channel_rows: list[Any]) -> EvaluatedRe
     return EvaluatedResult(False, "unknown", message, 0.0, at, chans)
 
 
-def _down(message: str, at: datetime, channel_rows: list[Any]) -> EvaluatedResult:
+def _down(
+    message: str, at: datetime, channel_rows: list[Any], status: str = "down"
+) -> EvaluatedResult:
     chans = [ChannelEval(r.key, r.unit, None, "unknown", _thresholds(r)) for r in channel_rows]
-    return EvaluatedResult(False, "down", message, 0.0, at, chans)
+    return EvaluatedResult(False, status, message, 0.0, at, chans)
+
+
+def set_rows_with_channels(
+    rows: list[Mapping[str, Any]], values: Mapping[str, Mapping[str, float | None]] | None
+) -> list[dict[str, Any]]:
+    """[F0-05] A set's instance rows with their sensors' latest channel values as
+    `channel.<key>` (rollups over `channel.*` fields)."""
+    vals = values or {}
+    return [
+        {**r, **{f"channel.{k}": v for k, v in (vals.get(str(r.get("key"))) or {}).items()}}
+        for r in rows
+    ]
 
 
 def evaluate_target(
@@ -481,8 +495,14 @@ def evaluate_target(
     state: dict[str, Any],
     *,
     unknown_on_failure: bool = True,
+    set_view: Any = None,
+    channel_values: Mapping[str, Mapping[str, float | None]] | None = None,
 ) -> EvaluatedResult:
-    """The status, message and channel values of one target for one collection result."""
+    """The status, message and channel values of one target for one collection result.
+    [F0-05] `set_view` (`netmon.infra.sets.executor.SetView`): the set's instances in this
+    result (rows for instance sensors and rollups) and its missing instances (their sensors
+    follow `missing_policy`); `channel_values`: instance key → channel → value of the set's
+    instance sensors evaluated in this batch (rollups over `channel.*`)."""
     res = item.result
     at = _checked_at(res)
     now = at.timestamp()
@@ -520,8 +540,14 @@ def evaluate_target(
     d = t.definition or {}
     if t.kind == "instance":
         sd = t.set_def or {}
-        rows = [r for r in rows if str(r.get(sd.get("key"))) == str(t.instance)]
+        if set_view is not None:
+            rows = [r for r in set_view.rows if r.get("key") == t.instance]
+        else:
+            rows = [r for r in rows if str(r.get(sd.get("key"))) == str(t.instance)]
         if not rows:
+            missing = set_view.missing.get(str(t.instance)) if set_view is not None else None
+            if missing is not None:
+                return _down(missing[1], at, channel_rows, missing[0])
             return _no_data(
                 "No data: the instance was not in the last collection", at, channel_rows
             )
@@ -530,11 +556,17 @@ def evaluate_target(
         defs = d.get("channels") or []
         if not rows and t.kind == "sensor":
             return _no_data("No data: the query returned no rows", at, channel_rows)
+        if t.kind == "rollup" and set_view is not None:
+            # [F0-05] a rollup is computed over the set's instances (the classified rows:
+            # duplicates, rows without key and excluded rows are not instances), with the
+            # instance sensors' channel values as `channel.<key>`
+            rows = set_rows_with_channels(set_view.rows, channel_values)
     values = [compute_channel(c, rows, state, now) for c in defs]
     message = ""
     if t.kind == "rollup":
         sd = t.set_def or {}
-        message = rollup_message(d, rows, sd.get("label") or "label")
+        lf = "label" if set_view is not None else (sd.get("label") or "label")
+        message = rollup_message(d, rows, lf)
     ev = evaluate_values(values, channel_rows, float(q.duration_ms), at, message=message)
     return ev
 
@@ -544,6 +576,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     measurement rows written."""
     from sqlalchemy import insert, select
 
+    from netmon.infra.sets import executor as sets_exec
     from netmon.models import Device, Sensor
     from netmon.poller.processor import _measurements
     from netmon.services import dependencies
@@ -578,6 +611,9 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 await session.execute(select(Device).where(Device.id.in_(device_ids)))
             ).scalars()
         }
+        # [F0-05] instance sets fed by this batch: attribute refresh, due syncs (same transaction)
+        sets_out = await sets_exec.process(session, rt, batch, devices=devices)
+        events.extend(sets_out.events)
         parents: dict[int, Any] = {}
         for item in batch:
             res = item.result
@@ -586,15 +622,37 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 continue
             at = _checked_at(res)
             in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(dev.id)
-            for t in item.targets:
+            views = sets_out.for_item(item)
+            inst_values: dict[tuple[int, str], dict[str, dict[str, float | None]]] = {}
+            # instance sensors before rollups: a rollup over `channel.*` reads their new values
+            for t in sorted(item.targets, key=lambda x: x.kind == "rollup"):
                 s = sensors.get(t.sensor_id)
                 if s is None or effective_paused(s, dev):
                     continue  # deleted or paused meanwhile: nothing to write for it
                 state = dict(s.state or {})
                 rate_state = dict(state.get("infra_rate") or {})
+                vk = (t.binding_id, str((t.set_def or {}).get("id")))
                 ev = evaluate_target(
-                    t, item, list(s.channels), rate_state, unknown_on_failure=unknown_on_failure
+                    t,
+                    item,
+                    list(s.channels),
+                    rate_state,
+                    unknown_on_failure=unknown_on_failure,
+                    set_view=views.get(vk) if t.kind in ("instance", "rollup") else None,
+                    channel_values=inst_values.get(vk),
                 )
+                if t.kind == "instance":
+                    if ev.ok:
+                        inst_values.setdefault(vk, {})[str(t.instance)] = {
+                            c.key: c.value for c in ev.channels
+                        }
+                    if ev.status == "down" and s.last_check_at is None:
+                        # design § 3.4 rule 2: a new instance sensor gets one interval of grace
+                        # before `down` counts for alerting
+                        ev.status = "unknown"
+                        ev.message = (
+                            f"New instance, confirming at the next collection: {ev.message}"
+                        )
                 if rate_state != (state.get("infra_rate") or {}):
                     state["infra_rate"] = rate_state
                     s.state = state
@@ -674,6 +732,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
             noise.publish(event, decision)
     for frame in state_frames:
         rt.hub.broadcast("infra.collection", frame)
+    sets_exec.after_commit(rt, sets_out)
     return len(rows)
 
 
