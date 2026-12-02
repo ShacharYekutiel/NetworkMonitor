@@ -10,7 +10,7 @@ from __future__ import annotations
 import unicodedata
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from netmon.api.errors import ApiError
 
@@ -45,6 +45,26 @@ class DashboardPatch(_In):
 class DashboardDuplicate(_In):
     name: str | None = None
     owner: OwnerIn = Field(default_factory=lambda: OwnerIn(kind="personal"))
+
+
+class PageSort(_In):
+    col: str = Field(max_length=64)
+    dir: Literal["asc", "desc"]
+
+
+class PageIn(_In):
+    cursor: str | None = Field(default=None, max_length=1024)
+    sort: PageSort | None = None
+    q: str | None = Field(default=None, max_length=200)
+
+
+class DashboardDataRequest(_In):
+    """api.md `DashboardDataRequest` (`pages` keys are checked against the widget ids)."""
+
+    revision: int | None = Field(default=None, ge=1)
+    variables: dict[str, StrictInt] = Field(default_factory=dict)
+    widgets: list[str] | None = Field(default=None, max_length=500)
+    pages: dict[str, PageIn] = Field(default_factory=dict)
 
 
 DashKind = Literal["all", "personal", "team", "shared", "builtin"]

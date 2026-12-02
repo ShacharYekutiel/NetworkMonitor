@@ -23,6 +23,7 @@ from netmon.dashboards.access import Viewer as DashViewer
 from netmon.dashboards.definition import DefinitionInvalid, empty_definition, validate
 from netmon.schemas.dashboards import (
     DashboardCreate,
+    DashboardDataRequest,
     DashboardDuplicate,
     DashboardPatch,
     DashboardPut,
@@ -507,3 +508,35 @@ async def get_revision(dashboard_id: int, number: int, user: Viewer, session: DB
     if r is None:
         raise ApiError(404, "not_found", "Revision not found")
     return store.revision_out(r, with_definition=True)
+
+
+# ---------------------------------------------------------------- batch data
+@router.post("/api/dashboards/{dashboard_id}/data")
+async def dashboard_data(
+    dashboard_id: int, body: DashboardDataRequest, user: Viewer, session: DB, rt: RT
+) -> dict[str, Any]:
+    """api.md § [dash-D1] Batch data: every widget computed with the caller's principal."""
+    from netmon.dashboards.data import engine
+    from netmon.dashboards.data.principal import Principal
+
+    viewer = await access.viewer_of(session, user)
+    row = await _visible(session, viewer, dashboard_id)
+    ids = {w["id"] for w in row.definition["widgets"]}
+    for key in body.pages:
+        if key not in ids:
+            raise _invalid(("body", "pages", key), "not a widget of this dashboard")
+    limits = await store.load_limits(session)
+    principal = Principal.for_user(user)
+    await session.rollback()  # the engine uses its own sessions; release this connection
+    return await engine.compute(
+        rt,
+        dashboard_id=row.id,
+        revision=row.revision,
+        definition=row.definition,
+        principal=principal,
+        limits=limits,
+        variables=body.variables,
+        widget_ids=body.widgets,
+        pages={k: v.model_dump() for k, v in body.pages.items()},
+        definition_changed=body.revision is not None and body.revision != row.revision,
+    )
