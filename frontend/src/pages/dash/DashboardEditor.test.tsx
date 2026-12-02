@@ -13,6 +13,7 @@ import {
   valuePayload,
 } from '../../test/dashFixtures';
 import type { Dashboard, DashboardDefinition } from '../../api/dashboards';
+import { Link } from 'react-router';
 import { DashRoutes } from './DashRoutes';
 
 // geometry of the stubbed layout: grid at (100, 50), 944 px wide → 64 px columns, 80 px stride;
@@ -374,26 +375,135 @@ describe('[dash-D1] editor: guard, save and discard', () => {
     expect(screen.queryByTestId('dash-editor')).toBeNull();
   });
 
-  it('409 shows the conflict', async () => {
-    setup({
-      put: () => ({
-        status: 409,
-        body: {
-          error: {
-            code: 'dashboard_changed',
-            message: 'x',
-            details: [{ current_revision: 9, updated_by_name: 'dana', updated_at: '' }],
-          },
-        },
-      }),
+  function conflictSetup() {
+    let puts = 0;
+    const theirs = mkDashboard(5, DEF, { name: 'Theirs', revision: 9 });
+    const calls = setup({
+      put: () =>
+        ++puts === 1
+          ? {
+              status: 409,
+              body: {
+                error: {
+                  code: 'dashboard_changed',
+                  message: 'x',
+                  details: [
+                    {
+                      current_revision: 9,
+                      updated_by_name: 'dana',
+                      updated_at: '2026-11-30T10:42:00Z',
+                    },
+                  ],
+                },
+              },
+            }
+          : { status: 200, body: { ...theirs, revision: 10 } },
     });
+    return { calls, theirs };
+  }
+
+  it('409: the conflict dialog names who changed it; Overwrite asks, then PUTs on their revision', async () => {
+    const { calls } = conflictSetup();
     editor();
     await screen.findAllByTestId('edit-frame');
+    fireEvent.change(screen.getByTestId('dash-name'), { target: { value: 'Mine' } });
     fireEvent.click(screen.getByTestId('dash-done'));
-    expect(
-      await screen.findByText('Someone else changed this dashboard. Reload it and try again.'),
-    ).toBeInTheDocument();
+    const dlg = await screen.findByTestId('conflict-dialog');
+    expect(dlg).toHaveTextContent('dana saved it at');
     expect(screen.getByTestId('dash-editor').getAttribute('data-mode')).toBe('conflict');
+    fireEvent.click(within(dlg).getByTestId('conflict-overwrite'));
+    const confirm = await screen.findByRole('dialog', { name: 'Overwrite their version?' });
+    expect(confirm).toHaveTextContent('The version dana saved at');
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Overwrite with mine' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(2));
+    const second = calls.filter((c) => c.method === 'PUT')[1];
+    expect(second.headers['If-Match']).toBe('"9"');
+    expect((second.body as { name: string }).name).toBe('Mine');
+    expect(await screen.findByTestId('dash-view')).toBeInTheDocument();
+  });
+
+  it('409 → Save mine as a copy: a new dashboard of the same owner with my draft', async () => {
+    let created: unknown = null;
+    mockFetchHeaders(
+      dashRoutes({ dashboards: true }, (m, url, body) => {
+        if (m === 'GET' && url === '/api/dashboards/5')
+          return { status: 200, body: mkDashboard(5, DEF) };
+        if (m === 'GET' && url === '/api/dashboards/6')
+          return { status: 200, body: mkDashboard(6, DEF, { name: 'Copy of Mine' }) };
+        if (m === 'POST' && url.endsWith('/data')) return { status: 200, body: mkData({}) };
+        if (m === 'PUT')
+          return {
+            status: 409,
+            body: {
+              error: {
+                code: 'dashboard_changed',
+                message: 'x',
+                details: [{ current_revision: 9, updated_by_name: null, updated_at: '' }],
+              },
+            },
+          };
+        if (m === 'POST' && url === '/api/dashboards') {
+          created = body;
+          return { status: 201, body: mkDashboard(6, DEF, { name: 'Copy of Mine' }) };
+        }
+        return undefined;
+      }),
+    );
+    editor();
+    await screen.findAllByTestId('edit-frame');
+    fireEvent.change(screen.getByTestId('dash-name'), { target: { value: 'Mine' } });
+    fireEvent.click(screen.getByTestId('dash-done'));
+    const dlg = await screen.findByTestId('conflict-dialog');
+    expect(dlg).toHaveTextContent('Another user saved it at');
+    fireEvent.click(within(dlg).getByTestId('conflict-copy'));
+    await waitFor(() => expect(created).not.toBeNull());
+    expect(created).toEqual({ name: 'Copy of Mine', owner: { kind: 'personal' }, definition: DEF });
+    expect(
+      await screen.findByText('Your version was saved as “Copy of Mine”.'),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Copy of Mine' })).toBeInTheDocument();
+  });
+
+  it('409 → Reload theirs: their version in the editor, mine dropped', async () => {
+    let gets = 0;
+    vi.unstubAllGlobals();
+    mockFetchHeaders(
+      dashRoutes({ dashboards: true }, (m, url) => {
+        if (m === 'GET' && url === '/api/dashboards/5')
+          return {
+            status: 200,
+            body:
+              ++gets === 1
+                ? mkDashboard(5, DEF)
+                : mkDashboard(5, DEF, { name: 'Theirs', revision: 9 }),
+          };
+        if (m === 'POST' && url.endsWith('/data')) return { status: 200, body: mkData({}) };
+        if (m === 'PUT')
+          return {
+            status: 409,
+            body: {
+              error: {
+                code: 'dashboard_changed',
+                message: 'x',
+                details: [{ current_revision: 9, updated_by_name: 'dana', updated_at: '' }],
+              },
+            },
+          };
+        return undefined;
+      }),
+    );
+    editor();
+    await screen.findAllByTestId('edit-frame');
+    fireEvent.change(screen.getByTestId('dash-name'), { target: { value: 'Mine' } });
+    fireEvent.click(screen.getByTestId('dash-done'));
+    fireEvent.click(
+      within(await screen.findByTestId('conflict-dialog')).getByTestId('conflict-reload'),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId('dash-name') as HTMLInputElement).value).toBe('Theirs'),
+    );
+    expect(screen.getByTestId('dash-editor').getAttribute('data-mode')).toBe('editing');
+    expect(screen.queryByTestId('conflict-dialog')).toBeNull();
   });
 
   it('422 marks the widget its details point at', async () => {
@@ -423,6 +533,33 @@ describe('[dash-D1] editor: guard, save and discard', () => {
     );
     expect(screen.getByText('Some widgets need attention before saving.')).toBeInTheDocument();
     expect(screen.getByTestId('dash-editor').getAttribute('data-mode')).toBe('editing');
+  });
+
+  it('a link while there are changes asks first; Keep editing stays, Leave goes', async () => {
+    setup();
+    render(
+      <DashWrap path="/dashboards/5/edit" pattern="/dashboards/*">
+        <>
+          <Link to="/dashboards">elsewhere</Link>
+          <DashRoutes />
+        </>
+      </DashWrap>,
+    );
+    const name = (await screen.findByTestId('dash-name')) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('link', { name: 'elsewhere' }));
+    let dlg = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByTestId('dash-editor')).toBeInTheDocument();
+    // a modified click (new tab) is not stopped
+    const link = screen.getByRole('link', { name: 'elsewhere' });
+    const ev = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true });
+    link.dispatchEvent(ev);
+    expect(screen.queryByRole('dialog', { name: 'Leave without saving?' })).toBeNull();
+    fireEvent.click(link);
+    dlg = await screen.findByRole('dialog', { name: 'Leave without saving?' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(screen.queryByTestId('dash-editor')).toBeNull());
   });
 
   it('Discard with changes asks first', async () => {

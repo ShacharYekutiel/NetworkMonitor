@@ -10,6 +10,7 @@ import { isApiError } from '../../api/client';
 import { dashApi, qkDash, type Dashboard, type DashboardDefinition } from '../../api/dashboards';
 import { DashGrid } from '../../components/dash/DashGrid';
 import { VariablesBar } from '../../components/dash/VariablesBar';
+import { Revisions } from '../../components/dash/Revisions';
 import type { WidgetCtx } from '../../components/dash/WidgetFrame';
 import { widgetTitle } from '../../components/dash/widgetUtil';
 import { EmptyState } from '../../components/kit';
@@ -213,6 +214,7 @@ function DashHeader({ d }: { d: Dashboard }) {
   const builtin = d.owner.kind === 'builtin';
   const name = builtin ? ti('dash.overview') : d.name;
   const isHome = builtin ? home === 'overview' : home === d.id;
+  const [revs, setRevs] = useState(false);
   const dup = useMutation({
     mutationFn: () => dashApi.duplicate(d.id, { name: ti('dash.copyName', { name }) }),
     onSuccess: (c) => {
@@ -240,6 +242,11 @@ function DashHeader({ d }: { d: Dashboard }) {
             <Button busy={dup.isPending} onClick={() => dup.mutate()} data-testid="dash-duplicate">
               {builtin ? ti('dash.duplicateToEdit') : ti('dash.duplicate')}
             </Button>
+            {d.rights.can_edit && !builtin && (
+              <Button variant="ghost" onClick={() => setRevs(true)} data-testid="dash-revisions">
+                {ti('dash.rev.open')}
+              </Button>
+            )}
             {isHome ? (
               <span className="text-sm text-ink-muted" data-testid="dash-is-home">
                 {ti('dash.isHome')}
@@ -257,6 +264,7 @@ function DashHeader({ d }: { d: Dashboard }) {
         }
       />
       <ErrorBox error={dup.error} className="mb-4" />
+      {revs && <Revisions d={d} onClose={() => setRevs(false)} />}
     </>
   );
 }

@@ -140,7 +140,7 @@
       "discardTitle": "Discard your changes?",
       "discardBody": "The changes you made to this dashboard will be lost.",
       "keepEditing": "Keep editing",
-      "leave": "You have unsaved changes. Leave without saving?",
+      "leave": "Your changes to this dashboard are not saved.",
       "saved": "The dashboard was saved.",
       "cannotEdit": "You cannot edit this dashboard.",
       "emptyGrid": "Widgets you add appear here.",
@@ -172,7 +172,9 @@
         "dropped": "Dropped.",
         "cancelled": "Move cancelled.",
         "removed": "Widget {{name}} removed."
-      }
+      },
+      "leaveTitle": "Leave without saving?",
+      "leaveConfirm": "Leave"
     },
     "stale": "Live updates are paused — updated at {{time}}",
     "pal": {
@@ -298,6 +300,29 @@
       "columns_required": "Choose 1 to 9 columns.",
       "key_invalid": "The key is not valid.",
       "label_required": "Enter a label."
+    },
+    "conflict": {
+      "title": "Someone else changed this dashboard",
+      "body": "{{name}} saved it at {{time}}, after you started editing.",
+      "someone": "Another user",
+      "reload": "Reload theirs (drop my changes)",
+      "copy": "Save mine as a copy",
+      "overwrite": "Overwrite with mine",
+      "overwriteTitle": "Overwrite their version?",
+      "overwriteBody": "The version {{name}} saved at {{time}} will be replaced by yours. It stays in the earlier versions.",
+      "copied": "Your version was saved as “{{name}}”.",
+      "reloaded": "The latest version is loaded."
+    },
+    "rev": {
+      "open": "Earlier versions",
+      "title": "Earlier versions",
+      "current": "Current",
+      "meta": "{{name}} · {{time}} · widgets: {{count}}",
+      "restore": "Restore",
+      "restoreTitle": "Restore this version?",
+      "restoreBody": "The version of {{time}} becomes the current one, as a new version: nothing is lost.",
+      "restored": "The version was restored.",
+      "empty": "No earlier versions yet."
     }
   },
   "features": {

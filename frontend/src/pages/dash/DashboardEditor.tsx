@@ -11,8 +11,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Navigate, useParams, useSearchParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
 import {
@@ -38,6 +38,9 @@ import { Button, ConfirmDialog, ErrorBox, Input, Loading, cx } from '../../compo
 import { useDashVars } from '../../hooks/dashPrefs';
 import { useMinWidth } from '../../hooks/media';
 import { useDashboardData, usePreviewData } from '../../hooks/useDashboardData';
+import { useDashboardSave } from '../../hooks/useDashboardSave';
+import { useUnsavedGuard } from '../../hooks/useUnsavedGuard';
+import { ConflictDialog } from '../../components/dash/ConflictDialog';
 import { useGridDrag } from '../../hooks/useGridDrag';
 import { useGridKeyboard } from '../../hooks/useGridKeyboard';
 import { useInfraT } from '../../i18n/infra';
@@ -59,7 +62,6 @@ import {
   editorReducer,
   initEditor,
   isDirty,
-  mapFieldErrors,
   type EditorState,
 } from './editorState';
 import { PHONE_MAX } from './DashboardView';
@@ -147,8 +149,6 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const toast = useToast();
-  const qc = useQueryClient();
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const [s, dispatch] = useReducer(editorReducer, d, (x) => initEditor(x, true));
   const stateRef = useRef(s);
@@ -233,16 +233,9 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
     }
   });
 
-  // leaving with unsaved changes (tab close) asks first; in-app navigation: D1-F9
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', h);
-    return () => window.removeEventListener('beforeunload', h);
-  }, [dirty]);
+  // leaving with unsaved changes asks first (tab close, links, Back / Forward)
+  const guard = useUnsavedGuard(dirty);
+  const saver = useDashboardSave({ state: () => stateRef.current, dispatch, leave: guard.leave });
 
   const menu = (w: DashWidget, a: MenuAction) => {
     const def = s.draft.definition;
@@ -282,39 +275,6 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
       dispatch({ type: 'layout', widgets: [...next] });
     }
     announce(w.id, 'moved');
-  };
-
-  const save = async () => {
-    const cur = stateRef.current;
-    dispatch({ type: 'save' });
-    try {
-      const saved = await dashApi.save(d.id, cur.base.revision, {
-        name: cur.draft.name.trim() || cur.base.name,
-        definition: cur.draft.definition,
-      });
-      qc.setQueryData(qkDash.one(d.id), saved);
-      void qc.invalidateQueries({ queryKey: ['dashboards', 'list'] });
-      dispatch({ type: 'saved', dashboard: saved });
-      toast.push('success', ti('dash.ed.saved'));
-      navigate(`/dashboards/${d.id}`);
-    } catch (e) {
-      if (isApiError(e) && e.code === 'dashboard_changed') {
-        const det = (e.details?.[0] ?? {}) as Record<string, unknown>;
-        dispatch({
-          type: 'conflict',
-          info: {
-            current_revision: Number(det.current_revision ?? 0),
-            updated_by_name: (det.updated_by_name as string | null) ?? null,
-            updated_at: String(det.updated_at ?? ''),
-          },
-        });
-      } else if (isApiError(e) && e.status === 422) {
-        dispatch({ type: 'fieldErrors', errors: mapFieldErrors(e.details, cur.draft.definition) });
-      } else {
-        dispatch({ type: 'saveFailed' });
-        toast.push('error', e instanceof Error ? e.message : String(e));
-      }
-    }
   };
 
   const ctx: WidgetCtx = {
@@ -381,7 +341,7 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
         </Button>
         <Button
           variant="ghost"
-          onClick={() => (dirty ? setConfirmDiscard(true) : navigate(`/dashboards/${d.id}`))}
+          onClick={() => (dirty ? setConfirmDiscard(true) : guard.leave(`/dashboards/${d.id}`))}
           data-testid="dash-discard"
         >
           {ti('dash.ed.discard')}
@@ -390,25 +350,20 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
           variant="primary"
           busy={s.mode === 'saving'}
           disabled={!!s.grab}
-          onClick={() => void save()}
+          onClick={() => void saver.save()}
           data-testid="dash-done"
         >
           {ti('dash.ed.done')}
         </Button>
       </div>
 
-      {s.mode === 'conflict' && (
-        <Banner
-          tone="warn"
-          className="mb-4"
-          title={ti('dash.changedElsewhere')}
-          actions={
-            <Button size="sm" onClick={() => navigate(`/dashboards/${d.id}`)}>
-              {ti('dash.ed.discard')}
-            </Button>
-          }
-        />
-      )}
+      <ConflictDialog
+        info={s.mode === 'conflict' ? s.conflict : null}
+        onReload={() => void saver.reload()}
+        onCopy={() => void saver.saveCopy()}
+        onOverwrite={() => void saver.overwrite()}
+      />
+      {guard.dialog}
       {s.errors[''] && <ErrorBox className="mb-4" error={new Error(s.errors[''].join(' · '))} />}
       {Object.keys(s.errors).some((k) => k) && (
         <Banner tone="down" className="mb-4" title={ti('dash.ed.errors')} />
@@ -514,7 +469,7 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
         onConfirm={() => {
           setConfirmDiscard(false);
           dispatch({ type: 'discard' });
-          navigate(`/dashboards/${d.id}`);
+          guard.leave(`/dashboards/${d.id}`);
         }}
         onClose={() => setConfirmDiscard(false)}
       />
