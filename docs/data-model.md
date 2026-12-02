@@ -6322,6 +6322,16 @@ team keeps its previous members, and `last_directory_check_at` is not advanced.
 | OIDC | `source = 'oidc'` teams whose `directory_ref` is in the configured claim (`groups`: case-insensitive; `roles`: exact). Group overage (`_claim_names.groups`): **no change** to that user's OIDC memberships, one audit row `team.member_sync` with `{"overage": true}` | `auth/oidc.py` after `validate_claims` |
 | Local password | no directory teams | — |
 
+**Readings confirmed (T-B3) and the sign-in cost bound.** OIDC teams match the claim chosen by the existing
+`role_source` setting (`groups` or `roles`), the same claim the role decision reads. With `role_source = groups` an
+overage token is already refused by the role mapping (`oidc_group_overage`), so the "overage → no change + audit row"
+path is reachable only with `roles` and is covered by unit tests of the pure function. Per LDAP team the refresh
+costs **two** searches on the sign-in's connection (the membership test and a base search of the group for its
+`objectSid`, to detect a renamed / reused group); `teams_ldap_max_groups_per_login` counts **teams** (so ≤ 2 × the
+cap searches). **Latency bound:** the refresh runs inside the existing sign-in budget `min(3 × timeout_s + 2, 30)` s
+and never extends it — when the deadline is reached the remaining teams are skipped for this sign-in (rotation
+reaches them later) and the sign-in proceeds; with the feature OFF it costs nothing (no search).
+
 Effect per (user, directory team): member now and not before → insert `origin = 'directory'`; member before and
 not now → delete; unchanged → `synced_at = now`. One audit row `team.member_sync` per sign-in that changed anything
 (actor = the user, `changes: {"added": [team ids], "removed": [team ids]}`). A team whose DN does not resolve at a
@@ -6647,6 +6657,8 @@ are added to `netmon.services.preferences` by task D1-B10 (`dashboard.home` and 
 `dashvars` in `FAMILIES`), **append-only**: new entries at the end of each table, no existing key, checker or cap
 changed (the whitelist is shared with the network line). Worst case added size: 30 × 10 entries ≈ 9 KiB, inside the
 existing 32 KiB per-account cap, which stays the overall guard.
+[infra-F0] adds one more key the same way (task IT-X3): `infra.server.tab`, a string `^[a-z][a-z0-9_-]{0,31}$` (the
+server page's last chosen tab; an unknown id → the first tab).
 
 ## [dash-D1] Feature toggle
 

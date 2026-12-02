@@ -5166,6 +5166,13 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
   `dashboard` are `null` and the rest is exactly as today. The kiosk page fetches step `next_step` about 5 s before
   `dwell_s` ends and switches when it arrives (client-side rotation). A dashboard deleted while shown: the next fetch
   simply has a shorter rotation.
+- **Readings confirmed (D1-B7 / D1-B8):** `KioskScreen.dashboards` / `rotation_s` return the stored rows also while
+  `dashboards` is OFF (data kept; only writes are refused); a kiosk shows the dashboards its admin chose whatever
+  their visibility to users (the admin's choice is the grant; deletion cascades out); a `step` that is not an integer
+  is `0`; `group_tiles` with a scope group that has no subgroups shows that group itself (today's kiosk behaviour);
+  import: ambiguous refs have `match: null`, a ref missing from `mapping` is stored as `0`, a mapping id that is not
+  a visible object of the ref's kind or a key that is not a ref of the file → `422 validation_error`
+  (`loc: ["body","mapping","<ref>"]`).
 - `/ws/kiosk` still sends only `kiosk.refresh`; it is now also sent (debounced 5 s) when a dashboard in the screen's
   rotation is saved, deleted or re-shared, and when the feature is toggled.
 
@@ -5268,13 +5275,23 @@ answer `409 feature_disabled` with every infra feature listed in `details`, sche
 
 ### [infra-F0] Type changes (additive; shared with the network line)
 
+**General rule for every infrastructure-line addition to a network object** (Device, Sensor, SensorType, Group,
+Event, Settings, the tree, …; also later slices): the new key is **present only when it carries infrastructure
+data** — on infrastructure objects, or when it is not null / not the default — and **absent** otherwise, so every
+network object and response stays byte-identical to the network release (the network tests assert exact key sets,
+and QA's OFF golden compares whole responses). Clients read an absent key as `null` / default. This deliberately
+overrides the general "the API never omits a key" convention for these keys only. New infrastructure objects and new
+endpoints follow the normal always-present convention. Already landed exceptions, kept as documented (always
+present, additive): `KioskScreen.dashboards` / `rotation_s`, `KioskView.rotation` / `dashboard`, the `subscribed`
+reply's new keys.
+
 | Type | Change |
 |---|---|
-| `Device` | `infra_kind: "server" \| "hypervisor" \| "vm" \| "storage" \| "bmc" \| "service" \| null` (always present); `POST` / `PATCH /api/devices` accept it (admin; other values → `422`); audited in `device.update` |
-| `SensorType` (`GET /api/sensor-types`) | `binding_only: boolean`, `source: string \| null` — the add-sensor UI hides binding-only types; rule scope lists them like every type |
-| `Sensor` | `binding: {id: number; template_id: string; template_name: string} \| null`; `stretched_interval_s: number \| null` (interval actually used while the system is degraded) |
-| Template list items (`GET /api/device-templates`) | `schema: 1 \| 2`; schema 2 adds `requires`, `applies_to`, `safety: SafetySummary`, `coverage_date`, `supported_versions`, `bound_count`, `upgrade_available_count`, `maturity: "shipped" \| "community" \| "user"` (schema 1 items: these keys `null` / 0). Schema-2 items are listed only while their `requires.feature` is ON |
-| `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` |
+| `Device` | `infra_kind: "server" \| "hypervisor" \| "vm" \| "storage" \| "bmc" \| "service"` — present only when not null; `POST` / `PATCH /api/devices` accept it (admin; `null` clears; other values → `422`); audited in `device.update` |
+| `SensorType` (`GET /api/sensor-types`) | binding-only types carry `binding_only: true` and `source: string` (for a type with several sources the **first** in data-model's source table: `app_probe` → `http`, `win_query` → `winrm`); other types carry neither key. Binding-only types are **listed only while at least one `infra_*` area toggle is ON**. The add-sensor UI hides them; rule scope lists them while listed |
+| `Sensor` | binding-only sensors carry `binding: {id, template_id, template_name} \| null` (null until F0-07a fills it, and for detached / collection-status sensors) and `stretched_interval_s: number \| null`; other sensors carry neither key |
+| Template list items (`GET /api/device-templates`) | schema-2 items carry `schema: 2`, `requires`, `applies_to`, `safety: SafetySummary`, `coverage_date`, `supported_versions`, `bound_count`, `upgrade_available_count`, `maturity`; schema-1 items are unchanged (no new keys). Schema-2 items are listed only while their `requires.feature` is ON |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` (a new value, not a new key) |
 
 ### [infra-F0] Types
 
