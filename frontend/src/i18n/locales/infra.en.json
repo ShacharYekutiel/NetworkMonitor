@@ -402,6 +402,20 @@
       },
       "widgets": "Widgets: {{count}}",
       "back": "Choose another file"
+    },
+    "kiosk": {
+      "title": "Rotation of dashboards",
+      "hint": "With dashboards here, the screen shows them in turn instead of the widgets above. Empty: the widgets.",
+      "add": "Add a dashboard",
+      "choose": "— Choose a dashboard —",
+      "seconds": "Seconds per dashboard",
+      "secondsHint": "10 to 3600; each dashboard can have its own.",
+      "dwell": "Seconds",
+      "dwellDefault": "Default",
+      "remove": "Remove {{name}}",
+      "up": "Move {{name}} up",
+      "down": "Move {{name}} down",
+      "badSeconds": "Enter 10 to 3600 seconds."
     }
   },
   "features": {

@@ -22,6 +22,8 @@ import { STATUS_DOT } from '../lib/status';
 // [dash-D1] D1-F5b: the tile and map renderers are shared with the dashboard blocks
 import { GroupTilesView, WallBadge } from '../components/home/blocks/GroupTiles';
 import { TopologyMapView } from '../components/home/blocks/TopologyMapBlock';
+import { KioskRotation } from '../components/dash/KioskDashboard';
+import type { KioskViewD1 } from '../api/dashboards';
 
 /** The glowing status dot of a wall row (prototype .wall .lst i). */
 function GlowDot({ status }: { status: string }) {
@@ -488,7 +490,11 @@ export function KioskPage() {
           {t('noc.stale')}
         </div>
       )}
-      {v && !st.notFound && (
+      {/* [dash-D1] rotation rows (feature ON): the dashboards of the rotation instead */}
+      {v && !st.notFound && token && (v as KioskViewD1).dashboard && (
+        <KioskRotation token={token} view={v as KioskView & KioskViewD1} />
+      )}
+      {v && !st.notFound && !(v as KioskViewD1).dashboard && (
         <div className="grid grid-cols-1 gap-[26px] xl:grid-cols-2">
           {widgets.map((w, i) => (
             <div key={w} className={paired(i) ? '' : 'xl:col-span-2'}>

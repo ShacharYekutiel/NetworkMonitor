@@ -3,7 +3,7 @@
 // payloads: `data.map` = KioskView.map for the devices of the scope).
 import { useMemo } from 'react';
 import type { KioskView } from '../../../api/types3';
-import { useTheme } from '../../../hooks/theme';
+import { useDarkOrTrue } from '../../dash/safeHooks';
 import { chartTokens, DARK_TOKENS, statusColor, type ChartTokens } from '../../../lib/chartTokens';
 import { normalizePositions } from '../../../lib/kiosk';
 
@@ -87,7 +87,7 @@ export function TopologyMapView({
 
 /** The `topology_map` block on a dashboard: the payload's map in the page's theme. */
 export function TopologyMapBlock({ data }: { data: { map?: TopologyMap | null } | null }) {
-  const { dark } = useTheme();
+  const dark = useDarkOrTrue();
   if (!data?.map) return null;
   return (
     <div data-testid="topology-map-block" dir="ltr">

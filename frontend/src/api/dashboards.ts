@@ -374,6 +374,49 @@ export type DashboardImportRequest = {
   { dry_run: true } | { dry_run: false; digest: string; mapping: Record<string, number | null> }
 );
 
+// ---------------------------------------------------------------------------------------------
+// Kiosk screens (api.md § [dash-D1] Kiosk screens; additive keys of the [3] kiosk contract)
+// ---------------------------------------------------------------------------------------------
+
+export type KioskRotationItem = {
+  dashboard_id: number;
+  name: string;
+  dwell_s: number | null;
+  exists: true;
+};
+/** `KioskScreen` additions. */
+export type KioskScreenD1 = { dashboards?: KioskRotationItem[]; rotation_s?: number };
+/** `KioskView` additions (null = no rotation rows, or the feature is OFF). */
+export type KioskViewD1 = {
+  rotation?: { count: number; step: number; dwell_s: number; next_step: number } | null;
+  dashboard?: {
+    id: number;
+    name: string;
+    revision: number;
+    definition: DashboardDefinition;
+    data: DashboardData;
+  } | null;
+};
+
+/** GET /api/kiosk/view?step=<n> with the screen's token (no session, as the [3] kiosk). */
+export async function kioskViewStep<T>(token: string, step: number, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(buildUrl('/kiosk/view', { step }), {
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', 'X-Netmon-Kiosk': token },
+      signal,
+    });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network_error', e instanceof Error ? e.message : 'Network error');
+  }
+  if (!res.ok) throw await parseError(res);
+  return (await res.json()) as T;
+}
+
 /** [teams-T] */
 export type TeamRef = { id: number; name: string };
 

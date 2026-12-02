@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { KioskScreenD1 } from '../../api/dashboards';
+import { KioskRotationEditor, secondsValid, type RotationRow } from '../dash/KioskRotationEditor';
+import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useTranslation } from 'react-i18next';
 import { endpoints3, qk3 } from '../../api/endpoints3';
 import type { Language, Settings } from '../../api/types';
@@ -130,8 +133,17 @@ function ScreenModal({
   const [addresses, setAddresses] = useState(false);
   const [refresh, setRefresh] = useState('30');
   const [touched, setTouched] = useState(false);
+  // [dash-D1] rotation of dashboards (feature `dashboards` ON only; OFF: the keys are never sent)
+  const dashboardsOn = useInfraFeature('dashboards').on;
+  const [rotation, setRotation] = useState<RotationRow[]>([]);
+  const [rotationS, setRotationS] = useState('30');
   useEffect(() => {
     if (!open) return;
+    const d1 = screen as (KioskScreen & KioskScreenD1) | null;
+    setRotation(
+      (d1?.dashboards ?? []).map((x) => ({ dashboard_id: x.dashboard_id, dwell_s: x.dwell_s })),
+    );
+    setRotationS(String(d1?.rotation_s ?? 30));
     setName(screen?.name ?? '');
     setEnabled(screen?.enabled ?? true);
     setSources((screen?.allowed_sources ?? []).join('\n'));
@@ -145,7 +157,11 @@ function ScreenModal({
   const src = parseAllowedSources(sources);
   const refErr = refreshError(refresh);
   const nameErr = !name.trim() || name.length > 128;
-  const invalid = !!src.error || !!refErr || nameErr || !widgets.length;
+  const rotationErr =
+    dashboardsOn &&
+    (!secondsValid(rotationS) ||
+      rotation.some((r) => !secondsValid(r.dwell_s === null ? '' : String(r.dwell_s), true)));
+  const invalid = !!src.error || !!refErr || nameErr || !widgets.length || rotationErr;
   const m = useMutation({
     mutationFn: async () => {
       const body = {
@@ -157,6 +173,7 @@ function ScreenModal({
         language,
         show_addresses: addresses,
         refresh_s: Number(refresh),
+        ...(dashboardsOn ? { dashboards: rotation, rotation_s: Number(rotationS) } : {}),
       };
       if (screen) {
         await endpoints3.updateKioskScreen(screen.id, body);
@@ -285,6 +302,15 @@ function ScreenModal({
             <p className="text-xs text-status-down">{t('kiosk.err.widgets')}</p>
           )}
         </FieldGroup>
+        {dashboardsOn && (
+          <KioskRotationEditor
+            rows={rotation}
+            onRows={setRotation}
+            rotationS={rotationS}
+            onRotationS={setRotationS}
+            touched={touched}
+          />
+        )}
         <div className="flex flex-col gap-1.5">
           <Checkbox label={t('kiosk.showAddresses')} checked={addresses} onChange={setAddresses} />
           <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />

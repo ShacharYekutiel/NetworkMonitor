@@ -10,7 +10,7 @@ import type {
   TablePageRequest,
   WidgetResult,
 } from '../../api/dashboards';
-import { useAuth } from '../../hooks/auth';
+import { useIsAdminOrFalse } from './safeHooks';
 import { useInfraT } from '../../i18n/infra';
 import { Button, cx } from '../ui';
 import { l10n, widgetTitle } from './widgetUtil';
@@ -74,7 +74,7 @@ export function WidgetState({
 }) {
   const ti = useInfraT();
   const { t, i18n } = useTranslation();
-  const { isAdmin } = useAuth();
+  const isAdmin = useIsAdminOrFalse();
   const edit = ctx.canEdit && !ctx.kiosk && ctx.onEdit && (
     <Button size="sm" onClick={() => ctx.onEdit?.(widget.id)}>
       {ti('dash.w.edit')}

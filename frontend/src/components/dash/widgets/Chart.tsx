@@ -7,7 +7,7 @@ import { LineChart } from 'echarts/charts';
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ChartPayload, DashWidget } from '../../../api/dashboards';
-import { useTheme } from '../../../hooks/theme';
+import { useDarkOrTrue } from '../safeHooks';
 import { useInfraT } from '../../../i18n/infra';
 import { chartTokens, type ChartTokens } from '../../../lib/chartTokens';
 import { flatTooltip, initChart } from '../../../lib/echarts';
@@ -121,7 +121,7 @@ export function ChartWidget({
   const ti = useInfraT();
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
-  const { dark } = useTheme();
+  const dark = useDarkOrTrue();
   const empty = !data.series.some((s) => s.points.some((p) => p[1] !== null));
 
   useEffect(() => {

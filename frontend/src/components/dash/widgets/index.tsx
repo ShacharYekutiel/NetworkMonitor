@@ -67,7 +67,7 @@ export function DashWidgetView({
 }) {
   if (widget.type === 'builtin') {
     if (result?.state === 'ok')
-      return <BuiltinWidget widget={widget} result={result} onEmpty={onEmpty} />;
+      return <BuiltinWidget widget={widget} result={result} onEmpty={onEmpty} kiosk={ctx.kiosk} />;
     return (
       <div
         data-testid="dash-widget"

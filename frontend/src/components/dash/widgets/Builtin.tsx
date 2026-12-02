@@ -12,6 +12,7 @@ import { HOME_BLOCKS } from '../../home/blocks';
 import { HomeDataOverride } from '../../home/blocks/shared';
 import { GroupTilesBlock, type GroupTile } from '../../home/blocks/GroupTiles';
 import { TopologyMapBlock, type TopologyMap } from '../../home/blocks/TopologyMapBlock';
+import { KioskBlock } from './KioskBlocks';
 
 const EMPTY_COUNTS = {
   up: 0,
@@ -45,9 +46,12 @@ export function BuiltinWidget({
   widget,
   result,
   onEmpty,
+  kiosk,
 }: {
   widget: DashWidget;
   result: WidgetResult;
+  /** the NOC wall screen: the payload only, no controls, no session request (D1-F11) */
+  kiosk?: boolean;
   /** called with true when the block renders nothing (and false when it renders again) */
   onEmpty?: (id: string, empty: boolean) => void;
 }) {
@@ -74,6 +78,13 @@ export function BuiltinWidget({
     body = <GroupTilesBlock data={payload as { group_tiles?: GroupTile[] | null }} />;
   else if (bind?.block === 'topology_map')
     body = <TopologyMapBlock data={payload as { map?: TopologyMap | null }} />;
+  else if (kiosk && bind)
+    body = (
+      <KioskBlock
+        block={bind.block}
+        payload={(result.data as Record<string, unknown> | null) ?? null}
+      />
+    );
   else if (!Block)
     body = <p className="m-0 text-sm text-ink-muted">{ti('dash.w.blockUnavailable')}</p>;
   else if (client) body = <Block />;
