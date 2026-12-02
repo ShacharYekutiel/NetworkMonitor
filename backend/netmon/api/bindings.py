@@ -253,7 +253,10 @@ async def patch_binding(
         b.resolved = new_snapshot
         if probe is not None:
             _apply_probe(b, probe)
+    paused_events: list[Any] = []
     if body.state is not None:
+        if body.state == "paused" and b.state != "paused":
+            paused_events = await svc.mark_paused(session, rt, b)  # IT-X8
         b.state = body.state
     after = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
     changes = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
@@ -267,6 +270,10 @@ async def patch_binding(
         await audit.record(session, actx, "binding.update", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()
+    if paused_events:
+        from netmon.services import events as events_svc
+
+        events_svc.published(rt, paused_events)
     if changes:
         rt.config_changed("binding", b.id, "updated")
         svc.collector_changed(rt, b.id)
@@ -383,18 +390,18 @@ async def upgrade_apply(
     if int(t["version"]) <= b.template_version:
         raise _no_upgrade()
     frm = b.template_version
-    res = await svc.apply_upgrade(session, rt, b, t, body.take_new_defaults, lang)
-    device = await svc.device_or_404(session, b.device_id)
-    await audit.record(
-        session,
-        actx,
-        "binding.upgrade",
-        _entity(b, device.name),
-        {
-            "template_version": [frm, b.template_version],
-            "take_new_defaults": [None, body.take_new_defaults],
-        },
+    before_params = dict(b.params or {})
+    res = await svc.apply_upgrade(
+        session, rt, b, t, body.take_new_defaults, lang, params=body.params
     )
+    device = await svc.device_or_404(session, b.device_id)
+    changes: dict[str, Any] = {
+        "template_version": [frm, b.template_version],
+        "take_new_defaults": [None, body.take_new_defaults],
+    }
+    if before_params != b.params:  # params hold no secrets (schema-2 refuses secret names)
+        changes["params"] = [before_params, b.params]
+    await audit.record(session, actx, "binding.upgrade", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()
     from netmon.services import events as events_svc

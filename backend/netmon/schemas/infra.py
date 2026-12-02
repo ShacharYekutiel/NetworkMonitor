@@ -36,6 +36,7 @@ class UpgradeApply(_In):
     to_version: int = Field(ge=1)
     digest: str = Field(min_length=64, max_length=64)
     take_new_defaults: bool = False
+    params: dict[str, Any] | None = None  # IT-X8: values for params_added / params_changed
 
 
 class UpgradeSkip(_In):

@@ -445,7 +445,7 @@ def _check_param(
 
 
 # ------------------------------------------------------------------ queries
-QUERY_VARIANT_KEYS = ("id", "name", "description", "interval_s", "timeout_s", "variants")
+QUERY_VARIANT_KEYS = ("id", "name", "description", "grant", "interval_s", "timeout_s", "variants")
 
 
 def _kind_part(
@@ -516,6 +516,8 @@ def _queries(
             "id": qid,
             "name": _opt_text(d.get("name"), join(path, "name"), 1, 64),
             "description": _opt_text(d.get("description"), join(path, "description"), 0, 300),
+            # IT-X8: what the target's administrator grants when the query is denied
+            "grant": _opt_text(d.get("grant"), join(path, "grant"), 1, 300),
             "interval_s": lib._int(d["interval_s"], join(path, "interval_s"), 10, 86400),
             "timeout_s": lib._int(d.get("timeout_s", 30), join(path, "timeout_s"), 1, 120),
         }
@@ -531,7 +533,7 @@ def _queries(
             for j, var in enumerate(raw):
                 p = join(vpath, j)
                 vd = lib._mapping(var, p)
-                for k in ("id", "name", "description", "interval_s", "timeout_s", "variants"):
+                for k in QUERY_VARIANT_KEYS:
                     if k in vd:
                         raise TemplateError(p, f"unknown key: {k}")
                 if "when" not in vd:

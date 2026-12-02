@@ -36,7 +36,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from netmon.infra.bindings import resolve
-from netmon.infra.bindings.service import AREA_FEATURES, STATUS_QUERY, feature_of
+from netmon.infra.bindings.service import (
+    AREA_FEATURES,
+    PAUSED_MESSAGE,
+    STATUS_QUERY,
+    feature_of,
+)
 from netmon.infra.collector.cache import ResultCache, SingleFlight
 from netmon.infra.collector.interface import (
     CollectJob,
@@ -431,12 +436,19 @@ class InfraCollector:
                             plan.units[u.key] = u
             for b in bindings:
                 d = devices.get(b.device_id)
-                if d is None or not d.enabled or b.state != "active":
+                if d is None or not d.enabled:
+                    continue
+                if b.state != "active":  # IT-X8: paused -> its sensors read unknown
+                    feature_off_sensors += [
+                        (s.id, PAUSED_MESSAGE) for s in by_binding.get(b.id, []) if s.enabled
+                    ]
                     continue
                 feat = feature_of(b.resolved)
                 if not self.rt.features.enabled(feat):
                     plan.feature_off[b.id] = feat
-                    feature_off_sensors += [(s.id, feat) for s in by_binding.get(b.id, [])]
+                    feature_off_sensors += [
+                        (s.id, f"Feature off: {feat}") for s in by_binding.get(b.id, [])
+                    ]
                     continue
                 if b.resolved["template"].get("version_probe"):
                     plan.probes.add(b.id)
@@ -460,6 +472,8 @@ class InfraCollector:
         self._wake.set()
 
     async def _mark_feature_off(self, items: list[tuple[int, str]]) -> None:
+        """(sensor id, message): set `unknown` with that message (feature off, binding
+        paused); an individually paused sensor is left alone."""
         from sqlalchemy import select
 
         from netmon.models import Device, Sensor
@@ -478,7 +492,9 @@ class InfraCollector:
                 )
             ).all()
             for s, d in rows:
-                msg = f"Feature off: {feats[s.id]}"
+                msg = feats[s.id]
+                if s.status == "paused":
+                    continue
                 if s.status == "unknown" and s.status_message == msg:
                     continue
                 if s.status == "unknown":

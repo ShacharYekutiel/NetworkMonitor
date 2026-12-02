@@ -197,6 +197,17 @@ def describe(fields: Mapping[str, Any]) -> str:
     return f"{scheme} GET {port_text}{fields.get('path')} ({names})"
 
 
+def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
+    """[IT-X8] The built-in "right to grant" of a denied `http_get` query (en / he)."""
+    path = str(fields.get("path") or "/")
+    return {
+        "en": f"Read-only access to HTTP GET {path} for the account of the device's API "
+        "credential (http_api).",
+        "he": f"הרשאת קריאה בלבד ל-HTTP GET {path} עבור החשבון של פרטי הגישה ל-API של "
+        "ההתקן (http_api).",
+    }
+
+
 def substitute_path(path: str, params: Mapping[str, Any]) -> str:
     """Put param values into the `{param: key}` segments, percent-encoded as one path segment
     (a value can never add a segment, a query or another host). Used by the binding resolver."""

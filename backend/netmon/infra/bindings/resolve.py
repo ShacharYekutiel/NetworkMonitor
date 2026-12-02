@@ -77,7 +77,7 @@ def sensor_type_for(source: str) -> str:
 
 
 # ------------------------------------------------------------------ params
-def _type_message(spec: Mapping[str, Any]) -> str:
+def type_message(spec: Mapping[str, Any]) -> str:
     t = spec["type"]
     if t in ("integer", "number"):
         lo, hi = spec.get("min"), spec.get("max")
@@ -123,7 +123,7 @@ def validate_params(
         if value is None and spec.get("required"):  # [F0-04c] required, no default, not given
             raise ParamError(key, "a value is required")
         if not schema2.validate_param_value(spec, value):
-            raise ParamError(key, f"invalid value: {_type_message(spec)}")
+            raise ParamError(key, f"invalid value: {type_message(spec)}")
         if spec.get("required") and value in ("", []):
             raise ParamError(key, "a value is required")
         out[key] = copy.deepcopy(value)

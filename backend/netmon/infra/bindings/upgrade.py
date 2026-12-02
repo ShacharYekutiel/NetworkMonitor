@@ -12,7 +12,14 @@ under that id and is never overwritten.
 one (queries by id, sensors by id, channels by key, thresholds by value, sets / views /
 dashboards by id). Reading: a query whose new form only **adds** (a new extracted field, a new
 variant; everything the old form had is unchanged) is listed as `changed` but keeps
-`only_adds` true — the QA fixture v1 -> v2 (`metrics` gains a field for the new sensor)."""
+`only_adds` true — the QA fixture v1 -> v2 (`metrics` gains a field for the new sensor).
+
+IT-X8 params: the preview lists `params_added` (full definition; `needs_value` when required
+without a default), `params_removed` (the value that will be dropped) and `params_changed`
+(a definition change; "the current value is no longer valid" when the kept value fails it).
+`only_adds` is false when an added param needs a value, a param is removed, or a kept value
+fails its new definition. The apply carries `params` (`upgrade_params`, strict: 422 on
+`body.params.<key>`, nothing applied)."""
 
 from __future__ import annotations
 
@@ -67,6 +74,119 @@ def new_params(template: Mapping[str, Any], current: Mapping[str, Any]) -> dict[
     return out
 
 
+PARAM_DEF_KEYS = ("type", "required", "default", "min", "max", "max_len", "max_items", "values")
+
+
+def _specs(template: Mapping[str, Any] | None) -> dict[str, Mapping[str, Any]]:
+    return {str(p["key"]): p for p in (template or {}).get("params") or []}
+
+
+def _needs_value(spec: Mapping[str, Any]) -> bool:
+    return bool(spec.get("required")) and spec.get("default") is None
+
+
+def _valid(spec: Mapping[str, Any], value: Any) -> bool:
+    if value is None:
+        return not spec.get("required")
+    if not schema2.validate_param_value(spec, value):
+        return False
+    return not (spec.get("required") and value in ("", []))
+
+
+def _rng(spec: Mapping[str, Any]) -> str:
+    lo, hi = spec.get("min"), spec.get("max")
+    return f"{'' if lo is None else lo}-{'' if hi is None else hi}"
+
+
+def _describe_change(old: Mapping[str, Any], new: Mapping[str, Any]) -> list[str]:
+    out = []
+    if old.get("type") != new.get("type"):
+        out.append(f"type {old.get('type')} -> {new.get('type')}")
+    if (old.get("min"), old.get("max")) != (new.get("min"), new.get("max")):
+        out.append(f"range {_rng(old)} -> {_rng(new)}")
+    for k, what in (("max_len", "maximum length"), ("max_items", "maximum items")):
+        if old.get(k) != new.get(k) and new.get(k) is not None:
+            out.append(f"{what} {old.get(k)} -> {new.get(k)}")
+    if schema2.enum_values(old) != schema2.enum_values(new):
+        out.append("allowed values changed")
+    if bool(old.get("required")) != bool(new.get("required")):
+        out.append("now required" if new.get("required") else "no longer required")
+    if old.get("default") != new.get("default"):
+        out.append("default changed")
+    return out
+
+
+def param_changes(
+    old_template: Mapping[str, Any] | None,
+    template: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> dict[str, list[dict[str, Any]]]:
+    """The `params_added` / `params_removed` / `params_changed` items of an UpgradePreview."""
+    old, new = _specs(old_template), _specs(template)
+    added = [
+        {
+            "key": k,
+            "label": spec["label"],
+            "help": spec.get("help"),
+            "type": spec["type"],
+            "required": bool(spec.get("required")),
+            "default": copy.deepcopy(spec.get("default")),
+            "min": spec.get("min"),
+            "max": spec.get("max"),
+            "unit": spec.get("unit") or None,
+            "values": copy.deepcopy(spec.get("values")) if spec["type"] == "enum" else None,
+            "needs_value": _needs_value(spec),
+        }
+        for k, spec in new.items()
+        if k not in old
+    ]
+    removed = [{"key": k, "value": copy.deepcopy(current.get(k))} for k in old if k not in new]
+    changed = []
+    for k, spec in new.items():
+        if k not in old:
+            continue
+        parts = (
+            _describe_change(old[k], spec)
+            if any(old[k].get(x) != spec.get(x) for x in PARAM_DEF_KEYS)
+            else []
+        )
+        value = current.get(k, old[k].get("default"))
+        if not _valid(spec, value):
+            parts.append("the current value is no longer valid: a new value is needed")
+        if parts:
+            changed.append({"key": k, "change": "; ".join(parts)})
+    return {"params_added": added, "params_removed": removed, "params_changed": changed}
+
+
+def upgrade_params(
+    template: Mapping[str, Any],
+    current: Mapping[str, Any],
+    given: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """The params of the applied upgrade (strict): `given` values, else the kept value, else
+    the new default. A param that needs a value and gets none, a value failing the new
+    definition (also a kept one) or an undeclared key -> `resolve.ParamError`."""
+    specs = _specs(template)
+    given = dict(given or {})
+    for key in given:
+        if key not in specs:
+            raise resolve.ParamError(str(key), f"unknown param: {key}")
+    out: dict[str, Any] = {}
+    for key, spec in specs.items():
+        if key in given:
+            value = given[key]
+        elif key in current:
+            value = current[key]
+        else:
+            value = spec.get("default")
+        if value is None and spec.get("required"):
+            raise resolve.ParamError(key, "a value is required")
+        if not _valid(spec, value):
+            raise resolve.ParamError(key, "invalid value: " + resolve.type_message(spec))
+        out[key] = copy.deepcopy(value)
+    return out
+
+
 def _id_changes(
     old: Mapping[str, Mapping[str, Any]], new: Mapping[str, Mapping[str, Any]]
 ) -> tuple[list[str], list[str], list[str]]:
@@ -80,13 +200,23 @@ def preview(
     binding: Any,
     sensors: list[Any],
     template: Mapping[str, Any],
+    params: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """(UpgradePreview, the new snapshot). `sensors`: the binding's sensors (their channel rows
-    tell which thresholds the user edited)."""
+    tell which thresholds the user edited). `params`: the checked params of an apply
+    (`upgrade_params`); a preview uses the kept values / new defaults."""
     old = binding.resolved
-    params = new_params(template, binding.params)
+    if params is None:
+        params = new_params(template, binding.params)
     snap = resolve.resolve(template, params)
     only_adds = True
+    pch = param_changes(old.get("source_template"), template, binding.params or {})
+    if (
+        any(p["needs_value"] for p in pch["params_added"])
+        or pch["params_removed"]
+        or any("no longer valid" in p["change"] for p in pch["params_changed"])
+    ):
+        only_adds = False
 
     oq, nq = _by_id(old.get("queries")), _by_id(snap.get("queries"))
     q_added, q_removed, q_changed = _id_changes(oq, nq)
@@ -168,5 +298,6 @@ def preview(
         "sets_changed": sets_other,
         "views_changed": [*views_added, *views_other],
         "dashboards_changed": [*dash_added, *dash_other],
+        **pch,
     }
     return out, snap

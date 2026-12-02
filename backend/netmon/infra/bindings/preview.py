@@ -103,18 +103,22 @@ class Runner:
 
 
 # ------------------------------------------------------------------ preview
-def right_to_grant(kind: str, fields: Mapping[str, Any] | None) -> str:
-    """What the target's administrator grants so a `denied` query can read (shown next to the
-    query; never a secret). One line per kind; later slices add theirs."""
-    f = fields or {}
-    if kind == "http_get":
-        return (
-            f"HTTP GET {f.get('path') or '/'} for the account of the device's http_api "
-            "credential (read-only access to this API path)"
-        )
+def right_to_grant(
+    kind: str, fields: Mapping[str, Any] | None, grant: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """IT-X8: what the target's administrator grants so a `denied` query can read, as l10n
+    `{en, he}` (api.md BindingPreview): the query's own `grant` text, else the kind's built-in
+    text (`KindSpec.grant_text`). Never a secret."""
+    if grant:
+        return {"en": str(grant.get("en") or ""), "he": str(grant.get("he") or "")}
     spec = kinds.get(kind)
+    if spec is not None and spec.grant_text is not None:
+        return spec.grant_text(fields or {})
     src = spec.source if spec else kind
-    return f"read access for the {src} account to what query kind {kind} reads"
+    return {
+        "en": f"Read access for the {src} account to what query kind {kind} reads.",
+        "he": f"הרשאת קריאה לחשבון {src} למה שסוג השאילתה {kind} קורא.",
+    }
 
 
 @dataclass
@@ -242,7 +246,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
                     "variant": rq.variant,
                     "status": res.status,
                     "message": clip_message(res.message),
-                    "right_to_grant": right_to_grant(rq.kind, rq.fields)
+                    "right_to_grant": right_to_grant(rq.kind, rq.fields, q.get("grant"))
                     if res.status == "denied"
                     else None,
                     "rows": len(res.rows) if res.status == "ok" else 0,

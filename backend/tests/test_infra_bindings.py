@@ -340,7 +340,8 @@ async def test_preview_denied_and_not_present(
     p = (await infra.post(url, json=_body(appliance, dry_run=True))).json()
     q = {x["id"]: x for x in p["queries"]}
     assert q["services"]["status"] == "denied"
-    assert "/api/v2/services" in q["services"]["right_to_grant"]
+    assert "/api/v2/services" in q["services"]["right_to_grant"]["en"]
+    assert "/api/v2/services" in q["services"]["right_to_grant"]["he"]
     assert q["health"]["status"] == "ok"
     appliance.deny()
     appliance.auth("basic", username="mon", password="pw")  # no credential resolves: 401

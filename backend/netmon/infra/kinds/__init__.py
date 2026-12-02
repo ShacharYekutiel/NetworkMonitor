@@ -26,6 +26,7 @@ COMMON_QUERY_KEYS = (
     "id",
     "name",
     "description",
+    "grant",  # IT-X8
     "kind",
     "interval_s",
     "timeout_s",
@@ -45,6 +46,7 @@ REGISTRY: dict[str, KindSpec] = {
         executor=http_get.execute,
         session_factory=http_get.HttpSession,
         describe=http_get.describe,
+        grant_text=http_get.grant_text,
     ),
     "synthetic": KindSpec(
         kind="synthetic",
@@ -56,6 +58,7 @@ REGISTRY: dict[str, KindSpec] = {
         executor=synthetic.execute,
         session_factory=synthetic.SyntheticSession,
         harness_only=True,
+        grant_text=synthetic.grant_text,
     ),
 }
 

@@ -145,6 +145,34 @@ async def binding_sensors(session: Any, binding_id: int) -> list[Sensor]:
     return list(rows.scalars().all())
 
 
+PAUSED_MESSAGE = "Template binding paused"
+
+
+async def mark_paused(session: Any, rt: Any, b: TemplateBinding) -> list[Any]:
+    """IT-X8 (data-model § `template_bindings`, correction "state paused"): while a binding is
+    paused its sensors read `unknown` "Template binding paused" (no stale values shown as
+    current; `unknown` never alerts). Individually paused sensors are left as they are; the
+    sensors are not paused, so resuming restores them with the next collection. Returns the
+    events to publish."""
+    from netmon.services.sensors import set_sensor_status
+
+    device = await device_or_404(session, b.device_id)
+    in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(device.id)
+    events = []
+    for s in await binding_sensors(session, b.id):
+        if not s.enabled or s.status == "paused":
+            continue
+        if s.status == "unknown":
+            s.status_message = PAUSED_MESSAGE
+            continue
+        ev = await set_sensor_status(
+            session, s, device, "unknown", PAUSED_MESSAGE, in_maintenance=in_maint
+        )
+        if ev is not None:
+            events.append(ev)
+    return events
+
+
 async def sensor_count(session: Any, binding_id: int) -> int:
     return int(
         await session.scalar(
@@ -532,17 +560,23 @@ async def apply_upgrade(
     template: Mapping[str, Any],
     take_new_defaults: bool,
     lang: str,
+    params: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Apply the upgrade to `template` (the registry's version). Sensors are never deleted:
     new ones are created, unfed ones paused; thresholds the user edited are kept unless
-    `take_new_defaults`. Returns the preview that was applied and the events to publish
-    (`{"preview", "events"}`)."""
+    `take_new_defaults`. IT-X8: `params` (the request's values for new / changed params) are
+    checked against the new definitions first — `422` on `body.params.<key>`, nothing applied.
+    Returns the preview that was applied and the events to publish (`{"preview", "events"}`)."""
     from netmon.infra.bindings import upgrade as up
     from netmon.services.sensors import set_sensor_status
 
+    try:
+        checked = up.upgrade_params(template, b.params or {}, params)
+    except resolve.ParamError as exc:
+        raise params_error(exc) from None
     device = await device_or_404(session, b.device_id)
     sensors = await binding_sensors(session, b.id)
-    pv, snap = up.preview(b, sensors, template)
+    pv, snap = up.preview(b, sensors, template, checked)
     old_defs = {**up._by_id(b.resolved.get("sensors")), **up._by_id(b.resolved.get("rollups"))}  # noqa: SLF001
     new_defs = {**up._by_id(snap.get("sensors")), **up._by_id(snap.get("rollups"))}  # noqa: SLF001
     unfed = set(pv["sensors_unfed"])

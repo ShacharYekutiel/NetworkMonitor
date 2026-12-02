@@ -68,6 +68,9 @@ class KindSpec:
     notes: tuple[str, ...] = field(default_factory=tuple)
     # [F0-04b] one line for the safety summary's `reads[].what` from the normalised fields
     describe: Callable[[Mapping[str, Any]], str] | None = None
+    # [IT-X8] what the target's administrator grants when a query of this kind is denied:
+    # built-in en / he text from the query's fields (a query's own `grant` replaces it)
+    grant_text: Callable[[Mapping[str, Any]], dict[str, str]] | None = None
 
     async def execute(self, session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return await self.executor(session, q, ctx)
