@@ -5235,8 +5235,15 @@ Client → server: the existing `{"type": "subscribe" | "unsubscribe", "topics":
 
 **Filtering rule** (in `Hub.broadcast`, one place; the four `sensor.update` emitters — `poller/processor.py`,
 `services/dependencies.py`, `api/sensors.py`, `ingest/event_sensors.py` — are not touched): a socket **with** `filtered`
-receives a `sensor.update` frame only if `data.status_changed` is true, or `data` carries the key `acknowledged`, or
-`data.id ∈ sensors`, or `data.device_id ∈ devices`. Every other message type is unchanged by D1 (status, events,
+receives a `sensor.update` frame only if `data.status_changed` is true, or `data.id ∈ sensors`, or
+`data.device_id ∈ devices`. **Correction (QA defect, i02):** the first version also let through every frame carrying
+the key `acknowledged`; the poller (`poller/processor.py`) puts that key on **every** frame (1.8.0 behaviour), so
+nothing was filtered. The key is no longer a pass condition, and emitters are **not** changed. Acknowledgement state
+cannot go stale on a filtered socket, because every acknowledgement change already has its own message, `sensor.ack`
+(ack, unack, auto-clear, incident ack; api.md § [2b-1] WebSocket additions), which is **never filtered** and reaches
+every socket, and an auto-clear always accompanies a status change (`status_changed: true`, which passes). Clients
+must therefore take acknowledgement state from `sensor.ack` and from status-change frames, never from a value frame of
+a sensor they did not subscribe (the SPA's `liveCache` already handles `sensor.ack`; `lib/dashLive.ts` must too). Every other message type is unchanged by D1 (status, events,
 config, incidents, … stay unfiltered: they are rare, and per-user visibility arrives with scoped permissions through
 the same filter). `infra.instances` ([infra-F0]) goes only to sockets that subscribed the binding, filtered or not.
 
@@ -5252,8 +5259,10 @@ topics are ignored like unknown topics today. Ids need not exist (a deleted sens
 subscribes (`syslog` / `trap` included): every frame, the same `subscribed` reply plus additive keys.
 
 **What the network line must not break** (reviewers of both lines check):
-1. `sensor.update` keeps `status_changed` (true exactly when the status changed) and `device_id`; an emitter that sets
-   `acknowledged` keeps doing it only on acknowledgement changes. A new emitter goes through `Hub.broadcast`.
+1. `sensor.update` keeps `status_changed` (true exactly when the status changed) and `device_id`; **every
+   acknowledgement change keeps being broadcast as `sensor.ack` to all sockets** (the filter relies on it; the
+   `acknowledged` key on `sensor.update` may stay as it is but is not a delivery signal). A new emitter goes through
+   `Hub.broadcast`.
 2. No network page sends `filtered` unless it has subscribed every sensor / device whose values it renders (the SPA's
    `LiveSocket` enforces it: architecture § IT.2.4 — an "all values" claim by any mounted consumer keeps the socket
    unfiltered; the docked inventory tree holds such a claim in D1).
@@ -5408,6 +5417,7 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | `GET /api/infra/load` | admin | — | `InfraLoad` (available whatever the toggles: it measures every sensor's lag) |
 | `POST /api/device-templates/import` | admin (cookie session, as user-template save) | `{"file_name": "x.yaml", "content": "<text>", "dry_run": true}` | `200 {"ok": bool, "summary": SafetySummary \| null, "errors": TemplateLoadError[], "digest": "<sha256>", "exists": "none" \| "user" \| "builtin"}` |
 | (digest rules) | | | The apply needs `digest` from the dry run: missing or not a 64-character lowercase hex string → `422 validation_error` (`loc: ["body","digest"]`); well-formed but not the SHA-256 of the sent `content` → `409 import_digest_mismatch` (`details: [{"digest": "<the content's digest>"}]`), nothing written |
+| (file names) | | | **Windows device names are refused** (native Windows installs cannot create them): an import `file_name` whose id part is, case-insensitively, `con`, `prn`, `aux`, `nul`, `com1`–`com9` or `lpt1`–`lpt9` → `422 validation_error` (`loc: ["body","file_name"]`); a template `vendor` that maps to such a folder name is stored under the folder `custom/` instead (the vendor value in the file is unchanged) |
 | same | admin | `{"file_name", "content", "dry_run": false, "digest", "replace": bool}` | `201 {"template": TemplateListItem, "summary": SafetySummary}` — written to the user directory, registry reloaded. `409 import_digest_mismatch`; an existing user file needs `replace: true` (else `409 conflict`); a built-in id is an override and also needs `replace: true` (the summary says `overrides_builtin`). Schema-1 files are accepted too (summary `null`). Audit `template.import` with the summary |
 | `GET /api/device-templates/{id}/export` | admin | — | the file as stored (`text/yaml` or `application/json`, attachment); built-in templates: the shipped file |
 | `GET /api/device-templates/{id}/dashboards` | viewer (`dashboards` ON) | — | `{"items": [{id, title: L10n, widget_count}]}` |
