@@ -50,10 +50,24 @@ def _device_ref(d: Device) -> DeviceRef:
     return DeviceRef(id=d.id, name=d.name, host=d.host, infra_kind=d.infra_kind)
 
 
-def _runner(device: Device, ctx: ExecCtx) -> pv.Runner:
-    # Credentials of the new kinds arrive with F0-08 (node_credentials, http_api): until then
-    # no credential resolves, so `http_get` runs without authentication (a 401 is `denied`).
-    return pv.Runner(_device_ref(device), ctx)
+async def _runner(
+    session: Any, device: Device, ctx: ExecCtx, snapshot: dict[str, Any]
+) -> pv.Runner:
+    """QA D2: the preview and the bind-time version probe use the device's credentials as the
+    collector does (resolver handle per source; the secret is opened only inside the session;
+    TLS verification / pin come from the credential). A source whose credential is paused by
+    the back-off is not tried."""
+    from netmon.infra import credentials as cr
+
+    rt = session.info.get("rt")
+    handles, blocked = await cr.runner_credentials(session, device, resolve.sources(snapshot))
+    return pv.Runner(
+        _device_ref(device),
+        ctx,
+        credentials=handles,
+        open_credential=cr.opener(rt) if rt is not None else None,
+        blocked=blocked,
+    )
 
 
 async def _new_status_sources(session: Any, device_id: int, snapshot: dict[str, Any]) -> list[str]:
@@ -79,14 +93,14 @@ async def _preview(
         set_max_instances=cap,
         collection_status_sensor=bool(new_sources),
     )
-    runner = _runner(device, ctx)
+    runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
     return await pv.run_preview(inp, runner)
 
 
 async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.ProbeOutcome:
     ctx = await _exec_ctx(session)
-    runner = _runner(device, ctx)
+    runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()
     deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
     try:

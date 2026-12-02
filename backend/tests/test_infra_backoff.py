@@ -306,3 +306,50 @@ async def test_no_credentials_never_back_off(
         await _collect(coll, rt)
     rows = await _q(rt, "SELECT state, auth_failures, backoff_until FROM infra_collection_state")
     assert rows and rows[0]["auth_failures"] == 0 and rows[0]["backoff_until"] is None
+
+
+@requires_db
+async def test_preview_and_probe_use_the_credential_and_honour_backoff(
+    rt: Any, admin: httpx.AsyncClient, appliance: Appliance, coll: Any
+) -> None:
+    """QA D2: the dry-run preview (and the bind-time version probe) authenticate with the
+    device's resolved credential, like the collector; a credential paused by the back-off is
+    not tried (its queries read `denied` with the paused message, no login attempt)."""
+    appliance.reset()
+    appliance.auth("basic", username="mon", password=PW)
+    await admin.put("/api/settings", json={"alert_grouping_enabled": False})
+    good = await _profile(admin, PW, "good")
+    d = await make_device(admin, name="pv1", host="127.0.0.1")
+    r = await admin.put(
+        f"/api/devices/{d['id']}/node-credentials/http_api", json={"profile_id": good}
+    )
+    assert r.status_code == 200, r.text
+    before = _authed(appliance)
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={"template_id": "qa_appliance", "params": {"port": appliance.port}, "dry_run": True},
+    )
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    assert pv["queries"] and all(q["status"] != "denied" for q in pv["queries"]), pv["queries"]
+    assert pv["detected_version"] == "2.4.1"  # the probe ran with the credential too
+    assert _authed(appliance) > before  # the preview sent the credential
+    assert PW not in r.text
+    # a wrong credential on another device, collected twice -> backed off
+    bad = await _profile(admin, "wrong-pw", "bad")
+    did = await _bound(admin, appliance, "pv2", bad)
+    await _collect(coll, rt)
+    await _collect(coll, rt)
+    st = (await admin.get(f"/api/devices/{did}/infra/collection")).json()["items"][0]
+    assert st["state"] == "backoff"
+    b = (await admin.get(f"/api/devices/{did}/bindings")).json()["items"][0]
+    tries = len(appliance.log())
+    r = await admin.patch(
+        f"/api/bindings/{b['id']}",
+        json={"params": {"port": appliance.port}, "dry_run": True},
+    )
+    assert r.status_code == 200, r.text
+    qs = r.json()["queries"]
+    assert qs and all(q["status"] == "denied" for q in qs), qs
+    assert all("paused" in (q["message"] or "") for q in qs)
+    assert len(appliance.log()) == tries  # nothing was sent to the target

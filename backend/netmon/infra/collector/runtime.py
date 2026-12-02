@@ -698,7 +698,17 @@ class InfraCollector:
             if d is None:
                 return False
             snap = b.resolved
-            runner = pv.Runner(DeviceRef(d.id, d.name, d.host, d.infra_kind), self.exec_ctx())
+            from netmon.infra import credentials as cr
+
+            # QA D2: the version probe authenticates like the collection (handle, back-off)
+            handles, blocked = await cr.runner_credentials(session, d, resolve.sources(snap))
+            runner = pv.Runner(
+                DeviceRef(d.id, d.name, d.host, d.infra_kind),
+                self.exec_ctx(),
+                credentials=handles,
+                open_credential=self.open_credential,
+                blocked=blocked,
+            )
             await session.rollback()
             deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
             try:

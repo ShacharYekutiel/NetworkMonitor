@@ -378,3 +378,47 @@ def pem_to_der(pem: str) -> bytes:
         line for line in pem.strip().splitlines() if line and not line.startswith("-----")
     )
     return base64.b64decode(body)
+
+
+async def runner_credentials(
+    session: Any, device: Any, sources: list[str]
+) -> tuple[dict[str, CredentialHandle | None], dict[str, str]]:
+    """[F0-08 / QA D2] The credentials a dry-run preview or a version probe uses: per source,
+    the resolver's handle (never a secret; the same `resolve_device` the collector uses), and
+    the sources whose credential is paused by the authentication back-off, with the paused
+    message. A paused source is NOT tried (a preview must not add failed logins against an
+    account the back-off protects); its queries read `denied` with that message."""
+    from datetime import UTC
+
+    from netmon.infra import backoff
+    from netmon.infra.bindings.service import SOURCE_LABELS
+
+    handles: dict[str, CredentialHandle | None] = {}
+    blocked: dict[str, str] = {}
+    now = datetime.now(UTC)
+    bs = None
+    for src in sources:
+        kind = SOURCE_KIND.get(src)
+        if kind is None:
+            continue
+        handle = (await resolve_device(session, device, kind)).handle
+        handles[src] = handle
+        if handle is None:
+            continue
+        if bs is None:
+            bs = await backoff.settings(session)
+        block = await backoff.blocked(session, int(device.id), src, handle.ref, now, bs.enabled)
+        if block is not None:
+            blocked[src] = paused_message(SOURCE_LABELS.get(src, src), block.until, now)
+    return handles, blocked
+
+
+def opener(rt: Any) -> Any:
+    """`open_credential` for a Runner: the secret of a handle, read in its own session (in this
+    process; never logged, never in a job or a response)."""
+
+    async def open_(handle: CredentialHandle) -> dict[str, Any] | None:
+        async with rt.sessionmaker() as session:
+            return await open_handle(session, handle)
+
+    return open_

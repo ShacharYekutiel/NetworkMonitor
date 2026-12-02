@@ -49,11 +49,14 @@ class Runner:
         ctx: ExecCtx,
         credentials: Mapping[str, CredentialHandle | None] | None = None,
         open_credential: OpenCredential | None = None,
+        blocked: Mapping[str, str] | None = None,
     ) -> None:
         self.device = device
         self.ctx = ctx
         self.credentials = dict(credentials or {})
         self.open_credential = open_credential
+        # source -> message: its credential is paused by the back-off; not tried (QA D2)
+        self.blocked = dict(blocked or {})
         self.sessions: dict[str, Any] = {}
 
     async def _session(self, source: str, spec: Any) -> Any:
@@ -72,6 +75,10 @@ class Runner:
         spec = kinds.get(q.kind)
         if spec is None:
             return QueryResult(q.query_id, q.binding_id, "error", message=f"unknown kind {q.kind}")
+        if spec.source in self.blocked:
+            return QueryResult(
+                q.query_id, q.binding_id, "denied", message=self.blocked[spec.source]
+            )
         started = time.perf_counter()
         try:
             sess = await self._session(spec.source, spec)
