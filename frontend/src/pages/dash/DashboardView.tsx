@@ -11,6 +11,7 @@ import { dashApi, qkDash, type Dashboard, type DashboardDefinition } from '../..
 import { DashGrid } from '../../components/dash/DashGrid';
 import { VariablesBar } from '../../components/dash/VariablesBar';
 import { Revisions } from '../../components/dash/Revisions';
+import { DashMenu } from '../../components/dash/DashMenu';
 import type { WidgetCtx } from '../../components/dash/WidgetFrame';
 import { widgetTitle } from '../../components/dash/widgetUtil';
 import { EmptyState } from '../../components/kit';
@@ -25,8 +26,10 @@ import {
   buttonClass,
   Chip,
   Notice,
+  Select,
 } from '../../components/ui';
-import { noteOpened, useDashVars, useHomePref } from '../../hooks/dashPrefs';
+import { noteOpened, useDashVars, useHomePref, useOrderPref } from '../../hooks/dashPrefs';
+import { applyOrder } from './DashboardList';
 import { useMinWidth } from '../../hooks/media';
 import {
   useAllValuesClaim,
@@ -205,6 +208,31 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
   );
 }
 
+/** D1-F10: jump to another dashboard (the list in the account's `dashboard.order`). */
+function DashSwitcher({ current }: { current: number }) {
+  const ti = useInfraT();
+  const navigate = useNavigate();
+  const [order] = useOrderPref();
+  const q = useQuery({ queryKey: qkDash.list(), queryFn: () => dashApi.list(), staleTime: 30_000 });
+  const items = applyOrder(q.data?.items ?? [], order);
+  if (items.length < 2) return null;
+  return (
+    <Select
+      aria-label={ti('dash.list.title')}
+      data-testid="dash-switcher"
+      className="!w-auto max-w-[240px]"
+      value={current}
+      onChange={(e) => navigate(`/dashboards/${e.target.value}`)}
+    >
+      {items.map((x) => (
+        <option key={x.id} value={x.id}>
+          {x.owner.kind === 'builtin' ? ti('dash.overview') : x.name}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
 /** The page header of a dashboard: name, owner, Edit / Duplicate / Set as home. */
 function DashHeader({ d }: { d: Dashboard }) {
   const ti = useInfraT();
@@ -242,6 +270,8 @@ function DashHeader({ d }: { d: Dashboard }) {
             <Button busy={dup.isPending} onClick={() => dup.mutate()} data-testid="dash-duplicate">
               {builtin ? ti('dash.duplicateToEdit') : ti('dash.duplicate')}
             </Button>
+            <DashSwitcher current={d.id} />
+            {!builtin && <DashMenu d={d} />}
             {d.rights.can_edit && !builtin && (
               <Button variant="ghost" onClick={() => setRevs(true)} data-testid="dash-revisions">
                 {ti('dash.rev.open')}

@@ -58,12 +58,7 @@ import {
   COLS,
   type Dir,
 } from '../../lib/dashGrid';
-import {
-  editorReducer,
-  initEditor,
-  isDirty,
-  type EditorState,
-} from './editorState';
+import { editorReducer, initEditor, isDirty, type EditorState } from './editorState';
 import { PHONE_MAX } from './DashboardView';
 
 /** `/dashboards/:id/edit`: only with `can_edit`, else back to the view with a message. */

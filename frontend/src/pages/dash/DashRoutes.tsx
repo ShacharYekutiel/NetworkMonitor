@@ -6,6 +6,7 @@ import { PageHeader } from '../../components/ui';
 import { DashGate } from './DashFeatureOff';
 import { DashboardViewPage, HomeDashboard, TodayHome } from './DashboardView';
 import { DashboardEditorPage } from './DashboardEditor';
+import { DashboardList, NewDashboardPage } from './DashboardList';
 import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useInfraT } from '../../i18n/infra';
 
@@ -19,8 +20,8 @@ export function DashRoutes() {
   return (
     <DashGate>
       <Routes>
-        <Route index element={<DashPlaceholder />} />
-        <Route path="new" element={<DashPlaceholder />} />
+        <Route index element={<DashboardList />} />
+        <Route path="new" element={<NewDashboardPage />} />
         <Route path="import" element={<DashPlaceholder />} />
         <Route path=":id" element={<DashboardViewPage />} />
         <Route path=":id/edit" element={<DashboardEditorPage />} />

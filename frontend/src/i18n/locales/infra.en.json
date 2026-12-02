@@ -1,6 +1,5 @@
 {
   "dash": {
-    "menu": "Dashboards",
     "title": "Dashboards",
     "overview": "Overview",
     "off": {
@@ -323,7 +322,48 @@
       "restoreBody": "The version of {{time}} becomes the current one, as a new version: nothing is lost.",
       "restored": "The version was restored.",
       "empty": "No earlier versions yet."
-    }
+    },
+    "list": {
+      "title": "Dashboards",
+      "new": "New dashboard",
+      "import": "Import",
+      "mine": "My dashboards",
+      "team": "Team: {{name}}",
+      "shared": "Shared with everyone",
+      "noneTitle": "Create your first dashboard",
+      "noneBody": "Start from an empty dashboard, or duplicate the Overview and change it.",
+      "dupOverview": "Duplicate the Overview",
+      "widgets": "Widgets: {{count}}",
+      "onKiosk": "On a wall screen",
+      "home": "Home",
+      "moveUp": "Move {{name}} up",
+      "moveDown": "Move {{name}} down"
+    },
+    "new": {
+      "title": "New dashboard",
+      "name": "Name",
+      "owner": "Owner",
+      "personal": "Only me (personal)",
+      "team": "Team: {{name}}",
+      "teamEdit": "Team members may edit",
+      "create": "Create",
+      "noTeams": "Team dashboards need the Teams feature and a team you belong to."
+    },
+    "vmenu": {
+      "open": "More actions",
+      "share": "Shared with everyone",
+      "teamEdit": "Team members may edit",
+      "export": "Export",
+      "delete": "Delete",
+      "deleteTitle": "Delete this dashboard?",
+      "deleteBody": "“{{name}}” will be deleted for everyone who can see it. Its earlier versions are deleted too.",
+      "kioskTitle": "This dashboard is on wall screens",
+      "kioskBody": "It is shown on: {{screens}}. Those screens continue with the rest of their rotation, or with their fixed widgets.",
+      "deleteAnyway": "Delete anyway",
+      "deleted": "The dashboard was deleted.",
+      "exported": "The file was saved."
+    },
+    "menu": "Dashboards"
   },
   "features": {
     "title": "Infrastructure and dashboards",
