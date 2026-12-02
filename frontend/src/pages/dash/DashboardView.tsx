@@ -94,7 +94,11 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
       ),
     [values],
   );
-  const { data, query, refetchWidgets } = useDashboardData(d.id, d.revision, requestVars);
+  const { data, query, refetchWidgets, setPage, pages } = useDashboardData(
+    d.id,
+    d.revision,
+    requestVars,
+  );
 
   const remove = useMutation({
     mutationFn: (wid: string) =>
@@ -122,6 +126,9 @@ export function DashboardBody({ d, phone }: { d: Dashboard; phone: boolean }) {
     onEdit: (wid) => navigate(`/dashboards/${d.id}/edit?widget=${encodeURIComponent(wid)}`),
     onRemove: (wid) => setRemoving(wid),
     onRetry: (wid) => void refetchWidgets([wid]),
+    phone,
+    page: (wid) => pages[wid],
+    onPage: setPage,
   };
   const removingWidget = d.definition.widgets.find((w) => w.id === removing);
 

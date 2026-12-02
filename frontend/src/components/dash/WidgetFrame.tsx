@@ -4,7 +4,12 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import type { DashVariable, DashWidget, WidgetResult } from '../../api/dashboards';
+import type {
+  DashVariable,
+  DashWidget,
+  TablePageRequest,
+  WidgetResult,
+} from '../../api/dashboards';
 import { useAuth } from '../../hooks/auth';
 import { useInfraT } from '../../i18n/infra';
 import { Button, cx } from '../ui';
@@ -18,6 +23,11 @@ export type WidgetCtx = {
   onRetry?: (id: string) => void;
   /** kiosk: plain text, no controls */
   kiosk?: boolean;
+  /** one column (< 640 px): tables become cards, chart legends go below */
+  phone?: boolean;
+  /** the current page / sort of a table widget, and asking for another one */
+  page?: (id: string) => TablePageRequest | undefined;
+  onPage?: (id: string, page: TablePageRequest) => void;
 };
 
 function StateBox({

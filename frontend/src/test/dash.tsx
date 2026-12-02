@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { AuthProvider } from '../hooks/auth';
 import { ToastProvider } from '../components/toast';
+import { ThemeProvider } from '../hooks/theme';
 import { adminUser, type Route as FetchRoute } from './v13';
 
 export const viewerUser = { ...adminUser, id: 2, username: 'viewer', role: 'viewer' };
@@ -67,17 +68,19 @@ export function DashWrap({
 }) {
   const client = qc ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
-    <QueryClientProvider client={client}>
-      <ToastProvider>
-        <MemoryRouter initialEntries={[path]}>
-          <AuthProvider>
-            <Routes>
-              <Route path={pattern} element={children} />
-            </Routes>
-          </AuthProvider>
-        </MemoryRouter>
-      </ToastProvider>
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[path]}>
+            <AuthProvider>
+              <Routes>
+                <Route path={pattern} element={children} />
+              </Routes>
+            </AuthProvider>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>
+    </ThemeProvider>
   );
 }
 

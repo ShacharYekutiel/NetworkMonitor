@@ -1,8 +1,8 @@
 // [dash-D1] The batch data of one dashboard view (api.md § [dash-D1] Batch data; architecture
 // § IT.2.2): one POST /api/dashboards/{id}/data, then the `pending` widgets again after
-// `retry_after_ms` (merged into the same cache entry), single-widget refetches, and a refetch of
-// the definition when the server says it changed.
-import { useCallback, useEffect, useMemo } from 'react';
+// `retry_after_ms` (merged into the same cache entry), single-widget refetches (a table page),
+// and a refetch of the definition when the server says it changed.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   dashApi,
@@ -29,37 +29,34 @@ export function mergeData(prev: DashboardData | undefined, next: DashboardData):
   };
 }
 
-const NO_PAGES: Record<string, TablePageRequest> = {};
-
 export function useDashboardData(
   id: number | null,
   revision: number | null,
   variablesIn: Record<string, number>,
-  pagesIn: Record<string, TablePageRequest> = NO_PAGES,
 ) {
   const qc = useQueryClient();
-  // a stable identity per content (callers may build these objects on every render)
+  // a stable identity per content (callers may build the object on every render)
   const varsJson = JSON.stringify(variablesIn);
-  const pagesJson = JSON.stringify(pagesIn);
   const variables = useMemo(() => JSON.parse(varsJson) as Record<string, number>, [varsJson]);
-  const pages = useMemo(
-    () => JSON.parse(pagesJson) as Record<string, TablePageRequest>,
-    [pagesJson],
-  );
-  const key = qkDash.data(id ?? 0, revision, variables);
-  const fullKey = [...key, pages] as const;
+  const key = useMemo(() => qkDash.data(id ?? 0, revision, variables), [id, revision, variables]);
+  // table pages / sorts per widget: sent with every call, changed one widget at a time
+  const [pages, setPages] = useState<Record<string, TablePageRequest>>({});
+  const pagesRef = useRef(pages);
+
   const req = useCallback(
-    (extra: Partial<DashboardDataRequest> = {}) =>
-      dashApi.data(id as number, {
+    (extra: Partial<DashboardDataRequest> = {}) => {
+      const p = pagesRef.current;
+      return dashApi.data(id as number, {
         revision: revision ?? undefined,
         variables,
-        ...(Object.keys(pages).length ? { pages } : {}),
+        ...(Object.keys(p).length ? { pages: p } : {}),
         ...extra,
-      }),
-    [id, revision, variables, pages],
+      });
+    },
+    [id, revision, variables],
   );
   const q = useQuery({
-    queryKey: fullKey,
+    queryKey: key,
     queryFn: () => req(),
     enabled: id !== null && revision !== null,
   });
@@ -72,12 +69,11 @@ export function useDashboardData(
     if (!pendingKey) return;
     const timer = window.setTimeout(() => {
       req({ widgets: pendingKey.split(',') })
-        .then((part) => qc.setQueryData<DashboardData>(fullKey, (prev) => mergeData(prev, part)))
+        .then((part) => qc.setQueryData<DashboardData>(key, (prev) => mergeData(prev, part)))
         .catch(() => undefined);
     }, retryMs);
     return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fullKey is derived from req's inputs
-  }, [pendingKey, retryMs, req, qc]);
+  }, [pendingKey, retryMs, req, qc, key]);
 
   // the definition changed under the view: refetch it (the data follows its new revision)
   const changed = !!q.data?.definition_changed;
@@ -85,16 +81,25 @@ export function useDashboardData(
     if (changed && id !== null) void qc.invalidateQueries({ queryKey: qkDash.one(id) });
   }, [changed, id, qc]);
 
-  /** Refetches some widgets (a table page, a config change) into the same entry. */
+  /** Refetches some widgets (a config change, a retry) into the same entry. */
   const refetchWidgets = useCallback(
     async (ids: string[]) => {
       if (!ids.length) return;
       const part = await req({ widgets: ids });
-      qc.setQueryData<DashboardData>(fullKey, (prev) => mergeData(prev, part));
+      qc.setQueryData<DashboardData>(key, (prev) => mergeData(prev, part));
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- fullKey is derived from req's inputs
-    [req, qc],
+    [req, qc, key],
   );
 
-  return { query: q, data: q.data, refetchWidgets, queryKey: fullKey };
+  /** Another page / sort / filter of one table widget: only that widget is fetched again. */
+  const setPage = useCallback(
+    (wid: string, page: TablePageRequest) => {
+      pagesRef.current = { ...pagesRef.current, [wid]: page };
+      setPages(pagesRef.current);
+      void refetchWidgets([wid]).catch(() => undefined);
+    },
+    [refetchWidgets],
+  );
+
+  return { query: q, data: q.data, refetchWidgets, setPage, pages, queryKey: key };
 }

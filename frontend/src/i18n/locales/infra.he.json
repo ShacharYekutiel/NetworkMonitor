@@ -59,7 +59,30 @@
       "inMaintenance": "בתחזוקה",
       "acknowledged": "אושר",
       "blockUnavailable": "הרכיב הזה לא זמין כאן.",
-      "taller": "התוכן גבוה מהמסגרת"
+      "taller": "התוכן גבוה מהמסגרת",
+      "truncated": "מוצגים {{shown}} מתוך {{total}}",
+      "outsideScope": "עוד {{count}} מחוץ לתחום של המסך הזה",
+      "nothing": "אין מה להציג",
+      "allGood": "אין תקלות",
+      "candidates": "{{shown}} המובילים מתוך {{count}}",
+      "prev": "הקודם",
+      "next": "הבא",
+      "sortBy": "מיון לפי {{col}}",
+      "search": "חיפוש",
+      "page": "{{total}} פריטים",
+      "noData": "אין נתונים בתקופה הזו",
+      "downsampled": "חלק מהנקודות ממוצעות",
+      "col": {
+        "name": "שם",
+        "device": "התקן",
+        "group": "קבוצה",
+        "type": "סוג",
+        "status": "מצב",
+        "value": "ערך",
+        "since": "מאז",
+        "message": "הודעה",
+        "address": "כתובת"
+      }
     },
     "vars": {
       "filters": "מסננים",

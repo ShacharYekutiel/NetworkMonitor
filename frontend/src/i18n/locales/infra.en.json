@@ -59,7 +59,30 @@
       "inMaintenance": "In maintenance",
       "acknowledged": "Acknowledged",
       "blockUnavailable": "This block is not available here.",
-      "taller": "The content is taller than this box"
+      "taller": "The content is taller than this box",
+      "truncated": "Showing {{shown}} of {{total}}",
+      "outsideScope": "{{count}} more are outside this screen’s scope",
+      "nothing": "Nothing to show",
+      "allGood": "No problems",
+      "candidates": "Top {{shown}} of {{count}}",
+      "prev": "Previous",
+      "next": "Next",
+      "sortBy": "Sort by {{col}}",
+      "search": "Search",
+      "page": "{{total}} items",
+      "noData": "No data in this period",
+      "downsampled": "Some points are averaged",
+      "col": {
+        "name": "Name",
+        "device": "Device",
+        "group": "Group",
+        "type": "Type",
+        "status": "Status",
+        "value": "Value",
+        "since": "Since",
+        "message": "Message",
+        "address": "Address"
+      }
     },
     "vars": {
       "filters": "Filters",
