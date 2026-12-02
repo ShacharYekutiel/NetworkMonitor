@@ -5,8 +5,16 @@
 > line owns 1.8.1 and 1.9.0. Nothing here is a contract yet: per slice, the normative parts move into
 > `data-model.md` / `api.md` / `architecture.md` before code is merged (conventions). The owner answered all open
 > questions of this revision on 2026-12-02 (§ 13). Hebrew owner summary: `infra-monitoring-summary.he.md`.
-> `docs/roadmap.md` is not changed by this revision; it still lists this design under "Designs for later" and needs
-> its own update now that the owner has confirmed the slice order (§ 13).
+> `docs/roadmap.md` lists this work as a parallel line (section "Infrastructure monitoring and dashboard builder").
+>
+> **Revision 2.1 (2026-12-02, after the owner's final walk-through)** — four changes, marked **[2.1]** where they
+> occur: (1) the dashboard editor supports **drag to move and resize in the first version, on desktop and on
+> phone** (§ 5.10, decision D19); (2) the § 10.6 risk row on WebSocket volume now matches § 5.6; (3) scale-out
+> beyond one server stays a later slice, **but if the F0 load harness measures a one-server ceiling below the design
+> target, the decision returns to the owner before S1 starts** (§ 3.9, D20); (4) vendor support dates were checked
+> against the vendor lifecycle pages where reachable (§ 4.7, § 12). The normative contracts of the first slices
+> are now written: `[teams-T]`, `[dash-D1]`, `[infra-F0]` in `data-model.md`, `api.md` and `architecture.md`
+> (§ IT); where they refine this design they say so, and this document points to them.
 
 "Infrastructure monitoring" / "ניטור תשתיות": servers (Windows, Linux), virtualization (VMware vCenter / ESXi,
 Hyper-V), storage arrays, server hardware (Redfish BMCs such as HPE iLO, Dell iDRAC, Lenovo XCC), and services /
@@ -253,7 +261,8 @@ WinRM details:
   the folders/clusters the customer wants monitored — that scoping is also the visibility scope). No
   privileges beyond *System.Anonymous / System.Read / System.View* (implicit in Read-only). Standalone ESXi: a local
   user with the **Read-only** role (ESXi host client → Permissions). No root.
-- Versions: vSphere 7.0 and 8.0 (and 9 when available); 6.7 is out of support — accepted on a best-effort basis.
+- Versions: see § 4.7.1 (**[2.1]** vSphere 8.0 and 9.x supported, 7.0 past end of general support; secondary source,
+  vendor page not reachable); 6.7 and older best effort.
   ESXi free editions restrict the API; reading may be refused depending on the licence — the test says so.
 
 **Microsoft Hyper-V and failover clusters**
@@ -620,6 +629,13 @@ image) and to the deferred remote probes (phase 4b). What these slices must do n
   per-job secrets over an authenticated channel instead of the key (that key-distribution design is part of the
   later slice);
 - the WebSocket subscription model (§ 5.6) works unchanged when results come from several processes.
+
+**[2.1] Condition on scale-out (owner, 2026-12-02, decision D20).** Scale-out stays a later slice. The F0 load
+harness (architecture § IT.3.10) measures the one-server ceiling on the reference profile (8 vCPU, SSD, TimescaleDB;
+plus plain PostgreSQL). **If the measured ceiling is below the design target (≈ 20 000 sensors / ≈ 250 rows/s), the
+result goes back to the owner before S1 starts**, with the measured numbers, the bottleneck that limited them and the
+options (tune and re-measure; bring the process-roles work forward; accept a lower published "tested up to"). S1
+does not start until the owner has decided. F0's "done" includes this report.
 
 **Worked example (estimate): 200 servers, 20 hosts, 800 VMs**
 
@@ -1051,17 +1067,26 @@ REST is not enough (no performance counters, snapshot age or hardware health in 
 read 2026-12-02; only one caller may wait on one PropertyCollector at a time per govmomi documentation, so the
 collector keeps one waiter per vCenter). Read-only role at vCenter root or on the chosen folders/clusters; the exact
 privilege list of the built-in Read-only role is **unverified** (the vSphere reference lists `System.Read` for
-`RetrievePropertiesEx`). **Versions (rule b, as of 2026-12-02):** vSphere 8.0 and 9.0 vendor-supported; vSphere 7.0
-past end of general support (date believed 2025-10-02, **unverified**) and therefore best-effort-marked, but
-designed with its own variants because it is still widely deployed; 6.7 best effort. Support status of 9.0 and
-7.0 under current Broadcom terms is **unverified**. 8-only properties are always behind a variant.
+`RetrievePropertiesEx`). **Versions (rule b, as of 2026-12-02; [2.1] re-checked):** the Broadcom product
+lifecycle page (`support.broadcom.com/web/ecx/productlifecycle`) refused the request (HTTP 403), so the vendor page
+could **not** be read. The secondary source endoflife.date (entries citing Broadcom release notes, read 2026-12-02)
+gives: vSphere/ESXi **9.1** released 2026-05-12, end of general support 2028-08-12; **9.0** 2025-06-17 → 2027-09-17;
+**8.0** 2022-10-11 → 2027-10-11; **7.0** end of general support **2025-10-02** (technical guidance until 2027-04-02);
+6.7 ended 2022-10-15. Until checked at the vendor (task F0-14, architecture § IT.4.3) the template treats 8.0, 9.0
+and 9.1 as vendor-supported and 7.0 as best effort with its own variants (still widely deployed); 6.7 best effort.
+8-only and 9-only properties are always behind a variant. Status **unverified at the vendor**.
 
 #### 4.7.2 NetApp ONTAP
 
 ONTAP REST (`/api/...`; REST exists from ONTAP 9.6 per NetApp's per-version REST reference sites, which start at
 9.6 — **verified** by the documentation URLs `ontap-restapi-96`…; the older ZAPI/ONTAPI is not used). **Versions
-(rule b):** every ONTAP 9 release in NetApp's full or limited support as of the template date (believed: releases of
-roughly the last five years, about 9.10.1 onward as of 2026-12 — **unverified**), with variants where endpoints or
+(rule b):** every ONTAP 9 release in NetApp's full or limited support as of the template date. **[2.1]** NetApp's
+version-support page (`mysupport.netapp.com/site/info/version-support`) is a script-rendered application and could
+not be read; the secondary source endoflife.date (read 2026-12-02) lists end dates 9.12.1 → 2026-02-28,
+9.13.1 → 2026-06-30, 9.14.1 → 2027-01-31, 9.15.1 → 2027-07-31, 9.16.1 → 2028-02-26, 9.17.1 → 2028-09-30,
+9.18.1 → 2029-01-31, 9.19.1 → 2029-07-31 — which support stage "end" means there (end of limited support, or of
+self-service support) is not stated. So, provisionally, **9.14.1 onward** are treated as supported and older 9.x
+REST releases as best effort; **unverified at the vendor** (task F0-14, architecture § IT.4.3). Variants where endpoints or
 fields were added (version probe `GET /api/cluster` → `version`); older REST-capable releases (9.6 onward) best
 effort; pre-9.6 cannot be read by REST and is not covered. Predefined cluster roles include
 `admin`, `backup`, `readonly`, and predefined roles cannot be modified (**verified**: NetApp ONTAP REST API docs,
@@ -1074,8 +1099,12 @@ verification on. The REST profile engine of revision 1 (§ 2.5) is the `rest_get
 #### 4.7.3 Windows server
 
 As revision 1 § 2.2 (WinRM, non-admin domain account through a GPO, WMI namespace read ACEs). The template's
-classes are listed in § 2.2. **Versions (rule b, as of 2026-12-02):** Windows Server 2016, 2019, 2022, 2025 (2016 in
-extended support until 2027-01, believed; dates **unverified**); 2012 R2 and older best effort.
+classes are listed in § 2.2. **Versions (rule b, as of 2026-12-02; [2.1] verified):** Windows Server 2016, 2019,
+2022, 2025 are vendor-supported. Microsoft Lifecycle pages (read 2026-12-02): 2016 extended support ends
+**2027-01-12** (paid ESU years follow until 2030-01); 2019 extended support ends **2029-01-09**; 2022 mainstream ended
+**2026-10-13**, extended ends **2031-10-14**; 2025 mainstream ends **2029-11-13**, extended **2034-11-14**. 2012 R2 and
+older best effort. (The pages give end times in UTC, e.g. "1/13/2027 6:59:59 AM"; the dates here are the last day of
+support in US time.) The template's `coverage_date` review must move 2016 to best effort after 2027-01-12.
 
 #### 4.7.4 Windows Server Failover Clustering
 
@@ -1092,9 +1121,12 @@ Cluster events: the FailoverClustering operational log may need its own channel 
 #### 4.7.5 SQL Server
 
 General support, never a specific version (rule b). TDS with `python-tds` (pytds, MIT). **Versions (as of
-2026-12-02):** vendor-supported SQL Server 2017, 2019, 2022, 2025; **2016** reached the end of extended support on
-2026-07-14 (believed, **unverified**) and is best-effort-marked but keeps its variants; 2012 / 2014 best effort. SQL Server 2025 is generally available since 2025-11-18 (**verified**: Microsoft SQL Server blog and lifecycle
-page, read 2026-12-02); its major version number 17 is recollection (**unverified**). The version probe is
+2026-12-02; [2.1] verified against the Microsoft Lifecycle pages, read 2026-12-02):** vendor-supported SQL Server
+2017 (extended support until **2027-10-12**), 2019 (mainstream ended 2025-02-28, extended until **2030-01-08**), 2022
+(mainstream until 2028-01-11, extended until **2033-01-11**), 2025 (released **2025-11-18**, mainstream until
+2031-01-06, extended until **2036-01-06**); **2016** reached the end of extended support on **2026-07-14** (paid
+Extended Security Updates run until 2029-07-17; ESU is not counted as vendor support for rule (b)) and is
+best-effort-marked but keeps its variants; 2012 / 2014 best effort. its major version number 17 is recollection (**unverified**). The version probe is
 `SERVERPROPERTY('ProductVersion')`, `'Edition'`, `'EngineEdition'`, `'IsClustered'`, `'IsHadrEnabled'`,
 `'InstanceName'`.
 
@@ -1145,7 +1177,8 @@ fallback.
 #### 4.7.6 Exchange
 
 **Versions (rule b, as of 2026-12-02):** Exchange Server Subscription Edition is the only vendor-supported
-on-premises version; **2016 and 2019** ended support on 2025-10-14 (believed, **unverified**) and are best-effort-
+on-premises version (in support since 2025-07-01, Modern Lifecycle; **[2.1] verified**); **2016 and 2019** ended
+extended support on **2025-10-14** (**[2.1] verified**, Microsoft Lifecycle pages, read 2026-12-02) and are best-effort-
 marked but keep full variants because they are still widely deployed; 2013 and older best effort without dedicated
 variants. Version probe: the Exchange server object in the configuration NC
 (attribute believed `serialNumber`, e.g. "Version 15.2 (Build …)") or the Setup registry key via `wmi_method_read`
@@ -1180,7 +1213,9 @@ So SharePoint is a second case for § 4.6, and a harder one: unlike Exchange the
 endpoint; SharePoint cmdlets run in a full PowerShell session on a farm server, with an account that needs
 `SharePoint_Shell_Access` on the configuration database and usually local administrator rights (**unverified**,
 recollection). **Versions (rule b, as of 2026-12-02):** SharePoint Server Subscription Edition vendor-supported;
-2016 and 2019 out of support since 2026-07-14 (believed, **unverified**), best-effort-marked with variants; only SE is
+2016 and 2019 out of support since **2026-07-14** (**[2.1] verified**, Microsoft Lifecycle pages: SharePoint Server
+2016 and 2019 extended end 2026-07-14, Subscription Edition in support since 2021-11-02), best-effort-marked with
+variants; only SE is
 available for a real test, so 2016 / 2019 variants ship `verified: false`. **Decision (owner, 2026-12-02): no
 cmdlets for SharePoint**; the farm
 template uses the plain paths above, and the Health Analyzer list could be read over HTTP from Central
@@ -1477,6 +1512,16 @@ shared dashboard can therefore look different to two viewers; that is intended.
   per-socket topic sets (bounded by a setting, default 5 000 ids, reason: memory per socket) and filters in the
   broadcaster; the same filter later carries the per-user visibility of scoped permissions
   (scoped-permissions § 3.8). This is an `api.md` contract change coordinated with the network line (§ 10.3).
+- **[2.1] Refinements made when the contract was written** (normative text: api.md § [dash-D1] WebSocket). Two
+  facts in the code changed the sketch above: (1) `subscribe` / `unsubscribe` / `subscribed` **already exist** for
+  the 2b-3 live topics `syslog` / `trap` (`api/ws.py`), so subscribing to a live log must not switch a socket into
+  filtering; (2) the SPA has **one** shared socket whose `sensor.update` frames also patch the inventory tree, the
+  sensor lists and today's home page (`frontend/src/lib/liveCache.ts`), so a dashboard page cannot narrow the socket
+  for everyone. The contract therefore adds an explicit opt-in topic `filtered`; only **value-only** frames
+  (`status_changed: false`) are filtered, status changes reach every socket; topic families are `sensors:<ids>`,
+  `devices:<ids>` and (F0) `bindings:<ids>`; `devices` / `groups` / `events` as whole-stream topics are not needed
+  (those messages are rare and stay unfiltered until scoped permissions add per-user visibility). The SPA opts in
+  only while a dashboard is the visible page and no other live consumer (the docked tree) needs every value.
 - Fallback polling every 60 s when the socket is down; "updated hh:mm:ss" and a stale banner as on kiosks.
 
 ### 5.7 Data model and API sketch
@@ -1542,6 +1587,13 @@ WebSocket: `config.changed` gains entity `dashboard` (sent only to users who can
 
 With `dashboards` OFF, (b) still renders the old page exactly (the old component stays until the builder is ON).
 
+**[2.1]** Today's page has more blocks than the `builtin` list in § 5.4 named: the headline with the site picker,
+the overview map ("home map"), the quick actions, the counters, the maintenance banner, the assistant incidents, the
+problems list (with severity chips and the `?rule=` filter), acknowledged, unreachable, the "network" screen list and
+recent events. The contract (api.md § [dash-D1] Built-in blocks) lists every one of them as a `builtin` block, and the
+Overview is defined as exactly that arrangement. Parity is enforced by building both the old page and the Overview
+from the **same block components** (extracted from `pages/Dashboard.tsx`), plus an E2E comparison.
+
 ### 5.9 Ready-made dashboards shipped with templates
 
 Each template may ship up to five dashboards (§ 4.3). **Decision (owner, 2026-12-02): copy, not live link.**
@@ -1554,14 +1606,41 @@ A live link (option rejected) would let a template upgrade rearrange a user's sc
 
 ### 5.10 Phone, RTL, import / export, performance
 
-- **Phone** (< 640 px): one column; widgets in reading order (`y`, then `x`); tables become cards (label, status, two
-  chosen columns); charts full width; `value` / `gauge` two per row. Editing on a phone: reorder, resize presets
-  (full / half / third), add, remove — no drag-resize.
+- **Phone** (< 640 px): one column; widgets in reading order (`y`, then `x`) unless the dashboard has its own
+  phone order; tables become cards (label, status, two chosen columns); charts full width; `value` / `gauge` two per
+  row. **[2.1]** Editing on a phone: drag to reorder and drag to change the height (below), plus add, remove and the
+  same buttons as on desktop.
 - **Grid / RTL:** positions are logical (start/end), so the grid mirrors in Hebrew; numbers, hosts and paths keep
-  `dir="ltr"` / `<bdi>` per conventions; chart time axes follow the existing chart convention. A simple CSS grid with
-  move and size presets is recommended over a drag-and-drop layout library for the first slice (no new dependency,
-  RTL and phone behaviour under our control); a library (e.g. react-grid-layout, MIT) can be evaluated later by the
-  frontend owner.
+  `dir="ltr"` / `<bdi>` per conventions; chart time axes follow the existing chart convention.
+- **[2.1] Drag to move and resize, desktop and phone (owner, 2026-12-02: "drag in both modes"; decision D19).**
+  The revision-2 recommendation (presets only, a library later) is replaced. Two ways were compared:
+
+  | | A maintained open-source layout library | **Our own pointer-events implementation on a CSS grid (chosen)** |
+  |---|---|---|
+  | Candidates (checked on the npm registry 2026-12-02) | `react-grid-layout` 2.4.0 (MIT, published 2026-12-01; depends on `react-draggable` 4.7.2 MIT, `react-resizable` 4.0.2 MIT, `fast-equals`, `clsx`), `gridstack` 14.1.1 (MIT, published 2026-11-17, no dependencies), `@dnd-kit/core` 6.3.1 + `@dnd-kit/sortable` 10.0.0 (MIT, last published 2024-12) | — |
+  | RTL | none found in the `react-grid-layout` README (absolute positioning from the left; mirroring is ours to add); `gridstack` has an `rtl` option according to recollection — **unverified** (not in its README) | free: CSS grid places `grid-column` from the start edge, so Hebrew mirrors with no code; pointer deltas are negated in RTL (one line) |
+  | Content height | fixed `rowHeight`; content that grows (today's problem lists) must be measured and fed back | `grid-auto-rows: minmax(<row>, auto)`: lists grow in view mode, the Overview keeps today's behaviour |
+  | Touch / phone | `react-grid-layout` and `gridstack` support touch; neither has a single-column phone editing mode with its own order | handle-only drag (`touch-action: none` on the handle, nothing else), so page scroll and drag never conflict; a phone order of its own |
+  | Keyboard / accessibility | none found in either README (`@dnd-kit` is believed to have a keyboard sensor — **unverified** — but has no grid resize) | built in: pick up / arrows / drop, buttons, live-region announcements |
+  | New npm package | yes (needs an install we cannot do in this environment) | **none** |
+  | Cost | integration + RTL + keyboard work on top | about 600 lines: pure layout functions (move, resize, push-down, compaction) unit-tested in Vitest, one pointer hook, one keyboard hook |
+
+  **Chosen: our own implementation.** It needs no new package, mirrors in RTL by construction, keeps content-sized
+  rows (Overview parity) and makes keyboard editing first-class. Behaviour (normative in architecture § IT.2.6):
+  - *Desktop (≥ 640 px), edit mode:* every widget shows a drag handle (grip, top-start corner, 32 × 32 px; 44 × 44 px
+    touch target) and a resize handle (bottom-end corner, i.e. bottom-left in Hebrew). Pointer Events with pointer
+    capture; the widget follows the pointer and snaps to cells; other widgets are pushed down and the layout is
+    compacted upwards on drop; Escape cancels; the page auto-scrolls near the top / bottom edge.
+  - *Phone (< 640 px), edit mode:* one column. The handle drags a widget up / down in the phone order; a bottom-edge
+    handle drags its height. Only the handles capture touches (`touch-action: none` on them), the rest of the page
+    scrolls normally — no long-press, so there is no scroll-versus-drag ambiguity and no conflict with text
+    selection. The phone order and heights are stored separately from the desktop layout
+    (`definition.mobile`), so editing on a phone never rearranges the desktop layout.
+  - *Keyboard only (both widths):* the handle is a button; Space / Enter picks the widget up, arrow keys move it one
+    cell (Left / Right follow the screen, so they are mirrored in Hebrew), Shift + arrows resize, Enter / Space drops,
+    Escape cancels; every step is announced in an `aria-live` region in the UI language. The widget menu keeps
+    buttons for the same actions (move up / down / to start / to end, wider / narrower, taller / shorter, size
+    presets full / half / third / quarter), so nothing requires a pointer.
 - **Import / export:** JSON `{"netmon_dashboard": 1, "name", "variables", "widgets"}`. Ids are replaced by natural
   references (sensor → device name + host + sensor name; group → path; template / view / binding by template id and
   service device name). Import shows a mapping preview; unresolved references become "not found" widgets. Exports
@@ -1689,6 +1768,22 @@ New whitelisted keys (data-model § [prefs]): `infra.server.tab`, `infra.vms.fil
 | Promote to device | הפוך להתקן |
 | Not verified on real equipment | לא נבדק על ציוד אמיתי |
 | Community template | תבנית קהילה |
+| **[2.1]** Dashboards (menu) / Overview (built-in dashboard) | לוחות מחוונים / סקירה |
+| Home dashboard | לוח הבית |
+| Edit / Done / Discard changes | עריכה / סיום / ביטול השינויים |
+| Add widget / Remove widget | הוספת רכיב / הסרת רכיב |
+| Drag to move / Drag to resize | גרירה להזזה / גרירה לשינוי גודל |
+| Move up / Move down / Wider / Narrower / Taller / Shorter | למעלה / למטה / רחב יותר / צר יותר / גבוה יותר / נמוך יותר |
+| Full width / Half / Third / Quarter | רוחב מלא / חצי / שליש / רבע |
+| Duplicate / Duplicate to edit | שכפול / שכפול לעריכה |
+| Shared with everyone | משותף עם כולם |
+| Team members may edit | חברי הצוות רשאים לערוך |
+| Revisions / Restore | גרסאות קודמות / שחזור |
+| Import / Export / Mapping preview | ייבוא / ייצוא / תצוגה מקדימה של ההתאמה |
+| Not found — edit or remove | לא נמצא — יש לערוך או להסיר |
+| Changed by someone else (conflict) | שונה על ידי משתמש אחר |
+| Rotation (kiosk) / Seconds per dashboard | סבב / שניות לכל לוח |
+| Teams / Team members / Directory group | צוותים / חברי צוות / קבוצת מדריך (Directory) |
 
 ---
 
@@ -1934,6 +2029,12 @@ hosts (no `422 feature_dependency`, consistent with phase 4).
    (`infra_method_*` text DEFAULT `inherit`); **[rev 2]** `template_bindings`; `infra_instance_sets.binding_id`.
    Builder slice: `dashboards`, `dashboard_revisions` (+ `kiosk_screen_dashboards`, `kiosk_screens.rotation_s`). Teams
    slice: `teams`, `team_members` exactly per scoped-permissions § 9.1.
+   **[2.1] As contracted** (data-model § [teams-T], § [dash-D1], § [infra-F0]): three migrations chained
+   `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` (provisional numbers, § 10.4). Teams come
+   first because `dashboards.team_id` references `teams`. F0 holds bindings, instance sets / instances, node
+   credentials, collection state, `devices.infra_kind`, the per-source sensor types and the new event kinds;
+   `infra_relations` and `infra_objects` move to the S1 migration (no F0 code uses them), and the method-override
+   columns to S3.
 2. Capacity aggregate (Timescale continuous aggregate or fallback table) — created in `db/timescale.py`
    bootstrap, not in Alembic (as today).
 - Plain DDL, idempotent, both DB modes; `downgrade()` drops the new tables/columns and deletes sensors of the new
@@ -2011,6 +2112,11 @@ smaller S2 scope); D1 and T run beside all of them. The critical path is F0 → 
   (file name, `revision`, `down_revision`) to follow main's new head. Released migrations are never renumbered.
 - One migration per slice that needs one; plain DDL, idempotent, both DB modes; `downgrade()` drops the slice's
   tables / columns and deletes sensors of its new types (history ages out), as `0006`/`0007` did.
+- **[2.1] Numbers now** (main = 1.8.0, head `0027`; `rel-1.8.1` has no migration yet as of 2026-12-02 but is expected
+  to add `0028` and possibly more): T `0028_infra_teams`, D1 `0029_infra_dashboards`, F0 `0030_infra_foundations`.
+  When 1.8.1 reaches main with N migrations, the merge of main into `infra` renumbers them to `0028+N` …, keeping
+  their order, in one commit by the architect. Tests never hard-code the numbers (they look revisions up by slug).
+  An infra build given to the owner before its slice is released runs on a throw-away database.
 
 ### 10.5 Branch strategy and version numbers
 
@@ -2035,12 +2141,12 @@ smaller S2 scope); D1 and T run beside all of them. The critical path is F0 → 
 | Kerberos from the container (DNS, SPN, clock, realm) | clear test steps, NTLM / certificate fallbacks, KDC sim in CI |
 | pyVmomi synchronous + large inventories | dedicated thread pool, incremental `WaitForUpdatesEx`, property specs limited to what templates read |
 | Alert floods from instance sync or collection failure | § 3.4 rules, § 7.5 collection-status design, 1.7.0 debounce, 1.8.0 grouping |
-| WebSocket volume with many more sensors | client-side filtering first, optional subscription message measured later (§ 5.6) |
+| WebSocket volume with many more sensors | **[2.1]** server-side subscription is part of D1 (§ 5.6; api.md § [dash-D1] WebSocket): a socket that opts in (`filtered`) receives value-only `sensor.update` frames only for the sensors / devices it subscribed; status changes always reach every socket; sockets that never opt in behave as today. The F0 load harness measures frames per socket with and without the filter. The full gain on the network pages needs the network line to adopt the subscription in the tree and lists (a later network-line change, § 10.3) |
 | Two lines editing shared contracts | § 10.3 rules, merge of main into infra after each release |
 | Teams built before scoped permissions diverge from its design | tables exactly per scoped-permissions § 9.1, reviewed by its owner (§ 5.3) |
 | Overlap with 4c certificates | single owner of `tls_cert` (§ 2.7) |
 | Rule (b) is a standing maintenance cost: every vendor release can need new variants, and most versions cannot be tested on real equipment | `coverage_date` per template, review at each template version, recorded fixtures per version, "supported" and "verified" shown separately |
-| Rule (a) on one server has a ceiling | honest measured numbers from the F0 harness, visible degradation, scale-out path kept open (§ 3.9) |
+| Rule (a) on one server has a ceiling | honest measured numbers from the F0 harness, visible degradation, scale-out path kept open (§ 3.9); **[2.1]** a measured ceiling below the design target goes back to the owner before S1 starts (D20) |
 
 ---
 
@@ -2051,8 +2157,8 @@ where a slice is tried on real equipment before it is declared done.
 
 | Equipment (owner, 2026-12) | Version | Slice | What is verified there | Notes |
 |---|---|---|---|---|
-| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is believed past end of general support (§ 4.7.1), so the only real test target is a best-effort version; 8.x / 9.x are covered by vcsim only |
-| NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used |
+| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is past end of general support since 2025-10-02 (§ 4.7.1; secondary source), so the only real test target is a best-effort version; 8.x / 9.x are covered by vcsim only |
+| NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used. **[2.1]** 9.12.1 may already be past NetApp's limited support (secondary source: 2026-02-28; § 4.7.2), i.e. this test target too may be a best-effort version |
 | Windows servers | not yet known | S3 | GPO + read ACEs, each WMI class as non-admin, Kerberos | versions unknown; affects only the "verified" marks |
 | Windows Server Failover Clustering | not yet known | S4 | `root\MSCluster` with `Grant-ClusterAccess -ReadOnly` + namespace ACE, as non-admin | confirms the unverified rights claim of § 4.7.4 |
 | Microsoft SQL Server | **unconfirmed** (owner: "2025 if it exists"; 2025 exists, GA 2025-11-18, but the installed version is not confirmed) | S5 | least-privilege login, DMV variants for the detected version, AG / FCI if present | other versions via containers / lab |
@@ -2092,11 +2198,17 @@ code.
 | ONTAP predefined roles include `readonly`; predefined roles immutable; custom read-only REST role pattern | verified | NetApp ONTAP REST docs |
 | ONTAP REST from 9.6; Basic auth per request | 9.6: verified by the per-version doc sites; Basic auth: unverified | |
 | vSphere `WaitForUpdatesEx` incremental sync; one waiter per PropertyCollector (govmomi) | verified | VMware programming guide, govmomi docs |
-| vCenter Read-only role privilege list; vSphere 7 end-of-general-support date; REST lacks perf / snapshots / hardware health | unverified | |
+| vCenter Read-only role privilege list; REST lacks perf / snapshots / hardware health | unverified | (the vSphere 7 date: see the lifecycle rows below) |
 | WinRM `Identify` unauthenticated; vSphere `vimServiceVersions.xml` unauthenticated | unverified | |
-| Vendor support dates used for rule (b): vSphere 7.0 end of general support, ONTAP release support windows, Windows Server 2016 extended support, SQL Server 2016 end of extended support (2026-07-14), Exchange 2016 / 2019 end of support (2025-10-14), SharePoint 2016 / 2019 end of support (2026-07-14) | unverified (recollection) | each template's `coverage_date` review checks the vendor lifecycle pages |
+| **[2.1]** Windows Server lifecycle: 2016 extended end 2027-01-12; 2019 extended end 2029-01-09; 2022 mainstream end 2026-10-13, extended end 2031-10-14; 2025 mainstream end 2029-11-13, extended end 2034-11-14 | **verified** 2026-12-02 | Microsoft Lifecycle pages `learn.microsoft.com/en-us/lifecycle/products/windows-server-2016` (… `-2019`, `-2022`, `-2025`); end times are given in UTC (06:59:59 of the following day) |
+| **[2.1]** SQL Server lifecycle: 2016 extended end 2026-07-14 (paid ESU to 2029-07-17); 2017 extended end 2027-10-12; 2019 mainstream end 2025-02-28, extended end 2030-01-08; 2022 mainstream end 2028-01-11, extended end 2033-01-11; 2025 start 2025-11-18, mainstream end 2031-01-06, extended end 2036-01-06 | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/lifecycle/products/sql-server-2016` … `sql-server-2025` |
+| **[2.1]** Exchange Server lifecycle: 2016 and 2019 extended end 2025-10-14; Subscription Edition in support since 2025-07-01 (Modern Lifecycle, no fixed end) | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/exchange-server-2016`, `…-2019`, `…/exchange-server-subscription-edition` |
+| **[2.1]** SharePoint Server lifecycle: 2016 and 2019 extended end 2026-07-14; Subscription Edition in support since 2021-11-02 | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/sharepoint-server-2016`, `…-2019`, `…/sharepoint-server-subscription-edition` |
+| **[2.1]** vSphere lifecycle: 7.0 end of general support 2025-10-02 (technical guidance to 2027-04-02); 8.0 to 2027-10-11; 9.0 to 2027-09-17; 9.1 (released 2026-05-12) to 2028-08-12 | **unverified at the vendor** (Broadcom lifecycle page answered HTTP 403); secondary source only | endoflife.date `api/vcenter.json`, `api/esxi.json` (read 2026-12-02); vendor check is F0 task F0-14 |
+| **[2.1]** ONTAP release support windows (9.12.1 → 2026-02-28 … 9.19.1 → 2029-07-31; meaning of the end date not stated) | **unverified at the vendor** (NetApp support page is script-rendered, not readable); secondary source only | endoflife.date `api/netapp-ontap.json` (read 2026-12-02); vendor check is F0 task F0-14 |
 | Design target "≈ 20 000 sensors / ≈ 250 rows/s on one 8-vCPU server" | estimate, not measured | F0 load harness |
-| Library licences (pyVmomi Apache-2.0, pypsrp / pyspnego MIT, python-tds MIT, …) | unverified in this round (recollection, revision 1) | checked when pinned |
+| Library licences (pyVmomi Apache-2.0, pypsrp / pyspnego MIT, python-tds MIT, …) | unverified in this round (recollection, revision 1) | checked when pinned; list in architecture § IT.5 |
+| **[2.1]** Dashboard layout libraries: `react-grid-layout` 2.4.0 MIT (published 2026-12-01), `gridstack` 14.1.1 MIT (2026-11-17), `@dnd-kit/core` 6.3.1 / `@dnd-kit/sortable` 10.0.0 MIT (2024-12); no RTL or keyboard support found in the `react-grid-layout` / `gridstack` READMEs | **verified** (registry metadata and README text) 2026-12-02; `gridstack`'s `rtl` option **unverified** | `registry.npmjs.org/<package>`; not used (D19: own implementation) |
 
 ---
 
@@ -2118,6 +2230,8 @@ below; this table is the summary.
 | D16 (Q8) | Dashboards in templates | Copied to the user, who chooses personal / team / shared at apply time; not live-linked; one dashboard serves several devices through a device variable | § 5.9 |
 | D17 (Q10) | VMs | Inventory list + manual promote, plus promotion rules (folder / tag / name pattern), rules OFF by default; alerts on the inventory itself without promoting; a VM deleted in vCenter is marked "no longer exists", not removed at once; same principle for SQL databases and NetApp volumes | § 3.6 |
 | D18 (Q9 replaced) | Size and versions | Replaced by product rules (a) "support any size" and (b) "all vendor-supported versions, never a specific version" | "Product rules", § 3.9, § 4.3.1, § 4.7 |
+| D19 (walk-through) | Dashboard editor | **[2.1]** Drag to move and resize from the first version, on desktop **and** phone ("drag in both modes"); keyboard and buttons remain as alternatives. Architect's choice of approach: own pointer-events implementation on a CSS grid, no new npm package | § 5.10, architecture § IT.2.6 |
+| D20 (walk-through) | Scale-out | **[2.1]** Scale-out beyond one server stays a later slice; if the F0 load harness measures a one-server ceiling below the design target, the decision returns to the owner before S1 starts | § 3.9, § 10.6 |
 
 Carried over from revision 1 with unchanged recommendations (no answer needed unless the owner disagrees):
 end-to-end mail-flow probe allowed as an opt-in per check; host maintenance mode counts as a NetworkMonitor maintenance

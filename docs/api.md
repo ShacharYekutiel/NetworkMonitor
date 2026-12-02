@@ -35,6 +35,9 @@ not to send, per channel; summary; channel last send / last error) are specified
 [§ Notification send log](#notif-log-notification-send-log).
 Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
 backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
+**Cross-reference (infrastructure line, branch `infra`; not yet released):** items marked **[teams-T]** (teams),
+**[dash-D1]** (dashboard builder; it **changes the shared `/ws` contract additively**, see § [dash-D1] WebSocket) and
+**[infra-F0]** (infrastructure foundations) are specified at the end of this file.
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -4804,3 +4807,586 @@ BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the he
 link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
 (≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
 as every alert message.
+
+---
+
+## [teams-T] Teams
+
+Infrastructure line, slice T. Membership only: a team grants nothing yet; it owns and shares dashboards
+([dash-D1]). Tables, what is built now and what waits for scoped permissions, the login refresh:
+[data-model.md § [teams-T]](data-model.md#teams-t-teams-membership-only-infrastructure-line-slice-t). Feature
+`teams` (`feature_teams_enabled`), **OFF by default**: every endpoint below except `GET /api/teams/mine` answers
+`409 feature_disabled` while OFF (`/mine` answers `200 {"items": []}`, so the dashboard UI needs no special case).
+
+### [teams-T] Types
+
+```ts
+type TeamSource = "local" | "ldap" | "oidc";
+type Team = {
+  id: number; name: string; description: string; source: TeamSource;
+  directory_ref: string | null;          // DN (ldap) or claim value (oidc); null for local
+  directory_sid: string | null;          // ldap objectSid when known
+  directory_missing: boolean;            // binding suspended: group not found / SID changed (re-save to re-bind)
+  last_directory_check_at: string | null;
+  member_count: number;                  // active users only
+  dashboard_count: number;               // [dash-D1] team dashboards (0 while the builder was never used)
+  created_at: string; updated_at: string };
+type TeamMember = { user_id: number; username: string; display_name: string | null; source: "local" | "ldap" | "oidc";
+  is_active: boolean; origin: "manual" | "directory"; synced_at: string | null };
+type TeamRef = { id: number; name: string };
+```
+
+`outside_visibility` and `allowed_cidrs` (data-model) are not part of the API in this slice.
+
+### [teams-T] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/teams` | admin | Query `q` (substring of the name, case-insensitive), `source` | `{"items": Team[]}` sorted by `lower(name)` (no paging: teams are few; the list is bounded by what admins create) |
+| `POST /api/teams` | admin | `{"name": "Server team", "description": "", "source": "ldap", "directory_ref": "CN=Srv,OU=Groups,DC=example,DC=net"}` | `201 Team`. `409 conflict` (`details: [{"field": "name"}]`); `422` (`directory_ref` missing for ldap / oidc, present for local; > 1024 characters). For `ldap` the DN is resolved once (objectSid read); an unresolvable DN still saves with `directory_missing: true` and a warning in the UI. Audit `team.create` |
+| `GET /api/teams/{id}` | admin | — | `Team` |
+| `PATCH /api/teams/{id}` | admin | subset of `name`, `description`, `directory_ref` (`source` only with its current value, else `422`) | `Team`. A changed `directory_ref` re-resolves the SID and clears `directory_missing`; saving the unchanged `directory_ref` also re-binds (the "re-save" of a suspended team). Audit `team.update` |
+| `DELETE /api/teams/{id}` | admin | Query `dashboards` = `delete` \| `personal` (required when the team owns dashboards) | `204`. With dashboards and no `dashboards` param → `409 team_has_dashboards` (`details: [{"count": 3}]`). `personal`: each dashboard becomes the personal dashboard of its creator (creator deleted or inactive → of the acting admin). Audit `team.delete` (+ `dashboard.transfer` / `dashboard.delete` per dashboard) |
+| `GET /api/teams/{id}/members` | admin | — | `{"items": TeamMember[]}` sorted by username |
+| `PUT /api/teams/{id}/members` | admin | `{"user_ids": [3, 7]}` — the complete manual list (≤ 10 000 ids) | `{"items": TeamMember[]}`. Directory team → `409 team_directory_managed`; unknown user id → `422` (`loc: ["body","user_ids",i]`). Audit `team.member_add` / `team.member_remove` (one row each, `changes: {"user_ids": [old, new]}`) |
+| `POST /api/teams/{id}/directory-test` | admin | `{"username": "jdoe"}` | `200 {"member": true, "user_found": true, "group_found": true, "detail": "nested membership via CN=…"}` — LDAP: the same nested test as at login, with the bind account; OIDC: `422 directory_test_unsupported` (claims exist only in a sign-in). Read-only; nothing stored except `last_directory_check_at` / `directory_missing` of the team |
+| `GET /api/teams/mine` | viewer | — | `{"items": TeamRef[]}` — the caller's teams (any origin), sorted by name. Used by the dashboard owner picker |
+
+### [teams-T] Permissions
+
+| Action | viewer | admin |
+|---|---|---|
+| See the Teams tab, teams, members; create / edit / delete teams; manual members; directory test | no (`403`; tab hidden) | yes |
+| See own team names (`/api/teams/mine`) | yes | yes |
+
+API tokens: allowed on `/api/teams*` with the 2b-3 rules (effective role).
+
+### [teams-T] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `team_directory_managed` | manual member edit of an `ldap` / `oidc` team |
+| 409 | `team_has_dashboards` | team delete without the `dashboards` choice while it owns dashboards |
+| 422 | `directory_test_unsupported` | directory test of an `oidc` or `local` team |
+
+### [teams-T] Audit, WebSocket
+
+Audit (feature `audit`): `team.create`, `team.update`, `team.delete`, `team.member_add`, `team.member_remove`,
+`team.member_sync` (actor = the signing-in user; `changes: {"added": [team ids], "removed": [team ids]}` or
+`{"overage": true}`). Names are scoped-permissions § 8.4's.
+
+WebSocket: `config.changed` gains entity `"team"` (admins only). A user's own membership change is not pushed (the
+dashboard list is refetched on focus and on `config.changed` entity `dashboard`).
+
+---
+
+## [dash-D1] Dashboard builder
+
+Infrastructure line, slice D1 (design infra-monitoring.md § 5). Personal, team and shared dashboards over today's
+sensors, devices and groups; the built-in read-only **Overview** = today's home page; kiosk rotation; a server-side
+WebSocket subscription. Data model and the definition document (every field, validation rule and error code):
+[data-model.md § [dash-D1]](data-model.md#dash-d1-dashboard-builder-infrastructure-line-slice-d1). Frontend contract:
+architecture.md § IT.2. Feature `dashboards` (`feature_dashboards_enabled`), **OFF by default**: every
+`/api/dashboards*` endpoint answers `409 feature_disabled` while OFF.
+
+### [dash-D1] OFF is today
+
+With `dashboards` OFF (default, also after the upgrade) the product behaves exactly as 1.8.0: `/` is today's page
+(the unchanged component), `GET /api/dashboard` is byte-identical, kiosks show their fixed widgets, every socket
+receives every message. Additive, always-present fields that OFF leaves `null` / empty: `KioskScreen.dashboards`
+(`[]`), `KioskScreen.rotation_s` (30), `KioskView.rotation` / `KioskView.dashboard` (`null`), the `subscribed`
+message's new keys. How it is proved: the existing suite (backend both modes, E2E 59-noc, home-page and preference
+specs) passes unchanged at the new head; a golden test compares `GET /api/dashboard` before and after the refactor
+of task D1-B5; `tests/e2e/specs/i01-dash-off.spec.ts` checks `/`, the menu, `/dashboards` (feature-off page) and a
+kiosk with rotation rows stored but the feature OFF, in he and en, desktop and phone (architecture § IT.4.1, D1-Q1).
+
+### [dash-D1] Types
+
+```ts
+// Mirror of the definition document (data-model § [dash-D1] Definition); the API returns the normalised form.
+type L10n = { en: string; he: string };
+type DashScope = { group_id: number } | { device_id: number } | { var: string } | { binding_id: number };
+type DashBinding =
+  | { sensor: { sensor_id: number; channel: string | null } }       // sensor_id 0 = unresolved import reference
+  | { series: { sensor_id: number; channel: string }[] }
+  | { selector: { of: "sensors" | "devices" | "groups"; scope: DashScope | null; sensor_types: string[];
+                  name_regex: string | null; status: Status[]; channel: string | null; template: string | null } }
+  | { builtin: { block: BuiltinBlock; scope: { group_id: number } | null } }
+  | { view: { template: string; view: string; scope: DashScope } }                            // [infra-F0]
+  | { template_sensor: { template: string; sensor: string; channel: string | null; scope: DashScope } };  // [infra-F0]
+type WidgetType = "value" | "gauge" | "status_grid" | "status_list" | "table" | "chart" | "top_n" | "text" | "builtin";
+type BuiltinBlock = "home_header" | "home_map" | "quick_actions" | "status_counts" | "maintenance_banner"
+  | "ai_incidents" | "problems" | "acknowledged" | "unreachable" | "screens_nav" | "recent_events"
+  | "group_tiles" | "topology_map";
+type DashWidget = { id: string; type: WidgetType; x: number; y: number; w: number; h: number;
+  title: string | L10n | null; bind: DashBinding | null; options: Record<string, unknown> };   // options per type: data-model
+type DashVariable = { key: string; type: "device" | "group" | "binding"; label: string | L10n;
+  default: number | null; filter: Record<string, unknown> };
+type DashboardDefinition = { schema: 1; variables: DashVariable[]; widgets: DashWidget[];
+  mobile: { order: string[] | null; heights: Record<string, number> } };
+
+type DashboardOwner =
+  | { kind: "personal"; user_id: number }            // only ever the caller's own (others' personal dashboards are never returned)
+  | { kind: "team"; team_id: number; team_name: string }
+  | { kind: "builtin"; key: "overview" };
+type DashboardSource =
+  | { kind: "template"; template: string; template_version: number; dashboard: string;
+      newer_version: number | null }                 // [infra-F0] "the template has a newer dashboard"
+  | { kind: "import"; file_name: string; imported_at: string }
+  | { kind: "duplicate"; dashboard_id: number; revision: number };
+type DashboardRights = { can_edit: boolean; can_delete: boolean; can_share: boolean;   // share = shared_all (admins)
+  can_set_team_edit: boolean };                      // team dashboards: creator or admin
+type Dashboard = {
+  id: number; name: string; owner: DashboardOwner; shared_all: boolean; team_can_edit: boolean;
+  revision: number; definition: DashboardDefinition; source: DashboardSource | null; rights: DashboardRights;
+  kiosk_screens: { id: number; name: string }[];    // screens showing it; [] for viewers who cannot edit it
+  created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string };
+type DashboardListItem = Omit<Dashboard, "definition" | "kiosk_screens"> & { widget_count: number;
+  on_kiosk: boolean };
+type DashboardRevision = { revision: number; name: string; saved_by_name: string | null; saved_at: string;
+  widget_count: number; definition?: DashboardDefinition };   // definition only on the single-revision GET
+```
+
+### [dash-D1] Endpoints
+
+All need feature `dashboards` ON. "visible" / "edit" / "delete" = the rights of data-model § [dash-D1] Visibility.
+A dashboard that does not exist **or is not visible** → `404 not_found` (no existence oracle).
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/dashboards` | viewer | Query `kind` = `all` (default) \| `personal` \| `team` \| `shared` \| `builtin`; `team_id` | `{"items": DashboardListItem[]}`: the Overview first, then personal, team (by team name), shared-with-everyone of others; each by `lower(name)`. Admins: team dashboards of **every** team (admin console), never other users' personal ones. The UI applies `dashboard.order` |
+| `POST /api/dashboards` | viewer | `{"name": "Core", "owner": {"kind": "personal"} \| {"kind": "team", "team_id": 4}, "definition": DashboardDefinition?, "team_can_edit": false}` (no definition = empty dashboard) | `201 Dashboard`. Team: caller must be a member (admins: any team) else `403 forbidden`; feature `teams` OFF → `409 feature_disabled` (`teams`). Limit → `409 dashboard_limit` (`details: [{"setting": "dashboards_max_per_user", "max": 100}]`). `422` per data-model. Audit `dashboard.create` |
+| `GET /api/dashboards/{id}` | visible | — | `Dashboard` |
+| `PUT /api/dashboards/{id}` | edit | Header **`If-Match: "<revision>"`** (required: `428 precondition_required` without it); body `{"name": "…", "definition": DashboardDefinition}` (both required: a whole-document save) | `200 Dashboard` with `revision` +1 (unchanged when nothing changed; no revision row then). Stale → **`409 dashboard_changed`** `details: [{"current_revision": 9, "updated_by_name": "dana", "updated_at": "…"}]`. Overview → `409 dashboard_builtin`. Not audited (revisions keep the history) |
+| `PATCH /api/dashboards/{id}` | see column | `{"shared_all": bool}` (admin only, else `403`); `{"team_can_edit": bool}` (team dashboards; creator or admin, else `403`; personal → `422`); `{"owner": {"kind": "team", "team_id": 4} \| {"kind": "personal"}}` (move: caller may delete it and is a member of the target team / is the creator for personal) | `200 Dashboard` (no revision change, no `If-Match`). Audit `dashboard.share` (`shared_all`), `dashboard.update` (`team_can_edit`, `owner`) |
+| `DELETE /api/dashboards/{id}` | delete | Query `confirm_kiosk=true` when it is shown on kiosk screens | `204`. On kiosk screens and no confirm → `409 dashboard_on_kiosk` (`details: [{"screen_id": 2, "name": "NOC left"}]`); the screens continue with the rest of their rotation or fall back to their fixed widgets. Overview → `409 dashboard_builtin`. Audit `dashboard.delete` |
+| `POST /api/dashboards/{id}/duplicate` | visible | `{"name": "Copy of Overview"?, "owner": …}` (default personal) | `201 Dashboard` (`source.kind = "duplicate"`; `revision` 1). Limits and team rules as POST. Audit `dashboard.create` (`via: "duplicate"`) |
+| `GET /api/dashboards/{id}/revisions` | edit | — | `{"items": DashboardRevision[]}` newest first (without definitions) |
+| `GET /api/dashboards/{id}/revisions/{n}` | edit | — | `DashboardRevision` with `definition`; `404` when pruned |
+| `POST /api/dashboards/{id}/revisions/{n}/restore` | edit | `If-Match` as PUT | `200 Dashboard` (a new revision with that definition and name). Audit `dashboard.restore` |
+| `POST /api/dashboards/{id}/data` | visible | `DashboardDataRequest` (below) | `200 DashboardData` |
+| `POST /api/dashboards/data-preview` | viewer | `{"definition": DashboardDefinition, "variables": {…}, "widgets": [ids]?, "pages": {…}?}` | `200 DashboardData` with `dashboard_id: null` — the editor's live preview of unsaved changes; validates like PUT (`422`); never cached |
+| `GET /api/dashboards/{id}/export` | visible | — | `200 application/json`, `Content-Disposition: attachment; filename="netmon-dashboard-<slug>.json"`, body `DashboardExport`. (Design § 5.7 said "may edit"; anyone who can see a dashboard can duplicate it and export the copy, so the restriction would protect nothing.) |
+| `POST /api/dashboards/import` | viewer | `{"file_name": "x.json", "file": <the parsed JSON object>, "owner": …, "name": string?, "dry_run": true}` → preview; then `{… "dry_run": false, "digest": "<from the preview>", "mapping": {"r1": 812, "r2": null}}` | dry run: `200 DashboardImportPreview`; apply: `201 Dashboard` (`source.kind = "import"`). `409 import_digest_mismatch` when the file differs from the previewed one; `422 import_invalid` (`details` as definition errors, `loc` under `["body","file", …]`); limits as POST. Audit `dashboard.import` |
+
+User and team deletion (**shared contract change** to `DELETE /api/users/{id}`, network-owned code `api/auth.py`):
+
+| Method & path | Change |
+|---|---|
+| `DELETE /api/users/{id}` | When the user owns personal dashboards: query `dashboards` = `delete` \| `transfer` required (with `transfer`: `to_user_id` or `to_team_id`), else `409 user_has_dashboards` (`details: [{"count": 4}]`). Without dashboards (always the case while the builder was never used): **unchanged**. Transfer to a user → his personal dashboards (his limit is not enforced on transfer); to a team → team dashboards (`created_by` NULL). Audit `dashboard.transfer` per dashboard plus today's `user.delete` |
+| `DELETE /api/teams/{id}` | [teams-T] above |
+
+### [dash-D1] Batch data
+
+```ts
+type DashboardDataRequest = {
+  revision?: number;                           // the definition the client renders; stale → computed for the current one,
+                                               //   response definition_changed: true (client refetches the definition)
+  variables?: Record<string, number>;          // the viewer's values (from dashvars.<id>); missing → the variable's default
+  widgets?: string[] | null;                   // null / absent = all widgets; a list = only these (refetch of one widget)
+  pages?: Record<string, { cursor?: string | null; sort?: { col: string; dir: "asc" | "desc" } | null; q?: string }>;
+};                                             // table paging / sorting / filtering per widget id
+type WidgetState = "ok" | "not_found" | "misconfigured" | "unavailable" | "pending" | "error";
+type WidgetResult = {
+  state: WidgetState;
+  reason: string | null;   // not_found: null; misconfigured: "variable_unset" | "channel_not_found" | "channel_not_numeric"
+                           //   | "gauge_needs_max" | "selector_empty_channel"; unavailable: "feature_off" | "needs_infra";
+                           //   pending: "budget"; error: "too_large" | "internal"
+  reason_detail: string | null;                // e.g. the feature name for feature_off
+  data: WidgetPayload | null;                  // per type, below; null unless state ok
+  deps: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // what live updates affect it
+  truncated: boolean;                          // selector resolved to more than dashboards_max_selector_items
+  outside_scope: number };                     // kiosk: items of the selector outside the screen's scope (0 for users)
+type DashboardData = {
+  dashboard_id: number | null; revision: number | null; definition_changed: boolean; generated_at: string;
+  variables: Record<string, { id: number | null; name: string | null; exists: boolean }>;
+  widgets: Record<string, WidgetResult>;
+  subscribe: { sensor_ids: number[]; device_ids: number[]; binding_ids: number[] };   // union of deps (≤ ws limit)
+  pending: string[];                           // widget ids not computed within the budget
+  retry_after_ms: number | null };             // when pending is non-empty: call again with widgets = pending
+```
+
+**Payload per widget type** (`WidgetPayload`):
+
+| Type | `data` |
+|---|---|
+| `value` | `{ sensor: {id, name, type, device_id, device_name, status, status_message, acknowledged, in_maintenance}, channel: {key, name, unit, value, status, warning_min, warning_max, down_min, down_max}, sparkline: [iso, number \| null][] \| null }` — sparkline: last 1 h, ≤ 60 points (the history endpoint's downsampling) |
+| `gauge` | as `value` (no sparkline) plus `{min: number, max: number, bands: {from: number, to: number, status: "warning" \| "down"}[]}` |
+| `status_grid` | `{ of, items: {id, name, status, counts: StatusCounts \| null, device_id: number \| null, device_name: string \| null, group_name: string \| null, acknowledged: boolean}[], groups: {key: string, name: string, item_ids: number[]}[] \| null, total: number, shown: number }` |
+| `status_list` | `{ of, rows: {id, name, status, message, since: string \| null, acknowledged, device_id, device_name, group_name}[], total }` (problems first: down, unreachable, warning, unknown, paused, up; then longest in state) |
+| `table` (selector) | `{ columns: string[], rows: {id, name, device_id, device_name, group_name, type, status, value: {channel, value, unit} \| null, since, message, address: string \| null}[], total, page_size, next_cursor: string \| null, prev_cursor: string \| null }` — `address` is the device host (null on kiosks without `show_addresses`); a view table ([infra-F0]) returns `ViewPage` |
+| `chart` | `{ range, from, to, series: {sensor_id, sensor_name, device_name, channel, unit, points: [iso, number \| null][], downsampled: boolean}[] }` — ≤ `dashboards_chart_max_points` per series, long ranges from the existing rollups (data-model § history) |
+| `top_n` | `{ rows: {sensor_id, sensor_name, device_id, device_name, value, unit, status}[], candidates: number }` |
+| `text` | `null` with state `ok` (the client renders `options.markdown`) |
+| `builtin` | session, block without scope: `{ client_source: "dashboard" }` — the client renders today's component from today's queries (`GET /api/dashboard` etc.), which keeps parity and today's live patching; block with a `group_id` scope, and every block in the kiosk: the block's payload, the same shapes as the corresponding `GET /api/dashboard` / `KioskView` parts restricted to the scope |
+
+Rules:
+- **Principal.** Computed with the caller's principal (kiosk: the screen, § Kiosk). Secrets are never part of
+  widget data.
+- **Budget and size.** Widgets are computed concurrently (bounded by the DB pool) within `dashboards_data_budget_ms`;
+  widgets not done are `pending` and listed in `pending` with `retry_after_ms` (500); the client calls again with
+  `widgets = pending` (a pending widget keeps computing server-side and lands in the cache). If the response would
+  exceed `dashboards_data_max_bytes`, the largest widget results become `error / too_large` until it fits.
+- **Cache.** `dashboards_cache_s` seconds per (dashboard id, revision, variables, principal class, pages); principal
+  class = `admin` \| `viewer` \| `kiosk:<screen id>` (in D1 admin and viewer data are identical; the key is kept so
+  scoped permissions only refines it). `data-preview` is never cached.
+- **Variables.** A value that is not an id of the variable's type, or not visible, makes the widgets that use it
+  `not_found`; an unset variable → `misconfigured / variable_unset`. `variables` in the response names the resolved
+  object (for the picker label).
+- **Selectors.** Resolved at read time; `scope` group = the group and all subgroups; `name_regex` through
+  `netmon.util.saferegex` (RE2); more than `dashboards_max_selector_items` → the first N by the widget's order and
+  `truncated: true` ("showing 2 000 of 7 312").
+- **Deleted targets** → `not_found` (the UI: "not found — edit or remove"); never an error page, never a 404 for the
+  whole call.
+- **Errors of the call itself:** `404` (dashboard), `409 feature_disabled`, `422` (body shape: `variables` values must
+  be integers, `widgets` ids ≤ 500, `pages` keys must be widget ids).
+
+**Live updates (client contract, architecture § IT.2.4).** After a data call the client subscribes the socket to
+`subscribe` (§ WebSocket) and applies: `sensor.update` → `value` / `gauge` (value, status), `chart` (append a point
+when within range), `status_grid` / `status_list` / `top_n` / selector `table` (patch the row; a frame with
+`status_changed: true` also schedules a refetch of that widget, debounced 5 s); `device.status` / `group.status` →
+tiles of `of: devices / groups`; `config.changed` for a sensor / device / group in a widget's deps → refetch that
+widget; `config.changed` entity `dashboard` with this id → refetch the definition; reconnect → refetch all. Socket
+down → polling every 60 s with "updated hh:mm:ss" and the stale banner (the kiosk's pattern).
+
+### [dash-D1] Built-in blocks and the Overview (parity with `GET /api/dashboard`)
+
+The Overview is the shipped dashboard (`builtin_key: "overview"`) whose widgets are the `builtin` blocks in today's
+arrangement (data-model § [dash-D1] Built-in blocks). Requirements:
+- **Parity:** with the feature ON and the Overview as home, `/` shows the same blocks in the same reading order, with
+  the same data, links, actions, empty states and live behaviour as today's page with the feature OFF, in he / en, at
+  desktop and phone widths. Unscoped blocks read the same endpoints as today (`GET /api/dashboard`,
+  `GET /api/overview/map`, the problems / rule-filter sensor queries, the AI incidents query) — the endpoint is
+  neither changed nor duplicated. Verified by `i02-dash-overview-parity.spec.ts` (architecture § IT.4.1 D1-Q2).
+- `GET /api/dashboard` stays (today's page with the feature OFF, the Overview's unscoped blocks, the reconnect
+  refetch). Its response is **unchanged**; task D1-B5 moves its body into `netmon.services.home_dashboard.build(
+  session, rt, principal, scope)` so scoped blocks and the kiosk reuse it, with a golden test proving the endpoint's
+  output identical (shared contract: the network line keeps owning the endpoint's content; a network change to
+  today's page is made in the shared block components and `home_dashboard.build`, and so reaches both).
+- The Overview cannot be edited or deleted; **"Duplicate to edit"** creates a personal (or team) copy whose blocks
+  then accept a `group_id` scope.
+
+### [dash-D1] Home dashboard
+
+`/` with the feature ON shows the account preference `dashboard.home` (`"overview"` or an id; data-model §
+Preferences). A missing / no-longer-visible dashboard → the Overview and the UI removes the key. The dashboard page
+has "Set as my home dashboard"; the switcher lists `GET /api/dashboards` in `dashboard.order`.
+
+### [dash-D1] Import / export
+
+```ts
+type DashboardRef =                                    // natural references, never ids, values, secrets or user names
+  | { kind: "sensor"; device: { name: string; host: string | null }; sensor: { name: string; type: string } }
+  | { kind: "device"; name: string; host: string | null }
+  | { kind: "group"; path: string[] }                  // root first
+  | { kind: "binding"; template: string; device: { name: string; host: string | null }; instance_key: string };  // [infra-F0]
+type DashboardExport = { netmon_dashboard: 1; exported_at: string; product_version: string; name: string;
+  definition: DashboardDefinition;                     // every id replaced by {"ref": "r1"} (sensor_id, device_id,
+                                                       //   group_id, binding_id, variable default)
+  refs: Record<string, DashboardRef> };
+type DashboardImportPreview = { name: string; widget_count: number; digest: string;   // SHA-256 of the canonical file
+  refs: { ref: string; wanted: DashboardRef; status: "matched" | "ambiguous" | "unresolved";
+          match: { id: number; label: string } | null;                 // the proposed target
+          candidates: { id: number; label: string }[] }[];             // ≤ 10, for ambiguous
+  warnings: string[] };                                // e.g. "2 widgets use infrastructure bindings that are not available"
+```
+
+- Matching (in this order, case-insensitive names): device by (name, host) → by host → by name; sensor by (name,
+  type) on the matched device; group by full path; binding by (template, device, instance_key). Exactly one candidate
+  = `matched`; several = `ambiguous` (the user picks); none = `unresolved`.
+- Apply uses `mapping` (ref → id, or `null` = leave unresolved); refs not in `mapping` use the proposed `match`.
+  Unresolved references are stored as id `0` and render `not_found` ("not found — edit or remove").
+- Only objects the caller can see are matched. Exports of the Overview are allowed (blocks only).
+- File ≤ `dashboards_definition_max_bytes` × 2; `netmon_dashboard` other than `1` → `422 import_invalid`
+  ("unsupported file version").
+
+### [dash-D1] Kiosk screens (shared contract with the [3] NOC kiosk)
+
+Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
+
+```ts
+  dashboards: { dashboard_id: number; name: string; dwell_s: number | null; exists: true }[];  // rotation, in order
+  rotation_s: number;                                  // 10–3600, default 30
+```
+
+- `POST` / `PATCH /api/kiosk-screens/{id}` accept `dashboards: [{dashboard_id, dwell_s?}]` (replaces the list; ≤
+  `kiosk_rotation_max`; each id visible to the acting admin — any team dashboard, shared, the Overview, his own
+  personal ones; else `422`) and `rotation_s`. While `dashboards` is OFF these two keys → `409 feature_disabled`
+  (other fields as today). Audit `kiosk_screen.update` with change keys `dashboards` (names) and `rotation_s`.
+- **Kiosk principal.** A kiosk has no user: every widget is computed with the screen as principal — only objects
+  inside `scope_group_id` (NULL = everything); a fixed sensor / device / group outside the scope → `not_found`; a
+  selector counts what it leaves out in `outside_scope`; device hosts and view columns flagged `address` are `null`
+  unless `show_addresses`; `text` widgets render as plain text (no links); blocks with controls (`quick_actions`,
+  `screens_nav`, `ai_incidents`) render nothing; variables use their `default`.
+- `GET /api/kiosk/view?step=<n>` (`n` ≥ 0, taken modulo the rotation length; default 0). `KioskView` gains:
+
+```ts
+  rotation: { count: number; step: number; dwell_s: number; next_step: number } | null;   // null = no rotation rows
+  dashboard: { id: number; name: string; revision: number; definition: DashboardDefinition;
+               data: DashboardData } | null;                                              // the dashboard of this step
+```
+
+  With rotation rows (and the feature ON) the fixed widget keys of `KioskView` are `null`; without, `rotation` and
+  `dashboard` are `null` and the rest is exactly as today. The kiosk page fetches step `next_step` about 5 s before
+  `dwell_s` ends and switches when it arrives (client-side rotation). A dashboard deleted while shown: the next fetch
+  simply has a shorter rotation.
+- `/ws/kiosk` still sends only `kiosk.refresh`; it is now also sent (debounced 5 s) when a dashboard in the screen's
+  rotation is saved, deleted or re-shared, and when the feature is toggled.
+
+### [dash-D1] Permissions
+
+| Action | viewer | admin |
+|---|---|---|
+| Create / edit / delete own personal dashboards; duplicate any visible one; import; export visible ones | yes | yes |
+| View team dashboards | of his teams | of every team |
+| Create a team dashboard | for a team he belongs to (feature `teams` ON) | any team |
+| Edit a team dashboard | its creator; other members when `team_can_edit` | yes |
+| Delete a team dashboard; set `team_can_edit` | its creator | yes |
+| Set "shared with everyone" | no (`403`) | yes |
+| Choose kiosk dashboards / rotation | no (`403`, as all kiosk management) | yes |
+| View other users' personal dashboards | no | no (counts only, in the user-delete dialog) |
+| Edit or delete the Overview | no | no |
+
+API tokens: allowed on `/api/dashboards*` with the effective role (2b-3 rules). The kiosk token gives access only to
+`/api/kiosk/view` and `/ws/kiosk`, as today.
+
+### [dash-D1] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `dashboard_changed` | `PUT` / restore with a stale `If-Match` (`details`: current revision, by whom, when) |
+| 428 | `precondition_required` | `PUT` / restore without `If-Match` |
+| 409 | `dashboard_builtin` | edit / delete / restore of the Overview |
+| 409 | `dashboard_limit` | personal / team limit reached (`details`: setting and max) |
+| 409 | `dashboard_on_kiosk` | delete of a dashboard shown on kiosk screens without `confirm_kiosk=true` |
+| 409 | `user_has_dashboards` | user delete without the dashboards choice |
+| 409 | `import_digest_mismatch` | import apply with a file other than the previewed one |
+| 422 | `import_invalid` | not a dashboard export, unsupported version, invalid definition |
+| 422 | `validation_error` | definition errors; `details[].code` = data-model reason codes (additive key) |
+
+### [dash-D1] Audit actions (feature `audit`)
+
+`dashboard.create` (`via`: `new` \| `duplicate` \| `import` \| `template`), `dashboard.delete`, `dashboard.share`
+(`shared_all` [old, new]), `dashboard.update` (`team_can_edit`, `owner` only — ordinary saves are not audited:
+revisions keep them), `dashboard.restore` (`revision`), `dashboard.import` (file name, counts of matched /
+unresolved refs), `dashboard.transfer` (from user / team, to user / team), `kiosk_screen.update` (`dashboards`,
+`rotation_s`). Entity = `dashboard` with id and name.
+
+### [dash-D1] WebSocket — **shared contract** (`/ws`, used by every network page)
+
+Server → client additions:
+
+| type | data | When / who |
+|---|---|---|
+| `config.changed` | entity `"dashboard"`, `{id, action}` | create / save / delete / share / restore / owner change; sent only to sockets of users who can see the dashboard (before and after the change), via `Hub.send_to_users` |
+| `subscribed` | `{"topics": [...], "filtered": bool, "sensor_ids": n, "device_ids": n, "binding_ids": n, "overflow": bool}` | reply to subscribe / unsubscribe (the 2b-3 reply plus **additive** keys; `topics` keeps listing only the plain topics `syslog`, `trap`, `filtered`) |
+
+Client → server: the existing `{"type": "subscribe" | "unsubscribe", "topics": [...]}` gains these topics:
+
+| Topic | Meaning |
+|---|---|
+| `filtered` | the socket opts in to filtering (below). Unsubscribing `filtered` turns filtering off **and clears** the socket's id sets |
+| `sensors:<id>[,<id>…]` | add / remove sensor ids (decimal, comma-separated, ≤ 1000 ids per topic string) |
+| `devices:<id>[,<id>…]` | add / remove device ids: covers every sensor of those devices |
+| `bindings:<id>[,<id>…]` | [infra-F0] add / remove binding ids: `infra.instances` frames |
+
+**Filtering rule** (in `Hub.broadcast`, one place; the four `sensor.update` emitters — `poller/processor.py`,
+`services/dependencies.py`, `api/sensors.py`, `ingest/event_sensors.py` — are not touched): a socket **with** `filtered`
+receives a `sensor.update` frame only if `data.status_changed` is true, or `data` carries the key `acknowledged`, or
+`data.id ∈ sensors`, or `data.device_id ∈ devices`. Every other message type is unchanged by D1 (status, events,
+config, incidents, … stay unfiltered: they are rare, and per-user visibility arrives with scoped permissions through
+the same filter). `infra.instances` ([infra-F0]) goes only to sockets that subscribed the binding, filtered or not.
+
+**Limits.** Ids per socket (all families together) ≤ `ws_subscription_max_ids`. A subscribe that would exceed it adds
+nothing of that message, sets `overflow: true` and **turns filtering off** for the socket (it then receives every
+frame, exactly as an unfiltered socket — fail-open to today's behaviour, so no value is ever missed). Malformed id
+topics are ignored like unknown topics today. Ids need not exist (a deleted sensor simply never matches).
+
+**Backward compatibility.** A socket that never subscribes `filtered` behaves exactly as today, whatever else it
+subscribes (`syslog` / `trap` included): every frame, the same `subscribed` reply plus additive keys.
+
+**What the network line must not break** (reviewers of both lines check):
+1. `sensor.update` keeps `status_changed` (true exactly when the status changed) and `device_id`; an emitter that sets
+   `acknowledged` keeps doing it only on acknowledgement changes. A new emitter goes through `Hub.broadcast`.
+2. No network page sends `filtered` unless it has subscribed every sensor / device whose values it renders (the SPA's
+   `LiveSocket` enforces it: architecture § IT.2.4 — an "all values" claim by any mounted consumer keeps the socket
+   unfiltered; the docked inventory tree holds such a claim in D1).
+3. Clients tolerate unknown keys in `subscribed` and do not compare its `data` for equality.
+4. The reconnect logic re-sends the active topics, including `filtered` and the id topics (as for `syslog` today).
+
+---
+
+## [infra-F0] Infrastructure foundations
+
+Infrastructure line, slice F0: bindings of service templates (`schema: 2`) to devices, instance sets, rollups, views,
+node credentials of new kinds, collection status, load status, template import / export with the safety summary.
+Data model, file format, safety classes, back-off, degradation and version rules:
+[data-model.md § [infra-F0]](data-model.md#infra-f0-infrastructure-foundations-infrastructure-line-slice-f0).
+Collector interface and architecture: architecture.md § IT.3. Feature toggles `infra_servers`,
+`infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications` — **all OFF by default**; a template's
+`requires.feature` decides which one gates it. With all five OFF nothing here is visible or active (endpoints below
+answer `409 feature_disabled` with every infra feature listed in `details`, schema-2 templates are not listed).
+
+### [infra-F0] Type changes (additive; shared with the network line)
+
+| Type | Change |
+|---|---|
+| `Device` | `infra_kind: "server" \| "hypervisor" \| "vm" \| "storage" \| "bmc" \| "service" \| null` (always present); `POST` / `PATCH /api/devices` accept it (admin; other values → `422`); audited in `device.update` |
+| `SensorType` (`GET /api/sensor-types`) | `binding_only: boolean`, `source: string \| null` — the add-sensor UI hides binding-only types; rule scope lists them like every type |
+| `Sensor` | `binding: {id: number; template_id: string; template_name: string} \| null`; `stretched_interval_s: number \| null` (interval actually used while the system is degraded) |
+| Template list items (`GET /api/device-templates`) | `schema: 1 \| 2`; schema 2 adds `requires`, `applies_to`, `safety: SafetySummary`, `coverage_date`, `supported_versions`, `bound_count`, `upgrade_available_count`, `maturity: "shipped" \| "community" \| "user"` (schema 1 items: these keys `null` / 0). Schema-2 items are listed only while their `requires.feature` is ON |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"http_api"` |
+
+### [infra-F0] Types
+
+```ts
+type InfraKind = "server" | "hypervisor" | "vm" | "storage" | "bmc" | "service";
+type SafetyClass = "R1" | "R2" | "X";
+type QueryKindInfo = { kind: string; source: string; safety_class: SafetyClass;
+  user_authorable: "yes" | "switch" | "reference_only"; installed: boolean;   // collector code / library present
+  fields: { name: string; type: string; required: boolean; help: L10n }[] };
+type SafetySummary = { template_id: string; schema: 2; version: number; source: "builtin" | "user" | "community";
+  overrides_builtin: boolean;
+  kinds: { kind: string; safety_class: SafetyClass; queries: number }[];
+  reads: { query_id: string; kind: string; what: string }[];      // e.g. "WMI root/cimv2 Win32_Service (Name, State, StartMode)"
+  hosts: "bound_device_only";                                     // constant: no kind has a host field
+  by_reference: string[];                                         // shipped command / cmdlet ids referenced
+  user_sql: number;                                               // sql_query statements (needs infra_user_sql_allowed)
+  features_required: string[]; warnings: string[] };
+type TemplateLoadError = { source: string; file: string; template_id: string | null; path: string; message: string };  // as 2b-2
+
+type Binding = {
+  id: number; device_id: number; template_id: string; template_name: L10n; template_version: number;
+  template_source: "builtin" | "user"; instance_key: string; params: Record<string, unknown>;
+  state: "active" | "paused"; feature_on: boolean;
+  detected_version: string | null; detected_facts: Record<string, string> | null; detected_at: string | null;
+  version_status: "supported" | "best_effort" | "newer" | "unknown" | null;
+  queries: { id: string; kind: string; variant: number | null; supported: boolean; verified: boolean;
+             last_status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error" | null;
+             last_message: string | null }[];
+  upgrade_available: number | null;          // newer registry version, unless skipped
+  sensor_count: number; set_count: number; view_ids: string[];
+  created_at: string; updated_at: string };
+
+type BindingPreview = {                      // dry run: every query run once against the device, nothing stored
+  template_id: string; template_version: number; params: Record<string, unknown>;
+  detected_version: string | null; version_status: Binding["version_status"];
+  infra_kind_change: { from: InfraKind | null; to: InfraKind } | null;          // the dialog asks
+  queries: { id: string; kind: string; variant: number | null;
+             status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error";
+             message: string | null; right_to_grant: string | null; rows: number }[];
+  sensors: { key: string; name: string; channels: string[] }[];                // scalar + rollup sensors to create
+  sets: { set: string; matching: number; with_sensor: number; capped: number; rows_only: number;
+          sample: { key: string; label: string; will_monitor: boolean }[] }[]; // ≤ 20 sample rows per set
+  views: string[]; dashboards: string[]; collection_status_sensor: boolean;    // a new (device, source) pair
+  warnings: string[] };
+type UpgradePreview = { binding_id: number; from_version: number; to_version: number; digest: string;
+  only_adds: boolean;                       // templates_auto_upgrade applies only these
+  queries_changed: { id: string; change: "added" | "removed" | "changed" }[];
+  sensors_added: string[]; sensors_unfed: string[];          // unfed: kept and paused, never deleted
+  thresholds_changed: { sensor: string; channel: string; from: Record<string, number | null>;
+                        to: Record<string, number | null>; user_edited: boolean }[];
+  sets_added: string[]; sets_changed: string[]; views_changed: string[]; dashboards_changed: string[] };
+
+type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n; auto_add: "off" | "rules";
+  rules: unknown | null; exclude: unknown | null; template_rules: unknown; template_exclude: unknown;
+  max_instances: number; missing_policy: "alert" | "warning" | "pause_after_days"; missing_days: number;
+  sync_interval_s: number; last_sync_at: string | null; last_sync_result: Record<string, unknown> | null;
+  capped: boolean; counts: { present: number; missing: number; monitored: number; ignored: number } };
+type Instance = { id: number; key: string; label: string; attributes: Record<string, string | number | boolean>;
+  present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
+  monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
+type ViewColumn = { field: string; title: L10n; address: boolean };
+type ViewPage = { binding_id: number | null; template: string; view: string; title: L10n; columns: ViewColumn[];
+  rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
+          status: Status | null; since: string | null }[];
+  total: number; capped: boolean;            // capped: more than infra_view_max_rows matched
+  next_cursor: string | null; prev_cursor: string | null };
+type CollectionState = { device_id: number; source: string; state: "ok" | "failed" | "backoff" | "disabled";
+  last_success_at: string | null; last_attempt_at: string | null; error_step: string | null;
+  error_class: string | null; error: string | null; backoff_until: string | null; credential: string | null };
+type InfraLoad = { state: "ok" | "degraded" | "overloaded"; lag_p50_s: number; lag_p95_s: number; lag_max_s: number;
+  runs_per_s: number; result_queue: number; result_queue_max: number; rows_per_s: number; write_failures: number;
+  stretched_sensors: number; slowest: { sensor_id: number; name: string; device_name: string; lag_s: number }[];
+  since: string };
+type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual";
+  profile_id: number | null; profile_name: string | null; has_saved_manual: boolean;
+  credentials: Record<string, unknown> | null;   // manual data; secrets null + *_set (write-only, api.md § Secret fields)
+  effective: CredentialOrigin };
+```
+
+### [infra-F0] Endpoints
+
+"infra ON" = at least one area toggle ON (else `409 feature_disabled`); for a binding: its template's
+`requires.feature` ON (else `409 feature_disabled` naming it).
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/infra/kinds` | viewer | — | `{"items": QueryKindInfo[]}` |
+| `GET /api/infra/load` | admin | — | `InfraLoad` (available whatever the toggles: it measures every sensor's lag) |
+| `POST /api/device-templates/import` | admin (cookie session, as user-template save) | `{"file_name": "x.yaml", "content": "<text>", "dry_run": true}` | `200 {"ok": bool, "summary": SafetySummary \| null, "errors": TemplateLoadError[], "digest": "<sha256>", "exists": "none" \| "user" \| "builtin"}` |
+| same | admin | `{"file_name", "content", "dry_run": false, "digest", "replace": bool}` | `201 {"template": TemplateListItem, "summary": SafetySummary}` — written to the user directory, registry reloaded. `409 import_digest_mismatch`; an existing user file needs `replace: true` (else `409 conflict`); a built-in id is an override and also needs `replace: true` (the summary says `overrides_builtin`). Schema-1 files are accepted too (summary `null`). Audit `template.import` with the summary |
+| `GET /api/device-templates/{id}/export` | admin | — | the file as stored (`text/yaml` or `application/json`, attachment); built-in templates: the shipped file |
+| `GET /api/device-templates/{id}/dashboards` | viewer (`dashboards` ON) | — | `{"items": [{id, title: L10n, widget_count}]}` |
+| `POST /api/device-templates/{id}/dashboards/{dash}/copy` | viewer (`dashboards` ON) | `{"name"?, "owner": …}` (as `POST /api/dashboards`; `shared_all` only by admins afterwards) | `201 Dashboard` with `source.kind = "template"`. Audit `dashboard.create` (`via: "template"`) |
+| `GET /api/devices/{id}/bindings` | viewer | — | `{"items": Binding[]}` |
+| `POST /api/devices/{id}/bindings` | admin | `{"template_id": "windows_server", "params": {…}, "dry_run": true}` | `200 BindingPreview` (remote reads only; nothing stored; at most 60 s) |
+| same | admin | `{… "dry_run": false, "infra_kind": InfraKind \| null}` (`infra_kind` = the answer to `infra_kind_change`; omitted = unchanged) | `201 Binding`; the first collection and sync run at once (`run_soon`). `409 binding_exists` (same device, template, `instance_key`); `422` (`params`: `loc: ["body","params","<key>"]`); schema-1 template → `422 template_not_bindable` (apply it with the existing apply endpoint). Audit `binding.create` |
+| `PATCH /api/bindings/{id}` | admin | `{"params"?: {…}, "state"?: "active" \| "paused", "dry_run"?: bool}` | `params` change with `dry_run: true` → `200 BindingPreview`; applied → `200 Binding` (snapshot re-resolved from the **same** template version). Audit `binding.update` |
+| `GET /api/bindings/{id}/upgrade` | admin | — | `200 UpgradePreview`; `404 not_found` when no newer version |
+| `POST /api/bindings/{id}/upgrade` | admin | `{"to_version": 4, "digest": "…", "take_new_defaults": false}` | `200 Binding`. `409 upgrade_stale` when the registry changed since the preview. Thresholds the user edited are kept unless `take_new_defaults`. Audit `binding.upgrade` |
+| `POST /api/bindings/{id}/upgrade/skip` | admin | `{"version": 4}` | `200 Binding` (badge hidden until a newer version) |
+| `DELETE /api/bindings/{id}` | admin | Query **`sensors` = `keep` \| `pause` \| `delete`** (required, else `422`) | `204`; the three choices are defined under **Unbind choices** below. Audit `binding.delete` with the choice and counts |
+| `POST /api/bindings/{id}/sync` | admin | — | `202` (sync of every set now) |
+| `POST /api/bindings/{id}/probe-version` | admin | — | `200 Binding` after a version probe |
+| `GET /api/bindings/{id}/sets` | viewer | — | `{"items": InstanceSet[]}` |
+| `PATCH /api/infra/sets/{id}` | admin | subset of `auto_add`, `rules`, `exclude` (null = back to the template's), `max_instances`, `missing_policy`, `missing_days`, `sync_interval_s` | `200 InstanceSet`; the next sync applies it (`POST …/sync` for now). Audit `infra_set.update` |
+| `GET /api/infra/sets/{id}/instances` | viewer | Query `present` (`true` \| `false` \| all), `q`, `cursor`, `limit` (≤ 500) | `{"items": Instance[], "next_cursor": …}` sorted by label |
+| `POST /api/infra/sets/{id}/instances/{instance_id}/monitor` | admin | `{"monitor": "on" \| "off" \| "auto"}` | `200 Instance` (`on` creates the sensor now, even above `max_instances`; `off` deletes nothing: the sensor, if any, is paused and the row marked "never add") Audit `infra_instance.monitor` |
+| `GET /api/bindings/{id}/views/{view}` | viewer | Query `cursor`, `limit` (25–100), `sort`, `dir`, `q`, `scope` = `binding` \| `service` (a service device and its `member_of` members, after S1) | `ViewPage` |
+| `GET /api/views` | viewer | Query `template`, `view`, `group_id` (aggregated over every binding of the template in the group subtree), `cursor`, `limit`, `sort`, `dir`, `q` | `ViewPage` (`binding_id: null`) |
+| `GET /api/devices/{id}/infra/collection` | viewer | — | `{"items": CollectionState[]}` (`credential` = the credential's name, never a secret) |
+| `POST /api/devices/{id}/infra/collection/{source}/retry` | admin | — | `202`; clears the back-off of that (credential, device) pair and of the credential's global pause. Audit `infra_collection.retry` |
+| `GET /api/groups/{id}/node-credentials`, `GET /api/devices/{id}/node-credentials` | admin | — | `{"items": NodeCredentialState[]}` — one per registered node-table kind |
+| `PUT /api/groups/{id}/node-credentials/{kind}`, `PUT /api/devices/{id}/node-credentials/{kind}` | admin | `{"profile_id"?: int \| null, "credentials"?: {…} \| null}` — **the [profiles] mode table applies unchanged** (`K_profile_id` → `profile_id`, `K_credentials` → `credentials`) | `200 NodeCredentialState`; `422 profile_kind_mismatch`; unknown kind → `404`. Audit `group.update` / `device.update` with keys `<kind>_mode`, `<kind>_profile`, `<kind>_credentials` (secrets as `"***"`) |
+| `POST /api/{groups\|devices}/{id}/node-credentials/{kind}/copy-from-profile` | admin | as [profiles] | `200 NodeCredentialState` |
+| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/"}` | `200 {"ok": true, "kind": "http_api", "host", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200}`; `502 http_error` with the failing step |
+
+**Unbind choices (normative).** Design § 4.8 said "keep the sensors as manual sensors"; binding-only types cannot be
+manual sensors (they have no manual config), so "keep" is made precise as **detached** sensors:
+- `keep` — the binding's sensors stay **active as "detached" sensors**: they keep their type, channels, history and
+  thresholds, `config.binding_id` is set to NULL and `config.detached_snapshot` holds the query they need, so the
+  collector keeps collecting them from that frozen query (they no longer follow template upgrades or set syncs).
+  The device keeps its collection status sensor while any detached sensor of that source exists.
+- `pause` — as `keep`, and every sensor is paused.
+- `delete` — the sensors and their history are deleted (the dialog states the count and that history goes).
+- Sets, instances and views of the binding are removed in every case (instance rows are inventory of the binding).
+
+### [infra-F0] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 422 | `binding_only_sensor_type` | creating a sensor of a binding-only type, or changing its `config` / `type` |
+| 409 | `binding_exists` | a second binding of the same template and `instance_key` on a device |
+| 422 | `template_not_bindable` | binding a schema-1 template |
+| 409 | `upgrade_stale` | the template changed between upgrade preview and apply |
+| 409 | `import_digest_mismatch` | template import apply with other content than previewed |
+| 502 | `http_error` | `http_api` connection test failed (`message`: step and reason, sanitised) |
+
+### [infra-F0] Audit actions (feature `audit`)
+
+`template.import` (file, id, version, `summary` without row data), `binding.create`, `binding.update`,
+`binding.upgrade` (from / to version, `take_new_defaults`), `binding.delete` (`sensors` choice, counts),
+`infra_set.update`, `infra_instance.monitor`, `infra_collection.retry`, node credentials through `group.update` /
+`device.update`; actor `system` for automatic sync additions / pauses (`infra_set.sync`), auto-upgrades
+(`binding.upgrade` with `auto: true`) and the credential pause (`infra_credential.pause`, credential name and target
+count). Connection tests: `connection_profile.test` as [profiles].
+
+### [infra-F0] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.instances` | `{"binding_id": 7, "set_key": "services", "added": 0, "removed": 1, "changed": 4}` | after a collection / sync changed instance rows; debounced ≥ 5 s per binding; **only sockets subscribed to `bindings:<id>`** |
+| `infra.collection` | `CollectionState` | a (device, source) changed state; all |
+| `infra.load` | `{"state": "degraded", "lag_p95_s": 45.2}` | load state change; admins only |
+| `config.changed` | entities `"binding"`, `"infra_set"`, `"node_credential"` | as today; all (`node_credential`: admins only) |

@@ -26,6 +26,9 @@ references in code comments, tests and the other contracts point into both. A "�
 assistant / AI features (or tagged **[3b]**) means Phase 3b; one about sensor impact, important ports, interface
 selection, connected hosts, trunk/LAG alerts, IRF, named value maps or settings search (tagged **[1.3]** /
 **[1.3.1]**) means Release 1.3. New sections continue at § 15.
+**Cross-reference (infrastructure line):** the second team's sections are numbered **§ IT.n** (never colliding with
+the network line's numbers) and tagged **[teams-T]**, **[dash-D1]**, **[infra-F0]**; they are at the end of this file,
+including the work breakdown (§ IT.4).
 
 NetworkMonitor is a license-free, PRTG-like network monitor. One Python process serves the REST API, the
 WebSocket, the built React SPA, and runs the poller and the alert engine. PostgreSQL holds everything, and
@@ -4209,3 +4212,497 @@ The interfaces endpoint returns mode, VLANs and "has an LLDP/CDP neighbour" from
 filter runs in the dialog (`frontend/src/lib/noise.ts`) and produces the ifIndex list the apply already accepts, so
 the apply request is unchanged. Without port inventory only the description filter can work (the dialog says so).
 
+
+---
+
+## IT. Infrastructure line (second team): teams, dashboard builder, foundations
+
+Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**. Design: [infra-monitoring.md](infra-monitoring.md)
+(revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
+§ [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
+
+Shared with the network line (rules of infra-monitoring.md § 10.3 apply; every change below is additive and is
+named in the task that makes it):
+
+| Shared piece | What the infra line changes | Guard |
+|---|---|---|
+| `realtime/hub.py`, `api/ws.py` | the `filtered` subscription and id topics; `Hub.send_to_users` | api.md § [dash-D1] WebSocket "what the network line must not break"; tests D1-B6 |
+| `api/dashboard.py` | body moved to `services/home_dashboard.py`; response unchanged | golden test (D1-B5) |
+| `pages/Dashboard.tsx` | split into shared block components; page renders identically | Vitest snapshot + E2E parity (D1-F2, D1-Q2) |
+| `pages/KioskPage.tsx`, `api/kiosk.py` | rotation and dashboard rendering when rotation rows exist and the feature is ON | spec 59-noc unchanged + D1-Q4 |
+| `api/auth.py` (`DELETE /api/users/{id}`), `auth/ldap.py`, `auth/oidc.py` | dashboards choice on user delete; team refresh at login (feature `teams` ON only) | existing auth tests unchanged; T-B3 tests |
+| `services/features.py`, `services/preferences.py`, `poller/sensor_types.py`, events kind CHECK | append-only entries | merge rule § 10.3; CHECK-vs-list test |
+| `templates/library.py` | accepts `schema: 2` and dispatches; schema-1 path byte-for-byte unchanged | golden fixture (F0-01) + 2b-1 identity test |
+| `poller/scheduler.py` | lag measurement (observation only) | existing poller tests; F0-09 |
+| `frontend/src/api/ws.ts`, `lib/liveCache.ts` | value-interest claims; dashboard query keys | ws.test.ts extended; liveCache untouched except new keys |
+
+### IT.1 [teams-T] Teams
+
+- **Modules (new):** `models/teams.py`, `schemas/teams.py`, `services/teams.py` (CRUD, membership, the predicate "my
+  teams"), `services/team_sync.py` (pure decision `plan_sync(current, directory_result) -> (add, remove)` + the DB
+  write), `api/teams.py`. Feature `teams` in `services/features.py`.
+- **Login refresh:** `team_sync.refresh_ldap(conn, user_dn, teams, deadline)` is called from `auth/ldap.py`
+  `authenticate_sync` / `lookup_sync` with the already-open connection (no second bind, same deadline) and returns
+  the results; the async caller writes them in the login transaction. OIDC: `team_sync.refresh_oidc(claims, cfg,
+  teams)` after `validate_claims`. All three are no-ops while `teams` is OFF (one settings lookup).
+- **Simulators:** the existing `tests/sim/ldap` (nested groups) and the OIDC simulator gain fixtures for two team
+  groups (one nested) and a `groups` claim with overage.
+
+### IT.2 [dash-D1] Dashboard builder
+
+#### IT.2.1 Components (backend, all new unless marked)
+
+| Module | Responsibility |
+|---|---|
+| `netmon/dashboards/definition.py` | pure validator / normaliser of the definition document (data-model § Definition); no DB, no I/O; exhaustive table-driven tests |
+| `netmon/dashboards/builtin.py` | the Overview constant and the block registry (names, scope support, kiosk behaviour) |
+| `netmon/dashboards/access.py` | visibility / edit / delete predicates as SQL (list) and Python (single object) — one definition, tested for equality |
+| `netmon/dashboards/store.py` | CRUD, revisions (write + prune), duplicate, transfer, Overview re-sync at start |
+| `netmon/dashboards/data/` | the batch data engine: `engine.py` (budget, concurrency, cache, size cap), `principal.py` (`Principal` = user or kiosk screen; scope filter; address hiding), one module per widget type (`value.py`, `gauge.py`, `selector.py`, `table.py`, `chart.py`, `top_n.py`, `builtin.py`) |
+| `netmon/dashboards/transfer.py` | export (ids → refs) and import (matching, preview digest, apply) |
+| `netmon/services/home_dashboard.py` | **moved** body of `api/dashboard.py` (`build(session, rt, principal, scope=None)`); `api/dashboard.py` calls it (shared) |
+| `netmon/api/dashboards.py`, `netmon/schemas/dashboards.py` | the routes of api.md § [dash-D1] |
+| `realtime/hub.py`, `api/ws.py` (shared) | per-socket `filtered`, id sets, overflow; `send_to_users` |
+| `api/kiosk.py` (shared) | rotation rows, `step`, dashboard payload with the kiosk principal |
+
+The data engine reads through the same services the existing endpoints use (`services/status.load_inventory`,
+`services/history`, `services/sensors`) — no second query path for sensor values, so a widget shows exactly what the
+sensor page shows. History for charts uses the existing downsampling of `GET /api/sensors/{id}/history` (raw /
+hourly rollup by range).
+
+#### IT.2.2 Request flow of one dashboard view
+
+1. `GET /api/dashboards/{id}` → definition + rights.
+2. `POST /api/dashboards/{id}/data` with the viewer's variables (from `dashvars.<id>`) → per-widget results and
+   `subscribe`.
+3. Client: `LiveSocket.declareValues({sensors, devices})` (§ IT.2.4) → `subscribe filtered + sensors:… + devices:…`
+   when allowed.
+4. Live frames patch widgets; `pending` widgets are re-requested after `retry_after_ms`; `config.changed` triggers
+   per-widget refetches; reconnect → refetch everything.
+
+#### IT.2.3 Frontend contract
+
+**Routes** (in `router.tsx`, inside the app shell; all show the feature-off page while `dashboards` is OFF, except `/`):
+
+| Route | Page | Notes |
+|---|---|---|
+| `/` | feature ON: `DashboardView` of the home dashboard; OFF: today's `DashboardPage` | `dashboard.home` preference |
+| `/dashboards` | list + "New", "Import" | grouped: Overview, mine, per team, shared with everyone |
+| `/dashboards/:id` | `DashboardView` | variables bar, "Edit" (if `can_edit`), "Duplicate", menu (share, team edit, export, revisions, set as home, delete) |
+| `/dashboards/:id/edit` | `DashboardEditor` | guarded: `can_edit` else redirect to view with a toast |
+| `/dashboards/new` | name + owner picker → editor of the new dashboard | |
+| `/dashboards/import` | upload → mapping preview → owner → apply | |
+| `/noc` | `KioskPage` (outside the shell, unchanged route) | renders a rotation when the view carries `dashboard` |
+
+Menu: "Dashboards" / "לוחות מחוונים" in the ☰ screens list (feature ON only).
+
+**Editor states** (one reducer, `pages/dash/editorState.ts`, pure and unit-tested):
+
+| State | Entered by | Leaves to |
+|---|---|---|
+| `viewing` | opening the view | `editing` (Edit) |
+| `editing` (draft = the saved definition + local changes; `dirty` flag) | Edit | `saving` (Done), `viewing` (Discard: confirm when dirty) |
+| `dragging` / `resizing` (pointer or keyboard "grabbed") | handle | `editing` (drop / Escape) |
+| `configuring` (a widget's settings sheet open) | widget menu → Settings | `editing` |
+| `saving` | Done | `viewing` (200), `conflict` (409), `editing` with field errors (422, `details[].loc` mapped to widgets) |
+| `conflict` | 409 `dashboard_changed` | choices: **Reload theirs** (discard mine), **Save mine as a copy** (duplicate with my draft), **Overwrite** (re-PUT with their revision; confirm naming who changed it and when) |
+
+Leaving with a dirty draft (route change, tab close) asks first. The draft is kept in memory only (owner rule:
+nothing in browser storage). The editor previews unsaved widgets through `POST /api/dashboards/data-preview`.
+
+**Empty and error states** (each with a test id): no dashboards yet ("Create your first dashboard" / "Duplicate the
+Overview"); empty dashboard in edit mode (palette open); widget `not_found` → "Not found — edit or remove" with
+both buttons (edit only with `can_edit`; viewers see "Not found"); `misconfigured` → the reason and "Edit"; `pending`
+→ skeleton; `unavailable / feature_off` → "Needs the feature *X*" (+ link for admins); `error / too_large` → "Too
+much data — narrow the selection"; a whole-call failure → the standard `ErrorBox` with Retry; a dashboard that
+disappeared while open (404) → "This dashboard no longer exists" with a link to the list; socket down → the stale
+banner with "updated hh:mm:ss".
+
+**Hebrew / English terms:** infra-monitoring.md § 6.8 (2.1 rows). Strings live in `i18n/locales/infra.{en,he}.json`
+under `infra.dash.*` and `infra.teams.*`.
+
+**RTL rules (in addition to conventions.md § Frontend):** widget positions are logical (`x` from the start edge;
+CSS grid mirrors them); handles sit at logical corners (`start-*` / `end-*` utilities); arrow keys follow the screen
+(§ IT.2.6); free-text titles render with `dir="auto"` (a Hebrew title on an English UI and vice versa); sensor
+values, units, hosts, IPs, paths and regexes in `<bdi>` / `dir="ltr"`; chart time axes left-to-right in both
+languages (existing chart convention); `status_grid` tiles flow from the start edge; the import mapping table keeps
+the wanted reference (`dir="ltr"` for host / path parts) next to the match. E2E checks the mirrored position of a
+widget at `x = 0` in Hebrew.
+
+**Phone (< 640 px):** one column (§ IT.2.6), the variables bar collapses into one "Filters" button opening a sheet,
+`table` widgets become cards (name, status and the first two other chosen columns), charts full width with the legend
+below, the editor's palette and settings open as bottom sheets, the kiosk rotation editor is a reorderable list.
+
+#### IT.2.4 Live updates and the shared socket
+
+`LiveSocket` (shared, `frontend/src/api/ws.ts`) gains a value-interest registry:
+
+- `claimAllValues(): release` — a consumer that renders sensor values it did not declare (the docked inventory tree,
+  sensor lists, the sensor page, today's home page) holds this claim while mounted. In D1 the tree holds it whenever
+  it is visible (`menu.pinned`), and `Layout` holds it for every route that is not a dashboard route.
+- `declareValues({sensors, devices}): release` — a dashboard view declares its `subscribe` lists.
+- The socket is `filtered` exactly when no "all" claim is held and at least one declaration exists; the union of
+  declarations is sent as id topics (diffed: only changes are sent; re-sent after reconnect). Overflow (server
+  `overflow: true`) → stays unfiltered until the next declaration change.
+- Unit tests (`ws.test.ts`): claims and declarations in every order produce the right subscribe / unsubscribe
+  messages; reconnect re-sends; overflow handling.
+
+#### IT.2.5 Overview parity
+
+Task D1-F2 moves each block of `pages/Dashboard.tsx` into `components/home/blocks/<Block>.tsx` (same markup, test
+ids and queries) and makes `DashboardPage` a composition of them — no visual change (Vitest snapshot of the page
+before / after; E2E specs of the home page unchanged). The `builtin` widget renders the same components; layout
+comes from the Overview definition. Blocks that render nothing collapse (§ IT.2.6). Parity E2E (D1-Q2): the same
+browser, same data, feature OFF then ON — the ordered list of block test ids, every visible text and link target of
+each block, and the live behaviour (a sensor goes down → the problems block updates without reload) compared, in he
+and en, at 1280 px and 390 px.
+
+#### IT.2.6 Grid, drag and resize (decision D19: own implementation, no new package)
+
+**Grid model.** 12 columns at ≥ 640 px; row unit 48 px, gap 16 px (design tokens `--dash-row`, `--dash-gap`).
+CSS grid: `grid-template-columns: repeat(12, minmax(0, 1fr))`, each widget `grid-column: <x+1> / span <w>; grid-row:
+<y+1> / span <h>`. Because CSS grid places column 1 at the **start** edge, the layout mirrors in Hebrew with no code.
+View mode: `grid-auto-rows: minmax(var(--dash-row), auto)` for the rows, so auto-height types (`status_list`,
+selector `table`, `builtin`, `text`) grow with their content, as today's page does; fixed types (`value`, `gauge`,
+`chart`, `status_grid`, `top_n`) fill exactly their box and scroll inside. A `builtin` block that renders nothing
+sets `display: none` and its empty rows collapse to zero (rows that contain only collapsed widgets get
+`grid-template-rows` 0 — computed from the layout, `lib/dashGrid.ts` `collapsedRows`). Edit mode: every row is exactly
+one unit, every widget exactly its box (content scrolls), so pointer math is exact; a badge marks a widget whose view
+content is taller than its box.
+
+**Pure layout functions** (`frontend/src/lib/dashGrid.ts`, Vitest, no DOM):
+`normalize(layout)` (sort by y, x), `overlaps(a, b)`, `moveTo(layout, id, x, y)` (place, push every overlapped widget
+down by the minimum rows, cascade, then `compactUp`), `resizeTo(layout, id, w, h)` (clamp `x + w ≤ 12`, `1 ≤ h ≤ 48`,
+push down, compact), `compactUp(layout)` (each widget moves up while no overlap: the classic vertical compaction),
+`cellFromPoint(gridRect, point, dir)` (RTL: x measured from the right edge), `preset(layout, id, "full" | "half" |
+"third" | "quarter")`, `mobileOrder(definition)`, `moveInOrder(order, id, toIndex)`, `collapsedRows`. Property tests:
+after any sequence of operations the layout has no overlap and every widget is inside the grid.
+
+**Pointer dragging (desktop and phone).** `hooks/useGridDrag.ts`: `pointerdown` on a handle → `setPointerCapture`;
+`pointermove` → the ghost follows the pointer, the target cell is `cellFromPoint` (with the logical-x conversion in
+RTL); the layout preview is `moveTo` / `resizeTo` of the original layout (never cumulative, so a cancelled drag leaves
+no trace); `pointerup` → commit; `pointercancel` / Escape → restore. Auto-scroll when the pointer is within 48 px of
+the viewport top / bottom (speed ∝ distance). Handles have `touch-action: none` and a 44 × 44 px hit area; nothing
+else does, so on a touch screen the page scrolls everywhere except on a handle (**no long-press**: it conflicts with
+scrolling and text selection, and a visible handle is discoverable).
+
+**Phone (< 640 px).** One column. Order = `mobile.order` or reading order; height = `mobile.heights[id]` or `h`;
+`value` and `gauge` widgets that are adjacent in the order pair up two per row. Edit mode on a phone: the top handle
+drags the widget up / down in the order (`moveInOrder`; drop indicator between widgets); a bottom-edge handle drags
+the height (rows). Writes only `definition.mobile`. Desktop editing writes only `x, y, w, h`. Width presets are hidden
+on a phone (meaningless in one column); the widget menu offers "Move up / down", "Taller / Shorter".
+
+**Keyboard (both widths) and buttons.** The drag handle is a `<button>` (`aria-roledescription` "draggable widget",
+label = widget title). Space / Enter = pick up (`aria-pressed=true`), arrows = move one cell (Left / Right are
+**screen** directions: in RTL ArrowLeft increases logical x), Shift + arrows = resize, Space / Enter = drop, Escape =
+cancel; on a phone ArrowUp / ArrowDown move in the order and Shift + ArrowUp / Down change the height. Every
+pick-up / move / drop / cancel is announced in a visually hidden `aria-live="polite"` region in the UI language
+("Widget Ping, column 4, row 2, width 3, height 2"). The widget menu (kebab, keyboard reachable) has the same actions
+as buttons: move up / down / to start / to end, wider / narrower, taller / shorter, size presets. Focus stays on the
+handle after a move. E2E covers a complete keyboard-only edit (D1-Q3).
+
+#### IT.2.7 Security
+
+`text` widget: `markdown-it` (existing dependency, MIT) with `html: false`, `linkify: false`, images disabled
+(renderer rule returns the alt text), links only `http:` / `https:` (others rendered as text) with
+`rel="noopener noreferrer" target="_blank"`; titles and names always as text nodes. The definition never reaches the
+DOM as HTML. Import files are parsed as JSON only (`JSON.parse` / pydantic), size-capped, validated by the same
+validator. Data calls are bounded (budget, size, selector cap, cache). Visibility is enforced server-side; hidden
+dashboards are 404.
+
+### IT.3 [infra-F0] Foundations
+
+#### IT.3.1 Package layout (new)
+
+`netmon/infra/` — `kinds/` (registry, one module per kind: `http_get.py`, `synthetic.py`), `collector/`
+(`interface.py`, `runtime.py`, `sessions.py`, `cache.py`, `writer.py`), `denylist.py`, `sqlcheck.py` (statement
+tokeniser for S5), `bindings/` (`resolve.py` snapshot, `preview.py`, `upgrade.py`, `version.py`), `sets/` (`sync.py`,
+`attrs.py`, `rollups.py`), `views/engine.py`, `credentials.py` (resolver bridge, back-off), `load.py`, `harness/`.
+`netmon/templates/schema2.py` (validator). `netmon/api/infra.py`, `netmon/api/bindings.py`, `netmon/schemas/infra.py`.
+
+#### IT.3.2 Collector interface (normative; enables scale-out later)
+
+```python
+@dataclass(frozen=True)
+class CollectJob:                       # JSON-serialisable (dataclasses.asdict → json.dumps round-trips)
+    job_id: str                         # uuid4 hex
+    source: str                         # "http", "winrm", …
+    device: DeviceRef                   # {id, name, host, infra_kind}
+    binding_ids: list[int]              # bindings served by this job (same device and source)
+    queries: list[ResolvedQuery]        # {binding_id, query_id, kind, fields (params substituted), variant,
+                                        #  timeout_s, cursor: dict | None}
+    credential: CredentialHandle        # {kind, ref ("profile:5" | "node:9" | …), version} — never a secret
+    deadline_s: float
+    previous_facts: dict | None         # last detected version facts
+
+@dataclass(frozen=True)
+class QueryResult:
+    query_id: str; binding_id: int
+    status: Literal["ok", "denied", "not_present", "unsupported_version", "timeout", "error"]
+    rows: list[dict[str, str | int | float | bool | None]]   # capped: infra_query_max_rows, cells ≤ 1 KiB text
+    truncated: bool; message: str | None                     # sanitised
+    cursor: dict | None; duration_ms: int
+
+@dataclass(frozen=True)
+class CollectResult:
+    job_id: str; source: str; device_id: int
+    started_at: str; finished_at: str                         # ISO UTC
+    outcome: Literal["ok", "partial", "failed"]
+    error: CollectError | None                                # {step, cls, message} (sanitised)
+    auth_failed: bool
+    results: list[QueryResult]
+    facts: dict | None                                        # version probe output when the probe query ran
+```
+
+- **Collector code** (`netmon.infra.kinds.*`, `netmon.infra.collector.sessions`) **must not import** `netmon.db`,
+  `netmon.models`, `sqlalchemy`, `asyncpg` or `netmon.runtime`; `tests/test_infra_import_rules.py` scans the imports
+  (AST) and fails otherwise. Collectors get the secret by calling `credentials.open(handle)` (an injected function;
+  in one process it calls the resolver; a remote collector later receives per-job secrets over an authenticated
+  channel — that design belongs to the scale-out slice).
+- The runtime (`collector/runtime.py`) builds jobs from bindings (one job per (device, source) per due time, all due
+  queries of that device and source in it), runs them with `infra_collect_concurrency` and `infra_sessions_per_target`,
+  and hands results to `writer.py`. Scheduling stays sensor-based for the poller; binding sensors are driven by
+  their query's schedule through the runtime (a binding sensor's own `interval_s` is the query interval it reads).
+- Cache: a query's result is reused by every sensor of that binding within `min(interval)/2` (10–300 s); single-flight
+  per (device, source, query).
+- `KindExecutor`: `async def execute(session: SourceSession, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult`;
+  `SourceSession`: `async open(device, secret) / close()`; sync libraries run in a bounded thread pool per source.
+
+#### IT.3.3 Processing results (`collector/writer.py`)
+
+The batch writer (one transaction per ≤ 500 results / 1 s) turns results into: channel values of scalar sensors
+(through the same `measurements` insert the poller uses, batched), instance attribute refresh (batched UPDATE),
+rollup sensor values, sensor statuses with the existing threshold evaluation (`poller/thresholds` functions, pure,
+reused), `sensor.update` frames through `Hub.broadcast`, events through `services/events`. Status changes go through
+the existing alert-engine entry (`alerts.engine.apply_event`), so rules, grouping, maintenance, debounce and severity
+apply unchanged (D6).
+
+#### IT.3.4 Kind registry, safety classes, deny-lists
+
+As data-model § [infra-F0] Safety. The registry is the single place a template validator asks "may this file use
+this kind, with these fields". Run-time defence in depth: the executor re-checks deny-listed fields on the returned
+rows (drops them) and the host (always the bound device's resolved address through the egress guard).
+
+#### IT.3.5 Loader (`templates/schema2.py`)
+
+`library.validate_template` dispatches on `schema`: `1` → the existing function untouched; `2` →
+`schema2.validate(data, stem, ctx)` where `ctx` carries the file's source (shipped / user / community) and the
+`infra_user_sql_allowed` value at load time. Cross-reference resolution after per-key validation; the first error
+rejects the file (as schema 1), with the path in the schema-1 style (`queries[3].variants[1].when.version`).
+Template list items gain the schema-2 keys of api.md. Reload re-validates user files when `infra_user_sql_allowed`
+changes (a user SQL template becomes an error when it is turned off, with that message; its bindings keep their
+snapshots but their `sql_query` queries are skipped with "user SQL is turned off").
+
+#### IT.3.6 Bindings, snapshot, previews
+
+- Snapshot = the normalised template restricted to what the binding uses, params substituted into typed fields;
+  `resolved_digest` = SHA-256 of the canonical JSON of the whole normalised template (sorted keys, UTF-8).
+- **Dry run** (`preview.py`): resolve snapshot → run each query once (variants by a version probe first) with a 60 s
+  overall deadline → apply set rules and caps to the returned rows → the `BindingPreview`. Nothing is written.
+- **Upgrade preview** (`upgrade.py`): a structural diff of old and new snapshots (queries by id, sensors by id,
+  channels by key, thresholds by value, sets / views / dashboards by id); `only_adds` when nothing changed or was
+  removed. `templates_auto_upgrade` applies `only_adds` upgrades at registry reload (actor `system`).
+- **Version** (`version.py`): parsing (`dotted` / `semver` / regex), range matching, `variant_choice`,
+  `version_status` (data-model § Version detection).
+
+#### IT.3.7 Instance sets, attributes, rollups
+
+`sets/attrs.py`: compare-and-batch-write per collection; `sets/sync.py`: the § 3.4 rules (pure planner
+`plan_sync(stored_rows, result_rows, rules, policy, caps) -> SyncPlan` + executor); `sets/rollups.py`: rollup
+values from the current rows. Pure planners are exhaustively unit-tested (every rule of data-model § Sync).
+
+#### IT.3.8 Views engine
+
+`views/engine.py`: evaluates a view over one binding, a service device and its members (S1+), or aggregated over a
+group subtree; columns from instance rows, attributes, sensor channel latest values (one query joining
+`infra_instances` → `sensors` → latest values), optional lookup into another set of the same binding (hash join in
+memory per page); server-side sort / filter / keyset paging (cursor = last sort key + instance id); capped at
+`infra_view_max_rows` (`capped: true`). Address columns are blanked for kiosk principals without `show_addresses`.
+
+#### IT.3.9 Credentials, back-off, collection status
+
+`credentials.py` extends `conn_profiles.resolve` for `node_credentials` kinds (registry flag `node_table`), keeps the
+back-off state machine (pure: `next_state(state, outcome, now, settings)`), writes `infra_collection_state`, maintains
+the collection-status sensor and the member statuses of data-model § Collection status.
+
+#### IT.3.10 Load harness (`netmon/infra/harness/`, CLI `netmon infra-harness`)
+
+**What it does.** Starts against a throw-away database (refuses a database that has users) with
+`NETMON_LOAD_HARNESS=1`; creates N synthetic devices with bindings of a synthetic template (kind `synthetic`: rows,
+latency, failure rate, churn configurable) plus optionally M ordinary `ping` sensors against `127.0.0.1`; opens K
+WebSocket clients (half `filtered` with a 20-sensor subscription, half unfiltered) and one client that calls the
+dashboard data endpoint every 10 s on a 20-widget dashboard; runs for a warm-up then a measured period.
+
+**Profiles** (defaults; every number is a CLI option): small (2 000 sensors, 5 sockets), medium (10 000, 20), large
+(20 000 = the design target, 50), xlarge (40 000, 100). Each in TimescaleDB mode and plain-PostgreSQL mode.
+
+**What it measures and reports** (JSON + a Markdown table written to the given directory; the architect copies the
+results into the docs and the release notes "tested up to"):
+
+| Measure | Source |
+|---|---|
+| sensor runs / s achieved vs due; lag p50 / p95 / max (scheduled → started) | scheduler lag histogram (F0-09) |
+| measurement rows / s written; write batch latency p95; result-queue depth max; `write_failures` | writer metrics |
+| database: size growth per hour, WAL / s, CPU of the PostgreSQL process | `pg_database_size`, `pg_stat_wal`, `/proc` |
+| NetworkMonitor process: CPU %, RSS, event-loop lag p95 | `/proc/self`, loop probe |
+| WebSocket: frames / s per socket, filtered vs unfiltered; slow-client drops | client counters |
+| API: dashboard data call latency p50 / p95; `GET /api/tree` latency | harness client |
+| degradation: time to `degraded`, stretched sensors, recovery time after load drops | `infra.load` |
+
+**Pass criterion (the D20 trigger).** "Holds" a profile = for 30 minutes: lag p95 ≤ `infra_lag_warning_s` (30 s), no
+`write_failures`, event-loop lag p95 ≤ 200 ms, dashboard data p95 ≤ the budget. The **one-server ceiling** = the
+largest held profile on the reference machine (8 vCPU, 32 GB, SSD, PostgreSQL 16 + TimescaleDB, same host). If that
+is below the design target (large = 20 000 sensors / ≈ 250 rows/s), the architect reports to the owner before S1
+(infra-monitoring.md § 3.9, D20). This dev box is **not** the reference machine (2.5 GB disk free): here the harness
+runs only the small profile as a smoke test; the reference run needs a machine the owner provides — an explicit open
+item in F0's done definition.
+
+#### IT.3.11 Server page skeleton (frontend)
+
+`DevicePage` (shared) renders `ServerDeviceLayout` when `device.infra_kind` is set and an infra feature is ON: header
+strip (kind, detected product / version of the bindings, collection status per source, last success), health strip
+(one item per binding, worst status), tabs *Overview* (existing sensor charts), **Views** (every view of every binding,
+`ViewPage` tables, cards on a phone), **Bindings** (list, bind dialog with the dry-run preview, upgrade preview,
+unbind choices, version status badges "vendor-supported" / "out of vendor support — best effort" / "newer than this
+template — partial"), *Sensors*, *Timeline* (existing). Tabs collapse into a select on a phone; tab choice in the
+account (`infra.server.tab`).
+
+#### IT.3.12 Templates page additions
+
+Schema-2 filter "Service templates", the safety summary per template, per-query variant coverage and `verified`
+marks, bound / update-available counts, **Import** (upload → safety summary → confirm → saved) and **Export** per
+template (admins).
+
+#### IT.3.13 Vendor-lifecycle register
+
+Each shipped schema-2 template's `coverage_date` review (at every template version) re-checks the vendor lifecycle
+pages and updates `supported_versions` / `best_effort_below`. F0 adds `tests/test_template_coverage.py`: every shipped
+schema-2 template has `coverage_date` within 400 days of the build date (warning, not failure, so an old release still
+builds; the release checklist turns it into a task).
+
+### IT.4 Work breakdown
+
+**Roles:** B1 = backend 1, B2 = backend 2, FE = frontend, QA, AR = architect. One task ≈ one developer session
+(S ≈ ½ session, M ≈ 1, L would be split). "Files" = what the task **owns** (creates or is the only one editing in that
+period); "shared" = a network-line file, change limited to what the task describes, flagged in the PR. Tests listed
+are required; every task also runs its targeted tests in both DB modes when it touches the database, and ruff /
+`tsc -b` / eslint clean.
+
+**Done (every task):** contract followed (deviations reported to AR before merge, never silent); listed tests green
+in both DB modes (backend) and at 1280 px and 390 px in he and en (E2E); feature OFF path proved unchanged where the
+task touches a shared path; no new dependency; docs updated if behaviour differs; PR reviewed by AR (contract) and QA
+(tests); merged into `infra`.
+
+#### IT.4.1 D1 — dashboard builder
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| D1-B1 | B2 | Migration `0029_infra_dashboards`, ORM models, Overview constant (first version), start-up re-sync | T-B1 | `migrations/versions/0029_infra_dashboards.py`, `models/dashboards.py`, `models/__init__.py` (one import line, shared), `dashboards/builtin.py`, `dashboards/store.py` (re-sync only), `runtime.py` (one call at start, shared) | `tests/test_infra_migration_dashboards.py`: up / down / up in both modes, constraints (owner CHECK, builtin flags), Overview row inserted once, re-sync bumps revision only on change; upgrade from a 0027 DB with data changes nothing else | tables exist as data-model; downgrade clean |
+| D1-B2 | B2 | Definition validator / normaliser (pure) | — | `dashboards/definition.py`, `tests/test_dash_definition.py` | table-driven: every error code of data-model § Definition at least once, every default filled, overlap detection, mobile order rules, size / nesting caps, `view` / `template_sensor` refused before F0 | 100 % branch coverage of the module |
+| D1-B3 | B2 | CRUD API: list, create, get, PUT with `If-Match` / 409, PATCH flags / owner, delete (kiosk confirm), duplicate, revisions + restore, limits, audit, `config.changed` to the right users | D1-B1, D1-B2, T-B2 (team owner checks; until merged, team paths return `409 feature_disabled`) | `api/dashboards.py`, `schemas/dashboards.py`, `dashboards/access.py`, `dashboards/store.py`, `services/features.py` (`dashboards`, shared one line), `services/settings.py` (limit keys, shared) | `tests/test_dash_api.py`: the permission table of api.md row by row (viewer, admin, team member, non-member, team_can_edit), 404 for invisible, concurrent PUT → 409 with details, revisions pruning at the setting, limits → 409 with setting name, audit rows, `config.changed` recipients; feature OFF → 409 everywhere | api.md § [dash-D1] Endpoints implemented exactly |
+| D1-B4 | B2 | Batch data engine part 1: principal, budget / pending, cache, size cap; widgets `value`, `gauge`, `status_grid`, `status_list`, `text`, `builtin` (session: `client_source`) | D1-B2 (B3 for the route; can be built on the service layer first) | `dashboards/data/engine.py`, `principal.py`, `value.py`, `gauge.py`, `selector.py`, `builtin.py`, route in `api/dashboards.py` (coordinate with D1-B3) | `tests/test_dash_data.py`: payload shapes per type, `not_found` for deleted targets, `misconfigured` reasons, variables (set, unset, invalid), selector truncation, budget → pending (slow widget injected), size cap → too_large, cache hit / revision change / variables change | api.md § Batch data for these types |
+| D1-B5 | B2 | Data engine part 2: `table` (selector), `chart`, `top_n`, `data-preview`; move `api/dashboard.py` body to `services/home_dashboard.py`; scoped builtin blocks | D1-B4 | `dashboards/data/table.py`, `chart.py`, `top_n.py`, `services/home_dashboard.py`, `api/dashboard.py` (shared: becomes a wrapper) | golden: `GET /api/dashboard` JSON identical before / after for a fixture inventory (both modes; with severity ON and OFF); chart downsampling ranges; table paging cursors; top_n order | endpoint unchanged; all widget types served |
+| D1-B6 | B1 | WebSocket subscription: `filtered`, id topics, overflow, `subscribed` keys, `Hub.send_to_users` | — (**start now**) | `realtime/hub.py` (shared), `api/ws.py` (shared), `tests/test_ws_subscription.py` | unfiltered socket receives every frame (unchanged); `syslog` / `trap` subscribe does not filter; filtered socket: value frames only for subscribed sensors / devices, status-changed and acknowledged frames always; unsubscribe `filtered` clears; overflow → unfiltered + `overflow: true`; malformed topics ignored; existing 2b-3 subscription tests pass unchanged | api.md § [dash-D1] WebSocket implemented; network tests untouched and green |
+| D1-B7 | B2 | Export / import with mapping preview and digest | D1-B3 | `dashboards/transfer.py`, routes in `api/dashboards.py` | round-trip export → import on the same install maps every ref; ambiguous / unresolved; `import_digest_mismatch`; invalid files; refs never contain ids, values or user names (asserted on the JSON) | api.md § Import / export |
+| D1-B8 | B2 | Kiosk: rotation rows API, `step`, dashboard payload with the kiosk principal (scope, address hiding, plain text, no controls), `kiosk.refresh` on dashboard changes; user-delete dashboards choice | D1-B4, D1-B5 | `api/kiosk.py` (shared), `kiosk/` service module (shared), `api/auth.py` user delete (shared), `tests/test_dash_kiosk.py`, `tests/test_dash_user_delete.py` | kiosk with no rows → `KioskView` identical except the two null keys; rotation steps modulo; out-of-scope fixed widgets → not_found; addresses null without `show_addresses`; feature OFF → fixed widgets even with rows; user delete 409 / delete / transfer | api.md § Kiosk screens; spec 59-noc green |
+| D1-F1 | FE | Foundations: `infra.{en,he}.json` + i18n merge, API types and endpoints (`api/dashboards.ts`), routes, feature-off page, menu entry | — (**start now**, from the contract) | `api/dashboards.ts`, `i18n/locales/infra.*.json`, `i18n/index.ts` (shared, 2 lines), `router.tsx` (shared: routes), `pages/dash/DashFeatureOff.tsx`, menu entry in the screens list (shared one entry) | Vitest: i18n keys present in both files (same key set), routes guarded by the feature | builds; OFF shows nothing new except the feature-off page |
+| D1-F2 | FE | Extract today's home blocks into `components/home/blocks/*`; `DashboardPage` composes them; no visible change | — (**start now**) | `pages/Dashboard.tsx` (shared), `components/home/blocks/*.tsx` | Vitest snapshot of `DashboardPage` before / after (same DOM); existing home E2E specs green | zero visual / behavioural change |
+| D1-F3 | FE | Pure grid library `lib/dashGrid.ts` | — (**start now**) | `lib/dashGrid.ts`, `lib/dashGrid.test.ts` | every function of § IT.2.6; property test (random operation sequences keep no-overlap and bounds); RTL `cellFromPoint` | 100 % branch coverage |
+| D1-F4 | FE | View renderer: grid (view mode), widgets `value`, `gauge`, `text` (markdown-it rules § IT.2.7), `builtin` (blocks from D1-F2), widget states, variables bar, phone single column | D1-F1, D1-F2, D1-F3 (data from D1-B4, or mocked) | `pages/dash/DashboardView.tsx`, `components/dash/widgets/{Value,Gauge,Text,Builtin}.tsx`, `components/dash/WidgetFrame.tsx`, `components/dash/VariablesBar.tsx`, `hooks/useDashboardData.ts` | Vitest per widget and state; markdown sanitising cases (html, javascript: links, images) | views render with mocked data in he / en / phone |
+| D1-F5 | FE | Widgets `status_grid`, `status_list`, `table` (selector; cards on a phone), `chart` (ECharts, LTR time axis), `top_n` | D1-F4 | `components/dash/widgets/{StatusGrid,StatusList,Table,Chart,TopN}.tsx` | Vitest per widget incl. truncated / empty / not_found | all types render |
+| D1-F6 | FE | Live updates and the shared socket: value-interest claims in `LiveSocket`; `lib/dashLive.ts` applying frames to widget data; pending refetch; polling fallback | D1-F4, D1-B6 (server; can use the WS mock) | `api/ws.ts` (shared), `api/ws.test.ts` (shared, extended), `lib/dashLive.ts`, `components/Layout.tsx` (shared: the "all values" claim) | `ws.test.ts` claims / declarations matrix; `dashLive` patching per type | api.md § Live updates; existing ws tests unchanged |
+| D1-F7 | FE | Editor part 1: edit mode, drag / resize with pointer (desktop and phone), keyboard, buttons, live-region announcements, phone order / height | D1-F3, D1-F4 | `pages/dash/DashboardEditor.tsx`, `pages/dash/editorState.ts`, `hooks/useGridDrag.ts`, `hooks/useGridKeyboard.ts`, `components/dash/EditFrame.tsx` | Vitest: editorState transitions; pointer simulation (pointerdown / move / up) incl. RTL; keyboard sequences | § IT.2.6 behaviour complete |
+| D1-F8 | FE | Editor part 2: add-widget palette, per-type settings sheets, binding pickers (sensor / channel, selector builder with regex validation, builtin block list), variables editor, data-preview of unsaved changes | D1-F7 | `components/dash/palette/*`, `components/dash/settings/*`, `components/dash/pickers/*` | Vitest per form: validation messages from `details[].code` | every widget type configurable without typing ids |
+| D1-F9 | FE | Save / conflict / revisions: `If-Match`, 409 dialog (reload / copy / overwrite), 422 mapping to widgets, revisions list + restore, leave-with-changes guard | D1-F7, D1-B3 | `components/dash/ConflictDialog.tsx`, `components/dash/Revisions.tsx`, `hooks/useDashboardSave.ts` | Vitest: conflict choices; restore | IT.2.3 editor states complete |
+| D1-F10 | FE | List, switcher, home preference, new / duplicate / owner picker (teams via `/api/teams/mine`), share and team-edit toggles, delete with kiosk confirm, import wizard with mapping preview, export, user-delete dialog choice | D1-F1, D1-B3, D1-B7 | `pages/dash/DashboardList.tsx`, `pages/dash/ImportWizard.tsx`, `components/dash/OwnerPicker.tsx`, `pages/UsersPage.tsx` (shared: the delete dialog) | Vitest for the wizard steps and the delete dialog | api.md flows reachable from the UI |
+| D1-F11 | FE | Kiosk: rotation editor in the kiosk-screen form (pick dashboards, order, seconds); `KioskPage` renders the dashboard of the step, prefetches the next, plain-text `text`, no controls | D1-F4, D1-B8 | kiosk screen form component (shared), `pages/KioskPage.tsx` (shared), `components/dash/KioskDashboard.tsx` | Vitest: rotation timer and prefetch | api.md § Kiosk |
+| D1-Q0 | QA | E2E helpers: create dashboards / teams / users through the API, fixture inventory with the HTTP sim | — (**start now**) | `tests/e2e/lib/dash.ts` | — | used by Q1–Q4 |
+| D1-Q1 | QA | **OFF is today**: spec `i01-dash-off.spec.ts` (he / en, desktop / phone): `/` is the old page, no menu entry, `/dashboards` feature-off page, kiosk with stored rotation rows shows fixed widgets; backend: upgrade from a 0027 database, all features OFF, full suite green | D1-B1, D1-F1, D1-B8 | `tests/e2e/specs/i01-dash-off.spec.ts`, `backend/tests/test_infra_off.py` | as listed | passes on every later D1 merge |
+| D1-Q2 | QA | **Overview parity**: `i02-dash-overview-parity.spec.ts` (§ IT.2.5) | D1-F2, D1-F4, D1-F6 | `tests/e2e/specs/i02-dash-overview-parity.spec.ts` | he / en × 1280 / 390; live update case | owner can switch the feature on without noticing a difference |
+| D1-Q3 | QA | Editing: build a dashboard with every widget type; mouse drag and resize; touch drag at phone width (Playwright touch); keyboard-only edit; RTL mirroring (a widget at x = 0 is at the right in Hebrew); conflict between two browsers; revisions restore; "not found — edit or remove" after deleting a sensor | D1-F7…F9, D1-B3…B5 | `tests/e2e/specs/i03-dash-edit.spec.ts`, `i04-dash-phone.spec.ts` | he / en, 1280 / 390 | — |
+| D1-Q4 | QA | Visibility and sharing (viewer, admin, team member / non-member, shared-all, team_can_edit), import / export mapping, kiosk rotation with scope and address hiding, WebSocket: a filtered dashboard socket receives no value frames of other sensors (frame count), user delete choice | D1-B6…B8, D1-F10, D1-F11, T-B2 | `tests/e2e/specs/i05-dash-sharing.spec.ts`, `i06-dash-kiosk.spec.ts` | he / en; kiosk at 1920 and 390 | — |
+
+**Can start now in parallel:** D1-B2 (B2), D1-B6 (B1), D1-F1, D1-F2, D1-F3 (FE, in that order or interleaved),
+D1-Q0 (QA). D1-B1 starts as soon as T-B1 is merged (both small, B2).
+
+#### IT.4.2 T — teams
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| T-B1 | B2 | Migration `0028_infra_teams` + models + `tests/infra_helpers.py` (`revision_of(slug)`) | — (**start now**; first task: it fixes the chain) | `migrations/versions/0028_infra_teams.py`, `models/teams.py`, `models/__init__.py` (one line, shared), `tests/infra_helpers.py`, `tests/test_infra_migration_teams.py` | up / down / up both modes; columns, defaults and CHECKs exactly per scoped-permissions § 9.1 (a test compares the column list with that section's SQL); unique `lower(name)` | merged before D1-B1 / F0-M |
+| T-B2 | B1 | Teams API, feature `teams`, settings key, audit, `config.changed` `team`, `/api/teams/mine` | T-B1 | `api/teams.py`, `schemas/teams.py`, `services/teams.py`, `services/features.py` (shared, one line), `tests/test_teams_api.py` | endpoint table row by row; permissions; `team_directory_managed`; delete with / without dashboards (after D1-B3: `team_has_dashboards`); OFF → 409 and `/mine` empty | api.md § [teams-T] |
+| T-B3 | B1 | Membership refresh at login: LDAP (nested, same connection and deadline, rotation over `teams_ldap_max_groups_per_login`), Kerberos, OIDC (groups / roles, overage); `directory_missing` on DN / SID mismatch; directory test endpoint | T-B2 | `services/team_sync.py`, `auth/ldap.py` (shared: one call each in `authenticate_sync` / `lookup_sync`), `auth/oidc.py` or the OIDC callback (shared: one call), `tests/test_team_sync.py`, LDAP / OIDC sim fixtures | pure `plan_sync` cases; LDAP sim: nested member added, removed member dropped, unresolvable DN, SID change; OIDC: claim match, overage keeps memberships; feature OFF → no LDAP search issued (asserted on the sim's log); a refresh error never fails a login | data-model § Membership refresh |
+| T-F1 | FE | Settings → Users → **Teams** tab: list, create / edit (source, directory reference with "test with a user name"), members (local: user picker; directory: read-only list with origin and last sync), `directory_missing` badge, delete with the dashboards choice | T-B2 (contract-mocked earlier) | `components/teams/*`, `pages/UsersPage.tsx` (shared: the tab), `api/teams.ts` | Vitest for forms and the delete dialog | he / en, phone |
+| T-Q1 | QA | E2E: admin creates local and LDAP teams, LDAP login refreshes membership (sim), a team dashboard is visible to members only, team deletion moves dashboards to personal; viewer cannot open Teams | T-B3, T-F1, D1-B3 | `tests/e2e/specs/i07-teams.spec.ts` | he / en, 1280 / 390 | — |
+
+**Can start now:** T-B1 (B2). T-F1 can start on the contract with mocked responses once D1-F1 created the infra i18n
+files.
+
+#### IT.4.3 F0 — foundations
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests | Done when |
+|---|---|---|---|---|---|---|
+| F0-01 | B1 | Golden fixture of every schema-1 template's normalised form, generated from the **current** loader and committed; test comparing it | — (**start now**; must merge before any loader change) | `tests/fixtures/templates_schema1_golden.json`, `tests/test_templates_schema1_golden.py` | the comparison itself; the 2b-1 identity test still green | fixture merged |
+| F0-02 | B1 | Kind registry, collector interface dataclasses (JSON round-trip), `http_get` and `synthetic` executors, deny-lists, SQL statement tokeniser, import-rule test | — (**start now**) | `infra/kinds/*`, `infra/collector/interface.py`, `infra/denylist.py`, `infra/sqlcheck.py`, `tests/test_infra_kinds.py`, `tests/test_infra_import_rules.py`, `tests/test_infra_sqlcheck.py` | `http_get` against a local aiohttp server: extraction by pointer / regex, rows, status expectations, no redirects, size cap, egress guard refusal; synthetic determinism; deny-list cases; tokeniser: every forbidden token inside / outside strings and comments; interface round-trip | data-model § Safety; architecture § IT.3.2 |
+| F0-M | B1 | Migration `0030_infra_foundations`, models, sensor types registration (`binding_only`, `source`), event kinds, `devices.infra_kind`, `Device` / `SensorType` / `Sensor` API additions, `422 binding_only_sensor_type` | D1-B1 (chain), F0-02 | `migrations/versions/0030_infra_foundations.py`, `models/infra.py`, `poller/sensor_types.py` (shared, append), `api/devices.py` + `schemas` for `infra_kind` (shared, additive), `api/sensors.py` guard (shared), `tests/test_infra_migration_foundations.py`, `tests/test_sensor_types_check.py` | up / down / up both modes (downgrade deletes binding sensors and new-kind events); CHECK equals `SENSOR_TYPES_ORDER`; existing sensor tests green; `infra_kind` validation | data-model § [infra-F0] tables exist |
+| F0-04a | B2 | Schema-2 loader part 1: dispatch, top-level keys, `requires`, `applies_to`, versions / ranges, `version_probe`, `params`, `queries` + variants + kind field validation, safety-class rules per file source, deny-lists | F0-01, F0-02 | `templates/schema2.py`, `templates/library.py` (shared: dispatch + accept 2), `tests/test_template_schema2_part1.py` | **every error message** of data-model § Service template file format for these keys (table-driven, one case each); golden schema-1 test still green | — |
+| F0-04b | B2 | Loader part 2: `sensors` / `compute`, `instance_sets`, `rollups`, `views`, `dashboards` (via D1's validator), cross-references; template list items; import (dry run + digest + apply) / export with the safety summary | F0-04a, D1-B2 | `templates/schema2.py` (continues), `infra/safety.py`, `api/templates.py` (shared: list item keys, import / export routes), `tests/test_template_schema2_part2.py`, `tests/test_template_import.py` | every remaining error message; safety summary contents for a fixture per kind class; import refuses R2 / X in user files and user SQL while the switch is OFF; digest mismatch; override of a built-in needs `replace` | a fixture schema-2 template loads; a broken one reports path + message |
+| F0-03 | B1 | Collector runtime: job building per (device, source), sessions and single-flight cache, concurrency limits, result queue + batch writer with back-pressure, status / threshold / alert-engine integration, `sensor.update` frames | F0-M, F0-02, F0-04a | `infra/collector/runtime.py`, `sessions.py`, `cache.py`, `writer.py`, `runtime.py` (shared: start / stop of the component), `tests/test_infra_collector.py` | synthetic source: one job serves many sensors (call counter); queue full → producers wait, no result lost (counter equality); batch failure retry then `write_failures`; a down channel alerts through the engine (rule fires once); grouping applies | IT.3.2–3.3 |
+| F0-07a | B2 | Bindings: snapshot resolve, create (dry-run preview with live queries, apply), PATCH params / state, delete with the three choices (detached sensors), collection-status sensor creation, `infra_kind` offer | F0-03, F0-04b | `infra/bindings/resolve.py`, `preview.py`, `api/bindings.py`, `schemas/infra.py`, `tests/test_infra_bindings.py` | preview against the HTTP test server: ok / denied (401) / not_present (404) per query; apply creates exactly the previewed sensors; `binding_exists`; unbind keep / pause / delete (history kept / deleted); feature OFF → 409 and bindings not collected | api.md § Bindings rows |
+| F0-07b | B2 | Upgrades (preview, apply, skip, auto-upgrade of add-only previews), version detection, variant selection, `version_status`, `infra_binding_version` events | F0-07a | `infra/bindings/upgrade.py`, `version.py`, `tests/test_infra_upgrade.py`, `tests/test_infra_version.py` | diff cases (added / removed / changed, user-edited thresholds kept unless `take_new_defaults`); auto-upgrade only when `only_adds`; version parsing (dotted, semver, regex), range matching, newer / best-effort / unknown; version change switches variants and writes one event | data-model § Version detection |
+| F0-05 | B1 | Instance sets: sync planner + executor (all § 3.4 rules), attribute refresh batching, `track: event` debounce / collapse, rollups, set PATCH API, instances API, monitor on / off / auto, `infra.instances` WS | F0-03, F0-07a | `infra/sets/*`, `api/infra_sets.py` (own router, so F0-07a's `api/bindings.py` is not shared), `tests/test_infra_sets.py` | planner table tests (cap, ≥ 6 additions → one event, missing policies, whole-set disappearance = collection failure, renamed labels vs user-renamed sensors); one UPDATE per collection (statement counter); rollup values; audit actor `system` | data-model § Sync |
+| F0-06 | B1 | Views engine and the two view endpoints; address blanking for kiosk principals | F0-05 | `infra/views/engine.py`, `api/infra_views.py`, `tests/test_infra_views.py` | columns of every field kind, lookup, sort / filter / keyset paging stability, cap → `capped`, aggregated over a group subtree | api.md § views rows |
+| F0-08 | B1 | `node_credentials`, kind `http_api` (profile + node + test), back-off state machine and cross-target pause, collection state API + retry, member statuses on collection failure (grouping on / off) | F0-03 | `infra/credentials.py`, `services/conn_profiles.py` (shared: registry entry + node-table branch), `api/infra.py`, `tests/test_infra_credentials.py`, `tests/test_infra_backoff.py` | resolver: node row active / dormant / profile, inherit through groups; secrets write-only and sealed (AAD owner); rekey covers the table; back-off: 2 failures → 1 h, doubling, cap, 6 targets in 10 min → paused everywhere, edit / retry clears; timeouts never back off; grouping ON → one incident message; OFF → members unknown | data-model § Collection state |
+| F0-09 | B1 | Lag measurement (scheduler observation), load state machine, `GET /api/infra/load`, `infra.load` WS, system events, interval stretching of binding sensors only, health-page entry | F0-03 | `infra/load.py`, `poller/scheduler.py` (shared: two timestamps per run), `tests/test_infra_load.py` | lag histogram correctness with the test clock; state transitions with hysteresis; stretching only for `priority_class` inventory / capacity / certificate binding sensors; network sensors never stretched | data-model § Lag … back-pressure |
+| F0-10 | B1 + QA | Load harness (CLI), profiles, report; smoke run of the small profile here in both modes | F0-09, F0-05, D1-B6, D1-B4 | `infra/harness/*`, `cli.py` (shared: one sub-command), `docs/dev/infra-load-results.md` (results) | the harness's own unit tests (report schema); smoke run passes | **report the measured ceiling; if the reference run is below the target → AR reports to the owner before S1 (D20)**; reference-machine run is an explicit open item until the owner provides the machine |
+| F0-11 | B2 | Template dashboards: list and copy endpoints, `source.newer_version` | F0-04b, D1-B3 | routes in `api/templates.py` (shared, additive), `tests/test_infra_template_dashboards.py` | copy to personal / team; newer template version shows `newer_version` | api.md rows |
+| F0-F1 | FE | Server page skeleton (§ IT.3.11): header / health strips, Views tab, Bindings tab with bind dialog + preview, upgrade preview, unbind choices, version badges, device form `infra_kind` | F0-07a (mock earlier), D1-F1 | `components/infra/server/*`, `components/infra/bindings/*`, `pages/DevicePage.tsx` (shared: one branch), device form (shared: one field), `api/infra.ts` | Vitest per component (preview states, unbind dialog) | he / en, phone (tabs → select, tables → cards) |
+| F0-F2 | FE | Templates page additions (§ IT.3.12), import with safety summary, export | F0-04b | `components/infra/templates/*`, `pages/TemplatesPage.tsx` (shared: filter + buttons) | Vitest: summary rendering for R1 / R2 / X, refusal messages | — |
+| F0-F3 | FE | Node credentials UI for `http_api` (group / device credential section, profile kind), collection status on the device page, load banner for admins | F0-08, F0-09 | `components/infra/credentials/*`, `components/infra/LoadBanner.tsx`, `components/Layout.tsx` (shared: banner slot) | Vitest | — |
+| F0-Q1 | QA | Simulator and fixtures: an HTTP JSON "appliance" sim with versioned responses (for `http_get`, variants and version detection), a fixture schema-2 template using it | — (**start now**) | `tests/sim/httpapp/*`, `backend/tests/fixtures/templates_infra/*` | — | used by F0-07, F0-Q2 |
+| F0-Q2 | QA | E2E: enable `infra_applications`, bind the fixture template to the sim (preview shows ok / denied), sensors and a set appear, a view shows rows, upgrade preview after swapping the fixture version, unbind with each choice; all infra toggles OFF → nothing infra visible (`i08-infra-off.spec.ts`) | F0-07b, F0-06, F0-F1, F0-F2 | `tests/e2e/specs/i08-infra-off.spec.ts`, `i09-infra-bind.spec.ts` | he / en, 1280 / 390 | — |
+| F0-Q3 | QA | Collection failure E2E: wrong credential → collection-status sensor down, members unknown (grouping OFF) / one incident message (grouping ON), back-off message, retry | F0-08 | `tests/e2e/specs/i10-infra-collection-failure.spec.ts` | he / en | — |
+| F0-14 | AR | Vendor lifecycle check at the vendor for vSphere (Broadcom) and ONTAP (NetApp), from a network or account that can reach them; update infra-monitoring.md § 4.7 / § 12 | — | `docs/infra-monitoring.md` | — | dates verified or a stated reason why not |
+
+**Can start now in parallel (F0):** F0-01 then F0-02 (B1, after D1-B6), F0-Q1 (QA), F0-14 (AR). F0-04a starts
+when F0-01 and F0-02 are merged; F0-M when D1-B1 is merged.
+
+#### IT.4.4 Order and what starts today
+
+| Developer | First tasks, in order |
+|---|---|
+| B1 | D1-B6 → F0-01 → F0-02 → T-B2 → T-B3 → F0-M → F0-03 → F0-08 → F0-05 → F0-06 → F0-09 → F0-10 |
+| B2 | T-B1 → D1-B2 → D1-B1 → D1-B3 → D1-B4 → D1-B5 → D1-B7 → D1-B8 → F0-04a → F0-04b → F0-07a → F0-07b → F0-11 |
+| FE | D1-F1 → D1-F3 → D1-F2 → D1-F4 → D1-F5 → D1-F7 → D1-F6 → D1-F8 → D1-F9 → D1-F10 → D1-F11 → T-F1 → F0-F1 → F0-F2 → F0-F3 |
+| QA | D1-Q0 → F0-Q1 → D1-Q1 → D1-Q2 → D1-Q3 → T-Q1 → D1-Q4 → F0-Q2 → F0-Q3 → F0-10 (with B1) |
+| AR | reviews; F0-14; renumbering at each main merge; the D20 report after F0-10 |
+
+**Starting today, in parallel:** T-B1 then D1-B2 (B2); D1-B6 then F0-01 / F0-02 (B1); D1-F1, D1-F3, D1-F2 (FE);
+D1-Q0, F0-Q1 (QA); F0-14 (AR). File ownership has no overlap among them: the only shared files touched today are
+`realtime/hub.py` / `api/ws.py` (D1-B6), `models/__init__.py` (T-B1, one line), `i18n/index.ts` / `router.tsx`
+(D1-F1) and `pages/Dashboard.tsx` (D1-F2).
+
+**Critical path:** B2's D1 backend chain (B1 → B3 → B4 → B5 → B8) and F0's loader / bindings (F0-04a → 04b → 07a →
+07b), both on B2; if B2 falls behind, D1-B7 (import / export) and F0-11 move to B1 after F0-06.
+
+### IT.5 Dependencies of later slices (not needed by T, D1 or F0)
+
+F0, D1 and T need **no new package** (PyYAML, google-re2, httpx, ldap3, markdown-it are already dependencies). Later
+slices, each imported lazily inside its collector module only (`source.installed = false` without it), so the rest of
+the suite never imports them. Versions and licences read from PyPI on 2026-12-02:
+
+| Package | Version (latest) | Licence | Slice | Use |
+|---|---|---|---|---|
+| `pyvmomi` | 9.1.2.0 (2026-11-25) | Apache-2.0 | S1 | vSphere SOAP API |
+| `pypsrp` | 0.9.1 (2026-03-16) | MIT | S3 (WS-Man transport), S6b (PSRP) | WinRM / PSRP client |
+| `pyspnego` | 0.12.4 (2026-10-06) | MIT | S3 | Kerberos / NTLM / SSPI for WinRM |
+| `python-tds` | 1.17.1 (2025-09-13) | MIT | S5 | SQL Server (TDS) |
+| `PyMySQL` | 1.2.4 (2026-11-09) | MIT | later | MySQL / MariaDB |
+| `pyghmi` | 1.6.19 (2026-07-13) | Apache-2.0 | later (IPMI, OFF) | IPMI |
+| `pywbem` | 1.9.1 (2026-08-31) | LGPL-2.1-or-later (used unmodified as a library) | later, on request | SMI-S |
+| `impacket` | 0.13.1 (2026-05-19) | "Apache modified" (Apache-1.1-style) | later, on request | WMI over DCOM |
+| `gssapi` | 1.12.0 (2026-08-26) | ISC | already an optional extra (`kerberos`) | Kerberos initiator for WinRM |
+| vcsim (govmomi) | — (Go binary) | Apache-2.0 (recollection, **unverified**) | S1, CI only | vSphere simulator |
+
+npm: **none** for D1 (own drag implementation; `markdown-it` present). No later slice is known to need one.

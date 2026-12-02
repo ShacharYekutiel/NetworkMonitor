@@ -40,6 +40,10 @@ Sections marked **[notif-log]** (the notification send log, release 1.8.0) are i
 [§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
 Sections marked **[backup-report]** (one report per configuration backup run, release 1.8.0) are in
 [§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
+**Cross-reference (infrastructure line, branch `infra`; not yet released):** sections marked **[teams-T]** (teams,
+membership only), **[dash-D1]** (dashboard builder) and **[infra-F0]** (infrastructure foundations) are at the end of
+this file, provisional migrations `0028_infra_teams`, `0029_infra_dashboards`, `0030_infra_foundations` (renumbered
+after each network release, § [infra-F0] Migration numbering).
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -6240,3 +6244,830 @@ One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report`
 Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
 `detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
 the log.
+
+---
+
+# **[teams-T]** Teams, membership only (infrastructure line, slice T)
+
+Design: infra-monitoring.md § 5.3 (owner decision D12) and scoped-permissions.md § 2.2, § 5, § 9.1. API:
+[api.md § [teams-T]](api.md#teams-t-teams). Architecture and work breakdown: architecture.md § IT.1, § IT.4.2.
+Migration `0028_infra_teams` (provisional number, data-model § [infra-F0] Migration numbering).
+
+A **team** is a named set of users: members picked in NetworkMonitor (`local`), the members of one directory group
+(`ldap`), or the users whose OIDC token carries one claim value (`oidc`). In this slice a team grants **nothing**:
+it is used only to own and share dashboards ([dash-D1]). Roles, assignments and scopes come later with scoped
+permissions, on top of these two tables, without migrating them.
+
+## [teams-T] What of scoped-permissions § 9.1 is built now, and what waits
+
+| § 9.1 object | Now (slice T) | Later (scoped permissions) |
+|---|---|---|
+| `teams` — every column exactly as § 9.1 | **created**, all columns. Used now: `name`, `description`, `source`, `directory_ref`, `directory_sid`, `last_directory_check_at`, `directory_missing`, timestamps | `outside_visibility` and `allowed_cidrs` are created with their § 9.1 defaults (`'inherit'`, `'{}'`) and are **dormant**: not in the API, never read by code. Scoped permissions starts using them with no DDL |
+| `ux_teams_name` (unique `lower(name)`) | **created** | — |
+| `team_members` — every column exactly as § 9.1 | **created** and used (`origin` `manual` / `directory`, `synced_at`) | — |
+| directory membership refresh at login (§ 5) | **built** (LDAP / Kerberos / OIDC), only while `feature_teams_enabled` | the optional periodic sync (§ 5, "later") |
+| DN + objectSid binding, "directory group not found" badge (§ 5, § 8.1) | **built** (`directory_sid`, `directory_missing`) | — |
+| `roles`, `role_permissions`, `access_assignments`, `connection_profile_teams`, `notification_channel_teams` | **not created** | created by `00NN_scoped_access` with FKs to `teams(id)` |
+| `users.scoped_only`, `users.outside_visibility`, `api_tokens.scope_*`, `reports.owner_user_id`, `alert_rules.scope_kind/scope_id` | **not created** | scoped permissions |
+| login rule "member of any team is enough to sign in" (§ 5), `access` in `/me`, `scoped_only_feature_off` | **not built**: login still needs the admin / viewer group exactly as today | scoped permissions |
+| settings `scoped_*`, `feature_scoped_access_enabled` | **not created** | scoped permissions; `scoped_access` will declare a dependency on `teams` (`422 feature_dependency` when `teams` is OFF) |
+
+Rule for the later work: the scoped-permissions migration must not alter or rewrite `teams` / `team_members`; it
+only adds tables and FKs. The scoped-permissions owner reviews this section (shared contract, infra-monitoring.md
+§ 10.3).
+
+## [teams-T] `teams`
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| name | varchar(128) | NOT NULL (trimmed, 1–128). Unique index `ux_teams_name ON teams (lower(name))` |
+| description | text | NOT NULL DEFAULT '' (≤ 1000 characters, API-checked) |
+| source | text | NOT NULL `CHECK (source IN ('local','ldap','oidc'))`. **Immutable** after create (API) |
+| directory_ref | varchar(1024) | NULL. `ldap`: the group's DN; `oidc`: one value of the configured claim (the `groups` claim: an Entra group object id; the `roles` claim: an app-role value); NULL for `local`. API: required for `ldap` / `oidc`, must be NULL for `local` |
+| directory_sid | varchar(184) | NULL. `ldap`: the group's `objectSid` (string form `S-1-5-…`) read when the team is saved or tested; `oidc`: NULL (the object id is `directory_ref` itself) |
+| outside_visibility | text | NOT NULL DEFAULT `'inherit'` `CHECK (outside_visibility IN ('inherit','hidden','read_only'))` — **dormant** |
+| allowed_cidrs | cidr[] | NOT NULL DEFAULT `'{}'` — **dormant** |
+| last_directory_check_at | timestamptz | NULL — last time the group was resolved (save, test, or a member's login) |
+| directory_missing | boolean | NOT NULL DEFAULT false — the DN did not resolve, or resolved to another `objectSid` than stored (renamed / reused group): the binding is suspended (no member is added or removed by logins) until an admin re-saves the team |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+## [teams-T] `team_members`
+
+| Column | Type | Constraints |
+|---|---|---|
+| team_id | integer | FK `teams.id` ON DELETE CASCADE |
+| user_id | integer | FK `users.id` ON DELETE CASCADE |
+| origin | text | NOT NULL `CHECK (origin IN ('manual','directory'))` |
+| synced_at | timestamptz | NULL — `directory`: the login that last confirmed the membership |
+
+PK `(team_id, user_id)`; index `ix_team_members_user (user_id)` (the "my teams" lookup on every dashboard list).
+
+- `local` teams hold only `manual` rows. `ldap` / `oidc` teams hold only `directory` rows, written by logins;
+  manual edits of a directory team are refused (`409 team_directory_managed`). Any user (local or directory) can be
+  a manual member of a local team.
+- A deactivated user (`users.is_active = false`) keeps his rows; he is not counted as a member anywhere (lists show
+  him greyed). A deleted user's rows cascade.
+
+## [teams-T] Membership refresh at login (only while `feature_teams_enabled`)
+
+Runs inside the existing sign-in paths after the role decision, in the same database transaction that updates the
+user row, so a sign-in never sees half a refresh. It never blocks a sign-in: any error is logged (no secrets), the
+team keeps its previous members, and `last_directory_check_at` is not advanced.
+
+| Sign-in path | How membership is decided | Where |
+|---|---|---|
+| LDAP password login | for each `ldap` team not `directory_missing`: the existing nested-membership test (`memberOf:1.2.840.113556.1.4.1941:=<DN>`, `auth/ldap.py` `_in_group`) on the **same connection and deadline** as the login; at most `teams_ldap_max_groups_per_login` teams per sign-in, in `id` order, rotating the start on each sign-in (`users.id + epoch-minute` mod n) so all teams are reached over successive logins | `auth/ldap.py` `authenticate_sync` (shared file) |
+| Kerberos SSO | the same tests after `lookup_sync` | `auth/ldap.py` `lookup_sync` |
+| OIDC | `source = 'oidc'` teams whose `directory_ref` is in the configured claim (`groups`: case-insensitive; `roles`: exact). Group overage (`_claim_names.groups`): **no change** to that user's OIDC memberships, one audit row `team.member_sync` with `{"overage": true}` | `auth/oidc.py` after `validate_claims` |
+| Local password | no directory teams | — |
+
+Effect per (user, directory team): member now and not before → insert `origin = 'directory'`; member before and
+not now → delete; unchanged → `synced_at = now`. One audit row `team.member_sync` per sign-in that changed anything
+(actor = the user, `changes: {"added": [team ids], "removed": [team ids]}`). A team whose DN does not resolve at a
+test → `directory_missing = true` (once; event-free; the Teams screen shows the badge).
+
+## [teams-T] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Reason / meaning |
+|---|---|---|---|
+| `feature_teams_enabled` | bool | **false** | the toggle (2b-3 feature registry name `teams`) |
+| `teams_ldap_max_groups_per_login` | int 1–1000 | 50 | each LDAP team is one directory search during a sign-in; the cap bounds the sign-in time. Teams beyond it are refreshed on later sign-ins (rotation above) |
+
+**Toggle OFF** (default, also after the upgrade): `/api/teams*` answer `409 feature_disabled`; no refresh at login
+(membership is frozen as stored); the Teams tab is hidden. Stored teams and members are kept, and team dashboards
+stay visible to their stored members ([dash-D1] Visibility). Turning it ON changes nothing until a team is created.
+
+## [teams-T] Migration (`0028_infra_teams`)
+
+`revision = "0028"`, `down_revision = "0027"` (renumbered with main, data-model § [infra-F0] Migration numbering).
+Plain DDL, identical in both DB modes, idempotent (`CREATE TABLE IF NOT EXISTS`, `CREATE … INDEX IF NOT EXISTS`).
+No settings rows (code defaults). `downgrade()`: drops `team_members`, then `teams` (only if `dashboards` does not
+exist, i.e. `0029` is already downgraded — Alembic order guarantees it).
+
+---
+
+# **[dash-D1]** Dashboard builder (infrastructure line, slice D1)
+
+Design: infra-monitoring.md § 5 (decisions D7, D13, D14, D16, D19). API:
+[api.md § [dash-D1]](api.md#dash-d1-dashboard-builder). Architecture, frontend contract and work breakdown:
+architecture.md § IT.2, § IT.4.1. Migration `0029_infra_dashboards`.
+
+D1 works on today's (network) sensors, devices and groups and needs nothing from [infra-F0]; the binding kinds
+`view` and `template_sensor` and the variable type `binding` are **reserved** in D1 (accepted by the validator only
+once F0 is merged, see § Definition) and specified in [infra-F0].
+
+## [dash-D1] `dashboards`
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| name | varchar(128) | NOT NULL (trimmed, 1–128; any characters except control characters). **Not unique** (two "Servers" dashboards of two users, or a copy, are normal) |
+| owner_user_id | integer | NULL, FK `users.id` ON DELETE CASCADE — set for a **personal** dashboard |
+| team_id | integer | NULL, FK `teams.id` ON DELETE CASCADE — set for a **team** dashboard |
+| builtin_key | varchar(48) | NULL, UNIQUE — `'overview'` for the shipped read-only Overview; no other value in D1 |
+| shared_all | boolean | NOT NULL DEFAULT false — admin-set: readable by every signed-in user |
+| team_can_edit | boolean | NOT NULL DEFAULT false — team dashboards: every member may edit (else only its creator and admins) |
+| definition | jsonb | NOT NULL — the document below, ≤ `dashboards_definition_max_bytes` (JSON-encoded) |
+| source | jsonb | NULL — provenance: `{"kind": "template", "template": "<id>", "template_version": 4, "dashboard": "<id>"}` (F0), `{"kind": "import", "file_name": "x.json", "imported_at": "…"}`, `{"kind": "duplicate", "dashboard_id": 7, "revision": 3}`; NULL for one built from scratch |
+| revision | integer | NOT NULL DEFAULT 1, `CHECK (revision >= 1)`; +1 on every saved change of `name` or `definition` |
+| created_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| updated_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+Constraints and indexes:
+- `ck_dashboards_owner CHECK (num_nonnulls(owner_user_id, team_id, builtin_key) = 1)`;
+- `ck_dashboards_team_edit CHECK (NOT team_can_edit OR team_id IS NOT NULL)`;
+- `ck_dashboards_builtin_flags CHECK (builtin_key IS NULL OR (NOT shared_all AND NOT team_can_edit))`;
+- `ix_dashboards_owner (owner_user_id) WHERE owner_user_id IS NOT NULL`, `ix_dashboards_team (team_id) WHERE team_id
+  IS NOT NULL`, `ix_dashboards_shared (id) WHERE shared_all`.
+
+**The Overview row.** The migration inserts `(builtin_key 'overview', name 'Overview', definition = the code
+constant)`. At every start the definition is **re-synced from code** (`netmon.dashboards.builtin.OVERVIEW`; only the
+`definition` and `revision` change, `revision` +1 when it differs), so a release that changes today's home page ships
+the matching Overview without a migration. The row is never deleted by the API (`409 dashboard_builtin`); its id is
+install-specific and is found by `builtin_key`.
+
+## [dash-D1] `dashboard_revisions`
+
+| Column | Type | Constraints |
+|---|---|---|
+| dashboard_id | integer | FK `dashboards.id` ON DELETE CASCADE |
+| revision | integer | NOT NULL |
+| name | varchar(128) | NOT NULL — the name at that revision |
+| definition | jsonb | NOT NULL |
+| saved_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| saved_at | timestamptz | NOT NULL |
+
+PK `(dashboard_id, revision)`. Every save writes the **new** state here in the same transaction (so the newest row
+equals the dashboard), then deletes rows older than the newest `dashboards_revisions_kept`. A restore is a new save
+whose definition is the old one (revision numbers only grow). Not written for the Overview.
+
+## [dash-D1] `kiosk_screen_dashboards` and `kiosk_screens.rotation_s`
+
+| Column | Type | Constraints |
+|---|---|---|
+| screen_id | integer | FK `kiosk_screens.id` ON DELETE CASCADE |
+| position | smallint | NOT NULL, `CHECK (position >= 0)` |
+| dashboard_id | integer | FK `dashboards.id` ON DELETE CASCADE |
+| dwell_s | integer | NULL, `CHECK (dwell_s BETWEEN 10 AND 3600)` — NULL = the screen's `rotation_s` |
+
+PK `(screen_id, position)`; index `ix_ksd_dashboard (dashboard_id)` (the "shown on kiosk screens" badge). The API
+writes the whole list per screen (delete + insert, positions 0…n-1). A deleted dashboard cascades out of every
+rotation; readers order by `position` and never rely on contiguity. At most `kiosk_rotation_max` rows per screen (API).
+
+`kiosk_screens` gains `rotation_s integer NOT NULL DEFAULT 30 CHECK (rotation_s BETWEEN 10 AND 3600)`. **No rows for a
+screen = today's fixed widgets** (`widgets`, unchanged). With rows, `widgets` is kept but not shown.
+
+## [dash-D1] Visibility and edit rights (one predicate, `netmon.dashboards.access`)
+
+For user U (role `admin` or `viewer`; `T(U)` = the teams with a `team_members` row for U):
+
+| | visible to U when | U may edit when | U may delete when |
+|---|---|---|---|
+| Overview (`builtin_key`) | always | never | never |
+| personal (`owner_user_id = O`) | `O = U`, or `shared_all` | `O = U` | `O = U` |
+| team (`team_id = T`) | `T ∈ T(U)`, or `shared_all`, or U is admin | U is admin, or (`T ∈ T(U)` and (`created_by = U` or `team_can_edit`)) | U is admin, or (`T ∈ T(U)` and `created_by = U`) |
+
+- "Shared with everyone" makes a dashboard **readable** by every user and duplicable; it never grants edit.
+- Admins do **not** see other users' personal dashboards (privacy); they see only counts in the user-delete dialog.
+- Membership is evaluated at request time (a user removed from a team loses the team dashboards at once).
+- With `feature_teams_enabled` OFF the stored membership is used as is (frozen), so team dashboards stay readable.
+- **A dashboard never grants data** (infra-monitoring.md § 5.3): widget data is computed with the viewer's
+  principal. Today that is "everything a signed-in user can read through the API" — so in D1 two viewers see the
+  same data, and an admin's widget data differs only where the existing API reveals more to admins (nothing in the D1
+  widget types: secrets are never part of widget data). The principal is an argument of every data function, so
+  scoped permissions later filters there.
+
+## [dash-D1] Definition document (`definition`, `"schema": 1`)
+
+Validated by `netmon.dashboards.definition.validate(doc, ctx) -> Normalised` (pure; no database access; the
+same function validates API writes, imports and template dashboards). Unknown keys anywhere → error. Every key below
+is always present in the normalised form (defaults filled), so stored documents are uniform.
+
+```json
+{ "schema": 1,
+  "variables": [ { "key": "dev", "type": "device", "label": {"en": "Device", "he": "התקן"},
+                   "default": null, "filter": {"group_id": 4} } ],
+  "widgets": [
+    { "id": "w1", "type": "value", "x": 0, "y": 0, "w": 3, "h": 2,
+      "title": null, "bind": {"sensor": {"sensor_id": 812, "channel": "latency_ms"}},
+      "options": {"sparkline": true, "decimals": null} } ],
+  "mobile": { "order": null, "heights": {} } }
+```
+
+### Top level
+
+| Key | Type | Rule | Error code |
+|---|---|---|---|
+| `schema` | integer | `1` | `schema_unsupported` |
+| `variables` | list | 0–`dashboards_max_variables` items | `too_many_variables` |
+| `widgets` | list | 0–`dashboards_max_widgets` items; ids unique | `too_many_widgets`, `widget_id_duplicate` |
+| `mobile` | object | below; default `{"order": null, "heights": {}}` | `invalid_value` |
+| (whole document) | | JSON-encoded ≤ `dashboards_definition_max_bytes`; nesting ≤ 32 | `definition_too_large` |
+
+### Variables
+
+| Key | Type | Rule | Error code |
+|---|---|---|---|
+| `key` | string | `^[a-z][a-z0-9_]{0,15}$`, unique in the document | `invalid_value`, `variable_key_duplicate` |
+| `type` | string | `device` \| `group`; `binding` only once [infra-F0] is merged | `variable_type_unknown` |
+| `label` | string \| `{"en", "he"?}` | string 1–64 characters (free text, shown as is), or l10n object (`en` required, `he` defaults to `en`) | `invalid_value` |
+| `default` | integer \| null | an id ≥ 1 of the variable's type, or null (the viewer must pick) | `invalid_value` |
+| `filter` | object | `device`: `{"group_id": int \| null}` (offer devices of this group and its subgroups); `group`: `{"parent_group_id": int \| null}`; `binding` (F0): `{"template": "<template id>"}` (required) | `invalid_value` |
+
+The viewer's chosen values are an account preference (`dashvars.<dashboard id>`, § Preferences); the kiosk uses
+`default`. An unset variable (no choice, no default) renders the widgets that use it as `misconfigured /
+variable_unset` with a picker prompt.
+
+### Widgets (common keys)
+
+| Key | Type | Rule | Error code |
+|---|---|---|---|
+| `id` | string | `^[a-z0-9][a-z0-9_-]{0,31}$`, unique in the document (the client generates it; stable across saves) | `invalid_value`, `widget_id_duplicate` |
+| `type` | string | one of `value`, `gauge`, `status_grid`, `status_list`, `table`, `chart`, `top_n`, `text`, `builtin` | `widget_type_unknown` |
+| `x` | integer | 0–11 (column from the **start** edge: right in Hebrew, left in English) | `widget_out_of_grid` |
+| `w` | integer | 1–12, `x + w ≤ 12` | `widget_out_of_grid` |
+| `y` | integer | 0–9999 (row) | `widget_out_of_grid` |
+| `h` | integer | 1–48 rows (one row = 48 px + gap, architecture § IT.2.6) | `widget_out_of_grid` |
+| (layout) | | no two widgets overlap (`[x, x+w) × [y, y+h)` intersect) | `widget_overlap` (`details[].loc` names both) |
+| `title` | null \| string \| `{"en","he"?}` | null = the automatic title (sensor / device name, block name); string 1–128; l10n as variables | `invalid_value` |
+| `bind` | object \| null | exactly one binding kind (next table) allowed for the type; `null` only for `text` | `binding_missing`, `binding_not_allowed` |
+| `options` | object | per type (table after next); unknown keys rejected; defaults filled | `invalid_value` |
+
+The server stores widgets sorted by `(y, x)` (reading order). Saving moves nothing else: the client sends a
+complete, non-overlapping layout.
+
+### Bindings
+
+`Scope` = `{"group_id": int}` (the group and all its subgroups) \| `{"device_id": int}` \| `{"var": "<key>"}` (the
+variable's current value; a `device` variable gives a device scope, a `group` variable a group scope) \|
+`{"binding_id": int}` (F0). A `var` that is not declared → `unknown_variable`; a binding variable where a
+device/group is required → `variable_type_mismatch`.
+
+| Kind | JSON | Fields | Allowed for types |
+|---|---|---|---|
+| `sensor` | `{"sensor": {"sensor_id": 812, "channel": "used_pct"}}` | `sensor_id` int ≥ 1; `channel` string ≤ 64 or null (= the sensor type's primary channel) | `value`, `gauge` |
+| `series` | `{"series": [{"sensor_id": 812, "channel": "in_bps"}, …]}` | 1–`dashboards_max_chart_series` items, each as `sensor`; duplicates rejected | `chart` |
+| `selector` | `{"selector": {"of": "sensors", "scope": Scope \| null, "sensor_types": [], "name_regex": null, "status": [], "channel": null, "template": null}}` | `of` ∈ `sensors` \| `devices` \| `groups`; `scope` null = everything visible; `sensor_types` ≤ 16 registered types (`of: sensors` only); `name_regex` RE2 ≤ 200 characters, matched case-insensitively against the item name (`netmon.util.saferegex`); `status` ⊆ {`up`,`warning`,`down`,`unreachable`,`paused`,`unknown`} (empty = all); `channel` (sensors; required for `top_n` and for `chart` from a selector); `template` (F0 only; sensors created by that template) | `status_grid`, `status_list`, `table`, `top_n`, `chart` (`of: sensors`, with `options.top`) |
+| `builtin` | `{"builtin": {"block": "problems", "scope": null}}` | `block` from § Built-in blocks; `scope` null or `{"group_id"}` where the block supports it | `builtin` |
+| `view` (F0) | `{"view": {"template": "exchange_org", "view": "db_copies", "scope": Scope}}` | [infra-F0] | `table`, `status_grid`, `status_list` |
+| `template_sensor` (F0) | `{"template_sensor": {"template": "windows_server", "sensor": "memory", "channel": "used_pct", "scope": Scope}}` | [infra-F0] | `value`, `gauge`, `chart` |
+
+Rules: references are ids inside the JSON (no foreign keys); validation never looks them up — a missing target is
+a **render** state (`not_found`), so imports and deletions never make a save fail. `view` / `template_sensor` before
+F0 is merged → `binding_not_allowed` (with `details[].msg` "needs infrastructure foundations").
+
+### Options per type (all keys optional on input; defaults shown)
+
+| Type | Options | Rules |
+|---|---|---|
+| `value` | `{"sparkline": true, "decimals": null}` | `decimals` 0–6 or null (unit default) |
+| `gauge` | `{"min": null, "max": null}` | numbers or null; null `max` needs a `%` channel or a channel `down_max`/`warning_max` threshold (else render `misconfigured / gauge_needs_max`); `min < max` when both set |
+| `status_grid` | `{"group_by": "none", "show_counts": true}` | `group_by` ∈ `none` \| `group` \| `device` (`of: sensors`) |
+| `status_list` | `{"limit": 50, "include_acknowledged": true, "sort": "problems_first"}` | `limit` 1–200; `sort` ∈ `problems_first` \| `name` \| `since` |
+| `table` | `{"columns": ["name","device","status","value","since"], "page_size": 25, "sort": {"col": "status", "dir": "desc"}}` | selector tables: `columns` ⊆ {`name`, `device`, `group`, `type`, `status`, `value`, `since`, `message`, `address`} (1–9, unique); `page_size` 25 \| 50 \| 100; view tables (F0): the view's columns |
+| `chart` | `{"range": "24h", "top": null, "order": "desc", "stacked": false}` | `range` ∈ `1h` `6h` `24h` `7d` `30d` `90d`; `top` 1–`dashboards_max_chart_series` (required with a selector); `order` ∈ `desc` \| `asc` |
+| `top_n` | `{"n": 10, "order": "desc"}` | `n` 1–25 |
+| `text` | `{"markdown": ""}` | ≤ 4096 bytes UTF-8 (`text_too_long`); rendered with `markdown-it` with `html: false`, links `http(s)` only with `rel="noopener noreferrer"`, no images (architecture § IT.2.7) |
+| `builtin` | `{}` | blocks have no options in D1 |
+
+### `mobile` (phone layout, < 640 px)
+
+`{"order": [widget ids] | null, "heights": {"<widget id>": 1–48}}`. `order` null = reading order `(y, x)`. When set
+it must be a permutation of a subset of the widget ids (unknown ids → `invalid_value`); widgets missing from it are
+appended in reading order (so a widget added on desktop appears on the phone). `heights` overrides `h` on the phone
+only; entries of removed widgets are dropped on save. Editing on a phone writes only `mobile`; editing on desktop
+writes only `x, y, w, h` (architecture § IT.2.6).
+
+### Validation error envelope
+
+`422 validation_error` (api.md § Error format) with `details[]` items `{"loc": ["body", "definition", "widgets", 3,
+"w"], "msg": "x + w must be at most 12", "code": "widget_out_of_grid"}`. `code` is new and additive (stable reason
+codes from the tables above, plus `unknown_key`, `missing_key`, `invalid_value`, `regex_invalid`). All errors are
+reported, at most 50 (first problems first).
+
+## [dash-D1] Built-in blocks (`builtin` widget, `block` values)
+
+Each block is today's component, extracted from `frontend/src/pages/Dashboard.tsx` (architecture § IT.2.5) and
+reused unchanged by the old page and by the Overview.
+
+| `block` | Today's element | Scope | Data source (session) | Kiosk |
+|---|---|---|---|---|
+| `home_header` | site picker, headline ("N need attention" / "All good"), subline | — | `GET /api/dashboard` + overview map scope | headline only (no picker) |
+| `home_map` | overview map hero (and "Edit map" for admins) | site from the header | `GET /api/overview/map` (existing premium endpoint) | read-only |
+| `quick_actions` | quick-action row | — | — | omitted |
+| `status_counts` | counters | `group_id` optional | `GET /api/dashboard` (no scope) / batch data (scope) | yes |
+| `maintenance_banner` | active maintenance banner | — | `GET /api/dashboard` | yes |
+| `ai_incidents` | open AI-correlation incidents (feature `ai_correlation`) | — | existing component query | omitted |
+| `problems` | problems list with severity chips and the `?rule=` filter | `group_id` optional | `GET /api/dashboard` (+ existing filtered queries) | yes (no chips) |
+| `acknowledged` | acknowledged list | `group_id` optional | `GET /api/dashboard` | yes |
+| `unreachable` | unreachable devices | `group_id` optional | `GET /api/dashboard` | yes |
+| `screens_nav` | the "network" screen list | — | features | omitted |
+| `recent_events` | recent events table | `group_id` optional | `GET /api/dashboard` | yes |
+| `group_tiles` | top-level group tiles (kiosk widget today) | `group_id` optional | batch data | yes |
+| `topology_map` | topology map (kiosk `map` widget today) | `group_id` optional | batch data | yes |
+
+A block with a `group_id` scope reads from the batch data endpoint instead of `GET /api/dashboard` (which has no
+scope); unscoped blocks on the Overview read exactly what today's page reads, so parity is by construction.
+
+**The Overview definition** (`netmon.dashboards.builtin.OVERVIEW`, widgets in this order, all `builtin`, no
+titles): `home_header` (0,0,12,3), `home_map` (0,3,12,8), `quick_actions` (0,11,12,2), `status_counts` (0,13,12,2),
+`maintenance_banner` (0,15,12,1), `ai_incidents` (0,16,12,1), `problems` (0,17,6,6), `acknowledged` (0,23,6,3),
+`unreachable` (0,26,6,3), `screens_nav` (6,17,6,12), `recent_events` (0,29,12,6) — `(x, y, w, h)`. Blocks that
+render nothing today (no map, no maintenance, no incidents, no acknowledged, no unreachable) collapse to zero height
+in view mode exactly as today (empty rows take no space: architecture § IT.2.6 "collapsible"). On a phone the order
+is the reading order above, which is today's phone order.
+
+## [dash-D1] Limits (settings keys; `GET/PUT /api/settings`, admin; code defaults, no rows)
+
+Owner rule (a): no hard-coded ceilings. The code maximum in brackets protects memory and is stated in the settings
+help.
+
+| Key | Default (range) | Reason shown next to it |
+|---|---|---|
+| `dashboards_max_per_user` | 100 (1–10 000) | personal dashboards per account: bounds the list and storage per user |
+| `dashboards_max_per_team` | 200 (1–10 000) | the same per team |
+| `dashboards_max_widgets` | 60 (1–500) | each widget is a query in the batch data call; more widgets = slower dashboard |
+| `dashboards_max_variables` | 3 (0–10) | each variable is a picker above the dashboard |
+| `dashboards_max_chart_series` | 8 (1–50) | series per chart: readability and points per call |
+| `dashboards_max_selector_items` | 2000 (10–100 000) | items one selector may resolve to; more are grouped / truncated with a count |
+| `dashboards_data_budget_ms` | 3000 (500–30 000) | server time per data call; slower widgets return `pending` and are fetched by a second call |
+| `dashboards_data_max_bytes` | 2 097 152 (262 144–16 777 216) | size of one data response |
+| `dashboards_definition_max_bytes` | 262 144 (16 384–2 097 152) | size of one stored dashboard |
+| `dashboards_revisions_kept` | 20 (1–200) | revisions kept per dashboard for "restore" |
+| `dashboards_cache_s` | 5 (0–60) | server cache of a data response per (dashboard revision, variables, principal) |
+| `dashboards_chart_max_points` | 2000 (100–20 000) | points per chart series after downsampling |
+| `kiosk_rotation_max` | 20 (1–100) | dashboards in one kiosk rotation: a longer wall rotation is unreadable |
+| `ws_subscription_max_ids` | 5000 (100–100 000) | ids one WebSocket may subscribe to (memory per socket); above it the socket falls back to unfiltered |
+
+Lowering a limit never deletes anything: existing dashboards over the new limit keep working and can be saved only
+with fewer items (`409 dashboard_limit` / `422 too_many_widgets` name the limit and the setting).
+
+## [dash-D1] Preferences (`users.preferences` whitelist, `netmon.services.preferences`)
+
+| Key | Type | UI default (absent) | What |
+|---|---|---|---|
+| `dashboard.home` | `"overview"` \| integer id ≥ 1 | `"overview"` | the dashboard shown at `/` while the feature is ON. A dashboard that no longer exists or is no longer visible → the Overview, and the UI removes the key |
+| `dashboard.order` | list of integer ids, ≤ 200, distinct | by name | order of the dashboard list / switcher; unknown ids ignored |
+| `dashvars.<dashboard id>` (family, ≤ 30 keys; key pattern `dashvars\.[1-9][0-9]{0,9}`) | object `{"<var key>": integer id ≥ 1}`, ≤ 10 entries | the variable's `default` | the viewer's chosen variable values; the oldest-written key is **not** evicted automatically: at 30 the UI removes the key of the least recently opened dashboard before adding one (it keeps the open order in memory) |
+
+These keys are accepted whatever the feature state (they are view options); the UI ignores them while OFF.
+
+## [dash-D1] Feature toggle
+
+`feature_dashboards_enabled` (registry name `dashboards`), **OFF by default, also after the upgrade**.
+
+| OFF (default) | ON |
+|---|---|
+| `/` renders today's `DashboardPage` (the unchanged component); no "Dashboards" menu entry | `/` renders the home dashboard (`dashboard.home`, default Overview) |
+| `/api/dashboards*` → `409 feature_disabled` | API available |
+| kiosk screens show their fixed widgets even if rotation rows exist; `PATCH /api/kiosk-screens/{id}` with `dashboards` / `rotation_s` → `409 feature_disabled` (other fields as today) | rotation rows used |
+| the WebSocket topics of § WebSocket are accepted (transport level; harmless) but the SPA never sends them | the SPA sends them from dashboard pages |
+| data kept | — |
+
+How OFF = today is tested: api.md § [dash-D1] "OFF is today" and architecture § IT.4.1 (D1-Q1).
+
+## [dash-D1] Migration (`0029_infra_dashboards`)
+
+`revision = "0029"`, `down_revision = "0028"`. Plain DDL, identical in both modes, idempotent. Creates the three
+tables, the column, the indexes and constraints, inserts the Overview row if absent (definition from the code
+constant at migration time; re-synced at start). `downgrade()` drops `kiosk_screen_dashboards`,
+`kiosk_screens.rotation_s`, `dashboard_revisions`, `dashboards` (user-built dashboards are lost; the downgrade note in
+production.md says so). No settings rows; the preference keys stay in `users.preferences` and are ignored by an older
+release (its whitelist drops unknown keys on read).
+
+---
+
+# **[infra-F0]** Infrastructure foundations (infrastructure line, slice F0)
+
+Design: infra-monitoring.md § 2.1, § 3, § 4, § 7.5, § 8, § 9 (owner decisions D2, D6, D10, D15, D18, D20). API:
+[api.md § [infra-F0]](api.md#infra-f0-infrastructure-foundations). Architecture and work breakdown: architecture.md
+§ IT.3, § IT.4.3. Migration `0030_infra_foundations`.
+
+F0 ships the machinery and **one** real query kind (`http_get`, R1) so the machinery is exercised end to end on any
+web server; the protocol kinds arrive with their slices (S1 `vsphere`, S2 `rest_get`, S3 `wmi_class` …). Every
+table and column here is used by F0 code; `infra_relations` and `infra_objects` (design § 3.5, § 3.6) are created by
+the S1 migration, the method-override columns (§ 2.10) by S3.
+
+## [infra-F0] `devices.infra_kind`
+
+`text NULL CHECK (infra_kind IN ('server','hypervisor','vm','storage','bmc','service'))`. NULL = a network device
+(today's page layout). Set by the user (device form), or offered when binding a template whose `applies_to.infra_kind`
+does not contain the device's current value (the bind dialog asks; never silent). Drives the server page layout
+(architecture § IT.3.11). Shared contract: `Device` gains the field (api.md § [infra-F0] Type changes).
+
+## [infra-F0] Sensor types (`sensors_type_check`, `SENSOR_TYPES_ORDER`)
+
+Nine **binding-only** types are added, one per source (design § 3.1 (c)): `win_query`, `ssh_query`, `exporter`,
+`vsphere`, `redfish`, `ipmi`, `storage_api`, `db_query`, `app_probe`. `SensorTypeDef` gains `binding_only: bool`
+(true for these, false for all existing types) and `source: str | None`.
+
+| Source (collector) | Sensor type | Kinds (slice) |
+|---|---|---|
+| `http` | `app_probe` | `http_get` (F0), `probe` (S6) |
+| `synthetic` | `app_probe` | `synthetic` (F0; tests and the load harness only, never loadable from a library file unless `NETMON_LOAD_HARNESS=1`) |
+| `winrm` | `win_query` | `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read`, `service_state`, `process` (S3) |
+| `psrp` | `win_query` | `mgmt_cmdlet` (S6b) |
+| `vsphere` | `vsphere` | `vsphere` (S1) |
+| `storage_api` | `storage_api` | `rest_get` (S2) |
+| `db` | `db_query` | `sql_query` (S5) |
+| `ldap` | `app_probe` | `ldap_read` (S6) |
+| `ssh` | `ssh_query` | `ssh_command` (later) |
+| `exporter` | `exporter` | `exporter_metric` (later) |
+| `redfish` | `redfish` | `redfish` (later) |
+| `ipmi` | `ipmi` | (later) |
+
+- Sensor `config` of these types: `{"binding_id": int, "query": "<query id>", "sensor": "<template sensor id>" |
+  null, "set": "<set id>" | null, "instance": "<instance key>" | null, "rollup": "<rollup id>" | null}` — exactly one
+  of `sensor` / `set`+`instance` / `rollup`; or `{"binding_id": null, "query": "collector.status", "source":
+  "<source>"}` for the collection-status sensor (§ Collection status); or, after an unbind with "keep" / "pause"
+  (api.md § [infra-F0] Unbind choices), `{"binding_id": null, "detached_snapshot": {"source", "query": <the frozen
+  query>, "sensor" | "rollup" | "set"+"instance", "params"}}` — a **detached** sensor, still collected, no longer
+  following upgrades or syncs. Channels are created from the binding's snapshot. `origin = 'template:<template id>'` (existing column).
+- `POST /api/sensors` with a binding-only type → `422 binding_only_sensor_type`; `PATCH` may change only `name`,
+  `interval_s`, `paused`, `enabled`, channel thresholds, `impact`, the noise overrides (as for any sensor); a change of
+  `config` or `type` → `422 binding_only_sensor_type`.
+- Every migration that adds a sensor type rewrites `sensors_type_check` with the **full** list (the merge rule of
+  infra-monitoring.md § 10.3: the line that merges second includes the other's types; `tests/test_sensor_types_check.py`
+  compares the CHECK with `SENSOR_TYPES_ORDER`).
+
+## [infra-F0] Event kinds (`events_kind_check`, append-only)
+
+| kind | Written when | `message` example |
+|---|---|---|
+| `infra_sync` | an instance-set sync added ≥ 6 or removed / paused any instances, or hit its cap | `Instance sync on SRV1 (Windows services): 12 added, 1 no longer present` |
+| `infra_collection` | a (device, source) collection changed state ok ↔ failed, or entered / left back-off | `WinRM collection failed on SRV1: authentication failed (paused 1 h to avoid locking the account)` |
+| `infra_attr_change` | an attribute with `track: event` changed (debounced, § Instance sets) | `DB03: mounted_on EX1 → EX2` |
+| `infra_binding_version` | a binding's detected product version changed, or variants switched | `SQL Server on DB1 is now 16.0.4135; 3 queries switched variant` |
+
+All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to viewers like other events.
+
+## [infra-F0] `template_bindings`
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| device_id | integer | NOT NULL FK `devices.id` ON DELETE CASCADE |
+| template_id | varchar(32) | NOT NULL (`^[a-z][a-z0-9_]{1,31}$`) |
+| template_version | integer | NOT NULL ≥ 1 — the version of the snapshot |
+| template_source | text | NOT NULL `CHECK (template_source IN ('builtin','user'))` |
+| instance_key | varchar(128) | NOT NULL DEFAULT '' — the value of the template's `instance_param` (e.g. a SQL named instance); '' when the template has none |
+| params | jsonb | NOT NULL DEFAULT '{}' — validated against the template's `params` |
+| resolved | jsonb | NOT NULL — the **snapshot**: the template's queries (after `variants` filtering by nothing: all variants kept), sensors, sets, rollups, views and dashboards as bound, with `params` substituted; ≤ `infra_binding_snapshot_max_bytes` |
+| resolved_digest | char(64) | NOT NULL — SHA-256 of the canonical JSON of the template file's normalised form at bind / upgrade |
+| detected_version | varchar(64) | NULL |
+| detected_facts | jsonb | NULL — `{"edition": …, "platform": …}` from the version probe |
+| detected_at | timestamptz | NULL |
+| version_status | text | NULL `CHECK (version_status IN ('supported','best_effort','newer','unknown'))` |
+| variant_choice | jsonb | NOT NULL DEFAULT '{}' — `{"<query id>": <variant index> | null}` for the detected version (null = no variant matches: "not supported on <version>") |
+| state | text | NOT NULL DEFAULT 'active' `CHECK (state IN ('active','paused'))` |
+| skipped_version | integer | NULL — the newer template version the user chose to skip (the "update available" badge hides until a still newer one) |
+| created_by | integer | NULL FK `users.id` ON DELETE SET NULL |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+`ux_template_bindings (device_id, template_id, instance_key)`; `ix_template_bindings_template (template_id)`.
+
+- **The collector reads `resolved`, never the template registry** (design § 4.8). A template file that changes or
+  disappears changes nothing until an upgrade is applied.
+- A binding of a template whose `requires.feature` is OFF is kept and not collected; its sensors read `unknown`
+  "Feature off: <feature>".
+
+## [infra-F0] `infra_instance_sets`
+
+One row per (binding, instance set declared by the template).
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| binding_id | integer | NOT NULL FK `template_bindings.id` ON DELETE CASCADE |
+| device_id | integer | NOT NULL FK `devices.id` ON DELETE CASCADE (denormalised for lookups) |
+| set_key | varchar(32) | NOT NULL — the template set id; `UNIQUE (binding_id, set_key)` |
+| auto_add | text | NOT NULL DEFAULT 'rules' `CHECK (auto_add IN ('off','rules'))` |
+| rules | jsonb | NULL — the user's own auto-add rule lists (same grammar as the template's `auto_add`); NULL = the template's |
+| exclude | jsonb | NULL — the user's exclude rules; NULL = the template's |
+| max_instances | integer | NOT NULL — the template's `max`, adjustable 1–`infra_set_max_instances` |
+| missing_policy | text | NOT NULL `CHECK (missing_policy IN ('alert','warning','pause_after_days'))` |
+| missing_days | smallint | NOT NULL DEFAULT 7 `CHECK (missing_days BETWEEN 1 AND 365)` |
+| sync_interval_s | integer | NOT NULL DEFAULT 3600 `CHECK (sync_interval_s BETWEEN 600 AND 86400)` |
+| last_sync_at | timestamptz | NULL |
+| last_sync_result | jsonb | NULL — `{"added": n, "removed": n, "paused": n, "capped": n, "error": null | "…"}` |
+| capped | boolean | NOT NULL DEFAULT false — the last sync found more matching instances than `max_instances` |
+
+## [infra-F0] `infra_instances`
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | bigint | identity PK |
+| set_id | integer | NOT NULL FK `infra_instance_sets.id` ON DELETE CASCADE |
+| key | varchar(256) | NOT NULL — stable instance key (service name, volume GUID, VM moref …); `UNIQUE (set_id, key)` |
+| label | varchar(256) | NOT NULL |
+| attributes | jsonb | NOT NULL DEFAULT '{}' — ≤ 16 declared fields, each value a string ≤ 256 characters, number or boolean; row ≤ 4 KiB |
+| present | boolean | NOT NULL DEFAULT true |
+| first_seen, last_seen | timestamptz | NOT NULL |
+| missing_since | timestamptz | NULL — set when `present` goes false |
+| monitor | text | NOT NULL DEFAULT 'auto' `CHECK (monitor IN ('auto','on','off'))` — `on`: the user forced a sensor; `off`: "never add" |
+| sensor_id | integer | NULL FK `sensors.id` ON DELETE SET NULL; index |
+
+**Attribute refresh at every collection** of the set's query (design § 4.5): the collector result's rows are
+compared with the stored ones in memory; only rows whose `label`, `attributes` or `present` changed are written, in
+**one** batched `UPDATE … FROM (VALUES …)` per collection (no per-row statements); `last_seen` is written at most once
+per `sync_interval_s` per row (otherwise every collection would rewrite every row). New keys and disappeared keys
+are **not** acted on by the attribute refresh: they wait for the sync (below).
+
+**Sync** (every `sync_interval_s`, at bind and on "sync now"; design § 3.4 rules 1–6, normative): new matching keys
+up to `max_instances` get a sensor (`monitor = 'auto'`, rules matched) or a row only (attributes-only sets, or not
+matching); more than `max_instances` → the rest are rows without sensors and `capped = true` with one warning on the
+set; ≥ 6 additions in one sync → one `infra_sync` event (never one per instance); keys absent → `present = false`,
+`missing_since = now`, sensor per `missing_policy` (`alert`: down "Instance no longer present"; `warning`; or
+`pause_after_days`: down for `missing_days`, then paused with an `infra_sync` event); **never deleted
+automatically**. A query that returns **zero rows where it returned rows before**, or fails, is a collection failure
+(§ Collection status), not "all instances missing". Every automatic change is audited with actor `system`.
+
+`track: event` attributes: a change writes `infra_attr_change` after it has been stable for one more collection
+(debounce); more than 3 changes of one attribute in 1 h are collapsed into one event "changed N times" (the 1.7.0
+flapping pattern).
+
+## [infra-F0] Rollups
+
+A rollup is an ordinary sensor (`config.rollup`) whose channels are computed over the current rows of one set at every
+collection of the set's query: `count`, `count_where`, `sum`, `min`, `max` (over `attributes` fields or the
+instances' sensor channel values), with thresholds like any channel. Its status message lists up to 10 matching
+labels ("Stopped: Spooler, W3SVC, +3 more"). Thresholds, alert rules, grouping and maintenance apply (D6).
+
+## [infra-F0] `node_credentials`
+
+Manual credentials of the kinds registered after 1.6.0 (design § 3.7, "recommended deviation"), instead of a node
+column per kind. `snmp` / `ssh` keep their node columns unchanged.
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| kind | text | NOT NULL `CHECK (kind ~ '^[a-z][a-z0-9_]{1,31}$')`, a registered kind with `node_table = True` (API) |
+| group_id | integer | NULL FK `groups.id` ON DELETE CASCADE |
+| device_id | integer | NULL FK `devices.id` ON DELETE CASCADE |
+| data | jsonb | NOT NULL — the stored form of the kind (secrets sealed with owner `node_credential:<id>`, AAD `netmon/secret/node_credential:<id>/<field>`; inserted without secrets, sealed after the flush, as profiles) |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+`CHECK (num_nonnulls(group_id, device_id) = 1)`; `UNIQUE (group_id, kind)`, `UNIQUE (device_id, kind)`. The
+assignment table ([profiles]) is unchanged and decides mode `profile`; a `node_credentials` row is the manual data
+(active when no assignment row exists, dormant behind one — the Q2 rule). The resolver reads the node column for
+`snmp` / `ssh` and this table for other kinds; `netmon secrets rekey` and `transform_all` cover it.
+
+F0 registers one kind, **`http_api`**: `{"auth": "none" | "basic" | "bearer", "username": str | null, "password":
+secret | null, "token": secret | null, "verify_tls": true, "ca_pem": str | null}` — used by `http_get` (and by S2's
+`rest_get` login style `basic`). Test: one `GET /` (or the template's probe path) on the target with the credentials,
+steps `connect`, `tls`, `auth`, reported like the SSH test; nothing stored.
+
+## [infra-F0] `infra_collection_state` and `infra_credential_backoff`
+
+`infra_collection_state` — one row per (device, source) that has bindings:
+
+| Column | Type | Constraints |
+|---|---|---|
+| device_id | integer | FK `devices.id` ON DELETE CASCADE |
+| source | text | NOT NULL |
+| state | text | NOT NULL `CHECK (state IN ('ok','failed','backoff','disabled'))` |
+| last_success_at, last_attempt_at | timestamptz | NULL |
+| error_step | text | NULL — `resolve`, `connect`, `tls`, `auth`, `query`, `parse` |
+| error_class | text | NULL — `timeout`, `refused`, `auth_failed`, `access_denied`, `not_present`, `tls`, `protocol`, `internal` |
+| error | text | NULL — sanitised (≤ 300 characters; no secrets; usernames kept, passwords never) |
+| auth_failures | smallint | NOT NULL DEFAULT 0 — consecutive |
+| backoff_until | timestamptz | NULL |
+| credential_ref | varchar(64) | NULL — `profile:<id>` \| `node:<id>` \| `snmp-node:<id>` …: which credential the last attempt used (never the secret) |
+
+PK `(device_id, source)`.
+
+`infra_credential_backoff` — the cross-target pause (design § 8.6):
+
+| Column | Type | Constraints |
+|---|---|---|
+| credential_ref | varchar(64) | PK |
+| paused_until | timestamptz | NOT NULL |
+| failed_targets | integer | NOT NULL |
+| since | timestamptz | NOT NULL |
+
+Rules (normative; settings below): after `infra_auth_backoff_failures` (2) consecutive authentication failures for
+one (credential, device) the pair backs off `infra_auth_backoff_initial_s` (3600), doubling up to
+`infra_auth_backoff_max_s` (86 400); one credential failing on more than `infra_auth_backoff_targets` (5) devices within
+`infra_auth_backoff_window_s` (600) is paused **everywhere** (row above) for `infra_auth_backoff_initial_s`. A profile
+or node-credential edit, or "retry now", clears both for that credential. Only authentication failures count
+(`error_class = 'auth_failed'`); timeouts never back off. Protection **ON** by default (`infra_auth_backoff_enabled`).
+
+## [infra-F0] Collection status sensor (design § 7.5)
+
+One sensor per (device, source) with bindings, created with the first binding of that source and deleted with the
+last (after asking, like every unbind). Type = the source's type, `config = {"binding_id": null, "query":
+"collector.status", "source": …}`, channels `ok` (1/0) and `duration_ms`; status `down` with the real cause when the
+collection fails ("WinRM authentication failed — paused 1 h to avoid locking the account"). When a collection fails
+as a whole, the member sensors of that (device, source) are set:
+- with per-device grouping effective for the device ([grouping]): `down` with the same message (grouping turns them
+  into one "MULTIPLE PROBLEMS — <cause>" message);
+- otherwise: `unknown` "No data: collection failed" when `infra_unknown_on_collection_failure` (ON, protection), so
+  only the collection-status sensor alerts; `down` when it is OFF.
+
+## [infra-F0] Lag measurement, visible degradation, back-pressure (product rule (a))
+
+| Measurement / behaviour | Where | Contract |
+|---|---|---|
+| **Lag** per sensor run = actual start − scheduled start | poller scheduler (shared code, measurement only) | kept in memory per sensor (EWMA, α = 0.2) and as a histogram per minute (p50 / p95 / max); never written per run |
+| **Monitoring load** | `netmon.infra.load`; System health page; `GET /api/infra/load` | lag p95, runs per second, result-queue depth, write rate and `write_failures` (always 0 unless reported). **Deviation from design § 3.9:** not a "built-in sensor" — a sensor needs a device to belong to, and there is none for the server itself; instead the health entry, an event of kind `system` on every state change and the WebSocket message `infra.load` |
+| **Degraded state** | `netmon.infra.load` | `ok` → `degraded` when lag p95 > `infra_lag_warning_s` (30) for 5 consecutive minutes; → `overloaded` when p95 > `infra_lag_critical_s` (120); back to `ok` after 10 minutes below. Each change writes an event `system` "Monitoring is running late: p95 delay 45 s" and a WebSocket `infra.load` message; admins see a banner naming the slowest 10 sensors with their delay |
+| **Interval stretching** | collector scheduling of **binding** sensors only | in `degraded` / `overloaded`, binding sensors of priority classes `inventory` (sync), `capacity`, `certificate` (template `priority_class`) run at `×2` / `×4` their interval; each stretched sensor shows "collected every 240 s instead of 60 s: system overloaded" (sensor field `stretched_interval_s`). **Network (non-binding) sensors are never stretched by F0**: that would change network-line behaviour; extending it is a network-line decision |
+| **Back-pressure** | collector result writer | collector results go through one bounded queue (`infra_result_queue_max`, 10 000 results) to a batch writer (one transaction per ≤ 500 results or 1 s). When the queue is full, the collector **waits** to enqueue (the next collections start later, visibly as lag) — results are never discarded. A batch that fails is retried 3 times (1 s, 5 s, 30 s); then its results are counted in `write_failures` (shown on the health page, event `system`) — never silently ignored. The network poller's own write path is unchanged |
+
+## [infra-F0] Version detection and variant selection (product rule (b))
+
+- **Probe:** the template's `version_probe` names one of its queries and a field; it runs at bind (in the dry run),
+  then daily (`infra_version_probe_interval_s`, 86 400), and after a collection failure of class `not_present`
+  ("class / column / path not found"). The result is parsed (`dotted`: up to 4 numeric components; `semver`;
+  `regex`: one RE2 group) into a comparable tuple; facts (`edition`, `platform`) come from the declared fields.
+- **Selection:** for each query with `variants`, the **first** variant whose `when` matches (version ranges AND
+  edition AND platform) is used; stored in `variant_choice`. No match → that query is skipped with the reason "not
+  supported on <version>"; its sensors read `unknown` with that text (never deleted).
+- **`version_status`:** `supported` when the detected version is within `supported_versions` (each entry a range
+  like `">=16.0,<17.0"`); `best_effort` when below every supported range (or below `best_effort_below`); `newer` when
+  above every range (then the newest variant whose lower bound matches is used and only the queries that fail are
+  marked "not supported on this version yet"); `unknown` when the probe failed or the template has no probe. The
+  binding never fails as a whole because of the version.
+- **Change:** a detected version different from the stored one re-resolves `variant_choice`, writes one
+  `infra_binding_version` event, keeps every sensor (keys unchanged, so history continues).
+
+## [infra-F0] Service template file format (`schema: 2`)
+
+Loaded by the existing library loader (`netmon.templates.library`), from the same folders. `schema: 1` files are
+validated by the **unchanged** schema-1 code path; `schema: 2` files by `netmon.templates.schema2` (new module).
+
+**Schema-1 identity guarantee.** For every file with `schema: 1` (shipped and user), the normalised template returned
+by the loader after F0 is **deep-equal** to the one before F0 (fixture `tests/fixtures/templates_schema1_golden.json`,
+generated by task F0-01 **before** any loader change and committed); `TOP_KEYS`, `ENTRY_KEYS`, every schema-1 error
+message and the 2b-1 identity test stay unchanged. A schema-2 key in a schema-1 file is still `unknown key: <key>`.
+The only loader change on the shared path: the schema check accepts `1` or `2`; any other value keeps the message
+`unsupported schema version: <value>`.
+
+### Top-level keys
+
+| Key | Type | Required | Rule (error message, `path` as in schema 1) |
+|---|---|---|---|
+| `schema` | int | yes | `2` |
+| `id`, `version`, `vendor`, `verified`, `verified_note`, `name`, `description`, `priority`, `match`, `replaces` | | as schema 1 | **same rules and messages as schema 1**; `match` may be empty (`[]`) when the template is only bound by hand |
+| `entries` | list | no | schema-1 entries (`sensor`, `snmp_interfaces`, `snmp_table`), same rules; default `[]` |
+| `requires` | map | yes | `{"source": <source>, "feature": <infra feature>}` — `unknown source: X`; `the requires.feature X is not an infrastructure feature` (allowed: `infra_servers`, `infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications`) |
+| `applies_to` | map | no | `{"infra_kind": [kinds]}` — `invalid value: unknown infra kind X` |
+| `coverage_date` | string | yes when `supported_versions` is set | `YYYY-MM-DD` — `invalid value: must be a date YYYY-MM-DD` |
+| `supported_versions` | list of strings | no | each a version range (`>=16.0,<17.0`; operators `>=`, `>`, `<`, `<=`, `==`; comma = AND) — `invalid version range: X` |
+| `best_effort_below` | string \| null | no | a version — `invalid version: X` |
+| `version_probe` | map | no | `{"query": <query id>, "field": <field>, "parse": "dotted"\|"semver"\|{"regex": RE2 with one group}, "edition_field": str?, "platform_field": str?}` — `version_probe.query must be a query of this template`; `invalid regex: …` |
+| `instance_param` | string \| null | no | the key of a `params` entry of type `string` whose value distinguishes several bindings on one device — `unknown param: X` |
+| `priority_class` | string | no | `availability` (default) \| `performance` \| `capacity` \| `inventory` \| `certificate` — for interval stretching |
+| `params` | list | no | ≤ 30 — `too many params (max 30)` |
+| `queries` | list | yes (≥ 1) | ≤ 40 — `too many queries (max 40)` |
+| `sensors` | list | no | ≤ 100 |
+| `instance_sets` | list | no | ≤ 20 |
+| `rollups` | list | no | ≤ 40 |
+| `views` | list | no | ≤ 20 |
+| `dashboards` | list | no | ≤ 5 |
+
+Ids of every list item: `^[a-z][a-z0-9_]{1,31}$` — `invalid value: id must match ^[a-z][a-z0-9_]{1,31}$`; unique
+per list — `duplicate id: X`. File ≤ 256 KiB, nesting ≤ 32, ≤ 200 files (as schema 1). These format limits are
+**constants**, not settings, deliberately: a template must be valid or invalid the same way on every installation,
+or shared templates would load in one place and not another (the one stated exception to "every limit is a
+setting").
+
+### `params[]`
+
+`{key, type, default, label, help?, required?, min?, max?, max_items?, max_len?, values?}` — `type` ∈ `string`,
+`string_list`, `integer`, `number`, `boolean`, `enum`; `default` must validate against the type (`invalid default
+for param X`); `values` (enum) 1–50 strings; `string` ≤ `max_len` (default 128, max 1024); `string_list` ≤ `max_items`
+(default 64, max 500). Params are substituted only into **typed** fields (a `where` value, an instance filter, a
+port, a path segment declared `{param: key}`), never into free text (design § 8.3).
+
+### `queries[]`
+
+`{id, kind, interval_s, timeout_s?, …kind fields}` or `{id, interval_s, timeout_s?, variants: [{when, verified?,
+kind, …kind fields}, …]}` (1–10 variants).
+
+- `interval_s` 10–86 400 — `invalid value: must be 10-86400`; `timeout_s` 1–120 (default 30).
+- `kind`: a registered kind — `unknown query kind: X`. The kind's field schema validates the rest (each kind's
+  fields are listed in its slice; F0's two below). Kind not available in this file's source (§ Safety) →
+  `kind X is not allowed in user templates (safety class R2)` / `kind X can only be referenced by id (safety
+  class X)` / `user SQL is turned off (setting infra_user_sql_allowed)`.
+- `when`: `{"version": "<range>"?, "edition": [str]?, "platform": [str]?}` — `invalid version range: X`; a variant
+  that can never match (empty range) — `variant never matches: X`.
+- Deny-lists (§ Safety) — `property X is on the deny-list` / `attribute X is on the deny-list`.
+
+**`http_get`** (F0, source `http`, R1): `{scheme: "https"|"http" (default https), port: 1–65535 | null, path:
+"/…" (≤ 512 characters; segments may be `{param: key}`), headers: {name: value} (≤ 10; names from the allow-list
+`Accept`, `Accept-Language`, `User-Agent`, `X-Requested-With`; never `Authorization`, `Cookie`, `*-Key`, `*-Token` —
+`header X is not allowed (credentials come from the profile)`), extract: [{field, json_pointer | regex}] (1–32;
+RE2 ≤ 200), rows: json_pointer | null (a list → one row per element), expect_status: [int] (default [200])}`. Always
+to the bound device's own host; no redirects followed; response cap `infra_response_max_bytes`.
+
+**`synthetic`** (F0, harness/test only): `{rows: 1–5000, fields: 1–16, latency_ms: 0–60 000, fail_rate: 0–1,
+churn: 0–1}` — deterministic pseudo-random rows for the load harness; rejected in any file unless
+`NETMON_LOAD_HARNESS=1` — `kind synthetic is only available to the load harness`.
+
+### `sensors[]`
+
+`{id, name, query, interval_s?, channels: [{key, name?, unit?, from? | compute?, value_map?, value_map_default?,
+warning_min?, warning_max?, down_min?, down_max?, primary?}]}` — `query` must exist (`unknown query: X`); exactly one
+of `from` (a field of the query's rows; `unknown field: X (not in the query's fields)` when the kind declares its
+fields) and `compute`; channel keys `^[a-z][a-z0-9_]{0,31}$`, unique per sensor; exactly one `primary` (default: the
+first). `compute.op` ∈ `pct_used`, `pct`, `rate`, `delta`, `age_s`, `count`, `count_where`, `sum`, `min`, `max`,
+`first`, `value_map` — `unknown compute op: X`; arguments per op (`pct_used: {total, free | used}`, `pct: {part,
+total}`, `rate` / `delta: {field}`, `age_s: {field, format: iso | wmi_datetime | epoch}`, `count_where` / `sum` /
+`min` / `max: {field?, where?}`, `first: {field}`, `value_map: {field, map, default}`) — `missing argument X for op
+Y`. `value_map` values ∈ status names or numbers.
+
+### `instance_sets[]`
+
+`{id, query, key, label, attributes: [fields ≤ 16], track: [fields ⊆ attributes]?, auto_add: [[rule …] …]?,
+exclude: [rule …]?, max: 1–500, missing_policy: alert | warning | pause_after_days, missing_days?: 1–365,
+sync_interval_s?: 600–86 400, sensor?: {name: l10n with "{label}", channels: […as sensors]}}`. Rule: `{field, op,
+value}` with `op` ∈ `equals`, `ne`, `in`, `not_in`, `regex`, `prefix`, `gt`, `lt`; `value` a scalar, a list (`in` /
+`not_in`) or `{param: key}`; `regex` RE2 ≤ 200 — `invalid regex: …`; ≤ 20 rules per list, ≤ 10 lists. `max` above the
+installation's `infra_set_max_instances` is clamped at bind (with a note in the preview), not an error (portability).
+
+### `rollups[]`
+
+`{id, name, set, channels: [{key, unit?, compute: {op: count | count_where | sum | min | max, field?, where?},
+thresholds…}], list_field?: <attribute or "label"> }` — `unknown set: X`.
+
+### `views[]`
+
+`{id, title, set, lookup?: {set, key: <attribute of this set>, on: <attribute or "key" of the other set>}, columns:
+[{field, title, address?: bool}] (1–24), default_sort?: [{field, dir: asc | desc}] (≤ 3), card_fields?: [field, field]
+}` — `field` ∈ `label`, `key`, `status`, `since`, `device`, `attr.<attribute>`, `channel.<channel key>`,
+`lookup.attr.<attribute>`, `lookup.label` — `unknown field: X`; `address: true` marks a column hidden on kiosks
+without `show_addresses` (and for `device` columns the device host is never shown there).
+
+### `dashboards[]`
+
+`{id, title, variables, widgets, mobile?}` — exactly the [dash-D1] definition document (schema 1) with `id` and
+`title` added, where bindings may only be `template_sensor`, `view` and `selector` with `template`, and every
+`template` must be this template's id — `dashboard widget X references template Y (only this template is allowed)`.
+
+## [infra-F0] Safety classes, kind registry and deny-lists
+
+The **kind registry** (`netmon.infra.kinds.REGISTRY`, code) maps a kind to `{source, safety_class: "R1" | "R2" |
+"X", user_authorable: "yes" | "switch" | "reference_only", field_schema, deny_checks, executor}`.
+
+| File source | R1 | R2 | X |
+|---|---|---|---|
+| shipped (`templates/library`) | yes | yes | yes |
+| user directory / imported | yes | `sql_query` only while `infra_user_sql_allowed` (OFF); `mgmt_cmdlet` never | only by reference to a shipped command id (`command: linux.df`); never a command text |
+| community (`templates/community`, loaded only on import) | treated as user files | | |
+
+Deny-lists (code constants in `netmon.infra.denylist`, applied to every file and again at run time to the returned
+data; comparisons case-insensitive):
+- WMI / CIM properties: `CommandLine`; any property whose name contains `Password`, `Secret` or `Key`, except the
+  allow-list `KeyLength`, `KeyboardType`, `KeyName`; `ExecutablePath` is readable but its arguments part is cut.
+- LDAP attributes: `unicodePwd`, `userPassword`, `supplementalCredentials`, `ms-Mcs-AdmPwd`, `msLAPS-Password`,
+  `msLAPS-EncryptedPassword`, `msLAPS-EncryptedDSRMPassword`, `ms-FVE-RecoveryPassword`, `msDS-ManagedPassword`,
+  `msPKIAccountCredentials`, `msPKIDPAPIMasterKeys`, `msPKIRoamingTimeStamp`.
+- SQL: the statement checker tokens (design § 4.4), used by S5; F0 ships the tokeniser and its unit tests.
+- HTTP headers: as `http_get` above.
+
+## [infra-F0] Settings keys (`GET/PUT /api/settings`, admin; code defaults)
+
+| Key | Default (range) | Reason / meaning |
+|---|---|---|
+| `feature_infra_servers_enabled`, `feature_infra_virtualization_enabled`, `feature_infra_storage_enabled`, `feature_infra_hardware_enabled`, `feature_infra_applications_enabled` | **false** | the area toggles (design § 9.1). F0 registers them; with all five OFF no schema-2 template is listed, suggested, bindable or collected — the product is exactly as before |
+| `infra_user_sql_allowed` | false | user-written SQL in templates (protection) |
+| `templates_auto_upgrade` | false | auto-apply upgrades whose preview only adds things |
+| `infra_auth_backoff_enabled` | true | account-lockout protection (§ Collection state) |
+| `infra_auth_backoff_failures` | 2 (1–10) | consecutive failures before backing off |
+| `infra_auth_backoff_initial_s` / `_max_s` | 3600 / 86 400 | back-off length |
+| `infra_auth_backoff_targets` / `_window_s` | 5 / 600 | one credential failing on more targets than this within the window is paused everywhere |
+| `infra_unknown_on_collection_failure` | true | members `unknown` instead of `down` on collection failure without grouping (protection) |
+| `infra_set_max_instances` | 500 (1–100 000) | ceiling for a set's `max`; each instance can be a sensor |
+| `infra_view_max_rows` | 5000 (100–1 000 000) | rows a view evaluates server-side (paged) |
+| `infra_binding_snapshot_max_bytes` | 262 144 (65 536–4 194 304) | size of one binding snapshot |
+| `infra_response_max_bytes` | 4 194 304 (65 536–67 108 864) | one remote response |
+| `infra_query_max_rows` | 5000 (100–1 000 000) | rows one query may return |
+| `infra_sessions_per_target` | 1 (1–8) | concurrent sessions per (device, source) — protection of the target |
+| `infra_collect_concurrency` | `min(64, 8 × CPUs)` (1–1024) | concurrent collections in total (adaptive default) |
+| `infra_result_queue_max` | 10 000 (100–1 000 000) | results waiting to be written (back-pressure) |
+| `infra_lag_warning_s` / `infra_lag_critical_s` | 30 / 120 | degradation thresholds (p95 lag) |
+| `infra_version_probe_interval_s` | 86 400 (3600–604 800) | product-version re-detection |
+| `infra_instance_event_threshold` | 5 (1–1000) | more additions than this in one sync → one summary event |
+
+## [infra-F0] Migration (`0030_infra_foundations`)
+
+`revision = "0030"`, `down_revision = "0029"`. Plain DDL, both modes, idempotent:
+`devices.infra_kind`; `sensors_type_check` rewritten with the nine types (and `ux_sensors_event_type` untouched: they
+are not passive); `events_kind_check` + the four kinds; tables `template_bindings`, `infra_instance_sets`,
+`infra_instances`, `node_credentials`, `infra_collection_state`, `infra_credential_backoff`. Upgrade changes nothing
+for existing data (all toggles OFF, columns NULL). `downgrade()`: deletes sensors of the nine types (their
+measurements age out; channel rows cascade), drops the tables and the column, restores both CHECKs to the `0029`
+lists (an `events` row of a new kind is deleted first: the CHECK could not be restored otherwise; the downgrade note
+says so).
+
+## [infra-F0] Migration numbering (applies to T, D1, F0)
+
+Main = 1.8.0, head `0027_backup_run_report`; `rel-1.8.1` had no migration on 2026-12-02 (`git ls-tree
+origin/rel-1.8.1 backend/netmon/migrations/versions/`) but may add `0028` and more. The infra line uses the
+**provisional** chain `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` (infra-monitoring.md
+§ 10.4). When a network release reaches main with N new migrations, the merge of main into `infra` renumbers the
+three to `0027+N+1` … in order (file name, `revision`, `down_revision`, the docs' headings), in one commit. Tests
+find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards")`), never by number.
