@@ -33,8 +33,9 @@ Appliance API (the monitored target; every path answers JSON unless stated):
     GET /status/<code>       answers that HTTP status with {"status": <code>}
 
 A path of another API generation answers 404 {"error": "not_found"} ("not_present"). With authentication
-configured (control `/auth`), every appliance path except `/api/about` needs it: missing or wrong
-credentials → 401 with `WWW-Authenticate`; a path in the control `/deny` list → 403 ("denied").
+configured (control `/auth`), every appliance path except `/api/about` needs it (`/api/about` too with
+`"protect_about": true`, so a wrong credential fails a whole collection): missing or wrong credentials → 401 with
+`WWW-Authenticate`; a path in the control `/deny` list → 403 ("denied").
 
 Control API (``--control-port``; for tests only, never reachable through the appliance port):
 
@@ -42,7 +43,7 @@ Control API (``--control-port``; for tests only, never reachable through the app
     GET  /state                  the whole simulator state (secrets shown as "***")
     POST /reset                  back to the start state (version from --version)
     POST /version   {"version": "1.9.2", "edition"?: "...", "platform"?: "..."}
-    POST /auth      {"mode": "none"|"basic"|"bearer", "username"?, "password"?, "token"?}
+    POST /auth      {"mode": "none"|"basic"|"bearer", "username"?, "password"?, "token"?, "protect_about"?: bool}
     POST /deny      {"paths": ["/api/v2/services", ...]}           ([] clears)
     POST /down      {"status": 503}  every appliance path answers that status;  POST /up  clears it
     POST /latency   {"ms": 0}        added to every appliance response
@@ -123,7 +124,7 @@ def start_state(version: str) -> dict[str, Any]:
         "edition": "standard",
         "platform": "linux",
         "serial": "QA-0000-0001",
-        "auth": {"mode": "none", "username": None, "password": None, "token": None},
+        "auth": {"mode": "none", "username": None, "password": None, "token": None, "protect_about": False},
         "deny": [],
         "down": None,
         "latency_ms": 0,
@@ -236,7 +237,8 @@ class Appliance(BaseHTTPRequestHandler):
     ) -> tuple[int, Any, str, dict | None]:
         if st["down"]:
             return st["down"], {"error": "unavailable"}, "application/json", None
-        if path != "/api/about" and st["auth"]["mode"] != "none" and not auth_ok:
+        protected = path != "/api/about" or bool(st["auth"].get("protect_about"))
+        if protected and st["auth"]["mode"] != "none" and not auth_ok:
             realm = (
                 'Basic realm="appliance"'
                 if st["auth"]["mode"] == "basic"
@@ -405,6 +407,7 @@ class Control(BaseHTTPRequestHandler):
                         "username": body.get("username"),
                         "password": body.get("password"),
                         "token": body.get("token"),
+                        "protect_about": bool(body.get("protect_about", False)),
                     }
                 elif self.path == "/deny":
                     STATE["deny"] = [str(p) for p in body.get("paths", [])]
