@@ -13,6 +13,7 @@ Also exported for the binding code (F0-07a / F0-07b): version parsing and range 
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import hashlib
 import json
@@ -116,6 +117,46 @@ class LoadContext:
 
 
 join = lib._join
+
+# ------------------------------------------------------------------ human-facing texts (F0-04c)
+# Shipped files need en and he wherever a text is required; user / imported / community files
+# need one of them (the other falls back to it; a bare string is both). Set by `validate`.
+_SHIPPED: contextvars.ContextVar[bool] = contextvars.ContextVar("schema2_shipped", default=False)
+MISSING_HE = "missing Hebrew text (shipped templates need en and he)"
+MISSING_EN = "missing English text (shipped templates need en and he)"
+SECRET_PARAM_WORDS = ("password", "passwd", "secret", "token", "apikey", "api_key", "credential")
+SECRET_PARAM_MESSAGE = "params cannot hold secrets (credentials come from a connection profile)"
+
+
+def _text(v: Any, path: str, lo: int, hi: int) -> dict[str, str]:
+    """A schema-2 l10n text `{en, he}` (both keys in the result)."""
+    shipped = _SHIPPED.get()
+    if isinstance(v, str):
+        if shipped and lo > 0:  # one text for both languages: Hebrew is missing
+            raise TemplateError(join(path, "he"), MISSING_HE)
+        t = lib._str(v, path, lo, hi)
+        return {"en": t, "he": t}
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("en", "he"), ())
+    en = None if d.get("en") is None else lib._str(d["en"], join(path, "en"), 0, hi)
+    he = None if d.get("he") is None else lib._str(d["he"], join(path, "he"), 0, hi)
+    if shipped and lo > 0:
+        if not en:
+            raise TemplateError(join(path, "en"), MISSING_EN)
+        if not he:
+            raise TemplateError(join(path, "he"), MISSING_HE)
+    if en is None and he is None:
+        raise TemplateError(path, "missing key: en or he")
+    en = en if en else (he or "")
+    he = he if he else en
+    for lang, t in (("en", en), ("he", he)):
+        if not lo <= len(t) <= hi:
+            raise TemplateError(join(path, lang), f"invalid value: must be {lo}-{hi} characters")
+    return {"en": en, "he": he}
+
+
+def _opt_text(v: Any, path: str, lo: int, hi: int) -> dict[str, str] | None:
+    return None if v is None else _text(v, path, lo, hi)
 
 
 # ------------------------------------------------------------------ versions
@@ -260,6 +301,7 @@ PARAM_KEYS = (
     "required",
     "min",
     "max",
+    "unit",
     "max_items",
     "max_len",
     "values",
@@ -267,6 +309,7 @@ PARAM_KEYS = (
 PARAM_ONLY_FOR = {
     "min": ("integer", "number"),
     "max": ("integer", "number"),
+    "unit": ("integer", "number"),
     "max_len": ("string", "string_list"),
     "max_items": ("string_list",),
     "values": ("enum",),
@@ -290,7 +333,7 @@ def validate_param_value(spec: Mapping[str, Any], value: Any) -> bool:
     if t == "string":
         return isinstance(value, str) and len(value) <= spec["max_len"]
     if t == "enum":
-        return isinstance(value, str) and value in spec["values"]
+        return isinstance(value, str) and value in enum_values(spec)
     if t == "string_list":
         return (
             isinstance(value, list)
@@ -300,18 +343,45 @@ def validate_param_value(spec: Mapping[str, Any], value: Any) -> bool:
     return False
 
 
+def enum_values(spec: Mapping[str, Any]) -> list[str]:
+    """The allowed values of an enum param (normalised `values` = [{value, label}])."""
+    return [str(v["value"]) for v in spec.get("values") or []]
+
+
+def _enum_values(vals: Any, path: str) -> list[dict[str, Any]]:
+    if not isinstance(vals, list) or not 1 <= len(vals) <= ENUM_MAX_VALUES:
+        raise TemplateError(path, f"invalid value: must be a list of 1-{ENUM_MAX_VALUES} items")
+    out: list[dict[str, Any]] = []
+    for i, item in enumerate(vals):
+        p = join(path, i)
+        if isinstance(item, str):
+            value = lib._str(item, p, 1, 128)
+            label = {"en": value, "he": value}  # a plain string is its own label
+        else:
+            d = lib._mapping(item, p)
+            lib._keys(d, p, ("value", "label"), ("value", "label"))
+            value = lib._str(d["value"], join(p, "value"), 1, 128)
+            label = _text(d["label"], join(p, "label"), 1, 64)
+        if value in (x["value"] for x in out):
+            raise TemplateError(p, f"duplicate value: {value}")
+        out.append({"value": value, "label": label})
+    return out
+
+
 def _params(v: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, p in enumerate(_items(v, "params", "params", MAX_PARAMS)):
         path = join("params", i)
         d = lib._mapping(p, path)
-        lib._keys(d, path, PARAM_KEYS, ("key", "type", "default", "label"))
+        lib._keys(d, path, PARAM_KEYS, ("key", "type", "label"))
         key = d["key"]
         if not isinstance(key, str) or not lib.ID_RE.match(key):
             raise TemplateError(
                 join(path, "key"), "invalid value: key must match ^[a-z][a-z0-9_]{1,31}$"
             )
+        if any(w in key.lower() for w in SECRET_PARAM_WORDS):
+            raise TemplateError(join(path, "key"), SECRET_PARAM_MESSAGE)
         if key in seen:
             raise TemplateError(join(path, "key"), f"duplicate key: {key}")
         seen.add(key)
@@ -328,10 +398,8 @@ def _params(v: Any) -> list[dict[str, Any]]:
         spec: dict[str, Any] = {
             "key": key,
             "type": t,
-            "label": lib._l10n(d["label"], join(path, "label"), 1, 128),
-            "help": None
-            if d.get("help") is None
-            else lib._l10n(d["help"], join(path, "help"), 0, 500),
+            "label": _text(d["label"], join(path, "label"), 1, 64),
+            "help": _opt_text(d.get("help"), join(path, "help"), 0, 500),
             "required": lib._bool(d.get("required", False), join(path, "required")),
         }
         if t == "integer":
@@ -343,6 +411,7 @@ def _params(v: Any) -> list[dict[str, Any]]:
         if t in ("integer", "number"):
             if spec["min"] is not None and spec["max"] is not None and spec["min"] > spec["max"]:
                 raise TemplateError(join(path, "max"), "invalid value: max is below min")
+            spec["unit"] = lib._str(d.get("unit", ""), join(path, "unit"), 0, 16)
         if t in ("string", "string_list"):
             spec["max_len"] = lib._int(
                 d.get("max_len", STRING_DEFAULT_LEN), join(path, "max_len"), 1, STRING_MAX_LEN
@@ -352,16 +421,14 @@ def _params(v: Any) -> list[dict[str, Any]]:
                 d.get("max_items", LIST_DEFAULT_ITEMS), join(path, "max_items"), 1, LIST_MAX_ITEMS
             )
         if t == "enum":
-            vals = d.get("values")
-            vpath = join(path, "values")
-            if not isinstance(vals, list) or not 1 <= len(vals) <= ENUM_MAX_VALUES:
-                raise TemplateError(
-                    vpath, f"invalid value: must be a list of 1-{ENUM_MAX_VALUES} items"
-                )
-            spec["values"] = lib._str_list(vals, vpath, 128)
-        if not validate_param_value(spec, d["default"]):
+            spec["values"] = _enum_values(d.get("values"), join(path, "values"))
+        # `required: true` may leave out the default (the bind dialog then asks for a value);
+        # otherwise the default is what an empty field means
+        if "default" not in d and not spec["required"]:
+            raise TemplateError(path, "missing key: default")
+        if "default" in d and not validate_param_value(spec, d["default"]):
             raise TemplateError(join(path, "default"), f"invalid default for param {key}")
-        spec["default"] = copy.deepcopy(d["default"])
+        spec["default"] = copy.deepcopy(d.get("default"))
         out.append(spec)
     return out
 
@@ -378,7 +445,7 @@ def _check_param(
 
 
 # ------------------------------------------------------------------ queries
-QUERY_VARIANT_KEYS = ("id", "interval_s", "timeout_s", "variants")
+QUERY_VARIANT_KEYS = ("id", "name", "description", "interval_s", "timeout_s", "variants")
 
 
 def _kind_part(
@@ -447,6 +514,8 @@ def _queries(
             raise TemplateError(path, "missing key: interval_s")
         item: dict[str, Any] = {
             "id": qid,
+            "name": _opt_text(d.get("name"), join(path, "name"), 1, 64),
+            "description": _opt_text(d.get("description"), join(path, "description"), 0, 300),
             "interval_s": lib._int(d["interval_s"], join(path, "interval_s"), 10, 86400),
             "timeout_s": lib._int(d.get("timeout_s", 30), join(path, "timeout_s"), 1, 120),
         }
@@ -462,7 +531,7 @@ def _queries(
             for j, var in enumerate(raw):
                 p = join(vpath, j)
                 vd = lib._mapping(var, p)
-                for k in ("id", "interval_s", "timeout_s", "variants"):
+                for k in ("id", "name", "description", "interval_s", "timeout_s", "variants"):
                     if k in vd:
                         raise TemplateError(p, f"unknown key: {k}")
                 if "when" not in vd:
@@ -693,7 +762,7 @@ def _channels(
             raise TemplateError(p, "missing key: compute")
         ch: dict[str, Any] = {
             "key": key,
-            "name": None if d.get("name") is None else lib._l10n(d["name"], join(p, "name"), 1, 64),
+            "name": _opt_text(d.get("name"), join(p, "name"), 1, 64),
             "unit": lib._str(d.get("unit", ""), join(p, "unit"), 0, 16),
             "from": None,
             "compute": None,
@@ -747,7 +816,7 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
         out.append(
             {
                 "id": sid,
-                "name": lib._l10n(d["name"], join(path, "name"), 1, 128),
+                "name": _text(d["name"], join(path, "name"), 1, 128),
                 "query": q,
                 "interval_s": lib._opt_int(
                     d.get("interval_s"), join(path, "interval_s"), 10, 86400
@@ -762,6 +831,8 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
 
 SET_KEYS = (
     "id",
+    "name",
+    "description",
     "query",
     "key",
     "label",
@@ -778,7 +849,7 @@ SET_KEYS = (
 
 
 def _label_name(v: Any, path: str) -> dict[str, str]:
-    name = lib._l10n(v, path, 1, 128)
+    name = _text(v, path, 1, 128)
     for lang, text in name.items():
         if "{label}" not in text:
             raise TemplateError(join(path, lang), "invalid value: needs {label}")
@@ -795,7 +866,7 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
             d,
             path,
             SET_KEYS,
-            ("id", "query", "key", "label", "attributes", "max", "missing_policy"),
+            ("id", "name", "query", "key", "label", "attributes", "max", "missing_policy"),
         )
         sid = _id(d, path, seen)
         q = d["query"]
@@ -858,6 +929,8 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
         out.append(
             {
                 "id": sid,
+                "name": _text(d["name"], join(path, "name"), 1, 64),
+                "description": _opt_text(d.get("description"), join(path, "description"), 0, 300),
                 "query": q,
                 "key": _field_ref(d["key"], join(path, "key"), fields, True),
                 "label": _field_ref(d["label"], join(path, "label"), fields, True),
@@ -912,7 +985,7 @@ def _rollups(
         out.append(
             {
                 "id": rid,
-                "name": lib._l10n(d["name"], join(path, "name"), 1, 128),
+                "name": _text(d["name"], join(path, "name"), 1, 128),
                 "set": sk,
                 "channels": _channels(
                     d["channels"],
@@ -989,7 +1062,7 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
             columns.append(
                 {
                     "field": _view_field(cd["field"], join(p, "field"), s, other),
-                    "title": lib._l10n(cd["title"], join(p, "title"), 1, 64),
+                    "title": _text(cd["title"], join(p, "title"), 1, 64),
                     "address": lib._bool(cd.get("address", False), join(p, "address")),
                 }
             )
@@ -1024,7 +1097,7 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
         out.append(
             {
                 "id": vid,
-                "title": lib._l10n(d["title"], join(path, "title"), 1, 128),
+                "title": _text(d["title"], join(path, "title"), 1, 128),
                 "set": sk,
                 "lookup": lookup,
                 "columns": columns,
@@ -1061,7 +1134,7 @@ def _dashboards(
             d, path, ("id", "title", "variables", "widgets", "mobile"), ("id", "title", "widgets")
         )
         did = _id(d, path, seen)
-        title = lib._l10n(d["title"], join(path, "title"), 1, 128)
+        title = _text(d["title"], join(path, "title"), 1, 128)
         doc = {k: copy.deepcopy(d[k]) for k in ("variables", "widgets", "mobile") if k in d}
         doc["schema"] = definition.SCHEMA
         try:
@@ -1229,6 +1302,14 @@ def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, A
 def validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, Any]:
     """Validate one parsed `schema: 2` file; returns the normalised template (every key
     present, without the source keys). Raises TemplateError on the first problem."""
+    token = _SHIPPED.set(ctx.file_source == "shipped")
+    try:
+        return _validate(data, stem, ctx)
+    finally:
+        _SHIPPED.reset(token)
+
+
+def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, Any]:
     lib._keys(data, "", TOP_KEYS, REQUIRED_KEYS)
     tid = data["id"]
     if not isinstance(tid, str) or not lib.ID_RE.match(tid):
@@ -1243,10 +1324,8 @@ def validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, Any
     out: dict[str, Any] = {
         "schema": SCHEMA_VERSION,
         "id": tid,
-        "name": lib._l10n(data["name"], "name", 1, 128),
-        "description": {"en": "", "he": ""}
-        if desc is None
-        else lib._l10n(desc, "description", 0, 500),
+        "name": _text(data["name"], "name", 1, 128),
+        "description": {"en": "", "he": ""} if desc is None else _text(desc, "description", 0, 500),
         "priority": lib._int(data["priority"], "priority", 0, 1000),
         "match": [
             lib._rule(r, join("match", i))

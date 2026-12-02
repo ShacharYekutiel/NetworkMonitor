@@ -71,6 +71,7 @@ sensors:
     channels: [{key: v, from: f1}]
 instance_sets:
   - id: inst
+    name: {en: Instances}
     query: rows
     key: key
     label: label

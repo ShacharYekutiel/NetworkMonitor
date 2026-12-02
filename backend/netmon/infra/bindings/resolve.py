@@ -95,7 +95,7 @@ def _type_message(spec: Mapping[str, Any]) -> str:
             f"{spec['max_len']} characters"
         )
     if t == "enum":
-        return f"must be one of {', '.join(spec['values'])}"
+        return f"must be one of {', '.join(schema2.enum_values(spec))}"
     return "must be true or false"
 
 
@@ -120,6 +120,8 @@ def validate_params(
             value = base[key]
         else:
             value = spec["default"]
+        if value is None and spec.get("required"):  # [F0-04c] required, no default, not given
+            raise ParamError(key, "a value is required")
         if not schema2.validate_param_value(spec, value):
             raise ParamError(key, f"invalid value: {_type_message(spec)}")
         if spec.get("required") and value in ("", []):

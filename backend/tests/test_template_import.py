@@ -38,6 +38,31 @@ entries: [{kind: sensor, type: ping, name: {en: Ping}}]
 """
 
 
+ITEM_KEYS = {
+    "id",
+    "schema",
+    "version",
+    "vendor",
+    "name",
+    "description",
+    "verified",
+    "verified_note",
+    "source",
+    "file",
+    "overrides_builtin",
+    "maturity",
+    "requires",
+    "applies_to",
+    "coverage_date",
+    "supported_versions",
+    "best_effort_below",
+    "counts",
+    "safety",
+    "bound_count",
+    "upgrade_available_count",
+}
+
+
 def _digest(content: str) -> str:
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
@@ -125,6 +150,10 @@ async def test_import_dry_run_and_apply(admin: httpx.AsyncClient, rt: Runtime, l
 
     r = await _import(admin, V1, dry_run=False)
     assert r.status_code == 422  # the digest of the dry run is required
+    for bad in ("abc", "A" * 64, _digest(V1).upper(), 5):
+        r = await _import(admin, V1, dry_run=False, digest=bad)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error", bad
+        assert r.json()["error"]["details"][0]["loc"] == ["body", "digest"]
     r = await _import(admin, V1, dry_run=False, digest="0" * 64)
     assert r.status_code == 409 and r.json()["error"]["code"] == "import_digest_mismatch"
     r = await _import(admin, V2, dry_run=False, digest=_digest(V1))  # other content
@@ -141,7 +170,21 @@ async def test_import_dry_run_and_apply(admin: httpx.AsyncClient, rt: Runtime, l
     assert (lib / "custom" / "qa_appliance.yaml").read_text(encoding="utf-8") == V1
     items = (await admin.get("/api/device-templates")).json()["items"]
     assert [t for t in items if t["id"] == "qa_appliance"] == [item]
-    assert (await admin.get("/api/device-templates/qa_appliance")).json() == item
+    assert set(item) == ITEM_KEYS  # exactly ServiceTemplateListItem
+    assert item["counts"] == {
+        "params": 2,
+        "queries": 5,
+        "sensors": 3,
+        "instance_sets": 2,
+        "rollups": 1,
+        "views": 2,
+        "dashboards": 1,
+    }
+    detail = (await admin.get("/api/device-templates/qa_appliance")).json()
+    assert {k: detail[k] for k in item} == item  # the item plus the full template
+    assert detail["queries"][1]["variants"][0]["when"]["version"] == ">=2.0"
+    assert detail["instance_sets"][0]["name"] == {"en": "Volumes", "he": "כרכים"}
+    assert {"params", "sensors", "views", "dashboards", "version_probe"} <= set(detail)
     rows = await _audit(rt, "template.import")
     assert len(rows) == 1
     assert rows[0]["template_id"] == [None, "qa_appliance"] and rows[0]["version"] == [None, 1]
@@ -264,7 +307,12 @@ async def test_export_builtin_and_visibility(
     assert r.status_code == 200 and r.content == V1.encode("utf-8")
     items = (await admin.get("/api/device-templates")).json()["items"]
     assert "qa_appliance" in [t["id"] for t in items]
-    assert items == sorted(items, key=registry.sort_key)  # merged in priority order
+    reg = registry.current()
+
+    def order(t: dict) -> tuple:
+        return registry.sort_key(t if "priority" in t else reg.service_by_id[t["id"]])
+
+    assert items == sorted(items, key=order)  # merged in priority order
 
 
 async def test_list_binding_counts(admin: httpx.AsyncClient, rt: Runtime, lib: Path) -> None:
@@ -325,7 +373,7 @@ def _template(*queries: dict[str, Any], tid: str = "t_mixed") -> dict[str, Any]:
     return {
         "schema": 2,
         "id": tid,
-        "name": {"en": "Mixed"},
+        "name": {"en": "Mixed", "he": "מעורב"},
         "priority": 0,
         "match": [],
         "verified": True,
@@ -537,3 +585,52 @@ async def test_export_does_not_follow_symlinks_out(
     await registry.reload(rt, broadcast=False)
     assert "qa_appliance" in registry.current().service_by_id  # the loader read it
     assert (await admin.get("/api/device-templates/qa_appliance/export")).status_code == 404
+
+
+async def test_windows_device_names_refused(
+    admin: httpx.AsyncClient, rt: Runtime, lib: Path
+) -> None:
+    await _on(rt, "infra_applications")
+    for name in ("con.yaml", "NUL.json", "com1.yml", "lpt9.yaml"):
+        content = V1.replace("qa_appliance", name.split(".")[0].lower())
+        for r in (
+            await _import(admin, content, name=name),
+            await _apply(admin, content, name=name),
+        ):
+            assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error"
+            assert r.json()["error"]["details"][0]["loc"] == ["body", "file_name"]
+    # a vendor that maps to a device name is stored under custom/
+    content = V1.replace("vendor: null", "vendor: AUX")
+    assert (await _apply(admin, content)).json()["template"]["file"] == "custom/qa_appliance.yaml"
+    assert not list(lib.rglob("*.*")) or (lib / "custom" / "qa_appliance.yaml").is_file()  # noqa: ASYNC240
+
+
+async def test_community_maturity(
+    admin: httpx.AsyncClient,
+    rt: Runtime,
+    lib: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from netmon.api import templates as templates_api
+
+    community = tmp_path / "community" / "qa"
+    community.mkdir(parents=True)
+    (community / "qa_appliance.yaml").write_text(V1, encoding="utf-8")
+    monkeypatch.setattr(templates_api, "COMMUNITY_DIR", tmp_path / "community")
+    await _on(rt, "infra_applications")
+    r = await _import(admin, V1)
+    assert r.json()["summary"]["source"] == "community"
+    r = await _apply(admin, V1)
+    assert r.status_code == 201, r.text
+    item = r.json()["template"]
+    assert item["maturity"] == "community" and item["safety"]["source"] == "community"
+    assert item["source"] == "user"  # kept in the user directory
+    assert (lib / "custom" / "qa_appliance.community").is_file()  # noqa: ASYNC240
+    listed = (await admin.get("/api/device-templates")).json()["items"]
+    assert [t["maturity"] for t in listed if t["id"] == "qa_appliance"] == ["community"]
+    # replaced by a file that is not from the community folder: a user template again
+    r = await _apply(admin, V2, replace=True)
+    assert r.json()["template"]["maturity"] == "user"
+    assert r.json()["summary"]["source"] == "user"
+    assert not (lib / "custom" / "qa_appliance.community").exists()  # noqa: ASYNC240

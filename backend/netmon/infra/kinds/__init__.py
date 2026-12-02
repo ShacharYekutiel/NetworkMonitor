@@ -22,7 +22,17 @@ FILE_SOURCES = ("shipped", "user", "community")
 REFERENCE_KEYS = ("ref", "args")  # the kind fields of a reference-only query
 # keys of a query (or of a variant) the schema-2 loader validates itself; everything else in
 # the query is the kind's fields
-COMMON_QUERY_KEYS = ("id", "kind", "interval_s", "timeout_s", "variants", "when", "verified")
+COMMON_QUERY_KEYS = (
+    "id",
+    "name",
+    "description",
+    "kind",
+    "interval_s",
+    "timeout_s",
+    "variants",
+    "when",
+    "verified",
+)
 
 REGISTRY: dict[str, KindSpec] = {
     "http_get": KindSpec(

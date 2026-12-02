@@ -84,6 +84,7 @@ BASE: dict[str, Any] = {
     "instance_sets": [
         {
             "id": "items",
+            "name": {"en": "Items"},
             "query": "items",
             "key": "name",
             "label": "name",
@@ -99,6 +100,7 @@ BASE: dict[str, Any] = {
         },
         {
             "id": "others",
+            "name": {"en": "Others"},
             "query": "items",
             "key": "name",
             "label": "name",
@@ -173,6 +175,20 @@ BASE: dict[str, Any] = {
         }
     ],
 }
+
+
+def _bilingual(obj: Any) -> Any:
+    """Every `{"en": x}` text gets `"he": "x (he)"` (shipped files need both languages)."""
+    if isinstance(obj, dict):
+        if set(obj) == {"en"} and isinstance(obj["en"], str):
+            return {"en": obj["en"], "he": f"{obj['en']} (he)"}
+        return {k: _bilingual(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_bilingual(v) for v in obj]
+    return obj
+
+
+BASE = _bilingual(BASE)
 
 
 def _split(path: str) -> list[str | int]:

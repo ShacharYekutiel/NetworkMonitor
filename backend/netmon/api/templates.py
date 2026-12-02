@@ -37,7 +37,11 @@ async def device_templates(user: Viewer, rt: RT) -> dict:
     items = list_templates()
     services = await _service_items(rt, reg)  # [infra-F0] empty while every area is OFF
     if services:
-        items = sorted([*items, *services], key=registry.sort_key)
+        full = reg.service_by_id  # list items carry no priority: sort by the template's
+        items = sorted(
+            [*items, *services],
+            key=lambda t: registry.sort_key(t if "priority" in t else full[t["id"]]),
+        )
     return {
         "items": items,
         "library": registry.library_status(reg, user.role == "admin"),
@@ -57,7 +61,7 @@ async def device_template(template_id: str, _: Viewer, rt: RT) -> dict:
         reg = registry.current()
         svc = reg.service_by_id.get(template_id)
         if svc is not None and _listed(rt, svc):  # [infra-F0]
-            return (await _service_items(rt, reg, only=template_id))[0]
+            return (await _service_items(rt, reg, only=template_id, detail=True))[0]
         raise not_found("Template")
     return t
 
@@ -158,11 +162,68 @@ async def _binding_counts(rt: Any, ids: list[str]) -> dict[str, list[tuple[int, 
     return out
 
 
+# [F0-04c] ServiceTemplateListItem: exactly these keys (a summary; the detail adds the template)
+LIST_ITEM_KEYS = (
+    "id",
+    "schema",
+    "version",
+    "vendor",
+    "name",
+    "description",
+    "verified",
+    "verified_note",
+    "source",
+    "file",
+    "overrides_builtin",
+    "requires",
+    "applies_to",
+    "coverage_date",
+    "supported_versions",
+    "best_effort_below",
+)
+COUNTED = ("params", "queries", "sensors", "instance_sets", "rollups", "views", "dashboards")
+COMMUNITY_DIR = registry.BUILTIN_DIR.parent / "community"
+COMMUNITY_MARKER = ".community"  # `<id>.community` next to an imported community file
+
+
+def _community_marker(rt: Any, t: dict[str, Any]) -> bool:
+    """A user file imported from `templates/community` carries `<id>.community` beside it."""
+    if t.get("source") != "user":
+        return False
+    parts = str(t.get("file") or "").split("/")
+    marker = contained(registry.user_dir(rt), *parts[:-1], f"{t['id']}{COMMUNITY_MARKER}")
+    return marker is not None and marker.is_file()
+
+
+def _community_digests() -> set[str]:
+    """Digests of the files in the package's community folder (loaded only on import)."""
+    from netmon.templates import schema2
+
+    out: set[str] = set()
+    root = os.path.realpath(COMMUNITY_DIR)
+    if not os.path.isdir(root):
+        return out
+    for dirpath, _dirs, files in os.walk(root, followlinks=False):
+        for name in files:
+            if os.path.splitext(name)[1].lower() not in TEMPLATE_SUFFIXES:
+                continue
+            path = contained(Path(root), os.path.relpath(os.path.join(dirpath, name), root))
+            if path is None:
+                continue
+            try:
+                text = path.read_bytes().decode("utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            out.add(schema2.content_digest(text))
+    return out
+
+
 async def _service_items(
-    rt: Any, reg: registry.Registry, only: str | None = None
+    rt: Any, reg: registry.Registry, only: str | None = None, *, detail: bool = False
 ) -> list[dict[str, Any]]:
-    """Schema-2 list items (api.md § [infra-F0] Type changes): the normalised template plus
-    `safety`, `bound_count`, `upgrade_available_count`, `maturity`."""
+    """Schema-2 items (api.md § [infra-F0] `ServiceTemplateListItem`): the summary keys, the
+    section counts, `maturity`, `safety`, `bound_count`, `upgrade_available_count`. `detail`:
+    the full normalised template as well (`GET /api/device-templates/{id}`)."""
     from netmon.infra import safety
 
     shown = [
@@ -173,17 +234,26 @@ async def _service_items(
     counts = await _binding_counts(rt, [t["id"] for t in shown])
     items = []
     for t in shown:
-        item = copy.deepcopy(t)
         rows = counts.get(t["id"], [])
         version = int(t["version"])
+        if t.get("source") == "builtin":
+            maturity = "shipped"
+        elif await asyncio.to_thread(_community_marker, rt, t):
+            maturity = "community"
+        else:
+            maturity = "user"
+        item = copy.deepcopy(t) if detail else {k: copy.deepcopy(t.get(k)) for k in LIST_ITEM_KEYS}
+        item["maturity"] = maturity
+        item["counts"] = {k: len(t.get(k) or []) for k in COUNTED}
         item["safety"] = safety.summary(
-            t, str(t.get("source")), overrides_builtin=bool(t.get("overrides_builtin"))
+            t,
+            "community" if maturity == "community" else str(t.get("source")),
+            overrides_builtin=bool(t.get("overrides_builtin")),
         )
         item["bound_count"] = sum(n for _v, _s, n in rows)
         item["upgrade_available_count"] = sum(
             n for v, skipped, n in rows if v < version and (skipped is None or skipped < version)
         )
-        item["maturity"] = "shipped" if t.get("source") == "builtin" else "user"
         items.append(item)
     return items
 
@@ -296,6 +366,10 @@ async def import_template(
     from netmon.templates import schema2
 
     _require_infra(rt)
+    if body.file_name.rsplit(".", 1)[0].lower() in WINDOWS_RESERVED:
+        raise validation_error(
+            ["body", "file_name"], "a Windows device name cannot be a template file name"
+        )
     sql = await registry.user_sql_allowed(rt)
     tpl, errors = schema2.check_import(body.file_name, body.content, user_sql_allowed=sql)
     digest = schema2.content_digest(body.content)
@@ -306,8 +380,9 @@ async def import_template(
     disk = await asyncio.to_thread(_user_files, udir, tid) if tid else []
     exists = _exists(reg, tid, disk)
     overrides = tid is not None and tid in _builtin_ids(reg)
+    community = digest in await asyncio.to_thread(_community_digests)
     summary = (
-        safety.summary(tpl, "user", overrides_builtin=overrides)
+        safety.summary(tpl, "community" if community else "user", overrides_builtin=overrides)
         if tpl is not None and tpl.get("schema") == 2
         else None
     )
@@ -352,6 +427,14 @@ async def import_template(
             if p != target:
                 with contextlib.suppress(OSError):
                     p.unlink()
+            with contextlib.suppress(OSError):  # its community marker, if any
+                p.with_name(f"{tid}{COMMUNITY_MARKER}").unlink()
+        marker = target.with_name(f"{tid}{COMMUNITY_MARKER}")
+        if community:
+            marker.write_text("imported from templates/community\n", encoding="utf-8")
+        else:
+            with contextlib.suppress(OSError):
+                marker.unlink()
 
     await asyncio.to_thread(write)
     reg = await registry.reload(rt)
@@ -387,8 +470,12 @@ class _AlwaysOn:
     """The import answer shows the saved template even while its own area toggle is OFF."""
 
     def __init__(self, rt: Any) -> None:
+        self._rt = rt
         self.sessionmaker = getattr(rt, "sessionmaker", None)
         self.features = self
+
+    def __getattr__(self, name: str) -> Any:  # settings, … of the runtime
+        return getattr(self._rt, name)
 
     def enabled(self, _name: str) -> bool:
         return True

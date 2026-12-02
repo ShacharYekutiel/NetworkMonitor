@@ -153,6 +153,7 @@ sensors:
       - {key: cpu_pct, from: cpu_metric, unit: "%", warning_max: 80, down_max: 95}
 instance_sets:
   - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
     query: volumes
     key: id
     label: label
@@ -173,6 +174,7 @@ instance_sets:
           warning_max: 85
           down_max: 95
   - id: services
+    name: {en: "Services", he: "שירותים"}
     query: services
     key: name
     label: name

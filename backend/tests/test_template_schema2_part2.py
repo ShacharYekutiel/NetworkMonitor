@@ -489,7 +489,7 @@ CASES: list[tuple[str, dict[str, Any], str, str]] = [
         "view_title",
         {"views.0.columns.0.title": ""},
         "views[0].columns[0].title",
-        "invalid value: must be a mapping",
+        "invalid value: must be 1-64 characters",
     ),
     # dashboards
     (
@@ -605,7 +605,8 @@ def test_normalised_sections() -> None:
     s = t["instance_sets"][0]
     assert s["missing_days"] == 7 and s["sync_interval_s"] == 3600
     assert s["track"] == [] and s["auto_add"] is None and s["exclude"] is None
-    assert s["sensor"]["name"] == {"en": "Item {label}", "he": "Item {label}"}
+    assert s["sensor"]["name"] == {"en": "Item {label}", "he": "Item {label} (he)"}
+    assert s["name"] == {"en": "Items", "he": "Items (he)"} and s["description"] is None
     assert s["sensor"]["channels"][0]["compute"] == {
         "op": "pct_used",
         "total": "size",
@@ -619,7 +620,7 @@ def test_normalised_sections() -> None:
     assert "value_map" not in r["channels"][0] and r["list_field"] is None
     v = t["views"][0]
     assert v["columns"] == [
-        {"field": "label", "title": {"en": "Name", "he": "Name"}, "address": False}
+        {"field": "label", "title": {"en": "Name", "he": "Name (he)"}, "address": False}
     ]
     assert v["lookup"] is None and v["default_sort"] == [] and v["card_fields"] == []
     d = t["dashboards"][0]

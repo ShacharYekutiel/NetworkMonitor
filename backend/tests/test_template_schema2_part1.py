@@ -48,7 +48,7 @@ CASES: list[tuple[str, dict[str, Any], str, str]] = [
     ("missing_queries", {"queries": DROP}, "", "missing key: queries"),
     ("missing_match", {"match": DROP}, "", "missing key: match"),
     ("bad_id", {"id": "Bad"}, "id", schema2.ID_MESSAGE),
-    ("name_not_map", {"name": "x"}, "name", "invalid value: must be a mapping"),
+    ("name_not_map", {"name": 5}, "name", "invalid value: must be a mapping"),
     ("priority_range", {"priority": 5000}, "priority", "invalid value: must be 0-1000"),
     ("version_zero", {"version": 0}, "version", "invalid value: must be >= 1"),
     ("verified_not_bool", {"verified": "yes"}, "verified", "invalid value: must be true or false"),
@@ -489,11 +489,12 @@ def test_base_loads_and_normalises() -> None:
     assert t["params"][0] == {
         "key": "port",
         "type": "integer",
-        "label": {"en": "Port", "he": "Port"},
+        "label": {"en": "Port", "he": "Port (he)"},
         "help": None,
         "required": False,
         "min": 1,
         "max": 65535,
+        "unit": "",
         "default": 8080,
     }
     assert t["params"][1]["max_len"] == 128 and t["params"][2]["max_items"] == 64
@@ -767,10 +768,13 @@ def test_qa_fixtures(tmp_path: Path) -> None:
         d = tmp_path / rel.replace("/", "_")
         d.mkdir()
         shutil.copy(FIXTURES / rel, d / Path(rel).name)
-        templates, errors = library.load_dir(d, "user")
+        templates, errors = library.load_dir(d, exp.get("load_as", "user"))
         if exp["ok"]:
             assert not errors, (rel, errors)
-            assert templates[0]["version"] == exp["version"]
+            if "version" in exp:
+                assert templates[0]["version"] == exp["version"]
+            if "name" in exp:
+                assert templates[0]["name"] == exp["name"]
         else:
             assert len(errors) == 1, rel
             assert errors[0]["message"] == exp["message"], rel
