@@ -47,8 +47,8 @@ class Principal:
     def cache_class(self) -> str:
         """Cache key part: admin | viewer | kiosk:<screen id> (D1: admin and viewer data are
         identical; the key is kept so scoped permissions only refines it)."""
-        if self.is_kiosk:
-            return f"kiosk:{self.screen_id}"
+        if self.is_kiosk:  # + what the screen's data depends on, so an edit is never stale
+            return f"kiosk:{self.screen_id}:{self.scope_group_id}:{int(self.show_addresses)}"
         return "admin" if self.is_admin else "viewer"
 
     # ------------------------------------------------------------ scope filter

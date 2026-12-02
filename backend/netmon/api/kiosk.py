@@ -3,7 +3,12 @@
 Management `/api/kiosk-screens*` (admin; 409 while `noc` is OFF). Kiosk access
 `GET /api/kiosk/view` and WS `/ws/kiosk` use no session: the screen token (header
 `X-Netmon-Kiosk` / first WS message) plus the screen's allowed sources; every failure is
-`404 not_found` (no oracle), 30 failures per IP per 5 min → 429."""
+`404 not_found` (no oracle), 30 failures per IP per 5 min → 429.
+
+[dash-D1] A screen may show a rotation of dashboards (`dashboards`, `rotation_s`; written only
+while the feature `dashboards` is ON, else 409 feature_disabled). With rotation rows and the
+feature ON the view carries `rotation` / `dashboard` (the kiosk principal) and the fixed widget
+keys are null; otherwise the two keys are null and the rest is today's view."""
 
 from __future__ import annotations
 
@@ -21,10 +26,11 @@ from sqlalchemy.exc import IntegrityError
 from netmon import kiosk
 from netmon.api.deps import DB, RT, Admin, Audit, client_ip, feature_on
 from netmon.api.errors import ApiError, error_response, not_found
+from netmon.kiosk import rotation as kiosk_rotation
 from netmon.kiosk.hub import KioskHub
 from netmon.kiosk.view import build_view
 from netmon.services import audit, settings_p3c
-from netmon.services.features import require
+from netmon.services.features import feature_error, require
 from netmon.services.serialize import iso
 
 log = logging.getLogger("netmon.api.kiosk")
@@ -34,7 +40,7 @@ AUTH_TIMEOUT_S = 5.0
 COLUMNS = (
     "k.id, k.name, k.enabled, k.token_hash, k.token_prefix, k.allowed_sources, "
     "k.scope_group_id, g.name AS scope_group_name, k.widgets, k.language, k.show_addresses, "
-    "k.refresh_s, k.last_seen_at, k.last_seen_ip, k.created_at, k.updated_at"
+    "k.refresh_s, k.last_seen_at, k.last_seen_ip, k.created_at, k.updated_at, k.rotation_s"
 )
 FROM = "FROM kiosk_screens k LEFT JOIN groups g ON g.id = k.scope_group_id"
 KioskWidget = Literal["summary", "down_devices", "problems", "recent_alerts", "map", "group_tiles"]
@@ -55,7 +61,7 @@ def _limiter(request_or_ws: Any) -> kiosk.FailureLimiter:
     return lim
 
 
-def screen_out(r: Any) -> dict[str, Any]:
+def screen_out(r: Any, rotation: list[Any] | None = None) -> dict[str, Any]:
     return {
         "id": r.id,
         "name": r.name,
@@ -72,7 +78,18 @@ def screen_out(r: Any) -> dict[str, Any]:
         "last_seen_ip": r.last_seen_ip,
         "created_at": iso(r.created_at),
         "updated_at": iso(r.updated_at),
+        # [dash-D1] the rotation (stored rows; data kept while the feature is OFF)
+        "dashboards": kiosk_rotation.dashboards_out(rotation or []),
+        "rotation_s": r.rotation_s,
     }
+
+
+class RotationItemIn(BaseModel):
+    """[dash-D1] One step of a kiosk rotation."""
+
+    model_config = ConfigDict(extra="forbid")
+    dashboard_id: int = Field(ge=1)
+    dwell_s: int | None = Field(default=None, ge=10, le=3600)
 
 
 class ScreenIn(BaseModel):
@@ -86,6 +103,8 @@ class ScreenIn(BaseModel):
     language: Literal["en", "he"] | None = None
     show_addresses: bool | None = None
     refresh_s: int | None = Field(default=None, ge=10, le=300)
+    dashboards: list[RotationItemIn] | None = None  # [dash-D1]
+    rotation_s: int | None = Field(default=None, ge=10, le=3600)  # [dash-D1]
 
     @field_validator("name")
     @classmethod
@@ -161,16 +180,72 @@ def _manage(rt: Any) -> None:
     require(rt, "noc")
 
 
+async def _out(session: Any, sid: int) -> dict[str, Any]:
+    row = await _get(session, sid)
+    rot = await kiosk_rotation.rotation_of(session, [sid])
+    return screen_out(row, rot.get(sid))
+
+
+async def _rotation_in(
+    rt: Any, session: Any, admin: Any, body: ScreenIn
+) -> list[tuple[int, int | None]] | None:
+    """[dash-D1] The checked `dashboards` list of a POST / PATCH (None: not sent). The keys
+    `dashboards` / `rotation_s` need the feature ON; each dashboard must be visible to the
+    acting admin; at most `kiosk_rotation_max`."""
+    sent = {"dashboards", "rotation_s"} & body.model_fields_set
+    if not sent:
+        return None
+    if not feature_on(rt, "dashboards"):
+        raise feature_error("dashboards")
+    if body.dashboards is None:
+        return None
+    from netmon.dashboards import access, store
+
+    limits = await store.load_limits(session)
+    if len(body.dashboards) > limits["kiosk_rotation_max"]:
+        msg = f"At most {limits['kiosk_rotation_max']} dashboards (setting kiosk_rotation_max)"
+        raise ApiError(
+            422,
+            "validation_error",
+            msg,
+            [{"loc": ["body", "dashboards"], "msg": msg, "code": "invalid_value"}],
+        )
+    viewer = await access.viewer_of(session, admin)
+    for i, item in enumerate(body.dashboards):
+        row = await store.get_row(session, item.dashboard_id)
+        if row is None or not access.can_view(viewer, row):
+            raise ApiError(
+                422,
+                "validation_error",
+                "Unknown dashboard",
+                [
+                    {
+                        "loc": ["body", "dashboards", i, "dashboard_id"],
+                        "msg": "Unknown dashboard",
+                        "code": "invalid_value",
+                    }
+                ],
+            )
+    return [(i.dashboard_id, i.dwell_s) for i in body.dashboards]
+
+
+async def _rotation_names(session: Any, sid: int) -> list[str]:
+    rot = await kiosk_rotation.rotation_of(session, [sid])
+    return [r.name for r in rot.get(sid, [])]
+
+
 @router.get("/api/kiosk-screens")
 async def list_screens(_: Admin, rt: RT, session: DB) -> dict:
     _manage(rt)
     rows = (await session.execute(text(f"SELECT {COLUMNS} {FROM} ORDER BY lower(k.name)"))).all()
-    return {"items": [screen_out(r) for r in rows]}
+    rot = await kiosk_rotation.rotation_of(session, [r.id for r in rows])
+    return {"items": [screen_out(r, rot.get(r.id)) for r in rows]}
 
 
 @router.post("/api/kiosk-screens", status_code=201)
-async def create_screen(body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+async def create_screen(body: ScreenIn, admin: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     _manage(rt)
+    rotation = await _rotation_in(rt, session, admin, body)  # [dash-D1]
     errs = []
     if not body.name:
         errs.append({"loc": ["body", "name"], "msg": "name is required"})
@@ -192,6 +267,7 @@ async def create_screen(body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audi
         "language": body.language or "en",
         "show_addresses": bool(body.show_addresses),
         "refresh_s": body.refresh_s or 30,
+        "rotation_s": body.rotation_s or 30,  # [dash-D1]
     }
     try:
         sid = (
@@ -199,9 +275,9 @@ async def create_screen(body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audi
                 text(
                     "INSERT INTO kiosk_screens (name, enabled, token_hash, token_prefix, "
                     "allowed_sources, scope_group_id, widgets, language, show_addresses, "
-                    "refresh_s) VALUES (:name, :enabled, :h, :p, :allowed_sources, "
-                    ":scope_group_id, :widgets, :language, :show_addresses, :refresh_s) "
-                    "RETURNING id"
+                    "refresh_s, rotation_s) VALUES (:name, :enabled, :h, :p, :allowed_sources, "
+                    ":scope_group_id, :widgets, :language, :show_addresses, :refresh_s, "
+                    ":rotation_s) RETURNING id"
                 ),
                 {**values, "h": kiosk.token_hash(token), "p": kiosk.token_prefix(token)},
             )
@@ -211,6 +287,8 @@ async def create_screen(body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audi
         raise ApiError(
             409, "conflict", "A kiosk screen with this name already exists", [{"field": "name"}]
         ) from None
+    if rotation:
+        await kiosk_rotation.write_rotation(session, sid, rotation)
     await audit.record(
         session,
         ctx,
@@ -221,22 +299,28 @@ async def create_screen(body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audi
     await session.commit()
     rt.config_changed("kiosk_screen", sid, "created")
     base = await settings_p3c.public_base_url(session)
-    return {"token": token, "url": _url(base, token), "item": screen_out(await _get(session, sid))}
+    return {"token": token, "url": _url(base, token), "item": await _out(session, sid)}
 
 
 @router.patch("/api/kiosk-screens/{sid}")
-async def patch_screen(sid: int, body: ScreenIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+async def patch_screen(
+    sid: int, body: ScreenIn, admin: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict:
     _manage(rt)
     row = await _get(session, sid)
+    rotation = await _rotation_in(rt, session, admin, body)  # [dash-D1]
     before = {k: getattr(row, k) for k in _audit_values({}).keys()}
     before["allowed_sources"] = list(row.allowed_sources or [])
     before["widgets"] = list(row.widgets or [])
     after = dict(before)
     for k in body.model_fields_set:
         v = getattr(body, k)
+        if k in ("dashboards", "rotation_s"):
+            continue
         if v is None and k != "scope_group_id":
             continue
         after[k] = v
+    rot_before = {"rotation_s": row.rotation_s, "dashboards": await _rotation_names(session, sid)}
     await _check_group(session, after["scope_group_id"])
     try:
         await session.execute(
@@ -254,6 +338,20 @@ async def patch_screen(sid: int, body: ScreenIn, _: Admin, rt: RT, session: DB, 
             409, "conflict", "A kiosk screen with this name already exists", [{"field": "name"}]
         ) from None
     changes = audit.diff(before, after)
+    if "rotation_s" in body.model_fields_set and body.rotation_s is not None:
+        await session.execute(
+            text("UPDATE kiosk_screens SET rotation_s = :r WHERE id = :i"),
+            {"r": body.rotation_s, "i": sid},
+        )
+    if rotation is not None:
+        await kiosk_rotation.write_rotation(session, sid, rotation)
+    rot_after = {
+        "rotation_s": body.rotation_s
+        if "rotation_s" in body.model_fields_set and body.rotation_s is not None
+        else row.rotation_s,
+        "dashboards": await _rotation_names(session, sid),
+    }
+    changes = {**changes, **audit.diff(rot_before, rot_after)}
     if changes:
         await audit.record(
             session,
@@ -269,7 +367,7 @@ async def patch_screen(sid: int, body: ScreenIn, _: Admin, rt: RT, session: DB, 
         await hub.close_screen(sid)
     else:
         await hub.refresh(sid)
-    return screen_out(await _get(session, sid))
+    return await _out(session, sid)
 
 
 @router.post("/api/kiosk-screens/{sid}/regenerate")
@@ -291,7 +389,7 @@ async def regenerate(sid: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> dic
     await _hub(rt).close_screen(sid)
     rt.config_changed("kiosk_screen", sid, "updated")
     base = await settings_p3c.public_base_url(session)
-    return {"token": token, "url": _url(base, token), "item": screen_out(await _get(session, sid))}
+    return {"token": token, "url": _url(base, token), "item": await _out(session, sid)}
 
 
 @router.delete("/api/kiosk-screens/{sid}", status_code=204)
@@ -364,9 +462,41 @@ async def kiosk_view(request: Request, rt: RT, session: DB) -> Response:
         lim.fail(ip, reason)
         log.info("Kiosk request refused (%s) from %s", reason, ip)
         return _not_found()
-    view = await build_view(rt, session, row)
+    view = await _view(rt, session, row, request.query_params.get("step"))
     await _seen(rt, session, row, ip)
     return JSONResponse(view, headers={"Cache-Control": "no-store"})
+
+
+async def _view(rt: Any, session: Any, row: Any, step_q: str | None) -> dict[str, Any]:
+    """`KioskView`: today's view plus [dash-D1] `rotation` / `dashboard` (null without rotation
+    rows or while the feature `dashboards` is OFF)."""
+    rows: list[Any] = []
+    if feature_on(rt, "dashboards"):
+        rows = (await kiosk_rotation.rotation_of(session, [row.id])).get(row.id, [])
+    if not rows:
+        view = await build_view(rt, session, row)
+        view["rotation"] = None
+        view["dashboard"] = None
+        return view
+    try:
+        step = max(0, int(step_q)) if step_q is not None else 0
+    except ValueError:
+        step = 0
+    view = await build_view(rt, session, _NoWidgets(row))
+    view["screen"]["widgets"] = list(row.widgets or [])
+    view.update(await kiosk_rotation.rotation_view(rt, session, row, rows, step))
+    return view
+
+
+class _NoWidgets:
+    """A screen row seen without its fixed widgets (they are not shown during a rotation)."""
+
+    def __init__(self, row: Any) -> None:
+        self._row = row
+        self.widgets: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._row, name)
 
 
 @router.websocket("/ws/kiosk")

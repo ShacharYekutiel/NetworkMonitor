@@ -329,3 +329,95 @@ def revision_out(row: Any, *, with_definition: bool) -> dict[str, Any]:
     if with_definition:
         out["definition"] = row.definition
     return out
+
+
+# ---------------------------------------------------------------- user deletion
+async def user_delete_dashboards(
+    session: AsyncSession,
+    rt: Any,
+    actx: Any,
+    user: Any,
+    choice: str | None,
+    to_user_id: int | None,
+    to_team_id: int | None,
+) -> None:
+    """[dash-D1] The dashboards choice of `DELETE /api/users/{id}` (api.md § User and team
+    deletion). A user without personal dashboards: nothing (the request is today's). Otherwise
+    `choice` is required: `delete` (they go with the user, by cascade) or `transfer` to a user
+    (his personal dashboards; his limit is not enforced) or a team (team dashboards, creator
+    NULL; feature `user_teams` ON). Audit `dashboard.transfer` per dashboard. Raises ApiError."""
+    from netmon.api.errors import ApiError
+    from netmon.services import audit
+    from netmon.services.features import feature_error
+
+    rows = (
+        await session.execute(
+            text("SELECT id, name FROM dashboards WHERE owner_user_id = :u ORDER BY id FOR UPDATE"),
+            {"u": user.id},
+        )
+    ).all()
+    if not rows:
+        return
+    if choice is None:
+        raise ApiError(
+            409,
+            "user_has_dashboards",
+            f"The user owns {len(rows)} dashboards: delete them or give them to someone",
+            [{"count": len(rows)}],
+        )
+    if choice == "delete":
+        return
+
+    def invalid(field: str, msg: str) -> ApiError:
+        return ApiError(
+            422,
+            "validation_error",
+            msg,
+            [{"loc": ["query", field], "msg": msg, "code": "invalid_value"}],
+        )
+
+    if (to_user_id is None) == (to_team_id is None):
+        raise invalid("to_user_id", "give exactly one of to_user_id and to_team_id")
+    if to_user_id is not None:
+        target = (
+            await session.execute(
+                text("SELECT id, username FROM users WHERE id = :i"), {"i": to_user_id}
+            )
+        ).first()
+        if target is None or target.id == user.id:
+            raise invalid("to_user_id", "no such user")
+        await session.execute(
+            text(
+                "UPDATE dashboards SET owner_user_id = :t, updated_at = now() "
+                "WHERE owner_user_id = :u"
+            ),
+            {"t": target.id, "u": user.id},
+        )
+        to = {"kind": "user", "id": target.id, "name": target.username}
+    else:
+        if not bool(rt.features.enabled("user_teams")):
+            raise feature_error("user_teams")
+        team = (
+            await session.execute(
+                text("SELECT id, name FROM teams WHERE id = :i"), {"i": to_team_id}
+            )
+        ).first()
+        if team is None:
+            raise invalid("to_team_id", "no such team")
+        await session.execute(
+            text(
+                "UPDATE dashboards SET owner_user_id = NULL, team_id = :t, created_by = NULL, "
+                "team_can_edit = false, updated_at = now() WHERE owner_user_id = :u"
+            ),
+            {"t": team.id, "u": user.id},
+        )
+        to = {"kind": "team", "id": team.id, "name": team.name}
+    src = {"kind": "user", "id": user.id, "name": user.username}
+    for r in rows:
+        await audit.record(
+            session,
+            actx,
+            "dashboard.transfer",
+            audit.entity("dashboard", r.id, r.name),
+            {"owner": [src, to]},
+        )

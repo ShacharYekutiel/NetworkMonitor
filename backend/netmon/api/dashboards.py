@@ -158,6 +158,13 @@ def _entity(row: Any, name: str | None = None) -> audit.Entity:
     return audit.entity("dashboard", row.id, name or row.name)
 
 
+def _kiosk_refresh(rt: Any, screen_ids: list[int]) -> None:
+    """`kiosk.refresh` (debounced) for the kiosk screens whose rotation shows the dashboard."""
+    hub = getattr(rt, "kiosk", None)
+    if hub is not None and screen_ids:
+        hub.refresh_screens(screen_ids)
+
+
 def _notify(rt: Any, users: set[int], dashboard_id: int, action: str) -> None:
     if users:
         rt.hub.send_to_users(
@@ -297,9 +304,11 @@ async def _save(
             session, actx, "dashboard.restore", _entity(row, name), {"revision": [None, restore_of]}
         )
     users = await access.recipients(session, row) if saved else set()
+    screens = [s["id"] for s in await store.kiosk_screens(session, dashboard_id)] if saved else []
     out = await _dashboard_out(session, viewer, dashboard_id)
     await session.commit()
     _notify(rt, users, dashboard_id, "updated")
+    _kiosk_refresh(rt, screens)
     response.headers["ETag"] = f'"{out["revision"]}"'
     return out
 
@@ -413,9 +422,11 @@ async def patch_dashboard(
         await store.set_flags(session, dashboard_id, **updates)
     after = await store.get_row(session, dashboard_id)
     users = before_users | await access.recipients(session, after) if updates else set()
+    screens = [s["id"] for s in await store.kiosk_screens(session, dashboard_id)] if updates else []
     out = await _dashboard_out(session, viewer, dashboard_id)
     await session.commit()
     _notify(rt, users, dashboard_id, "updated")
+    _kiosk_refresh(rt, screens)
     return out
 
 
@@ -448,6 +459,7 @@ async def delete_dashboard(
     await audit.record(session, actx, "dashboard.delete", _entity(row))
     await session.commit()
     _notify(rt, users, dashboard_id, "deleted")
+    _kiosk_refresh(rt, [s["id"] for s in screens])
     return Response(status_code=204)
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
@@ -696,7 +696,16 @@ async def patch_user(
 
 
 @router.delete("/api/users/{user_id}", status_code=204)
-async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
+async def delete_user(
+    user_id: int,
+    me_: Admin,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+    dashboards: Literal["delete", "transfer"] | None = None,  # [dash-D1]
+    to_user_id: int | None = None,
+    to_team_id: int | None = None,
+) -> Response:
     user = await session.get(User, user_id)
     if user is None:
         raise not_found("User")
@@ -704,6 +713,10 @@ async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit)
         raise ApiError(409, "last_admin", "You may not delete yourself")
     if _is_active_local_admin(user) and await _active_local_admins(session) <= 1:
         raise ApiError(409, "last_admin", "Cannot delete the last local admin")
+    # [dash-D1] personal dashboards: 409 user_has_dashboards without a choice (none: unchanged)
+    from netmon.dashboards.store import user_delete_dashboards
+
+    await user_delete_dashboards(session, rt, ctx, user, dashboards, to_user_id, to_team_id)
     await audit.record(
         session, ctx, "user.delete", _user_entity(user), audit.deleted(_user_values(user))
     )

@@ -638,7 +638,7 @@ def test_principal_cache_class_and_kiosk_scope() -> None:
     assert user.allowed_groups(inv) is None and user.sees_sensor(inv, 101)
     assert user.address("10.0.0.1") == "10.0.0.1"
     k = Principal.for_kiosk(5, 1, show_addresses=False)
-    assert k.cache_class == "kiosk:5" and k.is_kiosk
+    assert k.cache_class == "kiosk:5:1:0" and k.is_kiosk
     assert k.allowed_groups(inv) == {1, 2}
     assert k.sees_sensor(inv, 100) and not k.sees_sensor(inv, 101) and not k.sees_sensor(inv, 9)
     assert k.sees_group(inv, 2) and not k.sees_group(inv, 3) and not k.sees_device(inv, 11)
