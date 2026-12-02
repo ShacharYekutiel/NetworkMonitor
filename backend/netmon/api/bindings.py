@@ -468,3 +468,204 @@ async def probe_version(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[
     rt.config_changed("binding", b.id, "updated")
     svc.collector_changed(rt, b.id)
     return out
+
+
+# ---------------------------------------------------------------- [IT-X20] bindings by template
+LIST_LIMIT_DEFAULT = 50
+LIST_IDS_MAX = 100
+
+_LIST_SELECT = """
+SELECT b.id, b.device_id, d.name AS device_name, d.host AS device_host, b.template_id,
+       b.template_version, b.instance_key, b.state, b.version_status,
+       b.resolved -> 'template' -> 'name' AS template_name,
+       b.resolved #>> '{template,requires,feature}' AS feature, lower(d.name) AS sort_name
+FROM template_bindings b JOIN devices d ON d.id = b.device_id
+"""
+_SUBTREE = """
+WITH RECURSIVE sub(id) AS (
+    SELECT id FROM groups WHERE id = :group_id
+    UNION ALL
+    SELECT g.id FROM groups g JOIN sub ON g.parent_id = sub.id
+)
+"""
+
+
+def _like(q: str) -> str:
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def _filters_digest(filters: dict[str, Any]) -> str:
+    import hashlib
+    import json
+
+    raw = json.dumps(filters, sort_keys=True, default=str).encode()
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _encode_cursor(digest: str, row: Any) -> str:
+    import base64
+    import json
+
+    key = [digest, row.sort_name, row.template_id, row.instance_key, int(row.id)]
+    return base64.urlsafe_b64encode(json.dumps(key).encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str | None, digest: str) -> tuple[str, str, str, int] | None:
+    """The keyset position, or None (first page) for a missing, malformed or other-filters
+    cursor (api.md: "a cursor made for other filters -> the first page")."""
+    import base64
+    import json
+
+    if not cursor:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        d, name, tid, key, bid = json.loads(raw)
+        if d != digest:
+            return None
+        return str(name), str(tid), str(key), int(bid)
+    except (ValueError, TypeError):
+        return None
+
+
+def _parse_ids(raw: str | None) -> list[int] | None:
+    if raw is None:
+        return None
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    if (
+        not parts
+        or len(parts) > LIST_IDS_MAX
+        or not all(p.isdigit() and len(p) <= 18 for p in parts)
+    ):
+        raise validation_error(
+            ["query", "ids"], f"comma-separated binding ids, at most {LIST_IDS_MAX}"
+        )
+    return sorted({int(p) for p in parts})
+
+
+@router.get("/api/bindings")
+async def list_all_bindings(
+    user: Viewer,
+    rt: RT,
+    session: DB,
+    template: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    group_id: Annotated[int | None, Query()] = None,
+    device_id: Annotated[int | None, Query()] = None,
+    ids: Annotated[str | None, Query(max_length=2000)] = None,
+    state: Annotated[Literal["active", "paused"] | None, Query()] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    cursor: Annotated[str | None, Query(max_length=4096)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = LIST_LIMIT_DEFAULT,
+) -> dict[str, Any]:
+    """api.md "`GET /api/bindings` — bindings by template" (IT-X20): every binding whose device
+    the caller can see, filtered (AND), ordered by device name (case-insensitive), template id,
+    instance key, id; keyset paging; `total` under the filters. Two statements per page (the
+    page and the count; one more to check a `group_id`), whatever the page size."""
+    from sqlalchemy import text as sql_text
+
+    from netmon.dashboards.data.principal import Principal
+    from netmon.dashboards.transfer import Infra
+    from netmon.schemas.infra import BindingListItem
+    from netmon.templates import registry
+
+    svc.require_infra(rt)
+    id_list = _parse_ids(ids)
+    if group_id is not None:
+        found = (
+            await session.execute(sql_text("SELECT 1 FROM groups WHERE id = :g"), {"g": group_id})
+        ).first()
+        if found is None:
+            raise ApiError(404, "not_found", "Group not found")
+    where: list[str] = []
+    params: dict[str, Any] = {}
+    # visibility (the rule of GET /api/views): a signed-in user sees every device today; a
+    # principal with a group scope narrows the list here, with no client change
+    allowed = Principal.for_user(user).allowed_groups(None)
+    if allowed is not None:
+        where.append("d.group_id = ANY(:allowed)")
+        params["allowed"] = sorted(allowed)
+    if template is not None:
+        where.append("b.template_id = :template")
+        params["template"] = template
+    if group_id is not None:
+        where.append("d.group_id IN (SELECT id FROM sub)")
+        params["group_id"] = group_id
+    if device_id is not None:
+        where.append("b.device_id = :device_id")
+        params["device_id"] = device_id
+    if id_list is not None:
+        where.append("b.id = ANY(:ids)")
+        params["ids"] = id_list
+    if state is not None:
+        where.append("b.state = :state")
+        params["state"] = state
+    if q:
+        where.append(
+            "(d.name ILIKE :q ESCAPE '\\' OR coalesce(d.host, '') ILIKE :q ESCAPE '\\' "
+            "OR b.instance_key ILIKE :q ESCAPE '\\')"
+        )
+        params["q"] = _like(q)
+    digest = _filters_digest(
+        {"t": template, "g": group_id, "d": device_id, "i": id_list, "s": state, "q": q or ""}
+    )
+    prefix = _SUBTREE if group_id is not None else ""
+    cond = " AND ".join(where) or "TRUE"
+    total = int(
+        await session.scalar(
+            sql_text(
+                f"{prefix}SELECT count(*) FROM template_bindings b "  # noqa: S608 - fixed clauses
+                f"JOIN devices d ON d.id = b.device_id WHERE {cond}"
+            ),
+            params,
+        )
+        or 0
+    )
+    pos = _decode_cursor(cursor, digest)
+    page_cond = cond
+    page_params = {**params, "lim": limit + 1}
+    if pos is not None:
+        page_cond += (
+            " AND (lower(d.name), b.template_id, b.instance_key, b.id) > (:c1, :c2, :c3, :c4)"
+        )
+        page_params.update(c1=pos[0], c2=pos[1], c3=pos[2], c4=pos[3])
+    rows = (
+        await session.execute(
+            sql_text(
+                f"{prefix}{_LIST_SELECT} WHERE {page_cond} "  # noqa: S608 - fixed clauses
+                "ORDER BY lower(d.name), b.template_id, b.instance_key, b.id LIMIT :lim"
+            ),
+            page_params,
+        )
+    ).all()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    lang = user.language if user.language in ("en", "he") else "en"
+    infra = Infra(templates=registry.current().service_by_id, lang=lang)
+    items = []
+    for r in rows:
+        tname = r.template_name if isinstance(r.template_name, dict) else {}
+        label = f"{r.device_name} / {infra.template_name(r.template_id)}"
+        if r.instance_key:
+            label += f" ({r.instance_key})"
+        items.append(
+            BindingListItem(
+                id=r.id,
+                device={"id": r.device_id, "name": r.device_name, "host": r.device_host or ""},
+                template_id=r.template_id,
+                template_name={
+                    "en": str(tname.get("en") or r.template_id),
+                    "he": str(tname.get("he") or tname.get("en") or r.template_id),
+                },
+                template_version=r.template_version,
+                instance_key=r.instance_key,
+                state=r.state,
+                feature_on=bool(r.feature) and bool(rt.features.enabled(r.feature)),
+                version_status=r.version_status,
+                label=label,
+            ).model_dump()
+        )
+    return {
+        "items": items,
+        "total": total,
+        "next_cursor": _encode_cursor(digest, rows[-1]) if more and rows else None,
+    }

@@ -50,3 +50,24 @@ class TemplateDashboardCopy(_In):
     name: str | None = None
     owner: OwnerIn = Field(default_factory=lambda: OwnerIn(kind="personal"))
     team_can_edit: bool = False
+
+
+class BindingListDevice(BaseModel):
+    id: int
+    name: str
+    host: str
+
+
+class BindingListItem(BaseModel):
+    """[infra-F0] IT-X20: one item of `GET /api/bindings` (api.md `BindingListItem`)."""
+
+    id: int
+    device: BindingListDevice
+    template_id: str
+    template_name: dict[str, str]
+    template_version: int
+    instance_key: str
+    state: Literal["active", "paused"]
+    feature_on: bool
+    version_status: str | None
+    label: str
