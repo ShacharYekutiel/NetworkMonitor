@@ -63,7 +63,7 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 | Component | Module | Responsibility |
 |---|---|---|
 | API | `netmon.api.*` | REST endpoints per [api.md](api.md); auth dependency; error envelope |
-| RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. |
+| RealtimeHub | `netmon.realtime.hub` | Keeps the set of connected WebSockets and broadcasts JSON messages. In-memory only. **[ws-burst]** One bounded outbox and sender task per socket: state frames of one entity are coalesced (latest wins), an overflow drops the waiting state frames and queues one `resync` instead of closing the socket, a send without progress for `ws_send_timeout_s` closes it (1008). Rules: [api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync). |
 | Scheduler | `netmon.poller.scheduler` | Holds every enabled sensor in a min-heap keyed by `next_run`. Bounded concurrency through `asyncio.Semaphore(NETMON_MAX_CONCURRENT_CHECKS)`. |
 | Check plugins | `netmon.poller.checks.<type>` | One module per sensor type: `async def run(ctx) -> CheckResult`. A plugin never blocks the loop. Blocking libraries go through `asyncio.to_thread`. |
 | ResultProcessor | `netmon.poller.processor` | Evaluates thresholds, writes `measurements`, updates `sensors` / `sensor_channels`, and emits a status change when the status differs. |

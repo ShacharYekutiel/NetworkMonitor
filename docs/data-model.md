@@ -6399,3 +6399,16 @@ No schema change, no migration (the setting's code default applies to new and up
   sensor endpoints do.
 - **Audit `reason`**: `port_marked_important` (`sensor.create`, `sensor.update`), `port_mark_removed`
   (`sensor.delete`).
+
+## [ws-burst] WebSocket outbox settings
+
+No table, no migration: two settings keys (rows of `settings`, code defaults until saved), read at startup and
+applied by `PUT /api/settings` at once, also to open sockets (`netmon.realtime.hub.Hub.configure`). Behaviour:
+[api.md § Outbox, coalescing and `resync`](api.md#ws-burst-outbox-coalescing-and-resync).
+
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `ws_queue_max_frames` | int 100–100000 | `1000` | frames that may wait for one socket (the former fixed queue size). One more → the waiting coalescable frames (and, if still full, the waiting events) are dropped and one `resync` is queued; the socket stays open. Reason: memory per open screen is bounded (at most this many frames + one `resync`) whatever the burst. Below 100 a normal poll burst would resync all the time |
+| `ws_send_timeout_s` | int 5–600 | `30` | a send to one socket without progress for this long closes it with 1008 (the client reconnects and refetches). Reason: a client that stopped reading must not keep its outbox and a sender task forever; uvicorn's own ping (30 s) catches dead connections, this catches live ones that do not read |
+
+Not stored: the outbox itself (in memory, per socket, lost on restart like the sockets).

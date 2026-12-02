@@ -591,6 +591,7 @@ The `Settings` shape:
 | **[2a]** `discovery.result` | see below | **Admins only** |
 | **[2a]** `discovery.finished` | see below | **Admins only** |
 | `pong` | `{}` | Reply to the client's `ping` |
+| **[ws-burst]** `resync` | `{"reason":"overflow","dropped":512}` | Frames for this socket were dropped (see [Outbox, coalescing and `resync`](#ws-burst-outbox-coalescing-and-resync)). The client refetches everything it shows. Only to the socket concerned |
 
 **Client → server:** `{"type":"ping"}`. Anything else is ignored.
 
@@ -599,7 +600,48 @@ The `Settings` shape:
 - The server sends WS ping frames every 30 s.
 - On close the client reconnects with backoff (1 s, 2 s, 5 s, then 10 s max), except after 4401, which sends it
   to login.
-- After a reconnect the client refetches `/api/tree` and `/api/dashboard`.
+- After a reconnect the client refetches `/api/tree` and `/api/dashboard`. **[ws-burst]** It refetches every
+  live query it shows (tree, dashboard, devices, sensors, events, incidents, logs, …), as on `resync`.
+
+#### [ws-burst] Outbox, coalescing and `resync`
+
+Improvement of existing behaviour (no toggle). Every socket has its own outbox: frames wait there until the
+socket has taken the previous one. Before, a socket with 1 000 waiting frames was closed with **1008** — frames
+broadcast in one event-loop tick cannot drain, so a dependency cascade of more than 500 child sensors (one
+`sensor.update` and one `event.created` each) closed every open screen.
+
+- **Coalescing.** These frame types carry the whole latest state of one entity; while a frame of the same type
+  and entity still waits in the outbox, a new one **replaces it in place** (latest wins; the frame keeps the
+  position of the first one, so the order across different entities is kept):
+
+  | type | entity key | why it may be coalesced |
+  |---|---|---|
+  | `sensor.update` | `data.id` | full status, message, last check and channel values. `status_changed` stays `true` (with that frame's `ts`) when the later frame did not change the status again |
+  | `device.status`, `group.status` | `data.id` | full rollup status and counts |
+  | `sensor.severity` | `data.id` | the current severity |
+  | `sensor.pending` | `data.id` | the current pending notification (or `null`) |
+  | `device_incident.updated` | `data.id` | the whole incident; clients refetch it anyway |
+  | `config_backup.update` | `data.device_id` | the device's whole backup status |
+  | `discovery.progress` | `data.scan_id` | absolute counters of the scan |
+
+  Every other frame is an event in itself and is never coalesced or reordered: `event.created`, `event.updated`,
+  `sensor.ack` (an acknowledge is an action of a person), `config.changed`, `maintenance.changed` (entered / left
+  lists), `topology.*`, `ports.updated`, `discovery.result` / `discovery.finished`, the `*.batch` / `syslog.repeats`
+  log frames, `assistant.*`, `notification_log.created`, the replies (`hello`, `pong`, `subscribed`) and the rest.
+- **Bound.** At most `ws_queue_max_frames` (setting, default 1 000) frames wait per socket. When one more does
+  not fit, the socket is **not** closed: the waiting coalescable frames are dropped; if the events left would
+  still fill the outbox they are dropped as well; then one `resync` frame is queued behind what is kept, and the
+  new frame after it. A socket never has more than one `resync` waiting, and never more than
+  `ws_queue_max_frames` + 1 frames. Nothing is dropped without a `resync` arriving after it.
+- **`resync` on the client:** refetch every live query it shows (not one-off probes, previews or searches the user
+  ran), mark the view as catching up ("Catching up…" next to the connection state) until the refetch is done. A
+  burst of `resync` frames costs at most one refetch plus one more. Frames after the `resync` are applied as
+  usual. A client that does not know `resync` ignores it (older clients: the next reconnect refetches).
+- **Stuck consumer.** A send to one socket that makes no progress for `ws_send_timeout_s` (setting, default
+  30 s) closes that socket with **1008**; the client reconnects (back-off above) and refetches.
+- Routing is unchanged: a frame reaches exactly the sockets it reached before (admin-only, per user, topics).
+  `resync` goes only to the socket whose outbox overflowed and carries no data of any entity.
+- Kiosk sockets (`/ws/kiosk`) have no outbox: they get the debounced `kiosk.refresh` as before.
 
 ---
 
@@ -4880,6 +4922,15 @@ known token instead (then it is not printed or written). Order: `409 setup_alrea
 | `ingest_dropped_sources_max` | int 0–10000 | `1000` | **[1.8.1]** at most this many dropped senders are recorded (anyone can send UDP from any spoofed address, so the list is bounded); the least recently seen is removed first; `0` = record none. Entries expire after the longer of `trap_retention_days` / `syslog_retention_days` without a message, and when the address becomes a device source. |
 | `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
 | `egress_allow_loopback_auto` | `{ "at": string; "targets": { "kind": "smtp" \| "ldap" \| "siem"; "host": string }[] } \| null` | `null` | **read-only** (ignored on PUT; admin-only like every key here): written by migration 0028 in the same step that turns `egress_allow_loopback` on — `at` = the upgrade time (ISO, UTC), one entry per target found on this server, `host` = `host:port` as configured (`[v6]:port`; user info stripped, never a secret). `null` on a new installation and on an upgrade that did not need it; cleared to `null` whenever an admin saves `egress_allow_loopback` (either value). The Security card shows the notice while it is set and the setting is on |
+
+### [ws-burst] Settings
+`GET /api/settings` returns, `PUT /api/settings` accepts (admin; out of range → `422 validation_error`). A change
+applies at once, also to open sockets. Semantics: [Outbox, coalescing and `resync`](#ws-burst-outbox-coalescing-and-resync).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `ws_queue_max_frames` | int 100–100000 | `1000` | frames that may wait for one WebSocket before the waiting state frames are replaced by one `resync`. Reason: memory per open screen stays bounded whatever the burst (≈ 1 000 × a few hundred bytes per socket by default) |
+| `ws_send_timeout_s` | int 5–600 | `30` | a send to one socket that makes no progress for this long closes it (1008). Reason: a client that stopped reading (sleeping laptop, dead network) must not hold its outbox forever |
 
 ### [1.8.1] Egress filter — **changed**
 The filter of [1.4.1] now also applies to the SMTP server, the Active Directory servers, the SIEM / syslog / trap
