@@ -421,7 +421,7 @@ test('6: webhook channel: URL and header values are write-only; empty fields kee
     const row = page.getByTestId('channel-row').filter({ hasText: name });
     await expect(row.getByTestId('channel-target')).toHaveText('127.0.0.1');
     await expect(row).not.toContainText('Secret181Token');
-    await expect(row).not.toContainText('s181-');
+    await expect(row).not.toContainText(path.split('?')[0]); // the URL path
     // edit: nothing stored is displayed; saved (hidden) + host
     await row.getByRole('button', { name: 'Edit' }).click();
     await expect(dlg.getByTestId('webhook-url')).toHaveValue('');
