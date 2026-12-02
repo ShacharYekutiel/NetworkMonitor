@@ -156,9 +156,12 @@ async def test_alert_rules_api_and_firing(
     )
     assert r.status_code == 201, r.text
     hook = r.json()
-    assert hook["config"] == {
-        "url": receiver.url,
+    assert hook["config"] == {  # [1.8.1] the URL is write-only
+        "url": None,
+        "url_set": True,
+        "url_host": "127.0.0.1",
         "headers": {},
+        "headers_set": False,
         "verify_tls": True,
         "timeout_s": 10,
     }
