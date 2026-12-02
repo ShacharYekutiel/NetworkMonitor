@@ -1123,6 +1123,12 @@ export type Settings = {
   reverse_dns: boolean;
   /** [1.4.1] webhook / Teams / HTTP-sensor targets on this server (loopback) are allowed */
   egress_allow_loopback?: boolean;
+  /**
+   * [1.8.1] PROPOSED, not yet in docs/api.md: set when the upgrade (migration 0028) turned
+   * egress_allow_loopback on because these targets are on this server; null / absent otherwise,
+   * and cleared once an admin saves egress_allow_loopback. Read-only.
+   */
+  egress_allow_loopback_auto?: EgressLoopbackAuto | null;
   /** [1.4.1] absolute lifetime of a login session, hours (1–720; AD / OIDC: at most 12) */
   session_max_age_h?: number;
   /** [1.4.1] failed logins per client address in 5 minutes, all user names; 0 = off */
@@ -2912,4 +2918,12 @@ export type ApiToken = {
   last_used_ip: string | null;
   revoked_at: string | null;
   state: ApiTokenState;
+};
+
+/** [1.8.1] PROPOSED (see Settings.egress_allow_loopback_auto) */
+export type EgressLoopbackAuto = {
+  /** when the upgrade turned the setting on (ISO) */
+  at: string;
+  /** the targets found on this server */
+  targets: { kind: 'smtp' | 'ldap' | 'siem'; host: string }[];
 };

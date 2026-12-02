@@ -7,7 +7,7 @@ import { cardAnchor } from '../../lib/settingsIndex';
 import { parseFrameAncestors, securitySettingsErrors } from '../../lib/security';
 import { useSaveSettings } from '../features/common';
 import { ShieldCheckIcon } from '../icons';
-import { Button, Card, ErrorBox, Field, Input, Switch, Textarea } from '../ui';
+import { Button, Card, ErrorBox, Field, Input, Notice, Switch, Textarea } from '../ui';
 
 export function SecurityCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -110,6 +110,23 @@ export function SecurityCard({ settings }: { settings: Settings }) {
             />
           </Field>
         </div>
+        {settings.egress_allow_loopback_auto && settings.egress_allow_loopback && (
+          // [1.8.1] the upgrade turned the switch on: say why, what it also allows, and that it can go off
+          <div data-testid="loopback-auto-notice">
+            <Notice tone="warning" className="text-sm">
+              <p className="m-0 font-medium">
+                {t('settings.security.loopbackAutoTitle', {
+                  targets: settings.egress_allow_loopback_auto.targets
+                    .map((x) =>
+                      t(`settings.security.loopbackAutoTarget.${x.kind}`, { host: x.host }),
+                    )
+                    .join(', '),
+                })}
+              </p>
+              <p className="m-0 mt-1 text-ink-muted">{t('settings.security.loopbackAutoHint')}</p>
+            </Notice>
+          </div>
+        )}
         {/* prototype .swrow: the text and its hint, the switch at the end */}
         <div className="flex items-start gap-3.5 rounded-lg" data-anchor="security-allow-loopback">
           <span className="grid flex-1 gap-0.5">

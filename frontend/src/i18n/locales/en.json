@@ -165,7 +165,7 @@
     "steps": "Setup steps",
     "title": "Welcome to NetworkMonitor",
     "token": "Setup token",
-    "tokenHint": "Proves that you have access to the server. It was printed once in the server log (docker logs, journalctl -u netmon or the Windows service log) and is also in the file setup-token in the data folder."
+    "tokenHint": "Proves that you have access to the server. It was printed once in the server log (docker logs, journalctl -u netmon or the Windows service log) and is also in the file setup-token in the data folder. If the installation preset it with NETMON_SETUP_TOKEN, use that value (nothing is printed then)."
   },
   "dashboard": {
     "title": "Dashboard",
@@ -535,7 +535,14 @@
       "frameAncestorsErr": "Each line must be an origin such as https://wall.example.com (scheme and host, optional port), at most 20.",
       "loginUserSlowdown": "Slow down logins for a user name after N failed attempts",
       "loginUserSlowdownHint": "Slow down logins for a user name after N failed attempts (0 = off). Counts failures for one user name from any address in 15 minutes; further attempts then wait their turn, 1 to 10 seconds each. It only slows down and never locks an account: the right password still signs in. Default 5.",
-      "loginUserSlowdownErr": "Enter 0–1000."
+      "loginUserSlowdownErr": "Enter 0–1000.",
+      "loopbackAutoTitle": "Turned on by the upgrade to 1.8.1, because {{targets}} is on this server.",
+      "loopbackAutoHint": "While it is on, webhooks, Teams channels and HTTP sensors can also reach this server's own addresses. If you do not need that, move the target off this server and turn the switch off; it is your choice.",
+      "loopbackAutoTarget": {
+        "smtp": "the mail server ({{host}})",
+        "ldap": "the Active Directory server ({{host}})",
+        "siem": "the SIEM target ({{host}})"
+      }
     },
     "timezone": "Time zone",
     "timezoneHint": "Used for weekly maintenance windows and the times in notifications.",

@@ -95,6 +95,34 @@ describe('[1.8.1] login slowdown setting', () => {
   });
 });
 
+describe('[1.8.1] loopback turned on by the upgrade (proposed egress_allow_loopback_auto)', () => {
+  it('names the target, says what else it allows and that it can be turned off; hidden without the flag', () => {
+    mockFetch((m, u) => authRoutes(m, u));
+    const auto = {
+      at: '2026-12-02T10:00:00Z',
+      targets: [{ kind: 'smtp' as const, host: 'localhost:25' }],
+    };
+    const { unmount } = render(
+      <Wrap>
+        <SecurityCard
+          settings={{ egress_allow_loopback: true, egress_allow_loopback_auto: auto } as Settings}
+        />
+      </Wrap>,
+    );
+    const n = screen.getByTestId('loopback-auto-notice');
+    expect(n).toHaveTextContent('because the mail server (localhost:25) is on this server');
+    expect(n).toHaveTextContent('HTTP sensors can also reach');
+    expect(n).toHaveTextContent('turn the switch off');
+    unmount();
+    render(
+      <Wrap>
+        <SecurityCard settings={{ egress_allow_loopback: true } as Settings} />
+      </Wrap>,
+    );
+    expect(screen.queryByTestId('loopback-auto-notice')).toBeNull();
+  });
+});
+
 describe('[1.8.1] setup token', () => {
   const setupRoutes = (required: boolean, answer: () => { status: number; body?: unknown }) =>
     mockFetch((m, u) => {
