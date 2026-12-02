@@ -619,6 +619,71 @@
       "pause": "Keep them, paused",
       "delete": "Delete them and their history",
       "confirm": "Unbind"
+    },
+    "tpl": {
+      "filter": {
+        "all": "All templates",
+        "service": "Service templates",
+        "label": "Templates to show"
+      },
+      "service": "Service template",
+      "maturity": {
+        "shipped": "Shipped",
+        "community": "Community (not verified)",
+        "user": "Your own"
+      },
+      "requires": "Needs: {{feature}}",
+      "appliesTo": "For",
+      "coverage": "Vendor support checked {{date}}",
+      "supported": "Supported versions",
+      "bound": "Bound to {{count}} devices",
+      "upgrades": "Update available for {{count}}",
+      "export": "Export",
+      "exportOf": "Export {{name}}",
+      "import": "Import",
+      "safety": {
+        "title": "Safety summary",
+        "kinds": "Query kinds",
+        "queries": "{{count}} queries",
+        "class": {
+          "R1": "R1 · structured read",
+          "R2": "R2 · sensitive read",
+          "X": "X · shipped command by reference"
+        },
+        "hosts": "Contacts only the device it is bound to",
+        "reads": "What it reads",
+        "byRef": "Shipped commands it uses",
+        "userSql": "{{count}} SQL statements written by a user (needs the user-SQL setting)",
+        "features": "Needs the features",
+        "warnings": "Warnings",
+        "overrides": "Replaces the built-in template with the same id"
+      },
+      "queries": {
+        "title": "Queries and version coverage",
+        "verified": "verified",
+        "notVerified": "not verified",
+        "anyVersion": "every version",
+        "when": "versions {{range}}"
+      },
+      "imp": {
+        "title": "Import a template",
+        "file": "Template file (.yaml, .yml or .json, up to 256 KiB)",
+        "tooBig": "The file is larger than 256 KiB.",
+        "checking": "Checking the file…",
+        "errors": "The file cannot be imported:",
+        "schema1": "A device template (schema 1): it has no safety summary and is saved as a user template.",
+        "existsUser": "A user template with this id already exists.",
+        "existsBuiltin": "A built-in template has this id: saving overrides it.",
+        "replace": "Replace it",
+        "save": "Save template",
+        "saved": "Template saved",
+        "stale": "The file changed after the check — check it again.",
+        "needReplace": "Tick “Replace it” to overwrite the existing template.",
+        "off": "Turn on an infrastructure area in Settings › Features to import templates.",
+        "again": "Check again",
+        "cancel": "Cancel",
+        "at": "at"
+      }
     }
   }
 }

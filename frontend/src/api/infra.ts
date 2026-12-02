@@ -1,6 +1,6 @@
 // [infra-F0] Infrastructure foundations: the types and endpoints the device's server page uses
 // (docs/api.md § [infra-F0]). Paths and fields as the contract; nothing invented.
-import { api } from './client';
+import { api, buildUrl } from './client';
 import type { L10n } from './dashboards';
 import type { Status } from './types';
 
@@ -151,6 +151,66 @@ export type TemplateListInfra = {
   requires?: { feature?: string } | null;
 };
 
+// ---------------------------------------------------------------------------------------------
+// F0-F2: template list additions, import with the safety summary, export (api.md § [infra-F0])
+// ---------------------------------------------------------------------------------------------
+
+export type SafetyClass = 'R1' | 'R2' | 'X';
+export type SafetySummary = {
+  template_id: string;
+  schema: 2;
+  version: number;
+  source: 'builtin' | 'user' | 'community';
+  overrides_builtin: boolean;
+  kinds: { kind: string; safety_class: SafetyClass; queries: number }[];
+  reads: { query_id: string; kind: string; what: string }[];
+  hosts: 'bound_device_only';
+  by_reference: string[];
+  user_sql: number;
+  features_required: string[];
+  warnings: string[];
+};
+export type InfraTemplateLoadError = {
+  source: string;
+  file: string;
+  template_id: string | null;
+  path: string;
+  message: string;
+};
+/** A query of a normalised schema-2 template, as the list item carries it (variant coverage). */
+export type TemplateQueryInfo = {
+  id: string;
+  kind: string | null;
+  source: string;
+  variants:
+    | { when: { version: string | null; edition: string | null; platform: string | null }; verified: boolean; kind: string }[]
+    | null;
+};
+/** The [infra-F0] keys of a schema-2 template list item (schema-1 items carry none of them). */
+export type ServiceTemplateInfo = {
+  schema: 2;
+  requires: { source: string; feature: string };
+  applies_to: { infra_kind?: InfraKind[] } | null;
+  safety: SafetySummary;
+  coverage_date: string | null;
+  supported_versions: string[];
+  bound_count: number;
+  upgrade_available_count: number;
+  maturity: string;
+  queries?: TemplateQueryInfo[];
+};
+export function serviceInfo(t: object): ServiceTemplateInfo | null {
+  return (t as { schema?: unknown }).schema === 2 ? (t as ServiceTemplateInfo) : null;
+}
+export type TemplateImportPreview = {
+  ok: boolean;
+  summary: SafetySummary | null;
+  errors: InfraTemplateLoadError[];
+  digest: string;
+  exists: 'none' | 'user' | 'builtin';
+};
+export const TEMPLATE_IMPORT_MAX_CHARS = 256 * 1024;
+
 export type UnbindChoice = 'keep' | 'pause' | 'delete';
 
 export const qkInfra = {
@@ -183,4 +243,15 @@ export const infraApi = {
   retryCollection: (deviceId: number, source: string) =>
     api.post<void>(`/devices/${deviceId}/infra/collection/${encodeURIComponent(source)}/retry`),
   templates: () => api.get<{ items: TemplateListInfra[] }>('/device-templates'),
+  importPreview: (file_name: string, content: string) =>
+    api.post<TemplateImportPreview>('/device-templates/import', { file_name, content, dry_run: true }),
+  importApply: (file_name: string, content: string, digest: string, replace: boolean) =>
+    api.post<{ template: { id: string }; summary: SafetySummary | null }>('/device-templates/import', {
+      file_name,
+      content,
+      dry_run: false,
+      digest,
+      replace,
+    }),
+  exportUrl: (id: string) => buildUrl(`/device-templates/${encodeURIComponent(id)}/export`),
 };
