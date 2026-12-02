@@ -32,6 +32,11 @@ VALID: list[tuple[str, Any]] = [
     ("dashvars.1", {"dev": 4}),
     ("dashvars.9999999999", {f"v{i}": i + 1 for i in range(10)}),
     ("dashvars.7", {"a_1": 1, "z": 2}),
+    # [infra-F0] IT-X3
+    ("infra.server.tab", "overview"),
+    ("infra.server.tab", "views"),
+    ("infra.server.tab", "a"),
+    ("infra.server.tab", "b-1_x" + "y" * 27),
 ]
 
 INVALID: list[tuple[str, Any]] = [
@@ -59,6 +64,16 @@ INVALID: list[tuple[str, Any]] = [
     ("dashvars.x", {"dev": 1}),
     ("dashvars.12345678901", {"dev": 1}),
     ("dashvars", {"dev": 1}),
+    # [infra-F0] IT-X3
+    ("infra.server.tab", ""),
+    ("infra.server.tab", "Views"),
+    ("infra.server.tab", "1tab"),
+    ("infra.server.tab", "-tab"),
+    ("infra.server.tab", "tab id"),
+    ("infra.server.tab", "a" * 33),
+    ("infra.server.tab", 1),
+    ("infra.server.tab", ["views"]),
+    ("infra.server.tab", True),
 ]
 
 

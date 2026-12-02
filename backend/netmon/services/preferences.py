@@ -147,6 +147,16 @@ def _dashvars(v: Any) -> str | None:
     return None
 
 
+_INFRA_TAB = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def _infra_server_tab(v: Any) -> str | None:
+    """[infra-F0] A server page tab id."""
+    if isinstance(v, str) and _INFRA_TAB.match(v):
+        return None
+    return "must be a tab id (lower-case letters, digits, _ or -; at most 32 characters)"
+
+
 # key -> checker. Comments: what it is (UI default when absent).
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
@@ -186,6 +196,9 @@ FAMILIES: tuple[Family, ...] = (
     # every PREFERENCES key, and D1-B10 leaves that file unchanged. Same validation either way.
     Family("dashboard.home", re.compile(r"^dashboard\.home$"), _dashboard_home, 1),  # (overview)
     Family("dashboard.order", re.compile(r"^dashboard\.order$"), _dashboard_order, 1),  # (name)
+    # [infra-F0] the server page's last chosen tab (an unknown id: the first tab); same one-key
+    # family registration as the two above
+    Family("infra.server.tab", re.compile(r"^infra\.server\.tab$"), _infra_server_tab, 1),
 )
 
 
