@@ -204,7 +204,8 @@ test('mouse: drag a widget by its handle and resize it by its corner (en and he,
     for (let i = 1; i <= 10; i++) await page.mouse.move(r.x + r.width / 2 + (dir * 2 * col * i) / 10, r.y + r.height / 2 + (1 * row * i) / 10);
     await page.mouse.up();
     await done(page);
-    expect(await layoutOf(d.id, 'm1'), lang).toEqual({ x: 4, y: 2, w: 5, h: 3 });
+    // moved 4 columns and 2 rows, then compacted up (§ IT.2.6 moveTo -> compactUp): the only widget ends at y 0
+    expect(await layoutOf(d.id, 'm1'), lang).toEqual({ x: 4, y: 0, w: 5, h: 3 });
     await page.context().close();
   }
 });
@@ -228,7 +229,8 @@ test('conflict between two browsers: reload theirs, save mine as a copy, overwri
     const theirs = await layoutOf(d.id, 'c1');
     await frame(p1, 'c1').getByTestId('drag-handle').focus();
     await p1.keyboard.press('Space');
-    await p1.keyboard.press('ArrowDown');
+    // mine: one row taller (a move down would be undone by compactUp, § IT.2.6)
+    await p1.keyboard.press('Shift+ArrowDown');
     await p1.keyboard.press('Space');
     await p1.getByTestId('dash-done').click();
     const dlg = p1.getByRole('dialog');
@@ -240,13 +242,14 @@ test('conflict between two browsers: reload theirs, save mine as a copy, overwri
       const confirm = p1.getByRole('dialog').last();
       await expect(confirm).toContainText(ADMIN.username);
       await confirm.getByRole('button').last().click();
-      await expect.poll(async () => (await layoutOf(d.id, 'c1')).y).toBe(theirs.y + 1);
+      await expect.poll(async () => (await layoutOf(d.id, 'c1')).h).toBe(theirs.h + 1);
     } else if (choice === 'conflict-copy') {
       await expect.poll(async () => (await admin.get('/api/dashboards')).items.length).toBe(before + 1);
       expect(await layoutOf(d.id, 'c1'), 'theirs kept').toEqual(theirs);
     } else {
       await expect.poll(async () => layoutOf(d.id, 'c1')).toEqual(theirs);
-      await expect(frame(p1, 'c1').or(widget(p1, 'c1'))).toBeVisible();
+      // edit mode wraps the widget in its frame: both match, either shown is fine
+      await expect(frame(p1, 'c1').or(widget(p1, 'c1')).first()).toBeVisible();
     }
     await p1.goto('/');
   }
