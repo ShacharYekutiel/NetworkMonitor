@@ -9,6 +9,7 @@ import { useAccountPref } from '../hooks/prefs';
 import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } from '../lib/menu';
 import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
+import { LoadBanner } from './infra/LoadBanner';
 import { MenuPanel } from './shell/MenuPanel';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
@@ -163,6 +164,10 @@ export function Layout() {
           >
             <div className="print:hidden">
               <GlobalMaintenanceBanner />
+            </div>
+            {/* [infra-F0] F0-F3 banner slot: monitoring load (admins, while an infra area is ON) */}
+            <div className="px-4 print:hidden sm:px-6">
+              <LoadBanner />
             </div>
             <div
               ref={pageRef}

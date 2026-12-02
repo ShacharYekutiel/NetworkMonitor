@@ -5377,7 +5377,8 @@
     "intro": "Named SNMP and SSH credential sets. A group or device can use a profile instead of its own credentials; a change to the profile applies everywhere it is used, at the next check.",
     "kind": {
       "snmp": "SNMP",
-      "ssh": "SSH"
+      "ssh": "SSH",
+      "http_api": "HTTPS API"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

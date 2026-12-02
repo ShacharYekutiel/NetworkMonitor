@@ -4,8 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
 import { profilesApi, qkp } from '../../api/profiles';
-import type { ConnectionProfile, CredentialKind } from '../../api/types';
-import { CREDENTIAL_KINDS } from '../../api/types';
+import type { ConnectionProfile } from '../../api/types';
+import type { ProfileKind } from '../../api/infra';
 import { cardAnchor } from '../../lib/settingsIndex';
 import { ModeRadios } from '../CredentialModePicker';
 import { ColumnsMenu, DataTable, labelOf, useDataTable, type DataColumn } from '../kitTable';
@@ -15,8 +15,11 @@ import { Button, Card, ConfirmDialog, Empty, ErrorBox, ICON_BUTTON, Input, Loadi
 import { ProfileForm } from './ProfileForm';
 import { ProfileTestDialog } from './ProfileTestDialog';
 import { ProfileUsageDialog } from './ProfileUsageDialog';
+// [infra-F0] F0-F3: the `http_api` kind (filter offered while an infra area is ON; profiles always listed)
+import { HttpApiTestDialog } from '../infra/credentials/HttpApiTestDialog';
+import { isHttpApiProfile, useProfileKinds } from '../infra/credentials/profiles';
 
-type KindFilter = 'all' | CredentialKind;
+type KindFilter = 'all' | ProfileKind;
 
 /** Profiles matching the filters (the list is small; filtered client-side). */
 export function filterProfiles(
@@ -27,7 +30,8 @@ export function filterProfiles(
   const needle = q.trim().toLowerCase();
   return items.filter(
     (p) =>
-      (kind === 'all' || p.kind === kind) && (!needle || p.name.toLowerCase().includes(needle)),
+      (kind === 'all' || (p.kind as ProfileKind) === kind) &&
+      (!needle || p.name.toLowerCase().includes(needle)),
   );
 }
 
@@ -107,6 +111,7 @@ export function ConnectionProfilesTab() {
   const qc = useQueryClient();
   const toast = useToast();
   const [kind, setKind] = useState<KindFilter>('all');
+  const kinds = useProfileKinds();
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<ConnectionProfile | 'new' | null>(null);
   const [testing, setTesting] = useState<ConnectionProfile | null>(null);
@@ -221,7 +226,7 @@ export function ConnectionProfilesTab() {
           onChange={setKind}
           options={[
             { value: 'all' as KindFilter, label: t('profiles.allKinds') },
-            ...CREDENTIAL_KINDS.map((k) => ({
+            ...kinds.map((k) => ({
               value: k as KindFilter,
               label: t(`profiles.kind.${k}`),
             })),
@@ -268,7 +273,15 @@ export function ConnectionProfilesTab() {
         profile={editing && editing !== 'new' ? editing : undefined}
         defaultKind={kind === 'all' ? 'snmp' : kind}
       />
-      {testing && (
+      {testing && isHttpApiProfile(testing) && (
+        <HttpApiTestDialog
+          open
+          onClose={() => setTesting(null)}
+          name={testing.name}
+          profileId={testing.id}
+        />
+      )}
+      {testing && !isHttpApiProfile(testing) && (
         <ProfileTestDialog
           open
           onClose={() => setTesting(null)}

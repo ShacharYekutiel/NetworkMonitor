@@ -44,6 +44,7 @@ import {
   Textarea,
 } from './ui';
 import { useInfraKindField } from './infra/server/InfraKindField';
+import { useHttpApiNodeField } from './infra/credentials/NodeHttpApiSection';
 
 export function GroupSelect({
   value,
@@ -99,6 +100,8 @@ export function GroupFormModal({
   const [sortOrder, setSortOrder] = useState('0');
   const [dep, setDep] = useState<DependencyInput>(dependencyInputFrom(null));
   const creds = useNodeCredentials(group, open);
+  // [infra-F0] F0-F3 `http_api` credentials: shown and saved only while an infra area is ON
+  const httpCreds = useHttpApiNodeField('groups', group, open);
   const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
   const noiseErr = noiseFormErrors(noise);
   const [grouping, setGrouping] = useState(groupingFormFrom(null)); // [grouping]
@@ -123,8 +126,13 @@ export function GroupFormModal({
   }, [group, tree]);
 
   const m = useMutation({
-    mutationFn: (body: GroupInput) =>
-      creds.saved ? endpoints.updateGroup(creds.saved.id, body) : endpoints.createGroup(body),
+    mutationFn: async (body: GroupInput) => {
+      const g = await (creds.saved
+        ? endpoints.updateGroup(creds.saved.id, body)
+        : endpoints.createGroup(body));
+      await httpCreds.save(g.id); // [infra-F0] a PUT only when that choice changed
+      return g;
+    },
     onSuccess: (g) => {
       qc.setQueryData(qk.group(g.id), g);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -136,7 +144,7 @@ export function GroupFormModal({
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!creds.valid) return;
+    if (!creds.valid || !httpCreds.valid) return;
     const body: GroupInput = {
       name: name.trim(),
       parent_id: parent,
@@ -191,6 +199,7 @@ export function GroupFormModal({
         <SshSection startOpen={creds.sshChoice.mode !== 'inherit'}>
           <SshCredentialsPicker state={creds} forGroup nodeName={group?.name ?? name} />
         </SshSection>
+        {httpCreds.node}
         <DependencyEditor value={dep} onChange={setDep} forGroup />
         <NoiseOverrideFields
           value={noise}
@@ -216,6 +225,7 @@ export function GroupFormModal({
             disabled={
               (dep.mode === 'device' && dep.device_id === null) ||
               !creds.valid ||
+              !httpCreds.valid ||
               noiseErr.polls ||
               noiseErr.minS ||
               groupingBad
@@ -275,6 +285,7 @@ export function DeviceFormModal({
   const srcErr = srcList.length > 16 || srcList.some((x) => !isIp(x));
   const deviceName = useDeviceNames();
   const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
+  const httpCreds = useHttpApiNodeField('devices', device, open); // [infra-F0] F0-F3, same rule
 
   useEffect(() => {
     if (!open) return;
@@ -303,8 +314,13 @@ export function DeviceFormModal({
   }, [open, group, device, groupId, tree]);
 
   const m = useMutation({
-    mutationFn: (body: DeviceInput) =>
-      creds.saved ? endpoints.updateDevice(creds.saved.id, body) : endpoints.createDevice(body),
+    mutationFn: async (body: DeviceInput) => {
+      const d = await (creds.saved
+        ? endpoints.updateDevice(creds.saved.id, body)
+        : endpoints.createDevice(body));
+      await httpCreds.save(d.id); // [infra-F0] a PUT only when that choice changed
+      return d;
+    },
     onSuccess: (d) => {
       qc.setQueryData(qk.device(d.id), d);
       void qc.invalidateQueries({ queryKey: qk.tree });
@@ -334,7 +350,7 @@ export function DeviceFormModal({
     if (!device) body.auto_sensors = auto;
     // [3] SSH credentials / backup mode / driver: sent only when set or changed
     // [profiles] SNMP / SSH: a kind is sent only when the user changed it
-    if (!creds.valid) return;
+    if (!creds.valid || !httpCreds.valid) return;
     Object.assign(body, creds.patch(), infraKind.patch());
     if (backupMode !== (device?.config_backup ?? 'auto')) body.config_backup = backupMode;
     if ((driver || null) !== (device?.config_backup_driver ?? null))
@@ -417,6 +433,7 @@ export function DeviceFormModal({
         >
           <SshCredentialsPicker state={creds} forGroup={false} nodeName={device?.name ?? name} />
         </SshSection>
+        {httpCreds.node}
         <DependencyEditor
           value={dep}
           onChange={setDep}
@@ -503,6 +520,7 @@ export function DeviceFormModal({
               (dep.mode === 'device' && dep.device_id === null) ||
               (showSources && srcErr) ||
               !creds.valid ||
+              !httpCreds.valid ||
               noiseErr.polls ||
               noiseErr.minS ||
               groupingBad

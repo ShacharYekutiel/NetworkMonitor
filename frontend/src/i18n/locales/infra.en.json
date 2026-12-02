@@ -551,7 +551,9 @@
       "last": "Last success {{time}}",
       "never": "Never succeeded",
       "retry": "Retry now",
-      "retried": "A new attempt was started."
+      "retried": "A new attempt was started.",
+      "pausedUntil": "paused until {{time}} to avoid locking the account",
+      "credential": "credential"
     },
     "health": {
       "title": "Health",
@@ -749,6 +751,78 @@
       "upgrades_one": "Update available for 1 bound device",
       "upgrades_other": "Update available for {{count}} bound devices",
       "loadingCoverage": "Loading the version coverage…"
+    },
+    "cred": {
+      "title": "HTTPS API credentials",
+      "kindName": "HTTPS API",
+      "intro": "Used by service templates that read the device's web API (HTTPS). Read-only: nothing is ever changed on the device.",
+      "auth": "Authentication",
+      "authKind": {
+        "none": "None",
+        "basic": "User name and password",
+        "bearer": "Token"
+      },
+      "username": "User name",
+      "password": "Password",
+      "token": "Token",
+      "savedHidden": "Saved (hidden)",
+      "secretHint": "Stored encrypted and never shown again.",
+      "verifyTls": "Check the server certificate",
+      "verifyOffWarn": "Certificate checks are off: only the pinned certificate below is accepted. Use this for a device with a self-signed certificate.",
+      "pin": "Pinned certificate (SHA-256)",
+      "pinHint": "Optional while certificate checks are on. Run a connection test and choose “Pin this certificate” to fill it in.",
+      "ca": "Extra trusted CA (PEM)",
+      "caHint": "Optional: the certificate of a private CA that signed the device's certificate.",
+      "unreadable": "The stored secrets cannot be decrypted (the server key changed). Enter them again.",
+      "originNone": "None: requests are sent without authentication, certificates checked",
+      "err": {
+        "username": "Enter a user name.",
+        "secret": "Required for this authentication method.",
+        "pinRequired": "With certificate checks off, a pinned certificate is required.",
+        "pinFormat": "A SHA-256 fingerprint is 64 hexadecimal characters (colons and spaces are ignored).",
+        "caFormat": "Paste a PEM certificate (-----BEGIN CERTIFICATE----- …)."
+      }
+    },
+    "test": {
+      "title": "Test HTTPS API connection: {{name}}",
+      "titleUnsaved": "Test HTTPS API connection",
+      "hint": "One HTTPS request to the target with these credentials. Nothing is stored or changed.",
+      "storedNotUsed": "The stored secret of this item is not available to the test (secrets are never sent back to the browser). Type it again to test it; otherwise the test runs without it.",
+      "path": "Path",
+      "port": "Port",
+      "portHint": "Empty = 443.",
+      "portInvalid": "A port from 1 to 65535.",
+      "portUnsupported": "This server can only test port 443; it does not accept another port yet.",
+      "portIgnored": "The server tested port {{port}}, not the port you entered.",
+      "runOn443": "Test on port 443",
+      "ok": "Connection works ({{ms}} ms)",
+      "passed": "passed",
+      "failed": "failed",
+      "step": {
+        "resolve": "Name lookup",
+        "connect": "Connection",
+        "tls": "Certificate (TLS)",
+        "auth": "Sign-in",
+        "query": "Request",
+        "parse": "Reading the answer"
+      },
+      "fingerprint": "Server certificate fingerprint (SHA-256)",
+      "pin": "Pin this certificate",
+      "pinHint": "Fills in the pinned certificate; save the form to keep it.",
+      "pinned": "Copied into the form. Save to keep it."
+    },
+    "load": {
+      "degraded": "Monitoring is running late",
+      "overloaded": "Monitoring is overloaded",
+      "writeOnly": "Results could not be saved",
+      "p95": "95% of checks start within {{s}} s of their time.",
+      "stretched_one": "{{count}} sensor runs less often until the load drops",
+      "stretched_other": "{{count}} sensors run less often until the load drops",
+      "writeFailures_one": "{{count}} result could not be saved",
+      "writeFailures_other": "{{count}} results could not be saved",
+      "show": "Show the {{count}} slowest",
+      "hide": "Hide",
+      "lag": "{{s}} s late"
     }
   },
   "protect": {

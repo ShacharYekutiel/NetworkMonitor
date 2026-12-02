@@ -2,7 +2,7 @@
 // (docs/api.md § [infra-F0]). Paths and fields as the contract; nothing invented.
 import { api, buildUrl } from './client';
 import type { L10n } from './dashboards';
-import type { Status } from './types';
+import type { CredentialKind, CredentialMode, CredentialOrigin, Status } from './types';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -297,6 +297,118 @@ export type ServiceTemplateDetail = {
 export type TemplateChannel = { key: string; unit?: string | null };
 
 export type UnbindChoice = 'keep' | 'pause' | 'delete';
+
+// ---------------------------------------------------------------------------------------------
+// F0-F3: node credentials of node-table kinds (`http_api`), the connection test, load
+// (api.md § [infra-F0] Types / Endpoints; data-model § [infra-F0] `node_credentials`)
+// ---------------------------------------------------------------------------------------------
+
+/** Profile kinds: the [profiles] kinds plus the node-table kind `http_api` (shown while infra is ON). */
+export type ProfileKind = CredentialKind | 'http_api';
+export type HttpApiAuth = 'none' | 'basic' | 'bearer';
+/** The stored form as the API returns it: secrets are always null, `*_set` says one is stored. */
+export type HttpApiCredentials = {
+  auth: HttpApiAuth;
+  username: string | null;
+  password: null;
+  password_set: boolean;
+  token: null;
+  token_set: boolean;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+  credentials_unreadable?: boolean;
+};
+/** Request form: a secret omitted / null keeps the stored one, "" clears it, a string replaces it. */
+export type HttpApiCredentialsInput = {
+  auth: HttpApiAuth;
+  username?: string | null;
+  password?: string | null;
+  token?: string | null;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+};
+export type NodeCredentialState = {
+  kind: string;
+  mode: CredentialMode;
+  profile_id: number | null;
+  profile_name: string | null;
+  has_saved_manual: boolean;
+  credentials: HttpApiCredentials | null;
+  effective: CredentialOrigin;
+};
+/** PUT body ([profiles] mode table with `K_profile_id` → `profile_id`, `K_credentials` → `credentials`). */
+export type NodeCredentialPut = {
+  profile_id?: number | null;
+  credentials?: HttpApiCredentialsInput | null;
+};
+export type NodeType = 'groups' | 'devices';
+
+export type HttpTestStep = {
+  step: 'connect' | 'tls' | 'auth' | string;
+  ok: boolean;
+  detail: string;
+  ms: number;
+};
+export type HttpApiTestTarget = { device_id: number } | { host: string };
+/** `port` (IT-X16) is optional; a server before IT-X16 neither takes nor echoes it. */
+export type HttpApiTestInput = HttpApiTestTarget & { path?: string; port?: number };
+export type HttpApiTestResult = {
+  ok: true;
+  kind: 'http_api';
+  host: string;
+  port?: number;
+  ms: number;
+  steps: HttpTestStep[];
+  http_status: number | null;
+  certificate_sha256: string | null;
+};
+/** `details[0]` of a `502 http_error` (as built, F0-08). */
+export type HttpTestFailure = {
+  step?: string;
+  steps?: HttpTestStep[];
+  certificate_sha256?: string | null;
+};
+
+export type InfraLoad = {
+  state: 'ok' | 'degraded' | 'overloaded';
+  lag_p50_s: number;
+  lag_p95_s: number;
+  lag_max_s: number;
+  runs_per_s: number;
+  result_queue: number;
+  result_queue_max: number;
+  rows_per_s: number;
+  write_failures: number;
+  stretched_sensors: number;
+  slowest: { sensor_id: number; name: string; device_name: string; lag_s: number }[];
+  since: string;
+};
+
+export const qkF0 = {
+  nodeCreds: (t: NodeType, id: number) => ['infra', 'nodeCreds', t, id] as const,
+  load: ['infra', 'load'] as const,
+};
+
+export const f0Api = {
+  nodeCredentials: (t: NodeType, id: number) =>
+    api.get<{ items: NodeCredentialState[] }>(`/${t}/${id}/node-credentials`),
+  putNodeCredential: (t: NodeType, id: number, kind: string, body: NodeCredentialPut) =>
+    api.put<NodeCredentialState>(`/${t}/${id}/node-credentials/${encodeURIComponent(kind)}`, body),
+  copyNodeCredential: (t: NodeType, id: number, kind: string, body: { profile_id?: number }) =>
+    api.post<NodeCredentialState>(
+      `/${t}/${id}/node-credentials/${encodeURIComponent(kind)}/copy-from-profile`,
+      body,
+    ),
+  /** a saved profile (unsaved edits merged over it, nothing stored) */
+  testProfile: (id: number, body: HttpApiTestInput & { credentials?: HttpApiCredentialsInput }) =>
+    api.post<HttpApiTestResult>(`/connection-profiles/${id}/test`, body),
+  /** credentials not saved anywhere */
+  testCredentials: (body: HttpApiTestInput & { credentials: HttpApiCredentialsInput }) =>
+    api.post<HttpApiTestResult>('/connection-profiles/test', { kind: 'http_api', ...body }),
+  load: () => api.get<InfraLoad>('/infra/load'),
+};
 
 export const qkInfra = {
   bindings: (deviceId: number) => ['infra', 'bindings', deviceId] as const,
