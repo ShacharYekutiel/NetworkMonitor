@@ -6,6 +6,7 @@ statements per page at 5 000 instances, OFF / not-found answers."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Iterator
@@ -485,9 +486,15 @@ async def test_fixed_statements_per_page_at_5000_instances(
     await _feed(rt, coll, b, _copies(40) + DBS, T0 + timedelta(seconds=60))
     await _bulk(rt, await _set_id(rt, b, "copies"), 5000, "x")
     stmts: list[str] = []
+    # the session runtime's background loops share the engine: a status rollup after a config
+    # change (6 statements) or the per-minute load evaluation would land in the count by
+    # timing alone (seen on a slow CI runner); they are not part of a view request
+    background = ("netmon-rollup", "netmon-infra-load")
 
     def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        stmts.append(statement)
+        task = asyncio.current_task()
+        if task is None or task.get_name() not in background:
+            stmts.append(statement)
 
     eng = rt.engine.sync_engine
     event.listen(eng, "before_cursor_execute", count)
