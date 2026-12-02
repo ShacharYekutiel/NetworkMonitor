@@ -1,0 +1,481 @@
+"""[infra-F0] Binding service (api.md § [infra-F0] Endpoints, bindings rows; data-model
+§ `template_bindings`, § Collection status sensor, api.md "Unbind choices").
+
+Database side of a binding: create (snapshot, sensors with their channel rows from the snapshot,
+the collection-status sensor of a new (device, source), the instance-set rows), params / state
+changes, unbind with the three choices, and the `Binding` object. Callers (the API) commit.
+
+Binding sensors: one per template sensor and per rollup, of the binding-only type of their
+source, `config = {binding_id, query, sensor | rollup, set, instance}`, `origin =
+template:<id>`, channels = the snapshot's channels in template order (the primary first: keys,
+units, thresholds), `interval_s` = the sensor's own or its query's interval. Instance sensors
+are the set sync's (F0-05)."""
+
+from __future__ import annotations
+
+import copy
+from collections.abc import Mapping
+from typing import Any
+
+from sqlalchemy import func, select
+
+from netmon.api.errors import ApiError, validation_error
+from netmon.infra.bindings import resolve
+from netmon.models import Device, Sensor, SensorChannel
+from netmon.models.infra import InfraInstanceSet, TemplateBinding
+from netmon.services import settings as settings_svc
+from netmon.services.features import feature_error
+from netmon.templates import registry, schema2
+from netmon.templates.library import BOUNDS
+
+AREA_FEATURES: tuple[str, ...] = tuple(schema2.INFRA_AREA_FEATURES)
+STATUS_QUERY = "collector.status"
+SOURCE_LABELS = {
+    "http": "HTTP",
+    "synthetic": "Synthetic",
+    "winrm": "WinRM",
+    "psrp": "PowerShell",
+    "vsphere": "vSphere",
+    "storage_api": "Storage API",
+    "db": "Database",
+    "ldap": "LDAP",
+    "ssh": "SSH",
+    "exporter": "Exporter",
+    "redfish": "Redfish",
+    "ipmi": "IPMI",
+}
+# [infra-F0] settings this module reads, with the contract's defaults (data-model § [infra-F0]
+# Settings keys); used while a key is not registered in services/settings.py yet
+SETTING_DEFAULTS: dict[str, int] = {
+    "infra_binding_snapshot_max_bytes": 262_144,
+    "infra_set_max_instances": 500,
+    "infra_response_max_bytes": 4_194_304,
+    "infra_query_max_rows": 5000,
+}
+UNBIND_CHOICES = ("keep", "pause", "delete")
+
+
+# ------------------------------------------------------------------ feature / settings
+def infra_on(rt: Any) -> bool:
+    return any(rt.features.enabled(f) for f in AREA_FEATURES)
+
+
+def require_infra(rt: Any) -> None:
+    if not infra_on(rt):
+        raise feature_error(*AREA_FEATURES)
+
+
+def feature_of(snapshot_or_template: Mapping[str, Any]) -> str:
+    meta = snapshot_or_template.get("template") or snapshot_or_template
+    return str((meta.get("requires") or {}).get("feature") or "")
+
+
+def require_feature(rt: Any, feature: str) -> None:
+    if not rt.features.enabled(feature):
+        raise feature_error(feature)
+
+
+async def setting(session: Any, key: str) -> int:
+    if key in settings_svc.DEFAULTS:
+        return int(await settings_svc.get(session, key))
+    return SETTING_DEFAULTS[key]
+
+
+# ------------------------------------------------------------------ errors
+def not_found() -> ApiError:
+    return ApiError(404, "not_found", "Binding not found")
+
+
+def binding_exists() -> ApiError:
+    return ApiError(
+        409,
+        "binding_exists",
+        "This template is already bound to the device with the same instance",
+        [{"field": "template_id"}],
+    )
+
+
+def template_for_bind(template_id: str) -> dict[str, Any]:
+    reg = registry.current()
+    t = reg.service_by_id.get(template_id)
+    if t is not None:
+        return t
+    if template_id in reg.by_id:
+        raise ApiError(
+            422,
+            "template_not_bindable",
+            "This is a device template: apply it with the template apply action",
+            [{"loc": ["body", "template_id"], "msg": "schema-1 template", "type": "value_error"}],
+        )
+    raise validation_error(["body", "template_id"], f"unknown template: {template_id}")
+
+
+def params_error(exc: resolve.ParamError) -> ApiError:
+    loc: list[str | int] = ["body", "params"] + ([exc.key] if exc.key else [])
+    return validation_error(loc, exc.message)
+
+
+def snapshot_or_error(template: Mapping[str, Any], params: Mapping[str, Any], limit: int) -> dict:
+    try:
+        snap = resolve.resolve(template, params)
+    except resolve.ParamError as exc:
+        raise params_error(exc) from None
+    try:
+        resolve.check_size(snap, limit)
+    except resolve.SnapshotTooLarge as exc:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"The binding is too large ({exc.size} bytes; setting "
+            f"infra_binding_snapshot_max_bytes = {exc.limit})",
+            [{"loc": ["body", "template_id"], "msg": "snapshot too large", "type": "value_error"}],
+        ) from None
+    return snap
+
+
+# ------------------------------------------------------------------ queries
+def _binding_id_expr() -> Any:
+    return Sensor.config["binding_id"].astext
+
+
+async def binding_sensors(session: Any, binding_id: int) -> list[Sensor]:
+    rows = await session.execute(
+        select(Sensor).where(_binding_id_expr() == str(binding_id)).order_by(Sensor.id)
+    )
+    return list(rows.scalars().all())
+
+
+async def sensor_count(session: Any, binding_id: int) -> int:
+    return int(
+        await session.scalar(
+            select(func.count()).select_from(Sensor).where(_binding_id_expr() == str(binding_id))
+        )
+        or 0
+    )
+
+
+async def status_sensor(session: Any, device_id: int, source: str) -> Sensor | None:
+    return (
+        await session.execute(
+            select(Sensor).where(
+                Sensor.device_id == device_id,
+                Sensor.config["query"].astext == STATUS_QUERY,
+                Sensor.config["source"].astext == source,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def source_in_use(
+    session: Any, device_id: int, source: str, *, except_binding: int | None = None
+) -> bool:
+    """Whether another binding of the device, or a detached sensor, still uses `source`."""
+    rows = await session.execute(
+        select(TemplateBinding.id, TemplateBinding.resolved).where(
+            TemplateBinding.device_id == device_id
+        )
+    )
+    for bid, snap in rows:
+        if bid != except_binding and source in resolve.sources(snap):
+            return True
+    detached = await session.scalar(
+        select(func.count())
+        .select_from(Sensor)
+        .where(
+            Sensor.device_id == device_id,
+            Sensor.config["detached_snapshot"]["source"].astext == source,
+        )
+    )
+    return bool(detached)
+
+
+async def find_binding(
+    session: Any, device_id: int, template_id: str, instance_key: str
+) -> TemplateBinding | None:
+    return (
+        await session.execute(
+            select(TemplateBinding).where(
+                TemplateBinding.device_id == device_id,
+                TemplateBinding.template_id == template_id,
+                TemplateBinding.instance_key == instance_key,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+# ------------------------------------------------------------------ sensors
+def _channels(defs: list[Mapping[str, Any]]) -> list[SensorChannel]:
+    ordered = sorted(defs, key=lambda c: not c.get("primary"))  # primary first, else template order
+    return [
+        SensorChannel(
+            key=c["key"],
+            unit=str(c.get("unit") or "")[:16],
+            status="unknown",
+            last_value=None,
+            **{b: c.get(b) for b in BOUNDS},
+        )
+        for c in ordered
+    ]
+
+
+def build_binding_sensors(
+    binding: TemplateBinding, snapshot: Mapping[str, Any], lang: str, device_enabled: bool
+) -> list[Sensor]:
+    tid = snapshot["template"]["id"]
+    out = []
+    for item in resolve.scalar_sensors(snapshot, lang):
+        q = resolve.query_of(snapshot, item["query"]) if item["query"] else None
+        source = str(q["source"]) if q else str(snapshot["template"]["requires"]["source"])
+        d = item["def"]
+        interval = d.get("interval_s") or (q["interval_s"] if q else 300)
+        cfg: dict[str, Any] = {
+            "binding_id": binding.id,
+            "query": item["query"],
+            "sensor": item["key"] if item["kind"] == "sensor" else None,
+            "set": None,
+            "instance": None,
+            "rollup": item["key"] if item["kind"] == "rollup" else None,
+        }
+        out.append(
+            Sensor(
+                device_id=binding.device_id,
+                name=(item["name"] or item["key"])[:128],
+                type=resolve.sensor_type_for(source),
+                config=cfg,
+                interval_s=int(interval),
+                enabled=True,
+                status="unknown" if device_enabled else "paused",
+                status_message="",
+                state={},
+                sort_order=0,
+                channels=_channels(d["channels"]),
+                origin=f"template:{tid}",
+            )
+        )
+    return out
+
+
+def build_status_sensor(device_id: int, source: str, device_enabled: bool) -> Sensor:
+    """The collection-status sensor of (device, source) (data-model § Collection status sensor):
+    channels `ok` (1 / 0; below 1 is down) and `duration_ms`."""
+    label = SOURCE_LABELS.get(source, source)
+    return Sensor(
+        device_id=device_id,
+        name=f"{label} collection",
+        type=resolve.sensor_type_for(source),
+        config={"binding_id": None, "query": STATUS_QUERY, "source": source},
+        interval_s=60,
+        enabled=True,
+        status="unknown" if device_enabled else "paused",
+        status_message="",
+        state={},
+        sort_order=0,
+        channels=[
+            SensorChannel(key="ok", unit="", status="unknown", last_value=None, down_min=1.0),
+            SensorChannel(key="duration_ms", unit="ms", status="unknown", last_value=None),
+        ],
+        origin="auto",
+    )
+
+
+def set_rows(binding: TemplateBinding, snapshot: Mapping[str, Any], max_cap: int) -> list[Any]:
+    return [
+        InfraInstanceSet(
+            binding_id=binding.id,
+            device_id=binding.device_id,
+            set_key=s["id"],
+            auto_add="rules",
+            rules=None,
+            exclude=None,
+            max_instances=max(1, min(int(s["max"]), max_cap)),
+            missing_policy=s["missing_policy"],
+            missing_days=int(s.get("missing_days") or 7),
+            sync_interval_s=int(s.get("sync_interval_s") or 3600),
+        )
+        for s in snapshot.get("instance_sets") or []
+    ]
+
+
+# ------------------------------------------------------------------ detach (unbind keep / pause)
+def frozen_query(snapshot: Mapping[str, Any], query_id: str, variant: int | None) -> dict | None:
+    """The query a detached sensor keeps collecting: the snapshot query with the variant the
+    binding had chosen resolved into it (`{id, kind, source, fields, row_fields, interval_s,
+    timeout_s, variant, supported}`); None when the query is unknown. A query no variant
+    applied to is kept with `supported: false` (its sensor keeps reading "not supported")."""
+    q = resolve.query_of(snapshot, query_id)
+    if q is None:
+        return None
+    eff = resolve.effective(q, variant)
+    return {
+        "id": q["id"],
+        "kind": eff["kind"] if eff else None,  # None: no variant applied ("not supported")
+        "source": eff["source"] if eff else q["source"],
+        "fields": copy.deepcopy(eff["fields"]) if eff else None,
+        "row_fields": copy.deepcopy(eff.get("row_fields")) if eff else None,
+        "interval_s": q["interval_s"],
+        "timeout_s": q["timeout_s"],
+        "variant": variant if q.get("variants") else None,
+        "supported": eff is not None,
+    }
+
+
+def detached_config(cfg: Mapping[str, Any], binding: TemplateBinding) -> dict[str, Any] | None:
+    """`config` of a sensor detached from `binding` (api.md "Unbind choices"):
+    `{binding_id: null, detached_snapshot: {source, query, sensor | rollup (+ set) | set +
+    instance, params}}`. A rollup also keeps its set's definition (it is computed over that
+    query's rows). None for a sensor that cannot be detached (its query is gone)."""
+    snap = binding.resolved
+    qid = cfg.get("query")
+    variant = (binding.variant_choice or {}).get(qid) if qid else None
+    q = frozen_query(snap, qid, variant) if qid else None
+    if q is None:
+        return None
+    ds: dict[str, Any] = {
+        "source": q["source"],
+        "query": q,
+        "params": copy.deepcopy(binding.params),
+    }
+    if cfg.get("sensor"):
+        ds["sensor"] = next(
+            (s for s in snap.get("sensors") or [] if s["id"] == cfg["sensor"]), None
+        )
+    elif cfg.get("rollup"):
+        r = next((r for r in snap.get("rollups") or [] if r["id"] == cfg["rollup"]), None)
+        ds["rollup"] = r
+        ds["set"] = resolve.set_of(snap, r["set"]) if r else None
+    elif cfg.get("set"):
+        ds["set"] = resolve.set_of(snap, cfg["set"])
+        ds["instance"] = cfg.get("instance")
+    return {"binding_id": None, "detached_snapshot": ds}
+
+
+# ------------------------------------------------------------------ output
+def upgrade_available(b: TemplateBinding) -> int | None:
+    t = registry.current().service_by_id.get(b.template_id)
+    if t is None:
+        return None
+    newer = int(t["version"])
+    if newer <= b.template_version:
+        return None
+    if b.skipped_version is not None and newer <= b.skipped_version:
+        return None
+    return newer
+
+
+def query_items(
+    b: TemplateBinding, last: Mapping[str, Mapping[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    snap = b.resolved
+    tverified = bool(snap["template"].get("verified"))
+    out = []
+    for q in snap.get("queries") or []:
+        if q.get("variants"):
+            variant = (b.variant_choice or {}).get(q["id"])
+            eff = resolve.effective(q, variant)
+            kind = eff["kind"] if eff else q["variants"][0]["kind"]
+            supported = eff is not None
+            verified = bool(eff["verified"]) if eff else False
+        else:
+            variant, kind, supported, verified = None, q["kind"], True, tverified
+        st = (last or {}).get(q["id"]) or {}
+        out.append(
+            {
+                "id": q["id"],
+                "kind": kind,
+                "variant": variant,
+                "supported": supported,
+                "verified": verified,
+                "last_status": st.get("status"),
+                "last_message": st.get("message"),
+            }
+        )
+    return out
+
+
+def _iso(dt: Any) -> str | None:
+    from netmon.services.serialize import iso
+
+    return iso(dt)
+
+
+async def binding_out(
+    session: Any, rt: Any, b: TemplateBinding, last: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    snap = b.resolved
+    meta = snap["template"]
+    set_count = int(
+        await session.scalar(
+            select(func.count())
+            .select_from(InfraInstanceSet)
+            .where(InfraInstanceSet.binding_id == b.id)
+        )
+        or 0
+    )
+    if last is None:
+        last = query_status(rt, b.id)
+    return {
+        "id": b.id,
+        "device_id": b.device_id,
+        "template_id": b.template_id,
+        "template_name": meta["name"],
+        "template_version": b.template_version,
+        "template_source": b.template_source,
+        "instance_key": b.instance_key,
+        "params": b.params,
+        "state": b.state,
+        "feature_on": bool(rt.features.enabled(feature_of(snap))),
+        "detected_version": b.detected_version,
+        "detected_facts": b.detected_facts,
+        "detected_at": _iso(b.detected_at),
+        "version_status": b.version_status,
+        "queries": query_items(b, last),
+        "upgrade_available": upgrade_available(b),
+        "sensor_count": await sensor_count(session, b.id),
+        "set_count": set_count,
+        "view_ids": [v["id"] for v in snap.get("views") or []],
+        "created_at": _iso(b.created_at),
+        "updated_at": _iso(b.updated_at),
+    }
+
+
+def query_status(rt: Any, binding_id: int) -> dict[str, Any]:
+    """Last status per query, kept by the collector runtime (F0-03) in memory; {} before."""
+    runtime = getattr(rt, "infra_collector", None)
+    fn = getattr(runtime, "query_status", None)
+    if fn is None:
+        return {}
+    try:
+        return dict(fn(binding_id) or {})
+    except Exception:  # noqa: BLE001 - output never fails for this
+        return {}
+
+
+def run_soon(rt: Any, binding_id: int) -> None:
+    """The first collection and sync at once (api.md `run_soon`): handed to the collector
+    runtime when it runs (F0-03 / F0-05)."""
+    runtime = getattr(rt, "infra_collector", None)
+    fn = getattr(runtime, "run_binding_soon", None)
+    if fn is not None:
+        fn(binding_id)
+
+
+async def device_or_404(session: Any, device_id: int) -> Device:
+    d = await session.get(Device, device_id)
+    if d is None:
+        raise ApiError(404, "not_found", "Device not found")
+    return d
+
+
+def sensor_binding_ref(config: Mapping[str, Any] | None, origin: str | None) -> dict | None:
+    """`Sensor.binding` of a binding-only sensor: `{id, template_id, template_name}` from its
+    `config.binding_id` and `origin = template:<id>`; the name from the registry (the template
+    id when the template left the registry). None for detached and collection-status sensors."""
+    bid = (config or {}).get("binding_id")
+    if not isinstance(bid, int) or isinstance(bid, bool):
+        return None
+    tid = origin[9:] if isinstance(origin, str) and origin.startswith("template:") else ""
+    if not tid:  # not created by a binding
+        return None
+    t = registry.current().service_by_id.get(tid)
+    name = t["name"] if t is not None else {"en": tid, "he": tid}
+    return {"id": bid, "template_id": tid, "template_name": name}

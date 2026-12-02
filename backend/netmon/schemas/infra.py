@@ -1,0 +1,30 @@
+"""[infra-F0] Request bodies of the binding endpoints (api.md § [infra-F0] Endpoints).
+
+`params` is taken as a JSON object and validated against the template's `params` by
+`netmon.infra.bindings.resolve.validate_params` (errors at `loc: ["body", "params", "<key>"]`)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+InfraKind = Literal["server", "hypervisor", "vm", "storage", "bmc", "service"]
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class BindingCreate(_In):
+    template_id: str = Field(min_length=1, max_length=32)
+    params: dict[str, Any] | None = None
+    dry_run: bool = False
+    # the answer to BindingPreview.infra_kind_change; omitted = the device's kind unchanged
+    infra_kind: InfraKind | None = None
+
+
+class BindingPatch(_In):
+    params: dict[str, Any] | None = None
+    state: Literal["active", "paused"] | None = None
+    dry_run: bool = False

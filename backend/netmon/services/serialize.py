@@ -355,6 +355,24 @@ def acknowledgement_out(s: Any) -> dict[str, Any] | None:
     }
 
 
+def _binding_ref(s: Any) -> dict[str, Any] | None:
+    """[infra-F0] `Sensor.binding` of a binding-only sensor (F0-07a)."""
+    from netmon.infra.bindings.service import sensor_binding_ref
+
+    return sensor_binding_ref(s.config, getattr(s, "origin", None))
+
+
+def _primary_channel(s: Any, tdef: Any) -> str:
+    """The type's primary channel; [infra-F0] a binding-only type has no fixed channels: its
+    primary is the snapshot's, stored as the sensor's first channel row."""
+    if tdef is None:
+        return ""
+    if tdef.binding_only:
+        chans = list(getattr(s, "channels", None) or [])
+        return chans[0].key if chans else ""
+    return tdef.primary_channel
+
+
 def sensor_out(
     s: Any,
     device_name: str,
@@ -381,7 +399,7 @@ def sensor_out(
         # [infra-F0] binding sensors only (a network sensor's object is unchanged): the binding
         # it belongs to (filled by F0-07a) and the interval used while degraded (F0-09)
         **(
-            {"binding": None, "stretched_interval_s": None}
+            {"binding": _binding_ref(s), "stretched_interval_s": None}
             if tdef is not None and tdef.binding_only
             else {}
         ),
@@ -390,7 +408,7 @@ def sensor_out(
         "status_message": s.status_message,
         "last_check_at": iso(s.last_check_at),
         "last_status_change_at": iso(s.last_status_change_at),
-        "primary_channel": tdef.primary_channel if tdef else "",
+        "primary_channel": _primary_channel(s, tdef),
         "channels": [channel_out(c) for c in ordered_channels(s)],
         "sort_order": s.sort_order,
         "impact": getattr(s, "impact", None) or "critical",  # [1.3]

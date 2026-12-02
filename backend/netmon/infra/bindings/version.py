@@ -1,0 +1,176 @@
+"""[infra-F0] Product-version detection and variant selection (data-model § Version detection
+and variant selection; product rule (b): every vendor-supported version, never failing whole).
+
+Pure functions:
+- `parse_detected(raw, parse)` — the probe field's text → (comparable 4-tuple | None, the version
+  text stored in `detected_version`); `dotted` (1-4 numeric components, leading digits of a
+  component kept: "16.0.4135.4 RTM" → 16.0.4135.4), `semver` (core `X.Y.Z` of
+  `X.Y.Z-pre+build`), `{"regex": …}` (RE2, its one group, then read as dotted);
+- `version_status(meta, version)` — supported / best_effort / newer / unknown;
+- `choose_variants(queries, version, facts, status)` — `variant_choice` (`{query id: index |
+  None}` for the queries with variants).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from typing import Any
+
+from netmon.templates import schema2
+from netmon.util.saferegex import compile_safe
+
+Version = tuple[int, ...]
+_LEADING = re.compile(r"^\s*v?(\d{1,9}(?:\.\d{1,9}){0,3})")
+_SEMVER = re.compile(
+    r"^\s*v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\s*$"
+)
+MAX_TEXT = 64  # template_bindings.detected_version varchar(64)
+
+
+def parse_detected(raw: Any, parse: Any) -> tuple[Version | None, str | None]:
+    if raw is None or isinstance(raw, bool):
+        return None, None
+    text = str(raw).strip()
+    if not text:
+        return None, None
+    if isinstance(parse, Mapping) and "regex" in parse:
+        rx = compile_safe(str(parse["regex"]), ignorecase=False, max_input=max(len(text), 1))
+        m = rx.search(text) if rx is not None else None
+        if m is None:
+            return None, text[:MAX_TEXT]
+        text = (m.group(1) if rx.groups else m.group(0)) or ""
+        parse = "dotted"
+    if parse == "semver":
+        m = _SEMVER.match(text)
+        if m is None:
+            return None, text[:MAX_TEXT]
+        core = ".".join(m.groups())
+        return schema2.parse_version(core), text[:MAX_TEXT]
+    m = _LEADING.match(text)
+    if m is None:
+        return None, text[:MAX_TEXT]
+    return schema2.parse_version(m.group(1)), text[:MAX_TEXT]
+
+
+def _lower_bound(terms: list[tuple[str, Version]]) -> Version | None:
+    lows = [v for op, v in terms if op in (">=", ">", "==")]
+    return max(lows) if lows else None
+
+
+def _upper_bound(terms: list[tuple[str, Version]]) -> Version | None:
+    highs = [v for op, v in terms if op in ("<=", "<", "==")]
+    return min(highs) if highs else None
+
+
+def version_status(meta: Mapping[str, Any], version: Version | None) -> str:
+    """`supported` within a `supported_versions` range; `best_effort` below every range (or
+    below `best_effort_below`); `newer` above every range; `unknown` without a detected
+    version. Readings (contract silent): a version in a gap between two ranges is
+    `best_effort`; a template that detects a version but lists no `supported_versions` is
+    `unknown` (it claims no support either way)."""
+    if version is None:
+        return "unknown"
+    ranges = []
+    for r in meta.get("supported_versions") or []:
+        try:
+            ranges.append(schema2.parse_range(r))
+        except ValueError:
+            continue
+    if any(schema2.range_matches(t, version) for t in ranges):
+        return "supported"
+    below = schema2.parse_version(meta.get("best_effort_below"))
+    if below is not None and version < below:
+        return "best_effort"
+    if not ranges:
+        return "unknown"
+    highs = [_upper_bound(t) for t in ranges]
+    if all(h is not None and version >= h for h in highs):
+        return "newer"
+    return "best_effort"
+
+
+def _facts_match(when: Mapping[str, Any], facts: Mapping[str, Any] | None) -> bool:
+    for key in ("edition", "platform"):
+        allowed = when.get(key)
+        if not allowed:
+            continue
+        have = (facts or {}).get(key)
+        if have is None or str(have).lower() not in {str(a).lower() for a in allowed}:
+            return False
+    return True
+
+
+def choose_variant(
+    variants: list[Mapping[str, Any]],
+    version: Version | None,
+    facts: Mapping[str, Any] | None,
+    status: str,
+) -> int | None:
+    """The first variant whose `when` matches. Without a match: for a `newer` product the
+    variant with the highest lower bound at or below the version ("the newest variant whose
+    lower bound matches"); for an `unknown` version a variant without a version condition, else
+    the one with the highest lower bound (the newest API generation is tried rather than
+    nothing: never failing whole). Otherwise None ("not supported on <version>")."""
+    parsed = []
+    for i, v in enumerate(variants):
+        when = v.get("when") or {}
+        terms = schema2.parse_range(when["version"]) if when.get("version") else None
+        parsed.append((i, when, terms))
+    for i, when, terms in parsed:
+        if not _facts_match(when, facts):
+            continue
+        if terms is None:
+            return i
+        if version is not None and schema2.range_matches(terms, version):
+            return i
+    if version is None:
+        for i, when, terms in parsed:
+            if terms is None and _facts_match(when, facts):
+                return i
+        candidates = [
+            (_lower_bound(t) or (0,), -i, i) for i, w, t in parsed if t and _facts_match(w, facts)
+        ]
+        return max(candidates)[2] if candidates else None
+    if status == "newer":
+        candidates = []
+        for i, when, terms in parsed:
+            if not terms or not _facts_match(when, facts):
+                continue
+            low = _lower_bound(terms)
+            if low is None or low <= version:
+                candidates.append((low or (0,), -i, i))
+        return max(candidates)[2] if candidates else None
+    return None
+
+
+def choose_variants(
+    queries: list[Mapping[str, Any]],
+    version: Version | None,
+    facts: Mapping[str, Any] | None,
+    status: str,
+) -> dict[str, int | None]:
+    return {
+        q["id"]: choose_variant(q["variants"], version, facts, status)
+        for q in queries
+        if q.get("variants")
+    }
+
+
+def probe_variant(q: Mapping[str, Any]) -> int | None:
+    """Which variant the version probe runs before the version is known: one without a version
+    condition, else the newest (highest lower bound)."""
+    if not q.get("variants"):
+        return None
+    return choose_variant(q["variants"], None, None, "unknown")
+
+
+def facts_of(row: Mapping[str, Any] | None, probe: Mapping[str, Any]) -> dict[str, str] | None:
+    if not row:
+        return None
+    out = {}
+    for fact, key in (("edition", "edition_field"), ("platform", "platform_field")):
+        field = probe.get(key)
+        if field and row.get(field) is not None:
+            out[fact] = str(row[field])[:128]
+    return out or None

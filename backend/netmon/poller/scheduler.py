@@ -14,13 +14,16 @@ from sqlalchemy import select
 
 from netmon.models import Device, Sensor
 from netmon.poller.processor import execute_check, persist
-from netmon.poller.sensor_types import PASSIVE_TYPES
+from netmon.poller.sensor_types import BINDING_ONLY_SOURCES, PASSIVE_TYPES
 from netmon.services.sensors import build_context, effective_paused
 
 if TYPE_CHECKING:
     from netmon.runtime import Runtime
 
 log = logging.getLogger("netmon.poller.scheduler")
+# Types this scheduler never runs: passive event sensors ([2b-3]) and [infra-F0] binding-only
+# sensors (collected by the infrastructure collector from their binding's snapshot)
+UNSCHEDULED_TYPES: tuple[str, ...] = (*PASSIVE_TYPES, *BINDING_ONLY_SOURCES)
 
 
 @dataclass
@@ -64,7 +67,7 @@ class Scheduler:
                 .where(
                     Sensor.enabled.is_(True),
                     Device.enabled.is_(True),
-                    Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3] event sensors are passive
+                    Sensor.type.not_in(UNSCHEDULED_TYPES),  # [2b-3] passive, [infra-F0] binding
                 )
             )
             now = self._loop_time()
@@ -99,7 +102,7 @@ class Scheduler:
                     .where(Sensor.id == sensor_id)
                 )
             ).first()
-        if row is None or not row[1] or not row[2] or row[3] in PASSIVE_TYPES:
+        if row is None or not row[1] or not row[2] or row[3] in UNSCHEDULED_TYPES:
             self.remove(sensor_id)
             return
         interval = int(row[0])
@@ -183,7 +186,7 @@ class Scheduler:
                     self.remove(sensor_id)
                     return
                 device = await session.get(Device, sensor.device_id)
-                if sensor.type in PASSIVE_TYPES:
+                if sensor.type in UNSCHEDULED_TYPES:
                     self.remove(sensor_id)
                     return
                 if device is None or effective_paused(sensor, device):

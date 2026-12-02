@@ -1,0 +1,343 @@
+"""[infra-F0] Bindings of service templates to devices (api.md § [infra-F0] Endpoints, the
+bindings rows; F0-07a): list, dry-run preview, bind, params / state change, unbind with the
+three choices.
+
+"infra ON" = at least one area toggle ON, else `409 feature_disabled` naming all five; a
+binding's own routes also need its template's `requires.feature` (else `409 feature_disabled`
+naming it). A preview runs read-only queries against the device (at most 60 s) and stores
+nothing; a bind runs the version probe once (the variants depend on the version), then stores
+the binding with its snapshot and creates its sensors."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Query, Response
+from fastapi.responses import JSONResponse
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+
+from netmon.api.deps import DB, RT, Admin, Audit, Viewer
+from netmon.infra.bindings import preview as pv
+from netmon.infra.bindings import resolve
+from netmon.infra.bindings import service as svc
+from netmon.infra.collector.interface import DeviceRef, ExecCtx
+from netmon.infra.kinds import synthetic
+from netmon.models import Device, Sensor
+from netmon.models.infra import TemplateBinding
+from netmon.schemas.infra import BindingCreate, BindingPatch
+from netmon.services import audit
+from netmon.services.retention import delete_sensor_measurements
+from netmon.services.sensors import set_sensor_status
+from netmon.services.serialize import now_utc
+
+router = APIRouter()
+
+
+# ---------------------------------------------------------------- helpers
+async def _exec_ctx(session: Any) -> ExecCtx:
+    return ExecCtx(
+        response_max_bytes=await svc.setting(session, "infra_response_max_bytes"),
+        query_max_rows=await svc.setting(session, "infra_query_max_rows"),
+        load_harness=synthetic.harness_enabled(),
+    )
+
+
+def _device_ref(d: Device) -> DeviceRef:
+    return DeviceRef(id=d.id, name=d.name, host=d.host, infra_kind=d.infra_kind)
+
+
+def _runner(device: Device, ctx: ExecCtx) -> pv.Runner:
+    # Credentials of the new kinds arrive with F0-08 (node_credentials, http_api): until then
+    # no credential resolves, so `http_get` runs without authentication (a 401 is `denied`).
+    return pv.Runner(_device_ref(device), ctx)
+
+
+async def _new_status_sources(session: Any, device_id: int, snapshot: dict[str, Any]) -> list[str]:
+    """Sources of the snapshot that have no collection-status sensor on the device yet."""
+    out = []
+    for src in resolve.sources(snapshot):
+        if await svc.status_sensor(session, device_id, src) is None:
+            out.append(src)
+    return out
+
+
+async def _preview(
+    session: Any, device: Device, snapshot: dict[str, Any], lang: str
+) -> dict[str, Any]:
+    ctx = await _exec_ctx(session)
+    cap = await svc.setting(session, "infra_set_max_instances")
+    new_sources = await _new_status_sources(session, device.id, snapshot)
+    inp = pv.PreviewInput(
+        snapshot=snapshot,
+        device=_device_ref(device),
+        device_infra_kind=device.infra_kind,
+        lang=lang,
+        set_max_instances=cap,
+        collection_status_sensor=bool(new_sources),
+    )
+    runner = _runner(device, ctx)
+    await session.rollback()  # no transaction stays open while the target answers
+    return await pv.run_preview(inp, runner)
+
+
+async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.ProbeOutcome:
+    ctx = await _exec_ctx(session)
+    runner = _runner(device, ctx)
+    await session.rollback()
+    deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
+    try:
+        return await pv.probe_version(snapshot, runner, deadline)
+    finally:
+        await runner.close()
+
+
+def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome) -> None:
+    b.detected_version = probe.text if probe.text else None
+    b.detected_facts = probe.facts
+    b.detected_at = now_utc() if probe.result is not None else None
+    b.version_status = probe.status
+    b.variant_choice = dict(probe.variant_choice)
+
+
+async def _binding(session: Any, rt: Any, binding_id: int) -> TemplateBinding:
+    svc.require_infra(rt)
+    b = await session.get(TemplateBinding, binding_id)
+    if b is None:
+        raise svc.not_found()
+    svc.require_feature(rt, svc.feature_of(b.resolved))
+    return b
+
+
+def _entity(b: TemplateBinding, device_name: str | None) -> audit.Entity:
+    name = f"{b.template_id} on {device_name}" if device_name else b.template_id
+    if b.instance_key:
+        name += f" ({b.instance_key})"
+    return audit.entity("binding", b.id, name, device_id=b.device_id)
+
+
+# ---------------------------------------------------------------- list / preview / bind
+@router.get("/api/devices/{device_id}/bindings")
+async def list_bindings(device_id: int, _: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    svc.require_infra(rt)
+    await svc.device_or_404(session, device_id)
+    rows = (
+        (
+            await session.execute(
+                select(TemplateBinding)
+                .where(TemplateBinding.device_id == device_id)
+                .order_by(TemplateBinding.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {"items": [await svc.binding_out(session, rt, b) for b in rows]}
+
+
+@router.post("/api/devices/{device_id}/bindings", response_model=None)
+async def create_binding(
+    device_id: int, body: BindingCreate, user: Admin, rt: RT, session: DB, actx: Audit
+) -> Any:
+    svc.require_infra(rt)
+    uid = user.id
+    lang = user.language if user.language in ("en", "he") else "en"
+    device = await svc.device_or_404(session, device_id)
+    template = svc.template_for_bind(body.template_id)
+    svc.require_feature(rt, svc.feature_of(template))
+    try:
+        params = resolve.validate_params(template, body.params)
+    except resolve.ParamError as exc:
+        raise svc.params_error(exc) from None
+    ikey = resolve.instance_key(template, params)
+    if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
+        raise svc.binding_exists()
+    limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
+    snapshot = svc.snapshot_or_error(template, params, limit)
+    if body.dry_run:
+        return await _preview(session, device, snapshot, lang)
+
+    probe = await _probe(session, device, snapshot)
+    # the session's transaction ended before the remote call: read the device again
+    device = await svc.device_or_404(session, device_id)
+    if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
+        raise svc.binding_exists()
+    b = TemplateBinding(
+        device_id=device.id,
+        template_id=template["id"],
+        template_version=int(template["version"]),
+        template_source="user" if template.get("source") == "user" else "builtin",
+        instance_key=ikey,
+        params=params,
+        resolved=snapshot,
+        resolved_digest=resolve.digest(template),
+        state="active",
+        created_by=uid,
+    )
+    _apply_probe(b, probe)
+    session.add(b)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        raise svc.binding_exists() from None
+    sensors = svc.build_binding_sensors(b, snapshot, lang, device.enabled)
+    status_sources = await _new_status_sources(session, device.id, snapshot)
+    sensors += [svc.build_status_sensor(device.id, src, device.enabled) for src in status_sources]
+    session.add_all(sensors)
+    cap = await svc.setting(session, "infra_set_max_instances")
+    session.add_all(svc.set_rows(b, snapshot, cap))
+    changes: dict[str, Any] = {
+        "template_id": [None, b.template_id],
+        "template_version": [None, b.template_version],
+        "instance_key": [None, b.instance_key],
+        "params": [None, params],
+        "sensors": [None, len(sensors)],
+    }
+    if "infra_kind" in body.model_fields_set and body.infra_kind != device.infra_kind:
+        changes["infra_kind"] = [device.infra_kind, body.infra_kind]
+        device.infra_kind = body.infra_kind
+    await session.flush()
+    await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
+    out = await svc.binding_out(session, rt, b)
+    await session.commit()
+    rt.config_changed("binding", b.id, "created")
+    rt.config_changed("device", device.id, "updated")
+    svc.run_soon(rt, b.id)
+    return JSONResponse(out, status_code=201)
+
+
+# ---------------------------------------------------------------- params / state
+@router.patch("/api/bindings/{binding_id}", response_model=None)
+async def patch_binding(
+    binding_id: int, body: BindingPatch, user: Admin, rt: RT, session: DB, actx: Audit
+) -> dict[str, Any]:
+    b = await _binding(session, rt, binding_id)
+    device = await svc.device_or_404(session, b.device_id)
+    lang = user.language if user.language in ("en", "he") else "en"
+    source_template = b.resolved["source_template"]
+    new_snapshot = None
+    new_params = None
+    new_ikey = b.instance_key
+    if body.params is not None:
+        try:
+            new_params = resolve.validate_params(source_template, body.params, base=b.params)
+        except resolve.ParamError as exc:
+            raise svc.params_error(exc) from None
+        new_ikey = resolve.instance_key(source_template, new_params)
+        if new_ikey != b.instance_key:
+            other = await svc.find_binding(session, b.device_id, b.template_id, new_ikey)
+            if other is not None and other.id != b.id:
+                raise svc.binding_exists()
+        limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
+        snap = svc.snapshot_or_error(source_template, new_params, limit)
+        # the binding's sensors and sets stay what they are: keep the stored template meta
+        snap["template"] = b.resolved["template"]
+        new_snapshot = snap
+        if body.dry_run:
+            return await _preview(session, device, new_snapshot, lang)
+    elif body.dry_run:
+        return await _preview(session, device, b.resolved, lang)
+
+    probe = None
+    if new_params is not None and new_params != b.params:
+        probe = await _probe(session, device, new_snapshot)  # the params may move the target
+        b = await _binding(session, rt, binding_id)
+    before = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
+    if new_params is not None and new_params != b.params:
+        b.params = new_params
+        b.instance_key = new_ikey
+        b.resolved = new_snapshot
+        if probe is not None:
+            _apply_probe(b, probe)
+    if body.state is not None:
+        b.state = body.state
+    after = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
+    changes = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+    if changes:
+        try:
+            await session.flush()
+        except IntegrityError:
+            await session.rollback()
+            raise svc.binding_exists() from None
+        device = await svc.device_or_404(session, b.device_id)
+        await audit.record(session, actx, "binding.update", _entity(b, device.name), changes)
+    out = await svc.binding_out(session, rt, b)
+    await session.commit()
+    if changes:
+        rt.config_changed("binding", b.id, "updated")
+        if "state" in changes and b.state == "active":
+            svc.run_soon(rt, b.id)
+    return out
+
+
+# ---------------------------------------------------------------- unbind
+@router.delete("/api/bindings/{binding_id}", status_code=204)
+async def delete_binding(
+    binding_id: int,
+    _: Admin,
+    rt: RT,
+    session: DB,
+    actx: Audit,
+    sensors: Annotated[Literal["keep", "pause", "delete"], Query()],
+) -> Response:
+    b = await _binding(session, rt, binding_id)
+    device = await svc.device_or_404(session, b.device_id)
+    members = await svc.binding_sensors(session, b.id)
+    sources = resolve.sources(b.resolved)
+    deleted_ids: list[int] = []
+    evs = []
+    in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(device.id)
+    if sensors == "delete":
+        deleted_ids = [s.id for s in members]
+    else:
+        for s in members:
+            cfg = svc.detached_config(s.config, b)
+            s.config = cfg if cfg is not None else {"binding_id": None, "detached_snapshot": None}
+            if sensors == "pause" and s.enabled:
+                s.enabled = False
+                ev = await set_sensor_status(session, s, device, "paused", in_maintenance=in_maint)
+                if ev is not None:
+                    evs.append(ev)
+    entity = _entity(b, device.name)
+    await session.execute(delete(TemplateBinding).where(TemplateBinding.id == b.id))
+    if deleted_ids:
+        await session.execute(delete(Sensor).where(Sensor.id.in_(deleted_ids)))
+    status_deleted: list[int] = []
+    if sensors == "delete":
+        # the collection-status sensor goes with the last binding of its (device, source)
+        await session.flush()
+        for src in sources:
+            if await svc.source_in_use(session, device.id, src):
+                continue
+            st = await svc.status_sensor(session, device.id, src)
+            if st is not None:
+                status_deleted.append(st.id)
+        if status_deleted:
+            await session.execute(delete(Sensor).where(Sensor.id.in_(status_deleted)))
+    await audit.record(
+        session,
+        actx,
+        "binding.delete",
+        entity,
+        {
+            "sensors": [None, sensors],
+            "sensor_count": [len(members), None],
+            "collection_status_sensors_deleted": [None, len(status_deleted)],
+        },
+    )
+    await session.commit()
+    from netmon.services import events as events_svc
+
+    events_svc.published(rt, evs)
+    gone = deleted_ids + status_deleted
+    if gone:
+        if rt.alerts is not None:
+            await rt.alerts.members_changed([device.id])
+        if rt.scheduler:
+            rt.scheduler.remove_many(gone)
+        rt.spawn(delete_sensor_measurements(rt, gone))
+    rt.config_changed("binding", binding_id, "deleted")
+    rt.config_changed("device", device.id, "updated")
+    return Response(status_code=204)
