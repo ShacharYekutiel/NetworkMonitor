@@ -2225,7 +2225,19 @@
     "ignore": "Ignore",
     "ignored": "Source added to the ignore list.",
     "ignoredBadge": "ignored",
-    "viewerHint": "Only administrators can assign or ignore sources."
+    "viewerHint": "Only administrators can assign or ignore sources.",
+    "dropIntroTitle": "Messages from addresses that are not a device are dropped.",
+    "dropIntro": "Each sender is still listed here with the number of messages dropped, without their content. Add the device, or assign the address to an existing one, and its next messages are stored. Or switch the setting to Store in Settings › Traps & syslog. Messages already dropped cannot be recovered.",
+    "dropIntroSettings": "Open the setting",
+    "firstSeen": "First seen",
+    "droppedBadge": "Dropped",
+    "droppedHint": "Messages from this address were dropped: it is not a device. Only the sender is recorded.",
+    "droppedCount_one": "{{count}} dropped",
+    "droppedCount_other": "{{count}} dropped",
+    "droppedTip_one": "{{count}} message dropped, not stored",
+    "droppedTip_other": "{{count}} messages dropped, not stored",
+    "storedTip_one": "{{count}} message stored",
+    "storedTip_other": "{{count}} messages stored"
   },
   "eventRules": {
     "add": "Add rule",
@@ -2423,7 +2435,10 @@
       "off": "Receivers off"
     },
     "deduplicated": "Folded into repeats",
-    "pruned": "Pruned (keep newest)"
+    "pruned": "Pruned (keep newest)",
+    "droppedSenders_one": "{{count}} unknown sender is being dropped (last 24 h).",
+    "droppedSenders_other": "{{count}} unknown senders are being dropped (last 24 h).",
+    "droppedSendersLink": "See them under Unknown sources"
   },
   "ingestSettings": {
     "title": "Traps & syslog",
@@ -2437,7 +2452,7 @@
     },
     "unknownHint": {
       "store": "Stored without a device; assign them later. New installations start with Drop; an upgraded installation keeps Store.",
-      "drop": "Messages from addresses that are not a device are dropped (counted). The default for new installations; the Unknown sources page still lists the senders, so you can assign one to a device."
+      "drop": "Messages from addresses that are not a device are dropped and cannot be recovered. The senders are still listed under Logs and traps › Unknown sources (with how many messages were dropped), so you can assign each one to a device. The default for new installations."
     },
     "trapAuth": "Trap authentication",
     "communityCheck": "Community check",
@@ -2486,7 +2501,10 @@
       "minTagged": "Trunk = port with at least N tagged VLANs",
       "minTaggedHint": "Access ports with a voice VLAN carry one tagged VLAN; keep N at 2 or more so IP-phone ports are not treated as trunks.",
       "minTaggedErr": "Enter a whole number from 1 to 100."
-    }
+    },
+    "droppedMax": "Dropped senders to list (at most)",
+    "droppedMaxHint": "0 = do not list. Anyone can send syslog or traps from a made-up address, so the list is bounded; when it is full, the sender seen least recently makes room. Default 1000.",
+    "droppedMaxErr": "Enter 0–10000."
   },
   "siem": {
     "title": "SIEM forwarding",

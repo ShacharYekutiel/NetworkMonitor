@@ -20,6 +20,7 @@ import {
 } from '../../lib/logs';
 import { DetailRows, Drawer } from '../Drawer';
 import { RefreshIcon } from '../icons';
+import { DroppedSendersNotice } from '../features/IngestStatus';
 import { Button, Card, cx, Empty, ErrorBox, Loading } from '../ui';
 import { LogRow, LogTable, SourceCell, TopList, topSourceItems, useGroupDevices } from './common';
 import { LogFilterBar } from './FilterBar';
@@ -219,7 +220,11 @@ export function TrapsView({ deviceId }: { deviceId?: number }) {
             }}
           />
           {!feed.isLoading && !feed.items.length ? (
-            <Empty>{t('traps.empty')}</Empty>
+            <Empty>
+              {t('traps.empty')}
+              {/* [1.8.1] nothing here may be because the senders are not devices yet */}
+              <DroppedSendersNotice className="mt-2" />
+            </Empty>
           ) : (
             <LogTable head={[t('traps.name'), t('logs.col.time')]}>
               {feed.items.map((x) => (

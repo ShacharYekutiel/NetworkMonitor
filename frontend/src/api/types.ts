@@ -2575,14 +2575,32 @@ export type IngestStatus = {
   trgm: boolean;
   timescale: boolean;
   syslog_protection: SyslogProtectionStatus;
+  /** [1.8.1] the unknown-source policy and the senders it drops (optional: older servers) */
+  unknown_sources?: IngestUnknownSources;
+};
+/** [1.8.1] dropped_senders / _24h as of the last flush (<= 10 s old); pending: noted since then */
+export type IngestUnknownSources = {
+  policy: 'store' | 'drop';
+  dropped_senders: number;
+  dropped_senders_24h: number;
+  pending: number;
+  max_senders: number;
+  evicted: number;
 };
 export type UnknownSource = {
   source_ip: string;
+  /** STORED messages without a device in the window */
   syslog_count: number;
   trap_count: number;
+  /** [1.8.1] over stored and dropped messages */
+  first_seen?: string;
   last_seen: string;
   last_hostname: string;
   ignored: boolean;
+  /** [1.8.1] policy "drop": messages of this sender were dropped (sender recorded, never the content) */
+  dropped?: boolean;
+  dropped_syslog_count?: number;
+  dropped_trap_count?: number;
 };
 
 export type EventRuleKind = 'trap' | 'syslog';
@@ -2761,6 +2779,8 @@ export type Settings2b3 = {
   trap_communities_count: number;
   trap_v3_users: TrapV3User[];
   ingest_unknown_sources: 'store' | 'drop';
+  /** [1.8.1] dropped senders recorded at most (0–10000, default 1000; 0 = record none) */
+  ingest_dropped_sources_max?: number;
   ingest_ignored_sources: string[];
   /** [1.2.1] repetitive traps: keep the newest `trap_collapse_keep` per source and OID */
   trap_collapse_enabled: boolean;
