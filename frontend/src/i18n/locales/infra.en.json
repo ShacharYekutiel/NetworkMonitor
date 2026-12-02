@@ -429,5 +429,70 @@
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
       "teams": "Group users into teams (by hand or from directory groups) so that teams can own and share dashboards. Teams grant no permissions."
     }
+  },
+  "teams": {
+    "tab": {
+      "users": "Users",
+      "teams": "Teams"
+    },
+    "title": "Teams",
+    "intro": "Teams group users so that a team can own and share dashboards. A team grants no permissions.",
+    "add": "New team",
+    "none": "No teams yet.",
+    "members": "Members: {{count}}",
+    "dashboards": "Dashboards: {{count}}",
+    "source": {
+      "local": "Local",
+      "ldap": "Active Directory / LDAP group",
+      "oidc": "Single sign-on group"
+    },
+    "missing": "Directory group not found — save the team again to re-bind it",
+    "form": {
+      "new": "New team",
+      "edit": "Team: {{name}}",
+      "name": "Name",
+      "description": "Description",
+      "source": "Members come from",
+      "ref": "Directory group",
+      "refLdap": "The group's distinguished name, e.g. CN=Servers,OU=Groups,DC=example,DC=net",
+      "refOidc": "The value of the groups claim",
+      "refRequired": "Enter the directory group.",
+      "nameRequired": "Enter a name.",
+      "nameTaken": "A team with this name already exists.",
+      "savedMissing": "Saved, but the directory group was not found. Check the name and save again."
+    },
+    "test": {
+      "title": "Test with a user name",
+      "username": "User name",
+      "run": "Test",
+      "member": "{{user}} is a member.",
+      "notMember": "{{user}} is not a member.",
+      "noUser": "No such user in the directory.",
+      "noGroup": "The group was not found in the directory.",
+      "oidc": "Single sign-on groups can be checked only when the user signs in."
+    },
+    "mem": {
+      "title": "Members",
+      "manual": "Choose the members",
+      "directory": "Members are read from the directory at each sign-in.",
+      "origin": {
+        "manual": "Added by hand",
+        "directory": "From the directory"
+      },
+      "synced": "Last sync {{time}}",
+      "inactive": "Inactive",
+      "save": "Save members",
+      "saved": "The members were saved."
+    },
+    "del": {
+      "title": "Delete the team “{{name}}”?",
+      "body": "The team is deleted; its members keep their accounts.",
+      "dash": "The team owns {{count}} dashboards. What should happen to them?",
+      "toPersonal": "Each becomes the personal dashboard of the person who created it",
+      "delete": "Delete them",
+      "confirm": "Delete the team"
+    },
+    "edit": "Edit",
+    "remove": "Delete"
   }
 }
