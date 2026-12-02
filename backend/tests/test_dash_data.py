@@ -365,6 +365,7 @@ async def test_variables(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
             "variables": [
                 {"key": "dev", "type": "device", "label": "Device"},
                 {"key": "grp", "type": "group", "label": "Group", "default": inv["core"]},
+                {"key": "imp", "type": "device", "label": "Imported", "default": 0},
             ],
             "widgets": [
                 W(
@@ -381,6 +382,13 @@ async def test_variables(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
                 ),
                 W("t", "text", None, 4, markdown="**hi**"),
                 W("b", "builtin", {"builtin": {"block": "problems"}}, 6),
+                W("tiles", "builtin", {"builtin": {"block": "group_tiles"}}, 8),
+                W(
+                    "byimp",
+                    "status_grid",
+                    {"selector": {"of": "sensors", "scope": {"var": "imp"}}},
+                    10,
+                ),
             ],
         },
     )
@@ -388,8 +396,12 @@ async def test_variables(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
     assert out["variables"] == {
         "dev": {"id": None, "name": None, "exists": False},
         "grp": {"id": inv["core"], "name": "Core", "exists": True},
+        "imp": {"id": None, "name": None, "exists": False},  # default 0 = unresolved = unset
     }
     w = out["widgets"]
+    assert w["byimp"]["state"] == "misconfigured" and w["byimp"]["reason"] == "variable_unset"
+    # group_tiles always carries its own payload (never client_source): task D1-B5
+    assert w["tiles"]["state"] == "error" and w["tiles"]["data"] is None
     assert w["bydev"]["state"] == "misconfigured" and w["bydev"]["reason"] == "variable_unset"
     assert w["bydev"]["reason_detail"] == "dev"
     assert [i["name"] for i in w["bygrp"]["data"]["items"]] == ["sw-1", "sw-2"]

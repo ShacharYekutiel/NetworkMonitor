@@ -201,9 +201,8 @@ def resolve_variables(
     out: dict[str, dict[str, Any]] = {}
     for var in definition.get("variables", []):
         key, vtype = var["key"], var["type"]
-        vid = chosen.get(key, var.get("default"))
-        if principal.is_kiosk:
-            vid = var.get("default")  # the kiosk uses the defaults
+        default = var.get("default") or None  # 0 = an unresolved import reference = unset
+        vid = default if principal.is_kiosk else chosen.get(key, default)  # kiosk: defaults
         name, exists = None, False
         if vid is not None and vtype == "device":
             exists = principal.sees_device(inv, vid, allowed)
