@@ -133,7 +133,7 @@ test('user directory: 10 files -> 3 user templates, 1 override, 7 errors; reload
   expect(by.acme_json).toMatchObject({ source: 'user', file: 'json/acme_json.json' });
   expect(by.acme_json.name.he).toBe(by.acme_json.name.en); // he defaults to en
   expect(by.generic_snmp).toMatchObject({ source: 'builtin', overrides_builtin: false });
-  expect(list.items).toHaveLength(21);
+  expect(list.items).toHaveLength(24); // 22 built-in + 3 user templates, one of which overrides a built-in ([1.8.1] +3 Mellanox / NVIDIA)
   const ids = list.items.map((t: any) => t.id);
   expect(ids.indexOf('hpe_comware')).toBeLessThan(ids.indexOf('apc_ups')); // priority 55 before the 50s
   expect(list.library.errors).toHaveLength(7);
