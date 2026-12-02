@@ -6,7 +6,7 @@ import { endpoints } from '../api/endpoints';
 import { setLanguage } from '../i18n';
 import { useAuth } from '../hooks/auth';
 import { useTheme, type ThemeChoice } from '../hooks/theme';
-import { useLiveState } from '../hooks/live';
+import { useLiveCatchingUp, useLiveState } from '../hooks/live';
 import { GlobeIcon, MonitorIcon, MoonIcon, SunIcon } from './icons';
 import { cx } from './ui';
 
@@ -159,12 +159,15 @@ export function ThemeToggle() {
 
 export function ConnectionIndicator() {
   const { t } = useTranslation();
-  const state = useLiveState();
+  const live = useLiveState();
+  const catchingUp = useLiveCatchingUp();
+  // [ws-burst] open, but refetching what the server could not send: shown like connecting
+  const state = live === 'open' && catchingUp ? 'resync' : live;
   // No blinking (design system § Effects): the dot colour alone changes, next to its word.
   const color =
     state === 'open'
       ? 'bg-status-up'
-      : state === 'connecting'
+      : state === 'connecting' || state === 'resync'
         ? 'bg-status-warning'
         : 'bg-status-down';
   return (

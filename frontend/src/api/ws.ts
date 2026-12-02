@@ -21,6 +21,11 @@ export type LiveSocketOptions = {
   onSetupRequired?: () => void;
   /** Called when a connection opens after a previous one dropped. */
   onReconnect?: () => void;
+  /**
+   * [ws-burst] The server dropped frames for this socket (`resync`): everything shown must be
+   * refetched. An older server never sends it.
+   */
+  onResync?: () => void;
   socketFactory?: (url: string) => WebSocket;
 };
 
@@ -143,6 +148,7 @@ export class LiveSocket {
         return;
       }
       if (!msg || typeof msg.type !== 'string') return;
+      if (msg.type === 'resync') this.opts.onResync?.();
       this.listeners.forEach((l) => l(msg));
     };
     ws.onclose = (ev: CloseEvent) => {
