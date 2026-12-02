@@ -20,7 +20,7 @@ import {
 import { errorMessage } from '../lib/errors';
 import { timeZones } from '../lib/maintenance';
 import { portSettingsErrors } from '../lib/ports';
-import { useSearchParams } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 import { FeaturesTab } from '../components/features/FeaturesTab';
 import { AuditRetentionCard, IngestTab } from '../components/features/IngestSettings';
 import { ImportantPortsCard, SensorEventNoiseCard } from '../components/settings/NoiseSettings';
@@ -28,7 +28,13 @@ import { LdapTab } from '../components/features/LdapSettings';
 import { SiemTab } from '../components/features/SiemSettings';
 import { FeatureSection } from '../components/features/common';
 import { FeatureToggleCard } from '../components/features/FeatureToggle';
-import { ALL_OFF, featuresFromSettings, SETTINGS_TABS, type SettingsTab } from '../lib/features';
+import {
+  ALL_OFF,
+  featuresFromSettings,
+  LEGACY_SETTINGS_TABS,
+  SETTINGS_TABS,
+  type SettingsTab,
+} from '../lib/features';
 import { SettingsSearch } from '../components/SettingsSearch';
 import { TabBar } from '../components/TabBar';
 import {
@@ -457,6 +463,8 @@ export function SettingsPage() {
   const tab: SettingsTab = p && SETTINGS_TABS.includes(p) ? p : 'general';
   const openTab = (k: SettingsTab) =>
     setParams(k === 'general' ? {} : { tab: k }, { replace: true });
+  // [1.8.0] a tab whose settings moved to another page (old links / bookmarks)
+  if (p && LEGACY_SETTINGS_TABS[p]) return <Navigate to={LEGACY_SETTINGS_TABS[p]} replace />;
   return (
     <div className="space-y-6">
       <PageHeader

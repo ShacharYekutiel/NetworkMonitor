@@ -54,7 +54,12 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _put_3_plain(body, fields, current, session)
     await _put_3c(body, fields, current, rt, session)  # [3] SSO toggles, reports, chat ack
     await flow_settings.put(body, fields, session)  # [3] flows
-    for key in (*settings_svc.NOISE_KEYS, *settings_svc.IMPORTANT_PORT_KEYS):  # [if-noise]
+    for key in (
+        *settings_svc.NOISE_KEYS,  # [if-noise]
+        *settings_svc.IMPORTANT_PORT_KEYS,
+        *settings_svc.GROUPING_KEYS,  # [grouping]
+        *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
+    ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
     for key in security_svc.KEYS:  # [1.4.1]
@@ -110,6 +115,10 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await flow_settings.after_put(rt, current, values)  # [3] flows
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     await _apply_noise(rt, current, values)  # [if-noise]
+    if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(
+        "alert_grouping_enabled"
+    ):  # [grouping] collecting incidents of devices now off are released at once
+        await rt.alerts.grouping_changed(None)
     return settings_svc.settings_out(values, rt.secret_key)
 
 

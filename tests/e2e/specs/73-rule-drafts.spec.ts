@@ -87,7 +87,7 @@ test('empty-name draft -> placeholder backstop: cannot draft, no repair round', 
 });
 
 test('UI: Describe the rule -> Draft -> normal form prefilled + banner -> save via the normal API', async ({ page }) => {
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: /New alert rule|Add rule|alertRules\.new/i }).first().click().catch(() => undefined);
   const describe = page.getByTestId('describe-rule');
   await expect(describe).toBeVisible({ timeout: 20_000 });
@@ -187,7 +187,7 @@ test('validation and gates: description 5–1000 chars; feature OFF -> 409 and n
   await setFeatures(api, { ai_rule_drafts: false });
   const r = await raw(api, 'POST', '/api/assistant/rule-drafts', { kind: 'alert_rule', description: DESC });
   expect(r.body.error.code).toBe('feature_disabled');
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: /New alert rule|Add rule|alertRules\.new/i }).first().click().catch(() => undefined);
   await expect(page.getByTestId('describe-rule')).toHaveCount(0);
   await setFeatures(api, { ai_rule_drafts: true });

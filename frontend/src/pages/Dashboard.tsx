@@ -17,6 +17,7 @@ import {
   EditIcon,
   FlowIcon,
   FolderIcon,
+  IncidentIcon,
   LayersIcon,
   LogsIcon,
   MapIcon,
@@ -43,6 +44,7 @@ import { parseSeverities, severityCsv, toggleSeverity } from '../lib/severity';
 import { SeverityTag } from '../components/kit';
 import { SeverityCountChips, SeverityMappingInfo } from '../components/severity/Severity';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
+import { PendingLine, showsPending } from '../components/alerts/PendingNotification';
 import { Card, cx, ErrorBox, GroupList, GroupTitle, ListRow, Loading, Ltr } from '../components/ui';
 
 type IconC = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
@@ -203,8 +205,22 @@ function ProblemRow({ s, now, severity }: { s: Sensor; now: number; severity?: b
         <span dir="auto" className="truncate text-[13.5px] text-ink-muted">
           {localize(s.status_message) || t(`status.${s.status}`)}
         </span>
+        {/* [grouping] held notification with its countdown */}
+        {showsPending(s) && <PendingLine pending={s.pending_notification} compact />}
       </span>
       {severity && <SeverityTag severity={s.severity} />}
+      {/* [grouping] covered by a device incident */}
+      {s.device_incident_id ? (
+        <Link
+          to={`/device-incidents/${s.device_incident_id}`}
+          className="inline-flex shrink-0 text-accent-ink"
+          title={t('di.covered', { id: s.device_incident_id })}
+          aria-label={t('di.covered', { id: s.device_incident_id })}
+          data-testid="problem-incident"
+        >
+          <IncidentIcon size={15} />
+        </Link>
+      ) : null}
       {e && (
         <span className="num shrink-0 text-[13px] font-medium text-ink-muted" dir="ltr">
           {'clock' in e ? e.clock : t('home.days', { count: e.days })}
@@ -276,6 +292,24 @@ export function DashboardPage() {
     enabled: sevFilter.length > 0,
     placeholderData: keepPreviousData,
   });
+  // [existing] ?rule=ID (the link of an "already in a problem" summary): the problems that rule
+  // covers now
+  const ruleFilter = /^\d+$/.test(params.get('rule') ?? '') ? Number(params.get('rule')) : null;
+  const ruleProblems = useQuery({
+    queryKey: qk.sensors({ problems: true, alert_rule_id: ruleFilter }),
+    queryFn: () =>
+      endpoints.sensors({ alert_rule_id: ruleFilter as number, status: 'down,warning' }),
+    enabled: ruleFilter !== null,
+  });
+  const clearRule = () => {
+    const next = new URLSearchParams(params);
+    next.delete('rule');
+    setParams(next, { replace: true });
+  };
+  useEffect(() => {
+    if (ruleFilter !== null && ruleProblems.data)
+      document.getElementById('nm-problems')?.scrollIntoView({ block: 'start' });
+  }, [ruleFilter, ruleProblems.data]);
   if (isLoading) return <Loading />;
   if (error || !data) return <ErrorBox error={error} />;
 
@@ -428,7 +462,31 @@ export function DashboardPage() {
                 onClear={() => setSevFilter([])}
               />
             )}
-            {n > 0 && sevFilter.length > 0 ? (
+            {ruleFilter !== null ? (
+              <div data-testid="rule-problems">
+                <p className="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-muted">
+                  <span>{t('existing.dashboardFilter', { id: ruleFilter })}</span>
+                  <button
+                    type="button"
+                    onClick={clearRule}
+                    className="text-accent-ink underline"
+                    data-testid="rule-problems-clear"
+                  >
+                    {t('existing.clearFilter')}
+                  </button>
+                </p>
+                <GroupList>
+                  {(ruleProblems.data?.items ?? []).map((s) => (
+                    <ProblemRow key={s.id} s={s} now={now} severity={!!sevCounts} />
+                  ))}
+                  {ruleProblems.data && !ruleProblems.data.items.length && (
+                    <ListRow title={t('existing.none')} />
+                  )}
+                  {ruleProblems.isLoading && <ListRow title={t('common.loading')} />}
+                </GroupList>
+                <ErrorBox error={ruleProblems.error} />
+              </div>
+            ) : n > 0 && sevFilter.length > 0 ? (
               <GroupList>
                 {(filtered.data?.items ?? []).map((s) => (
                   <ProblemRow key={s.id} s={s} now={now} severity />

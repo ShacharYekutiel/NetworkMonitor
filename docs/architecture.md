@@ -2073,7 +2073,7 @@ data-model). No driver → state `no_driver` (shown, not an error).
 - New passive event sensor type **`config_backup`** ("Configuration backup"), auto-created for eligible
   devices while the feature is ON (opt-out as in 2b-3: deleting it adds `config_backup` to
   `event_sensor_optout`). Conditions (2b-3 `event_conditions`, new sources):
-  - `backup_failed` (warning) after `config_backup_fail_threshold` consecutive failed attempts (default 2),
+  - `backup_failed` (warning) after `config_backup_fail_threshold` consecutive failed attempts (default 1 since 1.8.0, was 2),
     removed by the next success;
   - `host_key` (down) on a host-key change, removed by accept/reset;
   - `config_changed` (warning) on a stored change **only when `config_change_alert` is true** (default

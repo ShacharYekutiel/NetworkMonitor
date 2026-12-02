@@ -19,7 +19,12 @@ export const PREF_KEYS = [
   'ports.columns',
   'assistant.chat_model',
 ] as const;
-export type PrefKey = (typeof PREF_KEYS)[number] | `table.${string}`;
+/** [1.8.0] Keys born in the account (no value was ever kept in the browser, nothing to adopt). */
+export const ACCOUNT_ONLY_PREF_KEYS = ['notification_log.view', 'notifications.tab'] as const;
+export type PrefKey =
+  | (typeof PREF_KEYS)[number]
+  | (typeof ACCOUNT_ONLY_PREF_KEYS)[number]
+  | `table.${string}`;
 
 export const tablePrefKey = (tableId: string): PrefKey => `table.${tableId}`;
 

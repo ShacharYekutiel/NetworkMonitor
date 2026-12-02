@@ -37,6 +37,8 @@ import { useAuth } from '../hooks/auth';
 import { useLiveMessages } from '../hooks/live';
 import { highlight, hostKeyChanged, resultTone, searchError } from '../lib/configBackup';
 import { formatDateTime, formatShortTime } from '../lib/format';
+import { useFailThreshold } from '../components/alerts/RuleTypeHints';
+import { backupFailuresText } from '../lib/typeStatuses';
 
 function SearchCard() {
   const { t } = useTranslation();
@@ -170,14 +172,18 @@ function backupDot(s: BackupStatus): string {
 /** The grey line under a device: what matters most about its backups right now. */
 function useBackupLine() {
   const { t } = useTranslation();
+  const failThreshold = useFailThreshold();
   return (s: BackupStatus): string => {
     if (s.running) return t('configBackup.running');
     if (!s.eligible) return t(`configBackup.reason.${s.reason}`);
     if (hostKeyChanged(s)) return t('hostKey.changedShort');
     if (resultTone(s.last_result) === 'error')
-      return s.consecutive_failures > 1
-        ? t('configBackup.failures', { n: s.consecutive_failures })
-        : t(`configBackup.result.${s.last_result}`);
+      // below the alert threshold the line says when the alert comes (no alert is not a bug)
+      return failThreshold != null && s.consecutive_failures < failThreshold
+        ? `${t(`configBackup.result.${s.last_result}`)} · ${backupFailuresText(t, s.consecutive_failures, failThreshold)}`
+        : s.consecutive_failures > 1
+          ? backupFailuresText(t, s.consecutive_failures, failThreshold)
+          : t(`configBackup.result.${s.last_result}`);
     if (s.last_change_at)
       return t('configBackup.changedAt', { when: formatShortTime(s.last_change_at) });
     if (s.versions) return t('configBackup.noChange');
@@ -346,7 +352,11 @@ export function ConfigBackupsPage() {
   const line = useBackupLine();
   const [params, setParams] = useSearchParams();
   const [group, setGroup] = useState<number | null>(null);
-  const [result, setResult] = useState('');
+  // [backup-report] the run report links to ?result=failed: the URL sets the initial filter
+  const [result, setResult] = useState(() => {
+    const r = params.get('result') ?? '';
+    return (BACKUP_RESULTS as readonly string[]).includes(r) ? r : '';
+  });
   const [text, setText] = useState('');
   const [page, setPage] = useState(1);
   const [diff, setDiff] = useState<{

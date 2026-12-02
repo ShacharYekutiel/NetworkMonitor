@@ -279,7 +279,12 @@ class EventNoise:
             pending = (
                 await session.execute(
                     select(Event)
-                    .where(Event.sensor_id == sid, Event.noise == "pending", Event.id != event.id)
+                    .where(
+                        Event.sensor_id == sid,
+                        Event.kind == "status_change",  # [grouping] not a held-notification row
+                        Event.noise == "pending",
+                        Event.id != event.id,
+                    )
                     .order_by(Event.time.desc(), Event.id.desc())
                     .limit(1)
                     .with_for_update()
@@ -327,7 +332,11 @@ class EventNoise:
         row = (
             await session.execute(
                 select(Event)
-                .where(Event.sensor_id == sid, Event.noise == "pending")
+                .where(
+                    Event.sensor_id == sid,
+                    Event.kind == "status_change",  # [grouping] not a held-notification row
+                    Event.noise == "pending",
+                )
                 .order_by(Event.time.desc(), Event.id.desc())
                 .limit(1)
                 .with_for_update()

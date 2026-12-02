@@ -28,6 +28,18 @@ overrides) are in [§ Interface sensor event noise](#if-noise-interface-sensor-e
 `0021` (per sensor / device / group overrides of the two protections).
 Sections marked **[prefs]** (release 1.7.0: UI preferences stored in the account) are in
 [§ users.preferences](#prefs-userspreferences), migration `0022`.
+Sections marked **[grouping]** (per-device alert grouping, release 1.8.0: device incidents, overrides, rule mode, held-notification bookkeeping)
+are in [§ Per-device alert grouping](#grouping-per-device-alert-grouping-release-180), migration `0023`.
+Sections marked **[existing]** (existing problems when an alert rule is created or enabled, release 1.8.0) are in
+[§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable-release-180), migration
+`0024`.
+Sections marked **[scope]** (multi-sensor alert rule scope, release 1.8.0: all sensors, or chosen sensors / sensor
+types / groups / devices) are in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope-release-180), migration
+`0025`.
+Sections marked **[notif-log]** (the notification send log, release 1.8.0) are in
+[§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
+Sections marked **[backup-report]** (one report per configuration backup run, release 1.8.0) are in
+[§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -232,7 +244,7 @@ Indexes: `(time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`.
 |---|---|---|
 | id | integer | PK |
 | name | varchar(128) | NOT NULL |
-| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. |
+| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. **[scope] Dropped in `0025`**: replaced by `scope_mode` and `alert_rule_sensors` (see [§ [scope]](#scope-multi-sensor-rule-scope-release-180)). |
 | on_statuses | text[] | NOT NULL, non-empty, subset of {`down`,`warning`,`up`} |
 | delay_s | integer | NOT NULL DEFAULT 0, CHECK `0 <= delay_s <= 86400` |
 | enabled | boolean | NOT NULL DEFAULT true |
@@ -274,7 +286,10 @@ A row is written when a rule sent a `down`/`warning` notification and deleted wh
   persisted in `alert_state` ([§ alert state](#2b-1-alert-state-escalation-reminders-ack)); `alert_notified` is
   replaced by it.
 - One notification is sent per (rule, channel). If a global rule and a sensor rule both target the same channel
-  for the same event, the engine sends it once.
+  for the same event, the engine sends it once. [1.8.0] Decided from persisted state (`engine.told_channels`): a
+  problem message skips a channel that another rule's `alert_state` row for the same sensor and status-change event
+  has already reached (`primary_sent_at` set, the channel in its `notified_channel_ids` and among that rule's own
+  channels), so this also holds after a restart; the existing-problems estimate `already_notified` reads the same.
 
 ### `settings`
 Key/value store: `key varchar(64) PK`, `value jsonb NOT NULL`, `updated_at`. Every key has a code default, so a
@@ -3582,7 +3597,8 @@ length ≠ 41 → `invalid`.
 | `config_backup_max_versions` | int | 100 | 2–1000 |
 | `config_backup_min_versions` | int | 10 | 1–100, ≤ max |
 | `config_backup_retention_days` | int | 365 | 7–3650 |
-| `config_backup_fail_threshold` | int | 2 | 1–10 |
+| `config_backup_fail_threshold` | int | 1 (**1.8.0**; was 2 — an install that never saved it follows the new default) | 1–10 |
+| `config_backup_run_report` | bool | true | **[backup-report]** one report per backup run (false: one message per device, as 1.7.0) |
 | `config_change_alert` | bool | false | condition `config_changed` on changes |
 | `config_change_clear_min` | int | 60 | 5–10080 |
 | `flow_max_records_per_s` | int | 10000 | 1000–50000 |
@@ -5076,3 +5092,1151 @@ Migration `0022_user_preferences` (down_revision `0021`). API:
 - Numbering: the connection-profiles release shipped first (1.6.0, `0019_connection_profiles`); the noise
   revisions follow it as `0020` / `0021` and this one is `0022` (release 1.7.0).
 
+---
+
+# **[grouping]** Per-device alert grouping (release 1.8.0)
+
+When several sensors of one device fail close together, the alert engine sends **one** notification per channel
+about the device ("the device probably went down" / "multiple problems") instead of one per sensor. Release 1.8.0
+also makes **held notifications visible** (§ Pending notification visibility). Decisions, final behaviour, upgrade
+behaviour, task split, tests, acceptance tests and message templates: [alert-grouping.md](alert-grouping.md). API:
+[api.md § [grouping]](api.md#grouping-per-device-alert-grouping).
+
+Grouping is an improvement of existing behaviour and follows the project rule for protections: **ON by default
+(also after an upgrade), with an off switch** at every level. It is **not** a 2b-3 feature toggle (those default to
+OFF: `FeatureManager.load` reads a missing `feature_*_enabled` row as false, and `reset()` means "everything OFF");
+it is the plain settings key `alert_grouping_enabled` (default `true`) plus group / device overrides, exactly like
+the 1.7.0 event-noise protections.
+
+**Off means exactly:** for a device whose resolved grouping is off (§ Overrides) the engine never opens a device
+incident for it, never holds its rows for a collection window, and every notification about its sensors (problem,
+recovery, escalation, reminder) is planned, sent and recorded as in 1.7.0 (same payloads, same times, same
+`notification_sent` events, `alert_state.incident_id` NULL). The only differences from 1.7.0 that remain with
+grouping off everywhere are the two visibility additions, which never change *when* or *whether* anything is sent:
+the `notification_held` events (own switch `alert_hold_events_enabled`) and the pending-notification fields of the
+API; and the "(after flapping)" label that email and Telegram now carry like Teams already did (§ Labels).
+
+Nothing in this section reads from or writes to a monitored device.
+
+## [grouping] Terms
+
+| Term | Meaning |
+|---|---|
+| **row** | an `alert_state` row (rule R, sensor X) as in [2b-1](#2b-1-alert-state-escalation-reminders-ack). Rows are created, changed and deleted by `apply_event` exactly as before: rule matching (`on_statuses`, `severities`, sensor-specific rules), `delay_s`, the dependency hold, `problem_since`, escalation timer. |
+| **T_due(r)** | the row's due time exactly as today: event time + the rule's `delay_s`, raised to the dependency hold (`parent_hold_until`) for a child's DOWN. |
+| **sendable row** | a row whose problem notification is due now and that step 1 of the alert loop would **send** today: status down / warning, rule still active, sensor not acknowledged, device not in maintenance, port not flap-suppressed. Only sendable rows are ever grouped. |
+| **grouping effective for device D** | the resolved `grouping` of D is on (§ Overrides) **and** D has at least N enabled, non-paused sensors (a device that can never reach N is never held: `too_few_sensors`). |
+| **N** | the resolved `min_sensors` of D (default 3), snapshotted on the incident when it opens. |
+| **W** | the resolved `window_s` of D (default 30 s, 0 = no wait), snapshotted on the incident when it opens. |
+| **A** | the resolved `join_max_age_h` of D (default 24 h, 0 = no limit), snapshotted on the incident (as seconds) when it opens: the **join age limit**. |
+| **mode** of a row | its rule's `grouping_mode`, or the global `alert_grouping_mode` when NULL: `wait` (default) or `immediate`. |
+| **member** | a sensor of D that belongs to an incident (one `device_incident_members` row per sensor, however many rules match it). |
+| **routed to channel c** | member X is routed to c when one of X's rows in the incident has c in its rule's channels (`alert_rule_channels`; for escalation: `escalation_channel_ids`). |
+| **incident channel of X** | a channel that received an incident message (problem / summary) naming X, or that covered X when it joined (`device_incident_members.incident_channel_ids`). On those channels X's later stages (escalation, reminder, recovery) are incident messages; on X's other notified channels X keeps the individual flow of today. |
+| **reachability sensor** of D | D's *primary availability sensor* as defined for dependencies ([2b-1](#2b-1-device-dependencies)): D's enabled `ping` sensor with the lowest `(sort_order, id)`; none when D has no enabled ping sensor. "The ping sensor" in the owner's wording. |
+| **accepting** incident | an incident that new failures of D join (`device_incidents.accepting`): collecting, or notified and younger than A, and no partial recovery sent yet. At most one per device. |
+
+## [grouping] Overrides (`groups`, `devices`; migration `0023`)
+
+The pattern of the 1.7.0 event-noise overrides ([if-noise] § Overrides, branch `if-noise`): a mode column
+`inherit` / `on` / `off` and a nullable value column per key and level; for every key the **first level that
+decides wins**: the device → its group → the parent groups (nearest first, the same `groups.parent_id` walk as the
+inherited SNMP / SSH credentials and the dependency `inherit`) → the global settings key. Each key is resolved on
+its own (a device can take N from its group, W from the global setting and its own on / off). There is **no sensor
+level** (the requirement is per device and per group).
+
+| Column (on `groups` and `devices`) | Type | Meaning |
+|---|---|---|
+| `alert_grouping` | text NOT NULL DEFAULT `'inherit'` CHECK IN (`inherit`,`on`,`off`) | `off` = this device / every device below this group is never grouped; `on` = grouped even if an ancestor or the global switch says off |
+| `alert_grouping_min_sensors` | integer NULL CHECK `2 <= v <= 50` | N; NULL = inherit |
+| `alert_grouping_window_s` | integer NULL CHECK `0 <= v <= 300` | W in seconds; 0 = no wait; NULL = inherit |
+| `alert_grouping_join_max_age_h` | integer NULL CHECK `0 <= v <= 720` | A in hours; 0 = no limit; NULL = inherit |
+
+Global level: `alert_grouping_enabled`, `alert_grouping_min_sensors`, `alert_grouping_window_s`,
+`alert_grouping_join_max_age_h` (§ Settings keys). The value columns are used whatever the mode column says (a group
+can set W = 10 while inheriting on / off). Resolution is the pure function `netmon.services.inherited.resolve(levels,
+keys)` — the shared inheritance resolver (alert-grouping.md § Task split: if 1.7.0 is merged first the generic part
+of `noise_override.resolve` moves there; otherwise `inherited.py` is written with the identical algorithm and
+`noise_override` switches to it at merge; one algorithm, two users). It returns, per key, `(value, source,
+source_id, source_name)` with `source` ∈ `device` / `group` / `global`.
+
+## [grouping] Settings keys
+
+| Key | Type | Default | Limits / meaning |
+|---|---|---|---|
+| `alert_grouping_enabled` | bool | **`true`** | global level of the on / off resolution (the off switch for every device without an `on` override) |
+| `alert_grouping_min_sensors` | int | 3 | 2–50; global N |
+| `alert_grouping_window_s` | int | 30 | 0–300; global W (0 = no wait) |
+| `alert_grouping_join_max_age_h` | int | 24 | 0–720; global A (0 = no limit) |
+| `alert_grouping_mode` | text | `"wait"` | `wait` \| `immediate`; mode of rules whose `grouping_mode` is NULL |
+| `alert_hold_events_enabled` | bool | **`true`** | write `notification_held` events (§ Pending notification visibility). Off: no such events; the API fields stay. |
+
+No settings row is written by the migration: an upgraded install reads the code defaults, so grouping is ON after
+the upgrade (alert-grouping.md § Upgrade behaviour).
+
+## [grouping] `alert_rules` gains
+
+| Column | Type | Constraints |
+|---|---|---|
+| `grouping_mode` | text | NULL CHECK IN (`wait`,`immediate`). NULL = the global `alert_grouping_mode`. |
+
+## [grouping] `alert_state` gains
+
+| Column | Type | Constraints |
+|---|---|---|
+| `incident_id` | bigint | NULL, FK `device_incidents.id` ON DELETE SET NULL. The incident the row belongs to (held, sent immediately, grouped or joined). NULL = the row follows today's flow only. |
+| `incident_hold` | boolean | NOT NULL DEFAULT false. True = the row's problem send is **held** for the incident's decision (then `due_at` is NULL; the incident's `decide_at` wakes the loop). |
+| `hold_reason` | text | NULL CHECK IN (`rule_delay`,`dependency`,`grouping_window`,`maintenance`,`flapping`). Why the row's problem notification is not sent yet (§ Pending notification visibility). NULL = nothing held. |
+| `hold_since` | timestamptz | NULL — when the current hold began |
+| `hold_until` | timestamptz | NULL — end of the current hold when it is exact (`rule_delay`, `dependency`: = `due_at`; `grouping_window`: = the incident's `decide_at`); NULL for `maintenance` / `flapping` (computed when read) |
+
+Index `ix_alert_state_incident (incident_id) WHERE incident_id IS NOT NULL`.
+
+## [grouping] `device_incidents`
+
+| Column | Type | Constraints / meaning |
+|---|---|---|
+| id | bigint | PK identity |
+| device_id | integer | NOT NULL FK `devices.id` ON DELETE CASCADE |
+| state | text | NOT NULL CHECK IN (`open`,`growing`,`notified`,`partially_recovered`,`recovered`,`released`) |
+| close_reason | text | NULL CHECK IN (`recovered`,`below_threshold`,`maintenance`,`no_members`,`grouping_off`). Set exactly when `state` ∈ {`recovered`,`released`}. |
+| kind | text | NULL CHECK IN (`probably_down`,`multiple_problems`). The wording of the **last incident message** sent (NULL before the first). |
+| accepting | boolean | NOT NULL DEFAULT true — new failures of the device join this incident (§ Terms). Set false, never back to true, when: a partial recovery is sent, the incident closes, or a join is refused by the age limit (G1). |
+| min_sensors | integer | NOT NULL — N at opening |
+| window_s | integer | NOT NULL — W at opening |
+| join_max_age_s | integer | NOT NULL — A × 3600 at opening (0 = no limit) |
+| opened_at | timestamptz | NOT NULL — the incident's start (the first row's `T_due`); the age limit counts from here |
+| decide_at | timestamptz | NULL — window end; set while `open` / `growing` |
+| notified_at | timestamptz | NULL — when the grouped message was planned |
+| problem_since | timestamptz | NOT NULL — the earliest `problem_since` of its members |
+| immediate_rule_ids | integer[] | NOT NULL DEFAULT '{}' — rules (mode `immediate`) whose first alert of this incident was already sent individually |
+| notified_channel_ids | integer[] | NOT NULL DEFAULT '{}' — channels that received at least one incident problem / summary message |
+| escalated_channel_ids | integer[] | NOT NULL DEFAULT '{}' — channels that received an incident escalation |
+| update_due_at | timestamptz | NULL — when the "no longer answers at all" update is evaluated (G6) |
+| update_sent_at | timestamptz | NULL — when it was sent; set ⇒ never again for this incident |
+| reminders_sent | integer | NOT NULL DEFAULT 0 |
+| messages_sent | integer | NOT NULL DEFAULT 0 — sequence of incident sends (de-duplication key) |
+| recovery_check_at | timestamptz | NULL — when the recovery evaluation runs next |
+| partial_since | timestamptz | NULL — first time a partial-recovery trigger held |
+| partial_sent_at | timestamptz | NULL |
+| closed_at | timestamptz | NULL |
+| ack_at | timestamptz | NULL — incident acknowledgement |
+| ack_user_id | integer | NULL FK `users.id` ON DELETE SET NULL |
+| ack_by | varchar(64) | NULL — username snapshot |
+| ack_comment | text | NOT NULL DEFAULT '' (≤ 1000) |
+| sending_since | timestamptz | NULL — in-flight marker of the pass sending an incident message (as `alert_state.sending_since`) |
+| sending_stage | text | NULL — the stage in flight (`incident_problem`, `incident_summary`, `incident_update`, `incident_partial_recovery`, `incident_recovery`; escalations and reminders are in flight on their rows) |
+| created_at, updated_at | timestamptz | |
+
+Indexes: **unique** `ux_device_incidents_accepting (device_id) WHERE accepting` (at most one incident per device
+takes new members), `(state, opened_at DESC)`, `(opened_at DESC)`, `(device_id, opened_at DESC)`, partial
+`(decide_at) WHERE decide_at IS NOT NULL`, partial `(recovery_check_at) WHERE recovery_check_at IS NOT NULL`,
+partial `(update_due_at) WHERE update_due_at IS NOT NULL`.
+
+A device can therefore have one accepting incident **and** older active incidents that no longer accept (partially
+recovered, or older than A); each runs to its own end.
+
+## [grouping] `device_incident_members`
+
+| Column | Type | Constraints / meaning |
+|---|---|---|
+| incident_id | bigint | FK `device_incidents.id` ON DELETE CASCADE |
+| sensor_id | integer | NOT NULL, **no FK** (history survives a sensor delete) |
+| sensor_name | varchar(128) | NOT NULL — snapshot |
+| sensor_type | text | NOT NULL — snapshot |
+| role | text | NOT NULL CHECK IN (`held`,`immediate`,`grouped`,`joined`,`released`,`left`) |
+| joined_at | timestamptz | NOT NULL |
+| event_id | bigint | NULL — the `status_change` event of its current problem |
+| status | text | NOT NULL CHECK IN (`down`,`warning`) — its problem status when last seen in a problem |
+| problem_since | timestamptz | NOT NULL |
+| incident_channel_ids | integer[] | NOT NULL DEFAULT '{}' — channels whose incident problem / summary message named it, or that covered it when it joined |
+| recovery_channel_ids | integer[] | NOT NULL DEFAULT '{}' — the subset whose routing rule has `up` in `on_statuses` (recipients of incident recoveries) |
+| recovered_at | timestamptz | NULL — when it was found recovered (its `up` time) |
+| recovery_event_id | bigint | NULL |
+| handed_over_to | bigint | NULL (no FK) — the newer incident its re-failure went to after this one stopped accepting (G1); it then counts as recovered here at `recovered_at` |
+| acked_via_incident | boolean | NOT NULL DEFAULT false — its sensor acknowledgement was set by the incident acknowledge |
+| | | PK `(incident_id, sensor_id)`; index `(sensor_id)` |
+
+Roles: `held` (waiting for the decision), `immediate` (its first alert was sent at once, mode `immediate`),
+`grouped` (named in the grouped message), `joined` (joined after the grouped message), `released` (the incident was
+released; it got its individual alert), `left` (left before the decision: recovered, acknowledged, deleted, became
+not active / unreachable / suspended). Only `immediate`, `grouped` and `joined` members are listed in incident
+messages.
+
+Retention: closed incidents (`closed_at` older than `event_retention_days`) are deleted by the retention job with
+their members.
+
+## [grouping] Events
+
+`events.kind` gains **`alert_grouped`** and **`notification_held`**; `events` gains three nullable columns (no FK):
+
+| Column | Type | Set on |
+|---|---|---|
+| `incident_id` | bigint NULL | `alert_grouped`; `notification_held` with reason `grouping_window`; the `notification_sent` / `notification` (send failure) rows of incident messages; the `acknowledge` rows written by an incident acknowledge |
+| `hold_reason` | text NULL CHECK IN (`rule_delay`,`dependency`,`grouping_window`,`maintenance`,`flapping`) | `notification_held` only |
+| `hold_until` | timestamptz NULL | `notification_held`: the end of the hold when known at write time (see below) |
+| `cause_event_id` | bigint NULL | `notification_held` and `alert_grouped`: the sensor's `status_change` event whose notification is held / absorbed (index `ix_events_cause (cause_event_id) WHERE cause_event_id IS NOT NULL`) |
+
+- **`alert_grouped`**: one row per sensor each time a sensor's problem is absorbed into an incident **without a
+  separate message** (at the grouped decision for `held` members, at a silent join). Sensor / device / group columns
+  and names set, `old_status` NULL, `new_status` = the sensor's status, `severity` = the sensor's current severity
+  (NULL while `alert_severity` is OFF), message (en) `Grouped into device incident #12: no separate notification
+  (rule "All down")` (several rules: `(rules "A", "B")`).
+- **`notification_held`**: § Pending notification visibility.
+- Incident messages write **one** `notification_sent` event per send stage: `device_id`, `group_id`, `device_name`
+  set, `sensor_id` / `sensor_name` NULL, `new_status` = the payload's `new_status`, message (en)
+  `Sent DEVICE PROBABLY DOWN (incident #12, 3 sensors) to Ops mail, Ops TG` (labels: `DEVICE PROBABLY DOWN`,
+  `MULTIPLE PROBLEMS`, `SUMMARY`, `UPDATE`, `ESCALATION`, `REMINDER`, `PARTIALLY RECOVERED`, `DEVICE RECOVERED`).
+- Every sensor `status_change` is still written and shown exactly as before (grouping affects notifications only).
+- **1.7.0 event noise (merge rule).** `alert_grouped` and incident `notification_sent` rows are never hidden
+  (`noise` NULL). A `notification_held` row is written with the `noise` of its `cause_event_id` row at write time,
+  and whenever `event_noise` changes the `noise` of a `status_change` row (shown / `debounced` / `flapping`) it
+  applies the same value to the `notification_held` rows with that `cause_event_id` (one indexed UPDATE). So a blip
+  that the 1.7.0 debounce hides does not reappear as a visible "notification held" line, and the log stays
+  consistent. (1.7.0 is part of 1.8.0, so the `noise` column always exists.)
+
+## [grouping] Pending notification visibility
+
+Shows **that** a problem notification is being held, **why** and **until when**, next to the sensor and in the
+event log. Pure bookkeeping: no rule below changes when or whether a notification is sent. It works for every
+device, whether or not grouping is effective.
+
+### Hold reasons
+
+| `hold_reason` | Set when (engine step) | `hold_until` |
+|---|---|---|
+| `rule_delay` | `apply_event` creates a problem row (or changes the problem of a row not yet notified) with `T_due > t` because of the rule's `delay_s` | `due_at` (exact) |
+| `dependency` | the same, when the dependency hold raised `due_at` above `t + delay_s` (`min_due` applied) | `due_at` (exact: the parent's re-check) |
+| `grouping_window` | G1.2 holds the row for the incident's decision (W > 0 only) | `I.decide_at` (exact) |
+| `maintenance` | step 1 finds the device in maintenance at `T_due` (`maintenance_suppressed = true`) | NULL; read time: the end of the covering maintenance occurrence (`MaintenanceTracker.window_for`) |
+| `flapping` | step 1 finds the port flap-suppressed at `T_due` (`flap_suppressed = true`, feature `flapping`, 2b-3) | NULL; read time: the earliest possible end = the port's last transition + `flap_quiet_min` (moves later while it keeps flapping); NULL when the tracker has no entry |
+
+"Flapping" here is the 2b-3 **port** flap suppression — the only flapping that holds a notification. The 1.7.0
+sensor-flapping collapse only hides event-log rows; the alert engine is fed every change at once, so it never holds
+a notification and is not a hold reason.
+
+`hold_reason`, `hold_since`, `hold_until` are cleared (NULL) when the problem notification is sent (any channel
+attempted), when the row is deleted or suspended, when it is acknowledged (`acknowledged()` / incident
+acknowledge), when it is absorbed silently into a notified incident (G1.3), and for a row whose rule no longer
+matches. A row moving from one hold to the next (delay → window, window → maintenance at the decision, maintenance
+end → window) gets the new reason, `hold_since = now`. Only rows with `primary_sent_at IS NULL` or with a pending
+re-notification of a changed problem status carry a hold; escalations and reminders never do.
+
+### Read model (API `PendingNotification`)
+
+A sensor has a **pending notification** when at least one of its rows is in a problem, not acknowledged, and has
+`hold_reason` set. Per such row the API computes:
+- `until` = `hold_until`, or the read-time value for `maintenance` / `flapping`; `until_exact` = reason ∈
+  {`rule_delay`, `dependency`, `grouping_window`} (maintenance windows are exact too when the occurrence has an end:
+  `until_exact = true` then);
+- `next` — what follows the hold, evaluated now (an estimate; another hold may still start, e.g. a maintenance
+  window): `join_incident` when D has an accepting **notified** incident and every channel of the row's rule is in
+  its `notified_channel_ids` (no separate message will be sent); else `grouping_window` when the reason is not
+  `grouping_window`, grouping is effective for D, the row's mode is `wait` (or `immediate` with the rule already in
+  the accepting incident's `immediate_rule_ids`) and W > 0; else `send`;
+- `expected_send_at`: `null` for `join_incident` or when `until` is null; `until` for `send`; for
+  `grouping_window`: the accepting collecting incident's `decide_at` when it is later than `until`, else
+  `until + W`.
+
+The sensor's summary is the row with the earliest `expected_send_at` (nulls last, then earliest `until`); the rules
+sharing that reason and `until` are listed with it. The sensor detail lists every held row (one per rule).
+
+### `notification_held` events
+
+Written when `alert_hold_events_enabled` is true, in the same transaction as the hold, **one row per sensor and
+hold start** (rows of several rules entering the same reason in the same step are merged and their rules listed;
+a reason already announced for the sensor's current problem is not repeated, e.g. a down → warning change inside
+the delay). Not written for a hold of 0 s (delay 0, W = 0), nor for event sensors' rows whose rules have no delay.
+Columns: sensor / device / group and names, `old_status` NULL, `new_status` = the sensor's problem status,
+`severity` as `alert_grouped`, `hold_reason`, `hold_until` (exact reasons; maintenance: the occurrence end;
+flapping: NULL), `incident_id` (window), `cause_event_id`. Message (always English, like every event message; the
+UI renders its own translated line from `hold_reason`, `hold_until`, `incident_id`):
+
+| Reason | Message (en) |
+|---|---|
+| `rule_delay` | `Notification held: rule delay of 60 s (rule "All down"), due 12:01:00` |
+| `dependency` | `Notification held: waiting for parent device "core-sw" to be re-checked, due 12:00:25` |
+| `grouping_window` | `Notification held: collecting other failing sensors of this device for 30 s (device incident #12), due 12:00:30` |
+| `maintenance` | `Notification held: device in maintenance ("Night works"), until 06:00` (no end known: `until the window ends`) |
+| `flapping` | `Notification held: port is flapping; sent when it stops (2b-3 flap suppression)` |
+
+Times in the message are `settings.timezone` (`format_local`, `HH:MM:SS`; maintenance `HH:MM`, with the date when
+not today). The outcome of a hold is visible in the existing rows: `notification_sent` (sent), `alert_grouped`
+(absorbed), `acknowledge`, or the recovering `status_change` (the problem ended within the hold: nothing sent, as
+today).
+
+## [grouping] State machine
+
+```
+                    first sendable row of D due (grouping effective, no accepting incident)
+                                      │
+                                      ▼
+   member leaves ┌──────────┐ count ≥ N ┌──────────┐
+   (count < N)   │   open   │──────────►│ growing  │
+        ┌───────►│(collect) │◄──────────│(collect) │
+        │        └────┬─────┘ count < N └────┬─────┘
+        │             │ decide_at,           │ decide_at, count ≥ N
+        │             │ count < N            ▼
+        │             │ / maintenance   ┌──────────┐  sensors join silently while accepting
+        │             │ / grouping off  │ notified │◄─┐ (age < A); at most one update
+        │             ▼ / no members    └────┬─────┘──┘ "no longer answers at all" (G6)
+        │        ┌──────────┐                │ partial recovery sent (accepting := false)
+        │        │ released │                ▼
+        │        │ (closed) │          ┌─────────────────────┐ members re-failing within A
+        │        └──────────┘          │ partially_recovered │ stay silently (no new sensors)
+        │                              └────────┬────────────┘
+        │                     all members done  │  (also directly from notified)
+        │                                       ▼
+        │                                ┌───────────┐
+        └────────────────────────────────│ recovered │ (closed; final message)
+                                         └───────────┘
+```
+
+`open` / `growing`: collecting (no incident message yet). `growing` = at least N members are counted before the
+window ends; it falls back to `open` when members leave. Both end at `decide_at`. `accepting` is orthogonal: true
+from opening until the partial recovery, the close, or the first join refused by the age limit.
+
+## [grouping] Engine rules
+
+Everything below runs inside the existing alert loop ([2b-1] § Alert loop): same lock, same claim / send outside
+the lock / apply results structure, same `rt.clock`, same in-flight markers, same "maintenance must be known first"
+rule (while the tracker is not initialized, no incident decision, update, recovery evaluation, escalation or
+reminder runs; those stay due). The loop's wake-up query adds `min(device_incidents.decide_at)`,
+`min(device_incidents.update_due_at)` and `min(device_incidents.recovery_check_at)`. A pass first plans the due
+rows (in today's order, grouped by device), then the due incidents, so a row that becomes due exactly at
+`decide_at` is in the decision. For a device whose grouping is not effective none of G1–G6 runs (guard at the top
+of the incident hook); the `hold_*` bookkeeping runs for every device.
+
+### `apply_event` additions (the 2b-1 `status_change` table is otherwise unchanged)
+
+- **New problem** upsert: also `incident_hold = false` (`incident_id` is kept; G1 sets it again) and the hold
+  columns: `dependency` when `min_due` raised the due time, else `rule_delay` when `delay_s > 0`, else NULL;
+  `hold_since = t`, `hold_until = due_at`; `notification_held` event per § Pending notification visibility.
+- **Change within the problem** (down ↔ warning) of a **held** row (`incident_hold`): `status`, `event_id`,
+  `severity` updated as today, but `due_at` stays NULL, `incident_hold` true and the hold columns unchanged (the
+  decision sends it); the member's `status` / `event_id` are refreshed at the decision.
+- The same change of a row of a **notified** incident: as today (`due_at = t + delay_s`, hold `rule_delay` when
+  `delay_s > 0`); when due it goes through G1.3, i.e. silently on the incident channels.
+- `up` / `unreachable` / `paused` / `unknown` of a held row: as today — a held row was never notified, so it is
+  deleted and the member simply stops counting.
+- Any status change of a member of a `notified` / `partially_recovered` incident also sets `recovery_check_at`
+  (G5).
+- A `down` of D's reachability sensor, or a `down` after which every enabled, non-paused sensor of D is `down`,
+  while D has an accepting `notified` incident I with `kind = multiple_problems` and `update_sent_at IS NULL` (or
+  the reachability sensor is already a member of a `notified` I): `I.update_due_at = coalesce(I.update_due_at,
+  T_ping + I.window_s)` where `T_ping` = that sensor's `T_due` (event time + the largest `delay_s` of its matching
+  rules, raised to the dependency hold; the event time when no rule matches it) (G6).
+
+### G1 — a sendable row r of device D becomes due (replaces the send of step 1 when grouping is effective)
+
+Let I = the incident of D that already has X as a member and is not closed (a member re-failing), if any; else D's
+accepting incident.
+
+0. **Age limit.** If r is a **new failure** for I (X is not a member of I, or X is a member with `recovered_at`
+   set — a member whose problem simply continues, e.g. down → warning, is never a new failure), I is `notified` /
+   `partially_recovered`, `I.join_max_age_s > 0` and `now >= I.opened_at + join_max_age_s` → I does not take r: `I.accepting = false` (if it still was); when X is a member of I,
+   `handed_over_to` is set once the new incident exists; continue with I := none (step 1 opens a new incident with
+   its own message). A collecting incident is never older than W, so the limit never applies to it.
+1. **No such I** (and grouping effective for D) → open I: `state = open`, `accepting = true`, `opened_at = now`,
+   `decide_at = now + W`, `min_sensors = N`, `window_s = W`, `join_max_age_s = A × 3600`, `problem_since =
+   r.problem_since`. Continue with 2. (Grouping not effective → today's step 1, nothing else.)
+   **W = 0:** the incident is opened only when at least N sendable rows of D (distinct sensors) are due in this
+   pass; then `decide_at = now` and G2 decides in the same pass. Otherwise each row takes today's step 1 at once —
+   no incident row, no hold, no delay. With W = 0 a device is therefore grouped only when N of its sensors become
+   due at the same moment; joins into an already notified incident stay silent as for any W.
+2. **I collecting** (`open` / `growing`): r gets `incident_id = I`; member X added (`role held`) or refreshed
+   (`event_id`, `status`, `problem_since`).
+   - mode `immediate` and r's rule ∉ `I.immediate_rule_ids` → r is **sent at once** as today (stage `problem`,
+     today's payload, today's results); rule added to `immediate_rule_ids`; member role `immediate`.
+   - otherwise → **held**: `incident_hold = true`, `due_at = NULL`, `next_reminder_at` untouched (NULL),
+     `hold_reason = grouping_window`, `hold_since = now`, `hold_until = I.decide_at` (+ `notification_held` event),
+     and `escalation_due_at = greatest(escalation_due_at, I.decide_at)` (an escalation never precedes the problem
+     message).
+   - then `count` (below) ≥ N → `growing`, else `open`.
+3. **I `notified`** (or the member's own `partially_recovered` incident) → **join**: r gets `incident_id = I`;
+   member X added with role `joined` (or, for an existing member, `recovered_at = NULL`, `handed_over_to = NULL`
+   and its problem fields refreshed). `covered = rule channels ∩ I.notified_channel_ids`:
+   - covered channels get **nothing**; they are added to r's `notified_channel_ids`, to X's
+     `incident_channel_ids` (and `recovery_channel_ids` when r's rule has `up`), `primary_sent_at = now` when
+     `covered` is non-empty, `next_reminder_at = now + repeat_every_s` when set; hold columns cleared;
+   - the other rule channels (never told about this incident) get X's **individual** problem alert (stage
+     `problem`, today's payload) — unless the incident is acknowledged, in which case nothing is sent for X and its
+     escalation / reminder timers are cleared (covered by the incident acknowledgement);
+   - one `alert_grouped` event for X (first absorption of X into I only; a re-failing member writes another).
+   - I stays in its state; `problem_since` of I is unchanged.
+
+**Count** of a collecting incident = the number of distinct sensors with at least one row of I that is held
+(`incident_hold`) or was sent immediately and is still in a problem — re-validated at use (still active, not
+acknowledged, not flap-suppressed).
+
+### G2 — decision (`decide_at <= now`, state `open` / `growing`)
+
+1. Device in maintenance → every held row: `incident_hold = false`, `incident_id = NULL`,
+   `maintenance_suppressed = true`, `hold_reason = maintenance` (exactly step 1's maintenance branch); rows sent
+   immediately are detached (`incident_id = NULL`) and continue individually; I → `released` (`maintenance`),
+   `accepting = false`.
+2. Grouping no longer effective for D (resolved off, too few sensors) → **release** (below, reason
+   `grouping_off`).
+3. Re-validate each held row like step 1 does today: not active → `incident_hold = false` (deleted when nothing
+   was notified); acknowledged → `incident_hold = false`; port flap-suppressed → `incident_hold = false,
+   flap_suppressed = true, hold_reason = flapping`. Members without a valid row → role `left`.
+4. `count = 0` → `released` (`no_members`).
+5. `count < I.min_sensors` → **release** (`below_threshold`): in **this** pass every valid held row is planned as
+   its normal individual problem send (stage `problem`, today's payload incl. `after_maintenance` /
+   `after_flapping`), `incident_hold = false`, `incident_id = NULL`; rows sent immediately are detached; members →
+   `released`; I → `released`, `accepting = false`. These rows do not go through G1 again.
+6. `count >= I.min_sensors` → **grouped**: I → `notified`, `notified_at = now`, `decide_at = NULL`. For each channel
+   c routed from at least one valid row (held or immediate) — rule channels of enabled channels only:
+   - `members(c)` = the counted members routed to c;
+   - stage = **`incident_summary`** when c received an immediate alert of this incident (an immediate row routed
+     to c), else **`incident_problem`**;
+   - a summary is sent only when `members(c)` contains at least one member that c has **not** received yet;
+     otherwise c gets nothing more (its only member(s) were already announced individually and stay individual);
+   - one message per channel (a sensor matched by several rules sending to c is listed once).
+   Held rows: `incident_hold = false`, hold columns cleared, in flight with the incident. Results (per channel
+   success, as today): each row routed to an ok channel adds it to `notified_channel_ids`, `primary_sent_at = now`
+   (first success), `next_reminder_at = now + repeat_every_s`; member X: ok channels → `incident_channel_ids` (and
+   `recovery_channel_ids` when the routing rule has `up`), role `grouped` (immediate members keep `immediate`); I:
+   ok channels → `notified_channel_ids`; `alert_grouped` event per `held` member that is now `grouped`; one
+   `notification_sent` event (failures: one `notification` event per failed channel with `incident_id`). Channels
+   that failed are not retried (as today); a held row with no successful channel at all keeps
+   `primary_sent_at = NULL` (it then behaves as a never-notified problem, as today).
+7. `kind` is computed for the message (§ Wording) and stored on I. If the stored kind is `multiple_problems` and an
+   update trigger already happened inside the window, nothing extra: the grouped message itself carries the current
+   kind (G6 only covers changes after the grouped message).
+
+### G3 — escalation of member rows (row's `escalation_due_at <= now`, I `notified` / `partially_recovered`, the row has at least one incident channel)
+
+Rows of I whose problem was announced only individually (no incident channel) escalate individually as today.
+For an escalation-due member row r (still active, not acknowledged, not suppressed — else today's handling):
+
+- `E = r.escalation_channel_ids − I.escalated_channel_ids`. E empty → r's escalation is **consumed** silently
+  (`escalation_due_at = NULL`, `escalated_at = now`).
+- Otherwise one **`incident_escalation`** per channel e ∈ E, listing every active, unacknowledged,
+  not-suppressed member routed to e by escalation; **all** those members' rows with e in their escalation channels
+  are consumed (`escalated_at = now`, `escalation_due_at = NULL`) — the earliest member escalation escalates the
+  incident. Ok channels → `I.escalated_channel_ids` and the rows' `notified_channel_ids`.
+  [implementation] Another member's row is consumed only when every channel in its `escalation_channel_ids` is
+  escalated now or before; a row that also escalates to a channel not escalated yet keeps its timer and later
+  escalates the incident to the remaining channels only (otherwise its other escalation channel would never be told).
+- Device in maintenance / port flap-suppressed: today's flags (`maintenance_suppressed` / `flap_suppressed`),
+  re-armed as today when the window / flapping ends.
+
+### G4 — reminders of member rows (row's `next_reminder_at <= now`, I `notified` / `partially_recovered`)
+
+Rule channels of r that are incident channels of X → **`incident_reminder`** to each such channel c, listing every
+active, unacknowledged, not-suppressed member routed to c; then every member row routed to c gets
+`next_reminder_at = now + its rule's repeat_every_s` (aligned) and `reminders_sent + 1`; `I.reminders_sent + 1`.
+A channel therefore receives incident reminders at the **shortest** `repeat_every_s` among the rules routing members
+to it. r's other rule channels get today's individual reminder. Maintenance / flapping / acknowledgement: as today
+(skipped, timer re-armed; NULL when acknowledged / not active).
+
+### G5 — recovery
+
+Rows recover exactly as today in `apply_event` (`up`: delete when nothing was notified or the rule has no `up`;
+else `status = up`, `due_at = t + delay_s`). In addition, an `up` (or `unreachable` / `paused` / `unknown`) event of
+a sensor that is a member of a `notified` / `partially_recovered` incident sets
+`I.recovery_check_at = least(I.recovery_check_at, t + max(delay_s of its rules with up, 0))`.
+
+**Recovery due row** r (status up, `due_at <= now`, `incident_id = I`): sensor still up → individual stage
+`recovery` only to `r.notified_channel_ids − X.incident_channel_ids` (nothing when empty), then the row is deleted
+as today; sensor not up → as today.
+
+**Member state at evaluation** (computed from the current DB, never cached):
+- *handed over*: `handed_over_to` set (its new failure belongs to a newer incident) → counts as *recovered* here
+  with its `recovered_at`;
+- *failing*: sensor status ∈ {down, warning} and at least one of its rows still belongs to I and is active;
+- *suspended*: sensor status ∈ {unreachable, paused, unknown} and it still has a (suspended) row of I;
+- *recovering*: sensor status `up` since less than the largest `delay_s` of its rules with `up`;
+- *recovered*: sensor status `up` for at least that delay (`recovered_at` = its `last_status_change_at`,
+  `recovery_event_id` = that `up` event);
+- *dropped*: none of the above (no row left: rule deleted / disabled, sensor deleted) — ignored from now on.
+
+**Evaluation** at `recovery_check_at <= now` (members with role `immediate` / `grouped` / `joined`):
+1. No member failing, suspended or recovering → **final**: one **`incident_recovery`** ("all recovered") per channel
+   c in the union of the members' `recovery_channel_ids`, listing the members whose `recovery_channel_ids` contain
+   c; I → `recovered` (`recovered`), `accepting = false`, `closed_at = now`, `recovery_check_at = NULL`,
+   `update_due_at = NULL`. No recipient → closed without a message. Every member dropped and nothing recovered →
+   closed `no_members` silently.
+2. Else, if `partial_sent_at IS NULL`, at least one member is recovered and **a member is recovering** (up, but
+   still inside its recovery delay) → no partial decision yet: `recovery_check_at` = the earliest end of a
+   recovering member's delay. Until its delay is over it is not known whether that member recovers (then, if
+   nothing else fails, only the final message is sent) or fails again; a partial-recovery message is never sent
+   while a member is recovering. (Clarification of 1.8.0: with a recovery `delay_s > 0` and members going up
+   seconds apart, the earlier rule sent "partially recovered" just before "device recovered".)
+3. Else, if `partial_sent_at IS NULL` and a **partial trigger** holds and at least one member is recovered:
+   - trigger A (*reachable again*): `I.kind = probably_down` and the reachability sensor is now `up`;
+   - trigger B (*below threshold*): failing + suspended members < `I.min_sensors` (no member is recovering here);
+   - `partial_since = coalesce(partial_since, now)`; `partial_due = min(latest effective recovery + W,
+     partial_since + 10 × W)` where a member's **effective recovery** is its up time + its recovery delay (the
+     largest `delay_s` of its rules with `up`), i.e. the moment its recovery became due — not its up time
+     (`recovered_at`, which messages show); a sliding settle window capped at 10 W; with W = 0 the partial is due
+     at once;
+   - `now >= partial_due` → one **`incident_partial_recovery`** ("partially recovered, still failing: …") per
+     channel c in the union of `recovery_channel_ids` of the listed members, listing recovered members and still
+     failing / suspended ones; `partial_sent_at = now`, state `partially_recovered`, `accepting = false`,
+     `update_due_at = NULL`; else `recovery_check_at = partial_due`.
+   - One snapshot: in the payload of the recovery stages a listed member is *still failing* exactly when its
+     `recovered_at` is null (the evaluation sets it for the recovered ones); `failing_count`, `recovered_count`,
+     `new_status`, `message`, the texts and the `notification_sent` event message are all computed from that.
+4. Else → `recovery_check_at` = the earliest end of a recovering member's delay, or NULL.
+
+**At most one partial-recovery message per incident.** After it, members recovering are silent on the incident
+channels — **no per-sensor recovery messages** there — until the final "all recovered" message (reminders, when
+configured, keep naming what still fails). A member that re-fails within A is a failing member again (G1.3,
+silent); after A it is handed over to a new incident (G1.0). A channel that only ever received a member's
+*individual* alerts (never an incident message naming it) still gets that member's individual recovery (row rule
+above): it was told about the problem individually and must hear that it ended. Recoveries are sent even while the
+device is in maintenance (as today).
+
+### G6 — the "no longer answers at all" update (`update_due_at <= now`)
+
+At most **one** `incident_update` per incident, for the change *multiple problems → probably down* after the grouped
+message. Evaluated at `I.update_due_at` (set by `apply_event`, above: the reachability sensor's own `T_due` + W, so
+the update respects its rule delay and the dependency hold and collects the sensors failing with it):
+- `update_due_at = NULL` first; then send only if: I is `notified` (no partial sent), `update_sent_at IS NULL`, the
+  current wording (§ Wording) is `probably_down`, I is not acknowledged, the device is not in maintenance, and at
+  least one channel qualifies. Otherwise nothing is sent and the update is **not used up** (a later trigger can
+  still send it once).
+- Recipients: each enabled channel in `I.notified_channel_ids` with at least one failing member routed to it; the
+  list = those members (including sensors that joined silently, among them usually the ping sensor) plus "also in a
+  problem" as in every incident message.
+- Results: `update_sent_at = now` on the first planned send (even if every channel fails — at-least-once applies
+  through the in-flight marker, not retries), `kind = probably_down`; one `notification_sent` (or failure
+  `notification`) event with `incident_id`. Escalations, reminders, partial and final messages afterwards use the
+  wording of the moment as always.
+- No other kind change ever sends a message (probably down → multiple problems, warning ↔ down): those are shown in
+  the incident and in the next escalation / reminder / recovery message.
+
+### Acknowledge
+
+- **Incident acknowledge** (UI, chat link, Telegram button with an incident token): for every member in a problem
+  (`down` / `warning`) that is not acknowledged, the 2b-1 sensor acknowledgement (sensor ack columns, `acknowledge`
+  event with `incident_id`, `sensor.ack`, `AlertEngine.acknowledged(sensor)`), `acked_via_incident = true`; the
+  incident's `ack_*` columns set. Allowed while the incident is `open`, `growing`, `notified` or
+  `partially_recovered` and at least one member is in a problem (`409 not_acknowledgeable` otherwise).
+  It acknowledges **the incident**: no further incident or individual problem / update / escalation / reminder
+  message for any member, also for sensors joining later (G1.3: they join silently, their timers are cleared; their
+  own sensor ack columns stay empty — the UI shows "covered by the incident acknowledgement"). Recoveries (partial
+  and final) are still sent. Held rows lose their hold (no pending notification).
+- **Incident unacknowledge**: clears the incident's `ack_*`; for members with `acked_via_incident` whose sensor is
+  still acknowledged, the 2b-1 unacknowledge (event, `sensor.ack`, `AlertEngine.unacknowledged`, which re-arms what
+  the acknowledgement prevented; a re-armed problem goes through G1 again).
+- **Sensor acknowledge** of one member: as today; that member is left out of the incident's escalations and
+  reminders; a held member that is acknowledged leaves the hold (`incident_hold = false`, role `left`, hold columns
+  cleared) and does not count. Auto-clear on a status change is unchanged.
+
+### Maintenance, flapping, dependencies
+
+- Only sendable rows join: a row suppressed by maintenance or port flapping never becomes a member. Leaving
+  maintenance / flapping re-arms it as today (`due_at = now`, marker `maintenance_suppressed` /
+  `flap_suppressed`) and it then goes through G1: it opens / joins a collecting incident (the grouped message has
+  `after_maintenance` / `after_flapping` true when any listed member carries the marker) or joins a notified one
+  silently.
+- Maintenance at the decision → released, rows suppressed (G2.1). In maintenance after the grouped message: no
+  update, escalation or reminder (G3 / G4 / G6), recoveries still sent.
+- Dependencies: a child's DOWN is held by `parent_hold_until` **before** it is due, so the hold happens before G1
+  (hold reason `dependency`). A sensor that becomes `unreachable` (cascade) deletes its never-notified rows (a held
+  member leaves) or suspends notified ones (a suspended member keeps the incident open until it recovers).
+  `unreachable` sensors never alert, so a device whose parent is down never opens an incident.
+
+### Restart and at-least-once
+
+All state is in `alert_state`, `device_incidents` and `device_incident_members`; there is no in-memory timer.
+`recover_inflight` (startup) handles incidents **before** rows:
+- `sending_stage` ∈ {`incident_problem`, `incident_summary`} with the results not applied
+  (`notified_channel_ids` unchanged since the claim) → I back to `growing` (`open` if the count is below N),
+  `decide_at = now`, `notified_at = NULL`; its rows with `primary_sent_at IS NULL`, still in a problem and not sent
+  immediately → `incident_hold = true`, `due_at = NULL`, `sending_since = NULL`, `hold_reason = grouping_window`.
+  The decision runs again and the grouped message is sent again (at-least-once, never degraded into individual
+  messages).
+- `sending_stage = incident_update` with `update_sent_at` equal to the marker time → `update_sent_at = NULL`,
+  `update_due_at = now`.
+- `sending_stage` ∈ {`incident_partial_recovery`, `incident_recovery`} → `recovery_check_at = now`
+  (`partial_sent_at` reset when it equals the marker time; a closed incident is reopened to its previous state).
+- Escalations / reminders are in flight on their rows and are re-armed by today's rules.
+- `sending_since = NULL`, `sending_stage = NULL`.
+A restart mid-window therefore decides at the persisted `decide_at` (or at once when it passed while the process
+was down). De-duplication within a process: key `("incident", incident_id, stage, messages_sent, channel_id)`. A
+failed channel send writes a `notification` event and is not retried — exactly today's guarantee.
+
+### [grouping] Turning grouping off (setting or override)
+
+Setting `alert_grouping_enabled` to false (devices without an `on` override), setting a device's (or an ancestor
+group's) override to `off`, moving a device under such a group, or a device dropping below N sensors: incidents
+that are **collecting** for an affected device are released at once (G2 step 5 with reason `grouping_off`: held rows
+are sent individually in the next pass). Incidents already **notified** run to their end (their members'
+escalations, reminders, update and recoveries stay incident messages; no new member joins — `accepting = false`; no
+new incident opens), so no message is lost or duplicated. Changing N, W or A never touches an existing incident
+(they are snapshotted). Turning grouping on never touches rows already notified individually.
+
+## [grouping] Wording (`kind`)
+
+Computed when an incident message is built, from the current DB:
+- **`probably_down`** when D's reachability sensor has status `down`, **or** every enabled, non-paused sensor of D
+  has status `down` (at least two sensors);
+- otherwise **`multiple_problems`**.
+The reachability sensor need not be a member (it may have no matching rule) — its status is a fact about the
+device. Warning statuses never make a device "probably down".
+
+## [grouping] Timing rules
+
+- An incident opens at the first sendable row's `T_due` (the pass time); **the window W starts there, after the
+  rule delay** (owner decision Q1): it never shortens a rule's `delay_s` (a blip shorter than the delay is never a
+  member). The window is fixed (members joining do not extend it).
+- **WAIT** (default): every problem message of the incident's first window is sent at `decide_at = T_due(first) +
+  W` — grouped, or individually when fewer than N members were counted. **Cost, stated explicitly:** on a device
+  where grouping is effective, *every* first problem message — also that of a single failing sensor, because during
+  the window it is not yet known whether others will join — is sent **W later than in 1.7.0** (default 30 s: first
+  message at `delay_s + 30 s` after the failure). Devices with fewer than N enabled sensors, devices / groups set to
+  `off`, rules in IMMEDIATE mode and W = 0 do not pay it.
+- **IMMEDIATE**: the first due row **per rule** is sent at its `T_due` (today's message); the others wait for the
+  decision (summary, or individual when fewer than N).
+- **W = 0**: no wait at all; grouping only when N sensors are due in the same pass (G1.1).
+- After the grouped message: joining rows send nothing (covered channels) at their `T_due` — for A (24 h) after
+  `opened_at`; later failures open a new incident with its own message.
+- Update (G6): the reachability sensor's `T_due` + W.
+- Escalation of the incident to channel e: the earliest `escalation_due_at` of its member rows routed to e (=
+  `problem_since + escalation_after_s`, as today; never before `decide_at`). Reminders: the earliest
+  `next_reminder_at` per channel.
+- Recovery: final at the last member's `up` + its rule's recovery `delay_s`; partial at
+  `min(latest recovery + W, first trigger + 10 W)`, where a recovery counts from its up + recovery `delay_s`, and
+  never while a member is still inside its recovery delay (G5 step 2).
+- What the UI tells the user (rule form, settings card, override control): "Wait: the first message about a device
+  is sent W seconds after this rule's delay (delay_s + W), also when only one sensor fails, so that other failing
+  sensors are included. Immediate: the first alert is sent after the delay as before; sensors failing within the
+  next W seconds follow in one summary. A window of 0 sends at once but groups only sensors that fail at the same
+  moment."
+
+### Worked timelines
+
+Device *core-sw* with sensors Ping, CPU, Port1, Port2, HTTP; N = 3, W = 30 s, A = 24 h; rule R1 = global,
+`on_statuses` `[down, up]`, `delay_s` 0, channels Mail + TG, mode per the timeline. Times are `T_due`.
+
+**T1 — WAIT, device down and back**
+
+| Time | Happens | Sent |
+|---|---|---|
+| 12:00:00 | Ping down → I#12 `open`, `decide_at` 12:00:30, Ping held (`notification_held`, window) | — |
+| 12:00:08 | Port1 down → held (2) | — |
+| 12:00:15 | HTTP down → held (3) → `growing` | — |
+| 12:00:30 | decision: 3 ≥ 3 → `notified`; `alert_grouped` × 3 | Mail, TG: `incident_problem` *DEVICE PROBABLY DOWN: core-sw (3 sensors)* |
+| 12:00:50 | Port2 down → joins silently (`alert_grouped`) | — |
+| 12:05:00 | Ping up → evaluation: trigger A (reachable again), `partial_due` 12:05:30 | — |
+| 12:05:10 / :20 | Port1 / HTTP up → `partial_due` slides to 12:05:40 / 12:05:50 | — |
+| 12:05:40 | Port2 up → nothing failing → final | Mail, TG: `incident_recovery` *DEVICE RECOVERED: core-sw (4 sensors)* |
+
+Two messages per channel instead of eight.
+
+**T2 — WAIT, partial recovery**: as T1, but HTTP stays down. 12:05:40 Port2 up (last recovery) → `partial_due`
+12:06:10 → Mail, TG: `incident_partial_recovery` *PARTIALLY RECOVERED: core-sw (1 of 4 sensors still failing)*.
+12:20 Port1 fails and recovers again: silent (member, within A). 13:00:00 HTTP up → `incident_recovery`. Three
+messages; no per-sensor recovery message after the partial.
+
+**T3 — WAIT, below threshold**: 12:00:00 Ping down (I#13 opens), 12:00:20 Port1 down; 12:00:30 decision 2 < 3 →
+released: Ping and Port1 each get today's DOWN message at 12:00:30. 12:01:10 Port2 down → I#14 opens, alone at
+12:01:40 → today's DOWN message at 12:01:40 (a single failing sensor gets today's message W later — the stated cost).
+
+**T4 — IMMEDIATE**: 12:00:00 Ping down → I#15 opens, Ping sent at once (today's DOWN, Mail + TG); Port1 (:08), HTTP
+(:15) held; 12:00:30 → 3 ≥ 3 → Mail, TG: `incident_summary` *SUMMARY DEVICE PROBABLY DOWN: core-sw (3 sensors)*
+listing Ping (already notified), Port1, HTTP. Below threshold (only Ping and Port1): Ping at once, Port1
+individually at 12:00:30.
+
+**T5 — WAIT with `delay_s` 60**: Ping fails 12:00:00 (due 12:01:00, `notification_held` rule delay), Port1 12:00:10
+(due 12:01:10), HTTP 12:00:20 (due 12:01:20), Port2 blips 12:00:05–12:00:40 (due 12:01:05, recovered before: its row
+is deleted, never a member). 12:01:00 I opens; 12:01:30 grouped message with Ping, Port1, HTTP — 90 s after the
+first failure = `delay_s` + W.
+
+**T6 — two rules, two channels, two modes**: R1 (global, Mail, WAIT) and R2 (sensor rule on Ping, TG, IMMEDIATE).
+12:00:00 Ping down: R1/Ping opens I and is held; R2/Ping is sent at once to TG (today's message). Port1 (:08), HTTP
+(:15) held (R1 only). 12:00:30 decision, count 3: Mail gets `incident_problem` listing Ping, Port1, HTTP; TG's only
+routed member is Ping, already told → TG gets nothing more. Recovery: Mail gets `incident_recovery`; Ping's TG
+channel is not an incident channel → TG gets today's individual RECOVERED for Ping.
+
+**T7 — update (Q2)**: 12:00:00 CPU warning, Port1, HTTP down (Ping up) → 12:00:30 Mail, TG: `incident_problem`
+*MULTIPLE PROBLEMS: core-sw (3 sensors)*. 12:03:00 Ping down → `update_due_at` 12:03:30; 12:03:10 Port2 down → joins
+silently. 12:03:30 Ping still down → Mail, TG: `incident_update` *UPDATE DEVICE PROBABLY DOWN: core-sw (5 sensors)*
+("The device no longer answers at all"). 12:10 Ping up, 12:11 Ping down again → no second update (already sent).
+
+**T8 — age limit (Q3)**: Monday 09:00 I#20 notified (Port1, Port2, HTTP down; a cable cut). Monday 15:00 Port3
+fails → joins silently (6 h < 24 h). Tuesday 10:00 (25 h after `opened_at`) CPU fails → I#20 stops accepting; I#21
+opens with CPU and is decided after W: 1 < 3 → CPU gets today's individual DOWN message (or a grouped message if
+two more sensors fail within W). I#20 keeps its members and ends with its own recovery messages.
+
+**T9 — maintenance**: a window covers core-sw 02:00–04:00. 02:10 Ping, Port1, HTTP down → at `T_due` rows are
+suppressed (`notification_held`, maintenance, until 04:00); UI "Notification held: maintenance until 04:00". 04:00
+the window ends → rows re-armed → I opens, held for W (`notification_held`, window) → 04:00:30 one
+`incident_problem` with `after_maintenance: true`.
+
+## [grouping] Send order
+
+Messages of one alert-loop pass to the **same channel** are sent one after the other (the next starts when the
+previous one returned), in this order: the claimed due rows in the claim order (rows of rules with a chosen
+scope first — 1.7.0: sensor-specific rules — then rules for all sensors, then by rule id, then sensor id:
+`ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id`; 1.7.0: `r.sensor_id NULLS LAST`, the same order; so the
+more specific rule wins the per-channel dedupe, on the ungrouped path and for rows released by an incident alike), then the rows released by
+an incident decision of the pass (incidents by id, their rows in the same claim order), then the incident messages
+(incidents by id, in planning order: decision, update, recovery evaluation; escalations / reminders with the row
+that triggered them). Different channels are sent concurrently (at most 16 at a time); the relative order of
+messages to different channels is not defined. Every query whose result decides this order has an `ORDER BY`
+(never the physical row order). Passes themselves follow each other in time.
+
+## [grouping] Composition with existing behaviour
+
+**`config_backup` sensors are never grouped** (owner decision, 1.8.0; `alert_grouping.UNGROUPED_TYPES`). Their rows
+skip G1 (no `grouping_window` hold, never collected into or joined to a device incident, never an incident member, so
+they never count toward `min_sensors`), G3 / G4 (incident escalation / reminder) and G5 (incident recovery
+channels), in `wait` and `immediate` mode and whatever the device / group grouping overrides say. A backup failure is
+sent at once outside a backup run and in the run report inside one ([backup-report]); the rule's delay,
+acknowledge, maintenance, port flapping, the cross-rule dedupe and the `backup_run` hold apply as for any row. The
+send log therefore never shows `held_by_grouping` for them, and `PendingNotification.next` is never
+`grouping_window` / `join_incident` for them. Only `config_backup` (not trap / syslog / port_flap / new_mac). They
+still count in the incident's descriptive device numbers (`device_sensor_count`, the "every sensor down" wording
+test of `kind`).
+
+| Existing behaviour | With grouping |
+|---|---|
+| Rule matching (`on_statuses`, `severities`, sensor-specific rules) | Unchanged: it decides which rows exist. Grouping only changes how a sendable row's problem is delivered. A rule without `down` / `warning` in `on_statuses` has no problem rows, so it contributes no member; a rule without `up` contributes no recovery recipient (the member's `recovery_channel_ids` exclude its channels). |
+| A rule matching only some sensors of D | Only sensors with a sendable row are members and count towards N. Other failing sensors are named "also in a problem on this device" and count for the wording. A sensor rule on Ping alone → one member → never grouped (today's message, W later in WAIT mode). |
+| Different rules / channels per sensor | Fan-out per channel: each channel gets one message listing only the members routed to it; a sensor matched by a global and a sensor rule on the same channel is listed once (today's "same event, same channel → once"). A channel with no routed member gets nothing. Escalation channels are routed by `escalation_channel_ids`. |
+| Warning vs down | Both count and are listed with their status; the payload `new_status` is the worst listed status; "probably down" needs the reachability sensor down or every sensor down (§ Wording). Today a down↔warning change re-notifies; inside a notified incident it is silent (G1.3) and shows in the incident and in the next update / escalation / reminder / recovery message. |
+| `delay_s` | Applied first, per rule, unchanged; W starts at the first due row (§ Timing). Recovery `delay_s` applies per member. Shown as hold reason `rule_delay`. |
+| Dependency hold (`parent_hold_until`) | Applied first (part of `T_due`); hold reason `dependency`. |
+| Escalation | G3: the earliest member escalation escalates the incident once per escalation channel; later member escalations to the same channel are consumed. Never before the grouped message. |
+| Reminders | G4: per channel at the shortest repeat interval of the rules routing members to it; aligned. |
+| Acknowledge (UI, chat link, Telegram button) | § Acknowledge. Incident messages carry an **incident token** (same `a1.` format, `sensor_id = 0`, `event_id = incident id`); individual messages keep sensor tokens and acknowledge one sensor as today. |
+| Maintenance windows | Suppressed rows never join; decision in maintenance → released + suppressed; leaving re-arms through G1 (`after_maintenance`). Recoveries always sent. Hold reason `maintenance`. |
+| Parent / child dependency suppression | `unreachable` never alerts, so a child device of a down parent opens nothing. |
+| Port flapping suppression (2b-3, feature `flapping`) | Flap-suppressed rows never join; members that start flapping are left out of escalations / reminders; re-armed rows go through G1 (`after_flapping`, label "(after flapping)"). Hold reason `flapping`. |
+| 1.7.0 event debounce / flapping collapse | Independent of sending: they decide which `status_change` rows the event log **shows**; the alert engine is fed every change at once, so membership follows the real statuses. `alert_grouped` / incident `notification_sent` rows are never hidden; `notification_held` rows follow their cause row (§ Events). |
+| Severity (`alert_severity`) | Rule `severities` decide rows (unchanged). Incident payload `severity` (only while ON, last key) = the highest current severity of the listed members; each listed sensor carries its own. `severity_in_subject` applies to incident subjects. |
+| AI alert notes (`ai_note`) | Not in 1.8.0: incident messages are not passed to `after_alert_sends` (individual messages unchanged). |
+| Events page | Every sensor event is written and shown as before; `notification_held` explains each hold, `alert_grouped` each absorbed sensor; the incident's messages are `notification_sent` rows on the device. |
+
+## [grouping] Migration (`0023`)
+
+File `backend/netmon/migrations/versions/0023_alert_grouping.py`, `revision = "0023"`, **`down_revision = "0022"`**
+(1.7.0's `0022_user_preferences`; planned as `0022` on the interface-noise `0020`, renumbered at the 1.8.0
+integration). The `events_kind_check` written here is the kind list as of `0022` — it **keeps 1.7.0's
+`sensor_flapping`** — plus `alert_grouped` and `notification_held`; `downgrade()` restores the `0022` list.
+[if-noise merge rule, implementation] The `noise` of `notification_held` rows follows their cause row through a trigger
+`events_held_follow_noise` (AFTER UPDATE OF noise on `status_change` rows, one indexed UPDATE by
+`cause_event_id`), so every 1.7.0 code path that changes `noise` is covered; the 1.7.0 lookups of a sensor's
+`pending` row are restricted to `kind = 'status_change'`. `downgrade()` drops the trigger and its function. The revision id
+is written only in that file (tests read the head from the scripts). Plain DDL, identical in TimescaleDB and plain
+PostgreSQL mode (none of the touched tables is a hypertable; `events` is a plain table in both modes), idempotent
+(`IF NOT EXISTS`, constraints dropped and re-added). Every new column has a constant default or is NULL: catalog
+only, no table rewrite (also on a large `events` table).
+
+`upgrade()`:
+- `groups`, `devices`: `alert_grouping` (+ CHECK), `alert_grouping_min_sensors`, `alert_grouping_window_s`,
+  `alert_grouping_join_max_age_h` (+ CHECKs);
+- `alert_rules.grouping_mode` (+ CHECK);
+- `CREATE TABLE device_incidents`, `device_incident_members` with their indexes;
+- `alert_state.incident_id` (FK ON DELETE SET NULL), `incident_hold boolean NOT NULL DEFAULT false`, `hold_reason`
+  (+ CHECK), `hold_since`, `hold_until`, the partial index;
+- `events.incident_id`, `events.hold_reason` (+ CHECK), `events.hold_until`, `events.cause_event_id`, index
+  `ix_events_cause`; `events_kind_check` with `alert_grouped`, `notification_held`.
+No settings rows are written (every key has a code default; grouping is ON on the upgraded install). Rows already in
+`alert_state` keep NULL hold columns until their next change (no backfill: a row waiting for its delay at upgrade
+time shows no pending notification until it is due — at most `delay_s`).
+
+`downgrade()`: releases held rows first (`UPDATE alert_state SET due_at = now() WHERE incident_hold`, so an older
+release sends them), deletes `events` rows of kind `alert_grouped` / `notification_held`, restores the previous kind
+check, drops the four `events` columns and the index, the `alert_state` columns and index, both tables, the rule and
+override columns, and the settings rows `alert_grouping_enabled`, `alert_grouping_min_sensors`,
+`alert_grouping_window_s`, `alert_grouping_join_max_age_h`, `alert_grouping_mode`, `alert_hold_events_enabled`. An
+older release on the upgraded database keeps working: its INSERTs leave the new columns at their defaults and it
+never reads them.
+
+# **[existing]** Existing problems on rule create / enable (release 1.8.0)
+
+Decisions D1–D10, behaviour and texts: [alert-existing-problems.md](alert-existing-problems.md). API:
+[api.md § [existing]](api.md#existing-existing-problems-on-rule-create--enable).
+
+## [existing] Terms
+
+| Term | Meaning |
+|---|---|
+| **covered now** by rule R | sensor S whose current status a `status_change` to that status would match R with (the `apply_event` query): `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR = S.id` (**[scope]**: R's scope matches S, `alert_rule_covers(R, S)`), and while `alert_severity` is ON `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity = ANY(R.severities)`. `R.enabled` is ignored (preview of a disabled rule = "if enabled now"). |
+| **live row** | an `alert_state` row (R, S) with status down / warning and any of: `cardinality(notified_channel_ids) > 0`, `primary_sent_at`, `due_at`, `incident_hold`, `maintenance_suppressed`, `flap_suppressed`, `sending_since` younger than 600 s. The engine already handles S for R. |
+| **existing problem** of R | a sensor covered now by R without a live row of R (no row, a `suspended` / `up` row being replaced, or a *dead* problem row: never notified, nothing pending). |
+
+## [existing] `alert_rule_existing_actions` (migration `0024`)
+
+One row per executed action (b) / (c) — the idempotency key, the in-flight marker of a summary and the history the
+preview shows as `last_action`. Option (a) writes nothing. No per-sensor data (a summary creates no per-sensor
+state, D4).
+
+| Column | Type | Constraints / meaning |
+|---|---|---|
+| id | bigint | PK identity |
+| rule_id | integer | NULL, FK `alert_rules.id` ON DELETE SET NULL |
+| rule_name | varchar(128) | NOT NULL — snapshot |
+| request_id | uuid | NOT NULL, **unique** — generated by the client per confirmation dialog |
+| action | text | NOT NULL CHECK IN (`summary`,`notify`) |
+| state | text | NOT NULL CHECK IN (`running`,`done`). `running` only while a summary is being sent (between its two transactions); `notify` is written `done` in one transaction |
+| actor_user_id | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| actor_name | varchar(64) | NOT NULL DEFAULT '' — username snapshot (`system` for a token without user) |
+| sensor_count | integer | NOT NULL DEFAULT 0 |
+| device_count | integer | NOT NULL DEFAULT 0 |
+| result | jsonb | NOT NULL DEFAULT '{}' — the `summary` / `notify` object of `ExistingProblemsResult` |
+| created_at | timestamptz | NOT NULL DEFAULT now() (engine clock time) |
+| finished_at | timestamptz | NULL |
+
+Index `ix_alert_rule_existing_actions_rule (rule_id, created_at DESC)`. Retention: rows older than
+`event_retention_days` are deleted by the retention job. A summary interrupted by a restart stays `running`; after
+600 s it no longer blocks new actions of the rule (`action_in_progress`) and its `request_id` replays it as
+`running` (nothing is re-sent automatically: a one-off report is at most once, unlike engine notifications).
+
+## [existing] Option (c): rows written
+
+Under the engine lock, one transaction; lock order: the rule row `FOR UPDATE`, the rule's `alert_state` rows
+ascending `sensor_id` `FOR UPDATE`, upserts ascending `sensor_id`. Per existing problem S:
+
+```sql
+INSERT INTO alert_state (rule_id, sensor_id, status, event_id, problem_since, due_at,
+                         escalation_due_at, severity, hold_reason, hold_since, hold_until)
+VALUES (:r, :s, S.status, :current_event, :problem_since, greatest(:now, :dep_hold),
+        :now + escalation_after_s, S.severity, :dep_reason, :now_or_null, :dep_hold_or_null)
+ON CONFLICT (rule_id, sensor_id) DO UPDATE SET <every column as apply_event's new problem>
+WHERE NOT <live row>                      -- never overwrites a row the engine handles
+```
+
+- `:current_event` = the latest `status_change` event of S if its `new_status` is S's status, else NULL (purged).
+- `:problem_since` = the time of S's first `status_change` into a status in `R.on_statuses ∩ {down, warning}` after
+  its last change into any other status (falls back to `sensors.last_status_change_at`, then now).
+- `:dep_hold` = `parent_hold_until(S.device, problem_since)` for a `down` sensor (D5: almost always in the past →
+  `due_at = now`, no hold); `hold_reason = 'dependency'` only while it is in the future.
+- `escalation_due_at` only when the rule escalates (`escalation_after_s` and channels).
+- `primary_sent_at`, `notified_channel_ids`, `escalated_at`, `next_reminder_at`, `reminders_sent`, `incident_id`,
+  `incident_hold`, `maintenance_suppressed`, `flap_suppressed`: their defaults (NULL / `{}` / 0 / false).
+
+Afterwards nothing is special: the alert loop claims the rows (`due_at <= now`), step 1 / G1–G6 apply. The rows are
+indistinguishable from rows of a rule that existed when S failed and whose problem notification became due now.
+
+## [existing] Migration (`0024`)
+
+File `backend/netmon/migrations/versions/0024_rule_existing_problems.py`, `revision = "0024"`,
+**`down_revision = "0023"`** (per-device alert grouping; planned as `0023`, renumbered at the 1.8.0 integration). `upgrade()`: `CREATE TABLE IF NOT
+EXISTS alert_rule_existing_actions` with its index. `downgrade()`: `DROP TABLE IF EXISTS`. Plain DDL, identical in
+TimescaleDB and plain PostgreSQL mode, no settings rows, no change to `events_kind_check` (the rows use the existing
+kinds `notification_sent`, `notification`, `system`).
+
+# **[scope]** Multi-sensor rule scope (release 1.8.0)
+
+API: [api.md § [scope]](api.md#scope-multi-sensor-rule-scope). A rule applies to all sensors (`all`) or to a chosen
+set (`selected`): specific sensors, plus an optional filter by sensor type, group (any depth below it) and device.
+
+## [scope] Tables (migration `0025`)
+
+`alert_rules` gains:
+
+| Column | Type | Constraints |
+|---|---|---|
+| scope_mode | text | NOT NULL DEFAULT `'all'`, CHECK `IN ('all','selected')` |
+| scope_sensor_types | text[] | NOT NULL DEFAULT `'{}'`; sensor `type` values (validated by the API against the sensor types) |
+
+`alert_rules.sensor_id` is **dropped**. Three reference tables (each PK `(rule_id, <ref>)`, an index on `<ref>`):
+
+| Table | Columns |
+|---|---|
+| `alert_rule_sensors` | rule_id integer FK `alert_rules.id` ON DELETE CASCADE; sensor_id integer FK `sensors.id` ON DELETE CASCADE |
+| `alert_rule_groups` | rule_id …; group_id integer FK `groups.id` ON DELETE CASCADE |
+| `alert_rule_devices` | rule_id …; device_id integer FK `devices.id` ON DELETE CASCADE |
+
+A row in these tables is ignored while `scope_mode = 'all'` (the API never writes one then).
+
+**Deletions.** Deleting a sensor / device / group removes only its reference rows (the cascade of a group or device
+delete removes the rows of everything below it too). `scope_mode` never changes, so a `selected` rule is never
+widened; when its last reference goes it matches nothing and the API reads `scope_empty: true`. The rule itself is
+kept (1.7.0 deleted a sensor-specific rule with its sensor). The rule's `alert_state` rows of a deleted sensor
+cascade as before.
+
+## [scope] Matching
+
+Sensor S (type T, device D in group G) matches rule R when `R.scope_mode = 'all'`, or
+
+    S ∈ R.sensors
+    OR ( (R.scope_sensor_types ≠ {} OR R.groups ≠ ∅ OR R.devices ≠ ∅)
+         AND (R.scope_sensor_types = {} OR T ∈ R.scope_sensor_types)
+         AND ( (R.groups = ∅ AND R.devices = ∅) OR D ∈ R.devices OR (G or an ancestor of G) ∈ R.groups ) )
+
+A `selected` scope with nothing in it matches nothing. Evaluated live (moves, new sensors and devices follow).
+
+Two implementations of this one rule, kept equal by tests (`tests/test_rule_scope.py`):
+
+- **`alert_rule_covers(rule_id integer, sensor_id integer) RETURNS boolean`** (SQL, `STABLE`, migration `0025`) with
+  `alert_rule_group_chain(group_id integer) RETURNS integer[]` (the group and its ancestors, one recursive walk). It
+  replaces `R.sensor_id IS NULL OR R.sensor_id = S.id` everywhere the engine matches: the `status_change` rule query
+  of `apply_event`, the "still active" check of due rows (claim, incidents, maintenance end, flapping end), the
+  dependency-delay query. Callers write `(r.scope_mode = 'all' OR alert_rule_covers(r.id, s))` so a global rule
+  costs nothing; for a `selected` rule it is a few index lookups plus one ancestry walk (only when the rule has
+  groups). There is no in-memory tree cache in the engine; grouping and maintenance resolve ancestry per query too.
+- **`rule_scope.matches_cte`** (`backend/netmon/services/rule_scope.py`): set-based, all sensors of one or many
+  stored scopes or of an unsaved draft (group descendants expanded once, then devices, then sensors). Used for
+  `matched_sensor_count`, `POST /api/alert-rules/scope-preview`, existing problems (`candidates`, D1) and
+  `GET /api/sensors?alert_rule_id=`.
+
+`matched_sensor_count` counts every matching sensor (also paused / disabled ones).
+
+## [scope] Composition
+
+| Feature | With a scope |
+|---|---|
+| Rule fields (statuses, delay, severities, escalation, reminders, ai_note, channels) | unchanged, per (rule, sensor) row as for a global rule |
+| Per-device grouping | a `selected` rule matching several sensors of a device takes part exactly like a global rule (rows per sensor, incidents per device) |
+| Scope change of an existing rule | rows of sensors that leave the scope are no longer "active": a never-notified row is dropped when due, no escalation / reminder follows, a notified problem still gets its recovery (as in 1.7.0 when `sensor_id` was changed); a sensor that newly enters the scope is notified on its next status change, or via the existing-problems action ([existing], api.md § [scope]) |
+| Existing problems | "covered now" uses the scope; the draft preview accepts `scope` and `rule_id` (the edited rule's live rows count as `already_handled`) |
+| Claim / send order | `ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id` (identical to 1.7.0's `r.sensor_id NULLS LAST`); rows released by a device incident use the same order (`claim_key`): a `selected` rule wins the per-channel dedupe over a rule for all sensors |
+| Audit | `alert_rule.create/update/delete` carry `scope` instead of `sensor_id` |
+
+## [scope] Migration (`0025`)
+
+File `backend/netmon/migrations/versions/0025_rule_scope.py`, `revision = "0025"`, `down_revision = "0024"`. Plain
+DDL, identical in TimescaleDB and plain PostgreSQL mode, idempotent, no settings rows.
+
+- `upgrade()`: the two columns (+ CHECK), the three tables with indexes; then — only while `alert_rules.sensor_id`
+  exists — every rule with `sensor_id` N gets `scope_mode = 'selected'` and the row `(rule, N)` in
+  `alert_rule_sensors`, rules with NULL stay `all`; `sensor_id` is dropped; the two functions are created. No
+  behaviour change.
+- `downgrade()`: `sensor_id` is added back; a rule whose scope is exactly one sensor gets that `sensor_id`; every
+  other `selected` rule (several sensors, types, groups, devices, or nothing left) **cannot be represented** and is
+  **disabled**, its name truncated to 102 characters and suffixed ` [scope lost in downgrade]` — never widened to
+  all sensors (an older release reads `sensor_id` NULL as global). `all` rules are unchanged. Then the functions,
+  tables and columns are dropped.
+
+---
+
+# [notif-log] Notification send log (release 1.8.0)
+
+API: [api.md § [notif-log]](api.md#notif-log-notification-send-log). Code: `netmon/services/notification_log.py`
+(entries, redaction, error classes, batch insert), the decision points in `netmon/alerts/engine.py` and
+`netmon/alerts/incidents.py`, the other senders listed below.
+
+## [notif-log] `notification_log` (migration `0026`)
+
+A **plain table in both modes** (like its neighbours `events` and `audit_log`; not a hypertable). No foreign keys:
+ids and names are snapshots, so a row survives the deletion of its channel / rule / sensor / device.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| time | timestamptz NOT NULL | decision / attempt start (engine clock) |
+| outcome | text NOT NULL | CHECK `IN ('sent','failed','skipped')` |
+| stage | text NOT NULL | api.md `NotificationLogStage` |
+| reason | text NULL | CHECK: set exactly when `outcome = 'skipped'` |
+| channel_id, channel_name, channel_type | integer / text / text NULL | snapshot |
+| rule_id, rule_name | integer / text NULL | snapshot |
+| sensor_id, sensor_name | integer / text NULL | snapshot |
+| device_id, device_name | integer / text NULL | snapshot |
+| old_status, new_status, severity | text NULL | the status change the message is about (severity: null while the feature is OFF) |
+| duration_ms | integer NULL | sent / failed |
+| transport_status | text NULL | `HTTP 204`, `ok`, `250`, `HTTP 500`, `550` … |
+| error_class, error | text NULL | failed: class and redacted text (≤ 300 chars) |
+| attempt | smallint NOT NULL DEFAULT 1 | the engine does not retry a failed send: always 1 |
+| will_retry | boolean NOT NULL DEFAULT false | always false today |
+| incident_id | bigint NULL | [grouping] device incident |
+| event_id | bigint NULL | the status-change event of an engine row |
+| detail | jsonb NULL | api.md table of keys |
+
+Indexes: `(time DESC, id DESC)`; `(channel_id, time DESC)` plus two partial ones for `outcome = 'sent'` / `'failed'`
+(channel last send / last error); `(rule_id, time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`,
+`(incident_id)` where not null.
+
+Settings keys (code defaults, no rows): `notification_log_retention_days` (1–365, default 30) and
+`notification_log_unmatched` (default true). Retention: the daily retention job (`services/retention.py`) deletes rows
+older than the period in batches of 20 000. Downgrade drops the table and the two settings rows.
+
+## [notif-log] What is stored, what is not
+
+Stored: outcome, stage, reason, the snapshots above, statuses, duration, the target's answer (status code / SMTP
+reply code / Telegram `ok`), an error class and a short redacted error text, the email subject (`detail.subject`).
+**Never stored**: webhook / Teams URLs, bot tokens, header values, SMTP password, message bodies, recipients.
+`redact()`: the channel's own secret values (URL, bot token, header values, SMTP password) → `<secret removed>`; every
+`scheme://…` → `scheme://host/…` (userinfo, path and query dropped); the assistant's generic secret patterns
+(`netmon.assistant.redact.redact_secrets`); control characters removed; cut to 300 characters. The `502` message of
+the channel test is the same redacted text. The `notification` event written on a failed attempt (kind unchanged,
+readable by viewers) uses the same redaction and reads `Notification to <channel> failed (not delivered): <error>`
+(**changed** in 1.8.0; 1.7.0 wrote `<channel>: <raw error>`, which could contain the webhook URL with its token).
+
+The senders note the target's answer through a context variable (`note_transport`) so no sender's return value
+changed: webhook / Teams `HTTP <code>`, Telegram `ok` or `HTTP <code>`, email `250` after the message was accepted;
+an SMTP error's reply code comes from the exception.
+
+## [notif-log] Decision points (every branch where a notification is not sent)
+
+Status-change path (`apply_event`, rows **buffered** in the engine and written with its next pass):
+
+| Branch | Logged as |
+|---|---|
+| change into down / warning, no rule covers the sensor at all (`notification_log_unmatched`) | `no_matching_rule` (stage problem; only when the old status was not a problem) |
+| a covering rule is disabled | `rule_disabled` per rule |
+| the status is not in a covering rule's `on_statuses` | `status_not_in_rule` per rule (also down → warning for a rule on `down` only) |
+| [severity] the rule's severities exclude the event's | `severity_filtered` per rule |
+| recovery to up from down / warning, no row and no covering rule (`notification_log_unmatched`) | `no_matching_rule` (stage recovery) |
+| recovery of a row whose problem was never sent: still inside the rule delay (or the parent re-check hold) | `delay_not_elapsed_then_recovered` (stage recovery) |
+| … held for a collecting device incident | `held_by_grouping`, `detail.ended = "recovered_before_decision"` |
+| … skipped earlier for another reason | `problem_not_notified` |
+| recovery of a sent problem, rule disabled or `up` not in `on_statuses` (row deleted) | `rule_disabled` / `status_not_in_rule` (stage recovery) |
+| the sensor becomes `unreachable` (parent down): a pending, never-sent problem row | `dependency_parent_down` |
+| acknowledge (sensor, device incident, chat): a problem whose notification was not sent yet (delay running or held) is cancelled | `acknowledged` per rule (written in the acknowledge transaction) |
+| … no row, a covering enabled rule notifies `down` | `dependency_parent_down` per rule |
+
+Due-time path (`_claim` / `_plan`, written in the claim transaction):
+
+| Branch | Logged as |
+|---|---|
+| problem due, rule no longer active (`_active`) | `rule_disabled` / `not_in_rule_scope` / `status_not_in_rule` |
+| problem due, acknowledged | `acknowledged` |
+| problem due, device in maintenance | `maintenance` (`detail.window`, `until`) |
+| problem due, port flapping hold-down | `flapping` |
+| problem due, the rule has no channel | `rule_has_no_channels` |
+| escalation due: maintenance / flapping / acknowledged / inactive | `maintenance` / `flapping` / `acknowledged` / inactive reason (stage escalation) |
+| reminder due: maintenance / flapping (rescheduled) | `maintenance` / `flapping` (stage reminder) |
+| reminder due: acknowledged / inactive (reminders stop) | `acknowledged` / inactive reason (stage reminder) |
+| recovery of a member: a channel the incident's recovery covers (G5) | `covered_by_incident` per channel |
+| G1 hold for the decision (W > 0, once per hold) | `held_by_grouping` (`detail.incident_id`, `until`, `window_s`) |
+| G1 join: channel the incident already told | `joined_incident` per channel |
+| G1 join on an acknowledged incident: the other channels | `acknowledged` per channel |
+| G2.1 decision in maintenance: held rows | `maintenance` |
+| G2.3 held row no longer valid (inactive / acknowledged / flapping) | its reason |
+| G2.5 / G2.2 release: valid rows | sent individually; their `problem` rows carry `detail.released_from_incident` / `release_reason` |
+| G2.5 / G2.2 release: rows not sendable (maintenance / invalid) | `maintenance` / its reason |
+| G2.6 grouped message: a held row's rule channel that is disabled | `channel_disabled` per channel; rule without channels: `rule_has_no_channels` |
+
+Send phase (`_send_all`, written with the results):
+
+| Branch | Logged as |
+|---|---|
+| the channel is disabled / deleted (rows' rule or escalation channels) | `channel_disabled` / `channel_deleted` per channel |
+| another rule already told this channel about this problem (persisted `alert_state`) | `dedupe_same_channel` (`detail.other_rule_id`, `other_rule_name`) |
+| two rules of the same pass, same sensor, stage and channel | `dedupe_same_channel` for the second |
+| the same message key was already attempted by this process (`_sent`) | `already_attempted` (`detail.previous_ok`) |
+| every attempt | `sent` / `failed` with the transport fields |
+
+Other senders (written by the sender in its own transaction, or with its events):
+
+| Sender | Stage | Rows |
+|---|---|---|
+| channel test button | `test` | one sent / failed |
+| [existing] "send one summary" | `existing_problems` | one per rule channel: sent / failed / `channel_disabled` / `channel_deleted` (the "notify as new" option goes through the engine: `problem` rows) |
+| [2a] discovery new hosts | `discovery` | per profile channel |
+| [3] report delivery | `report` | per `channel:` target (direct `email:` addresses are not channels and are not logged) |
+| [3b] syslog digest | `digest` | per `channel:` target (direct addresses not logged) |
+| [3b] AI note follow-up | `ai_note` | per note target |
+
+**Not logged** (no message was due, so there is no decision to explain): rows waiting for their delay, the parent
+re-check or the maintenance tracker's first evaluation (the hold is visible as `PendingNotification` /
+`notification_held`); a row whose recovery is pending when the sensor fails again (the new problem replaces it); an
+incident summary that is not needed because every member was announced individually (T6); the G6 update and the
+incident recovery when no channel / condition applies; the chat-acknowledge replies (not notifications); the
+`[if-noise]` debounce / flapping collapse of the event log (it never changes alert timing, api.md [if-noise]).
+There is no "edge port muted" decision in the code: port importance decides whether a trap / link-down **event
+sensor** changes status at all, before the engine.
+
+## [notif-log] Volume
+
+- `sent` / `failed`: one row per message and channel (always).
+- `skipped`: only where a rule or channel was a candidate (one row per (rule, sensor) decision, or per channel for
+  channel-level reasons); `no_matching_rule` only without any covering rule, only for changes into down / warning
+  and back to up, only while `notification_log_unmatched` is true.
+- Batching: the status-change path appends to an in-memory buffer (`AlertEngine._log_buf`) after its commit; the
+  next pass that claims rows writes the buffer and its own decisions with **one**
+  `INSERT … SELECT FROM ROWS FROM (jsonb_to_recordset(...)) WITH ORDINALITY` in the claim transaction; a pass that
+  claims nothing writes the buffer only once it is 1 s old (`LOG_FLUSH_S`) or holds 500 rows (`LOG_FLUSH_N`; the
+  loop wakes within 1 s while rows are buffered; `idle()` and shutdown write it at once); the send phase's rows are
+  one more statement in the results transaction. A mass outage of N sensors therefore adds one insert per
+  pass, not N round trips. The covering-rules query replaces the former matching query for problem changes (same
+  matching, done in Python); recoveries without a row and changes to `unreachable` without a row run it once (only
+  then). A crash loses at most the buffered rows since the last pass; a failed log write is logged and never fails a
+  send (savepoint).
+- WebSocket: one admin-only `notification_log.created` per written batch.
+
+---
+
+# [backup-report] One report per configuration backup run (release 1.8.0)
+
+API: [api.md § [backup-report]](api.md#backup-report-one-report-per-configuration-backup-run). Code:
+`netmon/configbackup/runner.py` (runs), `netmon/alerts/engine.py` (hold, release, aggregation),
+`netmon/alerts/backup_report.py` (payload and texts).
+
+## [backup-report] What a run is
+
+- **Scheduled run:** the devices queued by one `schedule_pass` (the daily pass, staggered over
+  `config_backup_window_min`). The run is over when every one of them had its **first** attempt (trigger `schedule`);
+  the 15-minute automatic retries (`retry`) are not part of it: a retry that fails later changes nothing (the device
+  is already in the report and in a problem), a retry that succeeds is a recovery (sent at once, or in the report of
+  the run the device is in at that time).
+- **Manual run:** `POST /api/config-backups/run` over **two or more** devices (also the "back up all / a group"
+  actions, which call it with a list). A single-device "run now" (`POST /api/devices/{id}/config/backup`) and the
+  syslog / trap triggered backups are not runs: their failure is sent at once with its reason, as before.
+- A device is in at most one open run; one already in an open run is not added to a newer one.
+- **Deadline (the cap):** `run_deadline` = the later of the last device's due time and `ceil(n / concurrency) ×
+  config_backup_timeout_s` after the start, **plus one `config_backup_timeout_s` and 300 s**. At the deadline the run
+  ends whatever is still pending (logged as a warning), so one stuck device never holds the report longer.
+- A run of fewer than two devices, or with `config_backup_run_report` false, or without the alert engine, is not
+  opened (devices report one by one).
+
+## [backup-report] `config_backup_runs` and `alert_state.backup_run_id` (migration `0027`)
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| kind | text NOT NULL | `schedule` \| `manual` |
+| started_at, deadline | timestamptz NOT NULL | |
+| device_count | integer NOT NULL DEFAULT 0 | devices in the run |
+| attempted, failed | integer NOT NULL DEFAULT 0 | written when the run ends |
+| ended_at | timestamptz NULL | set when it ends (all attempted, deadline, or a restart) |
+
+`alert_state.backup_run_id` bigint NULL, FK `config_backup_runs.id` ON DELETE SET NULL. `hold_reason` (alert_state and
+events) gains `backup_run`. Plain tables in both modes. Ended runs are deleted by the retention job after
+`event_retention_days` (a row still pointing at one gets `backup_run_id` NULL). Downgrade: held rows lose the hold (their `due_at`, the
+deadline, stays: they are sent one by one), the column, the table and the hold reason go.
+
+## [backup-report] Engine
+
+The report goes **through the alert rules**: the runner records each attempt exactly as before (status row and the
+`backup_failed` / `host_key` condition of the device's passive `config_backup` sensor, threshold
+`config_backup_fail_threshold`), the sensor's status change reaches the engine, and `apply_event` creates / updates
+the per-(rule, sensor) `alert_state` rows of the matching rules as always (enabled, scope, `on_statuses`, severity).
+What changes while the sensor's device is in an open run:
+
+1. **Hold.** A new problem row (or the `up` of a notified row, when the rule notifies `up`) gets
+   `hold_reason = 'backup_run'`, `backup_run_id`, `hold_since` = the change, `due_at` = `hold_until` = the run's
+   deadline + 60 s (`RUN_HOLD_SLACK_S`: the runner ends the run at the deadline and releases the rows with its final
+   counts first; escalation timers are moved to at least that time). A change within the problem keeps the hold.
+   A never-notified held problem that recovers before the run ends is dropped (nothing sent, send log
+   `problem_not_notified`) — a failure fixed by a retry inside the run is never announced.
+2. **Release** (`AlertEngine.release_backup_run`, when the run ends): after the pending status changes are applied,
+   every held row of the run becomes due at `GREATEST(now, latest hold_since of its rule + the rule's delay_s)` —
+   so all rows of one rule fall due together, in one pass (a rule's delay still applies, measured from the last
+   failure of the run).
+3. **Pass.** The rows are planned exactly as individual rows: acknowledged, maintenance, port flapping, inactive
+   rule, disabled / deleted channel and the cross-rule "same event, same channel → once" dedupe (the specific rule
+   wins, claim order) are decided per row and per channel as for any notification. Rows of a run **bypass per-device
+   grouping (G1)**: a held device incident never collects, joins or duplicates them; the backup failure is reported
+   only in the run report (other sensors of the device group as usual).
+4. **Aggregation** (`_send_all`): the problem (or recovery) sends of rows of one run are grouped by (run, rule,
+   stage, channel). A group of **two or more** devices becomes **one** message (`event: "config_backup.run_report"`,
+   stage `backup_run_report` / `backup_run_recovery`) listing only that group's devices; a group of one is the normal
+   single-device message. The message's result is applied to every member row, so `notified_channel_ids`,
+   `primary_sent_at`, reminders, escalation, recovery and "existing problems" continue exactly as if each row had sent
+   its own message, and nothing is sent twice. `backup_run_id` is cleared when the send is planned.
+5. **Restart.** Held rows are persisted with `due_at` = the deadline. At the next start the runner ends every run of
+   the previous process (`ended_at`) and releases it at once, so the report is sent once with what was recorded; if
+   the runner does not start (feature off), the rows fall due at the deadline and are aggregated by `backup_run_id`
+   in that pass. A report interrupted while being sent is re-armed like any row (at-least-once; then per row).
+6. A report with more than `BATCH` (500) due rows in one pass is split over passes (one message per pass and
+   channel).
+
+Not aggregated: escalations and reminders of the rows (individual, as before), AI notes (`after_alert_sends` sees no
+receipt of a combined message), the chat-acknowledge button (a report has no single sensor).
+
+## [backup-report] Send log
+
+One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report` / `backup_run_recovery`,
+`detail`: `run_id`, `device_count`, `attempted`, `device_ids` and `sensor_ids` (≤ 50), `reasons` (code → count).
+Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
+`detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
+the log.

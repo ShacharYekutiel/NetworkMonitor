@@ -372,11 +372,20 @@ describe('[prefs] useAccountPref', () => {
         </>
       );
     }
+    // every render of the pair (account, theme shown): checked as a whole, not at one moment
+    const seen: string[] = [];
+    function Record() {
+      const { user } = useAuth();
+      const { choice } = useTheme();
+      seen.push(`${user ? user.id : 'none'}:${choice}`);
+      return null;
+    }
     render(
       wrap(
         <>
           <Probe />
           <Switch />
+          <Record />
         </>,
       ),
     );
@@ -384,10 +393,15 @@ describe('[prefs] useAccountPref', () => {
     expect(localStorage.getItem(THEME_HINT_KEY)).toBe('light'); // the paint hint
     fireEvent.click(screen.getByText('logout'));
     await waitFor(() => expect(text('who')).toBe('none'));
-    // signed out: the cache is gone and the login page shows the system theme
+    // signed out: the cache is gone and the login page shows the system theme - from the very
+    // first render without the account on (never 'none:light', not even for one render)
     expect(localStorage.getItem(THEME_HINT_KEY)).toBeNull();
     expect(localStorage.getItem(THEME_KEY)).toBeNull();
     expect(text('theme')).toBe('system');
+    const after = seen.slice(seen.indexOf('7:light'));
+    const signedOut = after.filter((x) => x.startsWith('none:'));
+    expect(signedOut.length).toBeGreaterThan(0);
+    expect(signedOut.filter((x) => x !== 'none:system')).toEqual([]);
     calls = [];
     fireEvent.click(screen.getByText('login8'));
     await waitFor(() => expect(text('who')).toBe('8'));

@@ -24,6 +24,13 @@ import {
 } from './Dependency';
 import { NoiseOverrideFields } from './noise/NoiseOverride';
 import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
+import { GroupingOverrideFields } from './grouping/GroupingOverride';
+import {
+  groupingFormErrors,
+  groupingFormFrom,
+  groupingFormToInput,
+  hasGroupingErrors,
+} from '../lib/groupingOverride';
 import { useToast } from './toast';
 import {
   Button,
@@ -93,11 +100,14 @@ export function GroupFormModal({
   const creds = useNodeCredentials(group, open);
   const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
   const noiseErr = noiseFormErrors(noise);
+  const [grouping, setGrouping] = useState(groupingFormFrom(null)); // [grouping]
+  const groupingBad = hasGroupingErrors(groupingFormErrors(grouping));
   const deviceName = useDeviceNames();
 
   useEffect(() => {
     if (!open) return;
     setNoise(noiseFormFrom(group?.event_noise));
+    setGrouping(groupingFormFrom(group?.alert_grouping));
     setDep(dependencyInputFrom(group?.dependency));
     setName(group?.name ?? '');
     setParent(group ? group.parent_id : (parentId ?? null));
@@ -138,6 +148,9 @@ export function GroupFormModal({
     if (noiseErr.polls || noiseErr.minS) return;
     const eventNoise = noiseFormToInput(noise, group?.event_noise); // [if-noise] only changes
     if (eventNoise) body.event_noise = eventNoise;
+    if (groupingBad) return;
+    const alertGrouping = groupingFormToInput(grouping, group?.alert_grouping); // [grouping]
+    if (alertGrouping) body.alert_grouping = alertGrouping;
     m.mutate(body);
   };
 
@@ -185,6 +198,13 @@ export function GroupFormModal({
           selfId={group?.id}
           effective={group?.effective_event_noise}
         />
+        <GroupingOverrideFields
+          value={grouping}
+          onChange={setGrouping}
+          level="group"
+          selfId={group?.id}
+          effective={group?.effective_alert_grouping}
+        />
         <ErrorBox error={m.error} context={{ deviceName }} />
         <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -196,7 +216,8 @@ export function GroupFormModal({
               (dep.mode === 'device' && dep.device_id === null) ||
               !creds.valid ||
               noiseErr.polls ||
-              noiseErr.minS
+              noiseErr.minS ||
+              groupingBad
             }
           >
             {t('common.save')}
@@ -245,6 +266,8 @@ export function DeviceFormModal({
   const [driver, setDriver] = useState('');
   const [noise, setNoise] = useState(noiseFormFrom(null)); // [if-noise]
   const noiseErr = noiseFormErrors(noise);
+  const [grouping, setGrouping] = useState(groupingFormFrom(null)); // [grouping]
+  const groupingBad = hasGroupingErrors(groupingFormErrors(grouping));
   const { features } = useFeatures();
   const showSources = features.traps || features.syslog;
   const srcList = parseList(sources);
@@ -267,6 +290,7 @@ export function DeviceFormModal({
     setBackupMode(device?.config_backup ?? 'auto');
     setDriver(device?.config_backup_driver ?? '');
     setNoise(noiseFormFrom(device?.event_noise));
+    setGrouping(groupingFormFrom(device?.alert_grouping));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, device, groupId]);
   // Opened before the tree had loaded, the target group stayed empty and Save stayed disabled:
@@ -317,6 +341,10 @@ export function DeviceFormModal({
     if (noiseErr.polls || noiseErr.minS) return;
     const eventNoise = noiseFormToInput(noise, device?.event_noise);
     if (eventNoise) body.event_noise = eventNoise;
+    // [grouping] alert grouping override: only the keys that changed
+    if (groupingBad) return;
+    const alertGrouping = groupingFormToInput(grouping, device?.alert_grouping);
+    if (alertGrouping) body.alert_grouping = alertGrouping;
     // [2b-3] sent only while traps/syslog are on (the field is hidden otherwise)
     if (showSources) {
       if (srcErr) return;
@@ -429,6 +457,13 @@ export function DeviceFormModal({
           selfId={device?.id}
           effective={device?.effective_event_noise}
         />
+        <GroupingOverrideFields
+          value={grouping}
+          onChange={setGrouping}
+          level="device"
+          selfId={device?.id}
+          effective={device?.effective_alert_grouping}
+        />
         <InventoryFields
           device={device}
           portInventory={portInv}
@@ -466,7 +501,8 @@ export function DeviceFormModal({
               (showSources && srcErr) ||
               !creds.valid ||
               noiseErr.polls ||
-              noiseErr.minS
+              noiseErr.minS ||
+              groupingBad
             }
           >
             {t('common.save')}

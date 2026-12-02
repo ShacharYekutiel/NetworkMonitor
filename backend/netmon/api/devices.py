@@ -8,11 +8,12 @@ from sqlalchemy import or_, select, text, update
 from netmon.api.common import apply_credentials, commit_or_conflict, csv_list
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, not_found, validation_error
+from netmon.api.groups import grouping_glob
 from netmon.models import Device, Group, Sensor
 from netmon.poller.sensor_types import AUTO_SENSOR_TYPES, default_sensor_name, validate_config
 from netmon.poller.snmp_client import SnmpError
 from netmon.schemas import CopyFromProfileIn, DependencyBulkIn, DeviceCreate, DevicePatch
-from netmon.services import audit, conn_profiles, secretbox
+from netmon.services import alert_grouping, audit, conn_profiles, device_incidents, secretbox
 from netmon.services import dependencies as deps
 from netmon.services import events as events_svc
 from netmon.services import noise_override as noise_ov
@@ -65,6 +66,11 @@ DEVICE_AUDIT_FIELDS = (
     "noise_flap",
     "noise_debounce_polls",
     "noise_debounce_min_s",
+    # [grouping] alert grouping overrides
+    "alert_grouping",
+    "alert_grouping_min_sensors",
+    "alert_grouping_window_s",
+    "alert_grouping_join_max_age_h",
 )
 
 
@@ -114,8 +120,25 @@ async def list_devices(
     total = len(rows)
     sliced = rows[pg.offset : pg.offset + pg.page_size]
     glob = noise_ov.glob_of(rt)
+    gglob = await grouping_glob(session)
+    refs = await device_incidents.device_refs(session, [d.id for d in sliced])
     return page(
-        [device_out(d, inv, rt.maintenance, glob) for d in sliced], total, pg.page, pg.page_size
+        [device_out(d, inv, rt.maintenance, glob, gglob, refs.get(d.id)) for d in sliced],
+        total,
+        pg.page,
+        pg.page_size,
+    )
+
+
+async def _dout(rt: RT, session: DB, d: Device) -> dict:
+    refs = await device_incidents.device_refs(session, [d.id])
+    return device_out(
+        d,
+        await load_inventory(session),
+        rt.maintenance,
+        noise_ov.glob_of(rt),
+        await grouping_glob(session),
+        refs.get(d.id),
     )
 
 
@@ -151,6 +174,8 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
     deps.apply_dependency(d, dep)
     if body.event_noise is not None:  # [if-noise]
         noise_ov.apply(d, body.event_noise.changes())
+    if body.alert_grouping is not None:  # [grouping]
+        alert_grouping.apply(d, body.alert_grouping.changes())
     session.add(d)
     await session.flush()
     await apply_credentials(session, body, d, "device", rt.secret_key, create=True)
@@ -195,7 +220,7 @@ async def create_device(body: DeviceCreate, _: Admin, rt: RT, session: DB, ctx: 
     rt.config_changed("device", d.id, "created")
     for s in created:
         rt.config_changed("sensor", s.id, "created")
-    return device_out(d, await load_inventory(session), rt.maintenance, noise_ov.glob_of(rt))
+    return await _dout(rt, session, d)
 
 
 @router.get("/api/devices/{device_id}")
@@ -203,7 +228,7 @@ async def get_device(device_id: int, _: Viewer, rt: RT, session: DB) -> dict:
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
-    return device_out(d, await load_inventory(session), rt.maintenance, noise_ov.glob_of(rt))
+    return await _dout(rt, session, d)
 
 
 @router.patch("/api/devices/{device_id}")
@@ -261,6 +286,11 @@ async def patch_device(
     noise_changed = moved
     if "event_noise" in fields and body.event_noise is not None:
         noise_changed = noise_ov.apply(d, body.event_noise.changes()) or noise_changed
+    grouping_changed = moved  # [grouping]
+    if "alert_grouping" in fields and body.alert_grouping is not None:
+        grouping_changed = (
+            alert_grouping.apply(d, body.alert_grouping.changes()) or grouping_changed
+        )
     for key in ("port_inventory", "arp_collect"):  # [2b-2]
         value = getattr(body, key)
         if key in fields and value is not None and value != getattr(d, key):
@@ -295,8 +325,10 @@ async def patch_device(
         rt.ports.mark_due(d.id)
     if noise_changed and rt.event_noise is not None:
         await rt.event_noise.release()  # [if-noise] an override now OFF holds nothing back
+    if (grouping_changed or enabled_changed) and rt.alerts is not None:
+        await rt.alerts.grouping_changed([d.id])  # [grouping] collecting incident released
     rt.config_changed("device", d.id, "updated")
-    return device_out(d, await load_inventory(session), rt.maintenance, noise_ov.glob_of(rt))
+    return await _dout(rt, session, d)
 
 
 @router.post("/api/devices/{device_id}/credentials/{kind}/copy-from-profile")

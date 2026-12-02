@@ -265,6 +265,17 @@ export const SETTINGS_TABS = [
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 /**
+ * [1.8.0] Settings that moved to another page (owner decision: alert grouping is on the
+ * notifications page, tab Grouping). The settings search sends the user there; the old
+ * `/settings?tab=alerts` link redirects.
+ */
+export const MOVED_SETTINGS = { notificationsGrouping: '/notifications?tab=grouping' } as const;
+export type MovedSettingsTab = keyof typeof MOVED_SETTINGS;
+export const LEGACY_SETTINGS_TABS: Record<string, string> = {
+  alerts: MOVED_SETTINGS.notificationsGrouping,
+};
+
+/**
  * Owner decision: a feature that has a settings tab of its own is turned on/off at the top of that
  * tab (and only there); the others stay on the Features tab.
  */

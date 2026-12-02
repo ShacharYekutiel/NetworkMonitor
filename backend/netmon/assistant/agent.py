@@ -37,7 +37,16 @@ from datetime import datetime
 from typing import Any
 
 from netmon.api.errors import ApiError
-from netmon.assistant import context, conversations, lang, links, prompt, redact, tools
+from netmon.assistant import (
+    context,
+    conversations,
+    lang,
+    links,
+    prompt,
+    redact,
+    tables,
+    tools,
+)
 from netmon.services import audit
 
 log = logging.getLogger("netmon.assistant.agent")
@@ -1088,6 +1097,17 @@ class _Loop:
                     timezone=self.s.get("timezone") or "UTC",
                     kb_sources=self.kb_sources,
                 )
+            if (
+                res.ok
+                and self.opts.purpose == "ask"
+                and name != "export_table"
+                and tables.find_rows(res.envelope.get("data"))
+            ):
+                # [1.8.0] rows the user can download as a file (Excel / CSV), built from the
+                # system's data by GET /api/assistant/tables/{message_id}/{seq}
+                tref = tables.table_ref(self.run.message_id, seq)
+                res.envelope["table_ref"] = tref
+                res.refs.append(tref)
             new_refs = [r for r in res.refs if r not in self.known]
             self.known = links.merge_known(self.known, res.refs)
             self.labels.update({k: v for k, v in res.labels.items() if k not in self.labels})

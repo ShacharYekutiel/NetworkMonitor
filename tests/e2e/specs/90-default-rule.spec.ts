@@ -66,7 +66,7 @@ async function notificationsPage(browser: Browser, lang: 'en' | 'he'): Promise<P
   await loginViaApi(page, undefined, '/');
   const r = await page.request.patch('/api/auth/me', { data: { language: lang } });
   expect(r.status(), await r.text()).toBe(200);
-  await page.goto('/notifications');
+  await page.goto('/notifications?tab=rules');
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await expect(page.getByTestId('rules')).toBeVisible();
   return page;
@@ -81,11 +81,32 @@ async function shot(page: Page, name: string) {
 /** Opens "Add channel" and fills a webhook channel (not saved). */
 async function fillChannel(page: Page, name: string, lang: 'en' | 'he' = 'en') {
   await page.getByRole('button', { name: T('channels.add', {}, lang) }).first().click();
-  const dlg = page.getByRole('dialog');
+  // the channel dialog by its title: after Save the "existing problems" dialog of the new default rule
+  // can open right away (sensors already failing), so "a dialog" is not "this dialog"
+  const dlg = page.getByRole('dialog', { name: T('channels.add', {}, lang), exact: true });
+  await expect(dlg).toBeVisible();
   await dlg.getByLabel(new RegExp(`^${T('common.name', {}, lang)}`)).fill(name);
   await dlg.getByLabel(T('channels.type', {}, lang)).selectOption('webhook');
   await dlg.getByRole('textbox', { name: new RegExp(`^${T('channels.url', {}, lang)}`) }).fill(`${WEBHOOK_URL}/hook`);
   return dlg;
+}
+
+/**
+ * [existing] 1.8.0: a default rule created while sensors already fail asks about those problems ("Do nothing" is
+ * preselected). The answer is the API's count for the new rule: a dialog when it is > 0, none when it is 0.
+ */
+async function answerExistingProblems(page: Page, ruleId: number) {
+  const n = (await api.get(`/api/alert-rules/${ruleId}/existing-problems`)).sensor_count;
+  const ex = page.getByTestId('existing-dialog');
+  if (n === 0) {
+    await page.waitForTimeout(1000);
+    await expect(ex).toHaveCount(0);
+    return;
+  }
+  await expect(ex).toBeVisible();
+  await expect(ex.getByTestId('existing-choice-none')).toBeChecked();
+  await page.getByTestId('existing-done').click();
+  await expect(ex).toHaveCount(0);
 }
 
 function expectDefaultRule(rule: any, channelIds: number[], lang: 'en' | 'he' = 'en') {
@@ -137,6 +158,7 @@ test('no rule: the create-channel dialog offers the default rule (checked) and c
   const rules = await allRules();
   expect(rules).toHaveLength(1);
   expectDefaultRule(rules[0], [ch.id]);
+  await answerExistingProblems(page, rules[0].id);
   // an ordinary rule on the page
   const row = page.getByTestId('rule-row').filter({ hasText: T('rules.defaultRule.name') });
   await expect(row).toBeVisible();
@@ -223,6 +245,7 @@ test('channels but no enabled rule: the banner names the enabled channels and cr
     enabled.map((c: any) => c.id),
   );
   expect(made[0].channel_ids).not.toContain(offId);
+  await answerExistingProblems(page, made[0].id);
   await page.context().close();
 });
 
@@ -253,6 +276,7 @@ test('Hebrew: the banner, the dialog option and the rule name are in Hebrew (RTL
   const rules = await allRules();
   expect(rules).toHaveLength(1);
   expectDefaultRule(rules[0], [ch.id], 'he');
+  await answerExistingProblems(page, rules[0].id);
   await expect(page.getByTestId('rule-row').filter({ hasText: T('rules.defaultRule.name', {}, 'he') })).toBeVisible();
   await page.context().close();
 });

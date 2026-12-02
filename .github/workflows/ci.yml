@@ -327,6 +327,18 @@ jobs:
         run: |
           set -eu
           q() { $COMPOSE exec -T db psql -XAt -U netmon -d netmon -c "$1"; }
+          # Once db is recreated, the running app updates the extension within ~30 s (lock
+          # watchdog). A session that loaded the old library while the catalog moved dies with
+          # "FATAL: extension "timescaledb" version mismatch" (main 33c7666): every query that can
+          # overlap that update retries on a NEW connection for up to 120 s; the checks stay strict.
+          qr() {
+            local out i
+            for i in $(seq 1 60); do
+              if out="$(q "$1" 2>"$RUNNER_TEMP/qr.err")"; then printf '%s\n' "$out"; return 0; fi
+              sleep 2
+            done
+            echo "psql failed 60 times: $1" >&2; cat "$RUNNER_TEMP/qr.err" >&2; return 1
+          }
           before="$(q "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
           app="$($COMPOSE ps -q netmon)"
           started="$(docker inspect -f '{{.State.StartedAt}}' "$app")"
@@ -336,7 +348,7 @@ jobs:
           test "$($COMPOSE ps -q netmon)" = "$app"
           test "$(docker inspect -f '{{.State.StartedAt}}' "$app")" = "$started"
           # the image's default version, then wait for the running app to install it
-          want="$(q "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+          want="$(qr "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
           test "$want" != "$before"
           now=""
           for _ in $(seq 1 60); do
@@ -351,7 +363,9 @@ jobs:
           test "$(docker inspect -f '{{.State.StartedAt}}' "$app")" = "$started"  # not restarted
           $COMPOSE logs netmon | grep 'TimescaleDB extension updated from'
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/health
-          for j in $(q "SELECT job_id FROM timescaledb_information.jobs WHERE job_id >= 1000"); do q "CALL run_job($j)" >/dev/null; done
+          jobs="$(qr "SELECT job_id FROM timescaledb_information.jobs WHERE job_id >= 1000")"
+          test -n "$jobs"
+          for j in $jobs; do qr "CALL run_job($j)" >/dev/null; done
           # the single-service command that `depends_on: restart: true` broke on Compose 2.19-2.20.2
           $COMPOSE restart netmon
           curl -fsS --retry 30 --retry-delay 2 --retry-all-errors http://localhost:8080/api/health

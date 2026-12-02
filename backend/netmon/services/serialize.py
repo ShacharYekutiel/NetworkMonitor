@@ -142,7 +142,10 @@ def _own_creds(kind: str, node_type: str, node: Any, inv: Inventory | None) -> A
 
 
 def group_out(
-    g: Any, inv: Inventory | None, noise_glob: dict[str, Any] | None = None
+    g: Any,
+    inv: Inventory | None,
+    noise_glob: dict[str, Any] | None = None,
+    grouping_glob: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from netmon.services.dependencies import dependency_out
 
@@ -161,13 +164,19 @@ def group_out(
         else empty_counts(),
         "dependency": dependency_out(inv or Inventory(), g),
         **noise_out(g, inv, noise_glob, group_id=g.id),
+        **grouping_out(g, inv, grouping_glob, group_id=g.id),
         "created_at": iso(g.created_at),
         "updated_at": iso(g.updated_at),
     }
 
 
 def device_out(
-    d: Any, inv: Inventory, maint: Any = None, noise_glob: dict[str, Any] | None = None
+    d: Any,
+    inv: Inventory,
+    maint: Any = None,
+    noise_glob: dict[str, Any] | None = None,
+    grouping_glob: dict[str, Any] | None = None,
+    incident: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from netmon.services.dependencies import dependency_out, effective_dependency_out
 
@@ -198,6 +207,8 @@ def device_out(
         **source_addresses_out(d, inv),
         **phase3_device_out(d, inv),
         **noise_out(d, inv, noise_glob, device_id=d.id),
+        **grouping_out(d, inv, grouping_glob, device_id=d.id),
+        "active_device_incident": incident,  # [grouping]
         "created_at": iso(d.created_at),
         "updated_at": iso(d.updated_at),
     }
@@ -222,6 +233,29 @@ def noise_out(
         elif group_id is not None and group_id in inv.groups:
             eff = resolve(inv_levels(inv, group_id=group_id), glob).out()
     return {"event_noise": override_of(obj), "effective_event_noise": eff}
+
+
+def grouping_out(
+    obj: Any,
+    inv: Inventory | None,
+    glob: dict[str, Any] | None,
+    *,
+    device_id: int | None = None,
+    group_id: int | None = None,
+) -> dict[str, Any]:
+    """[grouping] `alert_grouping` (the row's own overrides) and `effective_alert_grouping`
+    (null without the global values or the inventory)."""
+    from netmon.services import alert_grouping as grouping
+
+    eff = None
+    if glob is not None and inv is not None:
+        e = grouping.effective_from_inv(inv, glob, device_id=device_id, group_id=group_id)
+        if e is not None:
+            eff = e.out()
+            if device_id is None:  # groups: never "too few sensors"
+                eff["too_few_sensors"] = False
+                eff["effective"] = bool(e.grouping.value)
+    return {"alert_grouping": grouping.override_of(obj), "effective_alert_grouping": eff}
 
 
 def _ssh_out(stored: Any) -> dict[str, Any] | None:
@@ -326,7 +360,10 @@ def sensor_out(
     reveal_secrets: bool = True,
     in_maintenance: bool = False,
     effective_noise: Any = None,
+    grouping: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """[grouping] `grouping`: {device_incident_id, pending_notification[,
+    pending_notifications]} (`services.device_incidents.sensor_fields`); null fields without."""
     from netmon.services.noise_override import override_of
 
     tdef = SENSOR_TYPES.get(s.type)
@@ -357,6 +394,14 @@ def sensor_out(
         # [if-noise] own overrides and (sensor endpoints) the effective values with their source
         "event_noise": override_of(s),
         "effective_event_noise": effective_noise.out() if effective_noise is not None else None,
+        # [grouping] the device incident it is a listed member of and its held notification
+        "device_incident_id": (grouping or {}).get("device_incident_id"),
+        "pending_notification": (grouping or {}).get("pending_notification"),
+        **(
+            {"pending_notifications": grouping["pending_notifications"]}
+            if grouping is not None and "pending_notifications" in grouping
+            else {}
+        ),
         "created_at": iso(s.created_at),
         "updated_at": iso(s.updated_at),
     }
@@ -382,6 +427,11 @@ def event_out(e: Any) -> dict[str, Any]:
         "flap_count": getattr(e, "flap_count", None),
         "flap_last": iso(getattr(e, "flap_last", None)),
         "flap_end": iso(getattr(e, "flap_end", None)),
+        # [grouping]
+        "incident_id": getattr(e, "incident_id", None),
+        "hold_reason": getattr(e, "hold_reason", None),
+        "hold_until": iso(getattr(e, "hold_until", None)),
+        "cause_event_id": getattr(e, "cause_event_id", None),
     }
 
 

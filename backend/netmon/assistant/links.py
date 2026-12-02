@@ -32,6 +32,7 @@ _REF_PATTERNS = (
     r"topology/\d{1,10}",
     r"incident/\d{1,19}",
     r"kb/\d{1,3}",
+    r"table/\d{1,19}/\d{1,10}",  # [1.8.0] a tool result's rows as a file (no route, no source chip)
 )
 REF_RE = re.compile(r"(?:" + "|".join(_REF_PATTERNS) + r")")
 MAX_KNOWN_REFS = 5000
@@ -253,7 +254,7 @@ def sanitize_answer(
         if target.startswith("nm:"):
             ref = target[3:]
             if ref in known_set and is_ref(ref):
-                if ref not in seen:
+                if ref not in seen and not ref.startswith("table/"):
                     seen.add(ref)
                     src: dict[str, Any] = {
                         "ref": ref,

@@ -13,6 +13,7 @@ from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.services import secretbox
+from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
 from netmon.services.features import FEATURES
 from netmon.services.home_map import DEFAULT as HOME_MAP_DEFAULT
 from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
@@ -109,7 +110,10 @@ DEFAULTS: dict[str, Any] = {
     "config_backup_max_versions": 100,
     "config_backup_min_versions": 10,
     "config_backup_retention_days": 365,
-    "config_backup_fail_threshold": 2,
+    # [backup-report] 1.8.0: alert on the first failed backup (was 2; an install that never
+    # saved the key follows the new default); one report per backup run (ON)
+    "config_backup_fail_threshold": 1,
+    "config_backup_run_report": True,
     "config_change_alert": False,
     "config_change_clear_min": 60,
     # [3] new-device alerts (newdev_learning_until: set by the first ON, read-only in the API)
@@ -133,6 +137,12 @@ DEFAULTS: dict[str, Any] = {
     # [severity] GET/PUT /api/settings/severity-mapping (netmon.services.severity)
     "severity_mapping": dict(SEVERITY_DEFAULT_MAPPING),
     "severity_in_subject": False,  # [severity] the email subject names the severity
+    # [grouping] per-device alert grouping (ON by default, also after an upgrade) and the
+    # held-notification events (netmon.services.alert_grouping)
+    **GROUPING_DEFAULTS,
+    # [notif-log] notification send log (netmon.services.notification_log)
+    "notification_log_retention_days": 30,
+    "notification_log_unmatched": True,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -143,6 +153,9 @@ NOISE_KEYS = (
     "sensor_event_flap_enabled",
 )
 IMPORTANT_PORT_KEYS = ("important_port_criteria", "important_port_description_pattern")
+GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
+# [notif-log] plain keys written by PUT /api/settings
+NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -155,6 +168,7 @@ CONFIG_BACKUP_KEYS = (
     "config_backup_min_versions",
     "config_backup_retention_days",
     "config_backup_fail_threshold",
+    "config_backup_run_report",  # [backup-report]
     "config_change_alert",
     "config_change_clear_min",
 )
@@ -263,6 +277,8 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in ASSISTANT_DEFAULTS},  # [3b]
         **{k: values[k] for k in SECURITY_DEFAULTS},  # [1.4.1]
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
+        **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
+        **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
     }
 
 

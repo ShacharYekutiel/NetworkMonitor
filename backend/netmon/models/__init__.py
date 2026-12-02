@@ -1,4 +1,13 @@
-from netmon.models.alerts import AlertRule, AlertRuleChannel, NotificationChannel
+from netmon.models.alerts import (
+    AlertRule,
+    AlertRuleChannel,
+    AlertRuleDevice,
+    AlertRuleGroup,
+    AlertRuleSensor,
+    DeviceIncident,
+    DeviceIncidentMember,
+    NotificationChannel,
+)
 from netmon.models.base import Base
 from netmon.models.discovery import (
     DiscoveryKnownHost,
@@ -16,10 +25,15 @@ __all__ = [
     "AlertRule",
     "ApiToken",
     "AlertRuleChannel",
+    "AlertRuleDevice",
+    "AlertRuleGroup",
+    "AlertRuleSensor",
     "Base",
     "ConnectionProfile",
     "ConnectionProfileAssignment",
     "Device",
+    "DeviceIncident",
+    "DeviceIncidentMember",
     "DiscoveryKnownHost",
     "DiscoveryProfile",
     "DiscoveryResult",

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
+from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
 from netmon.schemas.ingest import IngestSettingsMixin, source_addresses
 from netmon.schemas.noise import (  # noqa: F401 - re-exported
     BulkEventNoiseIn,
@@ -210,6 +211,7 @@ class GroupCreate(_In):
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
 
 class GroupPatch(_In):
@@ -223,6 +225,7 @@ class GroupPatch(_In):
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
 
 def validate_http_url(v: str) -> str:
@@ -286,6 +289,7 @@ class DeviceCreate(_In):
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles]
     ssh_profile_id: int | None = None  # [profiles]
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
     _h = field_validator("host")(lambda cls, v: _host(v))
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
@@ -312,6 +316,7 @@ class DevicePatch(_In):
     event_noise: EventNoiseIn | None = None  # [if-noise] overrides (omitted = unchanged)
     snmp_profile_id: int | None = None  # [profiles] (api.md request-mode table)
     ssh_profile_id: int | None = None  # [profiles]
+    alert_grouping: AlertGroupingIn | None = None  # [grouping] overrides (omitted = unchanged)
 
     _sa = field_validator("source_addresses")(lambda cls, v: source_addresses(v))
     _nex = field_validator("newdev_excluded_ports")(lambda cls, v: _if_indexes(v))
@@ -505,9 +510,27 @@ class TeamsConfig(BaseModel):
         return v
 
 
+class RuleScopeIn(_In):
+    """[scope] api.md `RuleScope` (missing lists = [])."""
+
+    mode: Literal["all", "selected"]
+    sensor_ids: list[int] = Field(default_factory=list, max_length=10000)
+    sensor_types: list[str] = Field(default_factory=list, max_length=50)
+    group_ids: list[int] = Field(default_factory=list, max_length=1000)
+    device_ids: list[int] = Field(default_factory=list, max_length=10000)
+
+
+class ScopePreviewIn(_In):
+    """[scope] `POST /api/alert-rules/scope-preview`."""
+
+    scope: RuleScopeIn
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 class AlertRuleCreate(_In):
     name: str = Field(min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] None = from `sensor_id`
     on_statuses: list[Literal["down", "warning", "up"]] = Field(min_length=1)
     delay_s: int = Field(default=0, ge=0, le=86400)
     enabled: bool = True
@@ -517,11 +540,13 @@ class AlertRuleCreate(_In):
     repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
     ai_note: bool = False  # [3b] AI note after the problem notification (§ 14.8.3)
     severities: list[Severity] = Field(default_factory=list, max_length=5)  # [severity] [] = all
+    grouping_mode: Literal["wait", "immediate"] | None = None  # [grouping] null = global mode
 
 
 class AlertRulePatch(_In):
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] replaces the whole scope; null -> 422
     on_statuses: list[Literal["down", "warning", "up"]] | None = Field(default=None, min_length=1)
     delay_s: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool | None = None
@@ -531,6 +556,38 @@ class AlertRulePatch(_In):
     repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
     ai_note: bool | None = None  # [3b]
     severities: list[Severity] | None = Field(default=None, max_length=5)  # [severity]
+    grouping_mode: Literal["wait", "immediate"] | None = None  # [grouping] null = global mode
+
+
+class ExistingProblemsDraft(_In):
+    """[existing] The create form's draft rule for the existing-problems preview (the
+    `AlertRuleCreate` fields; `name`, `delay_s`, `enabled`, `ai_note` are ignored)."""
+
+    name: str | None = None
+    sensor_id: int | None = None
+    scope: RuleScopeIn | None = None  # [scope] as in a create; wins over `sensor_id`
+    rule_id: int | None = None  # [scope] the stored rule being edited (its live rows count)
+    on_statuses: list[Literal["down", "warning", "up"]] = Field(default_factory=list)
+    channel_ids: list[int] = Field(default_factory=list, max_length=100)
+    escalation_after_s: int | None = Field(default=None, ge=60, le=604800)
+    escalation_channel_ids: list[int] = Field(default_factory=list, max_length=100)
+    repeat_every_s: int | None = Field(default=None, ge=300, le=604800)
+    severities: list[Severity] = Field(default_factory=list, max_length=5)
+    grouping_mode: Literal["wait", "immediate"] | None = None
+    delay_s: int | None = None
+    enabled: bool | None = None
+    ai_note: bool | None = None
+
+
+class ExistingProblemsAction(_In):
+    """[existing] `POST /api/alert-rules/{id}/existing-problems`."""
+
+    request_id: str = Field(
+        pattern=r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    )
+    action: Literal["summary", "notify"]
+    confirm_flood: bool = False
+    expected_messages: int | None = Field(default=None, ge=0)
 
 
 # ---------------------------------------------------------------- [2b-1] acknowledge
@@ -647,6 +704,7 @@ class SettingsPut(
     Phase3bSettingsMixin,  # [3b] assistant toggles and scalar keys
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
+    GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
@@ -665,6 +723,9 @@ class SettingsPut(
     ldap: LdapSettingsIn | None = None
     audit_retention_days: int | None = Field(default=None, ge=30, le=3650)
     feature_alert_severity_enabled: bool | None = None  # [severity]
+    # [notif-log] notification send log
+    notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
+    notification_log_unmatched: bool | None = None
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

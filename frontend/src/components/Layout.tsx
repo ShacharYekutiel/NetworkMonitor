@@ -53,10 +53,15 @@ export function Layout() {
   const pinnedRef = useRef(pinned);
   pinnedRef.current = pinned;
   const [open, setOpen] = useState(false);
-  const [tab, setTabState] = useAccountPref<MenuTab>('menu.tab', 'screens', {
+  const [tabPref, setTabPref] = useAccountPref<MenuTab>('menu.tab', 'screens', {
     normalize: asMenuTab,
     legacy: { read: () => legacyMenuTab(), write: (t) => writeMenuTab(t) },
   });
+  // [prefs] A shortcut that opens the menu at a tab (home "Devices", "All screens") shows that tab
+  // for this opening only: it is navigation, not a choice. Only picking a tab in the menu itself
+  // is saved to the account.
+  const [shownTab, setShownTab] = useState<MenuTab | null>(null);
+  const tab = shownTab ?? tabPref;
 
   const setPinned = useCallback(
     (p: boolean) => {
@@ -66,13 +71,23 @@ export function Layout() {
     },
     [setPinnedState],
   );
-  const setTab = setTabState;
+  const setTab = useCallback(
+    (t: MenuTab) => {
+      setShownTab(null);
+      setTabPref(t);
+    },
+    [setTabPref],
+  );
   const close = useCallback(() => setOpen(false), []);
+  // the sheet closed (page change, ☰, outside click): the next opening shows the saved tab again
+  useEffect(() => {
+    if (!open && !pinned) setShownTab(null);
+  }, [open, pinned]);
 
   const shell = useMemo(
     () => ({
       openMenu: (t?: MenuTab) => {
-        if (t) setTab(t);
+        if (t) setShownTab(t);
         if (!pinnedRef.current) setOpen(true);
       },
       closeMenu: () => {
@@ -82,7 +97,7 @@ export function Layout() {
         close();
       },
     }),
-    [setTab, close],
+    [close],
   );
 
   // A page change closes the sheet (a pinned menu stays).

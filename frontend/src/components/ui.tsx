@@ -492,7 +492,9 @@ export function ModalActions({
     <div
       data-modal-actions
       className={cx(
-        'sticky bottom-0 z-[1] -mx-[26px] -mb-4 border-t border-line bg-surface px-[26px] pb-4 pt-3',
+        // -bottom-4: the sticky edge is the body's padding edge; without it 16px of the scrolled
+        // content showed below the bar
+        'sticky -bottom-4 z-[1] -mx-[26px] -mb-4 border-t border-line bg-surface px-[26px] pb-4 pt-3',
         className,
       )}
     >

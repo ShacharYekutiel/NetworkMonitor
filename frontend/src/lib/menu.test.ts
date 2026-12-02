@@ -22,6 +22,7 @@ describe('premium menu', () => {
       'dashboard',
       'assistant',
       'events',
+      'deviceIncidents',
       'logs',
       'map',
       'flows',
@@ -49,6 +50,7 @@ describe('premium menu', () => {
       expect(k).not.toContain(x);
     expect(k).toContain('events');
     expect(k).toContain('templates');
+    expect(k).toContain('deviceIncidents'); // [grouping] viewers see device incidents
   });
 
   it('highlights the entry of the current page (longest prefix)', () => {

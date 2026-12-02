@@ -1,5 +1,12 @@
 // [3] Hand-written mirror of docs/api.md "Phase 3". Field names are exact.
-import type { Acknowledgement, Language, Sensor, Status, StatusCounts } from './types';
+import type {
+  Acknowledgement,
+  DeviceIncident,
+  Language,
+  Sensor,
+  Status,
+  StatusCounts,
+} from './types';
 import type { ReceiverStatus } from './types';
 import type { Severity, SeverityCounts } from './severity';
 
@@ -610,7 +617,12 @@ export type KioskView = {
 // Chat acknowledge
 
 export type ChatAckResolve = {
-  sensor: Sensor;
+  /** [grouping] absent on older servers = sensor */
+  kind?: 'sensor' | 'device_incident';
+  /** null for an incident token */
+  sensor: Sensor | null;
+  /** [grouping] incident tokens: the incident (detail) */
+  device_incident?: DeviceIncident | null;
   device_name: string;
   problem_since: string | null;
   event_id: number;
@@ -662,6 +674,8 @@ export type Settings3 = {
   config_backup_min_versions: number;
   config_backup_retention_days: number;
   config_backup_fail_threshold: number;
+  /** [backup-report] one message per channel for the failures of one backup run (default on) */
+  config_backup_run_report: boolean;
   config_change_alert: boolean;
   config_change_clear_min: number;
   flow_max_records_per_s: number;

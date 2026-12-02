@@ -24,6 +24,17 @@ criteria and per-port importance, apply-template port filters) are specified in
 [§ Interface sensor event noise](#if-noise-interface-sensor-event-noise).
 Items marked **[prefs]** (UI preferences stored in the account: `User.preferences`, `PATCH /api/auth/me`
 `preferences`) are specified in [§ Account UI preferences](#prefs-account-ui-preferences).
+Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device incidents, grouping overrides, rule
+grouping mode, incident notifications, pending-notification visibility) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
+Items marked **[existing]** (release 1.8.0: existing problems when an alert rule is created or enabled — preview, summary,
+notify as new) are specified in [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable).
+Items marked **[scope]** (release 1.8.0: a rule's scope — all sensors, or chosen sensors / sensor types / groups /
+devices; scope preview) are specified in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
+Items marked **[notif-log]** (release 1.8.0: the notification send log — every delivery attempt and every decision
+not to send, per channel; summary; channel last send / last error) are specified in
+[§ Notification send log](#notif-log-notification-send-log).
+Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
+backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -527,6 +538,9 @@ The `AlertRule` shape:
 ```
 
 `channel_ids` must be non-empty, and each id must exist (otherwise `422`).
+
+**[scope]** `sensor_id` is kept for compatibility; a rule's coverage is its `scope` (all sensors, or chosen sensors /
+types / groups / devices), see [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
 
 ### Settings
 
@@ -2435,6 +2449,41 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `config_search` | `{text: string 2–100}` (literal) | 20 devices × 5 lines | `device_ref, device_name, version_ref, lines[] {line, text (masked, untrusted)}` |
 | `list_notification_channels` | `{}` | 100 | `id, name, type, enabled` (rule drafts only) |
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
+| `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
+
+### [1.8.0] Assistant table export (Excel / CSV)
+Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
+flag (part of `assistant`), no migration.
+
+- **Data tables.** For purpose `ask`, a successful tool result whose `data` holds a list of objects (the largest
+  one) gets `"table_ref": "table/<message_id>/<seq>"` in its envelope (a known ref of the conversation). The system
+  prompt asks the model to write `[Download](nm:<table_ref>)` under a Markdown table built from that result, or to
+  call `export_table` when the user asks for a file; the web chat turns the link (and each `export_table` step)
+  into a download control. `table/…` links have no SPA route and are not listed in `sources`.
+- **Tables as shown.** A Markdown table of the answer with no data link directly under it gets a control
+  labelled "as shown in the chat"; the file holds those cells (plain numbers become numbers) and says so.
+
+| Endpoint | Query | Response |
+|---|---|---|
+| `GET /api/assistant/tables/{message_id}/{seq}` | `format=xlsx\|csv` (default `xlsx`) | `200` file, `Content-Disposition: attachment; filename="netmon-<tool>-<YYYYMMDD-HHMM>.<ext>"`, `Cache-Control: no-store`, `X-Netmon-Truncated: true` when capped |
+| `GET /api/assistant/messages/{message_id}/tables/{index}` | `format=xlsx\|csv`; `index` = 0-based Markdown table of the answer, document order | `200` file `netmon-chat-table-<YYYYMMDD-HHMM>.<ext>` |
+
+Access as the chat: admin role, interactive session (API tokens `403`), `assistant` ON (`409 feature_disabled`),
+owner of the conversation only (any other message, tool call or index → `404 not_found`). A data table is rebuilt
+from the system's data, never from the model's text: the tool runs again with its stored arguments (IP placeholders
+translated with the conversation's map) at the tool call's `started_at` (time windows are the answer's; current
+states are read at download time), with its `limit` raised to the export cap **5,000 rows**, read-only, 30 s
+(`504 export_timeout`); the result passes the assistant redaction (secrets always, control characters removed;
+addresses are real, as the chat shows them). Its tool gate must still be open (`409 feature_disabled`,
+`details: [{tool, reason}]`); arguments that no longer validate → `409 export_unavailable`.
+
+File: `.xlsx` with sheet *Data* (bold frozen header with a filter, column widths, numbers / booleans / ISO times as
+real values, times in the system time zone, text starting with `= + - @`, tab or CR stored as text with
+`quotePrefix`) and sheet *About* (report, question with secrets redacted, source, answer time, generated at with
+zone, generated by, row count, "capped at N" when capped, time zone, a data note); both sheets right-to-left and in
+Hebrew when the user's language is `he`. `.csv`: UTF-8 with BOM, the same formula guard as the audit CSV
+(`'` prefix), then an empty line and the *About* rows as `# key, value`. Audited `assistant.export`
+(`message_id, source: "data"|"shown", seq | index, tool, format, rows, capped`; no arguments, no cell data).
 
 ### [3b] Converse request (what the server sends; for the mock and reviewers)
 ```json
@@ -2569,7 +2618,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
-`assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
+`assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`
@@ -3829,6 +3878,8 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 | `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
 | `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
 | `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `notifications.tab` | `"channels"` \| `"rules"` \| `"grouping"` \| `"log"` | `"channels"` | notifications page: the last chosen tab |
+| `notification_log.view` | `{"hidden"?: [col] (≤ 40), "sort"?: {"col": col, "dir": "asc" \| "desc"}}` | every column shown, newest first | **[notif-log]** notification send log: hidden columns and sort |
 | `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
@@ -3849,3 +3900,907 @@ right colours; once signed in the account value wins (the language works the sam
 Kerberos sign-in right after a logout), `netmon.kiosk.token` and `netmon.ack.token` (credentials of the NOC screen
 and of an acknowledge link); the theme / language render hints above and the adoption markers.
 
+## [grouping] Per-device alert grouping
+
+Release 1.8.0. When several sensors of one device fail close together, one notification per channel names the
+device and lists the sensors, instead of one notification per sensor; and held notifications become visible (why
+and until when). Semantics, state machine, timing and the composition with escalation / reminders / acknowledge /
+maintenance / dependencies / flapping:
+[data-model.md § [grouping]](data-model.md#grouping-per-device-alert-grouping-release-180). Final behaviour,
+upgrade behaviour, acceptance tests and message templates: [alert-grouping.md](alert-grouping.md). Nothing in this
+section reads from or writes to a monitored device.
+
+### [grouping] On by default, off switches
+
+Grouping is **ON by default, also after an upgrade** (plain settings key `alert_grouping_enabled`, not a 2b-3
+feature toggle; `FeatureName` is unchanged). Off switches: the global key (Settings → Alerts → Alert grouping), the
+group / device override `off`, a rule's `grouping_mode: "immediate"` (no wait for its first alert), and
+`window_s: 0` (no wait at all). For a device whose resolved grouping is off every notification about its sensors is
+byte-for-byte as in 1.7.0 (payloads, subjects, bodies, times, `notification_sent` events), except the "(after
+flapping)" label that email / Telegram now carry (alert-grouping.md § Labels). All new fields are always present;
+`GET /api/device-incidents*` keep returning the stored history whatever the switches say.
+
+### [grouping] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `alert_grouping_enabled` | bool | **`true`** | global on / off (devices and groups with an `on` / `off` override decide for themselves) |
+| `alert_grouping_min_sensors` | int 2–50 | 3 | N: sensors of one device in a problem within the window that make one combined message |
+| `alert_grouping_window_s` | int 0–300 | 30 | W: the collection window, starting when the first sensor's notification is due (after its rule delay); 0 = no wait |
+| `alert_grouping_join_max_age_h` | int 0–720 | 24 | A: newly failing sensors join a notified incident silently only until this many hours after it started; 0 = no limit |
+| `alert_grouping_mode` | `"wait"` \| `"immediate"` | `"wait"` | mode of rules without their own `grouping_mode` |
+| `alert_hold_events_enabled` | bool | **`true`** | write `notification_held` events |
+
+Out-of-range / other values → `422` (`loc: ["body", "<key>"]`). Audited as `settings.update`. A change never touches
+an existing incident (N, W and A are snapshotted when an incident opens); switching grouping off releases collecting
+incidents at once (their sensors get today's individual messages) and lets notified incidents run to their end.
+
+### [grouping] Types
+
+```ts
+type Resolved<T> = { value: T; source: "sensor" | "device" | "group" | "global";   // identical to [if-noise]
+  source_id: number | null; source_name: string | null };                         // (one type after the merge)
+
+type AlertGroupingOverride = {        // stored on a Group / Device; every key null / "inherit" = inherit
+  grouping: "inherit" | "on" | "off"; // off = never grouped; on = grouped even if an ancestor / global says off
+  min_sensors: number | null;         // 2–50
+  window_s: number | null;            // 0–300 (0 = no wait)
+  join_max_age_h: number | null };    // 0–720 (0 = no limit)
+type EffectiveAlertGrouping = {       // source: "device" | "group" | "global" (never "sensor")
+  grouping: Resolved<boolean>;
+  min_sensors: Resolved<number>;
+  window_s: Resolved<number>;
+  join_max_age_h: Resolved<number>;
+  too_few_sensors: boolean;           // devices only (false on groups): fewer enabled, non-paused sensors than N
+  effective: boolean };               // devices: grouping.value && !too_few_sensors; groups: grouping.value
+
+type GroupingMode = "wait" | "immediate";
+type DeviceIncidentState = "open" | "growing" | "notified" | "partially_recovered" | "recovered" | "released";
+type DeviceIncidentKind = "probably_down" | "multiple_problems";
+type DeviceIncidentCloseReason = "recovered" | "below_threshold" | "maintenance" | "no_members" | "grouping_off";
+
+type DeviceIncidentRef = { id: number; state: DeviceIncidentState; kind: DeviceIncidentKind | null;
+  member_count: number; failing_count: number };
+
+type DeviceIncident = {
+  id: number; device_id: number; device_name: string; group_id: number; group_name: string;
+  state: DeviceIncidentState; active: boolean;            // active = open | growing | notified | partially_recovered
+  accepting: boolean;                                     // new failures of the device join it
+  joins_until: string | null;                             // opened_at + A while accepting and notified (null: no limit / not accepting)
+  kind: DeviceIncidentKind | null;                        // wording of the last message (null before the first)
+  close_reason: DeviceIncidentCloseReason | null;
+  min_sensors: number; window_s: number; join_max_age_h: number;
+  opened_at: string; decide_at: string | null;            // decide_at: window end while collecting
+  notified_at: string | null; update_sent_at: string | null; partial_sent_at: string | null;
+  closed_at: string | null;
+  problem_since: string;
+  member_count: number;                                   // members listed in messages (immediate, grouped, joined)
+  failing_count: number; recovered_count: number;
+  acknowledgement: { by: string | null; at: string; comment: string } | null;
+  severity: Severity | null;                              // [severity] highest of the failing members; null while OFF
+  notified_channel_ids: number[];
+  members?: DeviceIncidentMember[];                       // detail endpoint only
+  messages?: Event[] };                                   // detail only: events with this incident_id, newest first
+
+type DeviceIncidentMember = {
+  sensor_id: number; sensor_name: string; sensor_type: string;
+  exists: boolean;                                        // false when the sensor was deleted
+  role: "held" | "immediate" | "grouped" | "joined" | "released" | "left";
+  status: Status | null;                                  // the sensor's current status (null when deleted)
+  problem_status: "down" | "warning";                     // its status in the incident
+  joined_at: string; problem_since: string; event_id: number | null;
+  recovered_at: string | null;
+  handed_over_to: number | null;                          // newer incident its later failure went to (age limit)
+  incident_channel_ids: number[];                         // channels whose incident messages named it
+  acknowledged: boolean; acked_via_incident: boolean;
+  severity: Severity | null };
+
+type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping"
+  | "backup_run";  // [backup-report] held for its configuration backup run's report (until = the run's deadline,
+                   // until_exact false; next "send")
+// [grouping] a `config_backup` sensor is never held by per-device grouping (no "grouping_window" hold, never
+// "join_incident", never an incident member): sent at once, or in its backup run's report ([backup-report])
+type PendingNotification = {
+  reason: HoldReason;
+  since: string;                                          // when this hold began
+  until: string | null;                                   // end of this hold; null = unknown (flapping without tracker data,
+                                                          //  maintenance occurrence without end)
+  until_exact: boolean;                                   // false for flapping (earliest possible end, moves later)
+  next: "send" | "grouping_window" | "join_incident";     // what is expected after the hold (estimate)
+  expected_send_at: string | null;                        // estimate of the message time; null for join_incident / unknown
+  rules: { id: number; name: string }[];                  // rules held for this reason and until
+  incident_id: number | null;                             // grouping_window (and join_incident: the incident)
+  maintenance_window: { id: number; name: string } | null }; // maintenance only
+```
+
+### [grouping] Type changes (additive)
+
+| Type | New fields |
+|---|---|
+| `Group` | `alert_grouping: AlertGroupingOverride` (default all inherit); `effective_alert_grouping: EffectiveAlertGrouping \| null` (set by the group endpoints) |
+| `Device` | the same two fields (set by the device endpoints); `active_device_incident: DeviceIncidentRef \| null` (the device's accepting incident, else its newest active one) |
+| `Sensor` | `device_incident_id: number \| null` — the active incident the sensor is a listed member of (UI: "covered by incident #12"; "covered by the incident acknowledgement" when the incident is acknowledged and the sensor's own `acknowledgement` is null); **`pending_notification: PendingNotification \| null`** — every sensor response, sensor lists, the dashboard and tree sensor nodes; `GET /api/sensors/{id}` also **`pending_notifications: (PendingNotification & {rule_id: number; rule_name: string})[]`** (one per held rule row) |
+| `AlertRule` | `grouping_mode: GroupingMode \| null` — null = the global `alert_grouping_mode` |
+| `Event` | `incident_id: number \| null`; `hold_reason: HoldReason \| null`; `hold_until: string \| null`; `cause_event_id: number \| null`; `kind` gains `"alert_grouped"`, `"notification_held"` |
+| `Settings` | the six keys above |
+| Tree (`GET /api/tree`) | devices gain `incident: DeviceIncidentRef \| null`; sensors gain `pending_notification` |
+
+`effective_alert_grouping` is set by `GET /api/groups`, `GET/POST/PATCH /api/groups/{id}`, `GET /api/devices`,
+`GET/POST/PATCH /api/devices/{id}`; `null` where a device / group is embedded elsewhere.
+
+`pending_notification` example (rule delay, grouping follows):
+
+```json
+{ "reason": "rule_delay", "since": "2026-11-25T10:00:00Z", "until": "2026-11-25T10:01:00Z", "until_exact": true,
+  "next": "grouping_window", "expected_send_at": "2026-11-25T10:01:30Z",
+  "rules": [ { "id": 2, "name": "All down" } ], "incident_id": null, "maintenance_window": null }
+```
+
+UI: next to a sensor in a problem with `pending_notification` set, the line "Notification held (rule delay) — will
+be sent in 75 s" (countdown from `expected_send_at`; `next = "join_incident"` → "covered by device incident #12, no
+separate message"; `until` null → "until the port stops flapping" / "until the maintenance window ends"). Texts:
+alert-grouping.md § UI texts.
+
+### [grouping] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/groups`, `PATCH /api/groups/{id}`, `POST /api/devices`, `PATCH /api/devices/{id}` | admin | + `alert_grouping`: object with any of `grouping`, `min_sensors`, `window_s`, `join_max_age_h`; an omitted key keeps the stored value, `null` = inherit | `Group` / `Device`. `grouping` null or another value, values outside their range, unknown keys → `422` (`loc: ["body","alert_grouping","<key>"]`). Audited in `group.update` / `device.update` as `alert_grouping`, `alert_grouping_min_sensors`, `alert_grouping_window_s`, `alert_grouping_join_max_age_h`. Setting `off` (or moving a device / group so that it resolves to `off`, also `POST /api/tree/move`) releases a collecting incident of the affected devices at once. |
+| `POST /api/alert-rules`, `PATCH /api/alert-rules/{id}` | admin | + `grouping_mode: "wait" \| "immediate" \| null` (create default `null`) | `AlertRule`; other values → `422`. Audited in `alert_rule.create/update` |
+| `GET /api/device-incidents` | viewer | Query: `state` = `active` \| `closed` \| `all` (default `all`), `device_id`, `group_id` (the group and its subgroups), `page`/`page_size` (Pagination); `limit`/`offset` are accepted as well (they win when given) | Page of `DeviceIncident` (no `members` / `messages`), sorted `opened_at DESC, id DESC`. Unknown `state` → `422` |
+| `GET /api/device-incidents/{id}` | viewer | — | `DeviceIncident` with `members` (listed members first by `joined_at`, then `held`, `released`, `left`) and `messages`; `404 not_found` |
+| `POST /api/device-incidents/{id}/acknowledge` | admin | `{"comment": "Power work in rack 3"}` (optional, ≤ 1000) | `200 DeviceIncident` (detail). `409 incident_closed` when `recovered` / `released`; `409 not_acknowledgeable` when no member is down / warning. Re-ack replaces the comment (members not yet acknowledged are acknowledged too). Writes an `acknowledge` event per newly acknowledged member (`incident_id` set), `sensor.ack` per sensor, audit `device_incident.acknowledge` |
+| `DELETE /api/device-incidents/{id}/acknowledge` | admin | — | `200 DeviceIncident`; idempotent (not acknowledged → unchanged). Removes the sensor acknowledgements the incident set (`acked_via_incident`) that are still in place; audit `device_incident.unacknowledge` |
+
+`GET /api/events` accepts `kind=alert_grouped|notification_held`, and new filters `incident_id` (int) and
+`hold_reason` (one of `HoldReason`; other → `422`). Examples:
+
+```json
+{ "id": 5120, "time": "2026-11-25T10:00:30Z", "kind": "alert_grouped", "sensor_id": 9, "device_id": 3, "group_id": 1,
+  "sensor_name": "Port1", "device_name": "core-sw", "old_status": null, "new_status": "down",
+  "message": "Grouped into device incident #12: no separate notification (rule \"All down\")",
+  "in_maintenance": false, "severity": null, "incident_id": 12, "hold_reason": null, "hold_until": null,
+  "cause_event_id": 993 }
+{ "id": 5101, "time": "2026-11-25T10:00:08Z", "kind": "notification_held", "sensor_id": 9, "device_id": 3,
+  "group_id": 1, "sensor_name": "Port1", "device_name": "core-sw", "old_status": null, "new_status": "down",
+  "message": "Notification held: collecting other failing sensors of this device for 30 s (device incident #12), due 12:00:30",
+  "in_maintenance": false, "severity": null, "incident_id": 12, "hold_reason": "grouping_window",
+  "hold_until": "2026-11-25T10:00:30Z", "cause_event_id": 993 }
+```
+
+Example incident list item:
+
+```json
+{ "id": 12, "device_id": 3, "device_name": "core-sw", "group_id": 1, "group_name": "Default",
+  "state": "notified", "active": true, "accepting": true, "joins_until": "2026-11-26T10:00:00Z",
+  "kind": "probably_down", "close_reason": null, "min_sensors": 3, "window_s": 30, "join_max_age_h": 24,
+  "opened_at": "2026-11-25T10:00:00Z", "decide_at": null, "notified_at": "2026-11-25T10:00:30Z",
+  "update_sent_at": null, "partial_sent_at": null, "closed_at": null,
+  "problem_since": "2026-11-25T10:00:00Z", "member_count": 4, "failing_count": 4, "recovered_count": 0,
+  "acknowledgement": null, "severity": null, "notified_channel_ids": [1, 4] }
+```
+
+### [grouping] Permissions
+
+| Action | viewer | admin |
+|---|---|---|
+| See incidents (list, detail, members, messages), device banner, tree badge, sensor "covered by incident" | yes | yes |
+| See pending notifications (sensor fields, countdown) and `notification_held` / `alert_grouped` events | yes | yes |
+| Acknowledge / unacknowledge an incident (UI, `/ack` link page, Telegram button) | no (`403 forbidden`; the UI hides the buttons; Telegram answers "Only administrators can acknowledge"; the `/ack` page shows the incident read-only with `can_acknowledge: false`) | yes |
+| Change the six settings keys, group / device overrides, rule `grouping_mode` | no (`403`; forms read-only) | yes |
+
+API tokens follow the 2b-3 rules (allowed on the incident endpoints; refused on `/api/chat-ack/*`). The NOC kiosk
+shows nothing new in 1.8.0.
+
+### [grouping] Acknowledge from chat (feature `chat_ack`)
+
+Incident messages (stages `incident_problem`, `incident_summary`, `incident_update`, `incident_escalation`,
+`incident_reminder`) carry an **incident token**: the same `a1.` format and vectors ([3] § Ack token vectors), with
+`sensor_id = 0` and `event_id = <incident id>` (sensor ids start at 1, so 0 is never a sensor; an older release reads
+such a token as an unknown sensor → "stale"). Buttons / links per channel config exactly as [3].
+
+| Endpoint | Change |
+|---|---|
+| `POST /api/chat-ack/resolve` | Response gains `"kind": "sensor"` for sensor tokens (otherwise unchanged). Incident token: `200 {"kind": "device_incident", "sensor": null, "device_incident": DeviceIncident (detail), "device_name": "core-sw", "problem_since": "…", "event_id": 12, "active": true, "acknowledgement": {…} \| null, "can_acknowledge": true}` (`active` = incident active and a member in a problem; `can_acknowledge` false for viewers); unknown incident → `400 ack_invalid` |
+| `POST /api/chat-ack/acknowledge` | Incident token → incident acknowledge (above), `200 DeviceIncident`; `409 ack_stale` when closed or no member is in a problem; already acknowledged → `200` unchanged; audit `device_incident.acknowledge` with `changes.via = [null, "link"]` |
+| Telegram button press | Incident token → incident acknowledge with comment "Acknowledged from Telegram", answers as [3] (`stale` / `already` / not admin …); the edited button reads `✓ jdoe 12:03`; audit `chatack.press` with entity `device_incident` |
+
+### [grouping] Notification payload (webhook `device.incident`)
+
+Individual (ungrouped) notifications keep their payload in every channel (`event` `sensor.status_changed` /
+`sensor.escalation` / `sensor.reminder`). Incident messages are the new event type **`device.incident`** on the
+same payload shape; every existing key is present with the meaning below, and one new key `incident` is added
+before `severity` (which stays last and only while `alert_severity` is ON). Webhook receivers that filter on
+`event` see the new type; receivers that ignore unknown types miss the grouped messages (alert-grouping.md § Upgrade
+behaviour).
+
+```json
+{ "event": "device.incident", "stage": "incident_problem", "after_maintenance": false, "after_flapping": false,
+  "problem_since": "2026-11-25T10:00:00Z", "event_id": null, "time": "2026-11-25T10:00:30Z",
+  "old_status": null, "new_status": "down",
+  "message": "Device probably down: 3 sensors in a problem",
+  "sensor": null, "device": { "id": 3, "name": "core-sw", "host": "10.0.0.2" }, "group": { "id": 1, "name": "Default" },
+  "rule": null, "url": "http://netmon.local:8080/devices/3?incident=12", "ack_url": null,
+  "incident": {
+    "id": 12, "kind": "probably_down", "previous_kind": null, "state": "notified",
+    "opened_at": "2026-11-25T10:00:00Z", "notified_at": "2026-11-25T10:00:30Z",
+    "sensor_count": 3, "failing_count": 3, "recovered_count": 0,
+    "device_sensor_count": 5, "device_problem_count": 4,
+    "sensors": [
+      { "id": 7, "name": "Ping", "type": "ping", "status": "down", "problem_status": "down",
+        "message": "Host unreachable", "problem_since": "2026-11-25T10:00:00Z", "event_id": 991,
+        "recovered_at": null, "already_notified": false, "acknowledged": false },
+      { "id": 9, "name": "Port1", "type": "snmp_interface", "status": "down", "problem_status": "down",
+        "message": "ifOperStatus down", "problem_since": "2026-11-25T10:00:08Z", "event_id": 993,
+        "recovered_at": null, "already_notified": false, "acknowledged": false },
+      { "id": 12, "name": "HTTP", "type": "http", "status": "down", "problem_status": "down",
+        "message": "Connection refused", "problem_since": "2026-11-25T10:00:15Z", "event_id": 995,
+        "recovered_at": null, "already_notified": false, "acknowledged": false } ],
+    "sensors_truncated": 0,
+    "other_problems": [ { "id": 8, "name": "CPU", "type": "snmp_cpu", "status": "warning" } ],
+    "rules": [ { "id": 2, "name": "All down" } ] } }
+```
+
+- `sensors`: the members routed to **this channel** (each channel gets its own list), at most 200 (`sensors_truncated`
+  = how many more); with `alert_severity` ON each item gains `severity` (last key). `already_notified`: the channel
+  received this sensor's individual alert before (summary). `other_problems`: the device's other sensors in a
+  problem (down / warning / unreachable) that are not listed (no routed rule, suspended, or notified individually),
+  at most 50. `device_sensor_count`: enabled, non-paused sensors of the device; `device_problem_count`: of those,
+  down / warning.
+- `previous_kind`: `"multiple_problems"` on `incident_update`, otherwise `null`.
+- `incident_partial_recovery` and `incident_recovery` payloads carry one more key at the end of `incident`:
+  `reachable_again` (boolean): the partial recovery was triggered because the device answers again (trigger A; the
+  texts' "The device is reachable again." line). Additive; `false` on the final message.
+- `new_status`: the worst `status` of the listed sensors still in a problem (`down` > `warning`); `up` for
+  `incident_recovery`. `old_status`, `event_id`, `sensor`, `rule` are `null`. `time`: when the message was built.
+  `problem_since`: the incident's. `message` (always English, like event messages): `Device probably down: 3
+  sensors in a problem` / `Multiple problems: 3 sensors in a problem` / `Update: device probably down, it no longer
+  answers at all: 5 sensors in a problem` / `Partially recovered: 1 of 4 sensors still failing` / `Device
+  recovered: 4 sensors`.
+- `url`: the device page with the incident (`/devices/{id}?incident={incident_id}`), null without
+  `public_base_url`. `ack_url`: [3] rules with the incident token.
+- `after_maintenance` / `after_flapping`: true when any listed member was re-armed after maintenance / flapping.
+
+| stage | Sent to | Subject en / he (`kind` = probably_down / multiple_problems) |
+|---|---|---|
+| `incident_problem` | each channel routed from a member (rule channels), with its members | `[NetworkMonitor] DEVICE PROBABLY DOWN: core-sw (3 sensors)` / `[NetworkMonitor] ההתקן כנראה מושבת: core-sw (3 חיישנים)`; `[NetworkMonitor] MULTIPLE PROBLEMS: core-sw (3 sensors)` / `[NetworkMonitor] מספר תקלות: core-sw (3 חיישנים)` |
+| `incident_summary` | channels that already received an immediate alert of this incident and have a new member | `[NetworkMonitor] SUMMARY DEVICE PROBABLY DOWN: …` / `[NetworkMonitor] סיכום ההתקן כנראה מושבת: …` |
+| `incident_update` | incident channels with a failing member, at most once per incident | `[NetworkMonitor] UPDATE DEVICE PROBABLY DOWN: core-sw (5 sensors)` / `[NetworkMonitor] עדכון ההתקן כנראה מושבת: core-sw (5 חיישנים)` |
+| `incident_escalation` | escalation channels of member rules | `[NetworkMonitor] ESCALATION DEVICE PROBABLY DOWN: …` / `[NetworkMonitor] הסלמה ההתקן כנראה מושבת: …` |
+| `incident_reminder` | incident channels | `[NetworkMonitor] REMINDER MULTIPLE PROBLEMS: …` / `[NetworkMonitor] תזכורת מספר תקלות: …` |
+| `incident_partial_recovery` | members' recovery channels, at most once per incident | `[NetworkMonitor] PARTIALLY RECOVERED: core-sw (1 of 4 sensors still failing)` / `[NetworkMonitor] התאוששות חלקית: core-sw (1 מתוך 4 חיישנים עדיין בתקלה)` |
+| `incident_recovery` | members' recovery channels | `[NetworkMonitor] DEVICE RECOVERED: core-sw (4 sensors)` / `[NetworkMonitor] ההתקן חזר לתקינות: core-sw (4 חיישנים)` |
+
+All stages have `event: "device.incident"`. One sensor: `(1 sensor)` / `(חיישן אחד)`. The suffixes "(after
+maintenance)" / "(after flapping)" and the `[<Severity>]` prefix (`severity_in_subject`) apply as for individual
+messages. Full email / Telegram / Teams bodies: [alert-grouping.md § Message templates](alert-grouping.md#message-templates).
+
+### [grouping] Audit actions (feature `audit`)
+
+`settings.update` (the six keys), `group.update` / `device.update` (`alert_grouping`, `alert_grouping_min_sensors`,
+`alert_grouping_window_s`, `alert_grouping_join_max_age_h`), `alert_rule.create|update` (`grouping_mode`), **new**
+`device_incident.acknowledge` / `device_incident.unacknowledge` (entity = the incident with `device_id`,
+`changes: {"comment": [old, new], "sensor_ids": [null, [7, 9]]}`, `via` for chat).
+
+### [grouping] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `incident_closed` | acknowledge / unacknowledge of a `recovered` / `released` incident |
+| 409 | `not_acknowledgeable` | incident acknowledge with no member down / warning (existing code) |
+
+### [grouping] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `device_incident.updated` | `DeviceIncident` (no `members` / `messages`) | opened, state change, member joined / left / recovered / handed over, update sent, acknowledged / unacknowledged, closed; all. Clients invalidate the incident queries and the device |
+| `sensor.pending` | `{"id": 9, "device_id": 3, "pending_notification": PendingNotification \| null}` | a sensor's hold starts, changes reason or ends (sent, absorbed, acknowledged, recovered); all. Clients patch the sensor in their caches |
+| `event.created` | `Event` with `incident_id` / `hold_reason` | `notification_held`, `alert_grouped` and incident `notification_sent` rows, as any event |
+| `sensor.ack` | as [2b-1] | once per member acknowledged by an incident acknowledge |
+
+No new message for settings changes (as for every settings key today: the settings page refetches after `PUT`).
+
+## [existing] Existing problems on rule create / enable
+
+Release 1.8.0. Decisions, behaviour, message and UI texts: [alert-existing-problems.md](alert-existing-problems.md).
+Tables: [data-model.md § [existing]](data-model.md#existing-existing-problems-on-rule-create--enable-release-180).
+When an alert rule is created or a disabled rule is enabled, sensors that are **already** in a status the rule alerts
+on would never be notified (rules notify on changes). These endpoints show them and let an admin send one summary
+per channel or notify them as new problems. Nothing here changes a rule; the choice is per action. Every endpoint
+is **admin** only (`403 forbidden` for viewers; API tokens follow the 2b-3 rules).
+
+### [existing] Types
+
+```ts
+type ExistingAction = "summary" | "notify";
+
+interface ExistingProblemsChannelEstimate {
+  channel_id: number; name: string; type: NotificationType;
+  messages: number;              // sent now by this option to this channel
+  incident_messages: number;     // (notify) device incident messages among them
+  individual_messages: number;   // (notify) individual sensor messages among them
+  silent_joins: number;          // (notify) sensors joining a notified device incident that covers the channel
+  already_notified: number;      // (notify) sensors whose current problem this channel already received from
+                                 // another rule: the engine sends a problem once per sensor and channel
+}
+
+interface ExistingProblemsDevice {
+  device_id: number; device_name: string; host: string;
+  group_id: number; group_name: string;
+  sensor_count: number; down: number; warning: number;
+  grouped: boolean;              // (notify) the device would get one incident message
+}
+
+interface ExistingProblemsPreview {
+  rule_id: number | null;        // null for a draft (create form)
+  sensor_count: number;          // existing problems (D1, D2), every count below is a subset
+  device_count: number;
+  by_status: { down: number; warning: number };
+  acknowledged: number;          // (notify) never sent while acknowledged
+  in_maintenance: number;        // (notify) sent when the maintenance window ends
+  flapping: number;              // (notify) sent when the port stops flapping (feature `flapping`)
+  already_handled: number;       // covered sensors with a live alert_state row of the rule (not included)
+  devices: Page<ExistingProblemsDevice>;   // problem count desc, device name, id
+  flood_threshold: number;       // 20 messages per channel
+  summary: { messages: number; channels: ExistingProblemsChannelEstimate[]; listed_devices: number };
+  notify: {
+    messages: number;            // total sent now over every channel
+    max_per_channel: number;
+    needs_flood_confirmation: boolean;   // max_per_channel > flood_threshold
+    channels: ExistingProblemsChannelEstimate[];
+    incidents: number;           // devices that get an incident message
+    individual_sensors: number;  // sensors notified individually
+    escalation: { after_s: number; messages: number;
+                  channels: ExistingProblemsChannelEstimate[] } | null;   // if nobody acknowledges
+    repeat_every_s: number | null;
+  };
+  last_action: ExistingProblemsResult | null;   // the rule's latest recorded action (rule_id set)
+}
+
+interface ExistingProblemsResult {
+  id: number; request_id: string; rule_id: number | null; rule_name: string;
+  action: ExistingAction; state: "running" | "done";
+  replayed: boolean;             // this request_id was already executed: nothing was sent again
+  created_at: string; finished_at: string | null;
+  actor: string;                 // username
+  sensor_count: number; device_count: number;
+  summary: { channels: { channel_id: number; name: string; type: NotificationType; ok: boolean }[] } | null;
+  notify: { rows_created: number; messages: number; channels: ExistingProblemsChannelEstimate[];
+            acknowledged: number; in_maintenance: number; flapping: number } | null;
+}
+```
+
+`messages` of `summary.channels` is 1 for each **enabled** channel of the rule (disabled channels are not listed).
+Estimates use the engine's own inputs (resolved grouping per device, N, W, the rule's mode, accepting incidents); they
+differ from what is sent only when sensors change status in between.
+
+### [existing] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/alert-rules/existing-problems/preview` | admin | A draft rule: `sensor_id`, `on_statuses`, `severities`, `channel_ids`, `escalation_after_s`, `escalation_channel_ids`, `repeat_every_s`, `grouping_mode` (the `AlertRuleCreate` fields; `name`, `delay_s`, `enabled`, `ai_note` accepted and ignored); query `page`, `page_size` (≤ 100, default 20) | `200 ExistingProblemsPreview` (`rule_id` null, `already_handled` 0, `last_action` null). Same validation as create (`422`). Called by the create form on changes (debounced) |
+| `GET /api/alert-rules/{id}/existing-problems` | admin | query `page`, `page_size` | `200 ExistingProblemsPreview` for the stored rule **as if it were enabled** (the enable switch asks before enabling); `404` |
+| `POST /api/alert-rules/{id}/existing-problems` | admin | `{"request_id": "<uuid>", "action": "summary" \| "notify", "confirm_flood": false, "expected_messages": 40}` | `200 ExistingProblemsResult` (b: after the sends; c: after the rows are written — the engine sends within its next pass, grouped messages after the window W). `expected_messages` (optional, the `messages` total the user confirmed for that option). With no existing problem left: `200` with `sensor_count: 0`, nothing sent or recorded (`id: 0`). |
+
+Action rules (POST): the rule must be enabled (`409 rule_disabled`); `request_id` must be a UUID (`422`); a
+`request_id` already executed returns the stored result with `replayed: true` and sends nothing — also when the rule
+was deleted since; a `request_id` of another rule → `409 request_id_conflict`; a running action of the same rule
+(any `request_id`, younger than 10 min) → `409 action_in_progress`. `notify` with `max_per_channel` above
+`flood_threshold` and `confirm_flood` not true → `409 flood_confirmation_required`; an estimate above
+`expected_messages` → `409 preview_changed` (both with `details: [{"messages": n, "max_per_channel": m}]`; the UI
+reloads the preview); more than 10 000 existing problems for `notify` → `422 too_many_problems`.
+
+Example preview (production case, abridged):
+
+```json
+{ "rule_id": 4, "sensor_count": 758, "device_count": 40, "by_status": { "down": 700, "warning": 58 },
+  "acknowledged": 12, "in_maintenance": 30, "flapping": 0, "already_handled": 0,
+  "devices": { "items": [ { "device_id": 3, "device_name": "core-sw", "host": "10.0.0.2", "group_id": 1,
+      "group_name": "Default", "sensor_count": 52, "down": 52, "warning": 0, "grouped": true } ],
+    "total": 40, "page": 1, "page_size": 20 },
+  "flood_threshold": 20,
+  "summary": { "messages": 2, "listed_devices": 20, "channels": [
+      { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 1, "incident_messages": 0,
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 },
+      { "channel_id": 2, "name": "Ops TG", "type": "telegram", "messages": 1, "incident_messages": 0,
+        "individual_messages": 0, "silent_joins": 0, "already_notified": 0 } ] },
+  "notify": { "messages": 88, "max_per_channel": 44, "needs_flood_confirmation": true, "incidents": 36,
+    "individual_sensors": 8,
+    "channels": [ { "channel_id": 1, "name": "Ops mail", "type": "email", "messages": 44, "incident_messages": 36,
+        "individual_messages": 8, "silent_joins": 0, "already_notified": 0 },
+      { "channel_id": 2, "...": "same" } ],
+    "escalation": null, "repeat_every_s": null },
+  "last_action": null }
+```
+
+### [existing] Notification payload (webhook `rule.existing_problems`)
+
+The summary (b) is one message per enabled rule channel, with the shape of every notification payload plus one key
+`existing_problems` (before `severity`, which is never present here):
+
+```json
+{ "event": "rule.existing_problems", "stage": "existing_problems_summary", "after_maintenance": false,
+  "after_flapping": false, "problem_since": "2026-11-25T09:12:00Z", "event_id": null,
+  "time": "2026-11-26T10:00:00Z", "old_status": null, "new_status": "down",
+  "message": "758 sensors on 40 devices are already in a problem state (rule \"All\")",
+  "sensor": null, "device": null, "group": null, "rule": { "id": 4, "name": "All" },
+  "url": "http://netmon.local:8080/?rule=4#nm-problems", "ack_url": null,
+  "existing_problems": {
+    "sensor_count": 758, "device_count": 40, "down": 700, "warning": 58,
+    "acknowledged": 12, "in_maintenance": 30, "requested_by": "admin",
+    "devices": [ { "id": 3, "name": "core-sw", "host": "10.0.0.2", "group": { "id": 1, "name": "Default" },
+                   "sensor_count": 52, "down": 52, "warning": 0 } ],
+    "devices_truncated": 20 } }
+```
+
+`devices`: at most 20 (problem count desc, name); `devices_truncated` = how many more. `problem_since`: the earliest
+of the listed problems. `new_status`: `down` when any sensor is down, else `warning`. `url`: the dashboard problem
+list filtered to the rule (`/?rule={id}#nm-problems`), null without `public_base_url`. Subjects / texts per channel:
+alert-existing-problems.md § Message texts. No acknowledge token (nothing to acknowledge).
+
+`GET /api/sensors` gains the filter `alert_rule_id` (int, viewer): only sensors that rule matches **now** (D1 of
+alert-existing-problems.md: current status in the rule's problem statuses, scope, severities) — the list behind the
+link. Unknown id → empty page.
+
+### [existing] Events, audit, WebSocket
+
+- (b): one `notification_sent` event, device / sensor NULL, message `Sent EXISTING PROBLEMS SUMMARY (rule "All": 758
+  sensors on 40 devices) to Ops mail, Ops TG; requested by admin`; a failed channel: one `notification` event
+  `Ops TG: <error>` as today.
+- (c): one `system` event `Existing problems of rule "All" queued as new problems by admin: 758 sensors on 40 devices`,
+  then the engine's usual rows (`notification_held`, `alert_grouped`, `notification_sent`).
+- Audit (feature `audit`): **new** action `alert_rule.existing_problems`, entity = the rule, `changes`:
+  `{"action": [null, "summary"], "request_id": [null, "…"], "sensor_count": [null, 758], "device_count": [null, 40],
+  "channels": [null, ["Ops mail", "Ops TG"]]}` (`notify`: plus `"messages": [null, 88]`).
+- WebSocket: `event.created` for those rows; (c) then the engine's `sensor.pending` / `device_incident.updated`.
+
+### [existing] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `rule_disabled` | action on a disabled rule |
+| 409 | `action_in_progress` | an action of this rule is running |
+| 409 | `request_id_conflict` | the `request_id` belongs to another rule |
+| 409 | `flood_confirmation_required` | `notify` over the threshold without `confirm_flood` |
+| 409 | `preview_changed` | the estimate exceeds `expected_messages` |
+| 422 | `too_many_problems` | `notify` with more than 10 000 existing problems |
+
+## [scope] Multi-sensor rule scope
+
+Release 1.8.0. Tables and matching SQL: [data-model.md § [scope]](data-model.md#scope-multi-sensor-rule-scope-release-180).
+A rule applies to **all sensors** or to a **chosen set**: specific sensors, and/or a filter by sensor type, group
+(any depth below it) and device. Every endpoint below is **admin** only, like rule editing (`403 forbidden` for
+viewers; API tokens follow the 2b-3 rules).
+
+### [scope] Types
+
+```ts
+type RuleScopeMode = "all" | "selected";
+
+interface RuleScope {
+  mode: RuleScopeMode;
+  sensor_ids: number[];      // specific sensors
+  sensor_types: SensorType[]; // the `type` values of the sensors API (GET /api/sensor-types)
+  group_ids: number[];       // a group covers every device below it, at any depth
+  device_ids: number[];      // a device covers all its sensors
+}
+
+// AlertRule: additive fields (read)
+interface AlertRule {
+  // ... existing fields ...
+  scope: RuleScope;              // always present; lists sorted ascending (types alphabetically)
+  scope_empty: boolean;          // mode "selected" and every list empty: the rule matches nothing
+                                 // (its sensors / devices / groups were deleted). The UI warns.
+  matched_sensor_count: number;  // sensors the scope matches now (every sensor, also paused / disabled ones)
+  sensor_id: number | null;      // legacy: N when the scope is exactly {selected, sensor_ids [N]}, else null
+  sensor_name: string | null;    // legacy: the name of that sensor, else null
+}
+
+interface ScopePreviewSensor {
+  sensor_id: number; sensor_name: string; sensor_type: SensorType; status: Status;
+  device_id: number; device_name: string; group_id: number; group_name: string;
+}
+
+interface ScopePreview {
+  matched_sensor_count: number;
+  scope_empty: boolean;
+  sensors: ScopePreviewSensor[];   // the first `limit` matches: device name, sensor name, sensor id
+  truncated: boolean;              // matched_sensor_count > sensors.length
+}
+```
+
+**Matching.** `mode: "all"`: every sensor (the 1.7.0 global rule). `mode: "selected"`: a sensor matches when
+
+- it is in `sensor_ids`, **or**
+- at least one of `sensor_types` / `group_ids` / `device_ids` is non-empty, and
+  (`sensor_types` empty or the sensor's type is listed) **and**
+  (`group_ids` and `device_ids` both empty, or the sensor's device is in `device_ids`, or the device's group or any of
+  its ancestors is in `group_ids`).
+
+So "all `config_backup` sensors" = `{selected, sensor_types: ["config_backup"]}`, "everything in group 3" =
+`{selected, group_ids: [3]}`, "backup sensors in group 3" = both lists, "these 12 sensors" = `sensor_ids`, and mixes
+work (the explicit sensors are added to what the filter matches). A `selected` scope with every list empty matches
+**nothing** — never everything. Membership is evaluated live: a sensor created in a covered group or device, or a
+device moved into a covered group, is covered from then on; one moved out is no longer covered.
+
+The scope decides which sensors a rule applies to; every other rule field (statuses, delay, severities, escalation,
+reminders, grouping mode, channels) is unchanged and applies per sensor, as for a global rule. A rule matching several
+sensors of one device takes part in per-device alert grouping exactly like a global rule.
+
+### [scope] Writing a scope
+
+`POST /api/alert-rules` and `PATCH /api/alert-rules/{id}` accept `scope: RuleScope` (missing lists = `[]`;
+duplicates removed). `PATCH` with `scope` replaces the whole scope.
+
+| Input | Meaning |
+|---|---|
+| `scope` given | it wins; a `sensor_id` in the same body is ignored |
+| no `scope`, `sensor_id: N` | `{selected, sensor_ids: [N]}` (1.7.0 clients) |
+| no `scope`, `sensor_id: null` or absent (create) | `{all}` |
+| PATCH without `scope` and without `sensor_id` | scope unchanged |
+
+Validation (`422 validation_error`, `loc` as shown):
+
+- `mode: "all"` with any non-empty list → `["body","scope"]` "mode all takes no sensors, types, groups or devices"
+  (rejected, not ignored).
+- `mode: "selected"` with every list empty → `["body","scope"]` "select at least one sensor, sensor type, group or
+  device" (create and PATCH; a scope that *became* empty through deletions is kept, see below).
+- unknown ids → `["body","scope","sensor_ids" | "group_ids" | "device_ids"]` "unknown sensor id(s): [7, 9]";
+  unknown type → `["body","scope","sensor_types"]` "unknown sensor type(s): [...]".
+- `PATCH` with `"scope": null` → `["body","scope"]`.
+- Size limits: `sensor_ids` ≤ 10 000, `device_ids` ≤ 10 000, `group_ids` ≤ 1 000, `sensor_types` ≤ 50 (`422`).
+- `sensor_id: N` of an unknown sensor (legacy input) → `["body","sensor_id"]` "sensor does not exist" (as before).
+
+### [scope] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/alert-rules` | admin | query `sensor_id`: `global` = rules with `mode: "all"`; an integer N = the `selected` rules whose scope matches sensor N now (by id, type, device or group; **changed**: 1.7.0 matched only `sensor_id == N`) | Page of `AlertRule` |
+| `POST /api/alert-rules/scope-preview` | admin | `{"scope": RuleScope, "limit": 50}` (`limit` 1-200, default 50) | `200 ScopePreview`. Same validation as a rule write, except that an empty `selected` scope is allowed here (`matched_sensor_count: 0`, `scope_empty: true`), so the form can preview while the user edits |
+
+Example:
+
+```json
+POST /api/alert-rules
+{ "name": "Backup failed", "on_statuses": ["down","up"], "delay_s": 0, "channel_ids": [1],
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] } }
+→ 201
+{ "id": 9, "name": "Backup failed", "sensor_id": null, "sensor_name": null,
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] },
+  "scope_empty": false, "matched_sensor_count": 12, "on_statuses": ["down","up"], "...": "..." }
+
+POST /api/alert-rules/scope-preview
+{ "scope": { "mode": "selected", "sensor_types": ["config_backup"], "group_ids": [3] } }
+→ 200
+{ "matched_sensor_count": 12, "scope_empty": false, "truncated": false,
+  "sensors": [ { "sensor_id": 41, "sensor_name": "Config backup", "sensor_type": "config_backup",
+                 "status": "up", "device_id": 5, "device_name": "access-sw-1", "group_id": 3,
+                 "group_name": "Branch A" } ] }
+```
+
+### [scope] Deletions
+
+When a sensor, device or group named in a scope is deleted, the reference is removed (the rule's other references
+stay). A rule is **never** widened by a deletion: a `selected` rule whose every reference is gone is kept, matches
+nothing and reads `scope_empty: true` (it is not deleted). **Changed:** in 1.7.0 deleting the one sensor of a
+single-sensor rule deleted the rule. Deleting a sensor that a rule matches through a type / group / device filter
+changes nothing on the rule.
+
+### [scope] Existing problems ([existing]) on a scope change
+
+- `POST /api/alert-rules/existing-problems/preview` accepts `scope` (and the legacy `sensor_id`, same rules as a
+  rule write; an empty `selected` scope previews 0) and an optional `rule_id`: the stored rule being edited. With
+  `rule_id`, the rule's live `alert_state` rows count as `already_handled` (exactly as for the stored rule), so the
+  preview of an **edit** shows only sensors the rule does not already handle — in practice the sensors the new scope
+  newly covers. `rule_id` of an unknown rule → `404`.
+- The edit form of an **enabled** rule whose scope (or legacy `sensor_id`) changes behaves like the create form: it
+  previews with `rule_id` + the new scope before saving, and after the `PATCH` the chosen action is executed with
+  `POST /api/alert-rules/{id}/existing-problems` (which uses the stored, new scope). Sensors the rule already
+  notified keep their state (no second message); sensors that leave the scope are no longer notified (their
+  never-notified rows are dropped by the engine, no escalation or reminder follows; a problem already notified still
+  gets its recovery message — exactly as in 1.7.0 when a rule's `sensor_id` was changed).
+- `GET /api/alert-rules/{id}/existing-problems` and `GET /api/sensors?alert_rule_id=` use the rule's scope.
+
+### [scope] Audit, WebSocket, assistant
+
+- Audit (feature `audit`): `alert_rule.create|update|delete` carry the scope in place of `sensor_id`, flattened
+  like every nested audit value: `scope.mode`, `scope.sensor_ids`, `scope.sensor_types`, `scope.group_ids`,
+  `scope.device_ids` (e.g. `{"scope.sensor_ids": [[4], []], "scope.device_ids": [[], [2]]}`); a PATCH that leaves
+  the scope as it was records nothing for it. A reference removed by a deletion of a sensor / device / group is not audited on the rule (the
+  deletion itself is audited).
+- WebSocket: unchanged (`config.changed` with `entity: "alert_rule"` on writes).
+- Assistant: the rule draft (`propose_alert_rule`) accepts `scope` with the same validation.
+
+## [notif-log] Notification send log
+
+Release 1.8.0. Table, volume rules and decision points:
+[data-model.md § [notif-log]](data-model.md#notif-log-notification-send-log-release-180).
+One row per **delivery attempt** to one channel (`sent` / `failed`) and per **decision not to send** (`skipped`), so
+"the system sent it and it did not arrive" can be told apart from "the system did not send at all". The existing
+`notification_sent` / `notification` events are unchanged (the device timeline and the incident detail use them).
+
+**Permissions.** Every endpoint below is **admin** only, exactly like the notification channels page
+(`GET /api/notification-channels` is admin): a viewer gets `403 forbidden` (the UI hides the section on 403). API
+tokens follow the 2b-3 rules (an admin token may read it). No feature toggle: the log is always on.
+
+### [notif-log] Types
+
+```ts
+type NotificationLogOutcome = "sent" | "failed" | "skipped";
+
+type NotificationLogStage =
+  // individual sensor notifications of the alert engine
+  | "problem" | "recovery" | "escalation" | "reminder"
+  // [grouping] device incident messages (one per channel)
+  | "incident_problem" | "incident_summary" | "incident_escalation" | "incident_reminder"
+  | "incident_update" | "incident_partial_recovery" | "incident_recovery"
+  // other senders that go through notification channels
+  | "test"               // POST /api/notification-channels/{id}/test
+  | "existing_problems"  // [existing] the "send one summary" action
+  | "discovery"          // [2a] new hosts found by a discovery profile
+  | "report"             // [3] a report delivered to a channel target
+  | "digest"             // [3b] the daily syslog digest to a channel target
+  | "ai_note"            // [3b] the AI note follow-up to an alert message
+  // [backup-report] one message per (rule, channel) for a configuration backup run
+  | "backup_run_report" | "backup_run_recovery";
+
+type NotificationLogReason =   // skipped rows only (null on sent / failed)
+  | "no_matching_rule"         // no alert rule covers the sensor at all (see "Volume")
+  | "rule_disabled"            // a rule covers the sensor but is disabled
+  | "status_not_in_rule"       // the rule does not notify this status (on_statuses), also when the status changed
+                               // to one the rule does not notify before the send was due
+  | "severity_filtered"        // [severity] the rule's `severities` exclude the event's severity
+  | "not_in_rule_scope"        // [scope] the rule no longer covers the sensor when the send was due
+  | "rule_has_no_channels"     // the rule matched but has no channel for this stage
+  | "acknowledged"             // the problem (or the device incident) was acknowledged
+  | "maintenance"              // the device is in a maintenance window (re-sent once after it, "after maintenance")
+  | "flapping"                 // [2b-3] port flapping hold-down (re-sent once when it settles)
+  | "dependency_parent_down"   // [2b-1] the parent device is down: the sensor became `unreachable`, its problem is
+                               // never sent
+  | "held_by_grouping"         // [grouping] held for the device incident's decision (detail: incident_id, until);
+                               // the end is a later row: incident_* sent rows (grouped) or problem rows with
+                               // detail.released_from_incident (released), or a skipped row with its reason
+  | "joined_incident"          // [grouping] the device incident already told this channel: no separate message
+  | "covered_by_incident"      // [grouping] the individual recovery is not sent to this channel: the incident's
+                               // recovery message covers it
+  | "dedupe_same_channel"      // another rule already sent this problem to this channel (detail: other_rule_id,
+                               // other_rule_name)
+  | "already_attempted"        // this exact message was already attempted on this channel by this process
+                               // (detail.previous_ok); never sent twice
+  | "delay_not_elapsed_then_recovered"  // the sensor recovered before the rule's delay was over: neither the
+                               // problem nor the recovery is sent
+  | "problem_not_notified"     // a recovery that is not sent because its problem was never sent (it was skipped
+                               // for one of the reasons above)
+  | "channel_disabled"         // the channel is disabled
+  | "channel_deleted"          // the channel no longer exists (e.g. an escalation / report / digest target)
+  | "in_backup_run_report";    // [backup-report] folded into its backup run's report (detail.run_id, detail.report:
+                               // the report's stage); the report is the backup_run_* row of the same rule and channel
+
+type NotificationLogErrorClass =  // failed rows only (null otherwise)
+  | "timeout"             // no answer in time (HTTP or SMTP)
+  | "dns"                 // the host name does not resolve
+  | "tls"                 // TLS handshake / certificate error
+  | "connection_refused"  // the target refused the connection (ECONNREFUSED only)
+  | "unreachable"         // no route to the host / the network is unreachable (EHOSTUNREACH, ENETUNREACH,
+                          // EHOSTDOWN); asyncio's "Connect call failed" text alone decides nothing, its errno does
+  | "connection"          // any other network error (reset, proxy, ...)
+  | "http_4xx"            // the target answered 4xx (except 401 / 403 / 429)
+  | "http_5xx"            // the target answered 5xx
+  | "rate_limited"        // HTTP 429 / Telegram "Too Many Requests"
+  | "auth"                // HTTP 401 / 403, Telegram "Unauthorized", SMTP authentication failed (535 …)
+  | "smtp_rejected"       // the mail server refused the sender, a recipient or the message
+  | "egress_blocked"      // [1.4.1] the egress filter blocked the target address
+  | "not_configured"      // SMTP server / from address / bot token / Teams URL missing
+  | "invalid_config"      // e.g. an invalid webhook URL
+  | "other";
+
+interface NotificationLogRef { id: number | null; name: string }          // name: snapshot at the time
+interface NotificationLogChannel { id: number | null; name: string; type: "email" | "webhook" | "telegram" | "teams" }
+
+interface NotificationLogEntry {
+  id: number;
+  time: string;                       // ISO; the decision / attempt time (engine clock)
+  outcome: NotificationLogOutcome;
+  stage: NotificationLogStage;
+  reason: NotificationLogReason | null;
+  channel: NotificationLogChannel | null;   // null: a decision that is not about one channel (e.g. no rule)
+  rule: NotificationLogRef | null;          // null: incident messages (detail.rules), test, report, ...
+  sensor: NotificationLogRef | null;
+  device: NotificationLogRef | null;
+  old_status: Status | null;
+  new_status: Status | null;
+  severity: Severity | null;          // [severity] null while the feature is OFF
+  duration_ms: number | null;         // sent / failed: how long the attempt took
+  transport_status: string | null;    // sent / failed when the target answered: "HTTP 204", "HTTP 500" (webhook,
+                                      // Teams), "ok" / "HTTP 401" (Telegram), "250" / "550" (SMTP reply code)
+  error_class: NotificationLogErrorClass | null;
+  error: string | null;               // failed: short, redacted error text (≤ 300 chars)
+  attempt: number;                    // 1 (the engine does not retry a failed send today)
+  will_retry: boolean;                // false today (reserved for retries)
+  incident_id: number | null;         // [grouping] the device incident, when one is involved
+  detail: Record<string, unknown> | null;
+}
+```
+
+**Snapshots.** `channel`, `rule`, `sensor` and `device` names (and the channel type) are copied into the row when
+it is written, so a row keeps them after the channel / rule / sensor / device is deleted or renamed. On read, the
+`id` of a reference that **no longer exists** is returned as `null` (the name stays); the filters below still
+match the stored id.
+
+**`detail`** (all keys optional; unknown keys may be added later, the UI ignores them):
+
+| Key | On |
+|---|---|
+| `after_maintenance`, `after_flapping` (bool) | `problem`: the problem re-sent after a maintenance window / flapping |
+| `reminder` (int) | `reminder`: its number |
+| `incident_id`, `until` (ISO), `window_s` | `held_by_grouping` |
+| `released_from_incident` (int), `release_reason` | a `problem` row of a held sensor released by its incident (`below_threshold`, `grouping_off`) |
+| `sensor_count`, `sensor_ids` (≤ 50), `rules` (`[{id, name}]`, ≤ 20) | `incident_*` rows |
+| `other_rule_id`, `other_rule_name` | `dedupe_same_channel` |
+| `window`, `until` | `maintenance` (window name and end, when known) |
+| `rule_statuses` / `rule_severities` | `status_not_in_rule` / `severity_filtered` |
+| `parent` | `dependency_parent_down` (the parent device's name, when known) |
+| `previous_ok` | `already_attempted` |
+| `subject` | email sends: the subject line (no body is ever stored) |
+| `report_id`, `report_name`, `run_id` | `report` |
+| `request_id`, `sensor_count`, `device_count` | `existing_problems` |
+| `scan_id`, `host_count` | `discovery` |
+| `event_id` | engine rows: the status-change event the decision is about |
+
+**Never stored:** webhook / Teams URLs, bot tokens, header values, SMTP passwords, message bodies. Error texts are
+redacted before they are stored: every URL is reduced to `scheme://host/…` (the path and query, which often carry a
+token, are dropped), the channel's own secrets (URL, bot token, header values, SMTP password) are replaced by
+`<secret removed>`, and the generic secret patterns of the assistant redaction (`key=…`, `token …`, PEM, long
+base64) are applied; the text is cut to 300 characters.
+
+### [notif-log] Endpoints (admin)
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/notification-log` | query below | Page of `NotificationLogEntry`, newest first (`time` desc, `id` desc) |
+| `GET /api/notification-log/summary` | `hours` 1–720 (default 24) | `NotificationLogSummary` |
+
+`GET /api/notification-log` query parameters (all optional, combined with AND):
+
+| Param | Meaning |
+|---|---|
+| `outcome` | csv of `sent`, `failed`, `skipped` |
+| `stage` | csv of `NotificationLogStage` |
+| `reason` | csv of `NotificationLogReason` |
+| `channel_id`, `rule_id`, `device_id`, `sensor_id`, `incident_id` | integer: rows with that stored id |
+| `from`, `to` | ISO timestamps: `time >= from`, `time < to` |
+| `q` | text (≤ 200 chars), case-insensitive substring of the channel, rule, sensor or device name, or of the error |
+| `page`, `page_size` | standard pagination (page_size 1–1000, default 100) |
+
+An unknown `outcome` / `stage` / `reason` value, a non-integer id, an invalid timestamp or `from` > `to` →
+`422 validation_error` (`loc` `["query", <param>]`).
+
+```ts
+interface NotificationLogSummary {
+  hours: number;
+  since: string;                                  // now - hours
+  counts: { sent: number; failed: number; skipped: number };
+  skipped_by_reason: Partial<Record<NotificationLogReason, number>>;
+  channels: {                                     // every existing channel (also with 0 rows), plus deleted
+                                                  // channels that have rows in the period; sorted by name
+    channel: NotificationLogChannel;
+    sent: number; failed: number; skipped: number;
+    last_sent_at: string | null;                  // in the period
+    last_failure: { time: string; error_class: NotificationLogErrorClass | null; error: string | null } | null;
+  }[];
+}
+```
+
+### [notif-log] Notification channels: last send / last error
+
+`NotificationChannel` (every endpoint that returns one) gains, computed from the log (so within its retention):
+
+```ts
+interface NotificationChannel { /* ... existing fields ... */
+  last_sent_at: string | null;     // the latest `sent` row of the channel (a successful test counts)
+  last_failed_at: string | null;   // the latest `failed` row
+  last_error: string | null;       // that row's redacted error text
+}
+```
+
+`POST /api/notification-channels/{id}/test` writes a row with stage `test` (`sent`, or `failed` with the error class);
+the response is unchanged (the `502` error message is the same redacted text as the row's `error`).
+
+### [notif-log] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `notification_log_retention_days` | int 1–365 | 30 | rows older than this are deleted by the daily retention job |
+| `notification_log_unmatched` | bool | true | write `no_matching_rule` rows (see "Volume"); false = never |
+
+### [notif-log] Volume
+
+- `sent` / `failed`: always, one row per message and channel.
+- `skipped`: only where a rule or a channel was a candidate: one row per (rule, sensor) decision — or per (rule,
+  sensor, channel) for channel-level reasons — at the point where the engine decides (data-model lists them).
+- `no_matching_rule`: only when **no** rule covers the sensor at all (a rule that covers it but does not match
+  writes its own reason instead), only for a change **into** `down` / `warning` and for the change back to `up` from
+  `down` / `warning`, and only while `notification_log_unmatched` is true. No channel, no rule.
+- Rows of the status-change path (`no_matching_rule`, `rule_disabled`, `status_not_in_rule`, `severity_filtered`,
+  `dependency_parent_down`, `delay_not_elapsed_then_recovered`, `problem_not_notified`) are collected in memory and
+  written in **one** statement with the engine's next pass that writes rows of its own, else at the latest 1 s
+  after the first of them (or once 500 are collected): a burst of N status changes writes one insert, not N.
+  Rows of a pass are written in that pass's transactions. A process crash can lose at most the rows collected in
+  that last second (never a send decision); a failed log write never fails a send.
+
+### [notif-log] WebSocket
+
+| type | data | Who |
+|---|---|---|
+| `notification_log.created` | `{"count": 3, "outcomes": {"sent": 1, "failed": 1, "skipped": 1}, "channel_ids": [1, 4], "latest": ISO}` | **admins only**; after rows were written (one message per write batch). The open log / summary / channel list refetch |
+
+### [notif-log] Audit
+
+Reading the log is not audited. The settings keys are audited as `settings.update`.
+
+## [backup-report] One report per configuration backup run
+
+Release 1.8.0. Data model and engine rules:
+[data-model.md § [backup-report]](data-model.md#backup-report-one-report-per-configuration-backup-run-release-180).
+
+### [backup-report] Settings keys (`GET/PUT /api/settings`, admin; next to the other `config_backup_*` keys)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `config_backup_fail_threshold` | int 1–10 | **1** (**changed**, was 2) | consecutive failed attempts before the `backup_failed` condition (and its alert). An upgraded install that never saved the key now alerts on the first failure |
+| `config_backup_run_report` | bool | **true** | the failures (and later the recoveries) of one backup run are sent as **one message per rule and channel** when the run ends; false = one message per device as in 1.7.0. A change applies to runs that start afterwards |
+
+### [backup-report] Behaviour
+
+- A **run** is a scheduled backup pass, or `POST /api/config-backups/run` with two or more devices (response
+  unchanged). A single-device backup (`POST /api/devices/{id}/config/backup`) and the syslog / trap triggered
+  backups are sent at once, as before.
+- When the run ends (every device had its first attempt, or its deadline: data-model "Deadline"), each rule that
+  matches the failed devices' `config_backup` sensors sends, per channel, **one** message listing only its devices,
+  grouped by reason. A rule / channel with **one** failed device in the run sends the normal single-device message.
+  Everything the rules decide still applies per device (enabled, scope, statuses, severities, delay, acknowledge,
+  maintenance, flapping, disabled channels, the cross-rule dedupe where the specific rule wins). Recoveries in a later
+  run: one "backup is OK again on N devices" message per rule and channel.
+- While a run is open the failed devices' sensors show `pending_notification.reason = "backup_run"`.
+
+### [backup-report] Message (webhook body; the input of the email / Telegram / Teams texts)
+
+```json
+{ "event": "config_backup.run_report", "stage": "backup_run_report",
+  "time": "2026-12-01T03:05:00Z", "old_status": null, "new_status": "warning",
+  "message": "Configuration backup failed on 7 of 120 devices",
+  "rule": { "id": 3, "name": "Backups" }, "sensor": null, "device": null, "group": null,
+  "event_id": null, "problem_since": null, "after_maintenance": false, "after_flapping": false, "ack_url": null,
+  "url": "https://nm.example/config-backups?result=failed",
+  "run": { "id": 41, "kind": "schedule", "started_at": "...", "ended_at": "...", "attempted": 120, "failed": 7 },
+  "count": 7,
+  "reasons": [ { "code": "auth_failed", "text": "Authentication failed", "count": 4,
+                 "devices": [ { "id": 11, "name": "SW-A1" } ] } ],
+  "devices": [ { "id": 11, "name": "SW-A1", "sensor_id": 90, "status": "warning", "reason": "auth_failed",
+                 "message": "Authentication failed for user backup" } ],
+  "devices_truncated": 0 }
+```
+
+- `stage`: `backup_run_report` (failures) or `backup_run_recovery` (`new_status` "up", `reasons` [], every device
+  `status` "up", `reason` null, `url` without the filter).
+- `new_status`: `down` when a listed device is down (host key changed), else `warning`. `severity` (the worst listed
+  one) is present only while the feature `alert_severity` is ON, as in every payload.
+- `reasons`: sorted by count (desc), then code; `devices` ≤ 200 per reason; the top-level `devices` ≤ 200 sorted by
+  name, `devices_truncated` = the rest.
+- Reason codes and texts (en; he in the UI and messages): `auth_failed` "Authentication failed", `connect_timeout`
+  "No answer from the device", `connect_refused` "Connection refused", `host_key_changed` "Host key changed",
+  `prompt_timeout` "The device stopped answering during the backup", `command_error` "The device rejected a backup
+  command", `too_large` "The configuration is too large", `no_credentials` "No SSH credentials", `no_driver` "No
+  backup driver for this device type", `internal` "Internal error", `cancelled` "Cancelled", anything else `other`
+  "Other error".
+- `url`: the Configuration backups page (`/config-backups?result=failed` for failures); null without
+  `public_base_url`.
+
+**Texts.** Email subject `[NetworkMonitor] BACKUP FAILED: 7 of 120 devices (rule "Backups")` / `[NetworkMonitor]
+BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the headline, one line per reason
+`Authentication failed (4): SW-A1, SW-A2, SW-B7, SW-C3` (≤ 20 names, then "and N more"), the rule, the run and the
+link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
+(≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
+as every alert message.

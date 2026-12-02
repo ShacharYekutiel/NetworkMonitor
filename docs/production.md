@@ -557,6 +557,106 @@ minor > warning > info:
 
 Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
+## [1.8.0] Upgrade and rollback (read before deploying)
+
+1.8.0 = 1.7.0 (section below) + per-device alert grouping with pending-notification visibility, and "existing
+problems" when an alert rule is created or enabled. Design: `docs/alert-grouping.md`, `docs/alert-existing-problems.md`;
+semantics: `docs/data-model.md` § [grouping] / [existing]; API: `docs/api.md` § [grouping] / [existing]. The upgrade
+is from **1.7.0** (`alembic_version` `0022`); an install on an older release can go straight to 1.8.0, which then runs
+the earlier releases' migrations first (see their sections).
+
+**What changes on upgrade.** Nothing to do before deploying. The gitops deploy takes its
+`pre-deploy-<rev>-<ts>.dump` first, as always. At the first start 1.8.0 runs migrations `0023` and `0024` (plain DDL;
+every new column is NULL or has a constant default: no table rewrite, also on a large `events` table; the new CHECK
+constraints of `events`, `alert_state`, `alert_rules`, `groups` and `devices` are validated with one scan of each table
+during the start). `0023_alert_grouping` adds two tables (`device_incidents`, `device_incident_members`), columns, the
+event kinds `alert_grouped` / `notification_held` (every 1.7.0 kind, including `sensor_flapping`, is kept) and a trigger
+on `events` (a held-notification row follows the 1.7.0 visibility of its status change). `0024_rule_existing_problems`
+adds the table `alert_rule_existing_actions`. **No settings row is written**, so an upgraded install runs with the code
+defaults:
+
+- **Grouping ON** (`alert_grouping_enabled` = true), N = 3 sensors, collection window W = 30 s, silent-join limit
+  A = 24 h, mode Wait, every group / device override *Inherit*, every rule's grouping mode *Default*.
+- On a device with at least 3 enabled, non-paused sensors **every first problem message is sent 30 s later than in
+  1.7.0** (after the rule's delay), also when only one sensor fails; when 3 or more sensors are due within those 30 s
+  each channel gets **one** device message (webhook `event: "device.incident"`, a new event type: an integration that
+  only understands `sensor.*` must be adapted, or the device / group set to Off). Later failures on that device (within
+  24 h) join silently; at most one "no longer answers" update, one "partially recovered" and one "device recovered" per
+  incident; escalations and reminders become one per channel for the device.
+- Problems already notified before the upgrade finish individually; rows still waiting for their rule delay are
+  grouped normally when due. Devices with fewer than 3 sensors send exactly as before.
+- All devices: sensors with a held notification show "Notification held …" (API `pending_notification`) and the event
+  log gains `notification_held` lines (`alert_hold_events_enabled` = on) and `alert_grouped` lines; email and Telegram
+  messages sent after a port-flapping hold carry "(after flapping)" as Teams already did. The device page shows an
+  *Alert grouping* card (one line while the device overrides nothing; *Show all options* opens every value and where
+  it comes from).
+- **Existing problems.** Creating an alert rule, or enabling a disabled one, now opens a dialog when sensors the rule
+  covers are already down / warning: *Do nothing* (default, nothing recorded), *Send one summary* (one message per
+  channel), or *Notify them as new problems* (the normal engine path, grouping included). The confirmation step shows
+  the exact messages per channel; more than 20 messages to one channel need an explicit tick. Nothing is sent without
+  that choice, so existing rules and automation that create rules through the API behave as in 1.7.0.
+- "Same event, same channel → once" across rules (a global and a sensor rule on one channel) is now decided from the
+  stored alert state, so it also holds when the second rule's message falls due after a restart (1.7.0 could send it
+  twice then).
+- **Configuration backup: alert on the first failure.** `config_backup_fail_threshold` now defaults to **1** (was 2).
+  An upgraded install that never saved the setting now raises the `backup_failed` condition (and alerts) on the
+  first failed attempt; an install that saved a value keeps it. Settings → Configuration backup.
+- **Configuration backup: one report per run** (`config_backup_run_report`, ON by default, also after an upgrade).
+  The failures of a scheduled backup pass (or of a manual run over several devices) are announced in one message per
+  rule and channel ("Configuration backup failed on 7 of 120 devices", grouped by reason) when the run ends, instead
+  of one message per device; the recoveries of a later run likewise ("backup is OK again on N devices"). A run's
+  report waits at most until the later of its last device's due time and the queue time, plus one backup timeout
+  and 5 minutes. Turn the setting off for the 1.7.0 behaviour (one message per device). Migration `0027` (table
+  `config_backup_runs`, `alert_state.backup_run_id`); its downgrade sends held notifications one by one.
+- **Notification send log** (migration `0026`): every delivery attempt and every decision not to send is logged
+  (Notifications → Send log, admins); kept 30 days (`notification_log_retention_days`).
+
+Nothing in 1.8.0 talks to a monitored device. The UI preferences of 1.7.0 stay in the account; 1.8.0 adds none (its
+new tables remember column order and widths in the account like every other table).
+
+**How to turn each part off** (no restart needed; admin):
+
+| Goal | Where |
+|---|---|
+| Exactly the previous sending everywhere | *Settings → Alerts → Alert grouping* → "Group alerts per device" off (`PUT /api/settings {"alert_grouping_enabled": false}`). Collecting incidents are released at once (individual messages); incidents already notified run to their end. |
+| Off for some devices / groups | group or device form → Alert grouping → Off (`"alert_grouping": {"grouping": "off"}`), inherited below a group |
+| No extra wait for a rule's first alert | alert rule → Grouping: Immediate (`"grouping_mode": "immediate"`) |
+| No wait at all | collection window 0 (global, group or device) |
+| No `notification_held` lines | "Record held notifications in the event log" off (`alert_hold_events_enabled: false`); the UI indicator stays |
+| No existing-problems messages | choose *Do nothing* (the default) in the dialog; there is no setting |
+
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.8.0, healthy; `alembic_version` `0024`); `GET /api/settings`
+shows the six `alert_grouping_*` / `alert_hold_events_enabled` keys with the defaults above; *Alerts → Device incidents*
+opens.
+
+**Rollback to 1.7.0.** Revert only `release.env` as for the earlier releases. 1.7.0 starts on the migrated database
+without migrating (one WARNING "The database is at migration 0024, which this version does not know … Starting
+without migrating") and works on it: its INSERTs leave the new columns at their defaults and it never reads them or
+the new tables. **Caveat — held rows:** rows that were **held for a collection window at the moment of the rollback**
+have `due_at = NULL` and are not sent by 1.7.0 until their sensor changes again. To release them, run the schema
+downgrade below (it sets `due_at = now()` for them first, so 1.7.0 sends them), or, without it, run
+`UPDATE alert_state SET due_at = now() WHERE incident_hold` once. Device incidents and existing-problem actions recorded
+under 1.8.0 are not visible in 1.7.0. As with every rollback onto a newer schema, 1.7.0 skips its start-up secrets
+synchronisation ([1.4.2]) while the database is at `0024`. Deploying 1.8.0 again later continues on the same data.
+
+Removing the 1.8.0 schema is optional and only possible **with the 1.8.0 image** (1.7.0 does not know `0023` /
+`0024`: "No such revision"), with the app stopped, **before** the revert:
+```bash
+cd /opt/netmon/deploy/production
+sudo systemctl stop netmon-gitops.timer                     # no drift repair while the app is stopped
+sudo docker compose --env-file release.env stop netmon
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0022
+# merge the revert of "Deploy v1.8.0 to production", then:
+sudo systemctl start netmon-gitops.timer                    # deploys 1.7.0
+```
+`--to 0022` drops `alert_rule_existing_actions` (`0024`, the history of existing-problem actions), then (`0023`)
+releases held rows (`due_at = now()`), deletes the `alert_grouped` / `notification_held` events, restores the 1.7.0
+event-kind check (with `sensor_flapping`), drops the trigger, the two incident tables, the new columns of `events`,
+`alert_state`, `alert_rules`, `groups`, `devices`, and the six grouping settings rows; the schema is then exactly the
+1.7.0 schema (`users.preferences` and the 1.7.0 noise tables are kept). Going further back is the 1.7.0 rollback below,
+done with the 1.8.0 image (`--to 0019` passes through `0022`). To go back to the pre-upgrade data instead, restore the
+`pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh` (everything recorded since the deploy is lost).
+
 ## [1.7.0] Upgrade and rollback (read before deploying)
 
 1.7.0 = 1.6.0 (connection profiles, section below) + interface sensor event noise (debounce, flapping collapse,
@@ -731,7 +831,9 @@ afterwards in a separate one-line PR ("The database image change after 1.5.1" be
   `Runtime.start`). The running app does the same after a database restart: the lock watchdog
   (`Runtime.check_lock`, every 30 s) re-acquires the single-instance lock on the restarted server and then runs the
   same check, so a recreated `db` container on a newer image needs no app restart. With the unchanged image there is
-  nothing to update.
+  nothing to update. Another client (psql, a backup) connected during the few seconds of that update can get
+  `FATAL: extension "timescaledb" version mismatch` once and should simply reconnect; the app itself discards its
+  pooled connections around the update and checks each one before use (`pool_pre_ping`).
 - **Fixed ops scripts**, installed on the server by this deploy (`install_ops` in `ops/sync.sh` runs after the deploy
   is healthy; the timer runs the installed copies):
   - `ops/sync.sh` refuses a `deploy/production` change whose db image cannot load the extension version in the

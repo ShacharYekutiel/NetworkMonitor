@@ -131,7 +131,7 @@ test('mock slower than alert_note_timeout_s -> the alert is delivered on time, n
 });
 
 test('UI: rule form shows the AI note checkbox while the feature is ON', async ({ page }) => {
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: tx('rules.add', /Add rule/i) }).click();
   const dlg = page.getByRole('dialog').last();
   await expect(dlg.getByText(tx('rules.aiNote', /AI note/i)).first()).toBeVisible({ timeout: 20_000 });

@@ -27,7 +27,11 @@ from netmon.runtime import Runtime
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
 # [2b-3] shared fixtures of the auth / audit / tokens / Teams / AD tests
-pytest_plugins = ["tests.fixtures_2b3_auth", "tests.fixtures_3b_agent"]  # [3b] agent / mock
+pytest_plugins = [
+    "tests.fixtures_2b3_auth",
+    "tests.fixtures_3b_agent",  # [3b] agent / mock
+    "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
+]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
 __import__("netmon.services.dependencies", fromlist=["x"]).CASCADE_DEBOUNCE_S = 0.02
@@ -36,6 +40,10 @@ requires_db = pytest.mark.skipif(not TEST_DATABASE_URL, reason="TEST_DATABASE_UR
 TABLES = (
     "discovery_results, discovery_scans, discovery_profiles, discovery_known_hosts, "
     "alert_state, alert_rule_channels, alert_rules, notification_channels, events, "
+    "device_incident_members, device_incidents, "  # [grouping]
+    "alert_rule_existing_actions, "  # [existing]
+    "notification_log, "  # [notif-log]
+    "config_backup_runs, "  # [backup-report]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "
@@ -219,6 +227,7 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     if rt.alerts is not None:
         rt.alerts.sender = __import__("netmon.alerts.engine", fromlist=["x"]).send_to_channel
         rt.alerts._sent.clear()  # noqa: SLF001
+        rt.alerts._log_buf.clear()  # noqa: SLF001 - [notif-log]
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()

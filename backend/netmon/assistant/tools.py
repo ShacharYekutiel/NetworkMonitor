@@ -204,6 +204,7 @@ ORDER = (
     "config_search",
     "list_notification_channels",
     "search_knowledge",
+    "export_table",  # [1.8.0] a table as an Excel / CSV download (purpose ask)
 )
 
 
@@ -221,7 +222,13 @@ def ensure_loaded() -> None:
     global _loaded
     if _loaded:
         return
-    from netmon.assistant import tools_core, tools_flows, tools_logs, tools_misc  # noqa: F401
+    from netmon.assistant import (  # noqa: F401
+        tools_core,
+        tools_export,
+        tools_flows,
+        tools_logs,
+        tools_misc,
+    )
 
     _loaded = True
 

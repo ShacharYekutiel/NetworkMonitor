@@ -1,0 +1,1337 @@
+{
+ "incident_escalation/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>ESCALATION — Device probably down: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">3 sensors of this device are in a problem</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Sensors</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">Acknowledge</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] ESCALATION DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Acknowledge",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "ESCALATION DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "3 sensors of this device are in a problem"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "DOWN — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "DOWN — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "ESCALATION — Device probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] ESCALATION DEVICE PROBABLY DOWN: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n3 sensors of this device are in a problem:\n• Ping — DOWN — Host unreachable\n• Port1 — DOWN — ifOperStatus down\n• HTTP — DOWN — Connection refused\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] ESCALATION DEVICE PROBABLY DOWN: core-sw (3 sensors)\n\nESCALATION — Device probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_escalation/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>הסלמה — ההתקן כנראה מושבת: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">3 חיישנים של ההתקן בתקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חיישנים</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">אישור טיפול</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] הסלמה ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "אישור טיפול",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "הסלמה ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "3 חיישנים של ההתקן בתקלה"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "תקלה — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "תקלה — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "הסלמה — ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] הסלמה ההתקן כנראה מושבת: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n3 חיישנים של ההתקן בתקלה:\n• Ping — תקלה — Host unreachable\n• Port1 — תקלה — ifOperStatus down\n• HTTP — תקלה — Connection refused\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] הסלמה ההתקן כנראה מושבת: core-sw (3 חיישנים)\n\nהסלמה — ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_partial_recovery/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>Partially recovered: core-sw (10.0.0.2)</h3><p>The device is reachable again.</p><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">1 of 3 sensors still failing</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Still failing</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><h4>Recovered</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Recovered at</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">UP</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">UP</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] PARTIALLY RECOVERED: core-sw (1 of 3 sensors still failing)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "PARTIALLY RECOVERED: core-sw (1 of 3 sensors still failing)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "1 of 3 sensors still failing"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         },
+         {
+          "title": "Ping",
+          "value": "UP — recovered at 12:05"
+         },
+         {
+          "title": "Port1",
+          "value": "UP — recovered at 12:05"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Partially recovered: core-sw (10.0.0.2)\nGroup: Default\nThe device is reachable again.\n1 of 3 sensors still failing\nStill failing:\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nRecovered:\n- Ping (ping): UP, recovered at 12:05\n- Port1 (snmp_interface): UP, recovered at 12:05\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\n",
+  "tg_html": "<b>[NetworkMonitor] PARTIALLY RECOVERED: core-sw (1 of 3 sensors still failing)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\nThe device is reachable again.\n1 of 3 sensors still failing\n<b>Still failing:</b>\n• HTTP — DOWN — Connection refused\n<b>Recovered:</b>\n• Ping — UP — recovered at 12:05\n• Port1 — UP — recovered at 12:05\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] PARTIALLY RECOVERED: core-sw (1 of 3 sensors still failing)\n\nPartially recovered: core-sw (10.0.0.2)\nGroup: Default\nThe device is reachable again.\n1 of 3 sensors still failing\nStill failing:\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nRecovered:\n- Ping (ping): UP, recovered at 12:05\n- Port1 (snmp_interface): UP, recovered at 12:05\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12"
+ },
+ "incident_partial_recovery/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>התאוששות חלקית: core-sw (10.0.0.2)</h3><p>ההתקן נגיש שוב.</p><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">1 מתוך 3 חיישנים עדיין בתקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>עדיין בתקלה</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><h4>חזרו לתקינות</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">חזר לתקינות ב-</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקין</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקין</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] התאוששות חלקית: core-sw (1 מתוך 3 חיישנים עדיין בתקלה)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "התאוששות חלקית: core-sw (1 מתוך 3 חיישנים עדיין בתקלה)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "1 מתוך 3 חיישנים עדיין בתקלה"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         },
+         {
+          "title": "Ping",
+          "value": "תקין — חזר לתקינות ב-12:05"
+         },
+         {
+          "title": "Port1",
+          "value": "תקין — חזר לתקינות ב-12:05"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "התאוששות חלקית: core-sw (10.0.0.2)\nקבוצה: Default\nההתקן נגיש שוב.\n1 מתוך 3 חיישנים עדיין בתקלה\nעדיין בתקלה:\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nחזרו לתקינות:\n- Ping (ping): תקין, חזר לתקינות ב-12:05\n- Port1 (snmp_interface): תקין, חזר לתקינות ב-12:05\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\n",
+  "tg_html": "<b>[NetworkMonitor] התאוששות חלקית: core-sw (1 מתוך 3 חיישנים עדיין בתקלה)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\nההתקן נגיש שוב.\n1 מתוך 3 חיישנים עדיין בתקלה\n<b>עדיין בתקלה:</b>\n• HTTP — תקלה — Connection refused\n<b>חזרו לתקינות:</b>\n• Ping — תקין — חזר לתקינות ב-12:05\n• Port1 — תקין — חזר לתקינות ב-12:05\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] התאוששות חלקית: core-sw (1 מתוך 3 חיישנים עדיין בתקלה)\n\nהתאוששות חלקית: core-sw (10.0.0.2)\nקבוצה: Default\nההתקן נגיש שוב.\n1 מתוך 3 חיישנים עדיין בתקלה\nעדיין בתקלה:\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nחזרו לתקינות:\n- Ping (ping): תקין, חזר לתקינות ב-12:05\n- Port1 (snmp_interface): תקין, חזר לתקינות ב-12:05\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12"
+ },
+ "incident_problem/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>Device probably down: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">3 sensors of this device are in a problem</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Sensors</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">Acknowledge</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Acknowledge",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "3 sensors of this device are in a problem"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "DOWN — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "DOWN — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Device probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] DEVICE PROBABLY DOWN: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n3 sensors of this device are in a problem:\n• Ping — DOWN — Host unreachable\n• Port1 — DOWN — ifOperStatus down\n• HTTP — DOWN — Connection refused\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] DEVICE PROBABLY DOWN: core-sw (3 sensors)\n\nDevice probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_problem/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>ההתקן כנראה מושבת: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">3 חיישנים של ההתקן בתקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חיישנים</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">אישור טיפול</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "אישור טיפול",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "3 חיישנים של ההתקן בתקלה"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "תקלה — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "תקלה — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] ההתקן כנראה מושבת: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n3 חיישנים של ההתקן בתקלה:\n• Ping — תקלה — Host unreachable\n• Port1 — תקלה — ifOperStatus down\n• HTTP — תקלה — Connection refused\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] ההתקן כנראה מושבת: core-sw (3 חיישנים)\n\nההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_recovery/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>Device recovered: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">All 3 sensors recovered</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Recovered</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Recovered at</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">UP</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">UP</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">UP</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr></table><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] DEVICE RECOVERED: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Good",
+        "size": "Medium",
+        "text": "DEVICE RECOVERED: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "All 3 sensors recovered"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "UP — recovered at 12:05"
+         },
+         {
+          "title": "Port1",
+          "value": "UP — recovered at 12:05"
+         },
+         {
+          "title": "HTTP",
+          "value": "UP — recovered at 12:05"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Device recovered: core-sw (10.0.0.2)\nGroup: Default\nAll 3 sensors recovered:\n- Ping (ping): UP, recovered at 12:05\n- Port1 (snmp_interface): UP, recovered at 12:05\n- HTTP (http): UP, recovered at 12:05\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\n",
+  "tg_html": "<b>[NetworkMonitor] DEVICE RECOVERED: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\nAll 3 sensors recovered:\n• Ping — UP — recovered at 12:05\n• Port1 — UP — recovered at 12:05\n• HTTP — UP — recovered at 12:05\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] DEVICE RECOVERED: core-sw (3 sensors)\n\nDevice recovered: core-sw (10.0.0.2)\nGroup: Default\nAll 3 sensors recovered:\n- Ping (ping): UP, recovered at 12:05\n- Port1 (snmp_interface): UP, recovered at 12:05\n- HTTP (http): UP, recovered at 12:05\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12"
+ },
+ "incident_recovery/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>ההתקן חזר לתקינות: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">כל 3 החיישנים חזרו לתקינות</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חזרו לתקינות</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">חזר לתקינות ב-</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקין</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקין</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקין</td><td style=\"padding:4px 12px\"></td><td style=\"padding:4px 12px\">2026-11-25 12:05 (Asia/Jerusalem)</td></tr></table><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] ההתקן חזר לתקינות: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Good",
+        "size": "Medium",
+        "text": "ההתקן חזר לתקינות: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "כל 3 החיישנים חזרו לתקינות"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "תקין — חזר לתקינות ב-12:05"
+         },
+         {
+          "title": "Port1",
+          "value": "תקין — חזר לתקינות ב-12:05"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקין — חזר לתקינות ב-12:05"
+         }
+        ],
+        "type": "FactSet"
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "ההתקן חזר לתקינות: core-sw (10.0.0.2)\nקבוצה: Default\nכל 3 החיישנים חזרו לתקינות:\n- Ping (ping): תקין, חזר לתקינות ב-12:05\n- Port1 (snmp_interface): תקין, חזר לתקינות ב-12:05\n- HTTP (http): תקין, חזר לתקינות ב-12:05\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\n",
+  "tg_html": "<b>[NetworkMonitor] ההתקן חזר לתקינות: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\nכל 3 החיישנים חזרו לתקינות:\n• Ping — תקין — חזר לתקינות ב-12:05\n• Port1 — תקין — חזר לתקינות ב-12:05\n• HTTP — תקין — חזר לתקינות ב-12:05\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] ההתקן חזר לתקינות: core-sw (3 חיישנים)\n\nההתקן חזר לתקינות: core-sw (10.0.0.2)\nקבוצה: Default\nכל 3 החיישנים חזרו לתקינות:\n- Ping (ping): תקין, חזר לתקינות ב-12:05\n- Port1 (snmp_interface): תקין, חזר לתקינות ב-12:05\n- HTTP (http): תקין, חזר לתקינות ב-12:05\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12"
+ },
+ "incident_reminder/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>REMINDER — Multiple problems: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">3 sensors of this device are in a problem</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Sensors</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">Acknowledge</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] REMINDER MULTIPLE PROBLEMS: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Acknowledge",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "REMINDER MULTIPLE PROBLEMS: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "3 sensors of this device are in a problem"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "DOWN — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "DOWN — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "REMINDER — Multiple problems: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] REMINDER MULTIPLE PROBLEMS: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n3 sensors of this device are in a problem:\n• Ping — DOWN — Host unreachable\n• Port1 — DOWN — ifOperStatus down\n• HTTP — DOWN — Connection refused\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] REMINDER MULTIPLE PROBLEMS: core-sw (3 sensors)\n\nREMINDER — Multiple problems: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_reminder/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>תזכורת — מספר תקלות: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">3 חיישנים של ההתקן בתקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חיישנים</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">אישור טיפול</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] תזכורת מספר תקלות: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "אישור טיפול",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Warning",
+        "size": "Medium",
+        "text": "תזכורת מספר תקלות: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "3 חיישנים של ההתקן בתקלה"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "תקלה — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "תקלה — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "תזכורת — מספר תקלות: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] תזכורת מספר תקלות: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n3 חיישנים של ההתקן בתקלה:\n• Ping — תקלה — Host unreachable\n• Port1 — תקלה — ifOperStatus down\n• HTTP — תקלה — Connection refused\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] תזכורת מספר תקלות: core-sw (3 חיישנים)\n\nתזכורת — מספר תקלות: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_summary/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>Device probably down: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">3 sensors of this device are in a problem</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Sensors</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">Ping (already notified)</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">Acknowledge</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] SUMMARY DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Acknowledge",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "SUMMARY DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "3 sensors of this device are in a problem"
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping (already notified)",
+          "value": "DOWN — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "DOWN — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "Device probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem) (already notified)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] SUMMARY DEVICE PROBABLY DOWN: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\n3 sensors of this device are in a problem:\n• Ping — DOWN — Host unreachable (already notified)\n• Port1 — DOWN — ifOperStatus down\n• HTTP — DOWN — Connection refused\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] SUMMARY DEVICE PROBABLY DOWN: core-sw (3 sensors)\n\nDevice probably down: core-sw (10.0.0.2)\nGroup: Default\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem) (already notified)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_summary/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>ההתקן כנראה מושבת: core-sw (10.0.0.2)</h3><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">3 חיישנים של ההתקן בתקלה</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חיישנים</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">Ping (נשלחה הודעה קודם)</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">אישור טיפול</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] סיכום ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "אישור טיפול",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "סיכום ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "3 חיישנים של ההתקן בתקלה"
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping (נשלחה הודעה קודם)",
+          "value": "תקלה — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "תקלה — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem) (נשלחה הודעה קודם)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] סיכום ההתקן כנראה מושבת: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\n3 חיישנים של ההתקן בתקלה:\n• Ping — תקלה — Host unreachable (נשלחה הודעה קודם)\n• Port1 — תקלה — ifOperStatus down\n• HTTP — תקלה — Connection refused\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] סיכום ההתקן כנראה מושבת: core-sw (3 חיישנים)\n\nההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem) (נשלחה הודעה קודם)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_update/en": {
+  "html": "<!doctype html><html lang=\"en\" dir=\"ltr\"><body style=\"font-family:sans-serif\"><h3>UPDATE — Device probably down: core-sw (10.0.0.2)</h3><p>The device no longer answers at all (Ping is down).</p><table><tr><th style=\"text-align:start;padding:4px 12px\">Device</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Group</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Situation</th><td style=\"padding:4px 12px\">The device no longer answers at all (Ping is down).</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Problem since</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Time</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Rules</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">Incident</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>Sensors</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">Sensor</th><th style=\"text-align:start;padding:4px 12px\">Status</th><th style=\"text-align:start;padding:4px 12px\">Message</th><th style=\"text-align:start;padding:4px 12px\">Since</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">DOWN</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>Also in a problem on this device: CPU (WARNING)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">Acknowledge</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] UPDATE DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "Acknowledge",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "Open in NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "UPDATE DEVICE PROBABLY DOWN: core-sw (3 sensors)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "Device",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "Group",
+          "value": "Default"
+         },
+         {
+          "title": "Situation",
+          "value": "The device no longer answers at all (Ping is down)."
+         },
+         {
+          "title": "Since",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "Rules",
+          "value": "All down"
+         },
+         {
+          "title": "Incident",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "DOWN — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "DOWN — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "DOWN — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "Also in a problem on this device: CPU (WARNING)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "type": "AdaptiveCard",
+      "version": "1.4"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "UPDATE — Device probably down: core-sw (10.0.0.2)\nGroup: Default\nThe device no longer answers at all (Ping is down).\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] UPDATE DEVICE PROBABLY DOWN: core-sw (3 sensors)</b>\n<b>Device:</b> core-sw (10.0.0.2)\n<b>Group:</b> Default\nThe device no longer answers at all (Ping is down).\n3 sensors of this device are in a problem:\n• Ping — DOWN — Host unreachable\n• Port1 — DOWN — ifOperStatus down\n• HTTP — DOWN — Connection refused\n<b>Also in a problem on this device:</b> CPU (WARNING)\n<b>Problem since:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>Rules:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">Open in NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] UPDATE DEVICE PROBABLY DOWN: core-sw (3 sensors)\n\nUPDATE — Device probably down: core-sw (10.0.0.2)\nGroup: Default\nThe device no longer answers at all (Ping is down).\n3 sensors of this device are in a problem:\n- Ping (ping): DOWN, Host unreachable, since 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): DOWN, ifOperStatus down, since 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): DOWN, Connection refused, since 2026-11-25 12:00 (Asia/Jerusalem)\nAlso in a problem on this device: CPU (WARNING)\nProblem since: 2026-11-25 12:00 (Asia/Jerusalem)\nTime: 2026-11-25T10:00:30Z\nRules: All down\nIncident: #12\nOpen in NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nAcknowledge: http://netmon.local:8080/ack#a1.…"
+ },
+ "incident_update/he": {
+  "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:sans-serif\"><h3>עדכון — ההתקן כנראה מושבת: core-sw (10.0.0.2)</h3><p>ההתקן כבר לא עונה כלל (Ping בתקלה).</p><table><tr><th style=\"text-align:start;padding:4px 12px\">התקן</th><td style=\"padding:4px 12px\">core-sw (10.0.0.2)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">קבוצה</th><td style=\"padding:4px 12px\">Default</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">מצב</th><td style=\"padding:4px 12px\">ההתקן כבר לא עונה כלל (Ping בתקלה).</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">בעיה מאז</th><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">זמן</th><td style=\"padding:4px 12px\">2026-11-25T10:00:30Z</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">כללים</th><td style=\"padding:4px 12px\">All down</td></tr><tr><th style=\"text-align:start;padding:4px 12px\">אירוע</th><td style=\"padding:4px 12px\">#12</td></tr></table><h4>חיישנים</h4><table><tr><th style=\"text-align:start;padding:4px 12px\">חיישן</th><th style=\"text-align:start;padding:4px 12px\">סטטוס</th><th style=\"text-align:start;padding:4px 12px\">הודעה</th><th style=\"text-align:start;padding:4px 12px\">מאז</th></tr><tr><td style=\"padding:4px 12px\">Ping</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Host unreachable</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">Port1</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">ifOperStatus down</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr><tr><td style=\"padding:4px 12px\">HTTP</td><td style=\"padding:4px 12px\">תקלה</td><td style=\"padding:4px 12px\">Connection refused</td><td style=\"padding:4px 12px\">2026-11-25 12:00 (Asia/Jerusalem)</td></tr></table><p>תקלות נוספות בהתקן: CPU (אזהרה)</p><p><a href=\"http://netmon.local:8080/ack#a1.…\" style=\"display:inline-block;padding:8px 16px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:4px;font-weight:bold\">אישור טיפול</a></p><p><a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a></p></body></html>",
+  "subject": "[NetworkMonitor] עדכון ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+  "teams": {
+   "attachments": [
+    {
+     "content": {
+      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+      "actions": [
+       {
+        "title": "אישור טיפול",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/ack#a1.…"
+       },
+       {
+        "title": "פתיחה ב-NetworkMonitor",
+        "type": "Action.OpenUrl",
+        "url": "http://netmon.local:8080/devices/3?incident=12"
+       }
+      ],
+      "body": [
+       {
+        "color": "Attention",
+        "size": "Medium",
+        "text": "עדכון ההתקן כנראה מושבת: core-sw (3 חיישנים)",
+        "type": "TextBlock",
+        "weight": "Bolder",
+        "wrap": true
+       },
+       {
+        "facts": [
+         {
+          "title": "התקן",
+          "value": "core-sw (10.0.0.2)"
+         },
+         {
+          "title": "קבוצה",
+          "value": "Default"
+         },
+         {
+          "title": "מצב",
+          "value": "ההתקן כבר לא עונה כלל (Ping בתקלה)."
+         },
+         {
+          "title": "מאז",
+          "value": "2026-11-25 12:00 (Asia/Jerusalem)"
+         },
+         {
+          "title": "כללים",
+          "value": "All down"
+         },
+         {
+          "title": "אירוע",
+          "value": "#12"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "facts": [
+         {
+          "title": "Ping",
+          "value": "תקלה — Host unreachable"
+         },
+         {
+          "title": "Port1",
+          "value": "תקלה — ifOperStatus down"
+         },
+         {
+          "title": "HTTP",
+          "value": "תקלה — Connection refused"
+         }
+        ],
+        "type": "FactSet"
+       },
+       {
+        "text": "תקלות נוספות בהתקן: CPU (אזהרה)",
+        "type": "TextBlock",
+        "wrap": true
+       }
+      ],
+      "msteams": {
+       "width": "Full"
+      },
+      "rtl": true,
+      "type": "AdaptiveCard",
+      "version": "1.5"
+     },
+     "contentType": "application/vnd.microsoft.card.adaptive",
+     "contentUrl": null
+    }
+   ],
+   "type": "message"
+  },
+  "text": "עדכון — ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\nההתקן כבר לא עונה כלל (Ping בתקלה).\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…\n",
+  "tg_html": "<b>[NetworkMonitor] עדכון ההתקן כנראה מושבת: core-sw (3 חיישנים)</b>\n<b>התקן:</b> core-sw (10.0.0.2)\n<b>קבוצה:</b> Default\nההתקן כבר לא עונה כלל (Ping בתקלה).\n3 חיישנים של ההתקן בתקלה:\n• Ping — תקלה — Host unreachable\n• Port1 — תקלה — ifOperStatus down\n• HTTP — תקלה — Connection refused\n<b>תקלות נוספות בהתקן:</b> CPU (אזהרה)\n<b>בעיה מאז:</b> 2026-11-25 12:00 (Asia/Jerusalem)\n<b>כללים:</b> All down\n<a href=\"http://netmon.local:8080/devices/3?incident=12\">פתיחה ב-NetworkMonitor</a>",
+  "tg_plain": "[NetworkMonitor] עדכון ההתקן כנראה מושבת: core-sw (3 חיישנים)\n\nעדכון — ההתקן כנראה מושבת: core-sw (10.0.0.2)\nקבוצה: Default\nההתקן כבר לא עונה כלל (Ping בתקלה).\n3 חיישנים של ההתקן בתקלה:\n- Ping (ping): תקלה, Host unreachable, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- Port1 (snmp_interface): תקלה, ifOperStatus down, מאז 2026-11-25 12:00 (Asia/Jerusalem)\n- HTTP (http): תקלה, Connection refused, מאז 2026-11-25 12:00 (Asia/Jerusalem)\nתקלות נוספות בהתקן: CPU (אזהרה)\nבעיה מאז: 2026-11-25 12:00 (Asia/Jerusalem)\nזמן: 2026-11-25T10:00:30Z\nכללים: All down\nאירוע: #12\nפתיחה ב-NetworkMonitor: http://netmon.local:8080/devices/3?incident=12\nאישור טיפול: http://netmon.local:8080/ack#a1.…"
+ }
+}

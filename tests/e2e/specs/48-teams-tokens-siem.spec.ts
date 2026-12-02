@@ -87,8 +87,9 @@ test.describe('Teams', () => {
   });
 
   test('UI: channel type Microsoft Teams with Test button', async ({ page }) => {
-    await loginViaApi(page, undefined, '/notifications');
-    await expect(page.getByText(ch.name)).toBeVisible();
+    await loginViaApi(page, undefined, '/notifications?tab=channels');
+    // the channel's own row (the "no active rule" banner may list the channel name too)
+    await expect(page.getByTestId('channel-row').filter({ hasText: ch.name })).toBeVisible();
     await expect(page.getByText(tOr('channel.teams', 'Microsoft Teams')).first()).toBeVisible();
     await expect(page.getByText(/Teams is off/)).toHaveCount(0);
     await shot2b3(page, '48-teams-channel');

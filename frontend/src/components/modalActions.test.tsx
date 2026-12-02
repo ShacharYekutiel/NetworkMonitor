@@ -63,7 +63,7 @@ describe('[1.7.0] dialog actions stay visible on long forms', () => {
     const bar = save.closest('[data-modal-actions]') as HTMLElement;
     expect(bar).not.toBeNull();
     expect(bar.className).toContain('sticky');
-    expect(bar.className).toContain('bottom-0');
+    expect(bar.className).toContain('-bottom-4');
     expect(bar.className).toContain('bg-surface');
     expect(bar.closest('[data-modal-body]')).not.toBeNull();
     expect(bar.closest('form')).not.toBeNull();

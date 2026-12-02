@@ -12,6 +12,7 @@ import {
   expectSameDocument,
   loginViaApi,
   markDocument,
+  pickRuleSensor,
   uid,
   waitForSensor,
   webhookRecords,
@@ -72,6 +73,9 @@ test.beforeAll(async () => {
     name: deviceName,
     host: '127.0.0.1',
     auto_sensors: [],
+    // [grouping] 1.8.0 groups devices with >= 3 sensors by default (first message W = 30 s later); this spec
+    // tests the per-sensor severity filter of individual alerts (alert-grouping.md § Task split, QA Q3)
+    alert_grouping: { grouping: 'off' },
   });
   deviceId = d.id;
   aId = (await deadSensor(A)).id;
@@ -221,12 +225,12 @@ test('an alert rule limited to Critical does not notify for a Warning-level aler
     hooks.push(h.id);
   }
   // the Critical-only rule through the form
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: T('rules.add') }).click();
   const dlg = page.getByRole('dialog');
   const critName = uid('qa-sev critical only');
   await dlg.getByLabel(/^Name/).fill(critName);
-  await dlg.getByRole('combobox', { name: new RegExp(`^${T('rules.scope')}`) }).selectOption({ label: `${deviceName} / ${B}` });
+  await pickRuleSensor(dlg, deviceName, B); // [scope] 1.8.0
   const sev = dlg.getByTestId('rule-severities');
   await expect(dlg.getByText(T('severity.rule.hint'))).toBeVisible();
   await sev.getByLabel(T('severity.level.critical')).check();
@@ -376,7 +380,7 @@ test('screenshots (light-he, dark-he, light-en)', async ({ browser }) => {
       await expect(p.getByTestId('severity-overrides')).toBeVisible();
       await p.getByTestId('severity-overrides').scrollIntoViewIfNeeded();
     }],
-    ['alert-rule-form', '/notifications', async (p) => {
+    ['alert-rule-form', '/notifications?tab=rules', async (p) => {
       await p.getByRole('button', { name: /^(Add rule|הוספת כלל)$/ }).click();
       await expect(p.getByTestId('rule-severities')).toBeVisible();
       await p.getByTestId('rule-severities').locator('label').first().click();

@@ -40,12 +40,20 @@ import {
   td,
   th,
   Value,
+  buttonClass,
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { AckAction, AckBadge, AckDetails } from '../components/Acknowledge';
+import { SendLogLink } from '../components/notificationLog/SendLogLink';
 import { StatusMessage } from '../components/Dependency';
 import { NoiseOverrideCard, SensorNoiseModal } from '../components/noise/NoiseOverride';
 import { MaintenanceBadge } from '../components/Maintenance';
+import {
+  PendingLine,
+  PendingNotificationsCard,
+  showsPending,
+} from '../components/alerts/PendingNotification';
+import { SensorIncidentLine } from '../components/grouping/IncidentBits';
 import { effectiveValueMapRows, mapEnumValue } from '../lib/sensorConfig';
 import { namedValueMap, pickLang } from '../lib/valueMaps';
 import { useSensorTypes } from '../hooks/queries';
@@ -210,6 +218,7 @@ export function SensorPage() {
           isAdmin && (
             <>
               <AckAction sensor={s} size="md" />
+              <SendLogLink sensor={s.id} name={s.name} className={buttonClass()} />
               {!passive && (
                 <Button
                   variant="primary"
@@ -243,10 +252,22 @@ export function SensorPage() {
         }
       />
 
+      {/* [grouping] held notification (countdown) and the device incident covering the sensor */}
+      {(showsPending(s) || !!s.device_incident_id) && (
+        <div className="mb-4 grid gap-1.5" data-testid="sensor-grouping">
+          {showsPending(s) && <PendingLine pending={s.pending_notification} />}
+          <SensorIncidentLine sensor={s} />
+        </div>
+      )}
       {(s.acknowledgement || lastRun) && (
         <div className="mb-4 space-y-3">
           {s.acknowledgement && <AckDetails ack={s.acknowledgement} />}
           {lastRun && <CheckResultView result={lastRun} />}
+        </div>
+      )}
+      {!!s.pending_notifications?.length && (s.status === 'down' || s.status === 'warning') && (
+        <div className="mb-4">
+          <PendingNotificationsCard items={s.pending_notifications} />
         </div>
       )}
 

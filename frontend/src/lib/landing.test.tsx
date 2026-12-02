@@ -109,3 +109,49 @@ describe('[1.7.0] logout forgets the page the previous user was on', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
   });
 });
+
+describe('a viewer opening an admin-only page directly', () => {
+  it.each(['en', 'he'] as const)(
+    '/settings shows the message and a link back to the dashboard (%s)',
+    async (lang) => {
+      await i18n.changeLanguage(lang);
+      const viewer = { ...user(2, 'viewer'), language: lang };
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === 'string' ? input : input.toString();
+          const json = (status: number, b: unknown) =>
+            new Response(JSON.stringify(b), {
+              status,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          if (url.startsWith('/api/setup/status')) return json(200, { setup_required: false });
+          if (url.startsWith('/api/auth/me')) return json(200, { user: viewer });
+          return json(404, { error: { code: 'not_found', message: 'nf', details: null } });
+        }),
+      );
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <ThemeProvider>
+            <ToastProvider>
+              <MemoryRouter initialEntries={['/settings']}>
+                <AuthProvider>
+                  <Where />
+                  <AppRoutes />
+                </AuthProvider>
+              </MemoryRouter>
+            </ToastProvider>
+          </ThemeProvider>
+        </QueryClientProvider>,
+      );
+      const box = await screen.findByTestId('forbidden');
+      expect(box).toHaveTextContent(i18n.t('errors.forbidden'));
+      const back = screen.getByRole('link', { name: i18n.t('errors.backToDashboard') });
+      expect(back.textContent).toBe(lang === 'he' ? 'חזרה ללוח הבקרה' : 'Back to the dashboard');
+      fireEvent.click(back);
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+      await i18n.changeLanguage('en');
+    },
+  );
+});

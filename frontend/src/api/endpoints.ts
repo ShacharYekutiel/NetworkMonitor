@@ -3,6 +3,7 @@ import { setNamedValueMaps } from '../lib/valueMaps';
 import type { BrowserSession } from './types';
 import type { Severity } from './severity';
 import type { BackupMode, SshCredentialsInput } from './types3';
+import type { ExistingAction, ExistingProblemsPreview, ExistingProblemsResult } from './types';
 import type {
   ApiToken,
   AuditEntry,
@@ -45,6 +46,8 @@ import type {
   TopologyLinkInput,
   TopologyRefresh,
   AlertRule,
+  AlertRuleScope,
+  ScopePreview,
   ApplyTemplateResult,
   ApplyTemplateRequest,
   ApplyInterfacesResponse,
@@ -78,6 +81,9 @@ import type {
   NmEvent,
   NoisySensorsResponse,
   EventNoiseOverride,
+  AlertGroupingOverride,
+  DeviceIncident,
+  HoldReason,
   NotificationChannel,
   Page,
   Port,
@@ -112,10 +118,17 @@ export const qk = {
   sensor: (id: number) => ['sensor', id] as const,
   sensors: (params?: object) => ['sensors', params ?? {}] as const,
   history: (id: number, range: HistoryRange) => ['history', id, range] as const,
+  /** [grouping] */
+  deviceIncidents: (params?: object) => ['device-incidents', params ?? {}] as const,
+  deviceIncident: (id: number) => ['device-incident', id] as const,
   events: (params?: object) => ['events', params ?? {}] as const,
   snmpInterfaces: (deviceId: number) => ['snmpInterfaces', deviceId] as const,
   channels: ['notificationChannels'] as const,
   alertRules: (params?: object) => ['alertRules', params ?? {}] as const,
+  existingProblems: (ruleId: number) => ['alertRules', 'existing', ruleId] as const,
+  existingProblemsDraft: (body: object) => ['existingProblemsDraft', body] as const,
+  /** [1.8.0] */
+  scopePreview: (scope: object) => ['alertRules', 'scopePreview', scope] as const,
   settings: ['settings'] as const,
   users: ['users'] as const,
   // [2a]
@@ -177,6 +190,8 @@ export type GroupInput = {
   /** [profiles] see api.md § Groups and devices (mode table) */
   snmp_profile_id?: number | null;
   ssh_profile_id?: number | null;
+  /** [grouping] omitted keys are unchanged; a value null = inherit */
+  alert_grouping?: Partial<AlertGroupingOverride>;
 };
 
 export type DeviceInput = {
@@ -205,6 +220,8 @@ export type DeviceInput = {
   /** [profiles] */
   snmp_profile_id?: number | null;
   ssh_profile_id?: number | null;
+  /** [grouping] omitted keys are unchanged; a value null = inherit */
+  alert_grouping?: Partial<AlertGroupingOverride>;
 };
 
 export type SensorInput = {
@@ -241,6 +258,9 @@ export type EventQuery = {
   sort?: 'time' | 'severity';
   /** [if-noise] hide (default) | include | only: debounced / flapping changes */
   noise?: 'hide' | 'include' | 'only';
+  /** [grouping] */
+  incident_id?: number;
+  hold_reason?: HoldReason;
   page?: number;
   page_size?: number;
 };
@@ -359,8 +379,19 @@ export type AlertRuleInput = Partial<
     | 'repeat_every_s'
     | 'ai_note'
     | 'severities'
+    | 'grouping_mode'
+    | 'scope'
   >
 >;
+
+/** [grouping] GET /api/device-incidents */
+export type DeviceIncidentQuery = {
+  state?: 'active' | 'closed' | 'all';
+  device_id?: number;
+  group_id?: number;
+  page?: number;
+  page_size?: number;
+};
 
 export type MaintenanceQuery = {
   scope?: string;
@@ -467,6 +498,8 @@ export const endpoints = {
     /** [severity] csv of levels (current problem severity) */
     severity?: string;
     sort?: 'default' | 'severity';
+    /** [existing] sensors the rule matches now */
+    alert_rule_id?: number;
   }) => api.get<Page<Sensor>>('/sensors', { page_size: 1000, ...params }),
   sensor: (id: number) => api.get<Sensor>(`/sensors/${id}`),
   createSensor: (body: SensorInput) => api.post<Sensor>('/sensors', body),
@@ -503,6 +536,26 @@ export const endpoints = {
   updateAlertRule: (id: number, body: AlertRuleInput) =>
     api.patch<AlertRule>(`/alert-rules/${id}`, body),
   deleteAlertRule: (id: number) => api.del(`/alert-rules/${id}`),
+  /** [1.8.0] how many sensors a scope matches, and the first matches */
+  alertRuleScopePreview: (scope: AlertRuleScope) =>
+    api.post<ScopePreview>('/alert-rules/scope-preview', { scope }),
+  // [existing] existing problems on rule create / enable
+  /** [scope] `rule_id`: the stored rule being edited (its live notifications count as handled) */
+  existingProblemsDraft: (body: AlertRuleInput & { rule_id?: number }, page_size = 20) =>
+    api.post<ExistingProblemsPreview>('/alert-rules/existing-problems/preview', body, {
+      query: { page_size },
+    }),
+  existingProblems: (ruleId: number, page_size = 20) =>
+    api.get<ExistingProblemsPreview>(`/alert-rules/${ruleId}/existing-problems`, { page_size }),
+  existingProblemsAction: (
+    ruleId: number,
+    body: {
+      request_id: string;
+      action: ExistingAction;
+      confirm_flood?: boolean;
+      expected_messages?: number | null;
+    },
+  ) => api.post<ExistingProblemsResult>(`/alert-rules/${ruleId}/existing-problems`, body),
 
   // [2a] snmp storage, device templates
   snmpStorage: (id: number) => api.get<{ items: SnmpStorage[] }>(`/devices/${id}/snmp/storage`),
@@ -567,6 +620,14 @@ export const endpoints = {
     api.post<{ updated: number[] }>('/devices/dependencies', { items }),
   identifyDevice: (id: number) => api.post<DeviceIdentity>(`/devices/${id}/identify`),
 
+  // [grouping] device incidents
+  deviceIncidents: (q: DeviceIncidentQuery = {}) =>
+    api.get<Page<DeviceIncident>>('/device-incidents', q),
+  deviceIncident: (id: number) => api.get<DeviceIncident>(`/device-incidents/${id}`),
+  acknowledgeDeviceIncident: (id: number, comment: string) =>
+    api.post<DeviceIncident>(`/device-incidents/${id}/acknowledge`, comment ? { comment } : {}),
+  unacknowledgeDeviceIncident: (id: number) =>
+    api.del<DeviceIncident>(`/device-incidents/${id}/acknowledge`),
   // [2b-1] acknowledge
   acknowledge: (id: number, comment: string) =>
     api.post<Sensor>(`/sensors/${id}/acknowledge`, comment ? { comment } : {}),

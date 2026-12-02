@@ -50,6 +50,13 @@ class Group(TimestampMixin, Base):
     )
     noise_debounce_polls: Mapped[int | None] = mapped_column(Integer)
     noise_debounce_min_s: Mapped[int | None] = mapped_column(Integer)
+    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0023)
+    alert_grouping: Mapped[str] = mapped_column(
+        Text, nullable=False, default="inherit", server_default="inherit"
+    )
+    alert_grouping_min_sensors: Mapped[int | None] = mapped_column(Integer)
+    alert_grouping_window_s: Mapped[int | None] = mapped_column(Integer)
+    alert_grouping_join_max_age_h: Mapped[int | None] = mapped_column(Integer)
 
 
 class Device(TimestampMixin, Base):
@@ -103,6 +110,13 @@ class Device(TimestampMixin, Base):
     )
     noise_debounce_polls: Mapped[int | None] = mapped_column(Integer)
     noise_debounce_min_s: Mapped[int | None] = mapped_column(Integer)
+    # [grouping] alert grouping overrides: inherit | on | off; values NULL = inherit (0023)
+    alert_grouping: Mapped[str] = mapped_column(
+        Text, nullable=False, default="inherit", server_default="inherit"
+    )
+    alert_grouping_min_sensors: Mapped[int | None] = mapped_column(Integer)
+    alert_grouping_window_s: Mapped[int | None] = mapped_column(Integer)
+    alert_grouping_join_max_age_h: Mapped[int | None] = mapped_column(Integer)
 
 
 class Sensor(TimestampMixin, Base):
@@ -208,3 +222,8 @@ class Event(Base):
     flap_count: Mapped[int | None] = mapped_column(Integer)  # kind sensor_flapping
     flap_last: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     flap_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # [grouping] incident messages / grouped / held rows (no FKs: history survives)
+    incident_id: Mapped[int | None] = mapped_column(BigInteger)
+    hold_reason: Mapped[str | None] = mapped_column(Text)
+    hold_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cause_event_id: Mapped[int | None] = mapped_column(BigInteger)

@@ -218,6 +218,15 @@ async def test_alert_rules_api_and_firing(
         "name": "All down",
         "sensor_id": None,
         "sensor_name": None,
+        "scope": {  # [scope]
+            "mode": "all",
+            "sensor_ids": [],
+            "sensor_types": [],
+            "group_ids": [],
+            "device_ids": [],
+        },
+        "scope_empty": False,
+        "matched_sensor_count": 2,
         "on_statuses": ["down", "up"],
         "delay_s": 0,
         "enabled": True,
@@ -227,6 +236,7 @@ async def test_alert_rules_api_and_firing(
         "repeat_every_s": None,
         "ai_note": False,  # [3b]
         "severities": [],  # [severity] [] = all
+        "grouping_mode": None,  # [grouping] null = the global mode
         "created_at": rule["created_at"],
         "updated_at": rule["updated_at"],
     }
@@ -317,7 +327,9 @@ async def test_alert_rules_api_and_firing(
     receiver.status = 500
     await run(other["id"], DOWN)
     events = (await admin.get("/api/events", params={"kind": "notification"})).json()["items"]
-    assert len(events) == 1 and events[0]["message"].startswith("Ops hook:")
+    assert len(events) == 1 and events[0]["message"].startswith(
+        "Notification to Ops hook failed (not delivered): "
+    )
     receiver.status = 200
     r = await admin.post(
         "/api/notification-channels",

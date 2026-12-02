@@ -1,8 +1,8 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import { Layout } from './components/Layout';
-import { Button, ErrorBox, Loading } from './components/ui';
+import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
 import { AccountPage } from './pages/AccountPage';
 import { DashboardPage } from './pages/Dashboard';
@@ -34,11 +34,25 @@ import { AssistantPage } from './pages/AssistantPage';
 import { AssistantUsagePage } from './pages/AssistantUsagePage';
 import { IncidentPage } from './pages/IncidentPage';
 import { DigestPage } from './pages/DigestPage';
+import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
+import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
+
+/** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
+function Forbidden() {
+  const { t } = useTranslation();
+  return (
+    <div className="grid justify-items-start gap-4" data-testid="forbidden">
+      <ErrorBox error={new Error(t('errors.forbidden'))} />
+      <Link to="/" className={buttonClass('primary')} data-testid="forbidden-home">
+        {t('errors.backToDashboard')}
+      </Link>
+    </div>
+  );
+}
 
 function AdminOnly({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
-  const { t } = useTranslation();
-  if (!isAdmin) return <ErrorBox error={new Error(t('errors.forbidden'))} />;
+  if (!isAdmin) return <Forbidden />;
   return <>{children}</>;
 }
 
@@ -102,6 +116,9 @@ export function AppRoutes() {
         <Route path="devices/:id" element={<DevicePage />} />
         <Route path="sensors/:id" element={<SensorPage />} />
         <Route path="events" element={<EventsPage />} />
+        {/* [grouping] device incidents: viewers and admins */}
+        <Route path="device-incidents" element={<DeviceIncidentsPage />} />
+        <Route path="device-incidents/:id" element={<DeviceIncidentPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="templates" element={<TemplatesPage />} />
         <Route path="maintenance" element={<MaintenancePage />} />

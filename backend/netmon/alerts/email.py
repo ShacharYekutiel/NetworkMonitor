@@ -6,6 +6,7 @@ from typing import Any
 
 import aiosmtplib
 
+from netmon.services.notification_log import note_transport
 from netmon.tlsutil import client_ssl_context
 
 
@@ -52,4 +53,5 @@ async def send_email(
         )
     except (aiosmtplib.SMTPException, OSError, TimeoutError) as exc:
         raise SmtpError(str(exc) or type(exc).__name__) from exc
+    note_transport("250")  # [notif-log] the server accepted the message (2xx after DATA)
     return str(msg["Message-ID"])

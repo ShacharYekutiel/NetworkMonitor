@@ -57,6 +57,10 @@ async def dashboard(user: Viewer, rt: RT, session: DB) -> dict:
         )
     ).all()
 
+    from netmon.api.sensors import grouping_fields
+
+    grp = await grouping_fields(rt, session, [s.id for s, _ in [*problems, *acked]])
+
     def out(s: Sensor, d: Device) -> dict:
         return sensor_out(
             s,
@@ -64,6 +68,7 @@ async def dashboard(user: Viewer, rt: RT, session: DB) -> dict:
             d.group_id,
             reveal_secrets=reveal,
             in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
+            grouping=grp.get(s.id),  # [grouping] covered by an incident / held notification
         )
 
     unreachable = []

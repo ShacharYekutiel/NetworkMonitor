@@ -4,7 +4,7 @@
 // so a result can be scrolled to without rendering hidden tabs.
 import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
-import { featureTab, type SettingsTab } from './features';
+import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
 
 export type SettingsFieldDef = {
   labelKey: string;
@@ -20,7 +20,8 @@ export type SettingsFieldDef = {
 export type SettingsCardDef = {
   /** `data-anchor="settings-<id>"` on the card. */
   id: string;
-  tab: SettingsTab;
+  /** a Settings tab, or a setting that moved to another page */
+  tab: SettingsTab | MovedSettingsTab;
   titleKey: string;
   hintKey?: string;
   /** The card is rendered only while one of these features is on. */
@@ -75,6 +76,26 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         hintKey: 'settings.ports.reverseDnsHint',
         terms: ['dns', 'ptr'],
       },
+    ],
+  },
+  // [grouping] Notifications → Grouping → Alert grouping (core, always rendered; moved from
+  // Settings → Alerts in 1.8.0: the search opens the notifications page)
+  {
+    id: 'alertGrouping',
+    tab: 'notificationsGrouping',
+    titleKey: 'groupingSettings.title',
+    hintKey: 'groupingSettings.intro',
+    terms: ['grouping', 'group alerts', 'incident', 'window', 'held', 'pending', 'device down'],
+    fields: [
+      { labelKey: 'groupingSettings.switch', hintKey: 'groupingSettings.switchHint' },
+      { labelKey: 'groupingSettings.minSensors', hintKey: 'groupingSettings.minHint' },
+      { labelKey: 'groupingSettings.window', hintKey: 'groupingSettings.windowHelp' },
+      { labelKey: 'groupingSettings.joinMaxAge', hintKey: 'groupingSettings.joinHint' },
+      {
+        labelKey: 'groupingSettings.mode',
+        extraKeys: ['groupingSettings.modeValue.wait', 'groupingSettings.modeValue.immediate'],
+      },
+      { labelKey: 'groupingSettings.holdEvents', hintKey: 'groupingSettings.holdEventsHint' },
     ],
   },
   // [if-noise] sensor event noise and the important-port criteria (core, always rendered)
@@ -391,6 +412,11 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       { labelKey: 'settings3.config_backup_min_versions' },
       { labelKey: 'settings3.config_backup_retention_days' },
       { labelKey: 'settings3.config_backup_fail_threshold' },
+      {
+        labelKey: 'settings3.config_backup_run_report',
+        hintKey: 'settings3.config_backup_run_reportHint',
+        terms: ['report', 'run', 'summary'],
+      },
       { labelKey: 'settings3.config_change_clear_min' },
       { labelKey: 'settings3.config_backup_mask_secrets' },
       { labelKey: 'settings3.config_change_alert' },
@@ -733,7 +759,7 @@ export function toggleCardTitleKey(name: FeatureName): string {
 
 export type SettingsEntry = {
   id: string;
-  tab: SettingsTab;
+  tab: SettingsTab | MovedSettingsTab;
   cardTitleKey: string;
   labelKey: string;
   hintKey?: string;

@@ -485,10 +485,14 @@ class TelegramPollers:
             except tokens.AckTokenError as exc:
                 return await done(exc.reason, exc.reason)
             ent = audit.entity("sensor", sensor_id)
+            if sensor_id == 0:  # [grouping] incident token
+                ent = audit.entity("device_incident", event_id)
             if ident is None:
                 return await done("not_linked", "not_linked", ent)
             if not ident.is_active or ident.role != "admin":
                 return await done("not_admin", "not_admin", ent)
+            if sensor_id == 0:
+                return await self._press_incident(session, event_id, ident, ctx, done)
             problem = await service.problem_of(session, sensor_id, event_id, lock=True)
             if problem is None or not problem.active:
                 await session.rollback()
@@ -516,6 +520,51 @@ class TelegramPollers:
             )
             await session.commit()
             return await done("ok", "acknowledged", ent, _user=ident.username)
+
+    async def _press_incident(
+        self, session: Any, incident_id: int, ident: Any, ctx: Any, done: Any
+    ) -> tuple:
+        """[grouping] An incident token: the incident acknowledge (data-model "[grouping]
+        Acknowledge"), answered like a sensor press."""
+        from netmon.services import audit, device_incidents
+
+        row = (
+            await session.execute(
+                text(
+                    "SELECT i.id, i.state, i.ack_at, i.ack_by, d.id AS did, d.name "
+                    "FROM device_incidents i JOIN devices d ON d.id = i.device_id "
+                    "WHERE i.id = :i"
+                ),
+                {"i": incident_id},
+            )
+        ).first()
+        if row is None:
+            return await done("stale", "stale", audit.entity("device_incident", incident_id))
+        ent = audit.entity("device_incident", incident_id, row.name, device_id=row.did)
+        if row.ack_at is not None:
+            by = row.ack_by or "?"
+            return await done("already", "already", ent, by=by, _user=by)
+        try:
+            await device_incidents.acknowledge(
+                self.rt,
+                session,
+                incident_id,
+                user_id=ident.user_id,
+                username=ident.username,
+                comment="Acknowledged from Telegram",
+                ctx=ctx,
+                via="telegram",
+            )
+        except device_incidents.IncidentError:
+            await session.rollback()
+            return await done("stale", "stale", ent)
+        async with self.rt.sessionmaker() as s2:
+            await s2.execute(
+                text("UPDATE chat_identities SET last_used_at = :t WHERE id = :i"),
+                {"t": self.rt.clock.now(), "i": ident.id},
+            )
+            await s2.commit()
+        return await done("ok", "acknowledged", ent, _user=ident.username)
 
     # ------------------------------------------------------------ admin actions
     async def take_over(self, token: str) -> None:

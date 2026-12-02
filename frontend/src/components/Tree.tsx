@@ -33,6 +33,8 @@ import { TreeMenuProvider, useTreeItemMenu, useTreeMenu } from './treemenu/TreeC
 import { useTreeMove } from './treemenu/TreeMove';
 import { Button, cx, ErrorBox, Input, Spinner, Value } from './ui';
 import { useLocalizeMessage } from '../hooks/localize';
+import { PendingIcon } from './alerts/PendingNotification';
+import { TreeIncidentBadge } from './grouping/IncidentBits';
 
 type Expanded = Record<string, boolean>;
 const NONE_EXPANDED: Expanded = {};
@@ -257,6 +259,10 @@ function SensorRow({ s, d, depth }: { s: TreeSensor; d: TreeDevice; depth: numbe
     >
       <StatusDot status={s.status} />
       <span className="min-w-0 flex-1 truncate">{s.name}</span>
+      {/* [grouping] a held notification (the line, with its countdown, is the tooltip) */}
+      {s.pending_notification && (s.status === 'down' || s.status === 'warning') && (
+        <PendingIcon pending={s.pending_notification} />
+      )}
       {s.acknowledged && (
         <CheckIcon
           size={12}
@@ -305,6 +311,7 @@ function DeviceRow({
           <StatusDot status={d.status} />
           <ServerIcon size={14} strokeWidth={1.75} className="shrink-0 text-ink-subtle" />
           <span className="min-w-0 flex-1 truncate">{d.name}</span>
+          <TreeIncidentBadge incident={d.incident} />
           {d.in_maintenance && (
             <WrenchIcon
               size={12}

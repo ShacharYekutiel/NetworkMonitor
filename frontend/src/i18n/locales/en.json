@@ -103,7 +103,8 @@
       "settings": "Settings",
       "users": "Users",
       "audit": "Audit",
-      "inventory": "Inventory"
+      "inventory": "Inventory",
+      "deviceIncidents": "Incidents"
     },
     "allScreens": "All screens",
     "openMenu": "All screens",
@@ -118,7 +119,8 @@
       "equipment": "Equipment",
       "operations": "Operations",
       "admin": "Administration"
-    }
+    },
+    "deviceIncidents": "Device incidents"
   },
   "tree": {
     "search": "Search groups, devices, sensors",
@@ -361,7 +363,14 @@
     "notInMaintenance": "Outside maintenance",
     "transition": "{{from}} → {{to}}",
     "subtitle": "Everything that happened, newest first",
-    "moreFilters": "More filters"
+    "moreFilters": "More filters",
+    "kindChip": {
+      "alert_grouped": "Grouped alerts",
+      "notification_held": "Held notifications"
+    },
+    "holdReason": "Hold reason",
+    "filteredIncident": "Device incident #{{id}}",
+    "incidentLink": "Incident #{{id}}"
   },
   "eventKind": {
     "status_change": "Status change",
@@ -374,7 +383,9 @@
     "port_change": "Port change",
     "config_change": "Configuration change",
     "new_device": "New device",
-    "sensor_flapping": "Sensor flapping"
+    "sensor_flapping": "Sensor flapping",
+    "alert_grouped": "Grouped alert",
+    "notification_held": "Notification held"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",
@@ -398,7 +409,14 @@
     "tlRemind": "Reminder until acknowledged",
     "tlRecovery": "Recovery",
     "tlRecoveryHint": "“Up” is sent to the same channels",
-    "noEscalation": "No escalation or reminder in this rule."
+    "noEscalation": "No escalation or reminder in this rule.",
+    "tab": {
+      "channels": "Channels",
+      "rules": "Rules",
+      "grouping": "Grouping",
+      "log": "Send log"
+    },
+    "tabs": "Notification sections"
   },
   "channels": {
     "title": "Notification channels",
@@ -538,7 +556,8 @@
       "noc": "NOC screens",
       "chatAck": "Chat acknowledge",
       "assistant": "Assistant (AI)",
-      "connectionProfiles": "Connection profiles"
+      "connectionProfiles": "Connection profiles",
+      "notificationsGrouping": "Notifications › Grouping"
     }
   },
   "users": {
@@ -628,6 +647,7 @@
     "unauthenticated": "Your session has expired. Please sign in again.",
     "invalid_credentials": "Wrong username or password.",
     "forbidden": "You do not have permission for this action.",
+    "backToDashboard": "Back to the dashboard",
     "setup_required": "Setup has not been completed yet.",
     "not_found": "Not found.",
     "conflict": "That name already exists.",
@@ -713,6 +733,12 @@
     "template_exists": "A user template with this ID already exists.",
     "invalid_template": "The template YAML fails validation.",
     "stream_interrupted": "The connection to the answer was lost.",
+    "rule_disabled": "Enable the rule first.",
+    "action_in_progress": "This is already being sent.",
+    "request_id_conflict": "This request belongs to another rule.",
+    "flood_confirmation_required": "Confirm the number of messages explicitly.",
+    "preview_changed": "The numbers changed; check them again.",
+    "too_many_problems": "Too many existing problems for one action.",
     "profile_in_use": "This connection profile is in use and cannot be deleted.",
     "profile_in_use_counts": "This connection profile is in use ({{groups}} groups, {{devices}} devices, {{discovery}} discovery profiles) and cannot be deleted.",
     "profile_kind_mismatch": "The connection profile is of the wrong kind.",
@@ -2787,7 +2813,9 @@
     "report_retention_days": "Keep report runs for (days)",
     "chatAckTitle": "Acknowledge from chat",
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
-    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)"
+    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
+    "config_backup_run_report": "One report per backup run",
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -2811,7 +2839,6 @@
     "nextDue": "Next run",
     "versions": "Versions",
     "mode": "Backup",
-    "failures": "{{n}} failed attempts in a row",
     "versionList": "Versions",
     "noVersions": "No versions stored yet.",
     "collectedAt": "Collected",
@@ -2879,7 +2906,12 @@
     "kept": "Kept",
     "versionsN_one": "1 version",
     "versionsN_other": "{{count}} versions",
-    "devices": "Devices"
+    "devices": "Devices",
+    "failures_one": "{{count}} failed attempt in a row",
+    "failures_other": "{{count}} failed attempts in a row",
+    "failedAttempts_one": "{{count}} failed attempt",
+    "failedAttempts_other": "{{count}} failed attempts",
+    "alertAfter": "an alert is raised after {{n}} in a row"
   },
   "driver": {
     "label": "Driver",
@@ -3506,7 +3538,11 @@
     "teamsLimit": "In Teams the Acknowledge button opens NetworkMonitor in your browser; it works from the office network or VPN.",
     "emailHint": "Adds an Acknowledge link that opens NetworkMonitor.",
     "needsPublicUrl": "Links need the public URL (Settings → General).",
-    "commentPlaceholder": "e.g. On it, expected by 11:00"
+    "commentPlaceholder": "e.g. On it, expected by 11:00",
+    "incidentTitle": "Device incident #{{id}}",
+    "incidentMembers": "Sensors in the incident",
+    "incidentNotActive": "This device incident is closed or none of its sensors is in a problem.",
+    "incidentHint": "Acknowledges every sensor of the incident that is in a problem."
   },
   "trapCollapse": {
     "title": "Repetitive traps",
@@ -3698,7 +3734,28 @@
       "key_file_mode": "The private key file on the host is readable by other users.",
       "temporary_credentials": "Temporary credentials (session token) expire after a few hours — fine for a trial; for the server use an IAM user key, Roles Anywhere or the default chain."
     },
+    "export": {
+      "group": "Download table",
+      "format": "File format",
+      "fmt": {
+        "xlsx": "Excel (.xlsx)",
+        "csv": "CSV"
+      },
+      "download": "Download",
+      "fullData": "Full data from the system",
+      "asShown": "As shown in the chat",
+      "cardTitle": "Your file is ready",
+      "capped": "The file was capped at 5,000 rows. Narrow the question to get the rest.",
+      "failed": "The file could not be created. {{message}}",
+      "error": {
+        "feature_disabled": "The data behind this table is turned off.",
+        "not_found": "This table is no longer available.",
+        "export_timeout": "Building the file took too long. Try a narrower question.",
+        "export_unavailable": "This table can no longer be rebuilt."
+      }
+    },
     "tool": {
+      "export_table": "Preparing the file…",
       "generic": "Running {{tool}}…",
       "search_devices": "Searching devices…",
       "get_device": "Reading the device…",
@@ -4925,6 +4982,335 @@
     "hint": "Important ports get link-down and flapping alerts under “Important ports only” and are selected by default when a template is applied. Nothing is changed on the device.",
     "saved": "Port importance saved"
   },
+  "grouping": {
+    "dur": {
+      "s_one": "{{count}} s",
+      "s_other": "{{count}} s",
+      "m_one": "{{count}} min",
+      "m_other": "{{count}} min",
+      "ms": "{{m}} min {{s}} s"
+    }
+  },
+  "pending": {
+    "held": "Notification held",
+    "head": "{{held}} ({{reason}})",
+    "line": "{{head}} — {{tail}}",
+    "reason": {
+      "rule_delay": "rule delay",
+      "dependency": "waiting for the parent device",
+      "grouping_window": "collecting other failing sensors of this device",
+      "maintenance": "maintenance window",
+      "flapping": "port flapping",
+      "backup_run": "waiting for the backup run to finish"
+    },
+    "in": "will be sent in {{duration}}",
+    "inclWindow": "(including a {{w}} s collection window)",
+    "join": "covered by device incident #{{id}}, no separate message",
+    "untilMaintenance": "until the maintenance window ends ({{time}})",
+    "untilMaintenanceOpen": "until the maintenance window ends",
+    "untilFlapping": "until the port stops flapping (at the earliest {{time}})",
+    "untilFlappingOpen": "until the port stops flapping",
+    "overdue": "sending now…",
+    "rules": "Rules: {{rules}}",
+    "window": "Maintenance window: {{name}}",
+    "at": "Estimated send: {{time}}",
+    "badge": "Held",
+    "event": {
+      "grouped": "Grouped into device incident #{{id}}: no separate notification",
+      "rule_delay": "Notification held: rule delay ({{rules}}), due {{time}}",
+      "rule_delay_plain": "Notification held: rule delay, due {{time}}",
+      "dependency": "Notification held: waiting for the parent device to be re-checked, due {{time}}",
+      "grouping_window": "Notification held: collecting other failing sensors of this device (incident #{{id}}), due {{time}}",
+      "maintenance": "Notification held: device in maintenance, until {{time}}",
+      "maintenance_open": "Notification held: device in maintenance, until the window ends",
+      "flapping": "Notification held: port flapping; sent when it stops",
+      "backup_run": "Notification held: waiting for the backup run to finish (one report per run), due {{time}}"
+    },
+    "list": {
+      "title": "Held notifications",
+      "intro": "One line per alert rule whose problem notification is not sent yet. The send time is an estimate.",
+      "rule": "Rule",
+      "reason": "Why",
+      "since": "Held since",
+      "until": "Until",
+      "next": "Then",
+      "expected": "Will be sent",
+      "unknown": "not known yet",
+      "nextValue": {
+        "send": "sent",
+        "grouping_window": "collection window, then sent",
+        "join_incident": "covered by the incident, no message"
+      }
+    }
+  },
+  "groupingSettings": {
+    "title": "Alert grouping",
+    "intro": "When several sensors of one device fail together, each channel gets one message about the device instead of one message per sensor.",
+    "switch": "Group alerts per device",
+    "switchHint": "Off: every device sends one message per sensor, as before 1.8.0 — except devices and groups whose own setting is On.",
+    "minSensors": "Minimum failing sensors",
+    "minHint": "2–50. A device with fewer enabled sensors is never grouped and never waits.",
+    "minErr": "Enter a number from 2 to 50.",
+    "window": "Collection window (seconds, 0 = no wait)",
+    "windowHelp": "Every first message about a grouped device — also when only one sensor fails — is sent this many seconds after the rule's delay.",
+    "windowZero": "A window of 0 sends at once but groups only sensors that fail at the same moment.",
+    "windowErr": "Enter a number from 0 to 300.",
+    "joinMaxAge": "Silent join limit (hours, 0 = no limit)",
+    "joinHint": "Sensors that fail later join a notified device incident without a message of their own for this long after it started; afterwards a new failure gets its own message.",
+    "joinErr": "Enter a number from 0 to 720.",
+    "mode": "Default grouping mode",
+    "modeValue": {
+      "wait": "Wait",
+      "immediate": "Immediate"
+    },
+    "modeHint": {
+      "wait": "Wait: the first message about a device is sent the collection window after the rule's delay, also when only one sensor fails, so that other failing sensors are included.",
+      "immediate": "Immediate: the first alert is sent after the rule's delay as before; sensors failing within the collection window follow in one summary."
+    },
+    "modeRules": "An alert rule can choose its own mode.",
+    "holdEvents": "Record held notifications in the event log",
+    "holdEventsHint": "Off: no “Notification held” lines in the event log. Sensors still show that a notification is held.",
+    "overridesHint": "Groups and devices can override each value (Inherit / own value / Off) in their forms.",
+    "upgradeNotice": "Since 1.8.0 alerts are grouped per device by default: the first message about a device with 3 or more sensors is sent 30 s after the rule delay."
+  },
+  "groupingOv": {
+    "title": "Alert grouping",
+    "intro": {
+      "device": "Applies to this device. “Inherit” follows the group, its parent groups, then Notifications › Grouping.",
+      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Notifications › Grouping."
+    },
+    "key": {
+      "grouping": "Group alerts per device",
+      "min_sensors": "Minimum sensors",
+      "window_s": "Collection window",
+      "join_max_age_h": "Silent join limit"
+    },
+    "field": {
+      "min_sensors": "Minimum failing sensors (2–50)",
+      "window_s": "Collection window (seconds, 0 = no wait)",
+      "join_max_age_h": "Silent join limit (hours, 0 = no limit)"
+    },
+    "err": {
+      "min_sensors": "2–50, or empty to inherit.",
+      "window_s": "0–300, or empty to inherit.",
+      "join_max_age_h": "0–720, or empty to inherit."
+    },
+    "inherited": "inherited from {{source}} ({{value}})",
+    "inheritedGlobal": "inherited from Settings ({{value}})",
+    "own": "set here ({{value}})",
+    "value": {
+      "on": "On",
+      "off": "Off"
+    },
+    "noWait": "no wait",
+    "noLimit": "no limit",
+    "hours_one": "{{count}} hour",
+    "hours_other": "{{count}} hours",
+    "windowCost": "The first message about this device waits {{w}} after the rule's delay, also for a single failing sensor.",
+    "cardTitle": "Alert grouping",
+    "cardHint": "Tagged values come from this item or a group; the others from Notifications › Grouping.",
+    "status": {
+      "on": "Alerts of this device are grouped",
+      "off": "Not grouped: one message per sensor",
+      "tooFew": "Not grouped: fewer than {{n}} enabled sensors",
+      "groupOn": "Devices below are grouped unless they decide otherwise",
+      "groupOff": "Devices below are not grouped unless they decide otherwise"
+    },
+    "summary": {
+      "inherited": "inherited from {{sources}}",
+      "settings": "Notifications › Grouping",
+      "group": "group “{{name}}”",
+      "device": "device “{{name}}”",
+      "show": "Show all options",
+      "hide": "Hide options",
+      "and": "{{a}} and {{b}}"
+    }
+  },
+  "groupingRule": {
+    "label": "Grouping",
+    "default": "Default (global: {{mode}})",
+    "wait": "First message about a device: after {{total}} (delay {{delay}} + window {{window}})",
+    "immediate": "First alert: after the delay ({{delay}}) as before; sensors failing within the next {{window}} follow in one summary",
+    "noWindow": "Collection window 0: messages after the delay ({{delay}}); only sensors failing at the same moment are grouped",
+    "mayDiffer": "With the global collection window; devices and groups may set their own, and devices with fewer than {{n}} sensors are not grouped.",
+    "globalOff": "Alert grouping is off (Notifications › Grouping): only devices and groups set to On are grouped.",
+    "summary": "grouping: {{mode}}"
+  },
+  "di": {
+    "title": "Device incidents",
+    "subtitle": "When several sensors of a device fail together, one message per channel names the device. Every grouping decision is kept here.",
+    "detailTitle": "Device incident #{{id}}",
+    "number": "#{{id}}",
+    "state": {
+      "open": "Collecting",
+      "growing": "Collecting, threshold reached",
+      "notified": "Notified",
+      "partially_recovered": "Partially recovered",
+      "recovered": "Recovered",
+      "released": "Released"
+    },
+    "kind": {
+      "probably_down": "Device probably down",
+      "multiple_problems": "Multiple problems",
+      "none": "Not decided yet"
+    },
+    "closeReason": {
+      "recovered": "all sensors recovered",
+      "below_threshold": "too few sensors: each sent individually",
+      "maintenance": "device in maintenance",
+      "no_members": "no failing sensors left",
+      "grouping_off": "grouping turned off: each sent individually"
+    },
+    "filter": {
+      "state": "State",
+      "active": "Active",
+      "closed": "Closed",
+      "all": "All",
+      "group": "Group"
+    },
+    "col": {
+      "id": "Incident",
+      "device": "Device",
+      "group": "Group",
+      "state": "State",
+      "kind": "Situation",
+      "sensors": "Sensors",
+      "opened": "Opened",
+      "notified": "Message",
+      "ack": "Acknowledged"
+    },
+    "sensorsCount": "{{failing}} of {{count}} failing",
+    "none": "No device incidents.",
+    "oneDevice": "Device: {{name}}",
+    "facts": {
+      "device": "Device",
+      "group": "Group",
+      "state": "State",
+      "kind": "Situation",
+      "opened": "Opened",
+      "decideAt": "Decision at",
+      "notifiedAt": "Message sent",
+      "updateSentAt": "Update sent (no longer answers)",
+      "partialSentAt": "Partial recovery sent",
+      "closedAt": "Closed",
+      "problemSince": "Problem since",
+      "joins": "New failing sensors",
+      "snapshot": "Settings when opened",
+      "channels": "Channels told",
+      "severity": "Severity"
+    },
+    "joinsUntil": "join silently until {{time}}",
+    "joinsNoLimit": "join silently (no time limit)",
+    "joinsCollecting": "join the collection",
+    "notAccepting": "no longer accepts new sensors",
+    "snapshotValue": "{{n}} sensors · window {{w}} · join limit {{a}}",
+    "channelsCount_one": "{{count}} channel",
+    "channelsCount_other": "{{count}} channels",
+    "collecting": "Collecting other failing sensors until {{time}}",
+    "members": "Sensors",
+    "member": {
+      "sensor": "Sensor",
+      "role": "Role",
+      "problem": "In the incident",
+      "now": "Now",
+      "since": "Since",
+      "recovered": "Recovered",
+      "ack": "Acknowledged"
+    },
+    "role": {
+      "held": "Held for the decision",
+      "immediate": "Sent at once",
+      "grouped": "In the grouped message",
+      "joined": "Joined silently",
+      "released": "Sent individually",
+      "left": "Left before the decision"
+    },
+    "deleted": "deleted",
+    "handedOver": "moved to incident #{{id}}",
+    "ackedViaIncident": "with the incident",
+    "yes": "yes",
+    "messages": "Messages and events",
+    "messagesSent_one": "{{count}} message sent",
+    "messagesSent_other": "{{count}} messages sent",
+    "noMessages": "No messages yet.",
+    "ack": "Acknowledge incident",
+    "unack": "Remove acknowledgement",
+    "ackTitle": "Acknowledge device incident #{{id}}",
+    "ackHint": "Acknowledges every sensor of the incident that is in a problem, also sensors that join later: no more problem, update, escalation or reminder messages. Recoveries are still sent.",
+    "ackComment": "Comment (optional)",
+    "acknowledged": "Acknowledged",
+    "banner": "Device incident #{{id}}: {{kind}} · {{failing}} of {{count}} sensors failing · {{state}}",
+    "bannerCollecting": "Device incident #{{id}}: collecting this device's failing sensors for one message",
+    "open": "Open",
+    "allOfDevice": "Device incidents of this device",
+    "covered": "Covered by device incident #{{id}}",
+    "coveredAck": "Covered by the incident acknowledgement (device incident #{{id}})",
+    "treeBadge": "Device incident #{{id}} · {{state}}",
+    "fromLink": "Opened from a notification: device incident #{{id}}",
+    "heldCount_one": "{{count}} sensor held for the decision",
+    "heldCount_other": "{{count}} sensors held for the decision"
+  },
+  "existing": {
+    "sensors_one": "{{count}} sensor",
+    "sensors_other": "{{count}} sensors",
+    "devices_one": "{{count}} device",
+    "devices_other": "{{count}} devices",
+    "messages_one": "{{count}} message",
+    "messages_other": "{{count}} messages",
+    "headline": "{{sensors}} on {{devices}} are already in a problem state this rule covers",
+    "explain": "The rule only notifies about status changes, so it will not send anything about these unless you choose so.",
+    "none": "No sensor this rule covers is in a problem state now.",
+    "checking": "Checking for existing problems…",
+    "byStatus": "By status: {{list}}",
+    "alreadyHandled_one": "{{count}} more already notified by this rule",
+    "alreadyHandled_other": "{{count}} more already notified by this rule",
+    "moreDevices_one": "+{{count}} more device",
+    "moreDevices_other": "+{{count}} more devices",
+    "choose": "What should happen with them?",
+    "optNone": "Do nothing (notify only new changes)",
+    "optSummary": "Send one summary message per channel",
+    "optSummaryHint": "No individual messages and no recovery messages follow for these sensors; new failures are notified as usual.",
+    "summaryCount": "{{messages}}: one to each of {{channels}}",
+    "optNotify": "Notify them as new problems",
+    "optNotifyHint": "Device grouping applies; escalations, reminders and recovery messages follow as usual.",
+    "perChannel": "{{channel}}: {{messages}}{{detail}}",
+    "deviceMessages_one": "{{count}} device message",
+    "deviceMessages_other": "{{count}} device messages",
+    "individualMessages_one": "{{count}} individual",
+    "individualMessages_other": "{{count}} individual",
+    "silentJoins_one": "{{count}} joins a device incident already sent",
+    "silentJoins_other": "{{count}} join device incidents already sent",
+    "alreadyNotified_one": "{{count}} already sent by another rule",
+    "alreadyNotified_other": "{{count}} already sent by another rule",
+    "deferred_one": "{{count}} in maintenance or flapping: sent when that ends",
+    "deferred_other": "{{count}} in maintenance or flapping: sent when that ends",
+    "acked_one": "{{count}} acknowledged: not sent",
+    "acked_other": "{{count}} acknowledged: not sent",
+    "floodBadge": "More than {{max}} messages to one channel: needs an extra confirmation",
+    "flood": "This sends {{messages}} to {{channel}} (more than {{max}}). Telegram allows about 20 messages a minute per chat.",
+    "floodTick": "Yes, send {{messages}}",
+    "continue": "Continue",
+    "enableOnly": "Enable rule",
+    "createdTitle": "Rule “{{name}}” created",
+    "enableTitle": "Enable rule “{{name}}”",
+    "confirmSummary": "Send the summary",
+    "confirmNotify_one": "Notify {{count}} sensor",
+    "confirmNotify_other": "Notify {{count}} sensors",
+    "confirmSummaryText": "{{messages}} will be sent: one summary to each of {{channels}}.",
+    "confirmNotifyText": "{{sensors}} will be notified as new problems: {{messages}} now.",
+    "changed": "The numbers changed since you looked; check them again.",
+    "toastSummary": "Summary sent to {{channels}}",
+    "toastFailed": "Summary could not be sent to {{channels}} (see the event log)",
+    "toastNotify": "{{sensors}} queued: {{messages}}",
+    "replayed": "Already done earlier — nothing sent again.",
+    "nothingLeft": "Nothing to send: no sensor of this rule is in a problem any more.",
+    "dashboardFilter": "Problems covered by alert rule #{{id}}",
+    "clearFilter": "Show all problems",
+    "escalation": "If not acknowledged within {{duration}}: {{messages}}",
+    "escalationMessages_one": "{{count}} escalation message",
+    "escalationMessages_other": "up to {{count}} escalation messages",
+    "updatedTitle": "Rule “{{name}}” saved"
+  },
   "credMode": {
     "label": "Credentials",
     "groupLabel": "{{kind}} credentials of this group",
@@ -5060,5 +5446,229 @@
     "edit": "Edit {{name}}",
     "delete": "Delete {{name}}",
     "testOne": "Test {{name}}"
+  },
+  "ruleScope": {
+    "modeAll": "All sensors",
+    "modeAllHint": "Every sensor, including ones added later.",
+    "modeSelected": "Selected sensors",
+    "modeSelectedHint": "Choose by type, group, device or specific sensors.",
+    "explain": "Sensor types narrow the chosen groups and devices: a sensor counts when it is of a chosen type and inside a chosen group or on a chosen device. With no group or device chosen, the types apply everywhere. Specific sensors are always included.",
+    "types": "Sensor types",
+    "typesHint": "Only the types that exist on your network are listed, with how many sensors each has.",
+    "groups": "Groups",
+    "groupsHint": "A group includes every group and device below it.",
+    "groupCovered": "(included)",
+    "searchGroups": "Search groups",
+    "devices": "Devices",
+    "searchDevices": "Search devices by name or address",
+    "specificSensors": "Specific sensors",
+    "specificHint": "Always included, whatever else is chosen.",
+    "searchSensors": "Search by device or sensor name",
+    "remove": "Remove {{name}}",
+    "clear": "Clear all",
+    "showAllChosen": "Show all {{count}}",
+    "showFewer": "Show fewer",
+    "noMatch": "Nothing matches the search.",
+    "nothingToPick": "Nothing to choose from yet.",
+    "showingOf": "Showing {{shown}} of {{count}}. Type to narrow the list.",
+    "appliesTo_one": "Applies to 1 sensor",
+    "appliesTo_other": "Applies to {{count}} sensors",
+    "showList": "Show sensors",
+    "hideList": "Hide sensors",
+    "previewList": "Sensors this rule applies to",
+    "andMore_one": "and 1 more",
+    "andMore_other": "and {{count}} more",
+    "emptyTitle": "This selection matches no sensors",
+    "emptyHint": "The rule will not send anything until a sensor matches. Add a type, group, device or sensor, or check that the chosen types exist in the chosen groups and devices.",
+    "confirmTitle": "Save a rule that matches no sensors?",
+    "confirmText": "No sensor matches this selection right now, so the rule will not send any notification. It starts working as soon as a matching sensor exists.",
+    "confirmSave": "Save anyway",
+    "confirmBack": "Back to the rule",
+    "matchesNothing": "Matches no sensors",
+    "count_one": "1 sensor",
+    "count_other": "{{count}} sensors",
+    "summary": {
+      "all": "All sensors",
+      "nothing": "No sensors chosen",
+      "types": "{{types}} sensors",
+      "typesIn": "{{types}} sensors in {{where}}",
+      "allIn": "All sensors in {{where}}",
+      "specific_one": "1 specific sensor",
+      "specific_other": "{{count}} specific sensors",
+      "plus": "{{filter}}, plus {{specific}}",
+      "moreTypes_one": "1 more type",
+      "moreTypes_other": "{{count}} more types",
+      "or": " or ",
+      "more_one": "1 more",
+      "more_other": "{{count}} more"
+    },
+    "noChoice": "Choose at least one sensor type, group, device or sensor, or switch to All sensors."
+  },
+  "sendLog": {
+    "title": "Send log",
+    "intro": "Every notification the system tried to send, and every time it decided not to send. Sent: the channel accepted the message; if it did not arrive, check the receiving side (spam folder, chat, mailbox). Failed: the system tried, and the channel refused or did not answer. Not sent: the system decided not to send, and says why.",
+    "outcome": {
+      "sent": "Sent",
+      "failed": "Failed",
+      "skipped": "Not sent"
+    },
+    "col": {
+      "time": "Time",
+      "outcome": "Result",
+      "channel": "Channel",
+      "rule": "Rule",
+      "target": "Device / sensor",
+      "what": "What",
+      "details": "Details",
+      "actions": "Actions"
+    },
+    "details": "Details",
+    "openDetails": "Show the details of the entry at {{time}}",
+    "sortBy": "Sort by {{name}}",
+    "removeFilter": "Remove this filter",
+    "filter": {
+      "outcome": "Result",
+      "range": "Time range",
+      "search": "Search",
+      "searchHint": "Channel, rule, device, sensor or error text",
+      "from": "From",
+      "to": "To",
+      "device": "Device: {{name}}",
+      "sensor": "Sensor: {{name}}"
+    },
+    "range": {
+      "1h": "Last hour",
+      "24h": "Last 24 hours",
+      "7d": "Last 7 days",
+      "custom": "Custom"
+    },
+    "total_one": "{{count}} entry",
+    "total_other": "{{count}} entries",
+    "fresh_one": "{{count}} new entry: show",
+    "fresh_other": "{{count}} new entries: show",
+    "emptyAll": "Nothing was sent or decided yet",
+    "emptyAllHint": "Entries appear here as soon as an alert rule fires or a channel is tested.",
+    "emptyFilter": "No entries for this filter",
+    "emptyFilterHint": "Nothing matches the filters in the chosen time range ({{range}}).",
+    "whatChange": "{{stage}}: {{from}} → {{to}}",
+    "whatTo": "{{stage}}: {{to}}",
+    "seconds": "{{n}} s",
+    "ms": "{{n}} ms",
+    "delivered": "Accepted by the channel",
+    "failedUnknown": "Failed",
+    "noReason": "Not sent",
+    "severity": "Severity",
+    "reasonLabel": "Why it was not sent",
+    "errorClassLabel": "What went wrong",
+    "errorLabel": "Error message",
+    "transport": "Answer from the target",
+    "duration": "Took",
+    "attempt": "Attempt",
+    "willRetry": "Will retry",
+    "incident": "Device incident",
+    "more": "More details",
+    "stage": {
+      "problem": "Problem",
+      "recovery": "Recovery",
+      "escalation": "Escalation",
+      "reminder": "Reminder",
+      "incident_problem": "Grouped device message",
+      "incident_summary": "Grouped device summary",
+      "incident_escalation": "Grouped device escalation",
+      "incident_reminder": "Grouped device reminder",
+      "incident_update": "Grouped device update",
+      "incident_partial_recovery": "Grouped device partial recovery",
+      "incident_recovery": "Grouped device recovery",
+      "test": "Test",
+      "existing_problems": "Summary of existing problems",
+      "discovery": "Discovery: new hosts",
+      "report": "Report",
+      "digest": "Daily syslog digest",
+      "ai_note": "AI note",
+      "backup_run_report": "Backup run report",
+      "backup_run_recovery": "Backup run recovery"
+    },
+    "reason": {
+      "no_matching_rule": "No alert rule covers this sensor",
+      "rule_disabled": "The rule is disabled",
+      "status_not_in_rule": "The rule does not notify this status",
+      "severity_filtered": "The rule does not notify this severity",
+      "not_in_rule_scope": "The sensor is no longer covered by the rule",
+      "rule_has_no_channels": "The rule has no channel for this step",
+      "acknowledged": "The problem was acknowledged",
+      "maintenance": "The device is in a maintenance window",
+      "flapping": "Held while the port is flapping",
+      "dependency_parent_down": "The parent device is down, so this sensor is unreachable",
+      "held_by_grouping": "Held while the device's alerts are grouped",
+      "joined_incident": "Already included in the device's grouped message",
+      "covered_by_incident": "The device's grouped recovery message covers it",
+      "dedupe_same_channel": "Another rule already sent this problem to this channel",
+      "already_attempted": "This message was already attempted on this channel",
+      "delay_not_elapsed_then_recovered": "It recovered before the rule's delay was over",
+      "problem_not_notified": "The problem itself was not sent, so neither is its recovery",
+      "channel_disabled": "The channel is disabled",
+      "channel_deleted": "The channel no longer exists",
+      "in_backup_run_report": "Included in its backup run's report"
+    },
+    "errorClass": {
+      "timeout": "No answer in time",
+      "dns": "The host name was not found",
+      "tls": "Secure connection (TLS) failed",
+      "connection_refused": "The target refused the connection",
+      "connection": "Network error",
+      "http_4xx": "The target rejected the request",
+      "http_5xx": "Error on the target's server",
+      "rate_limited": "Too many messages (rate limited)",
+      "auth": "Not authorized: check the token or password",
+      "smtp_rejected": "The mail server refused the message",
+      "egress_blocked": "Blocked by the outgoing address filter",
+      "not_configured": "Not configured: server, address or token missing",
+      "invalid_config": "Invalid channel settings",
+      "other": "Other error",
+      "unreachable": "The target cannot be reached (no route to the host or network)"
+    },
+    "lastSent": "Last sent {{time}}",
+    "lastFailed": "Last send failed {{time}}",
+    "showLog": "Log",
+    "showLogOf": "Show the send log of {{name}}",
+    "link": "Send log",
+    "linkTitle": "Notifications sent and not sent for {{name}}",
+    "run": {
+      "devices": "Devices in this report",
+      "devicesValue": "{{count}} of {{attempted}} in the run",
+      "reasons": "Why they failed",
+      "runId": "Backup run",
+      "reason": {
+        "auth_failed": "Authentication failed",
+        "connect_timeout": "No answer from the device",
+        "connect_refused": "Connection refused",
+        "host_key_changed": "Host key changed",
+        "prompt_timeout": "The device stopped answering during the backup",
+        "command_error": "The device rejected a backup command",
+        "too_large": "The configuration is too large",
+        "no_credentials": "No SSH credentials",
+        "no_driver": "No backup driver for this device type",
+        "internal": "Internal error",
+        "cancelled": "Cancelled",
+        "other": "Other error"
+      },
+      "more": "and {{n}} more"
+    }
+  },
+  "ruleTypeHint": {
+    "backup_one": "Configuration backup changes to Warning on the first failed attempt (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backup_other": "Configuration backup changes to Warning only after {{count}} failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupNoN": "Configuration backup changes to Warning only after several failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupWhere": "Where the number of attempts is set",
+    "missed": {
+      "config_backup": {
+        "warning": "Failed backups and configuration changes put this sensor in Warning.",
+        "down": "An SSH host-key change puts this sensor in Down."
+      }
+    },
+    "missedGeneric": "{{type}} problems put the sensor in {{status}}.",
+    "notNotified": "This rule does not notify on {{status}}.",
+    "add": "Also notify on {{status}}",
+    "backupRunReport": "Failures of the same backup run arrive as one report."
   }
 }

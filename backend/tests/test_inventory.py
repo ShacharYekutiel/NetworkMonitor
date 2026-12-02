@@ -21,6 +21,8 @@ GROUP_KEYS = {
     "ssh_credentials",  # [3]
     "event_noise",  # [if-noise] overrides
     "effective_event_noise",
+    "alert_grouping",  # [grouping] overrides
+    "effective_alert_grouping",
 }
 # [profiles] Group and Device gain the connection-profile keys (contract change, 1.6.0)
 PROFILE_KEYS = {
@@ -75,6 +77,9 @@ DEVICE_KEYS = {
     "newdev_excluded_ports",
     "event_noise",  # [if-noise] overrides
     "effective_event_noise",
+    "alert_grouping",  # [grouping] overrides
+    "effective_alert_grouping",
+    "active_device_incident",
 } | PROFILE_KEYS
 SENSOR_KEYS = {
     "id",
@@ -103,6 +108,8 @@ SENSOR_KEYS = {
     "severity_warning",
     "event_noise",  # [if-noise] overrides
     "effective_event_noise",
+    "device_incident_id",  # [grouping]
+    "pending_notification",
 }
 
 
@@ -462,6 +469,7 @@ async def test_tree(admin: httpx.AsyncClient) -> None:
         "last_check_at": None,
         "acknowledged": False,
         "impact": "critical",  # [1.3]
+        "pending_notification": None,  # [grouping]
     }
 
 

@@ -299,6 +299,21 @@ async def parent_hold_until(session: AsyncSession, device_id: int, t: Any) -> An
     return t + timedelta(seconds=ps.hold_s)
 
 
+async def parent_hold(session: AsyncSession, device_id: int, t: Any) -> tuple[Any, str | None]:
+    """`parent_hold_until` and the parent's name ([grouping] hold reason `dependency`)."""
+    from datetime import timedelta
+
+    from netmon.models import Device
+
+    device = await session.get(Device, device_id)
+    if device is None:
+        return None, None
+    ps = await parent_state(session, device)
+    if ps is None or ps.down or ps.hold_s <= 0:
+        return None, None
+    return t + timedelta(seconds=ps.hold_s), ps.name
+
+
 def unreachable_message(parent_name: str, message: str) -> str:
     return (UNREACHABLE_PREFIX.format(name=parent_name) + (message or ""))[:4000]
 

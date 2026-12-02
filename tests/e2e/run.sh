@@ -137,6 +137,12 @@ asyncio.run(main())
 EOF
   fi
   if [ -f "$WORK/p3/kdc/kdc.pid" ]; then kill "$(cat "$WORK/p3/kdc/kdc.pid")" 2>/dev/null || true; fi
+  # [grouping] outages of the 1.8.0 specs are iptables rules (comment netmon-e2e-grp); never leave one behind
+  if command -v iptables >/dev/null 2>&1; then
+    iptables -w -S OUTPUT 2>/dev/null | grep -- '--comment netmon-e2e-grp' | sed 's/^-A /-D /' \
+      | while read -r rule; do eval "iptables -w $rule" 2>/dev/null || true; done || true
+  fi
+  pkill -f "tests/sim/grouping_lab.py" 2>/dev/null || true
   rm -rf "$WORK"
   echo "e2e: logs in $LOGS (exit $rc)"
   exit $rc

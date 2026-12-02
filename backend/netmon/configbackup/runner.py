@@ -10,7 +10,9 @@ import asyncio
 import contextlib
 import itertools
 import logging
+import math
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -39,6 +41,33 @@ SENSOR_SYNC_S = 3600.0
 LAST_SCHEDULE_KEY = "config_backup_last_schedule_at"
 PRIORITY = {"manual": 0, "event": 1, "retry": 1, "schedule": 2}
 LAST_MATCHED_EVERY = timedelta(minutes=1)
+RUN_GRACE_S = 300.0  # [backup-report] slack after the last attempt's timeout
+RUN_TRIGGERS = ("schedule", "manual")
+RUN_HOLD_SLACK_S = 60.0  # held rows fall due this long after the run's deadline
+
+
+@dataclass
+class BackupRun:
+    """[backup-report] One run: a scheduled pass, or a manual run over several devices. Its
+    failures / recoveries are reported in one message per (rule, channel) when every device of
+    the run had its first attempt, at the latest at `deadline`."""
+
+    id: int
+    kind: str
+    deadline: datetime
+    pending: set[int] = field(default_factory=set)
+    attempted: int = 0
+    failed: int = 0
+
+
+def run_deadline(
+    now: datetime, last_due: datetime, n: int, concurrency: int, timeout_s: float
+) -> datetime:
+    """Pure: the latest time a run holds its report: the later of the last device's due time
+    and the time the queue needs at full concurrency (ceil(n / concurrency) x timeout), plus
+    one attempt timeout and RUN_GRACE_S."""
+    busy = now + timedelta(seconds=math.ceil(n / max(1, concurrency)) * timeout_s)
+    return max(last_due, busy) + timedelta(seconds=timeout_s + RUN_GRACE_S)
 
 
 def next_daily(now: datetime, hhmm: str, tz: str | None) -> datetime:
@@ -97,6 +126,8 @@ class ConfigBackupRunner:
         # SENSOR_SYNC_S a 0.0 never looked old enough and new devices got no sensor
         self._last_sensor_sync = float("-inf")
         self._pending_schedule_now = False
+        self._runs: dict[int, BackupRun] = {}  # [backup-report] open runs
+        self._run_of: dict[int, int] = {}  # device -> its open run
 
     # ================================================================ component interface
     async def start(self, snapshot: dict[str, bool]) -> None:
@@ -142,6 +173,7 @@ class ConfigBackupRunner:
             with contextlib.suppress(Exception):
                 await self.rt.event_sensors.reload()  # config_backup trigger rules
         await self.sync_sensors(recompute=True)
+        await self._end_stale_runs()
         self._tasks = [
             asyncio.create_task(self._dispatch_loop(), name="netmon-configbackup-dispatch"),
             asyncio.create_task(self._worker_loop(), name="netmon-configbackup-worker"),
@@ -164,6 +196,8 @@ class ConfigBackupRunner:
         self._sched_due.clear()
         self._event_due.clear()
         self._persist_due.clear()
+        self._runs.clear()  # open runs end at their deadline (held rows) or at the next start
+        self._run_of.clear()
         while not self._queue.empty():
             self._queue.get_nowait()
 
@@ -202,6 +236,132 @@ class ConfigBackupRunner:
 
     def is_running(self, device_id: int) -> bool:
         return device_id in self._running
+
+    # ---------------------------------------------------------------- [backup-report] runs
+    def run_for(self, device_id: int) -> tuple[int, datetime] | None:
+        """The open run of a device: (run id, hold until), else None. Held rows fall due
+        RUN_HOLD_SLACK_S after the deadline, so the runner ends the run (and releases them with
+        its final counts) first; the slack only matters when no runner releases them."""
+        rid = self._run_of.get(device_id)
+        run = self._runs.get(rid) if rid is not None else None
+        if run is None:
+            return None
+        return run.id, run.deadline + timedelta(seconds=RUN_HOLD_SLACK_S)
+
+    def _report_on(self) -> bool:
+        return bool(self.cfg.get("config_backup_run_report", True)) and self.rt.alerts is not None
+
+    async def start_run(
+        self, kind: str, dues: dict[int, datetime], now: datetime
+    ) -> BackupRun | None:
+        """Open a run over the devices (2 or more not already in an open run)."""
+        ids = sorted(d for d in dues if d not in self._run_of)
+        if len(ids) < 2 or not self.enabled or not self._report_on():
+            return None
+        deadline = run_deadline(
+            now,
+            max(dues[d] for d in ids),
+            len(ids),
+            int(self.cfg.get("config_backup_concurrency", 4)),
+            float(self.cfg.get("config_backup_timeout_s", 120)),
+        )
+        try:
+            async with self.rt.sessionmaker() as session:
+                rid = (
+                    await session.execute(
+                        text(
+                            "INSERT INTO config_backup_runs (kind, started_at, deadline, "
+                            "device_count) VALUES (:k, :s, :d, :n) RETURNING id"
+                        ),
+                        {"k": kind, "s": now, "d": deadline, "n": len(ids)},
+                    )
+                ).scalar_one()
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 - the devices are then reported one by one
+            log.warning("Cannot open a config backup run: %s", exc)
+            return None
+        run = BackupRun(int(rid), kind, deadline, set(ids))
+        self._runs[run.id] = run
+        for d in ids:
+            self._run_of[d] = run.id
+        self._wake.set()
+        return run
+
+    async def start_manual(self, device_ids: list[int]) -> tuple[int, list[int]]:
+        """A manual run over several devices: one report (run_now for one device: none).
+        Devices whose backup is running right now are in the run too: their follow-up attempt
+        (merged by run_now) is the one the run waits for."""
+        if len(device_ids) > 1:
+            now = self.rt.clock.now()
+            await self.start_run("manual", dict.fromkeys(device_ids, now), now)
+        return self.run_now(device_ids, "manual")
+
+    async def _attempted(self, device_id: int, trigger: str, failed: bool) -> None:
+        rid = self._run_of.get(device_id)
+        run = self._runs.get(rid) if rid is not None else None
+        if run is None or trigger not in RUN_TRIGGERS or device_id not in run.pending:
+            return
+        if self._rerun.get(device_id) in RUN_TRIGGERS:
+            return  # a follow-up attempt is queued (pressed again meanwhile): the run waits for it
+        run.pending.discard(device_id)
+        run.attempted += 1
+        run.failed += int(failed)
+        if not run.pending:
+            await self._end_run(run)
+
+    async def _end_run(self, run: BackupRun) -> None:
+        """Release the run's held notifications (one pass of the engine aggregates them)."""
+        self._runs.pop(run.id, None)
+        for d in [d for d, r in self._run_of.items() if r == run.id]:
+            del self._run_of[d]
+        now = self.rt.clock.now()
+        try:
+            async with self.rt.sessionmaker() as session:
+                await session.execute(
+                    text(
+                        "UPDATE config_backup_runs SET ended_at = :now, attempted = :a, "
+                        "failed = :f WHERE id = :i AND ended_at IS NULL"
+                    ),
+                    {"now": now, "a": run.attempted, "f": run.failed, "i": run.id},
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Cannot close config backup run %s: %s", run.id, exc)
+        if self.rt.alerts is not None:
+            await self.rt.alerts.release_backup_run(run.id)
+
+    async def _end_due_runs(self, now: datetime) -> None:
+        for run in [r for r in self._runs.values() if r.deadline <= now]:
+            log.warning(
+                "Config backup run %s reached its deadline with %d device(s) not attempted",
+                run.id,
+                len(run.pending),
+            )
+            await self._end_run(run)
+
+    async def _end_stale_runs(self) -> None:
+        """Startup: runs of a previous process are ended at once (their remaining devices
+        are not attempted any more); their held notifications are released now."""
+        try:
+            async with self.rt.sessionmaker() as session:
+                ids = list(
+                    (
+                        await session.execute(
+                            text(
+                                "UPDATE config_backup_runs SET ended_at = :now "
+                                "WHERE ended_at IS NULL RETURNING id"
+                            ),
+                            {"now": self.rt.clock.now()},
+                        )
+                    ).scalars()
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Cannot end interrupted config backup runs: %s", exc)
+            return
+        for rid in ids:
+            if self.rt.alerts is not None:
+                await self.rt.alerts.release_backup_run(int(rid))
 
     def trigger(self, device_id: int, rule_ids: list[int] | None = None) -> None:
         """A config-change syslog/trap rule matched (sync; called from the ingest pipeline):
@@ -268,6 +428,8 @@ class ConfigBackupRunner:
         ):
             self._pending_schedule_now = False
             await self.schedule_pass(now)
+        if self._runs:  # [backup-report] runs past their deadline report now
+            await self._end_due_runs(now)
         if self._persist_due:
             await self._write_next_due()
         for did, due in list(self._event_due.items()):
@@ -283,6 +445,7 @@ class ConfigBackupRunner:
         if time.monotonic() - self._last_sensor_sync > SENSOR_SYNC_S:
             await self.sync_sensors()
         dues = [d for d in self._event_due.values()] + [d for d, _ in self._sched_due.values()]
+        dues += [r.deadline for r in self._runs.values()]
         if self.next_schedule_at is not None:
             dues.append(self.next_schedule_at)
         timeout = MAX_WAIT_S
@@ -338,6 +501,7 @@ class ConfigBackupRunner:
                 )
             await session.commit()
         log.info("Config backup schedule: %d device(s) queued", len(dues))
+        await self.start_run("schedule", dues, now)  # [backup-report]
         self._wake.set()
         return len(dues)
 
@@ -360,11 +524,15 @@ class ConfigBackupRunner:
         try:
             if trigger == "event":
                 self._last_event_run[device_id] = self.rt.clock.now()
-            await self.attempt(device_id, trigger)
+            row = await self.attempt(device_id, trigger)
+            failed = bool(row and row.get("last_result") == "failed")
+            await self._attempted(device_id, trigger, failed)  # [backup-report]
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Config backup of device %s failed", device_id)
+            with contextlib.suppress(Exception):
+                await self._attempted(device_id, trigger, True)
         finally:
             sem.release()
             self._running.pop(device_id, None)
@@ -706,7 +874,7 @@ class ConfigBackupRunner:
             inc_failures=result == "failed",
         )
         failures = int((row or {}).get("consecutive_failures") or 0)
-        threshold = int(self.cfg.get("config_backup_fail_threshold", 2))
+        threshold = int(self.cfg.get("config_backup_fail_threshold", 1))
         es = self.rt.event_sensors
         if (
             result == "failed"
@@ -721,7 +889,7 @@ class ConfigBackupRunner:
                 source="backup_failed",
                 key="",
                 status="warning",
-                message=f"Configuration backup failed {failures} times: {code}: {message}"[:500],
+                message=failed_message(failures, code, message),
             )
         self._broadcast_status(c, row)
         return row
@@ -851,6 +1019,13 @@ class ConfigBackupRunner:
             c.status = row
         self._broadcast(c, running=False)
         self.rt.config_changed("config_backup", c.id, "updated")
+
+
+def failed_message(failures: int, code: str, message: str) -> str:
+    """The `backup_failed` condition text (frozen into the status-change event, so the alert
+    names the failure that changed the status)."""
+    times = "" if failures <= 1 else f" {failures} times in a row"
+    return f"Configuration backup failed{times}: {code}: {message}"[:500]
 
 
 def _reason_text(reason: str) -> str:

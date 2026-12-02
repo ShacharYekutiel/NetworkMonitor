@@ -214,12 +214,20 @@ test('Device page: right click a sensor row opens the sensor menu; Pause works; 
   await loginViaApi(page, undefined, `/devices/${dev.id}?tab=sensors`);
   const row = page.getByTestId('sensor-table').getByRole('row').filter({ has: page.getByRole('link', { name: s.name }) });
   await expect(row).toBeVisible();
+  // [grouping] the device page is taller since 1.8.0 (Alert grouping card): the row can sit at the bottom
+  // edge. Playwright's scroll-before-click lands its scroll event after the menu opened, and the menu
+  // (rightly) closes on scroll: scroll first and let the scroll event pass, then right click.
+  const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await row.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await settle();
   await row.getByRole('cell').nth(3).click({ button: 'right' });
   await expect(menu(page)).toHaveAttribute('aria-label', `Sensor ${s.name}`);
   await menu(page).getByRole('menuitem', { name: 'Pause', exact: true }).click();
   await expect.poll(async () => (await admin.get(`/api/sensors/${s.id}`)).enabled).toBe(false);
   await admin.patch(`/api/sensors/${s.id}`, { enabled: true });
   // the device header has the device menu
+  await page.getByTestId('device-title').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await settle();
   await page.getByTestId('device-title').click({ button: 'right' });
   await expect(menu(page)).toHaveAttribute('aria-label', `Device ${dev.name}`);
   await page.keyboard.press('Escape');
@@ -234,19 +242,14 @@ test('Device page: right click a sensor row opens the sensor menu; Pause works; 
 });
 
 test('Home: right click a map node opens its menu', async ({ page }) => {
-  // The menu needs the group tree (GET /api/tree): until it is loaded a right click keeps the browser's own menu
-  // (TreeContextMenu: "not known yet"). With ~80 devices the map can be drawn first, and the click came too early
-  // (seen in the 1.6.0 full run). Wait for the tree as a user's click would land after it.
-  const treeLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/tree' && r.ok());
+  // The menu needs the group tree (GET /api/tree), which can answer after the map is drawn (a long tree):
+  // a right click before that opens the menu once the tree is in, never the browser's own menu. No wait for
+  // the tree here on purpose (the click usually lands before it in a full run).
   await loginViaApi(page, undefined, '/');
-  await treeLoaded;
   const node = page.locator('a[data-node]').first();
   await expect(node).toBeVisible();
-  // the response is in; React Query stores it a moment later (a right click before that is a no-op)
-  await expect(async () => {
-    await node.click({ button: 'right' });
-    await expect(menu(page)).toBeVisible({ timeout: 1000 });
-  }).toPass({ timeout: 15_000 });
+  await node.click({ button: 'right' });
+  await expect(menu(page)).toBeVisible();
   await expect(menu(page).getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);

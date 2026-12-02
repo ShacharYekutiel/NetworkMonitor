@@ -7,7 +7,6 @@ import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../../api/endpoints';
 import {
-  NOISE_MODES,
   type EffectiveEventNoise,
   type EventNoiseOverride,
   type NoiseMode,
@@ -22,14 +21,21 @@ import {
   noiseFormFrom,
   noiseFormToInput,
   type BulkNoiseForm,
-  type KeepMode,
   type NoiseForm,
   type NoiseKey,
   type NoiseLevel,
   type ValueChoice,
 } from '../../lib/noiseOverride';
 import { useToast } from '../toast';
-import { Button, Card, ErrorBox, Field, Input, Modal, Select, TAG, TAG_TONE, cx } from '../ui';
+import { Button, ErrorBox, Field, Input, Modal, Select, TAG, TAG_TONE, cx } from '../ui';
+import {
+  OverrideCard,
+  OverrideFieldset,
+  OverrideModeSelect,
+  inheritPlaceholder,
+  sourceText,
+  type OverrideCardRow,
+} from '../InheritedOverride';
 
 /** "On" / "Off" / "3" / "120 s" */
 function valueText(t: TFunction, key: NoiseKey, value: boolean | number): string {
@@ -39,20 +45,7 @@ function valueText(t: TFunction, key: NoiseKey, value: boolean | number): string
   return String(value);
 }
 
-/** "set on this sensor" / "from device “sw-1”" / "global setting" */
-export function sourceText(
-  t: TFunction,
-  r: NoiseResolved<boolean | number>,
-  self: NoiseLevel,
-  selfId?: number,
-): string {
-  if (r.source === 'global') return t('noiseOv.source.global');
-  if (r.source === self && (selfId === undefined || r.source_id === selfId))
-    return t(`noiseOv.source.self.${self}`);
-  // isolated (FSI … PDI): a Latin name inside Hebrew quotes keeps the quotes in place
-  const name = `\u2068${r.source_name ?? `#${r.source_id}`}\u2069`;
-  return t(`noiseOv.source.${r.source}`, { name });
-}
+export { sourceText };
 
 const KEY_LABEL: Record<NoiseKey, string> = {
   debounce: 'noiseOv.key.debounce',
@@ -76,33 +69,7 @@ function nowHint(
   });
 }
 
-function ModeSelect({
-  value,
-  onChange,
-  testId,
-  keep,
-}: {
-  value: KeepMode;
-  onChange: (v: KeepMode) => void;
-  testId?: string;
-  keep?: boolean;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Select
-      value={value}
-      data-testid={testId}
-      onChange={(e) => onChange(e.target.value as KeepMode)}
-    >
-      {keep && <option value="keep">{t('noiseOv.bulk.leave')}</option>}
-      {NOISE_MODES.map((m) => (
-        <option key={m} value={m}>
-          {t(`noiseOv.mode.${m}`)}
-        </option>
-      ))}
-    </Select>
-  );
-}
+const ModeSelect = OverrideModeSelect;
 
 /**
  * The editor (sensor / device / group form). `effective` is what applies to the SAVED item: the
@@ -125,80 +92,78 @@ export function NoiseOverrideFields({
 }) {
   const { t } = useTranslation();
   const err = noiseFormErrors(value);
+  // the placeholder shows the inherited value only while this level does not decide it
   const inherited = (key: 'debounce_polls' | 'debounce_min_s') => {
     const r = effective?.[key];
-    // the placeholder shows the inherited value only while this level does not decide it
-    if (!r || (r.source === level && (selfId === undefined || r.source_id === selfId)))
-      return t('noiseOv.mode.inherit');
-    return t('noiseOv.inheritValue', { value: valueText(t, key, r.value) });
+    return inheritPlaceholder(t, r, level, selfId, r ? valueText(t, key, r.value) : '');
   };
   return (
-    <fieldset className="rounded-lg border border-line px-4 py-3.5" data-testid={testId}>
-      <legend className="px-1 text-xs font-semibold text-ink-muted">{t('noiseOv.title')}</legend>
-      <p className="mb-3 mt-0 text-xs text-ink-muted">{t(`noiseOv.intro.${level}`)}</p>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label={t('noise.debounce')} hint={nowHint(t, effective, 'debounce', level, selfId)}>
-          <ModeSelect
-            testId={`${testId}-debounce`}
-            value={value.debounce}
-            onChange={(v) => onChange({ ...value, debounce: v as NoiseMode })}
-          />
-        </Field>
-        <Field label={t('noise.flap')} hint={nowHint(t, effective, 'flap', level, selfId)}>
-          <ModeSelect
-            testId={`${testId}-flap`}
-            value={value.flap}
-            onChange={(v) => onChange({ ...value, flap: v as NoiseMode })}
-          />
-        </Field>
-        {value.debounce !== 'off' && (
-          <>
-            <Field
-              label={t('noise.polls')}
-              hint={
-                err.polls ? (
-                  <span className="text-status-down">{t('noise.pollsErr')}</span>
-                ) : (
-                  t('noiseOv.valueHint')
-                )
-              }
-            >
-              <Input
-                type="number"
-                min={1}
-                max={10}
-                dir="ltr"
-                data-testid={`${testId}-polls`}
-                value={value.polls}
-                placeholder={inherited('debounce_polls')}
-                onChange={(e) => onChange({ ...value, polls: e.target.value })}
-              />
-            </Field>
-            <Field
-              label={t('noise.minS')}
-              hint={
-                err.minS ? (
-                  <span className="text-status-down">{t('noise.minSErr')}</span>
-                ) : (
-                  t('noiseOv.valueHint')
-                )
-              }
-            >
-              <Input
-                type="number"
-                min={0}
-                max={3600}
-                dir="ltr"
-                data-testid={`${testId}-min-s`}
-                value={value.minS}
-                placeholder={inherited('debounce_min_s')}
-                onChange={(e) => onChange({ ...value, minS: e.target.value })}
-              />
-            </Field>
-          </>
-        )}
-      </div>
-    </fieldset>
+    <OverrideFieldset
+      title={t('noiseOv.title')}
+      intro={t(`noiseOv.intro.${level}`)}
+      testId={testId}
+    >
+      <Field label={t('noise.debounce')} hint={nowHint(t, effective, 'debounce', level, selfId)}>
+        <ModeSelect
+          testId={`${testId}-debounce`}
+          value={value.debounce}
+          onChange={(v) => onChange({ ...value, debounce: v as NoiseMode })}
+        />
+      </Field>
+      <Field label={t('noise.flap')} hint={nowHint(t, effective, 'flap', level, selfId)}>
+        <ModeSelect
+          testId={`${testId}-flap`}
+          value={value.flap}
+          onChange={(v) => onChange({ ...value, flap: v as NoiseMode })}
+        />
+      </Field>
+      {value.debounce !== 'off' && (
+        <>
+          <Field
+            label={t('noise.polls')}
+            hint={
+              err.polls ? (
+                <span className="text-status-down">{t('noise.pollsErr')}</span>
+              ) : (
+                t('noiseOv.valueHint')
+              )
+            }
+          >
+            <Input
+              type="number"
+              min={1}
+              max={10}
+              dir="ltr"
+              data-testid={`${testId}-polls`}
+              value={value.polls}
+              placeholder={inherited('debounce_polls')}
+              onChange={(e) => onChange({ ...value, polls: e.target.value })}
+            />
+          </Field>
+          <Field
+            label={t('noise.minS')}
+            hint={
+              err.minS ? (
+                <span className="text-status-down">{t('noise.minSErr')}</span>
+              ) : (
+                t('noiseOv.valueHint')
+              )
+            }
+          >
+            <Input
+              type="number"
+              min={0}
+              max={3600}
+              dir="ltr"
+              data-testid={`${testId}-min-s`}
+              value={value.minS}
+              placeholder={inherited('debounce_min_s')}
+              onChange={(e) => onChange({ ...value, minS: e.target.value })}
+            />
+          </Field>
+        </>
+      )}
+    </OverrideFieldset>
   );
 }
 
@@ -220,51 +185,32 @@ export function NoiseOverrideCard({
   const { t } = useTranslation();
   const decided = decidedByOverride(effective);
   if (!effective || !decided.length) return null;
+  const rows: OverrideCardRow[] = (
+    ['debounce', 'flap', 'debounce_polls', 'debounce_min_s'] as NoiseKey[]
+  )
+    .filter((k) => k === 'debounce' || k === 'flap' || decided.some((d) => d.key === k))
+    .map((k) => {
+      const r = effective[k] as NoiseResolved<boolean | number>;
+      return {
+        key: k,
+        label: t(KEY_LABEL[k]),
+        value: valueText(t, k, r.value),
+        resolved: r,
+        off: r.value === false,
+      };
+    });
   return (
-    <Card
+    <OverrideCard
       title={t('noiseOv.cardTitle')}
-      actions={
-        onEdit && (
-          <Button size="sm" onClick={onEdit} data-testid="noise-override-edit">
-            {t('noiseOv.edit')}
-          </Button>
-        )
-      }
-    >
-      <div data-testid="noise-override-card" className="space-y-2">
-        <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-[18px] gap-y-2 text-[14px]">
-          {(['debounce', 'flap', 'debounce_polls', 'debounce_min_s'] as NoiseKey[])
-            .filter((k) => k === 'debounce' || k === 'flap' || decided.some((d) => d.key === k))
-            .map((k) => {
-              const r = effective[k] as NoiseResolved<boolean | number>;
-              const own = r.source !== 'global';
-              return (
-                <div key={k} className="contents" data-testid={`noise-override-${k}`}>
-                  <dt className="text-ink-muted">{t(KEY_LABEL[k])}</dt>
-                  <dd className="m-0 min-w-0 text-end">
-                    <span
-                      className={cx(
-                        TAG,
-                        own
-                          ? r.value === false
-                            ? TAG_TONE.warning
-                            : TAG_TONE.accent
-                          : TAG_TONE.neutral,
-                      )}
-                    >
-                      {valueText(t, k, r.value)}
-                    </span>{' '}
-                    <span className="text-xs text-ink-muted">
-                      <bdi>{sourceText(t, r, level, selfId)}</bdi>
-                    </span>
-                  </dd>
-                </div>
-              );
-            })}
-        </dl>
-        <p className="m-0 text-xs text-ink-subtle">{t('noiseOv.cardHint')}</p>
-      </div>
-    </Card>
+      rows={rows}
+      level={level}
+      selfId={selfId}
+      hint={t('noiseOv.cardHint')}
+      onEdit={onEdit}
+      testId="noise-override-card"
+      rowTestId="noise-override"
+      editTestId="noise-override-edit"
+    />
   );
 }
 

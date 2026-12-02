@@ -266,7 +266,10 @@ async def test_host_key_change_and_failures(
     assert (await status(admin, did))["last_result"] == "unchanged"
     assert (await admin.delete(f"/api/devices/{did}/config/host-key")).status_code == 204
     assert (await status(admin, did))["host_key"] is None
-    # consecutive failures -> backup_failed condition (threshold 2), removed by a success
+    # consecutive failures -> backup_failed condition (threshold set to 2; the 1.8.0 default
+    # is 1, see test_backup_run_report), removed by a success
+    r = await admin.put("/api/settings", json={"config_backup_fail_threshold": 2})
+    assert r.status_code == 200
     await admin.patch(f"/api/devices/{did}", json={"ssh_credentials": {"password": "bad"}})
     await rt.configbackup.attempt(did, "manual")
     assert (await sensor(admin, did))["status"] == "up"

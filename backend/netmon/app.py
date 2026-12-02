@@ -19,6 +19,7 @@ from netmon import __version__
 from netmon.api import (  # [3]
     alerting,
     assistant_chat,  # [3b] ask / conversations (developer B)
+    assistant_export,  # [1.8.0] assistant tables as Excel / CSV files
     assistant_features,  # [3b] AI features (developer C)
     assistant_settings,  # [3b]
     audit,
@@ -27,6 +28,7 @@ from netmon.api import (  # [3]
     configbackup,
     conn_profiles,  # [profiles]
     dashboard,
+    device_incidents,  # [grouping]
     devices,
     discovery,
     events,
@@ -51,6 +53,9 @@ from netmon.api import (  # [3]
     tokens,
     topology,
     ws,
+)
+from netmon.api import (
+    notification_log as notification_log_api,  # [notif-log]
 )
 from netmon.api import settings as settings_api
 from netmon.api.errors import error_response, install_error_handlers
@@ -237,8 +242,10 @@ def create_app(
         devices.router,
         sensors.router,
         events.router,
+        device_incidents.router,  # [grouping]
         dashboard.router,
         alerting.router,
+        notification_log_api.router,  # [notif-log]
         settings_api.router,
         discovery.router,
         conn_profiles.router,  # [profiles] admin only
@@ -258,6 +265,7 @@ def create_app(
         kiosk.router,  # [3]
         chatack.router,  # [3]
         assistant_chat.router,  # [3b]
+        assistant_export.router,  # [1.8.0]
         assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
         assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
         timeline.router,

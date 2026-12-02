@@ -14,6 +14,7 @@ from netmon.services.serialize import event_out, page
 from netmon.services.status import load_inventory
 
 router = APIRouter()
+HOLD_REASONS = ("rule_delay", "dependency", "grouping_window", "maintenance", "flapping")
 
 
 def _dt(value: str, loc: str) -> datetime:
@@ -39,8 +40,18 @@ async def list_events_impl(
     severity: str | None = None,
     sort: str | None = None,
     noise: str | None = None,
+    incident_id: int | None = None,
+    hold_reason: str | None = None,
 ) -> dict:
     stmt = select(Event)
+    if incident_id is not None:  # [grouping]
+        stmt = stmt.where(Event.incident_id == incident_id)
+    if hold_reason is not None:
+        if hold_reason not in HOLD_REASONS:
+            raise validation_error(
+                ["query", "hold_reason"], f"must be one of {', '.join(HOLD_REASONS)}"
+            )
+        stmt = stmt.where(Event.hold_reason == hold_reason)
     # [if-noise] "hide" (default): rows of debounced / flapping changes (and changes still in
     # their debounce hold) are left out; "include": every row; "only": just those rows
     if noise in (None, "hide"):
@@ -96,6 +107,8 @@ async def list_events(
     severity: str | None = None,
     sort: str | None = Query(default=None, pattern="^(time|severity)$"),
     noise: str | None = Query(default=None, pattern="^(hide|include|only)$"),
+    incident_id: int | None = None,  # [grouping]
+    hold_reason: str | None = None,
 ) -> dict:
     return await list_events_impl(
         session,
@@ -111,6 +124,8 @@ async def list_events(
         severity=severity,
         sort=sort,
         noise=noise,
+        incident_id=incident_id,
+        hold_reason=hold_reason,
     )
 
 
