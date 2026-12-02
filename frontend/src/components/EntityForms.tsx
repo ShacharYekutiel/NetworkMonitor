@@ -43,6 +43,7 @@ import {
   Select,
   Textarea,
 } from './ui';
+import { useInfraKindField } from './infra/server/InfraKindField';
 
 export function GroupSelect({
   value,
@@ -273,6 +274,7 @@ export function DeviceFormModal({
   const srcList = parseList(sources);
   const srcErr = srcList.length > 16 || srcList.some((x) => !isIp(x));
   const deviceName = useDeviceNames();
+  const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
 
   useEffect(() => {
     if (!open) return;
@@ -333,7 +335,7 @@ export function DeviceFormModal({
     // [3] SSH credentials / backup mode / driver: sent only when set or changed
     // [profiles] SNMP / SSH: a kind is sent only when the user changed it
     if (!creds.valid) return;
-    Object.assign(body, creds.patch());
+    Object.assign(body, creds.patch(), infraKind.patch());
     if (backupMode !== (device?.config_backup ?? 'auto')) body.config_backup = backupMode;
     if ((driver || null) !== (device?.config_backup_driver ?? null))
       body.config_backup_driver = driver || null;
@@ -393,6 +395,7 @@ export function DeviceFormModal({
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
+          {infraKind.node}
           <div className="sm:col-span-2">
             <Checkbox label={t('devices.enabled')} checked={enabled} onChange={setEnabled} />
           </div>

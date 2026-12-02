@@ -1,0 +1,186 @@
+// [infra-F0] Infrastructure foundations: the types and endpoints the device's server page uses
+// (docs/api.md § [infra-F0]). Paths and fields as the contract; nothing invented.
+import { api } from './client';
+import type { L10n } from './dashboards';
+import type { Status } from './types';
+
+export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
+export type InfraKind = (typeof INFRA_KINDS)[number];
+/** The area toggles; a template's `requires.feature` names one of them. */
+export const INFRA_AREAS = [
+  'infra_servers',
+  'infra_virtualization',
+  'infra_storage',
+  'infra_hardware',
+  'infra_applications',
+] as const;
+export type InfraArea = (typeof INFRA_AREAS)[number];
+
+/** `Device.infra_kind` (api.md § [infra-F0] Type changes); the shared `Device` type is not widened. */
+export function deviceInfraKind(d: object): InfraKind | null {
+  const k = (d as { infra_kind?: unknown }).infra_kind;
+  return typeof k === 'string' && (INFRA_KINDS as readonly string[]).includes(k) ? (k as InfraKind) : null;
+}
+
+export type QueryStatus = 'ok' | 'denied' | 'not_present' | 'unsupported_version' | 'timeout' | 'error';
+export type VersionStatus = 'supported' | 'best_effort' | 'newer' | 'unknown';
+
+export type Binding = {
+  id: number;
+  device_id: number;
+  template_id: string;
+  template_name: L10n;
+  template_version: number;
+  template_source: 'builtin' | 'user';
+  instance_key: string;
+  params: Record<string, unknown>;
+  state: 'active' | 'paused';
+  feature_on: boolean;
+  detected_version: string | null;
+  detected_facts: Record<string, string> | null;
+  detected_at: string | null;
+  version_status: VersionStatus | null;
+  queries: {
+    id: string;
+    kind: string;
+    variant: number | null;
+    supported: boolean;
+    verified: boolean;
+    last_status: QueryStatus | null;
+    last_message: string | null;
+  }[];
+  upgrade_available: number | null;
+  sensor_count: number;
+  set_count: number;
+  view_ids: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type BindingPreview = {
+  template_id: string;
+  template_version: number;
+  params: Record<string, unknown>;
+  detected_version: string | null;
+  version_status: Binding['version_status'];
+  infra_kind_change: { from: InfraKind | null; to: InfraKind } | null;
+  queries: {
+    id: string;
+    kind: string;
+    variant: number | null;
+    status: QueryStatus;
+    message: string | null;
+    right_to_grant: string | null;
+    rows: number;
+  }[];
+  sensors: { key: string; name: string; channels: string[] }[];
+  sets: {
+    set: string;
+    matching: number;
+    with_sensor: number;
+    capped: number;
+    rows_only: number;
+    sample: { key: string; label: string; will_monitor: boolean }[];
+  }[];
+  views: string[];
+  dashboards: string[];
+  collection_status_sensor: boolean;
+  warnings: string[];
+};
+
+export type UpgradePreview = {
+  binding_id: number;
+  from_version: number;
+  to_version: number;
+  digest: string;
+  only_adds: boolean;
+  queries_changed: { id: string; change: 'added' | 'removed' | 'changed' }[];
+  sensors_added: string[];
+  sensors_unfed: string[];
+  thresholds_changed: {
+    sensor: string;
+    channel: string;
+    from: Record<string, number | null>;
+    to: Record<string, number | null>;
+    user_edited: boolean;
+  }[];
+  sets_added: string[];
+  sets_changed: string[];
+  views_changed: string[];
+  dashboards_changed: string[];
+};
+
+export type ViewColumn = { field: string; title: L10n; address: boolean };
+export type ViewPage = {
+  binding_id: number | null;
+  template: string;
+  view: string;
+  title: L10n;
+  columns: ViewColumn[];
+  rows: {
+    instance_id: number;
+    device_id: number;
+    cells: Record<string, string | number | boolean | null>;
+    status: Status | null;
+    since: string | null;
+  }[];
+  total: number;
+  capped: boolean;
+  next_cursor: string | null;
+  prev_cursor: string | null;
+};
+
+export type CollectionState = {
+  device_id: number;
+  source: string;
+  state: 'ok' | 'failed' | 'backoff' | 'disabled';
+  last_success_at: string | null;
+  last_attempt_at: string | null;
+  error_step: string | null;
+  error_class: string | null;
+  error: string | null;
+  backoff_until: string | null;
+  credential: string | null;
+};
+
+/** Template list items: the [infra-F0] additions (`GET /api/device-templates`). */
+export type TemplateListInfra = {
+  id: string;
+  name: L10n | string;
+  schema?: 1 | 2;
+  requires?: { feature?: string } | null;
+};
+
+export type UnbindChoice = 'keep' | 'pause' | 'delete';
+
+export const qkInfra = {
+  bindings: (deviceId: number) => ['infra', 'bindings', deviceId] as const,
+  collection: (deviceId: number) => ['infra', 'collection', deviceId] as const,
+  view: (bindingId: number, view: string, q: object) => ['infra', 'view', bindingId, view, q] as const,
+  upgrade: (bindingId: number) => ['infra', 'upgrade', bindingId] as const,
+};
+
+export const infraApi = {
+  bindings: (deviceId: number) => api.get<{ items: Binding[] }>(`/devices/${deviceId}/bindings`),
+  previewBinding: (deviceId: number, body: { template_id: string; params: Record<string, unknown> }) =>
+    api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
+  createBinding: (
+    deviceId: number,
+    body: { template_id: string; params: Record<string, unknown>; infra_kind?: InfraKind | null },
+  ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
+  patchBinding: (id: number, body: { state?: 'active' | 'paused'; params?: Record<string, unknown> }) =>
+    api.patch<Binding>(`/bindings/${id}`, body),
+  upgradePreview: (id: number) => api.get<UpgradePreview>(`/bindings/${id}/upgrade`),
+  upgrade: (id: number, body: { to_version: number; digest: string; take_new_defaults: boolean }) =>
+    api.post<Binding>(`/bindings/${id}/upgrade`, body),
+  skipUpgrade: (id: number, version: number) =>
+    api.post<Binding>(`/bindings/${id}/upgrade/skip`, { version }),
+  unbind: (id: number, sensors: UnbindChoice) => api.del(`/bindings/${id}`, { sensors }),
+  view: (bindingId: number, view: string, q: { cursor?: string | null; limit?: number; q?: string }) =>
+    api.get<ViewPage>(`/bindings/${bindingId}/views/${encodeURIComponent(view)}`, q),
+  collection: (deviceId: number) =>
+    api.get<{ items: CollectionState[] }>(`/devices/${deviceId}/infra/collection`),
+  retryCollection: (deviceId: number, source: string) =>
+    api.post<void>(`/devices/${deviceId}/infra/collection/${encodeURIComponent(source)}/retry`),
+  templates: () => api.get<{ items: TemplateListInfra[] }>('/device-templates'),
+};

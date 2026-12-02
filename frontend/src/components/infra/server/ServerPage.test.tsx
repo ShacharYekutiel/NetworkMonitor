@@ -1,0 +1,372 @@
+// [infra-F0] F0-F1: the server layout of the device page against the mocked contract (api.md § [infra-F0]):
+// strips, Views (table / cards), Templates tab (bind preview states, apply, upgrade, unbind choices),
+// the device form's infra_kind field.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import i18n from '../../../i18n';
+import { AuthProvider } from '../../../hooks/auth';
+import { ToastProvider } from '../../toast';
+import { DevicePage } from '../../../pages/DevicePage';
+import { DeviceFormModal } from '../../EntityForms';
+import { adminUser, mockFetch } from '../../../test/v13';
+import { stubViewport } from '../../../test/dash';
+import type { Binding, BindingPreview } from '../../../api/infra';
+import type { Device } from '../../../api/types';
+import { parseParams } from '../bindings/BindingsTab';
+
+const zero = { up: 0, warning: 0, down: 0, paused: 0, unknown: 0, unreachable: 0, total: 0 };
+const device = (extra: Record<string, unknown> = {}) => ({
+  id: 7,
+  group_id: 1,
+  name: 'srv-db1',
+  host: '10.0.0.7',
+  description: '',
+  enabled: true,
+  snmp_credentials: null,
+  effective_snmp_source: 'default',
+  effective_snmp_group_id: null,
+  sort_order: 0,
+  status: 'up',
+  status_counts: { ...zero, up: 1, total: 1 },
+  dependency: { mode: 'inherit', device_id: null },
+  effective_dependency: null,
+  in_maintenance: false,
+  maintenance: null,
+  identity: null,
+  port_inventory: 'auto',
+  arp_collect: 'auto',
+  ports_effective: false,
+  arp_effective: false,
+  effective_class: 'server',
+  infra_kind: 'server',
+  created_at: '2026-11-01T00:00:00Z',
+  updated_at: '2026-11-01T00:00:00Z',
+  ...extra,
+});
+
+const binding = (extra: Partial<Binding> = {}): Binding => ({
+  id: 31,
+  device_id: 7,
+  template_id: 'mssql',
+  template_name: { en: 'SQL Server', he: 'SQL Server' },
+  template_version: 3,
+  template_source: 'builtin',
+  instance_key: '',
+  params: {},
+  state: 'active',
+  feature_on: true,
+  detected_version: '16.0',
+  detected_facts: { product: 'SQL Server' },
+  detected_at: '2026-11-30T10:00:00Z',
+  version_status: 'supported',
+  queries: [
+    { id: 'dbs', kind: 'db_query', variant: 1, supported: true, verified: true, last_status: 'ok', last_message: null },
+    { id: 'jobs', kind: 'db_query', variant: 1, supported: true, verified: true, last_status: 'denied', last_message: 'no right' },
+  ],
+  upgrade_available: 4,
+  sensor_count: 5,
+  set_count: 1,
+  view_ids: ['databases'],
+  created_at: '2026-11-30T10:00:00Z',
+  updated_at: '2026-11-30T10:00:00Z',
+  ...extra,
+});
+
+const preview = (extra: Partial<BindingPreview> = {}): BindingPreview => ({
+  template_id: 'mssql',
+  template_version: 3,
+  params: { port: 1433 },
+  detected_version: '16.0',
+  version_status: 'best_effort',
+  infra_kind_change: null,
+  queries: [
+    { id: 'dbs', kind: 'db_query', variant: 1, status: 'ok', message: null, right_to_grant: null, rows: 4 },
+    { id: 'jobs', kind: 'db_query', variant: 1, status: 'denied', message: null, right_to_grant: 'VIEW SERVER STATE', rows: 0 },
+  ],
+  sensors: [{ key: 'cpu', name: 'CPU', channels: ['cpu'] }],
+  sets: [{ set: 'databases', matching: 4, with_sensor: 4, capped: 0, rows_only: 0, sample: [] }],
+  views: ['databases'],
+  dashboards: [],
+  collection_status_sensor: true,
+  warnings: ['careful'],
+  ...extra,
+});
+
+type Over = (m: string, url: string, body: unknown) => { status: number; body?: unknown } | undefined;
+
+function routes(features: Record<string, boolean>, dev: Record<string, unknown>, over?: Over) {
+  return (m: string, url: string, body: unknown) => {
+    const o = over?.(m, url, body);
+    if (o) return o;
+    if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
+    if (url.startsWith('/api/auth/me')) return { status: 200, body: { user: adminUser } };
+    if (url.startsWith('/api/settings/public')) return { status: 200, body: { default_language: 'en', features } };
+    if (url === '/api/devices/7') return { status: 200, body: dev };
+    if (url.startsWith('/api/devices/7/bindings') && m === 'GET') return { status: 200, body: { items: [binding()] } };
+    if (url.startsWith('/api/devices/7/infra/collection'))
+      return {
+        status: 200,
+        body: {
+          items: [
+            {
+              device_id: 7,
+              source: 'db_query',
+              state: 'failed',
+              last_success_at: null,
+              last_attempt_at: null,
+              error_step: 'login',
+              error_class: 'auth',
+              error: 'login failed',
+              backoff_until: null,
+              credential: 'sql-ro',
+            },
+          ],
+        },
+      };
+    if (url.startsWith('/api/bindings/31/views/databases'))
+      return {
+        status: 200,
+        body: {
+          binding_id: 31,
+          template: 'mssql',
+          view: 'databases',
+          title: { en: 'Databases', he: 'מסדי נתונים' },
+          columns: [
+            { field: 'name', title: { en: 'Name', he: 'שם' }, address: false },
+            { field: 'size', title: { en: 'Size', he: 'גודל' }, address: false },
+          ],
+          rows: [
+            { instance_id: 1, device_id: 7, cells: { name: 'master', size: 12 }, status: 'up', since: null },
+            { instance_id: 2, device_id: 7, cells: { name: 'sales', size: 99 }, status: 'down', since: null },
+          ],
+          total: 2,
+          capped: false,
+          next_cursor: null,
+          prev_cursor: null,
+        },
+      };
+    if (url.startsWith('/api/device-templates'))
+      return {
+        status: 200,
+        body: {
+          items: [
+            { id: 'linux', name: 'Linux', schema: 1 },
+            { id: 'mssql', name: { en: 'SQL Server', he: 'SQL Server' }, schema: 2 },
+          ],
+        },
+      };
+    if (url.startsWith('/api/sensors?')) return { status: 200, body: { items: [], total: 0, page: 1, page_size: 1000 } };
+    if (url.startsWith('/api/events?')) return { status: 200, body: { items: [], total: 0, page: 1, page_size: 20 } };
+    if (url.startsWith('/api/sensor-types')) return { status: 200, body: { items: [] } };
+    if (url.startsWith('/api/tree')) return { status: 200, body: { groups: [{ id: 1, name: 'G', children: [], devices: [] }] } };
+    return undefined;
+  };
+}
+
+function wrap(node: React.ReactNode, path = '/devices/7') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/devices/:id" element={node} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const ON = { infra_applications: true };
+
+beforeEach(async () => {
+  stubViewport(1280);
+  await i18n.changeLanguage('en');
+});
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await i18n.changeLanguage('en');
+});
+
+describe('[infra-F0] F0-F1 server layout', () => {
+  it('OFF: a server device shows no infra strips or tabs', async () => {
+    mockFetch(routes({}, device()));
+    wrap(<DevicePage />);
+    await screen.findByTestId('device-title');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('server-strips')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Views' })).toBeNull();
+  });
+
+  it('ON without infra_kind: today\'s page', async () => {
+    mockFetch(routes(ON, device({ infra_kind: null })));
+    wrap(<DevicePage />);
+    await screen.findByTestId('device-title');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('server-strips')).toBeNull();
+  });
+
+  it('ON: header, collection and health strips, tabs with Views and Templates', async () => {
+    mockFetch(routes(ON, device()));
+    wrap(<DevicePage />);
+    const header = await screen.findByTestId('server-header');
+    expect(header.textContent).toContain('Server');
+    await waitFor(() => expect(screen.getByTestId('collection').getAttribute('data-state')).toBe('failed'));
+    await waitFor(() => expect(screen.getByTestId('version-badge').getAttribute('data-status')).toBe('supported'));
+    const tabs = within(screen.getByTestId('server-tabs')).getAllByRole('tab').map((x) => x.textContent);
+    expect(tabs).toEqual(['Sensors', 'Views', 'Templates']);
+    expect(screen.getByTestId('server-health')).toBeTruthy();
+  });
+
+  it('Views tab: a table on desktop, cards on a phone; numbers LTR', async () => {
+    mockFetch(routes(ON, device()));
+    const v = wrap(<DevicePage />, '/devices/7?tab=views');
+    await waitFor(() => expect(screen.getAllByTestId('view-row')).toHaveLength(2));
+    expect(screen.getByText('12').closest('bdi')?.getAttribute('dir')).toBe('ltr');
+    v.unmount();
+    stubViewport(390);
+    mockFetch(routes(ON, device()));
+    wrap(<DevicePage />, '/devices/7?tab=views');
+    await waitFor(() => expect(screen.getAllByTestId('view-card')).toHaveLength(2));
+    expect(screen.getByTestId('server-tab-select')).toBeTruthy();
+  });
+
+  it('bind dialog: only schema-2 templates, dry-run preview states, kind question, apply', async () => {
+    const calls = mockFetch(
+      routes(ON, device({ infra_kind: 'vm' }), (m, url, body) => {
+        if (m === 'POST' && url === '/api/devices/7/bindings') {
+          const b = body as { dry_run: boolean };
+          return b.dry_run
+            ? { status: 200, body: preview({ infra_kind_change: { from: 'vm', to: 'server' } }) }
+            : { status: 409, body: { error: { code: 'binding_exists', message: 'x', details: null } } };
+        }
+        return undefined;
+      }),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('bind-open'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBe(2));
+    expect([...sel.options].map((o) => o.value)).toEqual(['', 'mssql']);
+    fireEvent.change(sel, { target: { value: 'mssql' } });
+    fireEvent.change(within(dlg).getByTestId('bind-params'), { target: { value: 'port = 1433\nssl = true' } });
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await within(dlg).findByTestId('bind-preview');
+    const qs = within(dlg).getAllByTestId('preview-query');
+    expect(qs.map((q) => q.getAttribute('data-status'))).toEqual(['ok', 'denied']);
+    expect(qs[1].textContent).toContain('VIEW SERVER STATE');
+    expect(within(dlg).getByTestId('version-badge').getAttribute('data-status')).toBe('best_effort');
+    expect(within(dlg).getByText('careful')).toBeTruthy();
+    const dry = calls.find((c) => c.method === 'POST' && (c.body as { dry_run: boolean }).dry_run);
+    expect(dry?.body).toEqual({ template_id: 'mssql', params: { port: 1433, ssl: true }, dry_run: true });
+    // the kind question: keep the current kind
+    fireEvent.click(within(dlg).getAllByRole('radio')[1]);
+    fireEvent.click(within(dlg).getByTestId('bind-apply'));
+    await within(dlg).findByText(/already bound/i);
+    const apply = calls.find((c) => c.method === 'POST' && !(c.body as { dry_run: boolean }).dry_run);
+    expect(apply?.body).toEqual({ template_id: 'mssql', params: { port: 1433, ssl: true }, infra_kind: null, dry_run: false });
+  });
+
+  it('upgrade preview: diff, user-edited threshold, apply with version and digest', async () => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url) => {
+        if (m === 'GET' && url === '/api/bindings/31/upgrade')
+          return {
+            status: 200,
+            body: {
+              binding_id: 31,
+              from_version: 3,
+              to_version: 4,
+              digest: 'abc',
+              only_adds: false,
+              queries_changed: [{ id: 'waits', change: 'added' }],
+              sensors_added: ['Waits'],
+              sensors_unfed: [],
+              thresholds_changed: [{ sensor: 'CPU', channel: 'cpu', from: { warn: 80 }, to: { warn: 90 }, user_edited: true }],
+              sets_added: [],
+              sets_changed: [],
+              views_changed: [],
+              dashboards_changed: [],
+            },
+          };
+        if (m === 'POST' && url === '/api/bindings/31/upgrade') return { status: 200, body: binding({ upgrade_available: null }) };
+        return undefined;
+      }),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('upgrade-open'));
+    const dlg = await screen.findByTestId('upgrade-dialog');
+    await within(dlg).findByTestId('upgrade-preview');
+    expect(within(dlg).getByText('waits')).toBeTruthy();
+    expect(within(dlg).getByTestId('threshold-change').textContent).toContain('you changed it');
+    fireEvent.click(within(dlg).getByRole('checkbox'));
+    fireEvent.click(within(dlg).getByTestId('upgrade-apply'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/bindings/31/upgrade')).toBe(true));
+    expect(calls.find((c) => c.url === '/api/bindings/31/upgrade' && c.method === 'POST')?.body).toEqual({
+      to_version: 4,
+      digest: 'abc',
+      take_new_defaults: true,
+    });
+  });
+
+  it.each(['keep', 'pause', 'delete'] as const)('unbind with sensors=%s', async (choice) => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url) => (m === 'DELETE' && url.startsWith('/api/bindings/31') ? { status: 204 } : undefined)),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    fireEvent.click(await screen.findByTestId('unbind-open'));
+    const dlg = await screen.findByTestId('unbind-dialog');
+    fireEvent.click(dlg.querySelector(`[data-choice="${choice}"]`) as HTMLElement);
+    fireEvent.click(within(dlg).getByTestId('unbind-confirm'));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
+    expect(calls.find((c) => c.method === 'DELETE')?.url).toBe(`/api/bindings/31?sensors=${choice}`);
+  });
+
+  it('Hebrew: tab labels translated', async () => {
+    await i18n.changeLanguage('he');
+    mockFetch(
+      routes(ON, device(), (_m, url) =>
+        url.startsWith('/api/auth/me') ? { status: 200, body: { user: { ...adminUser, language: 'he' } } } : undefined,
+      ),
+    );
+    wrap(<DevicePage />);
+    await screen.findByTestId('server-tabs');
+    const tabs = within(screen.getByTestId('server-tabs')).getAllByRole('tab').map((x) => x.textContent);
+    expect(tabs.slice(1)).toEqual(['תצוגות', 'תבניות']);
+  });
+});
+
+describe('[infra-F0] device form infra_kind', () => {
+  const dev = device({ infra_kind: null }) as unknown as Device;
+  it('OFF: no field, body unchanged', async () => {
+    const calls = mockFetch(routes({}, dev as never, (m) => (m === 'PATCH' ? { status: 200, body: dev } : undefined)));
+    wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+    const dlg = await screen.findByRole('dialog');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId('device-infra-kind')).toBeNull();
+    fireEvent.submit(dlg.querySelector('form') as HTMLFormElement);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect(calls.find((c) => c.method === 'PATCH')?.body).not.toHaveProperty('infra_kind');
+  });
+  it('ON: the kind is sent when changed', async () => {
+    const calls = mockFetch(routes(ON, dev as never, (m) => (m === 'PATCH' ? { status: 200, body: dev } : undefined)));
+    wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+    const sel = await screen.findByTestId('device-infra-kind');
+    fireEvent.change(sel, { target: { value: 'server' } });
+    fireEvent.submit(sel.closest('form') as HTMLFormElement);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    expect((calls.find((c) => c.method === 'PATCH')?.body as { infra_kind: string }).infra_kind).toBe('server');
+  });
+});
+
+describe('parseParams', () => {
+  it('types numbers and booleans', () => {
+    expect(parseParams('a = 1\nb=true\nc = x y\n=bad\nd=')).toEqual({ a: 1, b: true, c: 'x y', d: '' });
+  });
+});

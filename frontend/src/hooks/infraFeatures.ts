@@ -7,8 +7,9 @@ import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../api/endpoints';
 
 import type { InfraFeatureName } from '../lib/infraFeatures';
+import { INFRA_AREAS, type InfraArea } from '../api/infra';
 
-export type InfraFeature = InfraFeatureName;
+export type InfraFeature = InfraFeatureName | InfraArea;
 
 export function infraFeatureOn(features: unknown, name: InfraFeature): boolean {
   return (
@@ -26,4 +27,14 @@ export function useInfraFeature(name: InfraFeature): { on: boolean; loaded: bool
     staleTime: 60_000,
   });
   return { on: infraFeatureOn(q.data?.features, name), loaded: !!q.data };
+}
+
+/** [infra-F0] At least one infrastructure area toggle is ON (nothing of F0 shows otherwise). */
+export function useInfraAreasOn(): boolean {
+  const q = useQuery({
+    queryKey: qk.publicSettings,
+    queryFn: endpoints.publicSettings,
+    staleTime: 60_000,
+  });
+  return INFRA_AREAS.some((a) => infraFeatureOn(q.data?.features, a));
 }

@@ -494,5 +494,119 @@
     },
     "edit": "Edit",
     "remove": "Delete"
+  },
+  "f0": {
+    "kind": {
+      "server": "Server",
+      "hypervisor": "Hypervisor host",
+      "vm": "Virtual machine",
+      "storage": "Storage array",
+      "bmc": "Management controller (BMC)",
+      "service": "Service"
+    },
+    "kindField": "Infrastructure kind",
+    "kindNone": "Not an infrastructure device",
+    "tab": {
+      "views": "Views",
+      "bindings": "Templates"
+    },
+    "tabSelect": "Section",
+    "version": {
+      "supported": "Vendor-supported",
+      "best_effort": "Out of vendor support — best effort",
+      "newer": "Newer than this template — partial",
+      "unknown": "Version not detected"
+    },
+    "detected": "{{product}} {{version}}",
+    "noVersion": "Version unknown",
+    "coll": {
+      "title": "Collection",
+      "ok": "Collecting",
+      "failed": "Collection failed",
+      "backoff": "Paused after failures",
+      "disabled": "Off",
+      "last": "Last success {{time}}",
+      "never": "Never succeeded",
+      "retry": "Retry now",
+      "retried": "A new attempt was started."
+    },
+    "health": {
+      "title": "Health",
+      "ok": "OK",
+      "denied": "Access denied",
+      "not_present": "Not present",
+      "unsupported_version": "Unsupported version",
+      "timeout": "Timed out",
+      "error": "Error",
+      "none": "Not collected yet",
+      "paused": "Paused"
+    },
+    "views": {
+      "none": "No views yet. Bind a service template on the Templates tab.",
+      "rows": "{{total}} rows",
+      "capped": "Showing the first rows only — narrow with the search.",
+      "search": "Search",
+      "prev": "Previous",
+      "next": "Next",
+      "empty": "No rows."
+    },
+    "bind": {
+      "none": "No service templates are bound to this device.",
+      "add": "Bind a template",
+      "title": "Bind a service template",
+      "template": "Template",
+      "choose": "— Choose a template —",
+      "params": "Parameters",
+      "paramsHint": "One per line: name = value.",
+      "preview": "Check against the device",
+      "previewing": "Checking — this can take up to a minute…",
+      "apply": "Bind",
+      "applied": "The template was bound; the first collection starts now.",
+      "queries": "What it reads",
+      "sensors": "Sensors it creates: {{count}}",
+      "sets": "Item sets",
+      "setLine": "{{set}}: {{matching}} found, {{with_sensor}} with a sensor",
+      "views": "Views",
+      "warnings": "Notes",
+      "kindChange": "Mark this device as “{{to}}”?",
+      "kindKeep": "Keep as it is",
+      "grant": "Missing right: {{right}}",
+      "rows": "{{rows}} rows",
+      "state": {
+        "active": "Active",
+        "paused": "Paused"
+      },
+      "pause": "Pause",
+      "resume": "Resume",
+      "sensorCount": "Sensors: {{count}}",
+      "exists": "This template is already bound to this device."
+    },
+    "upg": {
+      "available": "Version {{version}} available",
+      "open": "Review the update",
+      "title": "Update the template",
+      "from": "From version {{from}} to {{to}}",
+      "added": "Added",
+      "removed": "Removed",
+      "changed": "Changed",
+      "sensorsAdded": "New sensors",
+      "sensorsUnfed": "Sensors no longer fed (kept and paused)",
+      "thresholds": "Threshold changes",
+      "edited": "you changed it",
+      "takeNew": "Also take the new defaults for thresholds I changed",
+      "apply": "Update",
+      "skip": "Skip this version",
+      "stale": "The template changed since this preview. Review it again.",
+      "done": "The template was updated."
+    },
+    "unbind": {
+      "open": "Unbind",
+      "title": "Unbind “{{name}}”?",
+      "body": "The template stops collecting from this device. Its item sets, items and views are removed. What should happen to its {{count}} sensors?",
+      "keep": "Keep them collecting as detached sensors (they no longer follow template updates)",
+      "pause": "Keep them, paused",
+      "delete": "Delete them and their history",
+      "confirm": "Unbind"
+    }
   }
 }
