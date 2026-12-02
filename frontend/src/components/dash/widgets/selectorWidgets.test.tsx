@@ -129,6 +129,17 @@ describe('[dash-D1] status_list', () => {
     ],
     total: 1,
   };
+  it('an acknowledged row carries the mark (IT-X5)', async () => {
+    show(
+      <DashWidgetView
+        widget={mkWidget('l', 'status_list', 0, 0, 6, 4)}
+        result={ok({ ...list, rows: [{ ...list.rows[0], acknowledged: true }] })}
+        ctx={ctx()}
+      />,
+    );
+    expect((await screen.findByTestId('list-ack')).textContent).toContain('Acknowledged');
+  });
+
   it('rows with device and sensor links and the message; empty = no problems', async () => {
     show(
       <DashWidgetView

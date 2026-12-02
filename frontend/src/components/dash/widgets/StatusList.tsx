@@ -46,6 +46,12 @@ export function StatusListWidget({
                 <ItemLink to={itemHref(data.of, r.id)} kiosk={kiosk} className="truncate">
                   <bdi>{r.name}</bdi>
                 </ItemLink>
+                {/* the acknowledged mark (kept current by `sensor.ack`, IT-X5) */}
+                {r.acknowledged && (
+                  <span data-testid="list-ack" className="shrink-0 text-[12px] text-ink-muted">
+                    · {ti('dash.w.acknowledged')}
+                  </span>
+                )}
               </span>
               {r.message && (
                 <span dir="auto" className="truncate text-[13px] text-ink-muted">

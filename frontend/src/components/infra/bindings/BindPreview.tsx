@@ -25,23 +25,6 @@ export function templateNames(t: ServiceTemplateDetail | undefined, lang: string
   return { queryName, viewName, setName };
 }
 
-/**
- * The set counts of the contract (rows, dropped, instances, …). TEMPORARY: until F0-04c lands the
- * backend sends the earlier shape (`matching`, no `rows` / `dropped`); it is read as "no drops".
- */
-export function setCounts(s: PreviewSet): PreviewSet {
-  if (typeof s.rows === 'number' && s.dropped) return s;
-  const instances = (s.with_sensor ?? 0) + (s.capped ?? 0) + (s.rows_only ?? 0);
-  return {
-    ...s,
-    rows: instances,
-    dropped: { duplicate_key: 0, missing_key: 0, excluded: 0 },
-    instances,
-    max: s.max ?? 0,
-    max_clamped_from: s.max_clamped_from ?? null,
-  };
-}
-
 const STATUS_TONE: Record<QueryStatus, string> = {
   ok: 'text-status-up',
   denied: 'text-status-down',
@@ -130,8 +113,7 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                 <bdi dir="auto">{list(p.sensors.map((x) => x.name))}</bdi>
               </li>
             )}
-            {p.sets.map((raw) => {
-              const s = setCounts(raw);
+            {p.sets.map((s) => {
               const yes = s.sample.filter((x) => x.will_monitor).map((x) => x.label);
               const no = s.sample.filter((x) => !x.will_monitor).map((x) => x.label);
               const drops = [
