@@ -1,4 +1,5 @@
 import { expect, request as pwRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -13,8 +14,10 @@ export const VIEWER = { username: 'viewer1', password: 'Viewer-pass-1' };
 /** Minimum allowed by the API (data-model: 10 <= interval_s). */
 export const MIN_INTERVAL = 10;
 
+/** A unique name for a test object. node:crypto, not Math.random: some names end up next to
+ * credentials (CodeQL "insecure randomness"). */
 export function uid(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  return `${prefix}-${Date.now().toString(36)}${randomInt(1000)}`;
 }
 
 export class Api {
