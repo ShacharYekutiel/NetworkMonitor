@@ -410,3 +410,50 @@ async def test_http_api_connection_test(
         json={"kind": "snmp", "host": "127.0.0.1", "path": "/", "credentials": {}},
     )
     assert r.status_code == 422
+
+
+@requires_db
+async def test_http_api_connection_test_port(
+    rt: Any,
+    infra: httpx.AsyncClient,
+    tls_app: tuple[Appliance, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """IT-X16: optional `port` (1–65535, default 443, HTTPS only), echoed in the answer."""
+    app, _pem, fp = tls_app
+    app.reset()
+    app.auth("basic", username="mon", password=PW)
+    dialled: list[int] = []
+    real = http_test.open_checked_connection
+
+    async def spy(host: str, port: int, **kw: Any) -> Any:
+        dialled.append(port)
+        return await real(host, port, **kw)
+
+    monkeypatch.setattr(http_test, "open_checked_connection", spy)
+    creds = {"auth": "basic", "username": "mon", "password": PW}
+    creds |= {"verify_tls": False, "pinned_sha256": fp}
+    base = {"kind": "http_api", "host": "127.0.0.1", "path": "/api/v2/health", "credentials": creds}
+    r = await infra.post("/api/connection-profiles/test", json={**base, "port": app.port})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["port"] == app.port and out["certificate_sha256"] == fp
+    assert out["steps"][0]["detail"] == f"127.0.0.1:{app.port}"
+    assert set(dialled) == {app.port}
+    _no_secret(out)
+    # no port: 443 is dialled (nothing listens there here: the connect step fails)
+    dialled.clear()
+    r = await infra.post("/api/connection-profiles/test", json=base)
+    assert r.status_code == 502, r.text
+    assert r.json()["error"]["details"][0]["step"] == "connect"
+    assert dialled == [443]
+    for bad in (0, 70000, "x"):
+        r = await infra.post("/api/connection-profiles/test", json={**base, "port": bad})
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["error"]["details"][0]["loc"] == ["body", "port"]
+    # port only for http_api
+    r = await infra.post(
+        "/api/connection-profiles/test",
+        json={"kind": "snmp", "host": "127.0.0.1", "port": 161, "credentials": {}},
+    )
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["body", "port"]

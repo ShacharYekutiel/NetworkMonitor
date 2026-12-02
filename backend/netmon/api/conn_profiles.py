@@ -309,6 +309,8 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
+    if kind != "http_api" and body.port is not None:  # [infra-F0] IT-X16
+        raise validation_error(["body", "port"], "port is only valid for http_api profiles")
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
     elif kind != "http_api" and body.path is not None:
@@ -329,7 +331,7 @@ async def _run_test(
                 if profile_id is not None
                 else dict(stored or {})
             )
-            out = await http_api_test(host, cr.session_secret(plain), body.path or "/")
+            out = await http_api_test(host, cr.session_secret(plain), body.path or "/", body.port)
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True

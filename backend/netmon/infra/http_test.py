@@ -37,13 +37,13 @@ def _fail(step: str, detail: str, steps: list[dict[str, Any]], fp: str | None) -
     )
 
 
-async def _peer_certificate(host: str) -> bytes | None:
+async def _peer_certificate(host: str, port: int) -> bytes | None:
     """The server's certificate (DER), fetched without checking it (for the fingerprint)."""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     reader, writer = await asyncio.wait_for(
-        open_checked_connection(host, PORT, ssl=ctx, server_hostname=host), STEP_TIMEOUT_S
+        open_checked_connection(host, port, ssl=ctx, server_hostname=host), STEP_TIMEOUT_S
     )
     try:
         obj = writer.get_extra_info("ssl_object")
@@ -52,7 +52,11 @@ async def _peer_certificate(host: str) -> bytes | None:
         writer.close()
 
 
-async def http_api_test(host: str, secret: Mapping[str, Any], path: str) -> dict[str, Any]:
+async def http_api_test(
+    host: str, secret: Mapping[str, Any], path: str, port: int | None = None
+) -> dict[str, Any]:
+    """IT-X16: `port` (1–65535; None = 443) is dialled over HTTPS and echoed in the answer."""
+    port = int(port or PORT)
     if not path.startswith("/") or path.startswith("//"):
         path = "/" + path.lstrip("/")
     steps: list[dict[str, Any]] = []
@@ -61,21 +65,21 @@ async def http_api_test(host: str, secret: Mapping[str, Any], path: str) -> dict
     # connect
     t0 = time.monotonic()
     try:
-        _, writer = await asyncio.wait_for(open_checked_connection(host, PORT), STEP_TIMEOUT_S)
+        _, writer = await asyncio.wait_for(open_checked_connection(host, port), STEP_TIMEOUT_S)
         writer.close()
     except EgressBlocked as exc:
         raise _fail("connect", str(exc), steps, fp) from None
     except (TimeoutError, OSError) as exc:
         raise _fail("connect", f"{type(exc).__name__}: {exc}" or "failed", steps, fp) from None
-    steps.append({"step": "connect", "ok": True, "detail": f"{host}:{PORT}", "ms": _ms(t0)})
+    steps.append({"step": "connect", "ok": True, "detail": f"{host}:{port}", "ms": _ms(t0)})
     # tls
     t0 = time.monotonic()
     try:
-        der = await _peer_certificate(host)
+        der = await _peer_certificate(host, port)
         fp = hashlib.sha256(der).hexdigest() if der else None
     except (TimeoutError, OSError, ssl.SSLError, EgressBlocked) as exc:
         raise _fail("tls", f"TLS handshake failed: {type(exc).__name__}", steps, fp) from None
-    url = f"https://{host if ':' not in host else f'[{host}]'}:{PORT}{path}"
+    url = f"https://{host if ':' not in host else f'[{host}]'}:{port}{path}"
     auth: httpx.Auth | None = None
     headers: dict[str, str] = {}
     if secret.get("username") is not None:
@@ -118,6 +122,7 @@ async def http_api_test(host: str, secret: Mapping[str, Any], path: str) -> dict
         "ok": True,
         "kind": "http_api",
         "host": host,
+        "port": port,
         "ms": _ms(started),
         "steps": steps,
         "http_status": resp.status_code,
