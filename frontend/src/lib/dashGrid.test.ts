@@ -426,8 +426,8 @@ describe('property: any sequence of operations keeps the layout valid', () => {
   }
   const KEYS: ArrowKey[] = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'];
 
-  it('no overlap and everything inside the grid after 300 random sequences', () => {
-    for (let seed = 1; seed <= 300; seed++) {
+  it('no overlap and everything inside the grid after 1000 random sequences (fixed seeds)', () => {
+    for (let seed = 1; seed <= 1000; seed++) {
       const r = rng(seed);
       const int = (n: number) => Math.floor(r() * n);
       // random (possibly overlapping) start, made valid by compactUp
