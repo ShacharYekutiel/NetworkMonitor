@@ -774,7 +774,6 @@
     "intro": "Leave these as they are unless support asks you to change them. Each one says why it exists.",
     "range": "{{min}}–{{max}}",
     "default": "default {{value}}",
-    "automatic": "automatic",
     "automaticN": "automatic ({{n}})",
     "save": "Save limits",
     "reset": "Undo changes",
@@ -827,6 +826,8 @@
       "infra_instance_event_threshold": "More additions than this in one sync give one summary event.",
       "infra_lag_warning_s": "Delay (95th percentile) at which monitoring counts as degraded.",
       "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value."
-    }
+    },
+    "useAutomatic": "Use automatic",
+    "automaticIs": "automatic: {{n}}"
   }
 }
