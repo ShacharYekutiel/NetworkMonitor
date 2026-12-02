@@ -122,9 +122,19 @@ async def list_log(
         ("sensor_id", sensor_id),
         ("incident_id", incident_id),
     ):
-        if value is not None:
+        if value is None:
+            continue
+        if name == "rule_id":
+            # a grouped / per-run message stands for several rules: they are listed in the row's
+            # detail, not in rule_id, and the rule filter must still find the message
+            where.append(
+                "(l.rule_id = :rule_id OR (jsonb_typeof(l.detail->'rules') = 'array' AND "
+                "l.detail->'rules' @> "
+                "jsonb_build_array(jsonb_build_object('id', CAST(:rule_id AS int)))))"
+            )
+        else:
             where.append(f"l.{name} = :{name}")
-            params[name] = int(value)
+        params[name] = int(value)
     t_from, t_to = _ts(from_, "from"), _ts(to, "to")
     if t_from is not None and t_to is not None and t_from > t_to:
         raise validation_error(["query", "from"], "from must not be after to")
@@ -138,7 +148,8 @@ async def list_log(
         pat = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         where.append(
             "(l.channel_name ILIKE :q OR l.rule_name ILIKE :q OR l.sensor_name ILIKE :q "
-            "OR l.device_name ILIKE :q OR l.error ILIKE :q)"
+            "OR l.device_name ILIKE :q OR l.error ILIKE :q "
+            "OR CAST(l.detail->'rules' AS text) ILIKE :q)"
         )
         params["q"] = pat
     cond = (" WHERE " + " AND ".join(where)) if where else ""

@@ -115,6 +115,17 @@ function RefLink({
 }
 
 /** Device / sensor of a row as links ("core-sw › Ping"). */
+// the rule of a row; a grouped / per-run message stands for several rules, listed in its detail
+function ruleNames(r: NotificationLogRow): string | null {
+  if (r.rule) return r.rule.name;
+  const list = r.detail?.rules;
+  if (!Array.isArray(list)) return null;
+  const names = list
+    .map((x) => (x && typeof x === 'object' ? (x as { name?: unknown }).name : null))
+    .filter((n): n is string => typeof n === 'string' && n !== '');
+  return names.length ? names.join(', ') : null;
+}
+
 function Target({ r }: { r: NotificationLogRow }) {
   if (!r.device && !r.sensor) return <span className="text-ink-subtle">—</span>;
   return (
@@ -303,7 +314,7 @@ export function SendLogDetails({ r }: { r: NotificationLogRow }) {
         '—'
       ),
     },
-    { k: t('sendLog.col.rule'), v: r.rule ? <bdi dir="auto">{r.rule.name}</bdi> : '—' },
+    { k: t('sendLog.col.rule'), v: ruleNames(r) ? <bdi dir="auto">{ruleNames(r)}</bdi> : '—' },
     {
       k: t('sendLog.col.target'),
       v: <Target r={r} />,
@@ -564,11 +575,11 @@ export function SendLogSection({
       id: 'rule',
       ...head('rule', t('sendLog.col.rule')),
       width: 140,
-      title: (r) => r.rule?.name,
+      title: (r) => ruleNames(r) ?? undefined,
       cell: (r) =>
-        r.rule ? (
+        ruleNames(r) ? (
           <bdi dir="auto" data-testid="sendlog-rule">
-            {r.rule.name}
+            {ruleNames(r)}
           </bdi>
         ) : (
           <span className="text-ink-subtle">—</span>

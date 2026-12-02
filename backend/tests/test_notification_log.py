@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import socket
 import ssl
 from collections.abc import AsyncIterator
@@ -16,7 +17,7 @@ from typing import Any
 import aiosmtplib
 import httpx
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 from netmon.alerts.email import SmtpError
 from netmon.alerts.telegram import TelegramError
@@ -590,6 +591,30 @@ async def test_api_filters_snapshots_permissions_summary_ws(
     ):
         got = (await admin.get("/api/notification-log", params=params)).json()
         assert got["total"] == n, (params, got)
+    # a grouped message carries its rules in the detail, not in rule_id: the rule filter and the
+    # free text must still find it
+    grouped = json.dumps({"rules": [{"id": ru["id"], "name": "Grouped rule"}, {"id": 0}]})
+    async with rt.sessionmaker() as session:
+        await session.execute(
+            text(
+                "INSERT INTO notification_log "
+                "(time, outcome, stage, channel_name, device_name, detail) VALUES "
+                "(:t, 'sent', 'incident_problem', 'mail', 'edge-1', CAST(:d AS jsonb))"
+            ),
+            {"t": clock.now(), "d": grouped},
+        )
+        await session.commit()
+    for params, n in (
+        ({"rule_id": ru["id"]}, 3),
+        ({"rule_id": 999999}, 0),
+        ({"q": "grouped ru"}, 1),
+    ):
+        got = (await admin.get("/api/notification-log", params=params)).json()
+        assert got["total"] == n, (params, got)
+    async with rt.sessionmaker() as session:
+        await session.execute(text("DELETE FROM notification_log WHERE stage = 'incident_problem'"))
+        await session.commit()
+
     for params in (
         {"outcome": "lost"},
         {"stage": "nope"},
