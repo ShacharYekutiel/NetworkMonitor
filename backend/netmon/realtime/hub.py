@@ -220,14 +220,21 @@ class _Client:
                     self.user_id,
                     timeout,
                 )
-                self.closed = True
+                self._release()
                 if self.hub is not None:
                     self.hub._clients.discard(self)  # noqa: SLF001
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(_close(self.ws, CLOSE_STUCK), 5)
                 return
             except Exception:  # noqa: BLE001
+                self._release()
                 return
+
+    def _release(self) -> None:
+        """The sender is gone: accept nothing more and free the waiting frames."""
+        self.closed = True
+        self.outbox.clear()
+        self.index.clear()
 
     @property
     def waiting(self) -> int:

@@ -215,6 +215,7 @@ async def test_stuck_consumer_closed_and_memory_bounded() -> None:
     await asyncio.sleep(0.5)
     assert ws.closed == [1008]
     assert hub.count == 0
+    assert client.waiting == 0  # the waiting frames are freed at once
     hub.broadcast("event.created", ev(1))  # a closed client receives nothing
     await hub.unregister(client)
 
