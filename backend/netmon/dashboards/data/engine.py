@@ -262,9 +262,8 @@ async def compute(
     use_cache: bool = True,
     definition_changed: bool = False,
 ) -> dict[str, Any]:
-    from netmon.services.status import load_inventory
-
     from netmon.infra.views import widgets as infra_widgets
+    from netmon.services.status import load_inventory
 
     infra = None
     async with rt.sessionmaker() as session:
