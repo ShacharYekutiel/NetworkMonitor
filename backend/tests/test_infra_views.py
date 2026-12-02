@@ -48,7 +48,7 @@ instance_sets:
     missing_policy: alert
     sensor:
       name: {en: "Copy {label}"}
-      channels: [{key: v, from: f1, warning_max: 90}, {key: w, from: f1}]
+      channels: [{key: v, from: f1, warning_max: 90, unit: "%"}, {key: w, from: f1}]
   - id: dbs
     name: {en: Databases}
     query: rows
@@ -305,7 +305,11 @@ async def test_columns_of_every_field_kind_and_lookup(
         "field": "device",
         "title": {"en": "Server", "he": "Server"},
         "address": True,
+        "unit": None,
     }
+    # the declared unit of a channel column (kiosks cannot read the template detail)
+    assert {c["field"]: c["unit"] for c in page["columns"]}["channel.v"] == "%"
+    assert all(c["unit"] is None for c in page["columns"] if c["field"] != "channel.v")
     assert page["total"] == 5 and page["capped"] is False
     assert page["next_cursor"] is None and page["prev_cursor"] is None
     # the view's default sort: channel.v desc; the cold copy (no sensor) last
@@ -783,6 +787,9 @@ async def test_cell_status_per_channel_column(
         return {r["cells"]["label"].split()[-1]: r for r in page["rows"]}
 
     page = (await _view(admin, b, "cells")).json()
+    assert [c["unit"] for c in page["columns"]] == [None, "%", None, None, None]
+    agg = await admin.get("/api/views", params={"template": "qa_views", "view": "cells"})
+    assert [c["unit"] for c in agg.json()["columns"]] == [None, "%", None, None, None]
     got = by_key(page)
     assert got["c000"]["cell_status"] == {"channel.v": "down", "channel.w": "up"}
     assert got["c000"]["status"] == "down"  # the row status is the sensor's, unchanged
@@ -823,6 +830,7 @@ async def test_cell_status_per_channel_column(
     assert by_key(w["some"]["data"])["c000"]["cell_status"] == {"channel.w": "up"}
     kiosk = Principal.for_kiosk(screen_id=1, scope_group_id=root, show_addresses=False)
     k = await _compute(rt, doc, kiosk)
+    assert [c["unit"] for c in k["all"]["data"]["columns"]] == [None, "%", None, None, None]
     row = by_key(k["all"]["data"])["c000"]
     assert row["cells"]["channel.w"] is None and row["cell_status"] == {"channel.v": "down"}
     assert by_key(k["some"]["data"])["c000"]["cell_status"] == {}

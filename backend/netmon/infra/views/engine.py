@@ -119,16 +119,41 @@ class Page:
 
 
 # ---------------------------------------------------------------- snapshot helpers
+UNITS_KEY = "_units"  # channel key -> declared unit of the view's set (attached by view_of)
+
+
+def _with_units(view: dict[str, Any], sets: Any) -> dict[str, Any]:
+    """The view with the declared units of its set's instance-sensor channels (ViewColumn
+    `unit`, read from the same snapshot: no extra statement)."""
+    units: dict[str, str] = {}
+    for s in sets if isinstance(sets, list) else []:
+        if isinstance(s, dict) and s.get("id") == view.get("set"):
+            for ch in ((s.get("sensor") or {}).get("channels")) or []:
+                if isinstance(ch, dict) and ch.get("unit"):
+                    units[str(ch.get("key"))] = str(ch["unit"])
+    view[UNITS_KEY] = units
+    return view
+
+
 def view_of(snapshot: Mapping[str, Any], view_id: str) -> dict[str, Any] | None:
     for v in snapshot.get("views") or []:
         if v.get("id") == view_id:
-            return dict(v)
+            return _with_units(dict(v), snapshot.get("instance_sets"))
     return None
 
 
 def columns_out(view: Mapping[str, Any]) -> list[dict[str, Any]]:
+    units = view.get(UNITS_KEY) or {}
     return [
-        {"field": c["field"], "title": c["title"], "address": bool(c.get("address"))}
+        {
+            "field": c["field"],
+            "title": c["title"],
+            "address": bool(c.get("address")),
+            # coordinator addition: the declared unit of a channel.<k> column, else null
+            "unit": units.get(c["field"][len("channel.") :])
+            if c["field"].startswith("channel.")
+            else None,
+        }
         for c in view.get("columns") or []
     ]
 
@@ -516,7 +541,8 @@ WHERE b.template_id = :t AND d.group_id IN (SELECT id FROM sub)
 _NEWEST_VIEW = """
 SELECT jsonb_path_query_first(resolved, '$.views[*] ? (@.id == $v)',
                               jsonb_build_object('v', CAST(:v AS text))) AS view,
-       resolved #>> '{template,requires,feature}' AS feature
+       resolved #>> '{template,requires,feature}' AS feature,
+       resolved -> 'instance_sets' AS sets
 FROM template_bindings
 WHERE id = ANY(:ids)
   AND jsonb_path_exists(resolved, '$.views[*] ? (@.id == $v)',
@@ -546,7 +572,7 @@ async def view_definition(
             await session.execute(sql_text(_NEWEST_VIEW), {"ids": binding_ids, "v": view_id})
         ).first()
         if row is not None and row.view is not None:
-            return dict(row.view), row.feature or ""
+            return _with_units(dict(row.view), row.sets), row.feature or ""
     t = registry.current().service_by_id.get(template)
     if t is None:
         return None
