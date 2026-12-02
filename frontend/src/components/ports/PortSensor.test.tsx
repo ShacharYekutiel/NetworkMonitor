@@ -73,6 +73,8 @@ describe('[1.8.1] port importance: automatic interface sensor', () => {
     });
     fireEvent.click(await screen.findByRole('radio', { name: 'Important' }));
     expect(await screen.findByText('Sensor created for GE1/0/3')).toBeInTheDocument();
+    // [1.8.1] the toast carries an action to the new sensor
+    expect(screen.getByTestId('toast-action')).toHaveTextContent('Open sensor');
     expect(sent(calls, 'POST')).toEqual([]); // marking never needs the preview
     expect(sent(calls, 'PUT')[0].body).toEqual({ important: true });
     // the refreshed port (marked): the card links the new sensor

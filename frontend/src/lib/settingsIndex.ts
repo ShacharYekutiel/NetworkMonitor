@@ -127,6 +127,13 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         hintKey: 'importantPorts.hint.critical_sensor',
       },
       { labelKey: 'importantPorts.pattern', hintKey: 'importantPorts.patternHint' },
+      {
+        // [1.8.1] an interface sensor when a port becomes important
+        labelKey: 'importantPorts.autoSensor',
+        hintKey: 'importantPorts.autoSensorHint',
+        terms: ['sensor', 'interface sensor', 'automatic', 'auto sensor'],
+        anchor: 'important-auto-sensor',
+      },
     ],
   },
   {
@@ -188,13 +195,39 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       {
         labelKey: 'settings.security.loginUserSlowdown',
         hintKey: 'settings.security.loginUserSlowdownHint',
-        terms: ['throttle', 'slow down', 'user name', 'brute force', 'lockout'],
+        terms: [
+          'throttle',
+          'slow down',
+          'slowdown',
+          'user name',
+          'brute force',
+          'lockout',
+          'failed login',
+        ],
         anchor: 'security-login-user-slowdown',
       },
       {
         labelKey: 'settings.security.allowLoopback',
         hintKey: 'settings.security.allowLoopbackHint',
-        terms: ['loopback', 'localhost', '127.0.0.1', 'ssrf', 'webhook', 'http'],
+        // [1.8.1] the targets it now covers, and the notice of an automatic enable by the upgrade
+        extraKeys: ['settings.security.loopbackAutoHint'],
+        terms: [
+          'loopback',
+          'localhost',
+          '127.0.0.1',
+          'ssrf',
+          'webhook',
+          'http',
+          'smtp',
+          'mail',
+          'active directory',
+          'ldap',
+          'siem',
+          'telegram',
+          'egress',
+          'upgrade',
+          'שדרוג',
+        ],
         anchor: 'security-allow-loopback',
       },
       {
@@ -223,6 +256,14 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
           'ingestSettings.unknownHint.store',
           'ingestSettings.unknownHint.drop',
         ],
+        terms: ['unknown sources', 'unknown senders', 'drop', 'store'],
+      },
+      {
+        // [1.8.1] dropped senders listed under Unknown sources (bounded)
+        labelKey: 'ingestSettings.droppedMax',
+        hintKey: 'ingestSettings.droppedMaxHint',
+        terms: ['dropped', 'unknown senders', 'spoofed'],
+        anchor: 'ingest-dropped-max',
       },
       {
         labelKey: 'ingestSettings.communityCheck',

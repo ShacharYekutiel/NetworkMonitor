@@ -367,6 +367,7 @@ export function IngestSettingsCard({ settings }: { settings: Settings }) {
             dir="ltr"
             aria-invalid={errs.droppedMax}
             data-testid="ingest-dropped-max"
+            data-anchor="ingest-dropped-max"
           />
         </Field>
         <fieldset className="space-y-3 rounded-lg border border-line px-4 py-3.5">

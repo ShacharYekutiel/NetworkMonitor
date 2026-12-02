@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qk } from '../../api/endpoints';
@@ -77,6 +77,7 @@ export function ImportanceChooser({ deviceId, port }: { deviceId: number; port: 
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
   const toast = useToast();
+  const navigate = useNavigate();
   const [confirm, setConfirm] = useState<{ v: boolean | null; effect: PortSensorEffect } | null>(
     null,
   );
@@ -97,7 +98,14 @@ export function ImportanceChooser({ deviceId, port }: { deviceId: number; port: 
       setConfirm(null);
       const sc = e?.sensor_created;
       setCreated(sc && sc.sensor_id != null ? { id: sc.sensor_id, name: sc.name } : null);
-      if (sc) toast.push('success', t('portSensor.created', { port: port.name }));
+      if (sc)
+        toast.push(
+          'success',
+          t('portSensor.created', { port: port.name }),
+          sc.sensor_id != null
+            ? { label: t('portSensor.open'), onClick: () => navigate(`/sensors/${sc.sensor_id}`) }
+            : undefined,
+        );
       else if (e && e.impact_raised.length > 0)
         toast.push('success', t('portSensor.raised', { port: port.name }));
       else if (e && e.sensor_deleted.length > 0)

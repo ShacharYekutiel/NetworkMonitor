@@ -5048,7 +5048,8 @@
     "confirmMany": "This deletes {{n}} sensors of port {{port}} together with all their history. This cannot be undone.",
     "confirmAuto": "By the settings, this port is not important without the mark.",
     "confirmButton": "Delete sensor and save",
-    "confirmButtonMany": "Delete sensors and save"
+    "confirmButtonMany": "Delete sensors and save",
+    "open": "Open sensor"
   },
   "grouping": {
     "dur": {

@@ -279,7 +279,11 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
         </Field>
         <p className="text-xs text-ink-muted">{t('importantPorts.marksHint')}</p>
         {autoSensor !== undefined && (
-          <div className="space-y-0.5" data-testid="important-auto-sensor">
+          <div
+            className="space-y-0.5"
+            data-testid="important-auto-sensor"
+            data-anchor="important-auto-sensor"
+          >
             <Checkbox
               label={t('importantPorts.autoSensor')}
               checked={autoSensor}

@@ -4,18 +4,22 @@ import { cx } from './ui';
 
 const TONE_ICON = { success: CheckIcon, error: XIcon, info: AlertIcon } as const;
 
-type Toast = { id: number; tone: 'success' | 'error' | 'info'; text: string };
-type ToastCtx = { push: (tone: Toast['tone'], text: string) => void };
+/** [1.8.1] an optional action next to the text (the provider sits outside the router, so the
+ * caller navigates in `onClick`) */
+export type ToastAction = { label: string; onClick: () => void };
+type Toast = { id: number; tone: 'success' | 'error' | 'info'; text: string; action?: ToastAction };
+type ToastCtx = { push: (tone: Toast['tone'], text: string, action?: ToastAction) => void };
 const Ctx = createContext<ToastCtx>({ push: () => undefined });
 
 let nextId = 1;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((tone: Toast['tone'], text: string) => {
+  const push = useCallback((tone: Toast['tone'], text: string, action?: ToastAction) => {
     const id = nextId++;
-    setToasts((ts) => [...ts, { id, tone, text }]);
-    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), 5000);
+    setToasts((ts) => [...ts, { id, tone, text, action }]);
+    // a toast with an action stays a little longer, so it can be reached
+    setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), action ? 8000 : 5000);
   }, []);
   return (
     <Ctx.Provider value={{ push }}>
@@ -41,6 +45,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 )}
               />
               <span className="min-w-0">{t.text}</span>
+              {t.action && (
+                <button
+                  type="button"
+                  className="shrink-0 rounded-full px-1 font-semibold underline underline-offset-2 hover:opacity-80 focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                  onClick={() => {
+                    t.action!.onClick();
+                    setToasts((ts) => ts.filter((x) => x.id !== t.id));
+                  }}
+                  data-testid="toast-action"
+                >
+                  {t.action.label}
+                </button>
+              )}
             </div>
           );
         })}
