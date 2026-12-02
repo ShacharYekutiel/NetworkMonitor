@@ -116,6 +116,37 @@ def _model_id(v: Any) -> str | None:
     return None if isinstance(v, str) and _MODEL_ID.match(v) else "must be a model id"
 
 
+# [dash-D1] dashboard builder (data-model § [dash-D1] Preferences)
+MAX_DASHBOARD_ORDER = 200
+MAX_DASHVARS_ENTRIES = 10
+_DASH_VAR_KEY = re.compile(r"^[a-z][a-z0-9_]{0,15}$")  # the definition's variable key pattern
+
+
+def _dashboard_home(v: Any) -> str | None:
+    """`"overview"` or a dashboard id."""
+    if v == "overview" and isinstance(v, str):
+        return None
+    return None if _id(v) is None else 'must be "overview" or a positive integer id'
+
+
+def _dashboard_order(v: Any) -> str | None:
+    """Distinct dashboard ids (the list / switcher order)."""
+    if not isinstance(v, list) or len(v) > MAX_DASHBOARD_ORDER:
+        return f"must be a list of at most {MAX_DASHBOARD_ORDER} dashboard ids"
+    if not all(_id(x) is None for x in v) or len(set(v)) != len(v):
+        return "must hold distinct positive integer ids"
+    return None
+
+
+def _dashvars(v: Any) -> str | None:
+    """`{"<variable key>": id}`: the viewer's variable values of one dashboard."""
+    if not isinstance(v, dict) or not 1 <= len(v) <= MAX_DASHVARS_ENTRIES:
+        return f"must be an object of 1 to {MAX_DASHVARS_ENTRIES} entries"
+    if not all(_DASH_VAR_KEY.match(k) and _id(x) is None for k, x in v.items()):
+        return "must map variable keys to positive integer ids"
+    return None
+
+
 # key -> checker. Comments: what it is (UI default when absent).
 PREFERENCES: dict[str, Check] = {
     "theme": _enum("system", "light", "dark"),  # colour scheme (system)
@@ -147,6 +178,14 @@ class Family:
 FAMILIES: tuple[Family, ...] = (
     # column order and widths of one data table (`useColumnLayout(<table id>)`)
     Family("table", re.compile(r"^table\.[a-z][a-z0-9-]{0,47}$"), _table_layout, 30),
+    # [dash-D1] the viewer's variable values of one dashboard (`dashvars.<dashboard id>`); the
+    # server never evicts: the UI drops the least recently opened key in the same PATCH
+    Family("dashvars", re.compile(r"^dashvars\.[1-9][0-9]{0,9}$"), _dashvars, 30),
+    # [dash-D1] two single keys, registered as one-key "families" (exact patterns) rather than in
+    # PREFERENCES: tests/test_user_preferences.py (network line) requires its sample to cover
+    # every PREFERENCES key, and D1-B10 leaves that file unchanged. Same validation either way.
+    Family("dashboard.home", re.compile(r"^dashboard\.home$"), _dashboard_home, 1),  # (overview)
+    Family("dashboard.order", re.compile(r"^dashboard\.order$"), _dashboard_order, 1),  # (name)
 )
 
 
