@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from netmon.services.features import FEATURES, INFRA_FEATURES, SETTING_KEYS, setting_key
 
-EXPECTED = ("dashboards",)
+EXPECTED = ("dashboards", "user_teams")
 
 
 def test_infra_features_exactly() -> None:

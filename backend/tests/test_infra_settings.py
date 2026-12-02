@@ -10,7 +10,6 @@ import httpx
 import pytest
 
 from netmon.runtime import Runtime
-from netmon.services.features import FEATURES
 from netmon.services.settings import DASHBOARD_LIMITS
 from tests.conftest import requires_db
 
@@ -89,15 +88,7 @@ async def test_legacy_teams_key_is_ignored(admin: httpx.AsyncClient) -> None:
     ignored (not stored, not returned), whatever the registry holds."""
     r = await admin.put("/api/settings", json={"feature_teams_enabled": True})
     assert r.status_code == 200 and "feature_teams_enabled" not in r.json()
-    if "user_teams" in FEATURES:
-        assert r.json()["feature_user_teams_enabled"] is False
-
-
-async def test_user_teams_toggle_before_t_b2_is_ignored(admin: httpx.AsyncClient) -> None:
-    if "user_teams" in FEATURES:
-        pytest.skip("user_teams registered: covered by tests/test_teams_api.py")
-    r = await admin.put("/api/settings", json={"feature_user_teams_enabled": True})
-    assert r.status_code == 200 and "feature_user_teams_enabled" not in r.json()
+    assert r.json()["feature_user_teams_enabled"] is False
 
 
 async def test_viewer_cannot_write(viewer: httpx.AsyncClient) -> None:

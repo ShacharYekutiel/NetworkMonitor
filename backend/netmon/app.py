@@ -61,6 +61,9 @@ from netmon.api import (
     notification_log as notification_log_api,  # [notif-log]
 )
 from netmon.api import settings as settings_api
+from netmon.api import (
+    teams as teams_api,  # [teams-T] T-B2
+)
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
 from netmon.config import Settings, load_settings
@@ -248,6 +251,7 @@ def create_app(
         device_incidents.router,  # [grouping]
         dashboard.router,
         dashboards_api.router,  # [dash-D1] 409 feature_disabled while OFF
+        teams_api.router,  # [teams-T] 409 feature_disabled while OFF (except /mine)
         alerting.router,
         notification_log_api.router,  # [notif-log]
         settings_api.router,

@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from netmon.services.settings import DASHBOARD_LIMITS
+from netmon.services.settings import DASHBOARD_LIMITS, TEAMS_SETTINGS
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _limit(key: str) -> Any:
-    _default, lo, hi = DASHBOARD_LIMITS[key]
+    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS}[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
 
@@ -41,12 +41,13 @@ class InfraSettingsPut(BaseModel):
     dashboards_chart_max_points: int | None = _limit("dashboards_chart_max_points")
     kiosk_rotation_max: int | None = _limit("kiosk_rotation_max")
     ws_subscription_max_ids: int | None = _limit("ws_subscription_max_ids")
+    teams_ldap_max_groups_per_login: int | None = _limit("teams_ldap_max_groups_per_login")
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:
     """Write the limit keys present in the request (null / omitted = keep)."""
     from netmon.services import settings as settings_svc
 
-    for key in DASHBOARD_LIMITS:
+    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))

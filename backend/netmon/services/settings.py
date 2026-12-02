@@ -39,6 +39,10 @@ DASHBOARD_LIMITS: dict[str, tuple[int, int, int]] = {
     "kiosk_rotation_max": (20, 1, 100),
     "ws_subscription_max_ids": (5000, 100, 100_000),
 }
+# [teams-T] data-model § [teams-T] Settings keys: key -> (default, minimum, maximum)
+TEAMS_SETTINGS: dict[str, tuple[int, int, int]] = {
+    "teams_ldap_max_groups_per_login": (50, 1, 1000),
+}
 
 DEFAULTS: dict[str, Any] = {
     "smtp": {
@@ -164,6 +168,7 @@ DEFAULTS: dict[str, Any] = {
     "notification_log_retention_days": 30,
     "notification_log_unmatched": True,
     **{k: v[0] for k, v in DASHBOARD_LIMITS.items()},  # [dash-D1]
+    **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -301,6 +306,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
         **{k: values[k] for k in DASHBOARD_LIMITS},  # [dash-D1]
+        **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
     }
 
 
