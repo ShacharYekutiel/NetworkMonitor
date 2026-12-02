@@ -1,0 +1,178 @@
+{
+ "about": "[infra QA] F0-Q1 fixtures of the schema-2 loader and bindings (architecture § IT.4.3). Each directory holds one version of qa_appliance (copy one at a time into a template folder); broken/ holds one defect per file. Expected values are the contract's (data-model § [infra-F0]); `path: null` where the contract does not fix the path format.",
+ "simulator": "tests/sim/httpapp/appliance.py (harness: tests/sim/httpapp/harness.py)",
+ "templates": {
+  "v1/qa_appliance.yaml": {
+   "ok": true,
+   "version": 1,
+   "against_simulator": {
+    "firmware": {
+     "2.4.1": {
+      "version_status": "supported",
+      "variants": {
+       "health": 0,
+       "volumes": 0,
+       "services": 1
+      },
+      "query_status": {
+       "about": "ok",
+       "health": "ok",
+       "volumes": "ok",
+       "services": "ok",
+       "metrics": "ok"
+      },
+      "sets": {
+       "volumes": {
+        "rows": 4,
+        "monitored": 3
+       },
+       "services": {
+        "rows": 6,
+        "monitored": 3
+       }
+      },
+      "rollups": {
+       "stopped_services": 3
+      }
+     },
+     "1.9.2": {
+      "version_status": "best_effort",
+      "variants": {
+       "health": 1,
+       "volumes": 1,
+       "services": null
+      },
+      "query_status": {
+       "about": "ok",
+       "health": "ok",
+       "volumes": "ok",
+       "services": "unsupported_version",
+       "metrics": "ok"
+      },
+      "sets": {
+       "volumes": {
+        "rows": 4,
+        "monitored": 3
+       }
+      }
+     },
+     "3.0.1": {
+      "version_status": "newer",
+      "variants": {
+       "health": 0,
+       "volumes": 0,
+       "services": 0
+      },
+      "query_status": {
+       "about": "ok",
+       "health": "ok",
+       "volumes": "ok",
+       "services": "ok",
+       "metrics": "ok"
+      }
+     }
+    },
+    "auth_basic_wrong_credential": {
+     "query_status": {
+      "about": "ok",
+      "health": "denied",
+      "volumes": "denied",
+      "services": "denied",
+      "metrics": "denied"
+     }
+    },
+    "deny_/api/v2/services": {
+     "query_status": {
+      "services": "denied"
+     }
+    },
+    "down_503": {
+     "query_status": "every query error (http status 503), collection failed"
+    }
+   }
+  },
+  "v2_adds/qa_appliance.yaml": {
+   "ok": true,
+   "version": 2,
+   "upgrade_from_v1": {
+    "only_adds": true,
+    "sensors_added": [
+     "cpu_metric"
+    ],
+    "sensors_unfed": [],
+    "thresholds_changed": []
+   }
+  },
+  "v3_changes/qa_appliance.yaml": {
+   "ok": true,
+   "version": 3,
+   "upgrade_from_v1": {
+    "only_adds": false,
+    "sensors_added": [],
+    "sensors_unfed": [
+     "uptime"
+    ],
+    "thresholds_changed": [
+     {
+      "sensor": "health",
+      "channel": "cpu_pct",
+      "from": {
+       "warning_max": 80
+      },
+      "to": {
+       "warning_max": 70
+      }
+     }
+    ]
+   }
+  },
+  "broken/qa_bad_feature.yaml": {
+   "ok": false,
+   "path": "requires.feature",
+   "message": "the requires.feature dashboards is not an infrastructure feature",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_bad_header.yaml": {
+   "ok": false,
+   "path": null,
+   "message": "header Authorization is not allowed (credentials come from the profile)",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_bad_range.yaml": {
+   "ok": false,
+   "path": "supported_versions[0]",
+   "message": "invalid version range: ~2",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_variant_never.yaml": {
+   "ok": false,
+   "path": "queries[0].variants[0].when.version",
+   "message": "variant never matches: >=3.0,<2.0",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_synthetic.yaml": {
+   "ok": false,
+   "path": "queries[0].kind",
+   "message": "kind synthetic is only available to the load harness",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_unknown_query.yaml": {
+   "ok": false,
+   "path": "sensors[0].query",
+   "message": "unknown query: nope",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_dash_other_template.yaml": {
+   "ok": false,
+   "path": null,
+   "message": "dashboard widget ver references template other_template (only this template is allowed)",
+   "source": "data-model § [infra-F0] Service template file format"
+  },
+  "broken/qa_schema1_with_queries.yaml": {
+   "ok": false,
+   "path": "",
+   "message": "unknown key: queries",
+   "source": "schema-1 loader of 1.8.0 (unchanged): top-level unknown keys report an empty path"
+  }
+ }
+}

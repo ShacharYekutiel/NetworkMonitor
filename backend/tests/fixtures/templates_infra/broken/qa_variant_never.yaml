@@ -1,0 +1,29 @@
+# [infra QA] F0-Q1 broken fixture: a variant whose version range is empty
+# expected: queries[0].variants[0].when.version: variant never matches: >=3.0,<2.0
+schema: 2
+id: qa_variant_never
+version: 1
+vendor: null
+verified: false
+name: {en: "QA broken qa_variant_never", he: "בדיקה שבורה qa_variant_never"}
+description: {en: "Broken fixture", he: "קובץ שבור לבדיקה"}
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+queries:
+  - id: about
+    interval_s: 3600
+    variants:
+      - when: {version: ">=3.0,<2.0"}
+        kind: http_get
+        scheme: http
+        port: 8080
+        path: /api/about
+        extract:
+          - {field: major, json_pointer: /version}
+sensors:
+  - id: version
+    name: {en: "Version", he: "גרסה"}
+    query: about
+    channels:
+      - {key: major, from: major}
