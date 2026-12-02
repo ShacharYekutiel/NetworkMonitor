@@ -292,14 +292,45 @@ describe('[dash-D1] builtin widget', () => {
     await waitFor(() => expect(onEmpty).toHaveBeenCalledWith('maintenance_banner', true));
   });
 
-  it('a kiosk-only block is "not available here" in a session', async () => {
+  it('group_tiles and topology_map render their payload (the kiosk renderers)', async () => {
+    const counts = { up: 3, warning: 1, down: 1, paused: 0, unknown: 0, unreachable: 1, total: 6 };
     show(
       <DashWidgetView
         widget={mkWidget('group_tiles', 'builtin', 0, 0, 12, 4)}
-        result={ok({ client_source: 'dashboard' })}
+        result={ok({ group_tiles: [{ id: 2, name: 'North', status: 'down', counts }] })}
         ctx={ctx()}
       />,
     );
-    expect(await screen.findByText('This block is not available here.')).toBeInTheDocument();
+    const tiles = await screen.findByTestId('group-tiles');
+    expect(tiles.textContent).toContain('North');
+    expect(tiles.textContent).toContain('Down');
+    expect(tiles.textContent).toContain('2'); // down + unreachable
+    show(
+      <DashWidgetView
+        widget={mkWidget('topology_map', 'builtin', 0, 4, 12, 6)}
+        result={ok({
+          map: {
+            nodes: [
+              { id: 1, name: 'core', status: 'up', x: 0.2, y: 0.5, kind: 'switch' },
+              { id: 2, name: 'edge', status: 'down', x: 0.8, y: 0.5, kind: 'router' },
+            ],
+            links: [{ a: 1, b: 2, status: 'down' }],
+          },
+        })}
+        ctx={ctx()}
+      />,
+    );
+    const map = await screen.findByTestId('topology-map-block');
+    expect(map.querySelectorAll('line')).toHaveLength(1);
+    expect(map.textContent).toContain('edge');
+    // an empty payload renders nothing (the block collapses)
+    show(
+      <DashWidgetView
+        widget={mkWidget('topology_map', 'builtin', 0, 4, 12, 6)}
+        result={ok({ map: null })}
+        ctx={ctx()}
+      />,
+    );
+    expect(screen.getAllByTestId('dash-widget').at(-1)!.innerHTML).toBe('');
   });
 });

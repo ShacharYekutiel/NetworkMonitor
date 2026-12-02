@@ -1,7 +1,8 @@
 // [dash-D1] `builtin` widget: one block of today's home page. Unscoped blocks in a session
 // (`client_source: "dashboard"`) render today's component from today's queries (parity by
 // construction); a block with a `group_id` scope renders the batch payload (the same shapes as
-// the parts of GET /api/dashboard). The block reports when it renders nothing, so its rows
+// the parts of GET /api/dashboard); `group_tiles` / `topology_map` always render their payload
+// (api.md § Built-in block payloads). The block reports when it renders nothing, so its rows
 // collapse (architecture § IT.2.6).
 import { useLayoutEffect, useRef } from 'react';
 import type { BuiltinBlock, DashWidget, WidgetResult } from '../../../api/dashboards';
@@ -9,6 +10,8 @@ import type { Dashboard } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { HOME_BLOCKS } from '../../home/blocks';
 import { HomeDataOverride } from '../../home/blocks/shared';
+import { GroupTilesBlock, type GroupTile } from '../../home/blocks/GroupTiles';
+import { TopologyMapBlock, type TopologyMap } from '../../home/blocks/TopologyMapBlock';
 
 const EMPTY_COUNTS = {
   up: 0,
@@ -66,7 +69,13 @@ export function BuiltinWidget({
   }, [onEmpty, widget.id]);
 
   let body;
-  if (!Block) body = <p className="m-0 text-sm text-ink-muted">{ti('dash.w.blockUnavailable')}</p>;
+  // D1-F5b: these two always render the batch payload (today's GET /api/dashboard has no such parts)
+  if (bind?.block === 'group_tiles')
+    body = <GroupTilesBlock data={payload as { group_tiles?: GroupTile[] | null }} />;
+  else if (bind?.block === 'topology_map')
+    body = <TopologyMapBlock data={payload as { map?: TopologyMap | null }} />;
+  else if (!Block)
+    body = <p className="m-0 text-sm text-ink-muted">{ti('dash.w.blockUnavailable')}</p>;
   else if (client) body = <Block />;
   else
     body = (

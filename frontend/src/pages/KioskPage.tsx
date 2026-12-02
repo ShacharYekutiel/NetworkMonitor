@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../api/client';
 import { endpoints3 } from '../api/endpoints3';
@@ -13,31 +13,15 @@ import {
   kioskBackoff,
   kioskTokenFromHash,
   kioskWsUrl,
-  normalizePositions,
   visibleWidgets,
 } from '../lib/kiosk';
 import { formatDuration } from '../lib/format';
 import { cx } from '../components/ui';
 import { Mark } from '../components/Layout';
-import { StatusGlyph } from '../components/Status';
-import { DARK_TOKENS, statusColor } from '../lib/chartTokens';
-import { STATUS_DOT, STATUS_SOFT, statusClass } from '../lib/status';
-
-/** Status word + glyph at wall-screen size (status is never colour alone). */
-function WallBadge({ status }: { status: string }) {
-  const { t } = useTranslation();
-  return (
-    <span
-      className={cx(
-        'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-base font-semibold',
-        statusClass(status, STATUS_SOFT),
-      )}
-    >
-      <StatusGlyph status={status} size={15} />
-      {t(`status.${status}`)}
-    </span>
-  );
-}
+import { STATUS_DOT } from '../lib/status';
+// [dash-D1] D1-F5b: the tile and map renderers are shared with the dashboard blocks
+import { GroupTilesView, WallBadge } from '../components/home/blocks/GroupTiles';
+import { TopologyMapView } from '../components/home/blocks/TopologyMapBlock';
 
 /** The glowing status dot of a wall row (prototype .wall .lst i). */
 function GlowDot({ status }: { status: string }) {
@@ -65,9 +49,6 @@ const STATUS_TEXT: Record<string, string> = {
   paused: 'text-status-paused',
   unknown: 'text-status-unknown',
 };
-
-/** The wall screen is always dark: its literal colours come from the dark tokens. */
-const TK = DARK_TOKENS;
 
 /** Reads the token once: fragment → sessionStorage, then removes it from the address bar. */
 export function takeKioskToken(): string | null {
@@ -310,74 +291,6 @@ function Summary({ s }: { s: NonNullable<KioskView['summary']> }) {
   );
 }
 
-function MapPanel({ map }: { map: NonNullable<KioskView['map']> }) {
-  const pos = useMemo(() => normalizePositions(map.nodes), [map.nodes]);
-  const W = 1000;
-  const H = 560;
-  const pad = 40;
-  const at = (id: number) => {
-    const p = pos.get(id) ?? { x: 0.5, y: 0.5 };
-    return { x: pad + p.x * (W - 2 * pad), y: pad + p.y * (H - 2 * pad) };
-  };
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" data-testid="kiosk-map">
-      {map.links.map((l, i) => {
-        const a = at(l.a);
-        const b = at(l.b);
-        return (
-          <line
-            key={i}
-            x1={a.x}
-            y1={a.y}
-            x2={b.x}
-            y2={b.y}
-            stroke={
-              l.status === 'down'
-                ? TK.status.down
-                : l.status === 'up'
-                  ? TK.status.up
-                  : TK.borderStrong
-            }
-            strokeWidth={l.status === 'down' ? 4 : 2}
-            strokeDasharray={
-              l.status === 'down' ? '10 6' : l.status === 'unknown' ? '6 6' : undefined
-            }
-          />
-        );
-      })}
-      {map.nodes.map((n) => {
-        const p = at(n.id);
-        return (
-          <g key={n.id}>
-            <rect
-              x={p.x - 13}
-              y={p.y - 13}
-              width={26}
-              height={26}
-              rx={3}
-              fill={TK.surface}
-              stroke={statusColor(TK, n.status)}
-              strokeWidth={3}
-            />
-            <circle cx={p.x} cy={p.y} r={5} fill={statusColor(TK, n.status)} />
-            <text
-              x={p.x}
-              y={p.y + 34}
-              textAnchor="middle"
-              fontSize={16}
-              fontWeight={600}
-              fontFamily={TK.fontMono}
-              fill={TK.ink}
-            >
-              {n.name}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 function Widget({ w, v, now }: { w: KioskWidget; v: KioskView; now: number }) {
   const { t } = useTranslation();
   // [severity] the payload carries severities only while the feature is on
@@ -474,36 +387,12 @@ function Widget({ w, v, now }: { w: KioskWidget; v: KioskView; now: number }) {
         </Panel>
       );
     case 'group_tiles':
-      return (
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4 xl:grid-cols-6">
-          {(v.group_tiles ?? []).map((g) => (
-            <div key={g.id} className="rounded-[22px] bg-surface p-5">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-xl font-semibold">{g.name}</span>
-              </div>
-              <div className="mt-2">
-                <WallBadge status={g.status} />
-              </div>
-              <div className="num mt-3 flex gap-4 text-[28px] font-medium leading-none tabular-nums">
-                <span className="text-status-up" title={t('status.up')}>
-                  {g.counts.up}
-                </span>
-                <span className="text-status-warning" title={t('status.warning')}>
-                  {g.counts.warning}
-                </span>
-                <span className="text-status-down" title={t('status.down')}>
-                  {g.counts.down + g.counts.unreachable}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      );
+      return <GroupTilesView tiles={v.group_tiles ?? []} />;
     case 'map':
       return v.map ? (
         <Panel title={t('noc.map')}>
           <div className="rounded-[22px] bg-surface p-5">
-            <MapPanel map={v.map} />
+            <TopologyMapView map={v.map} />
           </div>
         </Panel>
       ) : null;
