@@ -195,6 +195,51 @@
     "he": "תבנית בעברית בלבד"
    },
    "source": "data-model § Human-facing texts: the missing language falls back"
+  },
+  "v4_params/qa_appliance.yaml": {
+   "ok": true,
+   "version": 4,
+   "note": "v2 plus a required param without a default (volume_prefix_excluded): upgrade preview v1 -> v4 has params_added[needs_value], only_adds false (IT-X8)"
+  },
+  "sets/qa_sets.yaml": {
+   "ok": true,
+   "version": 1,
+   "against_simulator": {
+    "firmware": {
+     "2.4.1": {
+      "sets": {
+       "volumes": {
+        "rows": 4,
+        "instances": 4,
+        "with_sensor": 2,
+        "capped": 1,
+        "rows_only": 1,
+        "max": 2
+       },
+       "services": {
+        "rows": 6,
+        "instances": 6,
+        "with_sensor": 0,
+        "capped": 0,
+        "rows_only": 6
+       }
+      },
+      "rollups": {
+       "stopped_services": 3
+      }
+     }
+    }
+   }
+  },
+  "ok/qa_lookup_bare_on.yaml": {
+   "ok": true,
+   "version": 1,
+   "note": "IT-X11: a bare `on:` inside views[].lookup is read as `on`"
+  },
+  "broken/qa_duplicate_key.yaml": {
+   "ok": false,
+   "path": "sensors[1].channels[0]",
+   "message": "duplicate key: unit"
   }
  }
 }

@@ -27,6 +27,7 @@ params:
     label: {en: "Ignore services starting with", he: "התעלם משירותים שמתחילים ב"}
 queries:
   - id: about
+    name: {en: "Product information", he: "פרטי המוצר"}
     kind: http_get
     interval_s: 3600
     timeout_s: 10
@@ -39,6 +40,7 @@ queries:
       - {field: edition, json_pointer: /edition}
       - {field: platform, json_pointer: /platform}
   - id: health
+    name: {en: "Health", he: "תקינות"}
     interval_s: 60
     variants:
       - when: {version: ">=2.0"}
@@ -64,6 +66,7 @@ queries:
           - {field: mem_pct, json_pointer: /load/mem_pct}
           - {field: uptime_s, json_pointer: /uptime_s}
   - id: volumes
+    name: {en: "Volumes", he: "כרכים"}
     interval_s: 300
     variants:
       - when: {version: ">=2.0"}
@@ -92,6 +95,7 @@ queries:
           - {field: free, json_pointer: /free_gb}
           - {field: online, json_pointer: /state}
   - id: services
+    name: {en: "Services", he: "שירותים"}
     interval_s: 120
     variants:
       - when: {version: ">=3.0"}
@@ -115,6 +119,7 @@ queries:
           - {field: state, json_pointer: /state}
           - {field: start_mode, json_pointer: /start_mode}
   - id: metrics
+    name: {en: "Metrics", he: "מדדים"}
     kind: http_get
     interval_s: 60
     scheme: http
