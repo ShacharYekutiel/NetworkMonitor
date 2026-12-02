@@ -711,3 +711,197 @@ def test_query_with_undeclared_row_fields_skips_field_checks(
     data["instance_sets"][0]["attributes"] = ["anything", "state", "size", "free"]
     t = load(data)
     assert t["queries"][1]["row_fields"] is None
+
+
+# ------------------------------------------------------------------ IT-X11: YAML without traps
+# data-model § `views[]` "`lookup.on` and YAML": through the file paths (`check_import`, the
+# loader's `load_dir`), which hand the file text to the strict second parse.
+LOOKUP = {"set": "others", "key": "state", "on": "key"}
+HINT_KEY = "YAML reads an unquoted on / off / yes / no as true / false; put the key in quotes"
+HINT_VALUE = "YAML reads an unquoted on / off / yes / no as true / false; put the value in quotes"
+
+
+def _yaml(data: dict[str, Any]) -> str:
+    import yaml
+
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def _lookup_yaml(lines: str) -> str:
+    """BASE with `views[0].lookup` written as the given YAML lines (4-space indent)."""
+    text = _yaml(mut({"views.0.lookup": LOOKUP}))
+    quoted = "  lookup:\n    set: others\n    key: state\n    'on': key\n"
+    assert quoted in text  # PyYAML's own writer quotes the key
+    return text.replace(quoted, "  lookup:\n    set: others\n    key: state\n" + lines)
+
+
+def _import(text: str, name: str = "t_svc.yaml") -> tuple[dict[str, Any] | None, tuple]:
+    from netmon.templates import schema2
+
+    t, errors = schema2.check_import(name, text)
+    return t, tuple((e["path"], e["message"]) for e in errors)
+
+
+@pytest.mark.parametrize("spelling", ["on", "On", "ON", "yes", "'on'", '"on"'])
+def test_lookup_on_spellings_load(spelling: str) -> None:
+    t, errors = _import(_lookup_yaml(f"    {spelling}: key\n"))
+    assert errors == () and t is not None
+    lookup = t["views"][0]["lookup"]
+    assert lookup == LOOKUP and [type(k) for k in lookup] == [str, str, str]
+
+
+def test_lookup_on_from_data_without_text() -> None:
+    """The renaming is in the validator itself (a caller passing parsed data only)."""
+    t = load(mut({"views.0.lookup": {"set": "others", "key": "state", True: "key"}}))
+    assert t["views"][0]["lookup"] == LOOKUP
+    data = mut({"views.0.lookup": {"set": "others", "key": "state", True: "key", "on": "key"}})
+    assert error_of(data) == ("views[0].lookup", "duplicate key: on")
+
+
+@pytest.mark.parametrize(
+    ("lines", "path", "message"),
+    [
+        ("    on: key\n    'on': key\n", "views[0].lookup", "duplicate key: on"),
+        ("    on: key\n    On: key\n", "views[0].lookup", "duplicate key: on"),
+        ("    off: key\n", "views[0].lookup", f"unknown key: false ({HINT_KEY})"),
+        ("    on: key\n    off: key\n", "views[0].lookup", f"unknown key: false ({HINT_KEY})"),
+    ],
+)
+def test_lookup_errors(lines: str, path: str, message: str) -> None:
+    assert _import(_lookup_yaml(lines)) == (None, ((path, message),))
+
+
+def test_duplicate_keys_refused_in_schema2_yaml() -> None:
+    text = _yaml(copy.deepcopy(BASE))
+    assert text.startswith("schema: 2\nid: t_svc\n")
+    two_names = text.replace("id: t_svc\n", "id: t_svc\nname: Other\n", 1)
+    assert _import(two_names) == (None, (("", "duplicate key: name"),))
+    nested = text.replace("  interval_s: 60\n", "  interval_s: 60\n  interval_s: 90\n", 1)
+    assert _import(nested) == (None, (("queries[0]", "duplicate key: interval_s"),))
+    booleans = text.replace("  interval_s: 60\n", "  yes: 1\n  On: 2\n", 1)
+    assert _import(booleans) == (None, (("queries[0]", "duplicate key: true"),))
+
+
+def test_duplicate_keys_refused_in_schema2_json() -> None:
+    import json
+
+    text = json.dumps(BASE, ensure_ascii=False)
+    t, errors = _import(text, "t_svc.json")
+    assert errors == () and t == load(copy.deepcopy(BASE))
+    dup = text.replace('"id": "t_svc"', '"id": "t_svc", "priority": 3', 1)
+    assert _import(dup, "t_svc.json") == (None, (("", "duplicate key: priority"),))
+    nested = text.replace('"interval_s": 60', '"interval_s": 60, "interval_s": 61', 1)
+    assert _import(nested, "t_svc.json") == (None, (("queries[0]", "duplicate key: interval_s"),))
+
+
+def test_schema1_duplicate_keys_load_as_today(tmp_path: Any) -> None:
+    from pathlib import Path
+
+    from netmon.templates import library
+
+    src = Path(library.__file__).parent / "library" / "apc" / "apc_ups.yaml"
+    text = src.read_text(encoding="utf-8")
+    assert text.count("\npriority: 50\n") == 1
+    (tmp_path / "apc_ups.yaml").write_text(text + "priority: 7\n", encoding="utf-8")
+    templates, errors = library.load_dir(tmp_path, "user")
+    assert errors == [] and templates[0]["priority"] == 7  # PyYAML keeps the last, as before
+
+
+def test_boolean_key_elsewhere_gets_the_hint() -> None:
+    text = _yaml(copy.deepcopy(BASE)).replace(
+        "  interval_s: 60\n", "  interval_s: 60\n  on: 1\n", 1
+    )
+    assert _import(text) == (None, (("queries[0]", f"unknown key: true ({HINT_KEY})"),))
+    # the data path (no file text) gives the same hint
+    data = mut({"sensors.0.no": 1})
+    data["sensors"][0][False] = data["sensors"][0].pop("no")
+    assert error_of(data) == ("sensors[0]", f"unknown key: false ({HINT_KEY})")
+
+
+def test_boolean_value_where_a_string_is_required_gets_the_hint() -> None:
+    enum = {"key": "mode", "type": "enum", "default": "on", "label": {"en": "Mode"}}
+    text = _yaml(mut({"params.4": {**enum, "values": ["on", "off"]}}))
+    text = text.replace("  - 'on'\n  - 'off'\n", "  - on\n  - off\n", 1)
+    assert _import(text) == (
+        None,
+        (("params[4].values[0]", f"invalid value: must be a mapping ({HINT_VALUE})"),),
+    )
+    data = mut({"views.0.columns.0.field": True})
+    assert error_of(data) == (
+        "views[0].columns[0].field",
+        f"unknown field: True ({HINT_VALUE})",
+    )
+    # a boolean where a boolean is allowed / required: no hint
+    assert error_of(mut({"queries.0.interval_s": True})) == (
+        "queries[0].interval_s",
+        f"invalid value: must be an integer ({HINT_VALUE})",
+    )
+    assert error_of(mut({"params.0.required": "yes"}))[1] == "invalid value: must be true or false"
+
+
+def test_value_map_boolean_keys_still_allowed() -> None:
+    ch = {"key": "version", "from": "version", "value_map": {"ok": "up"}}
+    ch["value_map_default"] = "down"
+    text = _yaml(mut({CH: ch})).replace("      ok: up\n", "      ok: up\n      on: warning\n", 1)
+    t, errors = _import(text)
+    assert errors == () and t is not None
+    assert t["sensors"][0]["channels"][0]["value_map"] == {"ok": "up", "true": "warning"}
+
+
+def test_normalised_lookup_round_trips_through_safe_dump() -> None:
+    import yaml
+
+    t, errors = _import(_lookup_yaml("    on: key\n"))
+    assert errors == () and t is not None
+    assert yaml.safe_load(yaml.safe_dump(t)) == t
+    assert "'on': key" in yaml.safe_dump(t["views"][0])
+
+
+def test_rule_values_keep_the_authors_spelling() -> None:
+    from netmon.infra.sets.rules import rule_matches
+
+    rules = [
+        _rule(value="on"),
+        _rule(value="On"),
+        _rule(value="true"),
+        _rule(value="'on'"),
+        _rule(op="in", value=["Yes", "x", "false"]),
+    ]
+    text = _yaml(mut({f"{SET}.auto_add": [rules]}))
+    for word in ("on", "On", "true", "Yes", "false"):
+        text = text.replace(f"value: '{word}'", f"value: {word}").replace(
+            f"- '{word}'", f"- {word}"
+        )
+    text = text.replace("value: '''on'''", "value: 'on'")
+    t, errors = _import(text)
+    assert errors == () and t is not None
+    got = t["instance_sets"][0]["auto_add"][0]
+    assert got[0] == {"field": "state", "op": "equals", "value": True, "value_text": "on"}
+    assert got[1] == {"field": "state", "op": "equals", "value": True, "value_text": "On"}
+    assert got[2] == {"field": "state", "op": "equals", "value": True}  # spelled true: no text
+    assert got[3] == {"field": "state", "op": "equals", "value": "on"}  # quoted: a string
+    assert got[4]["value"] == [True, "x", False]
+    assert got[4]["value_text"] == ["Yes", None, None]
+    # the bind preview and the sync both match through infra/sets/rules.py
+    assert rule_matches(got[0], {"state": "On"}) and rule_matches(got[0], {"state": True})
+    assert not rule_matches(got[0], {"state": "true"})
+    assert rule_matches(got[2], {"state": "TRUE"}) and not rule_matches(got[2], {"state": "on"})
+    assert rule_matches(got[4], {"state": "yes"}) and rule_matches(got[4], {"state": False})
+    # the data path (no file text) keeps booleans without a spelling
+    assert load(mut({f"{SET}.auto_add": [[_rule(value=True)]]}))["instance_sets"][0]["auto_add"][
+        0
+    ] == [{"field": "state", "op": "equals", "value": True}]
+
+
+def test_loader_reads_files_strictly(tmp_path: Any) -> None:
+    from netmon.templates import library
+
+    (tmp_path / "t_svc.yaml").write_text(_lookup_yaml("    on: key\n"), encoding="utf-8")
+    text = _yaml(copy.deepcopy(BASE)).replace("id: t_svc\n", "id: t_dup\nname: Other\n", 1)
+    (tmp_path / "t_dup.yaml").write_text(text, encoding="utf-8")
+    templates, errors = library.load_dir(tmp_path, "user")
+    assert [t["id"] for t in templates] == ["t_svc"]
+    assert templates[0]["views"][0]["lookup"] == LOOKUP
+    assert [(e["file"], e["path"], e["message"]) for e in errors] == [
+        ("t_dup.yaml", "", "duplicate key: name")
+    ]

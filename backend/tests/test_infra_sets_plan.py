@@ -164,6 +164,72 @@ def test_rules_and_helpers() -> None:
     assert not auto_add_matches(None, [{"field": "state", "op": "ne", "value": "x"}], row)
 
 
+# IT-X11 extension: a rule value written as a bare on / off / yes / no keeps the author's text
+# (`value_text`); against a string attribute it is compared as that text, against a boolean
+# attribute as the boolean; a boolean without a spelling (written true / false) matches the
+# texts "true" / "false". Shared by the bind preview (plan.py) and the sync.
+ON = {"value": True, "value_text": "On"}
+OFF = {"value": False, "value_text": "off"}
+TRUE = {"value": True}
+BOOL_CASES: list[tuple[str, str, dict[str, Any], Any, bool]] = [
+    # attribute is a string
+    ("str_on_equals", "equals", ON, "On", True),
+    ("str_on_case", "equals", ON, " on ", True),
+    ("str_on_vs_true_text", "equals", ON, "true", False),
+    ("str_on_vs_off", "equals", ON, "Off", False),
+    ("str_off_equals", "equals", OFF, "OFF", True),
+    ("str_true_text", "equals", TRUE, "True", True),
+    ("str_true_vs_on", "equals", TRUE, "on", False),
+    ("str_on_ne", "ne", ON, "Off", True),
+    ("str_on_ne_same", "ne", ON, "ON", False),
+    ("str_on_prefix", "prefix", {"value": True, "value_text": "yes"}, "Yes, enabled", True),
+    ("str_in", "in", {"value": [True, "x"], "value_text": ["Yes", None]}, "YES", True),
+    ("str_in_other", "in", {"value": [True, "x"], "value_text": ["Yes", None]}, "x", True),
+    ("str_not_in", "not_in", {"value": [False], "value_text": ["No"]}, "no", False),
+    # attribute is a boolean
+    ("bool_on", "equals", ON, True, True),
+    ("bool_on_vs_false", "equals", ON, False, False),
+    ("bool_off", "equals", OFF, False, True),
+    ("bool_true", "equals", TRUE, True, True),
+    ("bool_ne", "ne", ON, False, True),
+    ("bool_in", "in", {"value": [True, "x"], "value_text": ["Yes", None]}, True, True),
+    ("bool_vs_string_rule", "equals", {"value": "on"}, True, False),  # as before
+    # booleans never equal numbers (the documented reading)
+    ("number_vs_bool_rule", "equals", TRUE, 1, False),
+    ("bool_vs_number_rule", "equals", {"value": 1}, True, False),
+    ("number_in_bool_list", "in", {"value": [True]}, 1, False),
+    # attribute is missing
+    ("missing_equals", "equals", ON, None, False),
+    ("missing_ne", "ne", ON, None, True),
+    ("missing_in", "in", {"value": [True], "value_text": ["on"]}, None, False),
+    ("missing_not_in", "not_in", {"value": [True], "value_text": ["on"]}, None, True),
+    ("missing_prefix", "prefix", ON, None, False),
+]
+
+
+@pytest.mark.parametrize(
+    ("op", "rule", "cell", "want"),
+    [pytest.param(o, r, c, w, id=n) for n, o, r, c, w in BOOL_CASES],
+)
+def test_boolean_rule_values(op: str, rule: dict[str, Any], cell: Any, want: bool) -> None:
+    row = {} if cell is None else {"attr": cell}
+    assert rule_matches({"field": "attr", "op": op, **rule}, row) is want
+
+
+def test_boolean_rule_values_in_the_preview_counts() -> None:
+    rows = [
+        {**_row("a"), "start_mode": "On"},
+        {**_row("b"), "start_mode": "Off"},
+        {**_row("c"), "start_mode": True},
+        _row("d"),
+    ]
+    rule = {"field": "start_mode", "op": "equals", "value": True, "value_text": "on"}
+    c = preview_counts(
+        {**SET, "exclude": None, "auto_add": [[rule]], "max": 10}, rows, max_setting=500
+    )
+    assert c["with_sensor"] == 2 and c["rows_only"] == 2
+
+
 # ------------------------------------------------------------------ against the simulator
 def _template(tmp_path: Path) -> dict[str, Any]:
     shutil.copy(fixture_template("v1/qa_appliance.yaml"), tmp_path / "qa_appliance.yaml")

@@ -19,7 +19,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -110,10 +110,18 @@ class LoadContext:
     source: str = "user"
     user_sql_allowed: bool = False
     load_harness: bool | None = None
+    # IT-X11: the file text and its suffix (".yaml" / ".yml" / ".json") for the strict second
+    # parse (duplicate keys, the author's spelling of YAML booleans); None = data only
+    text: str | None = None
+    suffix: str = ""
 
     @property
     def file_source(self) -> str:
         return FILE_SOURCE.get(self.source, "user")
+
+    def for_file(self, text: str, suffix: str) -> LoadContext:
+        """This context for one file (its text and suffix: the strict second parse)."""
+        return replace(self, text=text, suffix=suffix)
 
 
 join = lib._join
@@ -160,6 +168,153 @@ def _opt_text(v: Any, path: str, lo: int, hi: int) -> dict[str, str] | None:
 
 
 # ------------------------------------------------------------------ versions
+# ------------------------------------------------------------------ YAML without traps (IT-X11)
+# data-model § `views[]` "`lookup.on` and YAML": a schema-2 file is parsed a second time refusing
+# repeated keys; the boolean key `true` inside `views[].lookup` is read as `on`; a boolean key
+# anywhere else, or a boolean value where a text is required, gets a hint. The second parse also
+# keeps the author's spelling of every YAML boolean written as on / off / yes / no (any case), so
+# a rule value `on` can still be compared as text with a string attribute (`value_text`).
+BOOL_HINT_KEY = "YAML reads an unquoted on / off / yes / no as true / false; put the key in quotes"
+BOOL_HINT_VALUE = (
+    "YAML reads an unquoted on / off / yes / no as true / false; put the value in quotes"
+)
+_LOOKUP_PATH_RE = re.compile(r"^views\[\d+\]\.lookup$")
+_PATH_TOKEN_RE = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+_YAML_BOOL_TAG = "tag:yaml.org,2002:bool"
+_YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
+# path of a YAML boolean scalar → the author's text, for booleans not spelled true / false
+_BOOL_TEXT: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+    "schema2_bool_text",
+    default={},  # noqa: B039 - never mutated, replaced per load
+)
+
+
+def _key_seg(k: Any, in_lookup: bool) -> str:
+    if isinstance(k, bool):
+        if in_lookup:
+            return "on" if k else "off"
+        return "true" if k else "false"
+    return str(k)
+
+
+def _strict_yaml(text: str) -> dict[str, str]:
+    """Walk the composed node graph of a YAML file: refuse a repeated key in a mapping
+    (`duplicate key: X` at the mapping's path) and collect the spelling of the booleans not
+    written true / false. Each mapping / sequence node is visited once (aliases share it)."""
+    import yaml
+
+    loader = yaml.SafeLoader(text)
+    texts: dict[str, str] = {}
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return texts
+        seen: set[int] = set()
+        stack: list[tuple[Any, str]] = [(root, "")]
+        while stack:
+            node, path = stack.pop()
+            if isinstance(node, yaml.ScalarNode):
+                if node.tag == _YAML_BOOL_TAG and node.value.lower() not in ("true", "false"):
+                    texts.setdefault(path, node.value)
+                continue
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            children: list[tuple[Any, str]] = []
+            if isinstance(node, yaml.SequenceNode):
+                children = [(c, join(path, i)) for i, c in enumerate(node.value)]
+            elif isinstance(node, yaml.MappingNode):
+                in_lookup = bool(_LOOKUP_PATH_RE.match(path))
+                keys: set[Any] = set()
+                for knode, vnode in node.value:
+                    if knode.tag == _YAML_MERGE_TAG:
+                        continue  # `<<: *base` keys may be overridden; checked at the anchor
+                    try:
+                        k = loader.construct_object(knode, deep=True)
+                        norm = "on" if in_lookup and k is True else k
+                        dup = norm in keys
+                    except Exception:  # noqa: BLE001 - an unhashable key: the first parse said so
+                        continue
+                    if dup:
+                        raise TemplateError(path, f"duplicate key: {_key_seg(k, in_lookup)}")
+                    keys.add(norm)
+                    children.append((vnode, join(path, _key_seg(k, in_lookup))))
+            stack.extend(reversed(children))
+    finally:
+        loader.dispose()
+    return texts
+
+
+class _JsonObject(dict):
+    """A JSON object that remembers its first repeated key (`json.loads` keeps the last)."""
+
+    dup: str | None = None
+
+
+def _json_pairs(pairs: list[tuple[str, Any]]) -> _JsonObject:
+    d = _JsonObject()
+    for k, v in pairs:
+        if k in d and d.dup is None:
+            d.dup = k
+        d[k] = v
+    return d
+
+
+def _strict_json(text: str) -> None:
+    data = json.loads(text, object_pairs_hook=_json_pairs)
+    stack: list[tuple[Any, str]] = [(data, "")]
+    while stack:
+        node, path = stack.pop()
+        if isinstance(node, _JsonObject):
+            if node.dup is not None:
+                raise TemplateError(path, f"duplicate key: {node.dup}")
+            stack.extend(reversed([(v, join(path, k)) for k, v in node.items()]))
+        elif isinstance(node, list):
+            stack.extend(reversed([(v, join(path, i)) for i, v in enumerate(node)]))
+
+
+def _strict_parse(text: str, suffix: str) -> dict[str, str]:
+    """The second parse of a schema-2 file (the first one, `library.parse_text`, succeeded)."""
+    if suffix == ".json":
+        _strict_json(text)
+        return {}
+    return _strict_yaml(text)
+
+
+_MISSING = object()
+
+
+def _at(data: Any, path: str) -> Any:
+    """The value at an error path (`views[0].lookup`) in the parsed file, else _MISSING."""
+    cur = data
+    for name, idx in _PATH_TOKEN_RE.findall(path):
+        if idx:
+            if not isinstance(cur, list) or int(idx) >= len(cur):
+                return _MISSING
+            cur = cur[int(idx)]
+        elif isinstance(cur, dict) and name in cur:
+            cur = cur[name]
+        else:
+            return _MISSING
+    return cur
+
+
+def _with_hint(exc: TemplateError, data: Any, suffix: str) -> TemplateError:
+    """The error with the YAML-boolean hint where a boolean key / value caused it."""
+    if suffix == ".json":
+        return exc
+    at = _at(data, exc.path)
+    for b in (True, False):
+        if exc.message == f"unknown key: {b}" and isinstance(at, dict):
+            if any(k is b for k in at):
+                return TemplateError(
+                    exc.path, f"unknown key: {_key_seg(b, False)} ({BOOL_HINT_KEY})"
+                )
+    if isinstance(at, bool) and "true or false" not in exc.message:
+        return TemplateError(exc.path, f"{exc.message} ({BOOL_HINT_VALUE})")
+    return exc
+
+
 _VERSION_RE = re.compile(r"^\d{1,9}(\.\d{1,9}){0,3}$")
 _TERM_RE = re.compile(r"^(>=|<=|==|>|<)\s*(\S+)$")
 VERSION_PARTS = 4
@@ -610,7 +765,21 @@ def _rule(
         value = _number(value, vpath)
     else:
         value = _scalar(value, vpath)
-    return {"field": field, "op": op, "value": value}
+    out: dict[str, Any] = {"field": field, "op": op, "value": value}
+    # the author's spelling of a YAML boolean written on / off / yes / no (`infra/sets/rules.py`
+    # compares it as text with a string attribute); absent when there is none
+    texts = _BOOL_TEXT.get()
+    if texts:
+        if isinstance(value, bool) and vpath in texts:
+            out["value_text"] = texts[vpath]
+        elif isinstance(value, list):
+            spelled = [
+                texts.get(join(vpath, k)) if isinstance(x, bool) else None
+                for k, x in enumerate(value)
+            ]
+            if any(t is not None for t in spelled):
+                out["value_text"] = spelled
+    return out
 
 
 def _rules(v: Any, path: str, fields: list[str] | None, params: Any, query: bool) -> list[dict]:
@@ -1041,6 +1210,10 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
         if d.get("lookup") is not None:
             lpath = join(path, "lookup")
             ld = lib._mapping(d["lookup"], lpath)
+            if any(k is True for k in ld):  # IT-X11: YAML's unquoted `on:` is the key true
+                if "on" in ld:
+                    raise TemplateError(lpath, "duplicate key: on")
+                ld = {("on" if k is True else k): x for k, x in ld.items()}
             lib._keys(ld, lpath, ("set", "key", "on"), ("set", "key", "on"))
             if ld["set"] not in sets:
                 raise TemplateError(join(lpath, "set"), f"unknown set: {ld['set']}")
@@ -1304,10 +1477,15 @@ def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, A
 def validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, Any]:
     """Validate one parsed `schema: 2` file; returns the normalised template (every key
     present, without the source keys). Raises TemplateError on the first problem."""
+    texts = {} if ctx.text is None else _strict_parse(ctx.text, ctx.suffix)
     token = _SHIPPED.set(ctx.file_source == "shipped")
+    ttoken = _BOOL_TEXT.set(texts)
     try:
         return _validate(data, stem, ctx)
+    except TemplateError as exc:
+        raise _with_hint(exc, data, ctx.suffix) from None
     finally:
+        _BOOL_TEXT.reset(ttoken)
         _SHIPPED.reset(token)
 
 
@@ -1445,7 +1623,12 @@ def check_import(
         data = lib.parse_text(content.removeprefix("\ufeff"), suffix)
         if isinstance(data, dict) and isinstance(data.get("id"), str):
             tid = data["id"]
-        ctx = LoadContext(source=IMPORT_SOURCE, user_sql_allowed=user_sql_allowed)
+        ctx = LoadContext(
+            source=IMPORT_SOURCE,
+            user_sql_allowed=user_sql_allowed,
+            text=content.removeprefix("\ufeff"),
+            suffix=suffix,
+        )
         return lib.validate_template(data, stem, ctx), []
     except TemplateError as exc:
         return None, [lib._error(IMPORT_SOURCE, file_name, tid, exc.path, exc.message)]

@@ -699,7 +699,7 @@ def load_dir(
             data = parse_text(text, path.suffix.lower())
             if isinstance(data, dict) and isinstance(data.get("id"), str):
                 tid = data["id"]
-            t = validate_template(data, stem, ctx)
+            t = validate_template(data, stem, ctx.for_file(text, path.suffix.lower()))
             if t["id"] in seen:
                 raise TemplateError("", f'duplicate id "{t["id"]}" (also in {seen[t["id"]]})')
         except TemplateError as exc:
