@@ -260,8 +260,10 @@ export function ProfileTestDialog({
     }
   }, [open, reset]);
   // another target: what the server named for the previous one no longer applies
+  // a secret typed for one target is never sent to another one: cleared with the target
   useEffect(() => {
     setNamed([]);
+    setSecrets({});
     reset();
   }, [targetKind, deviceId, reset]);
   const secretErr = secretRequiredFields(test.error) !== null;
