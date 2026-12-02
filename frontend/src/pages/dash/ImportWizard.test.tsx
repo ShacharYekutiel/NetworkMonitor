@@ -8,7 +8,8 @@ import { mkDashboard, mkDefinition } from '../../test/dashFixtures';
 import type { DashboardImportPreview } from '../../api/dashboards';
 import { adminUser } from '../../test/v13';
 import { UserDeleteDashboards } from '../../components/dash/UserDeleteDashboards';
-import { importMapping } from './ImportWizard';
+import { afterImport, fileParts, importMapping } from './ImportWizard';
+import { mkWidget } from '../../test/dashFixtures';
 import { DashRoutes } from './DashRoutes';
 
 const FILE = {
@@ -265,5 +266,289 @@ describe('[dash-D1] user delete with dashboards', () => {
     fireEvent.click(screen.getByTestId('udel-confirm'));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
     expect(calls.find((c) => c.method === 'DELETE')!.url).toBe('/api/users/4?dashboards=delete');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// [infra-F0] IT-X18: binding references, templates, per-widget state after the import
+// ---------------------------------------------------------------------------------------------
+const tree = {
+  groups: [
+    {
+      id: 1,
+      name: 'G',
+      parent_id: null,
+      sort_order: 0,
+      status: 'up',
+      status_counts: null,
+      children: [],
+      devices: [
+        { id: 7, name: 'nas-2', host: 'h', status: 'up', sensors: [], sort_order: 0 },
+        { id: 8, name: 'sw', host: 'h', status: 'up', sensors: [], sort_order: 0 },
+      ],
+    },
+  ],
+};
+const IFILE = {
+  ...FILE,
+  definition: mkDefinition(
+    [
+      mkWidget('cpu', 'gauge', 0, 0, 3, 3, { title: { en: 'CPU', he: 'מעבד' } }),
+      mkWidget('vols', 'table', 0, 3, 12, 6, {
+        title: null,
+        bind: {
+          view: { template: 'qa_appliance', view: 'volumes', scope: { var: 'app' } },
+        } as never,
+      }),
+      mkWidget('vm', 'value', 3, 0, 3, 3, { title: { en: 'VMs', he: 'מכונות' } }),
+      mkWidget('db', 'value', 6, 0, 3, 3, { title: { en: 'Databases', he: 'מסדי נתונים' } }),
+    ],
+    {
+      variables: [
+        {
+          key: 'app',
+          type: 'binding',
+          label: { en: 'Appliance', he: 'מכשיר' },
+          default: { ref: 'b2' } as never,
+          filter: { template: 'qa_appliance' },
+        },
+      ],
+    },
+  ),
+};
+const IPREVIEW: DashboardImportPreview = {
+  name: 'Appliances',
+  widget_count: 4,
+  digest: 'd1',
+  refs: [
+    {
+      ref: 'b1',
+      wanted: {
+        kind: 'binding',
+        template: 'qa_appliance',
+        device: { name: 'nas-1', host: '10.0.0.5' },
+        instance_key: '',
+      },
+      status: 'unresolved',
+      match: null,
+      candidates: [],
+      used_by: ['cpu'],
+      reason: 'no_device',
+    },
+    {
+      ref: 'b2',
+      wanted: {
+        kind: 'binding',
+        template: 'qa_appliance',
+        device: { name: 'nas-2', host: null },
+        instance_key: '',
+      },
+      status: 'unresolved',
+      match: null,
+      candidates: [],
+      used_by: ['var:app'],
+      reason: 'not_bound',
+    },
+  ],
+  templates: [
+    {
+      template: 'qa_appliance',
+      name: { en: 'QA appliance', he: 'מכשיר בדיקה' },
+      state: 'available',
+      widgets: ['cpu', 'vols'],
+    },
+    { template: 'vmware_vcenter', name: null, state: 'not_installed', widgets: ['vm'] },
+    {
+      template: 'mssql',
+      name: { en: 'SQL Server', he: 'SQL Server' },
+      state: 'feature_off',
+      widgets: ['db'],
+    },
+  ],
+  warnings: [
+    '2 widgets use bindings that could not be matched',
+    '1 widget uses templates not installed here',
+    '1 widget needs an infrastructure feature that is OFF',
+  ],
+};
+
+describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
+  it('afterImport: unresolved refs, an unset variable, templates not installed / feature OFF', () => {
+    const parts = fileParts(IFILE);
+    const a = afterImport(IPREVIEW, {}, parts);
+    expect(Object.fromEntries(a)).toEqual({
+      cpu: [{ problem: 'not_found' }],
+      vols: [{ problem: 'variable_unset', variable: 'app' }],
+      vm: [{ problem: 'not_found' }],
+      db: [{ problem: 'feature_off' }],
+    });
+    // as the server lists it: a variable default's used_by also names the widgets using the
+    // variable; they ask for a value, they are not "not found"
+    const asServer = {
+      ...IPREVIEW,
+      refs: [IPREVIEW.refs[0], { ...IPREVIEW.refs[1], used_by: ['vols', 'var:app'] }],
+    };
+    expect(afterImport(asServer, {}, parts).get('vols')).toEqual([
+      { problem: 'variable_unset', variable: 'app' },
+    ]);
+    // a ref given a target no longer counts
+    expect(afterImport(IPREVIEW, { b1: 31 }, parts).has('cpu')).toBe(false);
+    // an older server (no used_by / templates): nothing derived
+    const old = {
+      ...IPREVIEW,
+      templates: undefined,
+      refs: IPREVIEW.refs.map(({ used_by: _u, reason: _r, ...x }) => x),
+    };
+    expect(afterImport(old as DashboardImportPreview, {}, parts).size).toBe(0);
+  });
+
+  function setupI(
+    preview: DashboardImportPreview,
+    apply: (b: unknown) => void,
+    lang: 'en' | 'he' = 'en',
+  ) {
+    return mockFetchHeaders(
+      dashRoutes({ dashboards: true, lang }, (m, url, body) => {
+        if (m === 'POST' && url === '/api/dashboards/import') {
+          if ((body as { dry_run: boolean }).dry_run) return { status: 200, body: preview };
+          apply(body);
+          return {
+            status: 422,
+            body: { error: { code: 'validation_error', message: 'stop', details: null } },
+          };
+        }
+        if (url === '/api/teams/mine') return { status: 200, body: { items: [] } };
+        if (url.startsWith('/api/tree')) return { status: 200, body: tree };
+        if (url === '/api/devices/7/bindings')
+          return {
+            status: 200,
+            body: {
+              items: [
+                {
+                  id: 31,
+                  template_id: 'qa_appliance',
+                  template_name: { en: 'QA appliance', he: 'מכשיר בדיקה' },
+                  instance_key: '',
+                },
+                {
+                  id: 40,
+                  template_id: 'other',
+                  template_name: { en: 'Other', he: 'אחר' },
+                  instance_key: '',
+                },
+              ],
+            },
+          };
+        if (url === '/api/devices/8/bindings') return { status: 200, body: { items: [] } };
+        return undefined;
+      }),
+    );
+  }
+  const goI = async (file: unknown) => {
+    render(
+      <DashWrap path="/dashboards/import" pattern="/dashboards/*">
+        <DashRoutes />
+      </DashWrap>,
+    );
+    const input = (await screen.findByTestId('import-file')) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [new File([JSON.stringify(file)], 'a.json', { type: 'application/json' })] },
+    });
+    await waitFor(() => expect(screen.getByTestId('import-preview')).not.toBeDisabled());
+    fireEvent.click(screen.getByTestId('import-preview'));
+    return screen.findByTestId('import-preview-step');
+  };
+
+  it('reasons, used-by titles (widgets and variables), templates with state, count lines, per-widget after-state', async () => {
+    setupI(IPREVIEW, () => undefined);
+    const step = await goI(IFILE);
+    const rows = within(step).getAllByTestId('import-ref');
+    expect(within(rows[0]).getByTestId('import-reason').textContent).toBe(
+      'No device with this name or address here.',
+    );
+    expect(within(rows[1]).getByTestId('import-reason').textContent).toContain('not bound to it');
+    expect(within(rows[0]).getByTestId('import-used-by').textContent).toBe('Used by: CPU');
+    expect(within(rows[1]).getByTestId('import-used-by').textContent).toBe(
+      'Used by: variable Appliance',
+    );
+    const tpls = within(step).getAllByTestId('import-template');
+    expect(tpls.map((t) => t.getAttribute('data-state'))).toEqual([
+      'available',
+      'not_installed',
+      'feature_off',
+    ]);
+    expect(tpls[1].textContent).toContain('vmware_vcenter');
+    expect(tpls[1].textContent).toContain('Not installed here');
+    expect(tpls[1].textContent).toContain('Used by: VMs');
+    expect(tpls[2].textContent).toContain('SQL Server');
+    expect(tpls[2].textContent).toContain('Used by: Databases');
+    expect(
+      within(step).getByText('2 widgets use bindings that could not be matched'),
+    ).toBeInTheDocument();
+    const after = within(step).getAllByTestId('import-after-widget');
+    expect(after.map((x) => x.textContent)).toEqual([
+      'CPU: shows “Not found — edit or remove”',
+      'Table “vols”: asks to choose Appliance',
+      'VMs: shows “Not found — edit or remove”',
+      'Databases: unavailable until its infrastructure feature is turned on',
+    ]);
+  });
+
+  it('binding picker: a device → its binding of the template (server label); the mapping sends its id', async () => {
+    let applied: Record<string, unknown> | null = null;
+    setupI(IPREVIEW, (b) => {
+      applied = b as Record<string, unknown>;
+    });
+    const step = await goI(IFILE);
+    const row = within(step).getAllByTestId('import-ref')[0];
+    const dev = within(row).getByTestId('import-binding-device');
+    await waitFor(() => expect(within(dev).getAllByRole('option')).toHaveLength(3));
+    fireEvent.change(dev, { target: { value: '8' } });
+    expect(await within(row).findByTestId('import-binding-none')).toBeInTheDocument();
+    fireEvent.change(dev, { target: { value: '7' } });
+    const map = within(row).getByTestId('import-map-b1') as HTMLSelectElement;
+    await waitFor(() => expect(map.value).toBe('31'));
+    expect(within(map).getByRole('option', { name: 'nas-2 / QA appliance' })).toBeInTheDocument();
+    // CPU is no longer listed as broken
+    expect(
+      within(step)
+        .getAllByTestId('import-after-widget')
+        .map((x) => x.getAttribute('data-widget')),
+    ).not.toContain('cpu');
+    fireEvent.click(screen.getByTestId('import-apply'));
+    await waitFor(() => expect(applied).not.toBeNull());
+    expect(applied!.mapping).toEqual({ b1: 31 });
+  });
+
+  it('an older server (no used_by / reason / templates) renders as before', async () => {
+    const old = {
+      ...IPREVIEW,
+      templates: undefined,
+      refs: IPREVIEW.refs.map(({ used_by: _u, reason: _r, ...x }) => x),
+    };
+    setupI(old as DashboardImportPreview, () => undefined);
+    const step = await goI(IFILE);
+    expect(within(step).queryByTestId('import-reason')).toBeNull();
+    expect(within(step).queryByTestId('import-used-by')).toBeNull();
+    expect(within(step).queryByTestId('import-templates')).toBeNull();
+    expect(within(step).queryByTestId('import-after')).toBeNull();
+    expect(within(step).getAllByTestId('import-ref')).toHaveLength(2);
+  });
+
+  it('Hebrew: titles, reasons and states in Hebrew', async () => {
+    await i18n.changeLanguage('he');
+    setupI(IPREVIEW, () => undefined, 'he');
+    const step = await goI(IFILE);
+    expect(within(step).getAllByTestId('import-reason')[0].textContent).toBe(
+      'אין כאן התקן בשם או בכתובת האלה.',
+    );
+    expect(within(step).getAllByTestId('import-used-by')[0].textContent).toBe('בשימוש ב: מעבד');
+    expect(within(step).getAllByTestId('import-template')[1].textContent).toContain(
+      'לא מותקנת כאן',
+    );
+    expect(within(step).getAllByTestId('import-after-widget')[1].textContent).toBe(
+      'טבלה „vols”: יבקש לבחור מכשיר',
+    );
+    await i18n.changeLanguage('en');
   });
 });

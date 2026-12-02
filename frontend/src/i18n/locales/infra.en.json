@@ -410,7 +410,29 @@
         "binding": "Binding"
       },
       "widgets": "Widgets: {{count}}",
-      "back": "Choose another file"
+      "back": "Choose another file",
+      "untitled": "{{type}} “{{id}}”",
+      "variable": "variable {{label}}",
+      "usedBy": "Used by:",
+      "findBinding": "Or find a binding of this template on a device here:",
+      "notBoundThere": "This template is not bound to that device.",
+      "reason": {
+        "no_device": "No device with this name or address here.",
+        "not_bound": "The device is here, but this template is not bound to it (with this instance)."
+      },
+      "templates": "Templates the dashboard uses",
+      "tplState": {
+        "available": "Installed",
+        "not_installed": "Not installed here",
+        "feature_off": "Installed; its infrastructure feature is OFF"
+      },
+      "afterTitle": "After the import",
+      "afterHint": "These widgets will not show data yet. Nothing is hidden: you can fix or remove them later.",
+      "after": {
+        "not_found": "shows “Not found — edit or remove”",
+        "variable_unset": "asks to choose {{label}}",
+        "feature_off": "unavailable until its infrastructure feature is turned on"
+      }
     },
     "kiosk": {
       "title": "Rotation of dashboards",

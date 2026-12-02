@@ -364,6 +364,17 @@ export type DashboardImportPreview = {
     status: 'matched' | 'ambiguous' | 'unresolved';
     match: { id: number; label: string } | null;
     candidates: { id: number; label: string }[];
+    /** [infra-F0] IT-X13, additive (absent on an older server): widget ids, and "var:<key>" */
+    used_by?: string[];
+    /** [infra-F0] unresolved binding refs only */
+    reason?: null | 'no_device' | 'not_bound';
+  }[];
+  /** [infra-F0] IT-X13, additive: every template the file's widgets / binding variables name */
+  templates?: {
+    template: string;
+    name: L10n | null;
+    state: 'available' | 'not_installed' | 'feature_off';
+    widgets: string[];
   }[];
   warnings: string[];
 };
@@ -401,7 +412,11 @@ export type KioskViewD1 = {
 };
 
 /** GET /api/kiosk/view?step=<n> with the screen's token (no session, as the [3] kiosk). */
-export async function kioskViewStep<T>(token: string, step: number, signal?: AbortSignal): Promise<T> {
+export async function kioskViewStep<T>(
+  token: string,
+  step: number,
+  signal?: AbortSignal,
+): Promise<T> {
   let res: Response;
   try {
     res = await fetch(buildUrl('/kiosk/view', { step }), {
