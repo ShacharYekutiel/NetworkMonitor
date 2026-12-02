@@ -39,13 +39,21 @@ test('configure while OFF: bind password write-only; Test connection works while
 });
 
 test('Test connection: StartTLS, wrong-name certificate, failover (first DC closed)', async () => {
-  const st = await admin.post('/api/ldap/test', { ldap: { security: 'starttls', servers: [`localhost:${LDAP_PLAIN_PORT}`] } });
+  // [1.8.1] other servers / security than the saved ones: the stored bind password is not sent there; the test
+  // needs it entered again (422 secret_required, nothing contacted)
+  await clearAdBinds();
+  const unsent = await raw(admin, 'POST', '/api/ldap/test', { ldap: { security: 'starttls', servers: [`localhost:${LDAP_PLAIN_PORT}`] } });
+  expect(unsent.status, unsent.text).toBe(422);
+  expect(unsent.body.error).toMatchObject({ code: 'secret_required', details: [{ loc: ['body', 'ldap', 'bind_password'] }] });
+  expect(await adBinds()).toEqual([]);
+  const pw = { bind_password: AD.password };
+  const st = await admin.post('/api/ldap/test', { ldap: { security: 'starttls', servers: [`localhost:${LDAP_PLAIN_PORT}`], ...pw } });
   expect(st.servers[0]).toMatchObject({ ok: true, security: 'starttls' });
-  const wrong = await admin.post('/api/ldap/test', { ldap: { servers: [`localhost:${LDAP_WRONG_PORT}`] } });
+  const wrong = await admin.post('/api/ldap/test', { ldap: { servers: [`localhost:${LDAP_WRONG_PORT}`], ...pw } });
   expect(wrong.ok).toBe(false);
   expect(wrong.servers[0].ok).toBe(false);
   expect(wrong.servers[0].error).toMatch(/certificate|hostname|verify/i);
-  const fo = await admin.post('/api/ldap/test', { ldap: { servers: [`localhost:${LDAP_DEAD_PORT}`, `localhost:${LDAPS_PORT}`] } });
+  const fo = await admin.post('/api/ldap/test', { ldap: { servers: [`localhost:${LDAP_DEAD_PORT}`, `localhost:${LDAPS_PORT}`], ...pw } });
   expect(fo.servers.map((x: any) => x.ok)).toEqual([false, true]);
   // stored config unchanged by the test overrides
   expect((await admin.get('/api/settings')).ldap.servers).toEqual([`localhost:${LDAPS_PORT}`]);

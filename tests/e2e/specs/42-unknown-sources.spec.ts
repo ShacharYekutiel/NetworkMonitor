@@ -15,9 +15,14 @@ const DROP = '127.0.0.93';
 let admin: Api;
 let lab: PortLab;
 let dev: any;
+let saved: Record<string, unknown> | null = null; // [1.8.1] restored in afterAll
 
 test.beforeAll(async () => {
   admin = await apiAs();
+  // [1.8.1] a new installation drops unknown senders: this spec stores them (and restores the value afterwards)
+  const st = await admin.get('/api/settings');
+  saved = { ingest_unknown_sources: st.ingest_unknown_sources, ingest_ignored_sources: st.ingest_ignored_sources };
+  await admin.put('/api/settings', { ingest_unknown_sources: 'store' });
   lab = await ensurePortLab(admin);
   await featureOn(admin, 'traps', 'syslog');
   await waitReceivers(admin, ['trap', 'syslog_udp'], 'listening');
@@ -27,7 +32,7 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await raw(admin, 'PUT', '/api/settings', { ingest_unknown_sources: 'store', ingest_ignored_sources: [] });
+  await raw(admin, 'PUT', '/api/settings', saved ?? { ingest_unknown_sources: 'store', ingest_ignored_sources: [] });
   if (dev) await raw(admin, 'DELETE', `/api/devices/${dev.id}`);
 });
 
@@ -101,7 +106,55 @@ test('policy drop: unknown sources are counted, not stored; store again afterwar
   const k = marker('qa42known');
   sendSyslog({ from: UNK, messages: [`<14>Nov  8 12:00:00 h app: ${k}`] });
   await waitItems(admin, 'syslog', { q: k }, (it) => it.length === 1);
-  await admin.put('/api/settings', { ingest_unknown_sources: 'store' });
+});
+
+test('[1.8.1] policy drop: the sender is listed as dropped (counts, no content); assign -> next message stored, entry gone', async ({ page }) => {
+  // still "drop" from the previous test; the senders reach the list at the server's flush (every 10 s)
+  const m = marker('qa42dsend');
+  sendSyslog({ from: DROP, count: 3, messages: [`<14>Nov  8 12:00:00 dropped-host app: ${m} {i}`] });
+  sendTrap({ from: DROP, oid: OID.coldStart, varbinds: [`1.3.6.1.2.1.1.5.0=s:${m}`] });
+  const entry = async () => (await admin.get('/api/ingest/unknown-sources')).items.find((x: any) => x.source_ip === DROP);
+  await expect
+    .poll(async () => (await entry())?.dropped_trap_count ?? 0, { timeout: 25_000, message: 'dropped sender flushed' })
+    .toBeGreaterThanOrEqual(1);
+  const e = await entry();
+  // 2 syslog messages of the previous test + 3 now; never the content
+  expect(e).toMatchObject({ source_ip: DROP, dropped: true, syslog_count: 0, trap_count: 0, last_hostname: '' });
+  expect(e.dropped_syslog_count).toBeGreaterThanOrEqual(5);
+  expect(e.first_seen <= e.last_seen).toBe(true);
+  expect(JSON.stringify(e)).not.toContain('dropped-host');
+  const st = (await admin.get('/api/ingest/status')).unknown_sources;
+  expect(st).toMatchObject({ policy: 'drop', max_senders: 1000 });
+  expect(st.dropped_senders_24h).toBeGreaterThanOrEqual(1);
+
+  // UI: the intro explains the policy, the row carries the badge and the dropped counts
+  await loginViaApi(page, undefined, '/logs?tab=unknown');
+  await expect(page.getByTestId('unknown-drop-intro')).toContainText('cannot be recovered');
+  const row = page.getByTestId('unknown-source-row').filter({ hasText: DROP });
+  await expect(row.getByTestId('unknown-dropped-badge')).toHaveText('Dropped');
+  await expect(row.getByTestId('unknown-dropped-count').first()).toHaveText(`${e.dropped_syslog_count} dropped`);
+  await expect(row.getByTestId('unknown-dropped-count').first()).toHaveAttribute('title', `${e.dropped_syslog_count} messages dropped, not stored`);
+  await shot2b3(page, '42-unknown-sources-dropped');
+  // the ingest status says senders are being dropped and links here
+  await page.goto('/settings?tab=ingest');
+  const line = page.getByTestId('ingest-status').getByTestId('dropped-senders-line');
+  await expect(line).toContainText('unknown sender');
+  await line.getByRole('link').click();
+  await expect(page).toHaveURL(/\/logs\?tab=unknown$/);
+
+  // assign the dropped sender to a device: its entry goes, its next message is stored
+  const d2 = await admin.post('/api/devices', { group_id: lab.groupId, name: 'qa42-drop-dev', host: '127.0.0.96', auto_sensors: [] });
+  try {
+    await admin.post('/api/ingest/unknown-sources/assign', { source_ip: DROP, device_id: d2.id });
+    await expect.poll(async () => (await entry()) ?? null, { timeout: 15_000, message: 'dropped entry removed' }).toBeNull();
+    const n = marker('qa42dnext');
+    sendSyslog({ from: DROP, messages: [`<14>Nov  8 12:00:00 dropped-host app: ${n}`] });
+    const [x] = await waitItems(admin, 'syslog', { q: n }, (it) => it.length === 1);
+    expect(x.device_id).toBe(d2.id);
+  } finally {
+    await raw(admin, 'DELETE', `/api/devices/${d2.id}`);
+    await admin.put('/api/settings', { ingest_unknown_sources: 'store' });
+  }
 });
 
 test('device delete keeps its history as unknown source (device_id set NULL in background)', async () => {

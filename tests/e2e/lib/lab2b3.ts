@@ -314,3 +314,16 @@ export function tOr(key: string, fallback: string, lang: 'en' | 'he' = 'en'): st
   }
 }
 export { raw, uid };
+
+/**
+ * [1.8.1] A new installation drops syslog / traps from senders that are not a device
+ * (`ingest_unknown_sources: "drop"`). A spec that sends from a non-device address and expects the records stored
+ * turns "store" on while it runs; the returned function restores the previous value.
+ */
+export async function storeUnknownSources(api: Api): Promise<() => Promise<void>> {
+  const before = (await api.get('/api/settings')).ingest_unknown_sources;
+  await api.put('/api/settings', { ingest_unknown_sources: 'store' });
+  return async () => {
+    await api.put('/api/settings', { ingest_unknown_sources: before });
+  };
+}

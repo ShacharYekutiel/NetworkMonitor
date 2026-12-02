@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { ADMIN, loginViaUi, showTree } from '../lib/helpers';
+import { ADMIN, SETUP_TOKEN, loginViaUi, showTree } from '../lib/helpers';
 
 // Scenario (a): setup wizard creates the admin and lands on the dashboard; logout/login; wrong password.
 test.describe.configure({ mode: 'serial' });
@@ -17,12 +17,29 @@ test('setup wizard creates the admin and lands on the dashboard', async ({ page,
   await page.getByRole('button', { name: 'Next' }).click();
 
   // Step 2: admin account. The submit button stays disabled until the passwords match.
+  // [1.8.1] run.sh presets the one-time setup token: the wizard asks for it (real path)
+  expect(status.setup_token_required, 'run.sh turns the setup token on').toBe(true);
+  const token = page.getByLabel(/Setup token/);
+  await expect(token).toBeVisible();
+  await expect(page.getByText(/printed once in the server log/)).toBeVisible();
   await page.getByLabel(/Administrator username/).fill(ADMIN.username);
   await page.getByLabel(/^Password/).fill(ADMIN.password);
   await page.getByLabel(/Confirm password/).fill('mismatch-123');
   await expect(page.getByText('The passwords do not match.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create administrator' })).toBeDisabled();
   await page.getByLabel(/Confirm password/).fill(ADMIN.password);
+  // without the token the button waits; a wrong token is a field error (403 setup_token_invalid)
+  await expect(page.getByRole('button', { name: 'Create administrator' })).toBeDisabled();
+  await token.fill('not-the-setup-token');
+  const wrong = page.waitForResponse((r) => r.url().endsWith('/api/setup') && r.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Create administrator' }).click();
+  const wrongRes = await wrong;
+  expect(wrongRes.status()).toBe(403);
+  expect((await wrongRes.json()).error.code).toBe('setup_token_invalid');
+  await expect(page.getByTestId('setup-token-error')).toHaveText(/setup token is missing or wrong/);
+  await expect(token).toHaveAttribute('aria-invalid', 'true');
+  expect((await (await request.get('/api/setup/status')).json()).setup_required).toBe(true);
+  await token.fill(SETUP_TOKEN ?? '');
   await page.getByRole('button', { name: 'Create administrator' }).click();
 
   await expect(page).toHaveURL(/\/$/);
@@ -33,7 +50,9 @@ test('setup wizard creates the admin and lands on the dashboard', async ({ page,
   // Live connection indicator turns "Live" once the WebSocket is open.
   await expect(page.getByTestId('ws-indicator')).toContainText('Live');
 
-  // The setup endpoint is closed now.
+  // The setup endpoint is closed now (and the token is no longer asked for).
+  const st = await (await request.get('/api/setup/status')).json();
+  expect(st).toEqual({ setup_required: false, setup_token_required: false });
   const again = await request.post('/api/setup', {
     data: { username: 'x-admin', password: 'whatever-123' },
   });

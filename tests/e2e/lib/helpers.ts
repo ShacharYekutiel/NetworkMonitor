@@ -64,9 +64,12 @@ export async function apiAs(user = ADMIN): Promise<Api> {
 export async function ensureSetup(api: Api): Promise<void> {
   const s = await api.get<{ setup_required: boolean }>('/api/setup/status');
   if (s.setup_required) {
-    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en' });
+    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en', setup_token: SETUP_TOKEN });
   }
 }
+
+/** [1.8.1] the one-time setup token of this run (run.sh presets NETMON_SETUP_TOKEN to it). */
+export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? null;
 
 // ---------------------------------------------------------------- [prefs] account preferences
 /**

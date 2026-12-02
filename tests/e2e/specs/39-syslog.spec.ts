@@ -5,6 +5,7 @@ import { ensurePortLab, type PortLab } from '../lib/lab2b2';
 import {
   SRC, featureOn, marker, sendSyslog, shot2b3, sleep, syslogPage, tOr, waitItems, waitReceivers,
 } from '../lib/lab2b3';
+import { storeUnknownSources } from '../lib/lab2b3';
 
 // [2b-3] 39 — syslog (architecture.md §12.2, data-model § Syslog parsing, api.md [2b-3] Syslog): the data-model
 // vectors over UDP and TCP from 127.0.0.81 (port-aos of the ports lab) -> stored fields, global and device
@@ -35,12 +36,19 @@ function find(items: any[], id: string): any {
   return items.find((m) => (want ? m.message === want : m.message.startsWith('a�bxxx')));
 }
 
+let restoreUnknown: (() => Promise<void>) | null = null;
+
 test.beforeAll(async () => {
   admin = await apiAs();
+  restoreUnknown = await storeUnknownSources(admin); // [1.8.1] messages from 127.0.0.99 are counted as unknown
   lab = await ensurePortLab(admin);
   devId = lab.aos.id;
   await featureOn(admin, 'syslog');
   await waitReceivers(admin, ['syslog_udp', 'syslog_tcp'], 'listening');
+});
+
+test.afterAll(async () => {
+  if (restoreUnknown) await restoreUnknown();
 });
 
 test('vectors S1-S11 over UDP from 127.0.0.81 -> parsed fields, attributed to port-aos', async () => {
