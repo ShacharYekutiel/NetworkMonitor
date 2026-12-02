@@ -387,6 +387,11 @@ async def test_http_api_connection_test(
     err = r.json()["error"]
     assert err["code"] == "http_error" and err["details"][0]["step"] == "tls"
     assert err["details"][0]["certificate_sha256"] == fp
+    # localised step details (additive `detail_l10n`, the English `detail` unchanged)
+    tls_step = err["details"][0]["steps"][-1]
+    assert tls_step["detail"].startswith("the certificate is not trusted")
+    assert tls_step["detail_l10n"]["he"].startswith("האישור של ההתקן אינו מהימן")
+    assert err["details"][0]["steps"][0]["detail_l10n"] == {"en": "Connected", "he": "החיבור הצליח"}
     # pinned: connect, tls, auth ok
     pinned = {**good, "verify_tls": False, "pinned_sha256": fp}
     r = await infra.post("/api/connection-profiles/test", json={**base, "credentials": pinned})
@@ -394,11 +399,20 @@ async def test_http_api_connection_test(
     out = r.json()
     assert [s["step"] for s in out["steps"]] == ["connect", "tls", "auth"]
     assert out["http_status"] == 200 and out["kind"] == "http_api"
+    assert [set(s) for s in out["steps"]] == [{"step", "ok", "detail", "ms", "detail_l10n"}] * 3
+    assert out["steps"][1]["detail_l10n"]["he"] == f"האישור התקבל (SHA-256 {fp})"
+    assert out["steps"][2]["detail_l10n"] == {
+        "en": "The device answered: HTTP 200",
+        "he": "ההתקן ענה: HTTP 200",
+    }
     _no_secret(out)
     # a wrong password: the auth step
     bad = {**pinned, "password": "wrong-pw"}
     r = await infra.post("/api/connection-profiles/test", json={**base, "credentials": bad})
     assert r.status_code == 502 and r.json()["error"]["details"][0]["step"] == "auth"
+    auth_step = r.json()["error"]["details"][0]["steps"][-1]
+    assert auth_step["detail"] == "HTTP 401: authentication failed"
+    assert auth_step["detail_l10n"]["he"] == "HTTP 401: ההתקן דחה את פרטי ההתחברות האלה"
     # a CA from the credential: verified
     r = await infra.post(
         "/api/connection-profiles/test", json={**base, "credentials": {**good, "ca_pem": pem}}
@@ -446,6 +460,11 @@ async def test_http_api_connection_test_port(
     r = await infra.post("/api/connection-profiles/test", json=base)
     assert r.status_code == 502, r.text
     assert r.json()["error"]["details"][0]["step"] == "connect"
+    connect = r.json()["error"]["details"][0]["steps"][0]
+    assert connect["detail_l10n"] == {
+        "en": "The device refused the connection",
+        "he": "ההתקן דחה את החיבור",
+    }, connect
     assert dialled == [443]
     for bad in (0, 70000, "x"):
         r = await infra.post("/api/connection-profiles/test", json={**base, "port": bad})

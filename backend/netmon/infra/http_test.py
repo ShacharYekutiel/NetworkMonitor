@@ -2,7 +2,9 @@
 /api/connection-profiles[/{id}]/test`, kind `http_api`): one `GET <path>` over HTTPS (port 443)
 on the target, reported in the steps `connect`, `tls`, `auth` like the SSH test. Nothing is
 stored. The server certificate's SHA-256 fingerprint is reported (`certificate_sha256`) so the
-UI can offer "pin this certificate" for a self-signed server."""
+UI can offer "pin this certificate" for a self-signed server. Each step carries `detail_l10n`
+({en, he} from `infra.texts.connection_step`, or null for a text the product did not
+write) beside its English `detail` (api.md "Server-written texts")."""
 
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from typing import Any
 import httpx
 
 from netmon.api.errors import ApiError
+from netmon.infra import texts
 from netmon.infra.kinds import tlspin
 from netmon.util.egress import EgressBlocked, open_checked_connection
 
@@ -27,8 +30,20 @@ def _ms(t0: float) -> int:
     return int((time.monotonic() - t0) * 1000)
 
 
-def _fail(step: str, detail: str, steps: list[dict[str, Any]], fp: str | None) -> ApiError:
-    steps.append({"step": step, "ok": False, "detail": detail[:300], "ms": 0})
+def _step(step: str, ok: bool, detail: str, ms: int, code: str | None, **v: Any) -> dict:
+    l10n = texts.connection_step(code, **v) if code else None
+    return {"step": step, "ok": ok, "detail": detail[:300], "ms": ms, "detail_l10n": l10n}
+
+
+def _fail(
+    step: str,
+    detail: str,
+    steps: list[dict[str, Any]],
+    fp: str | None,
+    code: str | None = None,
+    **v: Any,
+) -> ApiError:
+    steps.append(_step(step, False, detail, 0, code, **v))
     return ApiError(
         502,
         "http_error",
@@ -68,17 +83,22 @@ async def http_api_test(
         _, writer = await asyncio.wait_for(open_checked_connection(host, port), STEP_TIMEOUT_S)
         writer.close()
     except EgressBlocked as exc:
-        raise _fail("connect", str(exc), steps, fp) from None
-    except (TimeoutError, OSError) as exc:
-        raise _fail("connect", f"{type(exc).__name__}: {exc}" or "failed", steps, fp) from None
-    steps.append({"step": "connect", "ok": True, "detail": f"{host}:{port}", "ms": _ms(t0)})
+        raise _fail("connect", str(exc), steps, fp, "connect_blocked") from None
+    except TimeoutError as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+        raise _fail("connect", detail, steps, fp, "connect_timeout") from None
+    except OSError as exc:
+        code = "connect_refused" if isinstance(exc, ConnectionRefusedError) else "connect_failed"
+        raise _fail("connect", f"{type(exc).__name__}: {exc}", steps, fp, code) from None
+    steps.append(_step("connect", True, f"{host}:{port}", _ms(t0), "connect_ok"))
     # tls
     t0 = time.monotonic()
     try:
         der = await _peer_certificate(host, port)
         fp = hashlib.sha256(der).hexdigest() if der else None
     except (TimeoutError, OSError, ssl.SSLError, EgressBlocked) as exc:
-        raise _fail("tls", f"TLS handshake failed: {type(exc).__name__}", steps, fp) from None
+        detail = f"TLS handshake failed: {type(exc).__name__}"
+        raise _fail("tls", detail, steps, fp, "tls_handshake") from None
     url = f"https://{host if ':' not in host else f'[{host}]'}:{port}{path}"
     auth: httpx.Auth | None = None
     headers: dict[str, str] = {}
@@ -93,14 +113,16 @@ async def http_api_test(
             await c.request("HEAD", url, timeout=STEP_TIMEOUT_S)
     except httpx.ConnectError as exc:
         msg = str(exc) or "certificate check failed"
+        code = None  # a text the product did not write: no translation
         if tlspin.PIN_MISMATCH in msg:
-            msg = tlspin.PIN_MISMATCH
+            msg, code = tlspin.PIN_MISMATCH, "tls_pin"
         elif "CERTIFICATE_VERIFY_FAILED" in msg or "certificate" in msg.lower():
             msg = "the certificate is not trusted (add its CA, or pin this certificate)"
-        raise _fail("tls", msg, steps, fp) from None
+            code = "tls_untrusted"
+        raise _fail("tls", msg, steps, fp, code) from None
     except httpx.HTTPError as exc:
         raise _fail("tls", f"{type(exc).__name__}", steps, fp) from None
-    steps.append({"step": "tls", "ok": True, "detail": f"sha256 {fp}", "ms": _ms(t0)})
+    steps.append(_step("tls", True, f"sha256 {fp}", _ms(t0), "tls_ok", fp=fp))
     # auth
     t0 = time.monotonic()
     try:
@@ -111,13 +133,16 @@ async def http_api_test(
     except httpx.HTTPError as exc:
         raise _fail("auth", f"{type(exc).__name__}", steps, fp) from None
     if resp.status_code in (401, 403):
+        sent = auth is not None or bool(headers)
         detail = (
             f"HTTP {resp.status_code}: authentication failed"
-            if auth is not None or headers
+            if sent
             else f"HTTP {resp.status_code}: the server needs credentials"
         )
-        raise _fail("auth", detail, steps, fp)
-    steps.append({"step": "auth", "ok": True, "detail": f"HTTP {resp.status_code}", "ms": _ms(t0)})
+        code = "auth_rejected" if sent else "auth_needed"
+        raise _fail("auth", detail, steps, fp, code, status=resp.status_code)
+    detail = f"HTTP {resp.status_code}"
+    steps.append(_step("auth", True, detail, _ms(t0), "auth_ok", status=resp.status_code))
     return {
         "ok": True,
         "kind": "http_api",

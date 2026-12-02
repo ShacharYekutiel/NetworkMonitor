@@ -191,3 +191,85 @@ def state_out(
         "credential": lab["en"] if lab else None,
         "credential_l10n": dict(lab) if lab else None,
     }
+
+
+# ---------------------------------------------------------------- connection test steps
+# `http_api` connection test (api.md `POST /api/connection-profiles[/{id}]/test`): each step's
+# `detail_l10n` beside `detail`. Codes name what the product decided; `None` for a text it
+# did not write (an exception text passed through).
+_TLS_UNTRUSTED: L10n = {
+    "en": "The device's certificate is not trusted "
+    "(add its CA to the credential, or pin this certificate)",
+    "he": "האישור של ההתקן אינו מהימן (אפשר להוסיף לפרטי ההתחברות את רשות "
+    "האישורים שלו, או להצמיד את האישור)",
+}
+_TLS_PIN: L10n = {
+    "en": "The device's certificate does not match the pinned certificate",
+    "he": "האישור של ההתקן אינו תואם לאישור המוצמד",
+}
+_TLS_FAILED: L10n = {
+    "en": "The secure connection (TLS) to the device failed",
+    "he": "החיבור המאובטח (TLS) להתקן נכשל",
+}
+
+
+def connection_step(code: str, **v: Any) -> L10n | None:
+    """`detail_l10n` of a connection-test step. Values: `fp` (certificate fingerprint, public),
+    `status` (HTTP status). No host or address: the answer carries `host` / `port` itself."""
+    if code == "connect_ok":
+        return {"en": "Connected", "he": "החיבור הצליח"}
+    if code == "connect_timeout":
+        return {"en": "The device did not answer in time", "he": "ההתקן לא ענה בזמן"}
+    if code == "connect_refused":
+        return {"en": "The device refused the connection", "he": "ההתקן דחה את החיבור"}
+    if code == "connect_failed":
+        return {"en": "Could not connect to the device", "he": "לא ניתן היה להתחבר להתקן"}
+    if code == "connect_blocked":
+        return {
+            "en": "This target is blocked (loopback, link-local or cloud metadata addresses "
+            "are not allowed)",
+            "he": "היעד הזה חסום (כתובות loopback,‏ link-local ו-cloud metadata אינן מותרות)",
+        }
+    if code == "tls_ok":
+        return {
+            "en": f"The certificate was accepted (SHA-256 {v['fp']})",
+            "he": f"האישור התקבל (SHA-256 {v['fp']})",
+        }
+    if code == "tls_handshake":
+        return dict(_TLS_FAILED)
+    if code == "tls_untrusted":
+        return dict(_TLS_UNTRUSTED)
+    if code == "tls_pin":
+        return dict(_TLS_PIN)
+    if code == "auth_ok":
+        return {
+            "en": f"The device answered: HTTP {v['status']}",
+            "he": f"ההתקן ענה: HTTP {v['status']}",
+        }
+    if code == "auth_rejected":
+        return {
+            "en": f"HTTP {v['status']}: the device rejected these credentials",
+            "he": f"HTTP {v['status']}: ההתקן דחה את פרטי ההתחברות האלה",
+        }
+    if code == "auth_needed":
+        return {
+            "en": f"HTTP {v['status']}: the device needs credentials",
+            "he": f"HTTP {v['status']}: ההתקן דורש פרטי התחברות",
+        }
+    return None
+
+
+CONNECTION_STEP_CODES = (
+    "connect_ok",
+    "connect_timeout",
+    "connect_refused",
+    "connect_failed",
+    "connect_blocked",
+    "tls_ok",
+    "tls_handshake",
+    "tls_untrusted",
+    "tls_pin",
+    "auth_ok",
+    "auth_rejected",
+    "auth_needed",
+)

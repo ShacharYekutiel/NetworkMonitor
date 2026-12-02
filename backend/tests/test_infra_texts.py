@@ -202,6 +202,9 @@ def test_every_text_function_has_both_languages() -> None:
                 produced.append(
                     texts.paused(source, NOW + timedelta(seconds=secs), NOW, everywhere)
                 )
+    for code in texts.CONNECTION_STEP_CODES:
+        produced.append(texts.connection_step(code, fp="ab" * 32, status=401))
+    assert texts.connection_step("not_a_code") is None
     for kind, name in (("profile", "API"), ("device", None), ("group", "G")):
         produced.append(texts.credential_label(kind, name))
     produced += [w for n in (1, 2, 3) for w in _warnings(n)]
