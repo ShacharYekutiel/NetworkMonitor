@@ -637,6 +637,28 @@ result goes back to the owner before S1 starts**, with the measured numbers, the
 options (tune and re-measure; bring the process-roles work forward; accept a lower published "tested up to"). S1
 does not start until the owner has decided. F0's "done" includes this report.
 
+**D20 status (2026-12-02, after F0-10): open — the reference run has not been made; S1 stays gated.** The harness
+is built (`netmon infra-harness`, architecture § IT.3.10) and one **smoke run** exists (`docs/dev/infra-load-results.md`,
+Run 1): the `small` profile (2 000 template sensors, 5 sockets), 900 s measured, both database modes, on the shared
+4-vCPU development container — **not** the reference machine.
+- *What it shows:* at that size the collector keeps up exactly (runs achieved = due), lag p95 ≤ 0.2 s (limit 30 s),
+  no write failures and no back-pressure waits, the load state stayed `ok`, the process used ≈ 7 % of one core and
+  ≈ 330 MB; the two database modes behave alike; WebSocket filtering works (≈ 0.26 frames/s on a filtered socket vs
+  ≈ 21 unfiltered); dashboard data and `GET /api/tree` p95 ≈ 0.55 s, well inside the 3 s budget. The pipeline (lag
+  measurement, load states, back-pressure, report) works end to end.
+- *What it does not show:* any ceiling. It is 15 minutes (a hold needs 30) of the smallest profile on a shared
+  machine; collection is synthetic (no TLS, no real payload parsing, no WinRM / vSphere thread pools); no network
+  sensors; no load-drop / recovery phase; one run per mode. Extrapolating it to 20 000 sensors is not evidence and
+  is not offered as such. **The design target (≈ 20 000 sensors / ≈ 250 rows/s) remains an estimate.**
+- *Found and acted on:* a burst of first collections (400 binds within a minute) dropped every WebSocket once →
+  first collections are spread within their first interval (data-model § Lag measurement "First-collection spread",
+  task IT-X27); event-loop stalls up to ≈ 0.5 s (p95 2 ms) → to be profiled in the reference run; a stalled collector
+  would not show as late → lag also counts runs that are due and not started (task IT-X28).
+- *Still required before S1:* the reference run (profiles `small` … `xlarge`, both modes, 30 minutes measured each,
+  8 vCPU / 32 GB / SSD, PostgreSQL 16 + TimescaleDB on the same host) on a machine the owner provides, after IT-X27
+  and IT-X28 have landed; then the architect's report to the owner (this paragraph's rule) if the largest held
+  profile is below `large`.
+
 **Worked example (estimate): 200 servers, 20 hosts, 800 VMs**
 
 | Item | Sensors | Avg channels | Interval | rows/s |
@@ -2232,7 +2254,7 @@ below; this table is the summary.
 | D17 (Q10) | VMs | Inventory list + manual promote, plus promotion rules (folder / tag / name pattern), rules OFF by default; alerts on the inventory itself without promoting; a VM deleted in vCenter is marked "no longer exists", not removed at once; same principle for SQL databases and NetApp volumes | § 3.6 |
 | D18 (Q9 replaced) | Size and versions | Replaced by product rules (a) "support any size" and (b) "all vendor-supported versions, never a specific version" | "Product rules", § 3.9, § 4.3.1, § 4.7 |
 | D19 (walk-through) | Dashboard editor | **[2.1]** Drag to move and resize from the first version, on desktop **and** phone ("drag in both modes"); keyboard and buttons remain as alternatives. Architect's choice of approach: own pointer-events implementation on a CSS grid, no new npm package | § 5.10, architecture § IT.2.6 |
-| D20 (walk-through) | Scale-out | **[2.1]** Scale-out beyond one server stays a later slice; if the F0 load harness measures a one-server ceiling below the design target, the decision returns to the owner before S1 starts | § 3.9, § 10.6 |
+| D20 (walk-through) | Scale-out | **[2.1]** Scale-out beyond one server stays a later slice; if the F0 load harness measures a one-server ceiling below the design target, the decision returns to the owner before S1 starts. *Status 2026-12-02:* smoke run only (small profile, dev container); the reference run is open and gates S1 | § 3.9, § 10.6 |
 
 Carried over from revision 1 with unchanged recommendations (no answer needed unless the owner disagrees):
 end-to-end mail-flow probe allowed as an opt-in per check; host maintenance mode counts as a NetworkMonitor maintenance

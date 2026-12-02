@@ -5129,7 +5129,9 @@ type DashboardImportPreview = { name: string; widget_count: number; digest: stri
   templates: { template: string; name: L10n | null;    // [infra-F0] IT-X13, additive: every template id the file's
                state: "available" | "not_installed" | "feature_off";   //   view / template_sensor / selector.template
                widgets: string[] }[];                  //   / binding-variable filter names; name null when not installed
-  warnings: string[] };                                // one line per problem class, counts only (below)
+  warnings: string[];                                  // one line per problem class, counts only (below)
+  warnings_l10n: L10n[] | null };                      // [infra-F0] IT-X25, additive: aligned item by item with
+                                                       //   `warnings`; null / absent → the client shows `warnings`
 ```
 
 **[infra-F0] Binding references (task IT-X13; replaces the D1 placeholder that exported every binding id as `0`).**
@@ -5474,11 +5476,13 @@ type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n
 type Instance = { id: number; key: string; label: string; attributes: Record<string, string | number | boolean>;
   present: boolean; first_seen: string; last_seen: string; missing_since: string | null;
   monitor: "auto" | "on" | "off"; sensor_id: number | null; status: Status | null };
-type ViewColumn = { field: string; title: L10n; address: boolean };
+type ViewColumn = { field: string; title: L10n; address: boolean;
+  unit: string | null };                     // ratified d0cbf51, additive (below)
 type ViewPage = { binding_id: number | null; template: string; view: string; title: L10n; columns: ViewColumn[];
   rows: { instance_id: number; device_id: number; cells: Record<string, string | number | boolean | null>;
           status: Status | null; since: string | null;
-          cell_status: Record<string, "up" | "warning" | "down" | "unknown"> }[];   // IT-X12, additive (below)
+          cell_status: Record<string, "up" | "warning" | "down" | "unknown">;      // IT-X12, additive (below)
+          present: boolean }[];              // ratified 3f1b0b2, additive (below)
   total: number; capped: boolean;            // capped: more than infra_view_max_rows matched
   next_cursor: string | null; prev_cursor: string | null };
 // cell_status (IT-X12): the status of single cells, so a table of volumes can show the one red column. Always
@@ -5488,19 +5492,63 @@ type ViewPage = { binding_id: number | null; template: string; view: string; tit
 // gives no cell statuses: its row status already says why) and the cell is not blanked for the principal (an
 // `address` column on a kiosk without show_addresses has neither value nor status). `cells` stay scalars, unchanged;
 // the row `status` stays the sensor's status (the worst channel), unchanged. Read in the same statement as the channel
-// values (no extra statement per page). Lookup and attribute cells never carry a status.
+// values (no extra statement per page). Lookup and attribute cells never carry a status. A stored channel status
+// outside the four values gives no key (ratified 0dbaa50). `up` cells are sent like the others; whether the UI marks
+// them is an owner decision (architecture § IT.4.5) — as built (e5ca5ac) `up` gets no mark.
+// unit (ratified, d0cbf51): for a `channel.<k>` column the unit declared on that channel of the view's set's instance
+// sensor (`instance_sets[].sensor.channels[].unit`); every other column, and an empty declared unit, → null. Read in
+// the view-definition statement (no extra statement). Lets kiosks (which have no template-detail endpoint) show
+// "87.5%" like signed-in users; dashboard view tables pass it through, column choice included.
+// present (ratified, 3f1b0b2): `infra_instances.present`; false = the instance no longer exists in the monitored
+// system and is kept by its set's missing policy — so a row without a sensor can say "no longer exists" (a row with a
+// sensor already says it through its status). Read in the page statement.
 type CollectionState = { device_id: number; source: string; state: "ok" | "failed" | "backoff" | "disabled";
   last_success_at: string | null; last_attempt_at: string | null; error_step: string | null;
-  error_class: string | null; error: string | null; backoff_until: string | null; credential: string | null };
+  error_class: string | null; error: string | null; backoff_until: string | null; credential: string | null;
+  error_l10n: L10n | null;                   // [infra-F0] IT-X25, additive: {en, he}; null → the client shows `error`
+  credential_l10n: L10n | null };            // [infra-F0] IT-X25, additive: {en, he}; null → the client shows `credential`
+// error_l10n / credential_l10n (ratified shape; rule "Server-written texts" below): computed at read time (REST and
+// the `infra.collection` frame) from the stored facts — step, class, the pause end — by the pure text module
+// `infra/texts.py`, so a back-off text names the pause still **remaining** at that moment ("paused 56 min …"; the
+// exact end is `backoff_until`, which the UI shows as a local time). `error_l10n.en` may therefore differ from the
+// stored `error` (written once, at the failure); clients prefer `error_l10n[lang]`. A message the product did not
+// write (a target's own error text passed through) has no translation → `error_l10n: null`. `credential_l10n`: a
+// profile's name is the admin's text, identical in both languages; product-written labels ("manual (device)",
+// "manual (group X)") are translated. Neither holds a secret or an address.
 type InfraLoad = { state: "ok" | "degraded" | "overloaded"; lag_p50_s: number; lag_p95_s: number; lag_max_s: number;
   runs_per_s: number; result_queue: number; result_queue_max: number; rows_per_s: number; write_failures: number;
   stretched_sensors: number; slowest: { sensor_id: number; name: string; device_name: string; lag_s: number }[];
   since: string };
+// InfraLoad (ratified, b4e65eb): lag_p50 / p95 / max, runs_per_s and rows_per_s cover the last 5 minutes; `since` =
+// start of the current state (server start while ok); `slowest` = at most 10 sensors by EWMA lag, only those with
+// EWMA lag ≥ 1 s (a sensor 10 ms late is not "slow"), names joined at read time, deleted sensors skipped. From
+// IT-X28 the minute statistics also count runs that are due and not started (data-model § Lag measurement).
+type BindingListItem = {                     // [infra-F0] IT-X20: GET /api/bindings
+  id: number; device: { id: number; name: string; host: string };
+  template_id: string; template_name: L10n; template_version: number; instance_key: string;
+  state: "active" | "paused"; feature_on: boolean; version_status: Binding["version_status"];
+  label: string };                           // "<device name> / <template name in the caller's language>"
+                                             //   + " (<instance_key>)" when not empty — the import matcher's label
 type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual";
   profile_id: number | null; profile_name: string | null; has_saved_manual: boolean;
   credentials: Record<string, unknown> | null;   // manual data; secrets null + *_set (write-only, api.md § Secret fields)
   effective: CredentialOrigin };
 ```
+
+**Server-written texts (normative for every infra slice; IT-X25 is the first application).** Any text the server
+writes for a user to read — an error, a reason, a warning line, a label the product composes — is sent as:
+- the existing plain field, unchanged (English; kept for older clients, logs, audit values, notifications), **and**
+- an additive sibling `<field>_l10n: {en, he} | null` (for a list field `<field>_l10n: L10n[]` aligned item by item
+  with it). `null` (or a missing key from an older server) → the client shows the plain field.
+Rules: the texts live in one pure module per area (`infra/texts.py` for F0), never inline in a route; both `en` and
+`he` are required and non-empty (a test calls every text function and asserts both); variable parts are values only
+(names, numbers, source labels, durations formatted per language), never a secret or an address; a text that
+depends on time ("paused 56 min") is computed at read time from stored facts, so it is current and a later language
+needs no data migration; a text the product did not write (a target's own message passed through) is not
+translated → `_l10n: null`. **Texts stored in network-line columns** (`sensors.status_message`, `events.message`,
+notification bodies) stay English-only, as the network line's own: changing that is a shared mechanism the network
+architect owns (owner decision list, architecture § IT.4.5). WebSocket frames carry the same `_l10n` keys as the
+REST shape they mirror.
 
 ### [infra-F0] Endpoints
 
@@ -5519,14 +5567,15 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | `GET /api/device-templates/{id}/dashboards` | viewer (`dashboards` ON) | — | `{"items": [{id, title: L10n, widget_count}]}` |
 | `POST /api/device-templates/{id}/dashboards/{dash}/copy` | viewer (`dashboards` ON) | `{"name"?, "owner": …}` (as `POST /api/dashboards`; `shared_all` only by admins afterwards) | `201 Dashboard` with `source.kind = "template"`. Audit `dashboard.create` (`via: "template"`) |
 | `GET /api/devices/{id}/bindings` | viewer | — | `{"items": Binding[]}` |
-| `POST /api/devices/{id}/bindings` | admin | `{"template_id": "windows_server", "params": {…}, "dry_run": true}` | `200 BindingPreview` (remote reads only; nothing stored; at most 60 s) |
-| same | admin | `{… "dry_run": false, "infra_kind": InfraKind \| null}` (`infra_kind` = the answer to `infra_kind_change`; omitted = unchanged) | `201 Binding`; the first collection and sync run at once (`run_soon`). `409 binding_exists` (same device, template, `instance_key`); `422` (`params`: `loc: ["body","params","<key>"]`); schema-1 template → `422 template_not_bindable` (apply it with the existing apply endpoint). Audit `binding.create` |
+| `GET /api/bindings` | viewer (signed-in users and API tokens; **not** kiosk screens, below); infra ON | Query `template` (template id), `group_id` (the group's subtree), `device_id`, `ids` (comma-separated, ≤ 100), `state` (`active` \| `paused`), `q`, `cursor`, `limit` (1–200, default 50) — task **IT-X20** | `{"items": BindingListItem[], "total": int, "next_cursor": string \| null}` — rules below |
+| `POST /api/devices/{id}/bindings` | admin | `{"template_id": "windows_server", "params": {…}, "dry_run": true}` | `200 BindingPreview` (remote reads only; nothing stored; at most 60 s). A source paused by the authentication back-off is **not contacted** (ratified cc8193b, below) |
+| same | admin | `{… "dry_run": false, "infra_kind": InfraKind \| null}` (`infra_kind` = the answer to `infra_kind_change`; omitted = unchanged) | `201 Binding`; the first collection and sync run at once (`run_soon`) — unless a burst of first collections is under way, when it is spread within its first interval (IT-X27, data-model § Lag measurement "First-collection spread"). `409 binding_exists` (same device, template, `instance_key`); `422` (`params`: `loc: ["body","params","<key>"]`); schema-1 template → `422 template_not_bindable` (apply it with the existing apply endpoint). Audit `binding.create` |
 | `PATCH /api/bindings/{id}` | admin | `{"params"?: {…}, "state"?: "active" \| "paused", "dry_run"?: bool}` | `params` change with `dry_run: true` → `200 BindingPreview`; applied → `200 Binding` (snapshot re-resolved from the **same** template version). Audit `binding.update` |
 | `GET /api/bindings/{id}/upgrade` | admin | — | `200 UpgradePreview`; `404 not_found` when no newer version |
 | `POST /api/bindings/{id}/upgrade` | admin | `{"to_version": 4, "digest": "…", "take_new_defaults": false, "params": {"<new or changed key>": value}?}` | `200 Binding`. `params` gives values for `params_added` (and replaces values the preview flagged in `params_changed`); a param with `needs_value` and no value, or a value that fails the new definition (also a kept value under a changed definition) → `422 validation_error` (`loc: ["body","params","<key>"]`), nothing applied. Removed params are dropped. `409 upgrade_stale` when the registry changed since the preview. Thresholds the user edited are kept unless `take_new_defaults`. Audit `binding.upgrade` (param keys, never needed for secrets: params hold none) |
 | `POST /api/bindings/{id}/upgrade/skip` | admin | `{"version": 4}` | `200 Binding` (badge hidden until a newer version) |
 | `DELETE /api/bindings/{id}` | admin | Query **`sensors` = `keep` \| `pause` \| `delete`** (required, else `422`) | `204`; the three choices are defined under **Unbind choices** below. Audit `binding.delete` with the choice and counts |
-| `POST /api/bindings/{id}/sync` | admin | — | `202` (sync of every set now) |
+| `POST /api/bindings/{id}/sync` | admin | — | `202` (sync of every set now). Collects **fresh**: the binding's cached query results are dropped first (only this binding's; ratified 52b0ef0), so a vanished instance is marked by this sync, not up to ½ interval later. Never delayed by the first-collection spread |
 | `POST /api/bindings/{id}/probe-version` | admin | — | `200 Binding` after a version probe |
 | `GET /api/bindings/{id}/sets` | viewer | — | `{"items": InstanceSet[]}` |
 | `PATCH /api/infra/sets/{id}` | admin | subset of `auto_add`, `rules`, `exclude` (null = back to the template's), `max_instances`, `missing_policy`, `missing_days`, `sync_interval_s` | `200 InstanceSet`; the next sync applies it (`POST …/sync` for now). Audit `infra_set.update` |
@@ -5539,7 +5588,7 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | `GET /api/groups/{id}/node-credentials`, `GET /api/devices/{id}/node-credentials` | admin | — | `{"items": NodeCredentialState[]}` — one per registered node-table kind |
 | `PUT /api/groups/{id}/node-credentials/{kind}`, `PUT /api/devices/{id}/node-credentials/{kind}` | admin | `{"profile_id"?: int \| null, "credentials"?: {…} \| null}` — **the [profiles] mode table applies unchanged** (`K_profile_id` → `profile_id`, `K_credentials` → `credentials`) | `200 NodeCredentialState`; `422 profile_kind_mismatch`; unknown kind → `404`. Audit `group.update` / `device.update` with keys `<kind>_mode`, `<kind>_profile`, `<kind>_credentials` (secrets as `"***"`) |
 | `POST /api/{groups\|devices}/{id}/node-credentials/{kind}/copy-from-profile` | admin | as [profiles] | `200 NodeCredentialState` |
-| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/", "port"?: 1–65535}` — always HTTPS (the test sends the credential, so never plain HTTP); `port` default **443** (correction IT-X16: appliances on other ports are common, e.g. 8443 / 5986); `422` outside the range | `200 {"ok": true, "kind": "http_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200, "certificate_sha256": "<hex>" \| null}`; `502 http_error` with the failing step (`details` also carry `certificate_sha256` when a certificate was received). `certificate_sha256` (ratified, F0-08) is the server certificate's public fingerprint, offered for "pin this certificate" — not a secret |
+| `POST /api/connection-profiles/{id}/test`, `POST /api/connection-profiles/test` | admin | kind `http_api`: `{"device_id" \| "host", "path"?: "/", "port"?: 1–65535}` — always HTTPS (the test sends the credential, so never plain HTTP); `port` default **443** (correction IT-X16: appliances on other ports are common, e.g. 8443 / 5986); `422` outside the range | `200 {"ok": true, "kind": "http_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth", "ok", "detail", "ms"}], "http_status": 200, "certificate_sha256": "<hex>" \| null}`; `502 http_error` with the failing step (`details` also carry `certificate_sha256` when a certificate was received). `certificate_sha256` (ratified, F0-08) is the server certificate's public fingerprint, offered for "pin this certificate" — not a secret. **Ratified (IT-X16 0f2b1de, F0-F3 a1ea44d):** the connect step's `detail` names `host:port`; `port` that is not an integer or outside 1–65535 → `422` at `["body","port"]`; `port` on another kind → `422` at `["body","port"]` "port is only valid for http_api profiles"; the `502` `details[0]` is `{step, steps, certificate_sha256}` |
 
 **Unbind choices (normative).** Design § 4.8 said "keep the sensors as manual sensors"; binding-only types cannot be
 manual sensors (they have no manual config), so "keep" is made precise as **detached** sensors:
@@ -5580,6 +5629,54 @@ manual sensors (they have no manual config), so "keep" is made precise as **deta
   `sort.col` is a view field; a stale page sort / cursor → the first page. Template's feature OFF →
   `unavailable / feature_off` (`reason_detail` = the feature).
 
+**`GET /api/bindings` — bindings by template (task IT-X20; for the dashboard binding-variable picker and the import
+wizard's binding finder).**
+- **Visibility:** only bindings whose device the caller can see (the rule of `GET /api/views`; today every signed-in
+  user sees every device, so scoped permissions narrow it with no client change). An id in `ids` that is not visible
+  or does not exist is simply absent (never `404`, never a hint that it exists).
+- **Kiosk screens** never call it: a kiosk has no user and uses variable defaults (§ [dash-D1] Kiosk principal), so
+  there is nothing to pick. It is not a kiosk endpoint: a kiosk screen's credential is refused exactly as on
+  `GET /api/devices/{id}/bindings`.
+- **Feature:** at least one infra area ON, else `409 feature_disabled` (with every area OFF no infra data is
+  listed; owner rule "OFF = exactly today"). Bindings whose template's feature is OFF while another area is ON are
+  **listed** with `feature_on: false` — the import matcher matches them too, and the picker shows them disabled with
+  the feature's name rather than hiding them.
+- **Filters** (all optional, combined with AND): `template` exact id; `group_id` = devices in that group's subtree
+  (unknown group → `404`); `device_id`; `ids`; `state`; `q` = case-insensitive substring of the device name, the
+  device host or the `instance_key`. Unknown query key → ignored (as every list endpoint); a malformed value →
+  `422` at `["query","<key>"]`.
+- **Order and paging:** device name (case-insensitive), template id, `instance_key`, id; keyset cursor over that
+  key; a cursor made for other filters → the first page. `total` = the count under the filters. A fixed number of
+  statements per page whatever the page size (one page query + one count; names joined, never per row).
+- **Several instances:** a device with several bindings of one template (different `instance_key`, e.g. SQL named
+  instances) yields one item each; `label` tells them apart. The picker therefore always offers an explicit choice.
+- No `GET /api/bindings/{id}`: a client that holds binding ids (a variable's value, an import mapping) reads their
+  labels with `ids=`, in one call for many.
+
+**Ratified at the F0 completion pass (architect, 2026-12-02).**
+- **Preview / version probe and the back-off (cc8193b).** The dry-run preview and every version probe (bind time,
+  `probe-version`, the daily probe) authenticate with the device's resolved credential exactly as the collector. A
+  (device, source) or credential **paused by the authentication back-off is not contacted**: its queries read
+  `status: "denied"` with the paused message as `message` (remaining time), `rows: 0`; nothing is sent to the target;
+  a preview or probe **never changes back-off state** (it neither counts failures nor clears a pause). "Retry now"
+  (`POST …/infra/collection/{source}/retry`) is the way to try again.
+- **Back-off message (QA 0563e9f).** The text states the pause **remaining** when the text is produced ("paused 56
+  min to avoid locking the account"; ≥ 1 h as hours with one decimal, ≥ 1 min whole minutes, else seconds), not the
+  configured length; the contract example "paused 1 h" is the text at the moment the pause starts. The exact end is
+  `backoff_until`; the UI shows "paused until <local time>".
+- **Node credentials saved after the node (a1ea44d).** The group / device form saves the node (`POST` / `PATCH`)
+  first and then `PUT …/node-credentials/http_api` — two requests. **Accepted** (no transactional endpoint): the
+  device / group endpoints are network-line contracts, the credential write has its own audit action and
+  validation, and a new device has no id before its `POST`. Condition (task **IT-X19**): when the node saved and the
+  credential `PUT` failed, the form says so in plain words ("The device was saved. Its HTTPS API credentials were
+  not saved: <reason>") and a second "Save" re-sends **only** what failed — it must never create the node a second
+  time (today it does: `frontend/src/components/EntityForms.tsx:318-321` and `:130-133` call `createDevice` /
+  `createGroup` again because the hook's `saved` node is not updated after the first `POST`).
+- **Dashboard import readings (IT-X13, 4d1e6c4):** `used_by` lists widgets in definition order, then `var:<key>`;
+  a widget scoped `{var: k}` uses the refs of variable k's **default**; `templates` also lists the template of a
+  binding ref; templates sorted by id, widgets in definition order; warning lines count distinct widgets per class
+  (singular "1 widget uses …"); `ambiguous` refs are not "could not be matched" (the user picks one).
+
 ### [infra-F0] Errors
 
 | Status | Code | When |
@@ -5605,6 +5702,16 @@ count). Connection tests: `connection_profile.test` as [profiles].
 | type | data | When / who |
 |---|---|---|
 | `infra.instances` | `{"binding_id": 7, "set_key": "services", "added": 0, "removed": 1, "changed": 4}` | after a collection / sync changed instance rows; debounced ≥ 5 s per binding; **only sockets subscribed to `bindings:<id>`** |
-| `infra.collection` | `CollectionState` | a (device, source) changed state; all |
-| `infra.load` | `{"state": "degraded", "lag_p95_s": 45.2}` | load state change; admins only |
+| `infra.collection` | `CollectionState` (with `error_l10n` / `credential_l10n`, computed when the frame is sent) | a (device, source) changed state; all |
+| `infra.load` | `{"state": "degraded", "lag_p95_s": 45.2}` | load state change; admins only. **Ratified (b4e65eb):** the load is measured and `GET /api/infra/load` answers whatever the toggles, but this frame and the `system` event are sent / written **only while at least one infra area is ON** (with every area OFF nothing new appears on sockets or in events) |
 | `config.changed` | entities `"binding"`, `"infra_set"`, `"node_credential"` | as today; all (`node_credential`: admins only) |
+
+### [infra-F0] Health details
+
+`GET /api/health/details` gains **`"infra_load": "ok" | "degraded" | "overloaded"`** (task IT-X22) — the monitoring
+load state of `GET /api/infra/load`, nothing else (no sensor or device names: the endpoint is open to every role and
+to API tokens). The key is **absent while every infra area is OFF**, so the answer is byte-identical to today's then
+(owner rule "OFF = exactly today"). Why a key: operators' own checks (`ops/status.sh`, external monitoring of the
+monitor, CI) read this endpoint, not the admin-only `GET /api/infra/load`; a degraded collector must be visible to
+them without an admin session. `status` is **not** changed by it (`"degraded"` there keeps its meaning: database /
+poller trouble). The System health page shows the details from `GET /api/infra/load` (admins).

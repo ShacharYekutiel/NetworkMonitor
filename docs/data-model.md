@@ -6787,7 +6787,10 @@ All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to vie
 - **The collector reads `resolved`, never the template registry** (design § 4.8). A template file that changes or
   disappears changes nothing until an upgrade is applied.
 - A binding of a template whose `requires.feature` is OFF is kept and not collected; its sensors read `unknown`
-  "Feature off: <feature>".
+  "Feature off: <feature>". **Ratified (27998b8):** this holds also when the toggle that goes OFF is the **last**
+  infra area: the collector stops first (its writer flushes the results still queued, which would otherwise
+  overwrite the mark) and then marks every binding sensor, and every collection-status sensor whose source no
+  active binding collects, `unknown` "Feature off: <feature>".
 - **Readings confirmed (F0-07a / F0-07b):** the snapshot also stores `source_template` (the normalised template as
   bound, params **not** substituted), so a params change re-resolves from it and an upgrade diffs against what was
   bound; a bind and a params change re-run the version probe; `409 binding_exists` also answers a dry run; with an
@@ -6894,6 +6897,17 @@ not be lost silently, so:
 - a graceful stop writes the closing event of every open episode that suppressed a change;
 - after an unclean stop only the closing count of an open episode is lost; its opening event is on record and the
   instance's stored attribute is current. The contract states this; nothing else is dropped.
+**Ratified as built (IT-X15, d5ab0c5):** event texts "<label>: <field> changing often: 4 changes in the last hour,
+now X; further changes are summarised" (opening) and "… changed N times in the last hour, now X" (closing); a
+graceful stop closes only episodes that suppressed a change (count above the opening count) — an episode with
+nothing suppressed has said everything in its opening event; an instance removed meanwhile → the event is written
+without a device, never dropped; a restart counts the next changes afresh (no duplicate opening). **The stop-hook
+reading is interim:** `ResultWriter.stop()` calls the episode flush only when `rt.infra_collector.writer is writer
+and not running`, because the queue-resize path of `InfraCollector.load_settings` also stops a writer. That identity
+test is fragile (any future path that stops the collector's writer while not running would close episodes); task
+**IT-X24** replaces it with an explicit `stop(final: bool)` (final only from `InfraCollector.end()`), now that
+F0-09's changes to `infra/collector/runtime.py` have landed. Whether two events per episode are wanted is on the
+owner list (architecture § IT.4.5).
 
 ## [infra-F0] Rollups
 
@@ -6983,15 +6997,71 @@ by default, so the common case is `down` + one grouped message; tests of the `un
 the device). Back-off counts only `auth_failed` (never timeouts or `no_credentials`); the global pause counts the
 credential's collection-state rows with an authentication failure attempted within `infra_auth_backoff_window_s`.
 
+**When nothing of the source is collected (ratified 2e54e4d, completed here; tests: IT-X23).** The status sensor of
+a (device, source) reports the collections of what is actually collected there: the **active** bindings of that
+source whose feature is ON, and the detached sensors of that source (§ Unbind choices). A paused binding's queries
+are not run, so they are never "failed". When **nothing** of that (device, source) is collected:
+- no binding of the source has its template's feature ON (another infra area being ON) → `unknown` "Feature off:
+  <feature>" (several features: their ids sorted, joined with ", ") — **confirmed**: the same reason the binding's
+  own sensors show, and turning the feature on is the one action that helps;
+- otherwise (features ON, every binding paused) → `unknown` "Template binding paused".
+`unknown` never alerts; the next collection after a resume / feature ON restores the real status. The example
+message above ("paused 1 h") is the text at the moment the pause starts: every text naming a pause states the time
+**remaining** when it is produced (api.md § [infra-F0] "Ratified at the F0 completion pass"); the localised form is
+`CollectionState.error_l10n`. The status sensor's own `status_message` is a network-line column and stays English
+(api.md "Server-written texts").
+
 ## [infra-F0] Lag measurement, visible degradation, back-pressure (product rule (a))
 
 | Measurement / behaviour | Where | Contract |
 |---|---|---|
 | **Lag** per sensor run = actual start − scheduled start | poller scheduler (shared code, measurement only) | kept in memory per sensor (EWMA, α = 0.2) and as a histogram per minute (p50 / p95 / max); never written per run |
 | **Monitoring load** | `netmon.infra.load`; System health page; `GET /api/infra/load` | lag p95, runs per second, result-queue depth, write rate and `write_failures` (always 0 unless reported). **Deviation from design § 3.9:** not a "built-in sensor" — a sensor needs a device to belong to, and there is none for the server itself; instead the health entry, an event of kind `system` on every state change and the WebSocket message `infra.load` |
-| **Degraded state** | `netmon.infra.load` | `ok` → `degraded` when lag p95 > `infra_lag_warning_s` (30) for 5 consecutive minutes; → `overloaded` when p95 > `infra_lag_critical_s` (120); back to `ok` after 10 minutes below. Each change writes an event `system` "Monitoring is running late: p95 delay 45 s" and a WebSocket `infra.load` message; admins see a banner naming the slowest 10 sensors with their delay |
+| **Degraded state** | `netmon.infra.load` | `ok` → `degraded` when lag p95 > `infra_lag_warning_s` (30) for 5 consecutive minutes; → `overloaded` when p95 > `infra_lag_critical_s` (120); back to `ok` after 10 minutes below. Each change writes an event `system` "Monitoring is running late: p95 delay 45 s" and a WebSocket `infra.load` message; admins see a banner naming the slowest 10 sensors with their delay. **Ratified as built (b4e65eb)** — below the table |
 | **Interval stretching** | collector scheduling of **binding** sensors only | in `degraded` / `overloaded`, binding sensors of priority classes `inventory` (sync), `capacity`, `certificate` (template `priority_class`) run at `×2` / `×4` their interval; each stretched sensor shows "collected every 240 s instead of 60 s: system overloaded" (sensor field `stretched_interval_s`). **Network (non-binding) sensors are never stretched by F0**: that would change network-line behaviour; extending it is a network-line decision |
 | **Back-pressure** | collector result writer | collector results go through one bounded queue (`infra_result_queue_max`, 10 000 results) to a batch writer (one transaction per ≤ `infra_write_batch_max` results or 1 s). When the queue is full, the collector **waits** to enqueue (the next collections start later, visibly as lag) — results are never discarded. A batch that fails is retried 3 times (1 s, 5 s, 30 s); then its results are counted in `write_failures` (shown on the health page, event `system`) — never silently ignored. The network poller's own write path is unchanged |
+| **First-collection spread** (IT-X27) | collector scheduling of **binding** sensors only | see "First-collection spread" below |
+
+**Load state, ratified as built (F0-09, b4e65eb).**
+- **OFF = exactly today:** the measurement and `GET /api/infra/load` work whatever the toggles (they measure every
+  sensor's lag), but the state-change `system` event and the `infra.load` frame are written / sent **only while at
+  least one infra area is ON**; `GET /api/health/details` carries `infra_load` only then (api.md § [infra-F0] Health
+  details, IT-X22).
+- **Evaluation** once per completed minute, from that minute's p95, against the two settings read at each evaluation.
+  **Hysteresis:** `ok` → `degraded` after 5 consecutive minutes with p95 > warning (straight to `overloaded` when the
+  5th minute is also > critical); `degraded` → `overloaded` at one minute > critical; `degraded` / `overloaded` →
+  `ok` after 10 consecutive minutes ≤ warning; `overloaded` → `degraded` after 10 consecutive minutes ≤ critical.
+- **A minute without runs** counts as on time **only when nothing is waiting** (correction, task IT-X28): today lag
+  is measured at a run's start, so a collector or poller that starts nothing at all (every slot held by hung jobs)
+  shows no lag — degradation that is not visible. From IT-X28 each minute's statistics also take **one sample per
+  run that is due and has not started** (collector: units past their due time that are not running; network
+  scheduler: sensors whose scheduled start has passed, including those waiting for a concurrency slot), valued at
+  its current age (now − due). One slow target adds a few samples and leaves p95 alone; a stalled collector makes
+  every sample late and turns the state `degraded` within 5 minutes. Observation only in the shared scheduler (no
+  scheduling change), as F0-09.
+- **Event texts** (English; `events.message` is a network-line column, api.md "Server-written texts"): `degraded`
+  "Monitoring is running late: p95 delay N s"; `overloaded` "Monitoring is overloaded: p95 delay N s"; back to `ok`
+  "Monitoring is on time again: p95 delay N s". The admin banner (frontend, `infra.f0.*` strings) is localised.
+- `InfraLoad` window and `slowest`: api.md § [infra-F0] Types.
+
+**First-collection spread (task IT-X27; the F0-10 smoke run's finding, `docs/dev/infra-load-results.md`).** 400
+bindings created within a minute started their first collections together; the burst of `sensor.update` frames
+filled every socket's queue (1 000 frames) and the hub dropped every WebSocket once. Rule:
+- A **first collection** is the first run of a (device, source) job's units after: the collector starts (server
+  start, the first infra area ON), a plan reload that adds units with no due time, a bind, a binding resumed
+  (`state: active`), an upgrade or params change that adds units. It is due at `now + U(0, min(I,
+  infra_first_collection_spread_s))`, uniform per job, where `I` = the shortest interval among the job's units — so
+  the first result always arrives **within one interval**, and with the default spread (60 s) within a minute.
+- **Interactive exception (correction of the reading "spread every first collection"):** a bind / resume requested
+  by a user starts **at once** (the contract's `run_soon`, what a user watching the bind dialog expects) while fewer
+  than `infra_first_collection_burst` first collections have started within the last
+  `infra_first_collection_spread_s`; beyond that it joins the spread. A single bind on a quiet server is therefore
+  immediate; a bulk of binds is spread after the first few.
+- **Never spread:** "sync now" (`POST /api/bindings/{id}/sync`) and "retry now" (`…/collection/{source}/retry`) —
+  explicit actions on one target — and the regular schedule after the first run.
+- `infra_first_collection_spread_s = 0` → every first collection at once (the behaviour before IT-X27).
+- Scope: binding sensors only. The network poller keeps its own start jitter (`U(0, min(interval, 30 s))` at start,
+  `U(0.5, 2 s)` for a new sensor) unchanged.
 
 ## [infra-F0] Version detection and variant selection (product rule (b))
 
@@ -7135,6 +7205,19 @@ value}` with `op` ∈ `equals`, `ne`, `in`, `not_in`, `regex`, `prefix`, `gt`, `
 `not_in`) or `{param: key}`; `regex` RE2 ≤ 200 — `invalid regex: …`; ≤ 20 rules per list, ≤ 10 lists. `max` above the
 installation's `infra_set_max_instances` is clamped at bind (with a note in the preview), not an error (portability).
 
+**Rule values and YAML booleans (ratified, IT-X11 4d54899).** An author who writes a rule value as a bare `on` /
+`off` / `yes` / `no` (any case) gets a YAML boolean; the loader keeps the author's text: the normalised rule gains
+**`value_text`** (a string; for `in` / `not_in` a list aligned with `value`, `null` for items written otherwise).
+The key is absent for every other rule, so existing templates' digests do not change. Comparison (bind preview and
+sync share `infra/sets/rules.py`):
+- a boolean rule value against a **string** attribute compares as text, case-insensitive: `value_text` when
+  present, else `"true"` / `"false"` (so `equals: on` matches the attribute `"On"`); `prefix` uses the same text;
+- against a **boolean** attribute: as the boolean;
+- **booleans only equal booleans:** a boolean rule value never equals the numbers 1 / 0, a number rule value never
+  equals a boolean attribute, and a string rule value (`"true"` quoted) never equals a boolean attribute. The
+  attribute's type comes from the monitored data, so the loader cannot warn; the dry-run preview's set counts
+  (`excluded`, `with_sensor`) show the effect before anything is stored.
+
 ### `rollups[]`
 
 `{id, name, set, channels: [{key, unit?, compute: {op: count | count_where | sum | min | max, field?, where?},
@@ -7170,6 +7253,11 @@ the key `true`. The schema-2 loader therefore accepts **the boolean key `true` i
   message (e.g. an enum `values: [on, off]`).
 Authoring note (this section is the format guide): keys and values `on`, `off`, `yes`, `no` are best quoted; the
 loader accepts `on:` unquoted inside `lookup` and explains every other case in its error message.
+**Ratified as built (4d54899):** the strict re-parse walks the YAML node graph (each mapping once, so aliases cost
+nothing); merge keys (`<<`) are not duplicates (overriding a merged key is YAML's intent); key equality is the
+parsed value's (what PyYAML would collapse). The value hint reads "(…; put the value in quotes)" and is appended to
+any error whose offending value is a YAML boolean, except "must be true or false"; it is never added for `.json`
+files (`true` is explicit there). A schema-1 file with a repeated key loads as today.
 
 ### `dashboards[]`
 
@@ -7262,6 +7350,8 @@ shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a
 | `infra_version_probe_interval_s` | 86 400 (3600–604 800) | Limits | how often the monitored product's version is re-detected |
 | `infra_instance_event_threshold` | 5 (1–1000) | Limits | more additions than this in one sync → one summary event |
 | `infra_lag_warning_s` / `infra_lag_critical_s` | 30 (5–3600) / 120 (10–86 400; > warning) | Limits | p95 delay at which monitoring counts as degraded / overloaded |
+| `infra_first_collection_spread_s` | 60 (0–600) | Limits | first collections after a start or a burst of binds are spread over this many seconds (at most one interval), so a burst does not flood the database and every open screen at once; 0 = all at once (IT-X27) |
+| `infra_first_collection_burst` | 10 (1–10 000) | Limits | first collections a user's bind / resume may start at once within the spread window before further ones are spread (IT-X27) |
 
 ## [infra-F0] Migration (`0030_infra_foundations`)
 
