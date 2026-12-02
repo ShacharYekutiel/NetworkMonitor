@@ -1,23 +1,25 @@
 // [infra-F0] F0-F1: the Views tab — every view of every binding of the device as a table (cards on
 // a phone), with search and cursor paging; address columns stay left-to-right.
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
   infraApi,
   qkInfra,
   type Binding,
+  type CellStatus,
   type ServiceTemplateDetail,
   type ViewPage,
 } from '../../../api/infra';
 import { useMinWidth } from '../../../hooks/media';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber, formatValue } from '../../../lib/format';
-import { StatusBadge } from '../../Status';
+import { STATUS_SOFT, statusClass } from '../../../lib/status';
+import { StatusBadge, StatusGlyph } from '../../Status';
 import { Since, StatusDot } from '../../dash/widgets/common';
 import { l10n } from '../../dash/widgetUtil';
 import { useNow } from '../../home/blocks/shared';
-import { Button, Card, Empty, ErrorBox, Input, Loading, td, th } from '../../ui';
+import { Button, Card, cx, Empty, ErrorBox, Input, Loading, td, th } from '../../ui';
 import { useBindings } from './ServerStrips';
 
 const ROW_STATUSES = new Set(['up', 'warning', 'down', 'unreachable', 'unknown', 'paused']);
@@ -96,6 +98,42 @@ function Cell({
   );
 }
 
+/**
+ * IT-X14: a cell's own status (`cell_status`, IT-X12) as colour **and** glyph, with the words for
+ * screen readers ("Used: Down"). `up` is the normal case and carries no mark; no key (or an older
+ * server without the map) = no mark.
+ */
+function CellMark({
+  status,
+  title,
+  children,
+}: {
+  status: CellStatus | undefined;
+  title: string;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  if (!status || status === 'up') return <>{children}</>;
+  const word = t(`status.${status}`);
+  return (
+    <span
+      data-cell-status={status}
+      title={`${title}: ${word}`}
+      className={cx(
+        'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium',
+        statusClass(status, STATUS_SOFT),
+      )}
+    >
+      <StatusGlyph status={status} />
+      {children}
+      <span className="sr-only">
+        {' '}
+        ({title}: {word})
+      </span>
+    </span>
+  );
+}
+
 /** The rows of a ViewPage: a table, or cards on a phone (also the dashboard `table` widget over a view). */
 export function ViewPageRows({
   p,
@@ -120,13 +158,15 @@ export function ViewPageRows({
             >
               {i === 0 && r.status && <StatusDot status={r.status} />}
               {i > 0 && <span className="text-ink-subtle">{l10n(c.title, i18n.language)}</span>}
-              <Cell
-                field={c.field}
-                v={r.cells[c.field]}
-                address={c.address}
-                unit={units[c.field]}
-                now={now}
-              />
+              <CellMark status={r.cell_status?.[c.field]} title={l10n(c.title, i18n.language)}>
+                <Cell
+                  field={c.field}
+                  v={r.cells[c.field]}
+                  address={c.address}
+                  unit={units[c.field]}
+                  now={now}
+                />
+              </CellMark>
             </div>
           ))}
         </li>
@@ -151,13 +191,15 @@ export function ViewPageRows({
               <td className={td}>{r.status && <StatusDot status={r.status} />}</td>
               {p.columns.map((c) => (
                 <td key={c.field} className={td}>
-                  <Cell
-                    field={c.field}
-                    v={r.cells[c.field]}
-                    address={c.address}
-                    unit={units[c.field]}
-                    now={now}
-                  />
+                  <CellMark status={r.cell_status?.[c.field]} title={l10n(c.title, i18n.language)}>
+                    <Cell
+                      field={c.field}
+                      v={r.cells[c.field]}
+                      address={c.address}
+                      unit={units[c.field]}
+                      now={now}
+                    />
+                  </CellMark>
                 </td>
               ))}
             </tr>

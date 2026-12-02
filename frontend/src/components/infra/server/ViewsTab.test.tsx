@@ -6,6 +6,8 @@ import i18n from '../../../i18n';
 import type { ServiceTemplateDetail, ViewPage } from '../../../api/infra';
 import { mockFetch } from '../../../test/v13';
 import { DashWrap } from '../../../test/dash';
+import { mkWidget, ok } from '../../../test/dashFixtures';
+import { DashWidgetView } from '../../dash/widgets';
 import { ViewPageRows, viewUnits } from './ViewsTab';
 
 const TEMPLATE = {
@@ -194,5 +196,110 @@ describe('[infra-F0] view table rendering', () => {
     expect(card.textContent).toContain('Status');
     await waitFor(() => expect(card.textContent).toContain('87.5%'));
     expect(card.querySelector('.bg-status-warning')).not.toBeNull();
+  });
+});
+
+describe('[infra-F0] IT-X14 cell status marks', () => {
+  const marked = (extra: Partial<ViewPage['rows'][number]> = {}) =>
+    viewPage({
+      rows: [
+        {
+          ...viewPage().rows[0],
+          cells: { ...viewPage().rows[0].cells, 'channel.free_b': 1024 },
+          cell_status: { 'channel.used_pct': 'down', 'channel.free_b': 'up' },
+          ...extra,
+        },
+        { ...viewPage().rows[1], cell_status: {} },
+      ],
+      columns: [
+        ...viewPage().columns,
+        { field: 'channel.free_b', title: { en: 'Free', he: 'פנוי' }, address: false },
+      ],
+    });
+
+  it('down / warning / unknown: colour, glyph and words; up and no key: no mark', async () => {
+    routes();
+    for (const st of ['down', 'warning', 'unknown'] as const) {
+      const { unmount } = render(
+        <DashWrap>
+          <ViewPageRows p={marked({ cell_status: { 'channel.used_pct': st } })} phone={false} />
+        </DashWrap>,
+      );
+      const cells = within(screen.getAllByTestId('view-row')[0]).getAllByRole('cell');
+      const mark = cells[3].querySelector('[data-cell-status]') as HTMLElement;
+      expect(mark.getAttribute('data-cell-status')).toBe(st);
+      expect(mark.className).toContain(`text-status-${st}`);
+      expect(mark.querySelector('svg')).not.toBeNull();
+      expect(mark.querySelector('.sr-only')!.textContent).toContain(
+        `Used: ${i18n.t(`status.${st}`)}`,
+      );
+      expect(mark.title).toBe(`Used: ${i18n.t(`status.${st}`)}`);
+      // other cells of the row (no key) carry nothing
+      expect(cells[4].querySelector('[data-cell-status]')).toBeNull();
+      unmount();
+    }
+    render(
+      <DashWrap>
+        <ViewPageRows p={marked()} phone={false} />
+      </DashWrap>,
+    );
+    const rows = screen.getAllByTestId('view-row');
+    // "up" is the normal case: no mark
+    expect(within(rows[0]).getAllByRole('cell')[6].querySelector('[data-cell-status]')).toBeNull();
+    expect(rows[1].querySelector('[data-cell-status]')).toBeNull();
+  });
+
+  it('an older server without cell_status renders as before', () => {
+    routes();
+    const p = viewPage();
+    p.rows.forEach((r) => expect(r).not.toHaveProperty('cell_status'));
+    render(
+      <DashWrap>
+        <ViewPageRows p={p} phone={false} />
+      </DashWrap>,
+    );
+    expect(document.querySelector('[data-cell-status]')).toBeNull();
+  });
+
+  it('phone card and Hebrew: the mark with the Hebrew column title and status', async () => {
+    routes();
+    await i18n.changeLanguage('he');
+    render(
+      <DashWrap>
+        <ViewPageRows p={marked()} phone />
+      </DashWrap>,
+    );
+    const card = screen.getAllByTestId('view-card')[0];
+    const mark = card.querySelector('[data-cell-status="down"]') as HTMLElement;
+    expect(mark.querySelector('.sr-only')!.textContent).toContain(
+      `בשימוש: ${i18n.t('status.down')}`,
+    );
+    expect(mark.querySelector('svg')).not.toBeNull();
+    // the value keeps its LTR island inside the RTL card
+    await waitFor(() => expect(mark.querySelector('bdi')!.textContent).toBe('87.5%'));
+    expect(mark.querySelector('bdi')!.getAttribute('dir')).toBe('ltr');
+  });
+
+  it('dashboard view table widget: the same marks', () => {
+    routes();
+    const w = mkWidget('t1', 'table', 0, 0, 12, 6);
+    render(
+      <DashWrap>
+        <DashWidgetView
+          widget={w}
+          result={ok(marked() as never)}
+          ctx={{
+            canEdit: false,
+            variables: [],
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+            onRetry: vi.fn(),
+          }}
+        />
+      </DashWrap>,
+    );
+    expect(
+      screen.getByTestId('table-view').querySelector('[data-cell-status="down"]'),
+    ).not.toBeNull();
   });
 });

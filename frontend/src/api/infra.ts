@@ -140,6 +140,7 @@ export type UpgradePreview = {
   params_changed?: { key: string; change: string }[];
 };
 
+export type CellStatus = 'up' | 'warning' | 'down' | 'unknown';
 export type ViewColumn = { field: string; title: L10n; address: boolean };
 export type ViewPage = {
   binding_id: number | null;
@@ -153,6 +154,8 @@ export type ViewPage = {
     cells: Record<string, string | number | boolean | null>;
     status: Status | null;
     since: string | null;
+    /** IT-X12 (additive): the stored status of single `channel.<k>` cells; absent on an older server */
+    cell_status?: Record<string, CellStatus>;
   }[];
   total: number;
   capped: boolean;
