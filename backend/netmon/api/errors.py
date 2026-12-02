@@ -59,6 +59,7 @@ _HTTP_CODES = {
     404: "not_found",
     405: "method_not_allowed",
     409: "conflict",
+    413: "payload_too_large",  # [1.8.1] request body size limit
     415: "unsupported_media_type",
     422: "validation_error",
     429: "rate_limited",

@@ -115,6 +115,10 @@ class Settings(BaseSettings):
         default=False, alias="NETMON_HSTS_INCLUDE_SUBDOMAINS"
     )
 
+    # [1.8.1] request body size limit in bytes (0 = no limit); a process setting because it
+    # must hold before anyone has logged in (netmon.util.bodylimit)
+    netmon_max_body_bytes: int = Field(default=2 * 1024 * 1024, ge=0, alias="NETMON_MAX_BODY_BYTES")
+
     @property
     def syslog_tcp_port(self) -> int:
         """NETMON_SYSLOG_TCP_PORT, default = NETMON_SYSLOG_PORT."""

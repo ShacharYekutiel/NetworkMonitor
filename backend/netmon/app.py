@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.datastructures import Headers
 from starlette.routing import Match
 from starlette.staticfiles import StaticFiles
@@ -89,6 +89,49 @@ PLACEHOLDER = """<!doctype html>
 """
 
 
+# every API router, in matching order (the SPA catch-all is mounted after them)
+ROUTERS = (
+    health.router,
+    auth.router,
+    ldap.router,  # [2b-3]
+    audit.router,  # [2b-3]
+    tokens.router,  # [2b-3]
+    groups.router,
+    devices.router,
+    sensors.router,
+    events.router,
+    device_incidents.router,  # [grouping]
+    dashboard.router,
+    alerting.router,
+    notification_log_api.router,  # [notif-log]
+    settings_api.router,
+    discovery.router,
+    conn_profiles.router,  # [profiles] admin only
+    templates.router,
+    maintenance.router,
+    topology.router,
+    ports.router,
+    overview.router,  # [premium] home map
+    severity.router,  # [severity] mapping
+    syslog_filters.router,  # [syslog-protection] before ingest: /api/syslog/top-talkers
+    ingest.router,  # [2b-3]
+    flows.router,  # [3]
+    configbackup.router,  # [3]
+    newdev.router,  # [3]
+    sso.router,  # [3]
+    reports.router,  # [3]
+    kiosk.router,  # [3]
+    chatack.router,  # [3]
+    assistant_chat.router,  # [3b]
+    assistant_export.router,  # [1.8.0]
+    assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
+    assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
+    timeline.router,
+    testclock.router,
+    ws.router,
+)
+
+
 def _split_host(netloc: str) -> tuple[str, int | None]:
     parts = urlsplit(f"//{netloc}")
     try:
@@ -146,9 +189,10 @@ def create_app(
         title="NetworkMonitor",
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/docs",
+        # [1.8.1] /api/docs and /api/openapi.json are served by `_docs` (login required)
+        docs_url=None,
         redoc_url=None,
-        openapi_url="/api/openapi.json",
+        openapi_url=None,
     )
     app.state.rt = rt
     # [1.4.1] the address-wide cap follows the setting `login_ip_max_failures`
@@ -192,6 +236,11 @@ def create_app(
     async def guard(request: Request, call_next: Any) -> Response:
         return harden(request, await _guard(request, call_next))
 
+    # [1.8.1] request body size limit: added last = outermost, before the guard above
+    from netmon.util.bodylimit import BodySizeLimit
+
+    app.add_middleware(BodySizeLimit, limit_of=lambda: rt.settings.netmon_max_body_bytes)
+
     async def _guard(request: Request, call_next: Any) -> Response:
         path = request.url.path
         trust = rt.settings.netmon_trust_proxy
@@ -232,50 +281,29 @@ def create_app(
             )
         return response
 
-    for r in (
-        health.router,
-        auth.router,
-        ldap.router,  # [2b-3]
-        audit.router,  # [2b-3]
-        tokens.router,  # [2b-3]
-        groups.router,
-        devices.router,
-        sensors.router,
-        events.router,
-        device_incidents.router,  # [grouping]
-        dashboard.router,
-        alerting.router,
-        notification_log_api.router,  # [notif-log]
-        settings_api.router,
-        discovery.router,
-        conn_profiles.router,  # [profiles] admin only
-        templates.router,
-        maintenance.router,
-        topology.router,
-        ports.router,
-        overview.router,  # [premium] home map
-        severity.router,  # [severity] mapping
-        syslog_filters.router,  # [syslog-protection] before ingest: /api/syslog/top-talkers
-        ingest.router,  # [2b-3]
-        flows.router,  # [3]
-        configbackup.router,  # [3]
-        newdev.router,  # [3]
-        sso.router,  # [3]
-        reports.router,  # [3]
-        kiosk.router,  # [3]
-        chatack.router,  # [3]
-        assistant_chat.router,  # [3b]
-        assistant_export.router,  # [1.8.0]
-        assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
-        assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
-        timeline.router,
-        testclock.router,
-        ws.router,
-    ):
+    for r in ROUTERS:
         app.include_router(r)
+    _docs(app)
 
     _mount_spa(app, settings.frontend_dist)
     return app
+
+
+def _docs(app: FastAPI) -> None:
+    """[1.8.1] The interactive API documentation and the OpenAPI description need a login
+    (any role); before 1.8.1 they were public. ReDoc is not served."""
+    from fastapi import Depends
+    from fastapi.openapi.docs import get_swagger_ui_html
+
+    from netmon.api.deps import current_user
+
+    @app.get("/api/openapi.json", include_in_schema=False)
+    async def openapi_json(_: Any = Depends(current_user)) -> JSONResponse:
+        return JSONResponse(app.openapi())
+
+    @app.get("/api/docs", include_in_schema=False)
+    async def swagger_ui(_: Any = Depends(current_user)) -> HTMLResponse:
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title="NetworkMonitor API")
 
 
 def _mount_spa(app: FastAPI, dist: Path) -> None:

@@ -114,13 +114,21 @@ def require(rt: Any, *names: str) -> None:
         raise feature_error(*names)
 
 
-def feature_disabled(*names: str) -> Callable[[Request], None]:
-    """Router dependency: 409 `feature_disabled` unless one of `names` is ON."""
+def feature_disabled(*names: str) -> Callable[..., Any]:
+    """Router dependency: 409 `feature_disabled` unless one of `names` is ON.
+
+    [1.8.1] The caller is authenticated first (the `current_user` dependency, shared with the
+    endpoint's own, so it runs once): an anonymous caller gets ``401`` whatever the feature
+    state, and cannot tell from ``409`` / ``404`` which features are turned on."""
+    from fastapi import Depends
+
+    from netmon.api.deps import current_user
+
     for n in names:
         if n not in FEATURES:
             raise ValueError(f"unknown feature {n!r}")
 
-    def dependency(request: Request) -> None:
+    async def dependency(request: Request, _user: Any = Depends(current_user)) -> None:
         require(request.app.state.rt, *names)
 
     dependency.__name__ = f"feature_{'_or_'.join(names)}"
