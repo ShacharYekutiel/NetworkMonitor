@@ -5,6 +5,7 @@ import { ingestOn } from './features';
 
 export type MenuIconKey =
   | 'home'
+  | 'dashboards'
   | 'assistant'
   | 'events'
   | 'deviceIncidents'
@@ -36,16 +37,28 @@ export type MenuItem = {
 };
 export type MenuSection = { key: string; items: MenuItem[] };
 
-type Ctx = { isAdmin: boolean; features: Partial<Features> };
+type Ctx = {
+  isAdmin: boolean;
+  features: Partial<Features>;
+  /** [dash-D1] the `dashboards` toggle (an infra-line feature, not in FEATURE_NAMES) */
+  dashboards?: boolean;
+};
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
-export function menuSections({ isAdmin, features: f }: Ctx): MenuSection[] {
+export function menuSections({ isAdmin, features: f, dashboards }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
     {
       key: 'monitor',
       items: [
         { key: 'dashboard', to: '/', label: 'nav.dashboard', icon: 'home' },
+        // [dash-D1]
+        on(dashboards) && {
+          key: 'dashboards',
+          to: '/dashboards',
+          label: 'infra.dash.menu',
+          icon: 'dashboards',
+        },
         isAdmin &&
           on(f.assistant) && {
             key: 'assistant',

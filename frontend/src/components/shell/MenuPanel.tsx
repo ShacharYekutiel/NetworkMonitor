@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/auth';
 import { useFeatures } from '../../hooks/features';
+import { useInfraFeature } from '../../hooks/infraFeatures';
 import { activeMenuKey, menuSections, type MenuIconKey, type MenuTab } from '../../lib/menu';
 import {
   AuditIcon,
@@ -11,6 +12,7 @@ import {
   ChevronIcon,
   ClockIcon,
   CogIcon,
+  ColumnsIcon,
   DashboardIcon,
   FlowIcon,
   IncidentIcon,
@@ -36,6 +38,7 @@ import { useSensorCounts } from './Island';
 type IconC = ComponentType<{ size?: number; strokeWidth?: number; className?: string }>;
 const ICONS: Record<MenuIconKey, IconC> = {
   home: DashboardIcon,
+  dashboards: ColumnsIcon,
   assistant: SparkIcon,
   events: ClockIcon,
   deviceIncidents: IncidentIcon,
@@ -86,7 +89,8 @@ export function MenuPanel({
   const { features } = useFeatures();
   const { pathname } = useLocation();
   const counts = useSensorCounts();
-  const sections = menuSections({ isAdmin, features });
+  const dashboards = useInfraFeature('dashboards').on;
+  const sections = menuSections({ isAdmin, features, dashboards });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);
   const visible = pinned || open;

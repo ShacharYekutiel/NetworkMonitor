@@ -1,0 +1,18 @@
+{
+  "dash": {
+    "menu": "Dashboards",
+    "title": "Dashboards",
+    "overview": "Overview",
+    "off": {
+      "title": "Dashboards are turned off",
+      "body": "Build your own dashboards from sensors, devices and groups, share them with your team and show them on wall screens. While this feature is off, the home page stays as it is.",
+      "admin": "Turn on in Settings → Features",
+      "viewer": "Ask an administrator to turn it on."
+    },
+    "notFound": {
+      "title": "This dashboard no longer exists",
+      "body": "It was deleted, or it is no longer shared with you.",
+      "back": "Back to the dashboards"
+    }
+  }
+}
