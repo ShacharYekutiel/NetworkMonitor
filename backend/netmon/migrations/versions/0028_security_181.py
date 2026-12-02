@@ -11,8 +11,11 @@ No schema change. Settings rows only, decided from what the database holds (neve
   (loopback) unless this setting is on. An existing installation whose SMTP server, AD server
   or SIEM target is on this server (`localhost`, `127.x`, `::1`, or a name that resolves
   there, e.g. Debian's `127.0.1.1` host name) gets the setting turned on, so mail, sign-in
-  and forwarding keep working; the server logs which target decided it. Link-local and cloud
-  metadata stay blocked whatever the setting says.
+  and forwarding keep working; the server logs which target decided it, and the same branch
+  writes `egress_allow_loopback_auto` = `{"at": <ISO time>, "targets": [{"kind": "smtp" |
+  "ldap" | "siem", "host": "host:port"}]}` (no user info, no secret) so Settings can show it
+  (cleared when an admin saves `egress_allow_loopback`). Link-local and cloud metadata stay
+  blocked whatever the setting says.
 - Plaintext copies of encrypted secrets (kept since 1.4.2 for a rollback to 1.4.1, see
   migration 0012) are removed: every stored secret is kept encrypted only, and the settings
   row `secrets_plaintext_removed` is set to true (`netmon secrets restore-plaintext` brings
@@ -36,6 +39,7 @@ import ipaddress
 import json
 import logging
 import socket
+from datetime import UTC, datetime
 from typing import Any
 
 from alembic import op
@@ -48,6 +52,7 @@ depends_on = None
 log = logging.getLogger("netmon.migrations")
 
 RESOLVE_TIMEOUT_S = 3.0
+AUTO_KEY = "egress_allow_loopback_auto"  # settings row: why the upgrade turned it on
 
 
 def _secret_key() -> str:
@@ -116,26 +121,69 @@ def _is_loopback_host(host: str) -> bool:
     return False
 
 
-def loopback_integrations(smtp: Any, ldap: Any, siem: Any) -> list[str]:
-    """Labels of the configured SMTP / AD / SIEM targets on this server (pure but for DNS)."""
+def _bare_host(host: str) -> str:
+    """The host without user info (`user:pass@host` -> `host`): never stored or logged."""
+    return host.strip().rsplit("@", 1)[-1]
+
+
+def _host_port(host: str, port: Any) -> str:
+    """`host:port` as configured (`[v6]:port` for an IPv6 literal; the host alone without a
+    port)."""
+    h = _bare_host(host)
+    if ":" in h and not h.startswith("["):
+        h = f"[{h}]"
+    try:
+        p = int(port)
+    except (TypeError, ValueError):
+        return h
+    return f"{h}:{p}" if 0 < p < 65536 else h
+
+
+def loopback_targets(smtp: Any, ldap: Any, siem: Any) -> list[dict[str, str]]:
+    """The configured SMTP / AD / SIEM targets on this server (pure but for DNS):
+    `[{kind: smtp | ldap | siem, host: "host:port", label}]` (`label` for the log only)."""
     from netmon.auth import ldap_pure
 
-    found: list[str] = []
+    found: list[dict[str, str]] = []
     if isinstance(smtp, dict) and isinstance(smtp.get("host"), str):
-        if _is_loopback_host(smtp["host"]):
-            found.append(f"SMTP server {smtp['host']}")
+        if _is_loopback_host(_bare_host(smtp["host"])):
+            hp = _host_port(smtp["host"], smtp.get("port"))
+            found.append(
+                {"kind": "smtp", "host": hp, "label": f"SMTP server {_bare_host(smtp['host'])}"}
+            )
     if isinstance(ldap, dict):
         for server in ldap.get("servers") or []:
             try:
-                host, _ = ldap_pure.parse_server(str(server), ldap.get("security") or "ldaps")
+                host, port = ldap_pure.parse_server(
+                    _bare_host(str(server)), ldap.get("security") or "ldaps"
+                )
             except ValueError:
                 continue
             if _is_loopback_host(host):
-                found.append(f"Active Directory server {host}")
+                found.append(
+                    {
+                        "kind": "ldap",
+                        "host": _host_port(host, port),
+                        "label": f"Active Directory server {host}",
+                    }
+                )
     for t in siem if isinstance(siem, list) else []:
-        if isinstance(t, dict) and isinstance(t.get("host"), str) and _is_loopback_host(t["host"]):
-            found.append(f"SIEM target {t.get('name') or t['host']}")
+        if not (isinstance(t, dict) and isinstance(t.get("host"), str)):
+            continue
+        if _is_loopback_host(_bare_host(t["host"])):
+            found.append(
+                {
+                    "kind": "siem",
+                    "host": _host_port(t["host"], t.get("port")),
+                    "label": f"SIEM target {t.get('name') or _bare_host(t['host'])}",
+                }
+            )
     return found
+
+
+def loopback_integrations(smtp: Any, ldap: Any, siem: Any) -> list[str]:
+    """Labels of the configured SMTP / AD / SIEM targets on this server (for the log)."""
+    return [t["label"] for t in loopback_targets(smtp, ldap, siem)]
 
 
 def upgrade() -> None:
@@ -150,15 +198,19 @@ def upgrade() -> None:
         _put(bind, "ingest_unknown_sources", "store", overwrite=False)
         # item 2: SMTP / AD / SIEM targets on this server keep working behind the egress filter
         if _setting(bind, "egress_allow_loopback") is not True:
-            found = loopback_integrations(
+            found = loopback_targets(
                 _setting(bind, "smtp"), _setting(bind, "ldap"), _setting(bind, "siem_targets")
             )
             if found:
                 _put(bind, "egress_allow_loopback", True, overwrite=True)
+                # what Settings shows the admin (cleared when the admin saves the setting)
+                at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+                targets = [{"kind": t["kind"], "host": t["host"]} for t in found]
+                _put(bind, AUTO_KEY, {"at": at, "targets": targets}, overwrite=True)
                 log.warning(
                     "Migration 0028: turned on 'Allow targets on this server (loopback)' "
                     "because these targets are on this server: %s",
-                    "; ".join(found),
+                    "; ".join(t["label"] for t in found),
                 )
     # item 9: encrypted copies only (no plaintext secret in any row)
     counts = secretbox.transform_all(bind, _secret_key, keep_plaintext=False)

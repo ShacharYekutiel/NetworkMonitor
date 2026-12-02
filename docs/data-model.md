@@ -6250,6 +6250,7 @@ the log.
 | `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing) |
 | `egress_allow_loopback` | bool | `false` | unchanged default; now also covers SMTP, AD, SIEM targets and the Telegram API base |
 | `secrets_plaintext_removed` | bool | `true` after 0028 | `true` = every secret is stored encrypted only (the default from 1.8.1); `false` only after `netmon secrets restore-plaintext` |
+| `egress_allow_loopback_auto` | object \| null | `null` | read-only; `{"at": ISO UTC, "targets": [{"kind": "smtp"\|"ldap"\|"siem", "host": "host:port"}]}` written by 0028 when it turns `egress_allow_loopback` on (user info stripped, no secrets); set to `null` by `PUT /api/settings` whenever `egress_allow_loopback` is saved |
 
 ### Process settings (environment / `netmon.env`)
 | Variable | Default | Notes |
@@ -6279,7 +6280,8 @@ schema change; plain SQL / Python on `settings` and the secret columns, the same
 1. An **existing installation** (`users` has a row): `ingest_unknown_sources = "store"` inserted when the row is
    missing (an explicit value is kept); when the SMTP server, an AD server (`ldap.servers`) or a SIEM target
    (`siem_targets[].host`) is on this server (`localhost`, a loopback literal, or a name that resolves to loopback
-   within 3 s) and `egress_allow_loopback` is not already true, it is set to `true` and the targets are logged.
+   within 3 s) and `egress_allow_loopback` is not already true, it is set to `true`, the targets are logged and
+   `egress_allow_loopback_auto` is written (one `{kind, host:port}` per target, with the upgrade time).
    A new installation gets no rows (the code defaults apply).
 2. `secretbox.transform_all(keep_plaintext=False)`: every plaintext copy removed (needs `secret.key` only when a row
    holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.

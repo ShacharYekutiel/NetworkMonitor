@@ -28,6 +28,8 @@ API details: [api.md § 1.8.1](api.md#181-release-181-contract-security-hardenin
 
 1. **Server log at the first start.** If it reports that *Allow targets on this server (loopback)* was turned on, or
    that monitoring / notification targets are blocked by the egress filter, review the named targets.
+   When the upgrade turned the setting on, Settings › General › Security also says so, with the time and the
+   targets it found (server and port only); the notice goes away once an administrator saves the setting.
 2. **Email, Active Directory sign-in and SIEM forwarding.** Run *Send test email*, the Active Directory test and the
    SIEM forwarding test once.
 3. **Webhook channels.** The URL is no longer shown after saving (only its host). Keep a copy of the URL where you

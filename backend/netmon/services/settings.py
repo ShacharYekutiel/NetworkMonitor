@@ -103,6 +103,9 @@ DEFAULTS: dict[str, Any] = {
     # [1.8.1] marking a port important creates its interface sensor, removing the mark deletes
     # it (netmon.ports.mark_sensor); ON also after an upgrade (a fix, not a new feature)
     "important_port_auto_sensor": True,
+    # [1.8.1] read-only: written by migration 0028 when it turned `egress_allow_loopback` on
+    # ({"at", "targets": [{"kind", "host"}]}); cleared when an admin saves that setting
+    "egress_allow_loopback_auto": None,
     # internal: version of the one-time interface-sensor impact backfill that has run
     "impact_backfill_version": "",
     "siem_targets": [],
@@ -284,6 +287,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in SECURITY_DEFAULTS},  # [1.4.1]
         **{k: values[k] for k in (*NOISE_KEYS, *IMPORTANT_PORT_KEYS)},  # [if-noise]
         **{k: values[k] for k in PORT_SENSOR_KEYS},  # [1.8.1]
+        "egress_allow_loopback_auto": values.get("egress_allow_loopback_auto"),  # [1.8.1]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
     }

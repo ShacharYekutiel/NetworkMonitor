@@ -66,6 +66,9 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     for key in security_svc.KEYS:  # [1.4.1]
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
+    if "egress_allow_loopback" in fields and body.egress_allow_loopback is not None:
+        # [1.8.1] the admin decided: the upgrade's notice (migration 0028) is gone
+        await settings_svc.put(session, "egress_allow_loopback_auto", None)
     retention_changed = False
     if "smtp" in fields and body.smtp is not None:
         smtp = dict(current["smtp"])
