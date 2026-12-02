@@ -306,6 +306,11 @@ def _existing_sender_device() -> dict | None:
     return None
 
 
+def _unknown_listed() -> list[dict]:
+    """Rows of the Unknown sources page for the runner's addresses."""
+    return [u for u in get("/api/ingest/unknown-sources")["items"] if u["source_ip"] in SENDER_IPS]
+
+
 def _sender_device() -> dict:
     """The device that stands for the CI runner (created once per installation)."""
     existing = _existing_sender_device()
@@ -358,10 +363,26 @@ def _unknown_sender(unknown: str) -> None:
     logs, traps = _stored(unknown)
     assert not logs and not traps, f"unknown sender stored: syslog {logs} trap {traps}"
     print("unknown sender: nothing stored")
-    # informational (not asserted): what the Unknown sources page and the NAT hint show
-    listed = [u for u in get("/api/ingest/unknown-sources")["items"] if u["source_ip"] in SENDER_IPS]
-    print("unknown-sources page lists the sender:", listed or "no")
-    print("NAT hint (nat_address):", get("/api/ingest/status").get("nat_address"))
+    # [1.8.1] the Unknown sources page lists the dropped sender (flushed every 10 s), with
+    # counts only: nothing of the content is kept
+    def listed_dropped():
+        for u in _unknown_listed():
+            if u.get("dropped") and u["dropped_syslog_count"] >= 1 and u["dropped_trap_count"] >= 1:
+                return u
+        return None
+
+    u = wait("the dropped sender on the Unknown sources page", listed_dropped, timeout=30)
+    print("unknown-sources page:", u)
+    assert u["syslog_count"] == 0 and u["trap_count"] == 0, f"dropped content counted as stored: {u}"
+    assert u["last_hostname"] == "", f"dropped content kept (hostname): {u}"
+
+    def senders_counted():
+        st = get("/api/ingest/status")["unknown_sources"]
+        return st if st["dropped_senders"] >= 1 else None
+
+    st = wait("status.unknown_sources.dropped_senders >= 1", senders_counted, timeout=30)
+    print("status.unknown_sources:", st)
+    assert st["policy"] == "drop", st
 
 
 def _known_sender(unknown: str) -> None:
@@ -388,6 +409,14 @@ def _known_sender(unknown: str) -> None:
     print("trap stored:", trap["trap_oid"], trap.get("summary"), trap.get("source_ip"), trap.get("device_name"))
     logs, traps = _stored(unknown)
     assert not logs and not traps, "messages dropped earlier must not appear later"
+
+    # a device now: the address leaves the Unknown sources page
+    wait(
+        "the sender to leave the Unknown sources page",
+        lambda: "gone" if not _unknown_listed() else None,
+        timeout=30,
+    )
+    print("unknown-sources page: the sender (now a device) is no longer listed")
 
 
 if __name__ == "__main__":
