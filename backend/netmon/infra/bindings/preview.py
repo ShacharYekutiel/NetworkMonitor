@@ -9,8 +9,8 @@ The remote side is reached only through `Runner` (default: the kind registry's e
 one session per source, opened with the device's credential): a query always goes to the bound
 device's own host (`DeviceRef.host`; no kind has a host field).
 
-The auto-add rule evaluation (`rule_matches`, `set_plan`) is pure and is what the set sync of
-F0-05 needs too (it may import it from here or move it to `infra/sets/`)."""
+The set counts come from the sync planner (`netmon.infra.sets.plan.preview_counts`, F0-04c),
+passed through unchanged, so the preview and the first sync classify rows the same way."""
 
 from __future__ import annotations
 
@@ -30,141 +30,11 @@ from netmon.infra.collector.interface import (
     ResolvedQuery,
     clip_message,
 )
-from netmon.util.saferegex import compile_safe
+from netmon.infra.sets.plan import preview_counts
 
 PREVIEW_DEADLINE_S = 60.0  # api.md: "at most 60 s" (a contract value)
-SAMPLE_ROWS = 20  # BindingPreview.sets[].sample: "≤ 20 sample rows per set"
 
 OpenCredential = Callable[[CredentialHandle], Awaitable[Mapping[str, Any] | None]]
-
-
-# ------------------------------------------------------------------ rules (pure)
-def _num(v: Any) -> float | None:
-    if isinstance(v, bool) or v is None:
-        return None
-    if isinstance(v, int | float):
-        return float(v)
-    try:
-        return float(str(v).strip())
-    except ValueError:
-        return None
-
-
-def _norm(v: Any) -> Any:
-    """Comparison form of a cell or a rule value: strings case-insensitive, numbers as floats,
-    booleans as themselves (`true` never equals the string "true")."""
-    if isinstance(v, bool) or v is None:
-        return v
-    if isinstance(v, int | float):
-        return float(v)
-    return str(v).strip().lower()
-
-
-def rule_matches(rule: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
-    """One `{field, op, value}` rule over one row (params already substituted). Readings:
-    string comparisons are case-insensitive (service and volume names are, on the platforms
-    the first slices cover); a missing field matches only `ne` / `not_in`."""
-    op = rule["op"]
-    value = rule["value"]
-    cell = row.get(rule["field"])
-    if op == "equals":
-        return cell is not None and _norm(cell) == _norm(value)
-    if op == "ne":
-        return cell is None or _norm(cell) != _norm(value)
-    if op in ("in", "not_in"):
-        inside = cell is not None and _norm(cell) in {_norm(x) for x in (value or [])}
-        return inside if op == "in" else not inside
-    if op == "prefix":
-        return cell is not None and str(cell).lower().startswith(str(value).lower())
-    if op == "regex":
-        if cell is None:
-            return False
-        text = str(cell)
-        rx = compile_safe(str(value), ignorecase=False, max_input=max(len(text), 1))
-        return rx is not None and rx.search(text) is not None
-    if op in ("gt", "lt"):
-        a, b = _num(cell), _num(value)
-        if a is None or b is None:
-            return False
-        return a > b if op == "gt" else a < b
-    return False
-
-
-def rules_match_all(rules: list[Mapping[str, Any]], row: Mapping[str, Any]) -> bool:
-    return all(rule_matches(r, row) for r in rules)
-
-
-def auto_add_matches(
-    auto_add: list[list[Mapping[str, Any]]] | None,
-    exclude: list[Mapping[str, Any]] | None,
-    row: Mapping[str, Any],
-) -> bool:
-    """`auto_add` = rule lists OR-ed (each list AND-ed); `exclude` = rules, any one excludes.
-    Reading: a set without `auto_add` monitors every row (the template gave no filter)."""
-    if exclude and any(rule_matches(r, row) for r in exclude):
-        return False
-    if not auto_add:
-        return True
-    return any(rules_match_all(lst, row) for lst in auto_add)
-
-
-@dataclass
-class SetPlan:
-    set: str
-    matching: int = 0
-    with_sensor: int = 0
-    capped: int = 0
-    rows_only: int = 0
-    sample: list[dict[str, Any]] = field(default_factory=list)
-
-    def out(self) -> dict[str, Any]:
-        return {
-            "set": self.set,
-            "matching": self.matching,
-            "with_sensor": self.with_sensor,
-            "capped": self.capped,
-            "rows_only": self.rows_only,
-            "sample": self.sample,
-        }
-
-
-def _key_text(v: Any) -> str:
-    return "" if v is None else str(v)
-
-
-def set_plan(s: Mapping[str, Any], rows: list[Mapping[str, Any]], max_instances: int) -> SetPlan:
-    """What the first sync would do with `rows` (one per instance key; rows without a key are
-    skipped, a repeated key counts once): the matching rows get a sensor up to
-    `max_instances` (the set's `max`, clamped to `infra_set_max_instances`), in label order;
-    the rest are rows only. An attributes-only set (no `sensor`) monitors nothing."""
-    seen: set[str] = set()
-    items = []
-    for row in rows:
-        key = _key_text(row.get(s["key"]))
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        label = _key_text(row.get(s["label"])) or key
-        items.append(
-            (label.lower(), key, label, auto_add_matches(s.get("auto_add"), s.get("exclude"), row))
-        )
-    items.sort()
-    plan = SetPlan(set=s["id"])
-    has_sensor = s.get("sensor") is not None
-    monitored = 0
-    for _, key, label, match in items:
-        if match:
-            plan.matching += 1
-        will = has_sensor and match and monitored < max_instances
-        if will:
-            monitored += 1
-        elif has_sensor and match:
-            plan.capped += 1
-        if len(plan.sample) < SAMPLE_ROWS:
-            plan.sample.append({"key": key[:256], "label": label[:256], "will_monitor": will})
-    plan.with_sensor = monitored
-    plan.rows_only = len(items) - monitored
-    return plan
 
 
 # ------------------------------------------------------------------ runner
@@ -397,23 +267,21 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         )
 
     sets = []
-    for s in snap.get("instance_sets") or []:
-        limit = s["max"]
-        if limit > inp.set_max_instances:
-            limit = inp.set_max_instances
-            warnings.append(
-                f"Set {s['id']}: at most {limit} instances (setting infra_set_max_instances; "
-                f"the template allows {s['max']})."
-            )
-        res = results.get(s["query"])
+    for st in snap.get("instance_sets") or []:
+        res = results.get(st["query"])
         rows = res.rows if res is not None and res.status == "ok" else []
-        plan = set_plan(s, rows, limit)
-        if plan.capped:
+        item = preview_counts(st, rows, max_setting=inp.set_max_instances)
+        if item["max_clamped_from"] is not None:
             warnings.append(
-                f"Set {s['id']}: {plan.capped} matching instances above the limit of {limit} "
-                "are kept as rows without sensors."
+                f"Set {st['id']}: at most {item['max']} instances (setting "
+                f"infra_set_max_instances; the template allows {item['max_clamped_from']})."
             )
-        sets.append(plan.out())
+        if item["capped"]:
+            warnings.append(
+                f"Set {st['id']}: {item['capped']} matching instances above the limit of "
+                f"{item['max']} are kept as rows without sensors."
+            )
+        sets.append(item)
 
     kind_change = None
     applies = (meta.get("applies_to") or {}).get("infra_kind") or []

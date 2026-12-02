@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from netmon.infra.bindings.preview import rule_matches
 from netmon.infra.collector.interface import CollectResult, QueryResult
+from netmon.infra.sets.rules import rule_matches
 from netmon.poller.types import ChannelEval, EvaluatedResult, breach_message, channel_status, worst
 
 log = logging.getLogger("netmon.infra.writer")

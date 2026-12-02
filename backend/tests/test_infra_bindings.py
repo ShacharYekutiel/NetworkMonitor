@@ -14,7 +14,6 @@ import asyncpg
 import httpx
 import pytest
 
-from netmon.infra.bindings import preview as pv
 from netmon.infra.bindings import resolve, version
 from netmon.poller.scheduler import UNSCHEDULED_TYPES
 from netmon.poller.sensor_types import BINDING_ONLY_SOURCES
@@ -100,49 +99,6 @@ def test_variant_choice() -> None:
     facts = [{"when": {"edition": ["Enterprise"]}}, {"when": {}}]
     assert cv(facts, (1, 0, 0, 0), {"edition": "enterprise"}, "supported") == 0
     assert cv(facts, (1, 0, 0, 0), {"edition": "Standard"}, "supported") == 1
-
-
-def test_rules_and_set_plan() -> None:
-    rm = pv.rule_matches
-    row = {"name": "Spooler", "state": "Running", "n": "12", "on": True}
-    assert rm({"field": "state", "op": "equals", "value": "running"}, row)
-    assert not rm({"field": "on", "op": "equals", "value": "true"}, row)
-    assert rm({"field": "on", "op": "equals", "value": True}, row)
-    assert rm({"field": "missing", "op": "ne", "value": "x"}, row)
-    assert rm({"field": "name", "op": "in", "value": ["spooler", "w3svc"]}, row)
-    assert rm({"field": "name", "op": "not_in", "value": ["w3svc"]}, row)
-    assert rm({"field": "name", "op": "prefix", "value": "SPO"}, row)
-    assert rm({"field": "name", "op": "regex", "value": "^Sp.*r$"}, row)
-    assert rm({"field": "n", "op": "gt", "value": 10}, row)
-    assert not rm({"field": "n", "op": "lt", "value": 10}, row)
-    s = {
-        "id": "svc",
-        "key": "name",
-        "label": "name",
-        "auto_add": [[{"field": "mode", "op": "equals", "value": "auto"}]],
-        "exclude": [{"field": "name", "op": "prefix", "value": "test_"}],
-        "sensor": {"channels": []},
-    }
-    rows = [
-        {"name": "b", "mode": "auto"},
-        {"name": "a", "mode": "auto"},
-        {"name": "c", "mode": "auto"},
-        {"name": "test_x", "mode": "auto"},
-        {"name": "m", "mode": "manual"},
-        {"name": "a", "mode": "auto"},  # repeated key counts once
-        {"name": None, "mode": "auto"},  # no key: skipped
-    ]
-    plan = pv.set_plan(s, rows, 2)
-    assert (plan.matching, plan.with_sensor, plan.capped, plan.rows_only) == (3, 2, 1, 3)
-    assert [(x["key"], x["will_monitor"]) for x in plan.sample] == [
-        ("a", True),
-        ("b", True),
-        ("c", False),
-        ("m", False),
-        ("test_x", False),
-    ]
-    only_rows = pv.set_plan({**s, "sensor": None}, rows, 10)
-    assert (only_rows.with_sensor, only_rows.rows_only) == (0, 5)
 
 
 def test_binding_only_types_not_scheduled() -> None:
@@ -324,16 +280,22 @@ async def test_preview_supported_version(
         "channels": ["state", "cpu_pct", "mem_pct"],
     }
     sets = {s["set"]: s for s in p["sets"]}
-    assert (
-        sets["volumes"]["matching"],
-        sets["volumes"]["with_sensor"],
-        sets["volumes"]["rows_only"],
-    ) == (3, 3, 1)
-    assert (
-        sets["services"]["matching"],
-        sets["services"]["with_sensor"],
-        sets["services"]["capped"],
-    ) == (3, 3, 0)
+    # the sync planner's counts (infra/sets/plan.py), passed through unchanged
+    v, sv = sets["volumes"], sets["services"]
+    assert (v["rows"], v["instances"], v["with_sensor"], v["capped"], v["rows_only"]) == (
+        4,
+        4,
+        3,
+        0,
+        1,
+    )
+    assert (sv["rows"], sv["dropped"]["excluded"], sv["with_sensor"], sv["rows_only"]) == (
+        6,
+        1,
+        3,
+        2,
+    )
+    assert (v["max"], v["max_clamped_from"], sv["query"]) == (50, None, "services")
     assert sum(1 for x in sets["services"]["sample"] if x["will_monitor"]) == 3
     assert p["views"] == ["volumes", "services"] and p["dashboards"] == ["overview"]
     assert p["collection_status_sensor"] is True
@@ -598,7 +560,8 @@ async def test_patch_params_and_state(
     assert r.status_code == 200
     p = r.json()
     assert p["params"]["service_prefix_excluded"] == "zz_"
-    assert {s["set"]: s["matching"] for s in p["sets"]}["services"] == 4  # test_probe now counts
+    svc_set = {s["set"]: s for s in p["sets"]}["services"]
+    assert (svc_set["dropped"]["excluded"], svc_set["with_sensor"]) == (0, 4)  # test_probe counts
     assert (await infra.get(f"/api/devices/{d['id']}/bindings")).json()["items"][0]["params"] == b[
         "params"
     ]
