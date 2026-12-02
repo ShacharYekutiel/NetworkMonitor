@@ -1,0 +1,1564 @@
+{
+ "dashboard_admin": {
+  "acknowledged_count": 1,
+  "acknowledged_sensors": [
+   {
+    "acknowledgement": {
+     "at": "<ts>",
+     "by": "admin",
+     "comment": "renewal ordered",
+     "status": "warning"
+    },
+    "channels": [
+     {
+      "down_max": 5000.0,
+      "down_min": null,
+      "key": "response_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 1000.0,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": null,
+      "key": "status_code",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "code",
+      "warning_max": null,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": 3.0,
+      "key": "ssl_days_left",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "d",
+      "warning_max": null,
+      "warning_min": 14.0
+     }
+    ],
+    "config": {
+     "expected_status": null,
+     "follow_redirects": true,
+     "headers": {},
+     "keyword": null,
+     "keyword_must_exist": true,
+     "method": "GET",
+     "timeout_s": 10,
+     "url": "https://10.20.1.6/",
+     "verify_tls": true
+    },
+    "created_at": "<ts>",
+    "device_id": "device:srv-web",
+    "device_incident_id": null,
+    "device_name": "srv-web",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site B",
+    "id": "sensor:srv-web/HTTPS",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "HTTPS",
+    "pending_notification": null,
+    "primary_channel": "response_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "warning",
+    "status_message": "certificate expires in 5 days",
+    "type": "http",
+    "updated_at": "<ts>"
+   }
+  ],
+  "device_counts": {
+   "down": 2,
+   "paused": 1,
+   "total": 5,
+   "unknown": 0,
+   "unreachable": 1,
+   "up": 0,
+   "warning": 1
+  },
+  "group_count": 3,
+  "maintenance": {
+   "active_window_ids": [],
+   "device_count": 0
+  },
+  "problem_sensors": [
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 500.0,
+      "down_min": null,
+      "key": "latency_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 100.0,
+      "warning_min": null
+     },
+     {
+      "down_max": 50.0,
+      "down_min": null,
+      "key": "packet_loss_pct",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "%",
+      "warning_max": 10.0,
+      "warning_min": null
+     }
+    ],
+    "config": {
+     "count": 4,
+     "packet_size": 56,
+     "timeout_ms": 1000
+    },
+    "created_at": "<ts>",
+    "device_id": "device:core-sw",
+    "device_incident_id": null,
+    "device_name": "core-sw",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site A",
+    "id": "sensor:core-sw/Ping",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Ping",
+    "pending_notification": null,
+    "primary_channel": "latency_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "down",
+    "status_message": "timeout",
+    "type": "ping",
+    "updated_at": "<ts>"
+   },
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 2000.0,
+      "down_min": null,
+      "key": "connect_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 500.0,
+      "warning_min": null
+     }
+    ],
+    "config": {
+     "port": 5432,
+     "timeout_s": 5
+    },
+    "created_at": "<ts>",
+    "device_id": "device:srv-db",
+    "device_incident_id": null,
+    "device_name": "srv-db",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site B",
+    "id": "sensor:srv-db/Port 5432",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Port 5432",
+    "pending_notification": null,
+    "primary_channel": "connect_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "down",
+    "status_message": "connection refused",
+    "type": "tcp_port",
+    "updated_at": "<ts>"
+   },
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 5000.0,
+      "down_min": null,
+      "key": "response_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 1000.0,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": null,
+      "key": "status_code",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "code",
+      "warning_max": null,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": 3.0,
+      "key": "ssl_days_left",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "d",
+      "warning_max": null,
+      "warning_min": 14.0
+     }
+    ],
+    "config": {
+     "expected_status": null,
+     "follow_redirects": true,
+     "headers": {},
+     "keyword": null,
+     "keyword_must_exist": true,
+     "method": "GET",
+     "timeout_s": 10,
+     "url": "http://10.20.0.1/",
+     "verify_tls": true
+    },
+    "created_at": "<ts>",
+    "device_id": "device:core-sw",
+    "device_incident_id": null,
+    "device_name": "core-sw",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site A",
+    "id": "sensor:core-sw/Web UI",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Web UI",
+    "pending_notification": null,
+    "primary_channel": "response_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "warning",
+    "status_message": "slow response",
+    "type": "http",
+    "updated_at": "<ts>"
+   }
+  ],
+  "recent_events": [
+   {
+    "cause_event_id": null,
+    "device_id": "device:printer",
+    "device_name": "printer",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": "group:Site B",
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:status_change:Ping:paused",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "",
+    "new_status": "paused",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:printer/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:srv-db",
+    "device_name": "srv-db",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:4:srv-db/Port 5432:down",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Port 5432 is down",
+    "new_status": "down",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:srv-db/Port 5432",
+    "sensor_name": "Port 5432",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:core-sw",
+    "device_name": "core-sw",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:3:core-sw/Web UI:warning",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Web UI is warning",
+    "new_status": "warning",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:core-sw/Web UI",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:edge-1",
+    "device_name": "edge-1",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:2:edge-1/Ping:unreachable",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Ping is unreachable",
+    "new_status": "unreachable",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:edge-1/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:core-sw",
+    "device_name": "core-sw",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:1:core-sw/Ping:down",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Ping is down",
+    "new_status": "down",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:core-sw/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:srv-web",
+    "device_name": "srv-web",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:0:srv-web/HTTPS:warning",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "HTTPS is warning",
+    "new_status": "warning",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:srv-web/HTTPS",
+    "sensor_name": "HTTPS",
+    "severity": null,
+    "time": "<ts>"
+   }
+  ],
+  "sensor_counts": {
+   "down": 2,
+   "paused": 1,
+   "total": 8,
+   "unknown": 0,
+   "unreachable": 1,
+   "up": 2,
+   "warning": 2
+  },
+  "severity_counts": null,
+  "severity_counts_unacknowledged": null,
+  "unreachable_devices": [
+   {
+    "host": "10.20.0.2",
+    "id": "device:edge-1",
+    "name": "edge-1",
+    "parent_device_id": null,
+    "parent_device_name": null
+   }
+  ]
+ },
+ "dashboard_viewer": {
+  "acknowledged_count": 1,
+  "acknowledged_sensors": [
+   {
+    "acknowledgement": {
+     "at": "<ts>",
+     "by": "admin",
+     "comment": "renewal ordered",
+     "status": "warning"
+    },
+    "channels": [
+     {
+      "down_max": 5000.0,
+      "down_min": null,
+      "key": "response_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 1000.0,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": null,
+      "key": "status_code",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "code",
+      "warning_max": null,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": 3.0,
+      "key": "ssl_days_left",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "d",
+      "warning_max": null,
+      "warning_min": 14.0
+     }
+    ],
+    "config": {
+     "expected_status": null,
+     "follow_redirects": true,
+     "headers": {},
+     "keyword": null,
+     "keyword_must_exist": true,
+     "method": "GET",
+     "timeout_s": 10,
+     "url": "https://10.20.1.6/",
+     "verify_tls": true
+    },
+    "created_at": "<ts>",
+    "device_id": "device:srv-web",
+    "device_incident_id": null,
+    "device_name": "srv-web",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site B",
+    "id": "sensor:srv-web/HTTPS",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "HTTPS",
+    "pending_notification": null,
+    "primary_channel": "response_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "warning",
+    "status_message": "certificate expires in 5 days",
+    "type": "http",
+    "updated_at": "<ts>"
+   }
+  ],
+  "device_counts": {
+   "down": 2,
+   "paused": 1,
+   "total": 5,
+   "unknown": 0,
+   "unreachable": 1,
+   "up": 0,
+   "warning": 1
+  },
+  "group_count": 3,
+  "maintenance": {
+   "active_window_ids": [],
+   "device_count": 0
+  },
+  "problem_sensors": [
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 500.0,
+      "down_min": null,
+      "key": "latency_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 100.0,
+      "warning_min": null
+     },
+     {
+      "down_max": 50.0,
+      "down_min": null,
+      "key": "packet_loss_pct",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "%",
+      "warning_max": 10.0,
+      "warning_min": null
+     }
+    ],
+    "config": {
+     "count": 4,
+     "packet_size": 56,
+     "timeout_ms": 1000
+    },
+    "created_at": "<ts>",
+    "device_id": "device:core-sw",
+    "device_incident_id": null,
+    "device_name": "core-sw",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site A",
+    "id": "sensor:core-sw/Ping",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Ping",
+    "pending_notification": null,
+    "primary_channel": "latency_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "down",
+    "status_message": "timeout",
+    "type": "ping",
+    "updated_at": "<ts>"
+   },
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 2000.0,
+      "down_min": null,
+      "key": "connect_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 500.0,
+      "warning_min": null
+     }
+    ],
+    "config": {
+     "port": 5432,
+     "timeout_s": 5
+    },
+    "created_at": "<ts>",
+    "device_id": "device:srv-db",
+    "device_incident_id": null,
+    "device_name": "srv-db",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site B",
+    "id": "sensor:srv-db/Port 5432",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Port 5432",
+    "pending_notification": null,
+    "primary_channel": "connect_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "down",
+    "status_message": "connection refused",
+    "type": "tcp_port",
+    "updated_at": "<ts>"
+   },
+   {
+    "acknowledgement": null,
+    "channels": [
+     {
+      "down_max": 5000.0,
+      "down_min": null,
+      "key": "response_time_ms",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "ms",
+      "warning_max": 1000.0,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": null,
+      "key": "status_code",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "code",
+      "warning_max": null,
+      "warning_min": null
+     },
+     {
+      "down_max": null,
+      "down_min": 3.0,
+      "key": "ssl_days_left",
+      "last_value": null,
+      "status": "unknown",
+      "unit": "d",
+      "warning_max": null,
+      "warning_min": 14.0
+     }
+    ],
+    "config": {
+     "expected_status": null,
+     "follow_redirects": true,
+     "headers": {},
+     "keyword": null,
+     "keyword_must_exist": true,
+     "method": "GET",
+     "timeout_s": 10,
+     "url": "http://10.20.0.1/",
+     "verify_tls": true
+    },
+    "created_at": "<ts>",
+    "device_id": "device:core-sw",
+    "device_incident_id": null,
+    "device_name": "core-sw",
+    "effective_event_noise": null,
+    "enabled": true,
+    "event_noise": {
+     "debounce": "inherit",
+     "debounce_min_s": null,
+     "debounce_polls": null,
+     "flap": "inherit"
+    },
+    "group_id": "group:Site A",
+    "id": "sensor:core-sw/Web UI",
+    "impact": "critical",
+    "in_maintenance": false,
+    "interval_s": 60,
+    "last_check_at": "<ts>",
+    "last_status_change_at": "<ts>",
+    "name": "Web UI",
+    "pending_notification": null,
+    "primary_channel": "response_time_ms",
+    "severity": null,
+    "severity_down": null,
+    "severity_warning": null,
+    "sort_order": 0,
+    "status": "warning",
+    "status_message": "slow response",
+    "type": "http",
+    "updated_at": "<ts>"
+   }
+  ],
+  "recent_events": [
+   {
+    "cause_event_id": null,
+    "device_id": "device:printer",
+    "device_name": "printer",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": "group:Site B",
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:status_change:Ping:paused",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "",
+    "new_status": "paused",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:printer/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:srv-db",
+    "device_name": "srv-db",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:4:srv-db/Port 5432:down",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Port 5432 is down",
+    "new_status": "down",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:srv-db/Port 5432",
+    "sensor_name": "Port 5432",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:core-sw",
+    "device_name": "core-sw",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:3:core-sw/Web UI:warning",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Web UI is warning",
+    "new_status": "warning",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:core-sw/Web UI",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:edge-1",
+    "device_name": "edge-1",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:2:edge-1/Ping:unreachable",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Ping is unreachable",
+    "new_status": "unreachable",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:edge-1/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:core-sw",
+    "device_name": "core-sw",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:1:core-sw/Ping:down",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "Ping is down",
+    "new_status": "down",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:core-sw/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "cause_event_id": null,
+    "device_id": "device:srv-web",
+    "device_name": "srv-web",
+    "flap_count": null,
+    "flap_end": null,
+    "flap_last": null,
+    "group_id": null,
+    "hold_reason": null,
+    "hold_until": null,
+    "id": "event:0:srv-web/HTTPS:warning",
+    "in_maintenance": false,
+    "incident_id": null,
+    "kind": "status_change",
+    "message": "HTTPS is warning",
+    "new_status": "warning",
+    "noise": null,
+    "old_status": "up",
+    "sensor_id": "sensor:srv-web/HTTPS",
+    "sensor_name": "HTTPS",
+    "severity": null,
+    "time": "<ts>"
+   }
+  ],
+  "sensor_counts": {
+   "down": 2,
+   "paused": 1,
+   "total": 8,
+   "unknown": 0,
+   "unreachable": 1,
+   "up": 2,
+   "warning": 2
+  },
+  "severity_counts": null,
+  "severity_counts_unacknowledged": null,
+  "unreachable_devices": [
+   {
+    "host": "10.20.0.2",
+    "id": "device:edge-1",
+    "name": "edge-1",
+    "parent_device_id": null,
+    "parent_device_name": null
+   }
+  ]
+ },
+ "kiosk_screens": [
+  {
+   "allowed_sources": [
+    "127.0.0.0/8"
+   ],
+   "created_at": "<ts>",
+   "enabled": true,
+   "id": "screen:Wall A",
+   "language": "en",
+   "last_seen_at": null,
+   "last_seen_ip": null,
+   "name": "Wall A",
+   "refresh_s": 30,
+   "scope_group_id": "group:Site A",
+   "scope_group_name": "Site A",
+   "show_addresses": false,
+   "token_prefix": "<token-prefix>",
+   "updated_at": "<ts>",
+   "widgets": [
+    "summary",
+    "down_devices",
+    "problems",
+    "recent_alerts",
+    "map",
+    "group_tiles"
+   ]
+  },
+  {
+   "allowed_sources": [
+    "127.0.0.0/8"
+   ],
+   "created_at": "<ts>",
+   "enabled": true,
+   "id": "screen:Wall all",
+   "language": "en",
+   "last_seen_at": null,
+   "last_seen_ip": null,
+   "name": "Wall all",
+   "refresh_s": 30,
+   "scope_group_id": null,
+   "scope_group_name": null,
+   "show_addresses": true,
+   "token_prefix": "<token-prefix>",
+   "updated_at": "<ts>",
+   "widgets": [
+    "summary",
+    "down_devices",
+    "problems",
+    "recent_alerts",
+    "map",
+    "group_tiles"
+   ]
+  }
+ ],
+ "kiosk_view_all": {
+  "down_devices": [
+   {
+    "acknowledged": false,
+    "group": "Site A",
+    "host": "10.20.0.1",
+    "id": "device:core-sw",
+    "name": "core-sw",
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "group": "Site B",
+    "host": "10.20.1.5",
+    "id": "device:srv-db",
+    "name": "srv-db",
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "group": "Site A",
+    "host": "10.20.0.2",
+    "id": "device:edge-1",
+    "name": "edge-1",
+    "since": null,
+    "status": "unreachable"
+   }
+  ],
+  "generated_at": "<ts>",
+  "group_tiles": [
+   {
+    "counts": {
+     "down": 0,
+     "paused": 0,
+     "total": 0,
+     "unknown": 0,
+     "unreachable": 0,
+     "up": 0,
+     "warning": 0
+    },
+    "id": "group:Default",
+    "name": "Default",
+    "status": "unknown"
+   },
+   {
+    "counts": {
+     "down": 1,
+     "paused": 0,
+     "total": 3,
+     "unknown": 0,
+     "unreachable": 1,
+     "up": 0,
+     "warning": 1
+    },
+    "id": "group:Site A",
+    "name": "Site A",
+    "status": "down"
+   },
+   {
+    "counts": {
+     "down": 1,
+     "paused": 1,
+     "total": 5,
+     "unknown": 0,
+     "unreachable": 0,
+     "up": 2,
+     "warning": 1
+    },
+    "id": "group:Site B",
+    "name": "Site B",
+    "status": "down"
+   }
+  ],
+  "map": {
+   "links": [],
+   "nodes": [
+    {
+     "id": "device:core-sw",
+     "kind": "device",
+     "name": "core-sw",
+     "status": "down",
+     "x": null,
+     "y": null
+    },
+    {
+     "id": "device:edge-1",
+     "kind": "device",
+     "name": "edge-1",
+     "status": "unreachable",
+     "x": null,
+     "y": null
+    },
+    {
+     "id": "device:printer",
+     "kind": "device",
+     "name": "printer",
+     "status": "paused",
+     "x": null,
+     "y": null
+    },
+    {
+     "id": "device:srv-db",
+     "kind": "device",
+     "name": "srv-db",
+     "status": "down",
+     "x": null,
+     "y": null
+    },
+    {
+     "id": "device:srv-web",
+     "kind": "device",
+     "name": "srv-web",
+     "status": "warning",
+     "x": null,
+     "y": null
+    }
+   ]
+  },
+  "problems": [
+   {
+    "acknowledged": false,
+    "device_name": "core-sw",
+    "message": "timeout",
+    "sensor_id": "sensor:core-sw/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "device_name": "srv-db",
+    "message": "connection refused",
+    "sensor_id": "sensor:srv-db/Port 5432",
+    "sensor_name": "Port 5432",
+    "severity": null,
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "device_name": "core-sw",
+    "message": "slow response",
+    "sensor_id": "sensor:core-sw/Web UI",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "since": "<ts>",
+    "status": "warning"
+   },
+   {
+    "acknowledged": true,
+    "device_name": "srv-web",
+    "message": "certificate expires in 5 days",
+    "sensor_id": "sensor:srv-web/HTTPS",
+    "sensor_name": "HTTPS",
+    "severity": null,
+    "since": "<ts>",
+    "status": "warning"
+   }
+  ],
+  "recent_alerts": [
+   {
+    "device_name": "printer",
+    "message": "",
+    "new_status": "paused",
+    "old_status": "up",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "srv-db",
+    "message": "Port 5432 is down",
+    "new_status": "down",
+    "old_status": "up",
+    "sensor_name": "Port 5432",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "core-sw",
+    "message": "Web UI is warning",
+    "new_status": "warning",
+    "old_status": "up",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "edge-1",
+    "message": "Ping is unreachable",
+    "new_status": "unreachable",
+    "old_status": "up",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "core-sw",
+    "message": "Ping is down",
+    "new_status": "down",
+    "old_status": "up",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "srv-web",
+    "message": "HTTPS is warning",
+    "new_status": "warning",
+    "old_status": "up",
+    "sensor_name": "HTTPS",
+    "severity": null,
+    "time": "<ts>"
+   }
+  ],
+  "screen": {
+   "language": "en",
+   "name": "Wall all",
+   "refresh_s": 30,
+   "widgets": [
+    "summary",
+    "down_devices",
+    "problems",
+    "recent_alerts",
+    "map",
+    "group_tiles"
+   ]
+  },
+  "summary": {
+   "acknowledged": 1,
+   "device_counts": {
+    "down": 2,
+    "paused": 1,
+    "total": 5,
+    "unknown": 0,
+    "unreachable": 1,
+    "up": 0,
+    "warning": 1
+   },
+   "in_maintenance": 0,
+   "sensor_counts": {
+    "down": 2,
+    "paused": 1,
+    "total": 8,
+    "unknown": 0,
+    "unreachable": 1,
+    "up": 2,
+    "warning": 2
+   },
+   "severity_counts": null
+  },
+  "timezone": "UTC"
+ },
+ "kiosk_view_scope_a": {
+  "down_devices": [
+   {
+    "acknowledged": false,
+    "group": "Site A",
+    "host": null,
+    "id": "device:core-sw",
+    "name": "core-sw",
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "group": "Site A",
+    "host": null,
+    "id": "device:edge-1",
+    "name": "edge-1",
+    "since": null,
+    "status": "unreachable"
+   }
+  ],
+  "generated_at": "<ts>",
+  "group_tiles": [
+   {
+    "counts": {
+     "down": 1,
+     "paused": 0,
+     "total": 3,
+     "unknown": 0,
+     "unreachable": 1,
+     "up": 0,
+     "warning": 1
+    },
+    "id": "group:Site A",
+    "name": "Site A",
+    "status": "down"
+   }
+  ],
+  "map": {
+   "links": [],
+   "nodes": [
+    {
+     "id": "device:core-sw",
+     "kind": "device",
+     "name": "core-sw",
+     "status": "down",
+     "x": null,
+     "y": null
+    },
+    {
+     "id": "device:edge-1",
+     "kind": "device",
+     "name": "edge-1",
+     "status": "unreachable",
+     "x": null,
+     "y": null
+    }
+   ]
+  },
+  "problems": [
+   {
+    "acknowledged": false,
+    "device_name": "core-sw",
+    "message": "timeout",
+    "sensor_id": "sensor:core-sw/Ping",
+    "sensor_name": "Ping",
+    "severity": null,
+    "since": "<ts>",
+    "status": "down"
+   },
+   {
+    "acknowledged": false,
+    "device_name": "core-sw",
+    "message": "slow response",
+    "sensor_id": "sensor:core-sw/Web UI",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "since": "<ts>",
+    "status": "warning"
+   }
+  ],
+  "recent_alerts": [
+   {
+    "device_name": "core-sw",
+    "message": "Web UI is warning",
+    "new_status": "warning",
+    "old_status": "up",
+    "sensor_name": "Web UI",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "edge-1",
+    "message": "Ping is unreachable",
+    "new_status": "unreachable",
+    "old_status": "up",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   },
+   {
+    "device_name": "core-sw",
+    "message": "Ping is down",
+    "new_status": "down",
+    "old_status": "up",
+    "sensor_name": "Ping",
+    "severity": null,
+    "time": "<ts>"
+   }
+  ],
+  "screen": {
+   "language": "en",
+   "name": "Wall A",
+   "refresh_s": 30,
+   "widgets": [
+    "summary",
+    "down_devices",
+    "problems",
+    "recent_alerts",
+    "map",
+    "group_tiles"
+   ]
+  },
+  "summary": {
+   "acknowledged": 0,
+   "device_counts": {
+    "down": 1,
+    "paused": 0,
+    "total": 2,
+    "unknown": 0,
+    "unreachable": 1,
+    "up": 0,
+    "warning": 0
+   },
+   "in_maintenance": 0,
+   "sensor_counts": {
+    "down": 1,
+    "paused": 0,
+    "total": 3,
+    "unknown": 0,
+    "unreachable": 1,
+    "up": 0,
+    "warning": 1
+   },
+   "severity_counts": null
+  },
+  "timezone": "UTC"
+ },
+ "settings": {
+  "alert_grouping_enabled": true,
+  "alert_grouping_join_max_age_h": 24,
+  "alert_grouping_min_sensors": 3,
+  "alert_grouping_mode": "wait",
+  "alert_grouping_window_s": 30,
+  "alert_hold_events_enabled": true,
+  "alert_note_timeout_s": 45,
+  "alert_notes_daily_cap": 100,
+  "assistant_artifact_retention_days": 180,
+  "assistant_background_stop_pct": 80,
+  "assistant_context_budget_tokens": 40000,
+  "assistant_daily_questions_per_user": 50,
+  "assistant_max_concurrent": 4,
+  "assistant_max_model_calls": 8,
+  "assistant_max_output_tokens": 2000,
+  "assistant_max_tool_calls": 12,
+  "assistant_monthly_cost_cap": null,
+  "assistant_monthly_token_cap": 5000000,
+  "assistant_question_timeout_s": 120,
+  "assistant_retention_days": 90,
+  "audit_retention_days": 365,
+  "chat_ack_ttl_h": 168,
+  "chat_ask_per_user_hour": 10,
+  "config_backup_concurrency": 4,
+  "config_backup_fail_threshold": 1,
+  "config_backup_mask_secrets": true,
+  "config_backup_max_versions": 100,
+  "config_backup_min_versions": 10,
+  "config_backup_retention_days": 365,
+  "config_backup_run_report": true,
+  "config_backup_time": "02:47",
+  "config_backup_timeout_s": 120,
+  "config_backup_window_min": 60,
+  "config_change_alert": false,
+  "config_change_clear_min": 60,
+  "config_diff_auto": false,
+  "config_diff_daily_cap": 50,
+  "correlation_attach_to_alert": false,
+  "correlation_daily_summaries": 50,
+  "correlation_min_alerts": 3,
+  "correlation_window_min": 5,
+  "default_interval_s": 60,
+  "default_language": "en",
+  "digest_channel_ids": [],
+  "digest_email_to": [],
+  "digest_language": null,
+  "digest_time": "07:17",
+  "egress_allow_loopback": false,
+  "event_linkdown_include_trunks": true,
+  "event_linkdown_scope": "important",
+  "event_retention_days": 365,
+  "feature_ai_alert_notes_enabled": false,
+  "feature_ai_chat_ask_enabled": false,
+  "feature_ai_config_diff_enabled": false,
+  "feature_ai_correlation_enabled": false,
+  "feature_ai_explain_alert_enabled": false,
+  "feature_ai_knowledge_enabled": false,
+  "feature_ai_report_summary_enabled": false,
+  "feature_ai_rule_drafts_enabled": false,
+  "feature_ai_syslog_digest_enabled": false,
+  "feature_ai_template_drafts_enabled": false,
+  "feature_alert_severity_enabled": false,
+  "feature_assistant_enabled": false,
+  "feature_audit_enabled": false,
+  "feature_chat_ack_enabled": false,
+  "feature_config_backup_enabled": false,
+  "feature_event_alerts_enabled": false,
+  "feature_flapping_enabled": false,
+  "feature_flows_enabled": false,
+  "feature_lag_enabled": false,
+  "feature_ldap_enabled": false,
+  "feature_new_device_alerts_enabled": false,
+  "feature_noc_enabled": false,
+  "feature_reports_enabled": false,
+  "feature_siem_forwarding_enabled": false,
+  "feature_sso_kerberos_enabled": false,
+  "feature_sso_oidc_enabled": false,
+  "feature_syslog_enabled": false,
+  "feature_timeline_enabled": false,
+  "feature_traps_enabled": false,
+  "flap_quiet_min": 15,
+  "flap_threshold": 5,
+  "flap_window_min": 10,
+  "flow_app_overrides": [],
+  "flow_max_records_per_s": 10000,
+  "flow_minute_retention_hours": 48,
+  "flow_raw_retention_hours": 24,
+  "flow_rollup_retention_days": 30,
+  "flow_top_apps": 100,
+  "flow_top_conversations": 500,
+  "flow_top_hosts": 200,
+  "frame_ancestors": [],
+  "important_port_criteria": [
+   "uplink",
+   "lag",
+   "trunk",
+   "irf"
+  ],
+  "important_port_description_pattern": "",
+  "ingest_ignored_sources": [],
+  "ingest_unknown_sources": "store",
+  "ldap": {
+   "admin_group_dn": "",
+   "base_dn": "",
+   "bind_dn": "",
+   "bind_password": null,
+   "bind_password_set": false,
+   "bind_password_unreadable": false,
+   "domain": "",
+   "netbios_domain": "",
+   "security": "ldaps",
+   "servers": [],
+   "timeout_s": 5,
+   "tls_verify": true,
+   "viewer_group_dn": ""
+  },
+  "login_ip_max_failures": 20,
+  "newdev_condition_clear_min": 1440,
+  "newdev_forget_after_days": 0,
+  "newdev_ignore_random_macs": true,
+  "newdev_learning_days": 7,
+  "newdev_learning_until": null,
+  "newdev_scope_group_ids": [],
+  "notification_log_retention_days": 30,
+  "notification_log_unmatched": true,
+  "port_inventory_min": 10,
+  "port_mac_retention_days": 30,
+  "public_base_url": null,
+  "report_retention_days": 400,
+  "retention_days": 90,
+  "reverse_dns": true,
+  "sensor_event_debounce_enabled": true,
+  "sensor_event_debounce_min_s": 0,
+  "sensor_event_debounce_polls": 1,
+  "sensor_event_flap_enabled": true,
+  "session_max_age_h": 168,
+  "siem_targets": [],
+  "smtp": {
+   "from_address": "",
+   "from_name": "NetworkMonitor",
+   "host": "",
+   "password": null,
+   "password_set": false,
+   "port": 587,
+   "security": "starttls",
+   "username": null
+  },
+  "syslog_dedup_enabled": true,
+  "syslog_dedup_window_s": 60,
+  "syslog_rate_limit_enabled": true,
+  "syslog_rate_limit_per_min": 3000,
+  "syslog_retention_days": 30,
+  "telegram_poll_timeout_s": 50,
+  "timezone": "UTC",
+  "topology_refresh_min": 30,
+  "trap_collapse_enabled": false,
+  "trap_collapse_keep": 10,
+  "trap_collapse_oids": [
+   "1.3.6.1.4.1.25506.2.38.1.6.3.0.1",
+   "1.3.6.1.2.1.192.0.1"
+  ],
+  "trap_communities": null,
+  "trap_communities_count": 0,
+  "trap_community_check": "any",
+  "trap_retention_days": 30,
+  "trap_v3_users": [],
+  "trunk_min_tagged_vlans": 2,
+  "uplink_mac_threshold": 5
+ },
+ "settings_public": {
+  "default_language": "en",
+  "features": {
+   "ai_alert_notes": false,
+   "ai_chat_ask": false,
+   "ai_config_diff": false,
+   "ai_correlation": false,
+   "ai_explain_alert": false,
+   "ai_knowledge": false,
+   "ai_report_summary": false,
+   "ai_rule_drafts": false,
+   "ai_syslog_digest": false,
+   "ai_template_drafts": false,
+   "alert_severity": false,
+   "assistant": false,
+   "audit": false,
+   "chat_ack": false,
+   "config_backup": false,
+   "event_alerts": false,
+   "flapping": false,
+   "flows": false,
+   "lag": false,
+   "ldap": false,
+   "new_device_alerts": false,
+   "noc": false,
+   "reports": false,
+   "siem_forwarding": false,
+   "sso_kerberos": false,
+   "sso_oidc": false,
+   "syslog": false,
+   "timeline": false,
+   "traps": false
+  },
+  "ldap": null,
+  "sso": {
+   "kerberos": null,
+   "oidc": null
+  },
+  "timezone": "UTC"
+ }
+}

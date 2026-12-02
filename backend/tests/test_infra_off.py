@@ -1,0 +1,807 @@
+"""[infra QA] "OFF is today" — the baseline that protects the network line (architecture § IT.4.1
+D1-Q1, api.md § [dash-D1] "OFF is today", data-model § [teams-T] / § [dash-D1] / § [infra-F0]
+feature toggles).
+
+With the infrastructure toggles (`user_teams`, `dashboards`, the five `infra_*` areas) OFF — the
+default, also after an upgrade — the product must behave exactly as 1.8.0 (migration head
+`0027`). This file was written while the `infra` branch was still identical to main in
+behaviour, and its goldens were generated from that code
+(`tests/fixtures/infra_off_golden.json`), so it is green before the infrastructure code lands
+and catches the first change of a shared path:
+
+* upgrade from a 1.8.0 database (built with the migrations up to `0027` and 1.8.0-shaped rows,
+  including a legacy `feature_teams_enabled = true` row left by the 2b-3 Teams-notification toggle,
+  the reason the feature is named `user_teams`, contract 797a292):
+  the upgrade changes no existing row, every new toggle reads OFF, the kiosk still shows its fixed
+  widgets;
+* `GET /api/dashboard` byte-for-byte (after id / time normalisation) for a fixture inventory, as
+  admin and as viewer;
+* `GET /api/kiosk/view` and the `KioskScreen` item: identical except the contract's additive keys
+  (`rotation` / `dashboard` null, `dashboards` [] / `rotation_s` 30);
+* the WebSocket: a socket that never subscribes, and one that subscribes only `syslog` / `trap`,
+  receives every frame in order; the `subscribed` reply has today's `topics` plus only the
+  contract's additive keys at their neutral values;
+* `GET /api/settings` and the public feature list: today's keys and values, plus only the new keys
+  the contract names, each at its default (toggles false);
+* every new endpoint family answers `409 feature_disabled` once its route exists (404 before).
+
+The goldens are regenerated only from a checkout whose behaviour is 1.8.0:
+`INFRA_OFF_WRITE_GOLDEN=1 betest.sh tests/test_infra_off.py -k golden` (never to make a red test
+green: a difference is a finding).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import socket
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import asyncpg
+import httpx
+import pytest
+import uvicorn
+import websockets
+
+from netmon import kiosk
+from netmon.app import create_app
+from netmon.db.engine import make_engine
+from netmon.db.migrate import migration_head, run_migrations
+from netmon.runtime import Runtime
+from netmon.services.auth import hash_password_sync
+from tests.conftest import (
+    ADMIN,
+    TEST_DATABASE_URL,
+    _plain,
+    db_url_for,
+    make_device,
+    make_sensor,
+    make_settings,
+    requires_db,
+)
+
+pytestmark = requires_db
+
+GOLDEN = Path(__file__).parent / "fixtures" / "infra_off_golden.json"
+WRITE_GOLDEN = os.environ.get("INFRA_OFF_WRITE_GOLDEN") == "1"
+BASE_1_8_0 = "0027"  # main's head = release 1.8.0 (data-model § [infra-F0] Migration numbering)
+
+# ---------------------------------------------------------- what the contract adds (OFF values)
+# Feature registry names (data-model § [teams-T] Settings keys, § [dash-D1] Feature toggle,
+# § [infra-F0] Settings keys): all OFF by default, also after the upgrade.
+NEW_FEATURES = (
+    "user_teams",
+    "dashboards",
+    "infra_servers",
+    "infra_virtualization",
+    "infra_storage",
+    "infra_hardware",
+    "infra_applications",
+)
+# Settings keys the contract adds, with their code defaults. A callable checks a computed default.
+NEW_SETTINGS: dict[str, Any] = {
+    **{f"feature_{n}_enabled": False for n in NEW_FEATURES},
+    # [teams-T]
+    "teams_ldap_max_groups_per_login": 50,
+    # [dash-D1] Limits
+    "dashboards_max_per_user": 100,
+    "dashboards_max_per_team": 200,
+    "dashboards_max_widgets": 60,
+    "dashboards_max_variables": 3,
+    "dashboards_max_chart_series": 8,
+    "dashboards_max_selector_items": 2000,
+    "dashboards_data_budget_ms": 3000,
+    "dashboards_data_max_bytes": 2_097_152,
+    "dashboards_definition_max_bytes": 262_144,
+    "dashboards_revisions_kept": 20,
+    "dashboards_cache_s": 5,
+    "dashboards_chart_max_points": 2000,
+    "kiosk_rotation_max": 20,
+    "ws_subscription_max_ids": 5000,
+    # [infra-F0]
+    "infra_user_sql_allowed": False,
+    "templates_auto_upgrade": False,
+    "infra_auth_backoff_enabled": True,
+    "infra_auth_backoff_failures": 2,
+    "infra_auth_backoff_initial_s": 3600,
+    "infra_auth_backoff_max_s": 86_400,
+    "infra_auth_backoff_targets": 5,
+    "infra_auth_backoff_window_s": 600,
+    "infra_unknown_on_collection_failure": True,
+    "infra_set_max_instances": 500,
+    "infra_view_max_rows": 5000,
+    "infra_binding_snapshot_max_bytes": 262_144,
+    "infra_response_max_bytes": 4_194_304,
+    "infra_query_max_rows": 5000,
+    "infra_sessions_per_target": 1,
+    "infra_collect_concurrency": lambda v: isinstance(v, int) and 1 <= v <= 1024,
+    "infra_result_queue_max": 10_000,
+    "infra_lag_warning_s": 30,
+    "infra_lag_critical_s": 120,
+    "infra_version_probe_interval_s": 86_400,
+    "infra_instance_event_threshold": 5,
+}
+ADDITIVE_KIOSK_SCREEN = {"dashboards": [], "rotation_s": 30}  # api.md § [dash-D1] Kiosk screens
+ADDITIVE_KIOSK_VIEW = {"rotation": None, "dashboard": None}
+# api.md § [dash-D1] WebSocket: `subscribed` additive keys, OFF / unfiltered
+ADDITIVE_SUBSCRIBED = {
+    "filtered": False,
+    "sensor_ids": 0,
+    "device_ids": 0,
+    "binding_ids": 0,
+    "overflow": False,
+}
+# Endpoint families of the contract that answer 409 feature_disabled while OFF.
+OFF_ENDPOINTS = (
+    ("GET", "/api/dashboards", "dashboards"),
+    ("POST", "/api/dashboards/data-preview", "dashboards"),
+    ("GET", "/api/teams", "user_teams"),
+    ("GET", "/api/infra/kinds", None),  # None: any infra area feature
+)
+
+
+# ---------------------------------------------------------------- normalisation
+ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?$")
+
+
+class Labels:
+    """Ids → stable labels (`device:core-sw`) so a golden does not depend on sequence values."""
+
+    def __init__(self) -> None:
+        self.by_kind: dict[str, dict[int, str]] = {}
+
+    def add(self, kind: str, id_: int, label: str) -> None:
+        self.by_kind.setdefault(kind, {})[int(id_)] = f"{kind}:{label}"
+
+    def of(self, key: str, value: int) -> Any:
+        kind = {
+            "sensor_id": "sensor",
+            "device_id": "device",
+            "group_id": "group",
+            "parent_device_id": "device",
+            "scope_group_id": "group",
+            "user_id": "user",
+            "ack_user_id": "user",
+        }.get(key)
+        if kind is None:
+            return value
+        return self.by_kind.get(kind, {}).get(int(value), f"{kind}:?{value}")
+
+
+def normalise(obj: Any, labels: Labels, parent_kind: str | None = None) -> Any:
+    """Replaces times by "<ts>" and known ids by labels; `parent_kind` labels a dict's own `id`."""
+    if isinstance(obj, dict):
+        if obj.get("kind") in ("device", "group") and "x" in obj:  # kiosk map node
+            parent_kind = obj["kind"]
+        out: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k == "id" and isinstance(v, int) and parent_kind:
+                out[k] = labels.by_kind.get(parent_kind, {}).get(v, f"{parent_kind}:?{v}")
+            elif isinstance(v, int) and not isinstance(v, bool) and k.endswith("_id"):
+                out[k] = labels.of(k, v)
+            elif k in ("token_prefix",) and isinstance(v, str):
+                out[k] = "<token-prefix>"
+            else:
+                child = {
+                    "problem_sensors": "sensor",
+                    "acknowledged_sensors": "sensor",
+                    "unreachable_devices": "device",
+                    "problems": None,
+                    "down_devices": "device",
+                    "group_tiles": "group",
+                    "screen": "screen",
+                    "recent_events": "event",
+                    "recent_alerts": "event",
+                }.get(k, parent_kind if isinstance(v, list) and k == "items" else None)
+                out[k] = normalise(v, labels, child)
+        return out
+    if isinstance(obj, list):
+        return [normalise(x, labels, parent_kind) for x in obj]
+    if isinstance(obj, str) and ISO.match(obj):
+        return "<ts>"
+    return obj
+
+
+def strip_additive(obj: dict[str, Any], additive: dict[str, Any], where: str) -> dict[str, Any]:
+    """The contract's additive keys must, when present, carry exactly their OFF value; they are
+    then removed so the rest is compared with today's golden."""
+    out = dict(obj)
+    for k, want in additive.items():
+        if k in out:
+            assert out[k] == want, (
+                f"{where}: additive key {k!r} is {out[k]!r}, OFF value is {want!r}"
+            )
+            del out[k]
+    return out
+
+
+def check_new_settings(
+    values: dict[str, Any], baseline_keys: set[str], where: str
+) -> dict[str, Any]:
+    """Every key not in today's set must be one the contract names, at its default."""
+    unknown = sorted(set(values) - baseline_keys - set(NEW_SETTINGS))
+    assert not unknown, f"{where}: settings keys the contract does not name: {unknown}"
+    for k in set(values) & set(NEW_SETTINGS) - baseline_keys:
+        want = NEW_SETTINGS[k]
+        ok = want(values[k]) if callable(want) else values[k] == want
+        assert ok, f"{where}: {k} = {values[k]!r}, contract default {want!r}"
+    return {k: v for k, v in values.items() if k in baseline_keys}
+
+
+def check_features(features: dict[str, bool], baseline: dict[str, bool], where: str) -> None:
+    unknown = sorted(set(features) - set(baseline) - set(NEW_FEATURES))
+    assert not unknown, f"{where}: features the contract does not name: {unknown}"
+    for n in NEW_FEATURES:
+        if n in features:
+            assert features[n] is False, f"{where}: new feature {n} is ON"
+    assert {k: v for k, v in features.items() if k in baseline} == baseline, where
+
+
+def golden() -> dict[str, Any]:
+    return json.loads(GOLDEN.read_text(encoding="utf-8"))
+
+
+def write_golden(part: str, value: Any) -> None:
+    data = golden() if GOLDEN.exists() else {}
+    data[part] = value
+    GOLDEN.write_text(
+        json.dumps(data, indent=1, ensure_ascii=False, sort_keys=True) + "\n", "utf-8"
+    )
+
+
+def compare(part: str, value: Any) -> None:
+    if WRITE_GOLDEN:
+        write_golden(part, value)
+        return
+    want = golden()[part]
+    assert value == want, f"{part} differs from 1.8.0 (golden): see the assertion diff"
+
+
+# ---------------------------------------------------------------- fixture inventory
+async def sql(rt: Runtime, query: str, *args: Any) -> Any:
+    conn = await asyncpg.connect(_plain(rt.settings.database_url))
+    try:
+        return await conn.fetch(query, *args)
+    finally:
+        await conn.close()
+
+
+async def inventory(rt: Runtime, admin: httpx.AsyncClient) -> Labels:
+    """Two sites, five devices, problems in every state the home page shows: down, warning,
+    acknowledged, unreachable, paused, up; status-change events at fixed times."""
+    lb = Labels()
+    groups = {}
+    for name in ("Site A", "Site B"):
+        r = await admin.post("/api/groups", json={"name": name})
+        assert r.status_code == 201, r.text
+        groups[name] = r.json()["id"]
+        lb.add("group", groups[name], name)
+    for g in (await admin.get("/api/groups", params={"parent_id": "root"})).json()["items"]:
+        lb.add("group", g["id"], g["name"])
+    devs = {}
+    for name, host, site in (
+        ("core-sw", "10.20.0.1", "Site A"),
+        ("edge-1", "10.20.0.2", "Site A"),
+        ("srv-db", "10.20.1.5", "Site B"),
+        ("srv-web", "10.20.1.6", "Site B"),
+        ("printer", "10.20.1.9", "Site B"),
+    ):
+        d = await make_device(admin, name=name, host=host, group_id=groups[site])
+        devs[name] = d["id"]
+        lb.add("device", d["id"], name)
+    sens: dict[str, int] = {}
+    for dev, name, typ, cfg in (
+        ("core-sw", "Ping", "ping", {}),
+        ("core-sw", "Web UI", "http", {"url": "http://10.20.0.1/"}),
+        ("edge-1", "Ping", "ping", {}),
+        ("srv-db", "Ping", "ping", {}),
+        ("srv-db", "Port 5432", "tcp_port", {"port": 5432}),
+        ("srv-web", "Ping", "ping", {}),
+        ("srv-web", "HTTPS", "http", {"url": "https://10.20.1.6/"}),
+        ("printer", "Ping", "ping", {}),
+    ):
+        s = await make_sensor(admin, devs[dev], typ, cfg, name=name)
+        key = f"{dev}/{name}"
+        sens[key] = s["id"]
+        lb.add("sensor", s["id"], key)
+    # statuses with fixed "since" times (ordering of the lists is by state, then by since)
+    for key, status, msg, since in (
+        ("core-sw/Ping", "down", "timeout", "2026-11-30T08:00:00Z"),
+        ("core-sw/Web UI", "warning", "slow response", "2026-11-30T09:00:00Z"),
+        ("edge-1/Ping", "unreachable", "parent down", "2026-11-30T08:00:05Z"),
+        ("srv-db/Ping", "up", "", "2026-11-29T00:00:00Z"),
+        ("srv-db/Port 5432", "down", "connection refused", "2026-11-30T10:00:00Z"),
+        ("srv-web/Ping", "up", "", "2026-11-29T00:00:00Z"),
+        ("srv-web/HTTPS", "warning", "certificate expires in 5 days", "2026-11-30T07:00:00Z"),
+        ("printer/Ping", "up", "", "2026-11-29T00:00:00Z"),
+    ):
+        await sql(
+            rt,
+            "UPDATE sensors SET status = $1, status_message = $2, "
+            "last_status_change_at = $3::text::timestamptz, last_check_at = $3::text::timestamptz "
+            "WHERE id = $4",
+            status,
+            msg,
+            since,
+            sens[key],
+        )
+    r = await admin.patch(f"/api/sensors/{sens['printer/Ping']}", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    await sql(rt, "UPDATE sensors SET status = 'paused' WHERE id = $1", sens["printer/Ping"])
+    r = await admin.post(
+        f"/api/sensors/{sens['srv-web/HTTPS']}/acknowledge", json={"comment": "renewal ordered"}
+    )
+    assert r.status_code == 200, r.text
+    # the acknowledgement event is now; the status-change history at fixed times
+    for i, (key, old, new, at) in enumerate(
+        (
+            ("srv-web/HTTPS", "up", "warning", "2026-11-30T07:00:00Z"),
+            ("core-sw/Ping", "up", "down", "2026-11-30T08:00:00Z"),
+            ("edge-1/Ping", "up", "unreachable", "2026-11-30T08:00:05Z"),
+            ("core-sw/Web UI", "up", "warning", "2026-11-30T09:00:00Z"),
+            ("srv-db/Port 5432", "up", "down", "2026-11-30T10:00:00Z"),
+        )
+    ):
+        dev, name = key.split("/")
+        row = await sql(
+            rt,
+            "INSERT INTO events (time, kind, sensor_id, device_id, sensor_name, device_name, "
+            "old_status, new_status, message) VALUES ($1::text::timestamptz, 'status_change', "
+            "$2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            at,
+            sens[key],
+            devs[dev],
+            name,
+            dev,
+            old,
+            new,
+            f"{name} is {new}",
+        )
+        lb.add("event", row[0]["id"], f"{i}:{key}:{new}")
+    labelled = set(lb.by_kind.get("event", {}))
+    for row in await sql(rt, "SELECT id, kind, sensor_name, new_status FROM events ORDER BY id"):
+        if row["id"] not in labelled:  # written by the API calls above (pause, acknowledge)
+            lb.add("event", row["id"], f"{row['kind']}:{row['sensor_name']}:{row['new_status']}")
+    for row in await sql(rt, "SELECT id, username FROM users"):
+        lb.add("user", row["id"], row["username"])
+    return lb
+
+
+async def make_screen(admin: httpx.AsyncClient, **kw: Any) -> dict[str, Any]:
+    body = {
+        "name": kw.pop("name", "Wall"),
+        "allowed_sources": ["127.0.0.0/8"],
+        "widgets": ["summary", "down_devices", "problems", "recent_alerts", "map", "group_tiles"],
+        "language": "en",
+        **kw,
+    }
+    r = await admin.post("/api/kiosk-screens", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+async def kiosk_get(app: Any, token: str) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+        return await c.get("/api/kiosk/view", headers={"X-Netmon-Kiosk": token})
+
+
+@pytest.fixture
+async def noc(rt: Any, admin: httpx.AsyncClient, feats: Any, app: Any) -> AsyncIterator[Any]:
+    feats(noc=True)
+    if getattr(app.state, "kiosk_limiter", None) is not None:
+        app.state.kiosk_limiter.clear()
+    await rt.kiosk.feature_changed("noc", True)
+    yield rt.kiosk
+    await rt.kiosk.feature_changed("noc", False)
+
+
+def _route_exists(app: Any, method: str, path: str) -> bool:
+    """Whether the app serves `method path` (walks included routers: FastAPI >= 0.165 keeps them
+    as `_IncludedRouter` entries with an `original_router`)."""
+
+    def walk(routes: Any) -> bool:
+        for route in routes:
+            inner = getattr(route, "original_router", None)
+            if inner is not None and walk(inner.routes):
+                return True
+            if getattr(route, "path", None) == path and method in (
+                getattr(route, "methods", None) or ()
+            ):
+                return True
+        return False
+
+    return walk(app.routes)
+
+
+# ---------------------------------------------------------------- golden: /api/dashboard, kiosk
+async def test_golden_home_dashboard_admin_and_viewer(
+    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, feats: Any
+) -> None:
+    """`GET /api/dashboard` is byte-identical with the toggles OFF (api.md § [dash-D1] OFF is
+    today) — admin (secrets revealed in sensor config) and viewer."""
+    lb = await inventory(rt, admin)
+    for row in await sql(rt, "SELECT id, username FROM users"):
+        lb.add("user", row["id"], row["username"])
+    for who, c in (("admin", admin), ("viewer", viewer)):
+        r = await c.get("/api/dashboard")
+        assert r.status_code == 200, r.text
+        compare(f"dashboard_{who}", normalise(r.json(), lb))
+
+
+async def test_golden_kiosk_screen_and_view(
+    rt: Runtime, app: Any, admin: httpx.AsyncClient, noc: Any
+) -> None:
+    """A kiosk screen (no rotation rows) and its view: today's fixed widgets; only the contract's
+    additive keys are new, at their OFF values."""
+    lb = await inventory(rt, admin)
+    site_a = next(k for k, v in lb.by_kind["group"].items() if v == "group:Site A")
+    out = await make_screen(admin, name="Wall all", show_addresses=True)
+    scoped = await make_screen(admin, name="Wall A", scope_group_id=site_a)
+    for o in (out, scoped):
+        lb.add("screen", o["item"]["id"], o["item"]["name"])
+    items = (await admin.get("/api/kiosk-screens")).json()["items"]
+    items = [strip_additive(i, ADDITIVE_KIOSK_SCREEN, "KioskScreen") for i in items]
+    compare("kiosk_screens", normalise(items, lb, "screen"))
+    for name, o in (("all", out), ("scope_a", scoped)):
+        r = await kiosk_get(app, o["token"])
+        assert r.status_code == 200, r.text
+        view = strip_additive(r.json(), ADDITIVE_KIOSK_VIEW, "KioskView")
+        compare(f"kiosk_view_{name}", normalise(view, lb))
+    # the rotation keys while OFF: 409 feature_disabled once D1 knows them (api.md § Kiosk
+    # screens); before, today's handling; in both cases the screen is unchanged
+    seen = (await admin.get("/api/kiosk-screens")).json()["items"]
+    has_rotation = "rotation_s" in seen[0]
+    seen = [strip_additive(i, ADDITIVE_KIOSK_SCREEN, "KioskScreen") for i in seen]
+    for body in ({"rotation_s": 60}, {"dashboards": []}):
+        r = await admin.patch(f"/api/kiosk-screens/{out['item']['id']}", json=body)
+        if has_rotation:
+            assert r.status_code == 409, (body, r.status_code, r.text)
+            err = r.json()["error"]
+            assert err["code"] == "feature_disabled" and {"feature": "dashboards"} in err["details"]
+        else:
+            assert r.status_code < 500, r.text
+    items = (await admin.get("/api/kiosk-screens")).json()["items"]
+    items = [strip_additive(i, ADDITIVE_KIOSK_SCREEN, "KioskScreen") for i in items]
+    assert normalise(items, lb, "screen") == normalise(seen, lb, "screen")
+
+
+async def test_golden_settings_and_features(
+    admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+) -> None:
+    """`GET /api/settings` (admin) and `GET /api/settings/public`: today's keys and values; new
+    keys only those the contract names, at their defaults; every new toggle OFF."""
+    s = (await admin.get("/api/settings")).json()
+    pub = (await viewer.get("/api/settings/public")).json()
+    if WRITE_GOLDEN:
+        compare("settings", s)
+        compare("settings_public", pub)
+        return
+    g = golden()
+    assert check_new_settings(s, set(g["settings"]), "GET /api/settings") == g["settings"]
+    check_features(pub["features"], g["settings_public"]["features"], "public features")
+    assert {k: v for k, v in pub.items() if k != "features"} == {
+        k: v for k, v in g["settings_public"].items() if k != "features"
+    }
+
+
+async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
+    """While OFF every new family answers 409 feature_disabled (once its route exists); before the
+    route lands it is today's 404 (405 when a sibling pattern matches). `GET /api/teams/mine` is
+    the documented exception: 200 []."""
+    for method, path, feature in OFF_ENDPOINTS:
+        r = await admin.request(method, path, json={} if method == "POST" else None)
+        if not _route_exists(app, method, path):
+            # not built yet: today's answer (404; 405 where a sibling path pattern matches)
+            assert r.status_code in (404, 405), (path, r.status_code, r.text)
+            continue
+        assert r.status_code == 409, (path, r.status_code, r.text)
+        body = r.json()
+        assert body["error"]["code"] == "feature_disabled", body
+        names = {d.get("feature") for d in body["error"].get("details") or []}
+        if feature is None:
+            assert {n for n in NEW_FEATURES if n.startswith("infra_")} <= names, body
+        else:
+            assert feature in names, body
+    r = await admin.get("/api/teams/mine")
+    if _route_exists(app, "GET", "/api/teams/mine"):
+        assert r.status_code == 200 and r.json() == {"items": []}, r.text
+    else:
+        assert r.status_code == 404, r.text
+
+
+# ---------------------------------------------------------------- WebSocket: unsubscribed sockets
+@pytest.fixture
+async def server(app: Any, clean: None) -> AsyncIterator[int]:
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    srv = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="off")
+    )
+    task = asyncio.create_task(srv.serve())
+    for _ in range(100):
+        if srv.started:
+            break
+        await asyncio.sleep(0.05)
+    yield port
+    srv.should_exit = True
+    await task
+
+
+async def _next(ws: Any, timeout: float = 5.0) -> dict[str, Any]:
+    return json.loads(await asyncio.wait_for(ws.recv(), timeout))
+
+
+async def _frames_until(ws: Any, marker: str, timeout: float = 10.0) -> list[dict[str, Any]]:
+    """Every frame up to (excluding) the `config.changed` marker frame with `action == marker`."""
+    got: list[dict[str, Any]] = []
+
+    async def loop() -> None:
+        while True:
+            m = json.loads(await ws.recv())
+            if m["type"] == "config.changed" and m["data"].get("action") == marker:
+                return
+            got.append(m)
+
+    await asyncio.wait_for(loop(), timeout)
+    return got
+
+
+async def test_ws_unsubscribed_and_syslog_sockets_receive_every_frame(
+    rt: Runtime, server: int
+) -> None:
+    """api.md § [dash-D1] WebSocket "Backward compatibility": a socket that never subscribes
+    `filtered` gets every frame, whatever else it subscribes; the `subscribed` reply is today's
+    plus only the additive keys."""
+    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{server}") as c:
+        r = await c.post("/api/setup", json=ADMIN)
+        assert r.status_code == 201, r.text
+        headers = {"Cookie": f"netmon_session={r.cookies['netmon_session']}"}
+    url = f"ws://127.0.0.1:{server}/ws"
+    async with (
+        websockets.connect(url, additional_headers=headers) as plain,
+        websockets.connect(url, additional_headers=headers) as topics,
+    ):
+        for ws in (plain, topics):
+            assert (await _next(ws))["type"] == "hello"
+        await topics.send(json.dumps({"type": "subscribe", "topics": ["syslog", "trap", "nope"]}))
+        sub = await _next(topics)
+        assert sub["type"] == "subscribed"
+        assert sub["data"]["topics"] == ["syslog", "trap"]
+        assert strip_additive(sub["data"], ADDITIVE_SUBSCRIBED, "subscribed") == {
+            "topics": ["syslog", "trap"]
+        }
+        await topics.send(json.dumps({"type": "unsubscribe", "topics": ["trap"]}))
+        sub = await _next(topics)
+        assert strip_additive(sub["data"], ADDITIVE_SUBSCRIBED, "subscribed") == {
+            "topics": ["syslog"]
+        }
+        # value frames of many sensors (status unchanged, no acknowledgement), status frames,
+        # other message types: all reach both sockets, in order
+        sent: list[tuple[str, dict[str, Any]]] = []
+        for i in range(1, 41):
+            sent.append(
+                (
+                    "sensor.update",
+                    {
+                        "id": 1000 + i,
+                        "device_id": 500 + i % 7,
+                        "status": "up",
+                        "status_changed": False,
+                        "channels": [{"key": "rtt", "value": float(i)}],
+                    },
+                )
+            )
+        sent.append(
+            (
+                "sensor.update",
+                {"id": 1001, "device_id": 501, "status": "down", "status_changed": True},
+            )
+        )
+        sent.append(("device.status", {"id": 501, "status": "down"}))
+        sent.append(("group.status", {"id": 3, "status": "down"}))
+        sent.append(("event.new", {"id": 77, "kind": "status_change"}))
+        for type_, data in sent:
+            rt.hub.broadcast(type_, data)
+        rt.hub.broadcast("config.changed", {"entity": "qa", "id": 0, "action": "end-marker"})
+        for ws in (plain, topics):
+            got = await _frames_until(ws, "end-marker")
+            assert [(m["type"], m["data"]) for m in got] == sent
+
+
+# ---------------------------------------------------------------- upgrade from a 1.8.0 database
+async def _snapshot(conn: asyncpg.Connection, columns: dict[str, list[str]]) -> dict[str, Any]:
+    out = {}
+    for table, cols in sorted(columns.items()):
+        if table == "alembic_version":
+            continue
+        collist = ", ".join(f'"{c}"' for c in cols)
+        order = ", ".join(str(i + 1) for i in range(len(cols)))
+        rows = await conn.fetch(f'SELECT {collist} FROM "{table}" ORDER BY {order}')
+        out[table] = [tuple(str(v) for v in r.values()) for r in rows]
+    return out
+
+
+async def _columns(conn: asyncpg.Connection) -> dict[str, list[str]]:
+    rows = await conn.fetch(
+        "SELECT c.table_name, c.column_name FROM information_schema.columns c "
+        "JOIN pg_tables t ON t.tablename = c.table_name AND t.schemaname = 'public' "
+        "WHERE c.table_schema = 'public' ORDER BY c.table_name, c.ordinal_position"
+    )
+    cols: dict[str, list[str]] = {}
+    for r in rows:
+        cols.setdefault(r["table_name"], []).append(r["column_name"])
+    return cols
+
+
+async def _seed_1_8_0(url: str) -> tuple[str, dict[str, str]]:
+    """1.8.0-shaped rows written as 1.8.0 would hold them; returns the kiosk token and the
+    passwords."""
+    token = kiosk.new_token()
+    pw = {"admin": "Upgrade-admin-1", "viewer": "Upgrade-viewer-1"}
+    c = await asyncpg.connect(url)
+    try:
+        for name, role in (("admin", "admin"), ("viewer", "viewer")):
+            await c.execute(
+                "INSERT INTO users (username, password_hash, role, language, preferences) "
+                "VALUES ($1, $2, $3, $4, $5::jsonb)",
+                name,
+                hash_password_sync(pw[name]),
+                role,
+                "he" if role == "viewer" else "en",
+                json.dumps({"theme": "dark", "menu.pinned": True} if role == "admin" else {}),
+            )
+        gid = await c.fetchval(
+            "INSERT INTO groups (name, created_at, updated_at) "
+            "VALUES ('Upgrade site', now(), now()) RETURNING id"
+        )
+        did = await c.fetchval(
+            "INSERT INTO devices (group_id, name, host, created_at, updated_at) "
+            "VALUES ($1, 'upg-sw', '10.30.0.1', now(), now()) RETURNING id",
+            gid,
+        )
+        for name, status in (("Ping", "down"), ("Web", "up")):
+            await c.execute(
+                "INSERT INTO sensors (device_id, name, type, config, status, status_message, "
+                "last_status_change_at, created_at, updated_at) "
+                "VALUES ($1, $2, 'ping', '{}', $3, '', now(), now(), now())",
+                did,
+                name,
+                status,
+            )
+        for key, value in (
+            ("feature_noc_enabled", "true"),
+            ("feature_audit_enabled", "true"),
+            # a row left by the 2b-3 build that had a Teams-notification toggle (data-model § 2b-3:
+            # "rows left by earlier builds are ignored"); it must not switch `user_teams` ON
+            ("feature_teams_enabled", "true"),
+            ("feature_api_tokens_enabled", "true"),
+            ("default_language", '"he"'),
+        ):
+            await c.execute(
+                "INSERT INTO settings (key, value) VALUES ($1, $2::jsonb) "
+                "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                key,
+                value,
+            )
+        await c.execute(
+            "INSERT INTO kiosk_screens (name, token_hash, token_prefix, allowed_sources, widgets, "
+            "language) VALUES ('Upgrade wall', $1, $2, $3, $4, 'en')",
+            kiosk.token_hash(token),
+            kiosk.token_prefix(token),
+            ["127.0.0.0/8"],
+            ["summary", "down_devices", "problems"],
+        )
+    finally:
+        await c.close()
+    return token, pw
+
+
+async def test_upgrade_from_1_8_0_changes_nothing_and_everything_new_is_off(
+    rt: Runtime, tmp_path: Path
+) -> None:
+    """A 1.8.0 database (migrations to `0027`, 1.8.0 rows) upgraded to this head: no existing row
+    changes (every column 1.8.0 had), new toggles OFF — `user_teams` too, with the legacy
+    `feature_teams_enabled = true` row a 2b-3 build left — kiosks show fixed widgets, the home
+    endpoint answers."""
+    assert TEST_DATABASE_URL
+    mode_off = rt.settings.netmon_disable_timescale
+    name = f"netmon_test_up180_{os.getpid()}_{id(tmp_path) % 100000}"
+    admin_conn = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+    await admin_conn.execute(f'DROP DATABASE IF EXISTS "{name}"')
+    await admin_conn.execute(f'CREATE DATABASE "{name}"')
+    await admin_conn.close()
+    url = db_url_for(name)
+    engine = make_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+    runtime: Runtime | None = None
+    try:
+        from netmon.db import timescale
+
+        await run_migrations(engine, target=BASE_1_8_0)
+        await timescale.bootstrap_status(engine, 90, disabled=bool(mode_off))
+        token, pw = await _seed_1_8_0(url)
+        c = await asyncpg.connect(url)
+        try:
+            assert await c.fetchval("SELECT version_num FROM alembic_version") == BASE_1_8_0
+            cols_before = await _columns(c)
+            before = await _snapshot(c, cols_before)
+        finally:
+            await c.close()
+        # the upgrade itself (what `netmon serve` runs at start)
+        await run_migrations(engine)
+        c = await asyncpg.connect(url)
+        try:
+            assert await c.fetchval("SELECT version_num FROM alembic_version") == migration_head()
+            cols_after = await _columns(c)
+            for table, cols in cols_before.items():
+                assert table in cols_after, f"upgrade dropped table {table}"
+                assert set(cols) <= set(cols_after[table]), f"upgrade dropped columns of {table}"
+            after = await _snapshot(c, cols_before)
+        finally:
+            await c.close()
+        for table in before:
+            assert after[table] == before[table], f"the upgrade changed rows of {table}"
+        # start the upgraded install as an operator would
+        settings = make_settings(
+            url,
+            tmp_path,
+            **({"NETMON_DISABLE_TIMESCALE": "1"} if mode_off else {}),
+        )
+        runtime = Runtime(settings)
+        await runtime.start(run_poller=False, maintenance=False)
+        for n in NEW_FEATURES:
+            assert not runtime.features.enabled(n), f"{n} is ON after the upgrade"
+        app = create_app(runtime.settings, runtime=runtime, manage_runtime=False)
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as a:
+            r = await a.post("/api/auth/login", json={"username": "admin", "password": pw["admin"]})
+            assert r.status_code == 200, r.text
+            me = (await a.get("/api/auth/me")).json()["user"]
+            assert me["preferences"] == {"theme": "dark", "menu.pinned": True}
+            pub = (await a.get("/api/settings/public")).json()
+            for n in NEW_FEATURES:
+                assert pub["features"].get(n, False) is False, (
+                    f"public feature {n} ON after upgrade"
+                )
+            assert pub["features"]["noc"] is True and pub["features"]["audit"] is True
+            # the legacy rows stay ignored (2b-3): no `teams` / `api_tokens` feature, no key
+            assert "teams" not in pub["features"] and "api_tokens" not in pub["features"]
+            assert pub["default_language"] == "he"
+            s = (await a.get("/api/settings")).json()
+            for n in NEW_FEATURES:
+                assert s.get(f"feature_{n}_enabled", False) is False, n
+            assert "feature_teams_enabled" not in s and "feature_api_tokens_enabled" not in s
+            dash = (await a.get("/api/dashboard")).json()
+            assert dash["sensor_counts"]["down"] == 1 and dash["sensor_counts"]["total"] == 2
+            assert [p["device_name"] for p in dash["problem_sensors"]] == ["upg-sw"]
+            screens = (await a.get("/api/kiosk-screens")).json()["items"]
+            assert [x["name"] for x in screens] == ["Upgrade wall"]
+            strip_additive(screens[0], ADDITIVE_KIOSK_SCREEN, "KioskScreen after upgrade")
+            for method, path, _feature in OFF_ENDPOINTS:
+                r = await a.request(method, path, json={} if method == "POST" else None)
+                assert r.status_code in (
+                    (409,) if _route_exists(app, method, path) else (404, 405)
+                ), (
+                    path,
+                    r.status_code,
+                )
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as k:
+            r = await k.get("/api/kiosk/view", headers={"X-Netmon-Kiosk": token})
+            assert r.status_code == 200, r.text
+            view = strip_additive(r.json(), ADDITIVE_KIOSK_VIEW, "KioskView after upgrade")
+            assert view["summary"]["device_counts"]["total"] == 1
+            assert [d["name"] for d in view["down_devices"]] == ["upg-sw"]
+            assert view["map"] is None  # widget not configured: as 1.8.0
+    finally:
+        if runtime is not None:
+            await runtime.stop()
+        await engine.dispose()
+        admin_conn = await asyncpg.connect(_plain(TEST_DATABASE_URL))
+        await admin_conn.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await admin_conn.close()
