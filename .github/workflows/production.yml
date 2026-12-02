@@ -194,7 +194,12 @@ jobs:
           echo "NETMON_IMAGE=$app" >>"$GITHUB_ENV"
           echo "app $app; db $OLD_DB_IMAGE -> $NEW_DB_IMAGE"
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker pull -q "$app"
+          # The registry sometimes cuts a layer download (EOF); a pull resumes with the layers it has.
+          for attempt in 1 2 3 4; do
+            docker pull -q "$app" && break
+            [ "$attempt" = 4 ] && exit 1
+            echo "pull failed (attempt $attempt), retrying"; sleep $((attempt * 10))
+          done
 
       - name: Pinned app on the old db image (setup + health)
         run: |
