@@ -1,12 +1,33 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Browser } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { ADMIN, SETUP_TOKEN, loginViaUi, showTree } from '../lib/helpers';
 
 // Scenario (a): setup wizard creates the admin and lands on the dashboard; logout/login; wrong password.
 test.describe.configure({ mode: 'serial' });
 
-test('setup wizard creates the admin and lands on the dashboard', async ({ page, request }) => {
+/** [1.8.1] screenshots of the setup-token field for the owner (only when SEC181_SHOTS is set) */
+async function setupTokenShots(browser: Browser, dir: string) {
+  mkdirSync(dir, { recursive: true });
+  for (const lang of ['en', 'he'] as const) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, locale: 'en-US' });
+    const p = await ctx.newPage();
+    try {
+      await p.goto('/setup');
+      if (lang === 'he') await p.getByRole('combobox').selectOption('he');
+      await p.getByRole('button', { name: lang === 'en' ? 'Next' : 'הבא' }).click();
+      await p.getByTestId('setup-token').fill('example-only');
+      await p.screenshot({ path: join(dir, `setup-token-${lang}-390.png`), fullPage: true });
+    } finally {
+      await ctx.close();
+    }
+  }
+}
+
+test('setup wizard creates the admin and lands on the dashboard', async ({ page, request, browser }) => {
   const status = await (await request.get('/api/setup/status')).json();
   test.skip(!status.setup_required, 'needs a fresh database (run via tests/e2e/run.sh)');
+  if (process.env.SEC181_SHOTS) await setupTokenShots(browser, process.env.SEC181_SHOTS);
 
   await page.goto('/');
   await expect(page).toHaveURL(/\/setup$/);
