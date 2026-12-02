@@ -26,6 +26,7 @@ from netmon.schemas.phase3 import (
     SshCredentialsIn,
 )
 from netmon.schemas.phase3c import Phase3CSettingsMixin
+from netmon.schemas.realtime import RealtimeSettingsMixin
 from netmon.schemas.security import SecuritySettingsMixin
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
@@ -724,6 +725,7 @@ class SettingsPut(
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
     GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
+    RealtimeSettingsMixin,  # [ws-burst] WebSocket outbox bound and stuck-sender timeout
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
