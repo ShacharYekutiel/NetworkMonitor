@@ -8,16 +8,21 @@ import pytest
 from netmon.infra.sqlcheck import (
     DIALECTS,
     FORBIDDEN_KEYWORDS,
+    PG_READ_FUNCTIONS,
     SqlCheckError,
     check_statement,
     tokenize,
 )
 
+R = "SQL statement refused: "
+
 
 def _bad(sql: str, dialects: tuple[str, ...] | None = None) -> str:
     with pytest.raises(SqlCheckError) as e:
         check_statement(sql, dialects)
-    return str(e.value)
+    msg = str(e.value)
+    assert msg.startswith(R), msg
+    return msg[len(R) :]
 
 
 # ------------------------------------------------------------------ accepted
@@ -52,8 +57,8 @@ def test_accepted(sql: str) -> None:
 # ------------------------------------------------------------------ every forbidden keyword
 @pytest.mark.parametrize("kw", sorted(FORBIDDEN_KEYWORDS))
 def test_forbidden_keyword_outside_strings(kw: str) -> None:
-    assert _bad(f"SELECT 1 {kw} x") == f"forbidden token: {kw}"
-    assert _bad(f"select 1 {kw.lower()} x") == f"forbidden token: {kw}"
+    assert _bad(f"SELECT 1 {kw} x") == f"forbidden token {kw}"
+    assert _bad(f"select 1 {kw.lower()} x") == f"forbidden token {kw}"
 
 
 @pytest.mark.parametrize("kw", sorted(FORBIDDEN_KEYWORDS))
@@ -67,10 +72,10 @@ def test_forbidden_keyword_inside_string_or_comment_is_fine(kw: str) -> None:
 
 @pytest.mark.parametrize("prefix", ["xp_", "sp_", "XP_", "Sp_"])
 def test_forbidden_prefixes(prefix: str) -> None:
-    assert _bad(f"SELECT * FROM {prefix}cmdshell").startswith("forbidden token:")
-    assert _bad(f"SELECT * FROM master..{prefix}x").startswith("forbidden token:")
-    assert _bad(f"SELECT [{prefix}x]()").startswith("forbidden token:")  # quoted identifier
-    assert _bad(f'SELECT "{prefix}x"()', ("postgresql",)).startswith("forbidden token:")
+    assert _bad(f"SELECT * FROM {prefix}cmdshell").startswith("forbidden token ")
+    assert _bad(f"SELECT * FROM master..{prefix}x").startswith("forbidden token ")
+    assert _bad(f"SELECT [{prefix}x]()").startswith("forbidden token ")  # quoted identifier
+    assert _bad(f'SELECT "{prefix}x"()', ("postgresql",)).startswith("forbidden token ")
     check_statement(f"SELECT '{prefix}x'")  # inside a string literal
     check_statement(f"SELECT 1 -- {prefix}x")
 
@@ -88,23 +93,84 @@ def test_pg_functions() -> None:
 
 # ------------------------------------------------------------------ statements
 @pytest.mark.parametrize(
+    ("sql", "msg"),
+    [
+        ("SELECT 1; SELECT 2", "more than one statement (';' at position 8)"),
+        ("SELECT 1;SELECT 2;", "more than one statement (';' at position 8)"),
+        ("SELECT 1 ; ;", "more than one statement (';' at position 9)"),
+        ("SELECT 1; x", "more than one statement (';' at position 8)"),
+        ("SELECT 1 SELECT 2", "more than one statement (second SELECT at position 9)"),
+        ("select a from t select b from u",
+         "more than one statement (second SELECT at position 16)"),
+        ("SELECT 1\nGO\nSELECT 2", "more than one statement (GO batch separator at position 9)"),
+        ("SELECT 1\n  go 5\n", "more than one statement (GO batch separator at position 11)"),
+        ("WITH x AS (SELECT 1) SELECT * FROM x SELECT 2",
+         "more than one statement (second SELECT at position 37)"),
+        ("UPDATE t SET a = 1", "must start with SELECT or WITH (found UPDATE)"),
+        ("VALUES (1)", "must start with SELECT or WITH (found VALUES)"),
+        ("(SELECT 1)", "must start with SELECT or WITH (found ()"),
+        ("SHOW TABLES", "must start with SELECT or WITH (found SHOW)"),
+    ],
+)  # fmt: skip
+def test_one_statement_and_start(sql: str, msg: str) -> None:
+    assert _bad(sql) == msg
+
+
+@pytest.mark.parametrize(
     "sql",
     [
-        "SELECT 1; SELECT 2",
-        "SELECT 1;SELECT 2;",
-        "SELECT 1 ; ; SELECT 2",
-        "SELECT 1; x",
+        "SELECT 1 UNION SELECT 2",
+        "SELECT 1 UNION ALL SELECT 2 UNION DISTINCT SELECT 3",
+        "SELECT a FROM t INTERSECT SELECT a FROM u EXCEPT SELECT a FROM v MINUS SELECT 1",
+        "SELECT a FROM t WHERE a IN (SELECT b FROM u WHERE c = (SELECT 1))",
+        "WITH a AS (SELECT 1 AS x), b AS (SELECT x FROM a) SELECT x FROM b",
+        "SELECT 1 UNION (SELECT 2)",
+        "SELECT go FROM t",  # a column named go is not a batch line
+        "SELECT REPLACE(name, 'a', 'b') FROM t",  # the function, not the statement
+        "SELECT 1;",
     ],
 )
-def test_more_than_one_statement(sql: str) -> None:
-    assert _bad(sql) == "more than one statement"
+def test_one_statement_accepted(sql: str) -> None:
+    check_statement(sql)
 
 
 def test_semicolon_in_string_or_comment_is_not_a_separator() -> None:
     check_statement("SELECT ';' AS a")
     check_statement("SELECT 1 /* ; SELECT 2 */")
     check_statement("SELECT 1; -- SELECT 2")
-    check_statement("SELECT 1; /* SELECT 2 */ ;")
+
+
+@pytest.mark.parametrize(
+    ("sql", "msg"),
+    [
+        ("SELECT * FROM t FOR UPDATE", "locking clause FOR UPDATE"),
+        ("SELECT * FROM t FOR NO KEY UPDATE", "locking clause FOR NO KEY UPDATE"),
+        ("SELECT * FROM t FOR SHARE", "locking clause FOR SHARE"),
+        ("SELECT * FROM t FOR KEY SHARE", "locking clause FOR KEY SHARE"),
+        ("SELECT * FROM t LOCK IN SHARE MODE", "forbidden token LOCK"),
+        ("SELECT * FROM t WITH (UPDLOCK)", "forbidden token UPDLOCK"),
+        ("SELECT * FROM t WITH (XLOCK)", "forbidden token XLOCK"),
+        ("SELECT * FROM t WITH (TABLOCKX)", "forbidden token TABLOCKX"),
+        ("REPLACE INTO t VALUES (1)", "must start with SELECT or WITH (found REPLACE)"),
+        ("SELECT 1 REPLACE x", "forbidden token REPLACE"),
+        ("SELECT LOAD_FILE('/etc/passwd')", "forbidden token LOAD_FILE"),
+        ("SELECT lo_import('/etc/passwd')", "function lo_import is not on the read allow-list"),
+        ("SELECT dblink('x', 'y')", "function dblink is not on the read allow-list"),
+        ("SELECT dblink_exec('x', 'y')", "function dblink_exec is not on the read allow-list"),
+    ],
+)
+def test_locking_and_functions(sql: str, msg: str) -> None:
+    assert _bad(sql) == msg
+
+
+def test_for_without_lock_is_fine() -> None:
+    check_statement("SELECT * FROM t FOR XML PATH('x')", ("mssql",))
+    check_statement("SELECT * FROM t FOR JSON AUTO", ("mssql",))
+
+
+@pytest.mark.parametrize("fn", sorted(PG_READ_FUNCTIONS))
+def test_pg_read_allow_list(fn: str) -> None:
+    check_statement(f"SELECT {fn}(x)")
 
 
 @pytest.mark.parametrize(
@@ -125,7 +191,7 @@ def test_quoted_identifiers_per_engine() -> None:
     `[delete]` is also judged as PostgreSQL / MySQL read it (an operator and a keyword)."""
     check_statement("SELECT [delete] FROM t", ("mssql",))
     check_statement("SELECT `insert` FROM t", ("mysql",))
-    assert _bad("SELECT [delete] FROM t") == "forbidden token: DELETE"
+    assert _bad("SELECT [delete] FROM t") == "forbidden token DELETE"
     assert _bad("SELECT [abc", ("mssql",)) == "unterminated quoted identifier"
 
 
@@ -139,12 +205,12 @@ def test_not_text_and_too_long() -> None:
 def test_mysql_backslash_cannot_hide_code() -> None:
     # MySQL reads '\'' as an escaped quote: ' DELETE ' is code there, a string elsewhere.
     sql = "SELECT 'a\\' , ' DELETE FROM t WHERE 'x'='x'"
-    assert _bad(sql) == "forbidden token: DELETE"
-    assert _bad(sql, ("mysql",)) == "forbidden token: DELETE"
+    assert _bad(sql) == "forbidden token DELETE"
+    assert _bad(sql, ("mysql",)) == "forbidden token DELETE"
 
 
 def test_mysql_executable_comment_is_code() -> None:
-    assert _bad("SELECT 1 /*!50000 DROP TABLE t */") == "forbidden token: DROP"
+    assert _bad("SELECT 1 /*!50000 DROP TABLE t */") == "forbidden token DROP"
     check_statement("SELECT 1 /*!50000 DROP TABLE t */", ("postgresql", "mssql"))
 
 
@@ -157,10 +223,10 @@ def test_mysql_dashdash_without_space_is_not_a_comment() -> None:
 def test_dashdash_and_hash_comment_hiding() -> None:
     # PostgreSQL / SQL Server: `--x DELETE` is a comment; MySQL: `--x` is not a comment, so
     # DELETE is code there -> rejected overall
-    assert _bad("SELECT 1 --x DELETE FROM t") == "forbidden token: DELETE"
+    assert _bad("SELECT 1 --x DELETE FROM t") == "forbidden token DELETE"
     check_statement("SELECT 1 --x DELETE FROM t", ("postgresql", "mssql"))
     # MySQL: `#` starts a comment; elsewhere it does not -> DROP visible elsewhere
-    assert _bad("SELECT 1 # DROP TABLE t") == "forbidden token: DROP"
+    assert _bad("SELECT 1 # DROP TABLE t") == "forbidden token DROP"
     check_statement("SELECT 1 # DROP TABLE t", ("mysql",))
 
 
@@ -168,13 +234,13 @@ def test_nested_comments() -> None:
     # nested (PostgreSQL / SQL Server): all comment; MySQL: `DELETE */` is code
     sql = "SELECT 1 /* a /* b */ DELETE FROM t */"
     check_statement(sql, ("postgresql", "mssql"))
-    assert _bad(sql) == "forbidden token: DELETE"
+    assert _bad(sql) == "forbidden token DELETE"
 
 
 def test_dollar_quotes_only_in_postgresql() -> None:
     sql = "SELECT $$ DELETE FROM t $$"
     check_statement(sql, ("postgresql",))
-    assert _bad(sql) == "forbidden token: DELETE"  # not a string for SQL Server / MySQL
+    assert _bad(sql) == "forbidden token DELETE"  # not a string for SQL Server / MySQL
     check_statement("SELECT $tag$ ; DROP $tag$", ("postgresql",))
     check_statement("SELECT $1", ("postgresql",))  # a parameter, not a quote
 

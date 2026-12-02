@@ -2,13 +2,22 @@
 
 Defence in depth for the R2 kind `sql_query` (slice S5): the real control is the least-privilege
 login (and, for PostgreSQL, a read-only transaction). This module is a **tokeniser**, not a
-regex: string literals, quoted identifiers and comments are recognised, and the rules apply to
-what is outside string literals:
+regex: string literals, quoted identifiers and comments are recognised, and the rules of
+data-model § [infra-F0] Deny-lists "SQL" apply to the other tokens, case-insensitively:
 
-- one statement only (a trailing `;` is allowed);
-- none of the keyword tokens `FORBIDDEN_KEYWORDS`;
-- no identifier starting with `xp_` or `sp_` (also when quoted: `[sp_x]`, `"xp_y"`);
-- a `pg_…` function call only from the read allow-list `PG_READ_FUNCTIONS`.
+1. the statement starts with `SELECT` or `WITH`;
+2. one statement: no `;` except one trailing, no `GO` batch-separator line, and at parenthesis
+   depth 0 one `SELECT` plus one after each set operator (`UNION` / `INTERSECT` / `EXCEPT` /
+   `MINUS`, optionally `ALL` / `DISTINCT`) — this catches T-SQL's `SELECT 1 SELECT 2`;
+3. none of `FORBIDDEN_KEYWORDS` (`REPLACE` only as a statement keyword, i.e. not a function
+   call); no identifier starting with `xp_` / `sp_` (quoted ones too); `pg_*`, `lo_*`,
+   `dblink*` function calls only from `PG_READ_FUNCTIONS`;
+4. what the tokeniser cannot classify (unterminated literal or comment) is refused;
+5. locking clauses `FOR UPDATE`, `FOR NO KEY UPDATE`, `FOR SHARE`, `FOR KEY SHARE`,
+   `LOCK IN SHARE MODE` and the T-SQL hints `UPDLOCK`, `XLOCK`, `TABLOCKX` are refused.
+
+Every refusal reads `SQL statement refused: <rule>` naming the token (and, for a second
+statement, its 0-based character position).
 
 The lexical rules differ between engines (backslash escapes and `"…"` strings in MySQL, `#` and
 `/*! … */` in MySQL, `$tag$` quoting and nested comments in PostgreSQL, `[…]` in SQL Server). A
@@ -26,56 +35,33 @@ from dataclasses import dataclass
 
 FORBIDDEN_KEYWORDS = frozenset(
     {
-        "EXEC",
-        "EXECUTE",
-        "INTO",
-        "INSERT",
-        "UPDATE",
-        "DELETE",
-        "MERGE",
-        "DROP",
-        "ALTER",
-        "CREATE",
-        "GRANT",
-        "REVOKE",
-        "DENY",
-        "DECLARE",
-        "OPENROWSET",
-        "OPENQUERY",
-        "OPENDATASOURCE",
-        "BULK",
-        "COPY",
-        "LOAD",
-        "CALL",
-        "DO",
+        "INSERT", "UPDATE", "DELETE", "MERGE", "UPSERT", "TRUNCATE", "DROP", "ALTER", "CREATE",
+        "RENAME", "GRANT", "REVOKE", "DENY", "EXEC", "EXECUTE", "CALL", "DO", "DECLARE", "SET",
+        "USE", "INTO", "OPENROWSET", "OPENQUERY", "OPENDATASOURCE", "OPENXML", "BULK", "BACKUP",
+        "RESTORE", "SHUTDOWN", "KILL", "RECONFIGURE", "DBCC", "WAITFOR", "LOAD", "LOAD_FILE",
+        "COPY", "VACUUM", "ANALYZE", "REINDEX", "CLUSTER", "LISTEN", "NOTIFY", "LOCK", "UNLOCK",
+        "HANDLER", "PREPARE", "DEALLOCATE", "COMMENT", "SECURITY", "CHECKPOINT", "REFRESH",
+        "UPDLOCK", "XLOCK", "TABLOCKX",
     }
-)
+)  # fmt: skip
+STATEMENT_ONLY_KEYWORDS = frozenset({"REPLACE"})  # refused unless it is a function call
 FORBIDDEN_PREFIXES = ("xp_", "sp_")
+FUNCTION_PREFIXES = ("pg_", "lo_", "dblink")
+SET_OPERATORS = frozenset({"UNION", "INTERSECT", "EXCEPT", "MINUS"})
+LOCK_AFTER_FOR = (("UPDATE",), ("NO", "KEY", "UPDATE"), ("SHARE",), ("KEY", "SHARE"))
 
-# pg_ functions that only read (monitoring); every other pg_… call is refused.
+# the read allow-list of data-model § [infra-F0] Deny-lists (rule 3)
 PG_READ_FUNCTIONS = frozenset(
     {
-        "pg_backend_pid",
-        "pg_blocking_pids",
-        "pg_conf_load_time",
-        "pg_current_wal_lsn",
-        "pg_current_wal_insert_lsn",
-        "pg_current_wal_flush_lsn",
         "pg_database_size",
-        "pg_indexes_size",
+        "pg_relation_size",
+        "pg_total_relation_size",
+        "pg_size_pretty",
         "pg_is_in_recovery",
-        "pg_is_wal_replay_paused",
-        "pg_last_wal_receive_lsn",
-        "pg_last_wal_replay_lsn",
         "pg_last_xact_replay_timestamp",
         "pg_postmaster_start_time",
-        "pg_relation_size",
-        "pg_size_pretty",
-        "pg_table_size",
-        "pg_tablespace_size",
-        "pg_total_relation_size",
+        "pg_current_wal_lsn",
         "pg_wal_lsn_diff",
-        "pg_xact_commit_timestamp",
     }
 )
 
@@ -166,7 +152,7 @@ def tokenize(sql: str, dialect: str) -> list[Token]:
                 else:
                     j += 1
             if depth:
-                raise SqlCheckError("unterminated comment")
+                raise _refused("unterminated comment")
             i = j
             continue
         if c == "*" and nxt == "/" and lx.bang_comment_is_code:
@@ -185,7 +171,7 @@ def tokenize(sql: str, dialect: str) -> list[Token]:
                 backslash = True
             j = _end_of_quoted(sql, i, c, backslash)
             if j < 0:
-                raise SqlCheckError("unterminated string literal")
+                raise _refused("unterminated string literal")
             out.append(Token("string", sql[i + 1 : j - 1], i))
             i = j
             continue
@@ -195,7 +181,7 @@ def tokenize(sql: str, dialect: str) -> list[Token]:
                 tag = sql[i:tag_end]
                 close = sql.find(tag, tag_end)
                 if close < 0:
-                    raise SqlCheckError("unterminated string literal")
+                    raise _refused("unterminated string literal")
                 out.append(Token("string", sql[tag_end:close], i))
                 i = close + len(tag)
                 continue
@@ -204,7 +190,7 @@ def tokenize(sql: str, dialect: str) -> list[Token]:
             closing = {'"': '"', "[": "]", "`": "`"}[c]
             j = _end_of_quoted(sql, i, closing, False)
             if j < 0:
-                raise SqlCheckError("unterminated quoted identifier")
+                raise _refused("unterminated quoted identifier")
             out.append(Token("qident", sql[i + 1 : j - 1], i))
             i = j
             continue
@@ -258,36 +244,82 @@ def _dollar_tag_end(sql: str, i: int) -> int:
     return -1
 
 
-def _check_tokens(tokens: list[Token]) -> None:
+def _refused(rule: str) -> SqlCheckError:
+    return SqlCheckError(f"SQL statement refused: {rule}")
+
+
+def _go_line(sql: str, t: Token) -> bool:
+    """`GO` (optionally `GO <n>`) alone on its line: the SQL Server batch separator."""
+    if t.text.upper() != "GO":
+        return False
+    start = sql.rfind("\n", 0, t.pos) + 1
+    end = sql.find("\n", t.pos)
+    line = sql[start : len(sql) if end < 0 else end].strip()
+    parts = line.split()
+    return parts[0].upper() == "GO" and (
+        len(parts) == 1 or (len(parts) == 2 and parts[1].isdigit())
+    )
+
+
+def _word(t: Token | None) -> str:
+    return t.text.upper() if t is not None and t.kind == "word" else ""
+
+
+def _check_tokens(sql: str, tokens: list[Token]) -> None:
     if not tokens:
-        raise SqlCheckError("empty statement")
-    seen_semicolon = False
-    for k, t in enumerate(tokens):
-        if t.kind == "punct" and t.text == ";":
-            seen_semicolon = True
+        raise _refused("empty statement")
+    if _word(tokens[0]) not in ("SELECT", "WITH"):
+        raise _refused(f"must start with SELECT or WITH (found {tokens[0].text})")
+    depth = 0
+    selects_allowed = 1  # at depth 0: one SELECT, one more after each set operator
+    end = len(tokens)
+    if tokens[-1].kind == "punct" and tokens[-1].text == ";":
+        end -= 1  # one trailing semicolon
+    for k in range(end):
+        t = tokens[k]
+        nxt = tokens[k + 1] if k + 1 < len(tokens) else None
+        w = _word(t)
+        if t.kind == "punct":
+            if t.text == ";":
+                raise _refused(f"more than one statement (';' at position {t.pos})")
+            if t.text == "(":
+                depth += 1
+            elif t.text == ")":
+                depth = max(0, depth - 1)
             continue
-        if seen_semicolon:
-            raise SqlCheckError("more than one statement")
-        if t.kind == "word" and t.text.upper() in FORBIDDEN_KEYWORDS:
-            raise SqlCheckError(f"forbidden token: {t.text.upper()}")
+        if t.kind == "word" and _go_line(sql, t):
+            raise _refused(f"more than one statement (GO batch separator at position {t.pos})")
+        if w in FORBIDDEN_KEYWORDS:
+            raise _refused(f"forbidden token {w}")
+        is_call = nxt is not None and nxt.kind == "punct" and nxt.text == "("
+        if w in STATEMENT_ONLY_KEYWORDS and not is_call:
+            raise _refused(f"forbidden token {w}")
+        if w == "FOR":
+            after = tuple(_word(x) for x in tokens[k + 1 : k + 4])
+            for seq in LOCK_AFTER_FOR:
+                if after[: len(seq)] == seq:
+                    raise _refused(f"locking clause FOR {' '.join(seq)}")
         if t.kind in ("word", "qident"):
             low = t.text.lower()
             if low.startswith(FORBIDDEN_PREFIXES):
-                raise SqlCheckError(f"forbidden token: {t.text}")
-            if low.startswith("pg_"):
-                after = tokens[k + 1] if k + 1 < len(tokens) else None
-                is_call = after is not None and after.kind == "punct" and after.text == "("
-                if is_call and low not in PG_READ_FUNCTIONS:
-                    raise SqlCheckError(f"function {t.text} is not on the read allow-list")
+                raise _refused(f"forbidden token {t.text}")
+            if low.startswith(FUNCTION_PREFIXES) and is_call and low not in PG_READ_FUNCTIONS:
+                raise _refused(f"function {t.text} is not on the read allow-list")
+        if depth == 0 and w in SET_OPERATORS:
+            selects_allowed += 1
+        elif depth == 0 and w == "SELECT":
+            if selects_allowed == 0:
+                raise _refused(f"more than one statement (second SELECT at position {t.pos})")
+            selects_allowed -= 1
 
 
 def check_statement(sql: str, dialects: tuple[str, ...] | None = None) -> None:
     """Raise SqlCheckError (with the reason) unless `sql` is one statement free of the forbidden
     tokens under every given dialect (default: all) whose lexing succeeds."""
     if not isinstance(sql, str):
-        raise SqlCheckError("statement must be text")
+        raise _refused("not text")
     if len(sql) > MAX_STATEMENT_CHARS:
-        raise SqlCheckError(f"statement longer than {MAX_STATEMENT_CHARS} characters")
+        raise _refused(f"longer than {MAX_STATEMENT_CHARS} characters")
     lexed = 0
     first_error: SqlCheckError | None = None
     for d in dialects or DIALECTS:
@@ -297,7 +329,7 @@ def check_statement(sql: str, dialects: tuple[str, ...] | None = None) -> None:
             first_error = first_error or exc
             continue
         lexed += 1
-        _check_tokens(tokens)
+        _check_tokens(sql, tokens)
     if lexed == 0:
         assert first_error is not None
         raise first_error

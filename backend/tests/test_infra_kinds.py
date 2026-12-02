@@ -250,6 +250,33 @@ async def test_http_get_status_expectations(
     assert (r.status, r.message) == (status, message)
 
 
+async def test_http_get_401_with_and_without_credentials(srv: _Server) -> None:
+    """Without credentials a 401 is only the query status `denied` (never back-off); with
+    credentials it is an authentication failure the runtime reports (`auth_failed`)."""
+    q = _q(srv, path="/401")
+    s = http_get.HttpSession()
+    await s.open(DEVICE, None)
+    try:
+        r = await http_get.execute(s, q, ExecCtx())
+        assert (r.status, r.message, s.authenticated, s.auth_failed) == (
+            "denied",
+            "HTTP 401",
+            False,
+            False,
+        )
+    finally:
+        await s.close()
+    await s.open(DEVICE, {"username": "mon", "password": "x"})
+    try:
+        r = await http_get.execute(s, q, ExecCtx())
+        assert (r.status, r.message) == ("denied", "HTTP 401: authentication failed")
+        assert s.authenticated and s.auth_failed
+        r = await http_get.execute(s, _q(srv, path="/403"), ExecCtx())
+        assert r.status == "denied" and r.message == "HTTP 403"
+    finally:
+        await s.close()
+
+
 async def test_http_get_never_follows_redirects(srv: _Server) -> None:
     await _run(_q(srv, path="/redirect", extract=[{"field": "a", "regex": "(.*)"}]))
     assert [x["target"] for x in srv.requests] == ["/redirect"]
@@ -603,7 +630,7 @@ async def _never(*_a: Any) -> QueryResult:  # pragma: no cover
     raise AssertionError
 
 
-def _spec(kind: str, cls: str, auth: str, ref: str | None = None) -> KindSpec:
+def _spec(kind: str, cls: str, auth: str) -> KindSpec:
     return KindSpec(
         kind=kind,
         source="x",
@@ -613,7 +640,6 @@ def _spec(kind: str, cls: str, auth: str, ref: str | None = None) -> KindSpec:
         deny_checks=(),
         executor=_never,
         session_factory=object,
-        reference_field=ref,
     )
 
 
@@ -621,9 +647,9 @@ FAKE = {
     "http_get": kinds.REGISTRY["http_get"],
     "synthetic": kinds.REGISTRY["synthetic"],
     "sql_query": _spec("sql_query", "R2", "switch"),
-    "mgmt_cmdlet": _spec("mgmt_cmdlet", "R2", "reference_only", "cmdlet"),
-    "ssh_command": _spec("ssh_command", "X", "reference_only", "command"),
-    "wmi_method_read": _spec("wmi_method_read", "R1", "reference_only", "method"),
+    "mgmt_cmdlet": _spec("mgmt_cmdlet", "R2", "reference_only"),
+    "ssh_command": _spec("ssh_command", "X", "reference_only"),
+    "wmi_method_read": _spec("wmi_method_read", "R1", "reference_only"),
 }
 
 
@@ -651,21 +677,22 @@ FAKE = {
             "user SQL is turned off (setting infra_user_sql_allowed)",
         ),
         ("sql_query", "user", True, None, None),
-        ("mgmt_cmdlet", "shipped", False, {"cmdlet": "x"}, None),
+        ("mgmt_cmdlet", "shipped", False, {"ref": "x"}, None),
         (
             "mgmt_cmdlet",
             "user",
             True,
-            {"cmdlet": "x"},
+            {"ref": "x"},
             "kind mgmt_cmdlet is not allowed in user templates (safety class R2)",
         ),
         ("ssh_command", "shipped", False, {"script": "rm -rf /"}, None),
-        ("ssh_command", "user", False, {"command": "linux.df"}, None),
+        ("ssh_command", "user", False, {"ref": "linux.df"}, None),
+        ("ssh_command", "user", False, {"ref": "linux.df", "args": {"mount": "/"}}, None),
         (
             "ssh_command",
             "user",
             False,
-            {"command": "linux.df", "args": "x"},
+            {"ref": "linux.df", "command": "df -h"},
             "kind ssh_command can only be referenced by id (safety class X)",
         ),
         (
@@ -675,7 +702,7 @@ FAKE = {
             None,
             "kind ssh_command can only be referenced by id (safety class X)",
         ),
-        ("wmi_method_read", "user", False, {"method": "reg.enum"}, None),
+        ("wmi_method_read", "user", False, {"ref": "reg.enum"}, None),
         (
             "wmi_method_read",
             "user",

@@ -19,6 +19,7 @@ from netmon.infra.kinds import http_get, synthetic
 from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
 
 FILE_SOURCES = ("shipped", "user", "community")
+REFERENCE_KEYS = ("ref", "args")  # the kind fields of a reference-only query
 # keys of a query (or of a variant) the schema-2 loader validates itself; everything else in
 # the query is the kind's fields
 COMMON_QUERY_KEYS = ("id", "kind", "interval_s", "timeout_s", "variants", "when", "verified")
@@ -67,7 +68,9 @@ def kind_refusal(
     imported files are user files) may not use `kind`; None when it may.
 
     `fields` (the query's kind fields) matter only for `reference_only` kinds: a user file may
-    use them only by naming a shipped id in the kind's `reference_field`."""
+    use them only in the reference shape `{ref, args?}` (data-model § "Reference only": a
+    catalog entry id plus typed argument values; the kind's own field schema enforces that
+    shape in every file)."""
     reg = REGISTRY if registry is None else registry
     spec = reg.get(kind) if isinstance(kind, str) else None
     if spec is None:
@@ -90,8 +93,7 @@ def kind_refusal(
     # reference_only
     if spec.safety_class == "R2":
         return f"kind {spec.kind} is not allowed in user templates (safety class R2)"
-    ref = spec.reference_field
-    only_ref = ref is not None and fields is not None and set(fields) == {ref}
+    only_ref = fields is not None and "ref" in fields and set(fields) <= set(REFERENCE_KEYS)
     if only_ref:
         return None
     return f"kind {spec.kind} can only be referenced by id (safety class {spec.safety_class})"

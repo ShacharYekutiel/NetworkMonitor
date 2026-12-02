@@ -48,7 +48,6 @@ class KindSpec:
     deny_checks: tuple[str, ...]
     executor: Callable[[Any, ResolvedQuery, ExecCtx], Any]  # async → QueryResult
     session_factory: Callable[[], Any]  # → SourceSession
-    reference_field: str | None = None  # reference_only kinds: the field naming the shipped id
     harness_only: bool = False
     notes: tuple[str, ...] = field(default_factory=tuple)
 

@@ -197,6 +197,10 @@ class HttpSession:
     def __init__(self) -> None:
         self.device: DeviceRef | None = None
         self.client: httpx.AsyncClient | None = None
+        self.authenticated = False  # credentials were sent
+        # a 401 with credentials: an authentication failure the runtime reports as
+        # `auth_failed` (back-off); without credentials a 401 is only the query status `denied`
+        self.auth_failed = False
 
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
         s = dict(secret or {})
@@ -206,6 +210,8 @@ class HttpSession:
             auth = httpx.BasicAuth(str(s["username"]), str(s.get("password") or ""))
         elif s.get("token"):
             headers["Authorization"] = f"Bearer {s['token']}"
+        self.authenticated = auth is not None or "Authorization" in headers
+        self.auth_failed = False
         self.device = device
         self.client = guarded_client(
             verify=httpx_verify(bool(s.get("verify_tls", True))),
@@ -304,6 +310,9 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
         async with session.client.stream("GET", url, headers=headers, timeout=q.timeout_s) as resp:
             status = resp.status_code
             if status not in expect:
+                if status == 401 and session.authenticated:
+                    session.auth_failed = True
+                    return _result(q, started, "denied", message="HTTP 401: authentication failed")
                 if status in (401, 403):
                     return _result(q, started, "denied", message=f"HTTP {status}")
                 if status == 404:
