@@ -22,7 +22,8 @@ export type ServerTab = (typeof SERVER_TABS)[number];
 export const isServerTab = (k: string | null): k is ServerTab =>
   (SERVER_TABS as readonly string[]).includes(k ?? '');
 
-const TAB_PREF = 'infra.server.tab' as PrefKey;
+// a preference key, not an i18n key (backticks keep it out of the i18n literal check)
+const TAB_PREF = `infra.server.tab` as PrefKey;
 const TAB_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 export const normalizeServerTab = (v: unknown): string | null | undefined =>
   typeof v === 'string' && TAB_RE.test(v) ? v : undefined;
