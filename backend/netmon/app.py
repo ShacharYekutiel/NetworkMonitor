@@ -61,6 +61,9 @@ from netmon.api import (
     dashboards as dashboards_api,  # [dash-D1] D1-B9
 )
 from netmon.api import (
+    infra as infra_api,  # [infra-F0] F0-08
+)
+from netmon.api import (
     infra_sets as infra_sets_api,  # [infra-F0] F0-05
 )
 from netmon.api import (
@@ -260,6 +263,7 @@ def create_app(
         teams_api.router,  # [teams-T] 409 feature_disabled while OFF (except /mine)
         bindings_api.router,  # [infra-F0] 409 feature_disabled while every infra area is OFF
         infra_sets_api.router,  # [infra-F0] F0-05 sets and instances (same rule)
+        infra_api.router,  # [infra-F0] F0-08 node credentials, collection state (same rule)
         alerting.router,
         notification_log_api.router,  # [notif-log]
         settings_api.router,

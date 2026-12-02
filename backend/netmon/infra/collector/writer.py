@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -615,12 +616,26 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         sets_out = await sets_exec.process(session, rt, batch, devices=devices)
         events.extend(sets_out.events)
         parents: dict[int, Any] = {}
+        # [F0-08] member statuses of a failed collection follow per-device alert grouping
+        grouped = await _grouping_effective(session, batch, devices)
+        bo_settings = None
+        if any(it.result.outcome == "failed" for it in batch):
+            from netmon.infra import backoff
+
+            bo_settings = await backoff.settings(session)
         for item in batch:
             res = item.result
             dev = devices.get(res.device_id)
             if dev is None:
                 continue
             at = _checked_at(res)
+            # [F0-08] the collection state (and the authentication back-off) first: a paused
+            # credential gives the collection-status sensor its "paused" message
+            frame, item = await _collection_state(session, rt, item, dev, bo_settings)
+            res = item.result
+            if frame is not None:
+                state_frames.append(frame)
+            item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
             in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(dev.id)
             views = sets_out.for_item(item)
             inst_values: dict[tuple[int, str], dict[str, dict[str, float | None]]] = {}
@@ -637,7 +652,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                     item,
                     list(s.channels),
                     rate_state,
-                    unknown_on_failure=unknown_on_failure,
+                    unknown_on_failure=item_unknown,
                     set_view=views.get(vk) if t.kind in ("instance", "rollup") else None,
                     channel_values=inst_values.get(vk),
                 )
@@ -712,9 +727,6 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         ],
                     }
                 )
-            frame = await _collection_state(session, rt, item, dev)
-            if frame is not None:
-                state_frames.append(frame)
         if rows:
             await session.execute(insert(_measurements()), rows)
         await session.commit()
@@ -760,11 +772,34 @@ RETURNING (SELECT state FROM infra_collection_state
 """
 
 
-async def _collection_state(session: Any, rt: Any, item: WriteItem, dev: Any) -> dict | None:
+async def _grouping_effective(
+    session: Any, batch: list[WriteItem], devices: Mapping[int, Any]
+) -> dict[int, bool]:
+    """[F0-08] device id -> per-device alert grouping in effect, for the devices of the failed
+    collections of `batch` (data-model § Collection status sensor: with grouping the members
+    read `down` with the cause and go out as one grouped message; without it `unknown`
+    when `infra_unknown_on_collection_failure` is ON)."""
+    ids = {it.result.device_id for it in batch if it.result.outcome == "failed"}
+    ids &= set(devices)
+    if not ids:
+        return {}
+    from netmon.services import alert_grouping
+    from netmon.services import settings as settings_svc
+
+    glob = alert_grouping.glob_of(await settings_svc.get_all(session))
+    eff = await alert_grouping.effective(session, ids, glob)
+    return {did: e.effective for did, e in eff.items()}
+
+
+async def _collection_state(
+    session: Any, rt: Any, item: WriteItem, dev: Any, bo_settings: Any = None
+) -> tuple[dict | None, WriteItem]:
     """Upsert `infra_collection_state` of (device, source). Only authentication failures count
-    towards back-off (`no_credentials` and timeouts never do; the back-off itself is F0-08's).
-    A change ok <-> failed writes an `infra_collection` event; returns the `infra.collection`
-    frame (CollectionState) on a change, else None."""
+    towards back-off (`no_credentials` and timeouts never do). [F0-08] The back-off state
+    machine (`infra.backoff`) runs here; while the pair or its credential is paused the
+    result's message becomes "… authentication failed — paused 1 h to avoid locking the
+    account" (returned in the item). A change of state writes an `infra_collection` event;
+    returns (the `infra.collection` frame on a change else None, the item)."""
     from sqlalchemy import text
 
     from netmon.services import events as events_svc
@@ -786,10 +821,47 @@ async def _collection_state(session: Any, rt: Any, item: WriteItem, dev: Any) ->
         "auth_inc": 1 if res.auth_failed and (err is None or err.cls != "no_credentials") else 0,
         "credential_ref": item.credential_ref,
     }
-    row = (await session.execute(text(_UPSERT_STATE), params)).mappings().one()
+    row = dict((await session.execute(text(_UPSERT_STATE), params)).mappings().one())
+    if failed and bo_settings is not None:
+        from netmon.infra import backoff
+        from netmon.infra import credentials as cr
+        from netmon.infra.bindings.service import SOURCE_LABELS
+
+        until = await backoff.after_result(
+            session,
+            rt,
+            device_id=dev.id,
+            source=res.source,
+            ref=item.credential_ref,
+            outcome=res.outcome,
+            error_class=params["error_class"],
+            attempted_auth_failure=bool(params["auth_inc"]),
+            now=at,
+            s=bo_settings,
+        )
+        paused = await backoff.blocked(
+            session, dev.id, res.source, item.credential_ref, at, bo_settings.enabled
+        )
+        if paused is not None or until is not None:
+            label = SOURCE_LABELS.get(res.source, res.source)
+            when = paused.until if paused is not None else until
+            msg = cr.paused_message(label, when, at)
+            if paused is not None and paused.everywhere:
+                msg += " (this credential is paused on every device)"
+            if res.error is not None:
+                res = dataclasses.replace(res, error=dataclasses.replace(res.error, message=msg))
+                item = dataclasses.replace(item, result=res)
+            await session.execute(
+                text(
+                    "UPDATE infra_collection_state SET state = 'backoff', error = :e "
+                    "WHERE device_id = :d AND source = :s"
+                ),
+                {"e": msg[:300], "d": dev.id, "s": res.source},
+            )
+            row["state"], row["error"], row["backoff_until"] = "backoff", msg[:300], when
     old = row["old_state"]
     if old == row["state"]:
-        return None
+        return None, item
     from netmon.infra.bindings.service import SOURCE_LABELS
 
     label = SOURCE_LABELS.get(res.source, res.source)
@@ -797,6 +869,8 @@ async def _collection_state(session: Any, rt: Any, item: WriteItem, dev: Any) ->
         msg = f"{label} collection failed on {dev.name}: {params['error'] or 'failed'}"
     elif row["state"] == "ok" and old is not None:
         msg = f"{label} collection on {dev.name} works again"
+    elif row["state"] == "backoff":
+        msg = f"{row['error']} ({dev.name})"
     else:
         msg = ""
     if msg:
@@ -808,6 +882,11 @@ async def _collection_state(session: Any, rt: Any, item: WriteItem, dev: Any) ->
             device_name=dev.name,
             group_id=dev.group_id,
         )
+    names = {}
+    if row["credential_ref"]:
+        from netmon.infra import credentials as cr
+
+        names = await cr.credential_names(session, {row["credential_ref"]})
     return {
         "device_id": dev.id,
         "source": res.source,
@@ -818,5 +897,5 @@ async def _collection_state(session: Any, rt: Any, item: WriteItem, dev: Any) ->
         "error_class": row["error_class"],
         "error": row["error"],
         "backoff_until": iso(row["backoff_until"]),
-        "credential": None,
-    }
+        "credential": names.get(row["credential_ref"]) if row["credential_ref"] else None,
+    }, item

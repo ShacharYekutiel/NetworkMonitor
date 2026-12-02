@@ -33,6 +33,7 @@ from netmon.infra.collector.interface import (
     clip_cell,
     clip_message,
 )
+from netmon.infra.kinds import tlspin
 from netmon.infra.kinds.base import (
     PARAM_KEY_RE,
     PATH_PARAM_TYPES,
@@ -47,8 +48,7 @@ from netmon.infra.kinds.base import (
     param_ref,
     text,
 )
-from netmon.tlsutil import httpx_verify
-from netmon.util.egress import EgressBlocked, guarded_client
+from netmon.util.egress import EgressBlocked
 from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
 
 KEYS = ("scheme", "port", "path", "headers", "extract", "rows", "expect_status")
@@ -231,9 +231,9 @@ def host_for_url(host: str) -> str:
 
 
 class HttpSession:
-    """One httpx client per (device, source). The secret (from the connection profile, F0-08)
-    may carry `username` / `password` (basic), `token` (bearer) and `verify_tls` (default
-    true)."""
+    """One httpx client per (device, source). The secret (`credentials.session_secret` of the
+    device's `http_api` credential, F0-08) may carry `username` / `password` (basic), `token`
+    (bearer), `verify_tls` (default true), `ca_pem` and `pinned_sha256`."""
 
     def __init__(self) -> None:
         self.device: DeviceRef | None = None
@@ -254,12 +254,10 @@ class HttpSession:
         self.authenticated = auth is not None or "Authorization" in headers
         self.auth_failed = False
         self.device = device
-        self.client = guarded_client(
-            verify=httpx_verify(bool(s.get("verify_tls", True))),
-            follow_redirects=False,
-            trust_env=False,
-            auth=auth,
-            headers=headers,
+        # [F0-08] TLS from the credential: verify (default) with the system store + `ca_pem`,
+        # or a pinned certificate (`verify_tls: false` is only stored with a pin)
+        self.client = tlspin.client(
+            s, follow_redirects=False, trust_env=False, auth=auth, headers=headers
         )
 
     async def close(self) -> None:

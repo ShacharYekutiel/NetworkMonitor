@@ -1014,6 +1014,7 @@ class ProfileTestIn(BaseModel):
     host: str | None = Field(default=None, max_length=255)
     credentials: dict[str, Any] | None = None  # partial, merged over the stored profile
     driver: str | None = Field(default=None, max_length=64)  # SSH only
+    path: str | None = Field(default=None, max_length=512)  # [infra-F0] http_api only
 
 
 class ProfileTestNewIn(ProfileTestIn):

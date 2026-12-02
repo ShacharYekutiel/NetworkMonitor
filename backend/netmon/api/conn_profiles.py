@@ -40,10 +40,14 @@ def _like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _check_kind(kind: str, loc: list[str | int]) -> conn_profiles.KindSpec:
-    sp = conn_profiles.KINDS.get(kind)
+def _check_kind(kind: str, loc: list[str | int], rt: Any = None) -> conn_profiles.KindSpec:
+    sp = conn_profiles.ALL_KINDS.get(kind)
     if sp is None:
-        raise validation_error(loc, f"unknown kind (one of {sorted(conn_profiles.KINDS)})")
+        raise validation_error(loc, f"unknown kind (one of {sorted(conn_profiles.ALL_KINDS)})")
+    if sp.node_table and rt is not None:  # [infra-F0] http_api: only while an infra area is ON
+        from netmon.infra.bindings.service import require_infra
+
+        require_infra(rt)
     return sp
 
 
@@ -67,10 +71,14 @@ def _entity(p: Any) -> audit.Entity:
 
 
 def _audit_values(p: ConnectionProfile) -> dict[str, Any]:
-    sp = conn_profiles.KINDS[p.kind]
+    sp = conn_profiles.ALL_KINDS[p.kind]
     # SNMP: plaintext (community / v3 keys masked as "***" by the audit); SSH: the stored
     # form (every `*_enc` is masked as "***")
-    creds = sp.audit_view(p.data, p.id) if p.kind == "snmp" else dict(p.data or {})
+    creds = (
+        sp.audit_view(p.data, p.id)
+        if p.kind == "snmp" or sp.node_table  # [infra-F0] http_api: password / token "***"
+        else dict(p.data or {})
+    )
     return {
         "kind": p.kind,
         "name": p.name,
@@ -139,7 +147,7 @@ async def list_profiles(
 async def create_profile(
     body: ConnectionProfileIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
-    sp = _check_kind(body.kind, ["body", "kind"])
+    sp = _check_kind(body.kind, ["body", "kind"], rt)
     await _unique_name(session, body.kind, body.name, None)
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
@@ -176,7 +184,7 @@ async def patch_profile(
     fields = body.model_fields_set
     if "kind" in fields and body.kind != p.kind:
         raise validation_error(["body", "kind"], "the kind of a profile cannot be changed")
-    sp = conn_profiles.KINDS[p.kind]
+    sp = conn_profiles.ALL_KINDS[p.kind]
     before = _audit_values(p)
     if "name" in fields and body.name is not None and body.name != p.name:
         if body.name.lower() != p.name.lower():
@@ -208,11 +216,18 @@ async def patch_profile(
             )
             if pending != old_plain or cleared:  # unchanged values re-sent: no rewrite
                 p.data = new
+        elif sp.node_table:  # [infra-F0] re-sealing gives new ciphertext: compare plaintext
+            if pending != sp.audit_view(p.data, p.id):
+                p.data = new
         elif new != p.data:
             p.data = new
     changes = audit.diff(before, _audit_values(p))
     if changes:
         await audit.record(session, ctx, "connection_profile.update", _entity(p), changes)
+        if sp.node_table:  # [infra-F0] a profile edit clears its authentication back-off
+            from netmon.infra import backoff
+
+            await backoff.clear_credential(session, f"profile:{p.id}")
     await commit_or_conflict(session)
     await session.refresh(p)
     rt.config_changed("connection_profile", p.id, "updated")
@@ -296,6 +311,8 @@ async def _run_test(
     host_key: dict[str, Any] | None = None
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
+    elif kind != "http_api" and body.path is not None:
+        raise validation_error(["body", "path"], "path is only valid for http_api profiles")
     elif body.driver is not None:
         raise validation_error(["body", "driver"], "driver is only valid for SSH profiles")
     await session.close()
@@ -303,6 +320,16 @@ async def _run_test(
     try:
         if kind == "snmp":
             out = await _snmp_test(rt, host, stored, profile_id)
+        elif kind == "http_api":  # [infra-F0] F0-08
+            from netmon.infra import credentials as cr
+            from netmon.infra.http_test import http_api_test
+
+            plain = (
+                cr.open_data(stored, cr.profile_owner(profile_id))[0]
+                if profile_id is not None
+                else dict(stored or {})
+            )
+            out = await http_api_test(host, cr.session_secret(plain), body.path or "/")
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -420,7 +447,7 @@ async def test_new_profile(
     body: ProfileTestNewIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
     """A profile not saved yet (nothing is stored)."""
-    sp = _check_kind(body.kind, ["body", "kind"])
+    sp = _check_kind(body.kind, ["body", "kind"], rt)
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
     )
@@ -433,7 +460,7 @@ async def test_profile(
     profile_id: int, body: ProfileTestIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
     p = await _get(session, profile_id)
-    sp = conn_profiles.KINDS[p.kind]
+    sp = _check_kind(p.kind, ["body", "kind"], rt)
     stored: Any = p.data
     pid: int | None = p.id
     if body.credentials is not None:  # unsaved edits merged over the stored profile
@@ -441,7 +468,7 @@ async def test_profile(
             p.kind, body.credentials, ("body", "credentials")
         )
         stored = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
-        if p.kind == "snmp":
+        if p.kind == "snmp" or sp.node_table:
             pid = None  # `stored` is now plaintext
     kind, name = p.kind, p.name
     return await _run_test(rt, session, ctx, kind, stored, pid, name, body, profile_id)

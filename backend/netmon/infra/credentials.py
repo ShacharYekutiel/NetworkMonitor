@@ -1,0 +1,380 @@
+"""[infra-F0] F0-08 credentials of the infrastructure collectors (architecture § IT.3.9; data-model
+§ `node_credentials`, § `infra_collection_state` and `infra_credential_backoff`).
+
+- **Kind `http_api`** (`{auth, username, password, token, verify_tls, ca_pem, pinned_sha256}`):
+  a connection-profile kind whose manual data lives in `node_credentials` (registry flag
+  `node_table` in `services/conn_profiles.py`). Secrets (`password`, `token`) are write-only
+  and stored encrypted only: owner `conn_profile:<id>` in a profile, `node_credential:<id>` in a
+  node row (AAD `netmon/secret/<owner>/<field>`). `verify_tls: false` needs `pinned_sha256`.
+- **The resolver** (`resolve_device`): the ONE place that decides which credential a
+  (device, source) uses — the [profiles] inheritance walk (device, its group, ... the root;
+  profile reference, else manual row, else inherit). It returns a `CredentialHandle` (never a
+  secret: `{kind, ref: "profile:5" | "node:9", version}`); `open_handle` turns a handle into the
+  secret for the collector session (in one process; a remote collector later receives
+  per-job secrets over its own channel instead).
+- **Back-off** (`next_state`, pure): after `infra_auth_backoff_failures` consecutive
+  authentication failures of one (credential, device) the pair backs off
+  `infra_auth_backoff_initial_s`, doubling up to `infra_auth_backoff_max_s`; a credential
+  failing on more than `infra_auth_backoff_targets` devices within
+  `infra_auth_backoff_window_s` is paused everywhere. Only `auth_failed` counts; timeouts and
+  `no_credentials` never back off. A profile / node-credential edit or "retry now" clears it.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import re
+import ssl
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from netmon.infra.collector.interface import CredentialHandle
+from netmon.services import secretbox
+
+HTTP_API = "http_api"
+HTTP_API_FIELDS = ("password", "token")
+NODE_CREDENTIAL = "node_credential"
+# collector source -> credential kind (sources without an entry need no credential)
+SOURCE_KIND: dict[str, str] = {"http": HTTP_API}
+PIN_RE = re.compile(r"^[0-9a-f]{64}$")
+CA_PEM_MAX = 65_536
+
+
+def node_owner(row_id: int | None) -> str:
+    return f"{NODE_CREDENTIAL}:{row_id}"
+
+
+def profile_owner(profile_id: int | None) -> str:
+    return secretbox.conn_profile_owner(profile_id)
+
+
+# ====================================================================== http_api data
+class HttpApiIn(BaseModel):
+    """API object of kind `http_api` (secrets write-only: omitted / null keep, "" clears)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: Literal["none", "basic", "bearer"] = "none"
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    token: str | None = Field(default=None, max_length=8192)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+def normalise_pin(value: Any) -> str | None:
+    """`AB:CD:…` / `abcd…` (64 hex digits) -> lowercase hex; None when not a fingerprint."""
+    if not isinstance(value, str):
+        return None
+    v = value.strip().lower().replace(":", "").replace(" ", "")
+    return v if PIN_RE.match(v) else None
+
+
+def _ca_ok(pem: str) -> bool:
+    try:
+        ctx = ssl.create_default_context()
+        ctx.load_verify_locations(cadata=pem)
+    except (ssl.SSLError, ValueError, TypeError):
+        return False
+    return True
+
+
+def _err(loc: tuple[str, ...], field: str, msg: str) -> Exception:
+    from netmon.api.errors import ApiError
+
+    return ApiError(
+        422, "validation_error", "Request validation failed", [{"loc": [*loc, field], "msg": msg}]
+    )
+
+
+def prepare(
+    incoming: HttpApiIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """The new plaintext data: the given keys over the stored ones (secrets: omitted / null
+    keep, "" clears, a string replaces), checked as a whole (422 at `loc + field`)."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (
+            getattr(incoming, k) if k in given else stored.get(k, HttpApiIn.model_fields[k].default)
+        )
+        for k in ("auth", "username", "verify_tls", "ca_pem", "pinned_sha256")
+    }
+    for f in HTTP_API_FIELDS:
+        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
+    if out["username"] == "":
+        out["username"] = None
+    if out["ca_pem"] in ("", None):
+        out["ca_pem"] = None
+    elif not _ca_ok(out["ca_pem"]):
+        raise _err(loc, "ca_pem", "not a PEM certificate")
+    if out["pinned_sha256"] in ("", None):
+        out["pinned_sha256"] = None
+    else:
+        pin = normalise_pin(out["pinned_sha256"])
+        if pin is None:
+            raise _err(loc, "pinned_sha256", "must be a SHA-256 fingerprint (64 hex digits)")
+        out["pinned_sha256"] = pin
+    if not out["verify_tls"] and out["pinned_sha256"] is None:
+        raise _err(loc, "verify_tls", "turning certificate checks off needs a pinned certificate")
+    if out["auth"] == "basic" and not out["username"]:
+        raise _err(loc, "username", "basic authentication needs a username")
+    if out["auth"] == "bearer" and not out["token"]:
+        raise _err(loc, "token", "bearer authentication needs a token")
+    return out
+
+
+def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
+    """Stored form: encrypted copies only (no older release reads these rows)."""
+    key = secretbox.state()[0]
+    if not key:
+        raise RuntimeError("secret.key is not configured")
+    out: dict[str, Any] = secretbox.seal_with(
+        key, dict(plain), HTTP_API_FIELDS, owner, keep_plaintext=False
+    )
+    return out
+
+
+def open_data(stored: Any, owner: str) -> tuple[dict[str, Any], bool]:
+    """(plaintext, unreadable)."""
+    if not isinstance(stored, dict):
+        return {}, False
+    plain, bad = secretbox.open_ex(stored, HTTP_API_FIELDS, owner)
+    return dict(plain), bad
+
+
+def out(stored: Any, owner: str) -> dict[str, Any] | None:
+    """API shape: secrets null with `<field>_set`; `credentials_unreadable` as SNMP."""
+    if not isinstance(stored, dict):
+        return None
+    plain, bad = open_data(stored, owner)
+    res: dict[str, Any] = {
+        "auth": plain.get("auth", "none"),
+        "username": plain.get("username"),
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "ca_pem": plain.get("ca_pem"),
+        "pinned_sha256": plain.get("pinned_sha256"),
+    }
+    for f in HTTP_API_FIELDS:
+        res[f] = None
+        res[f"{f}_set"] = bool(plain.get(f))
+    res["credentials_unreadable"] = bad
+    return res
+
+
+def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
+    """For the audit diff only: `password` / `token` are SECRET_NAMES (written as "***")."""
+    if not isinstance(stored, dict):
+        return None
+    return open_data(stored, owner)[0]
+
+
+def version_of(stored: Any) -> int:
+    """A change counter of the stored data (sessions reopen when the credential changes)."""
+    raw = json.dumps(stored, sort_keys=True, default=str).encode()
+    return int.from_bytes(hashlib.sha256(raw).digest()[:4], "big")
+
+
+# ====================================================================== resolver
+@dataclass(frozen=True)
+class Resolved:
+    """The effective credential of a (device, kind): `handle` None = none resolves."""
+
+    handle: CredentialHandle | None
+    name: str | None  # profile name, or "device" / "group <name>" for manual data
+    origin: dict[str, Any]
+
+
+async def resolve_device(session: Any, device: Any, kind: str) -> Resolved:
+    from netmon.services import conn_profiles as cp
+
+    res = await cp.resolve_device(session, kind, device)
+    origin = cp.origin_of(res, cp.ChainNode("device", int(device.id)))
+    if res.mode == "profile" and res.profile is not None:
+        h = CredentialHandle(kind, f"profile:{res.profile_id}", version_of(res.stored))
+        return Resolved(h, res.profile.name, origin)
+    if res.mode == "manual" and isinstance(res.stored, dict) and res.stored.get("row_id"):
+        h = CredentialHandle(
+            kind, f"node:{res.stored['row_id']}", version_of(res.stored.get("data"))
+        )
+        where = "device" if res.node is not None and res.node.type == "device" else "group"
+        name = f"manual ({where})" if where == "device" else f"manual (group {res.node.name})"
+        return Resolved(h, name, origin)
+    return Resolved(None, None, origin)
+
+
+async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] | None:
+    """The secret of a handle (plaintext; never logged). None when it no longer exists or
+    cannot be decrypted."""
+    from sqlalchemy import text
+
+    kind, _, sid = handle.ref.partition(":")
+    if not sid.isdigit():
+        return None
+    if kind == "profile":
+        row = (
+            await session.execute(
+                text("SELECT data FROM connection_profiles WHERE id = :i AND kind = :k"),
+                {"i": int(sid), "k": handle.kind},
+            )
+        ).first()
+        owner = profile_owner(int(sid))
+    elif kind == "node":
+        row = (
+            await session.execute(
+                text("SELECT data FROM node_credentials WHERE id = :i AND kind = :k"),
+                {"i": int(sid), "k": handle.kind},
+            )
+        ).first()
+        owner = node_owner(int(sid))
+    else:
+        return None
+    if row is None:
+        return None
+    plain, bad = open_data(row.data, owner)
+    if bad:
+        return None
+    return session_secret(plain)
+
+
+def session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """What `HttpSession.open` receives: auth fields by mode, plus TLS settings."""
+    out: dict[str, Any] = {
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "ca_pem": plain.get("ca_pem"),
+        "pinned_sha256": plain.get("pinned_sha256"),
+    }
+    auth = plain.get("auth", "none")
+    if auth == "basic":
+        out["username"] = plain.get("username") or ""
+        out["password"] = plain.get("password") or ""
+    elif auth == "bearer":
+        out["token"] = plain.get("token") or ""
+    return out
+
+
+def handle_name_key(ref: str | None) -> tuple[str, int] | None:
+    if not ref:
+        return None
+    kind, _, sid = ref.partition(":")
+    return (kind, int(sid)) if sid.isdigit() else None
+
+
+async def credential_names(session: Any, refs: set[str]) -> dict[str, str]:
+    """ref -> display name (profile name; "manual (device)" / "manual (group X)")."""
+    from sqlalchemy import text
+
+    out: dict[str, str] = {}
+    pids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "profile"]
+    nids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "node"]
+    if pids:
+        for r in await session.execute(
+            text("SELECT id, name FROM connection_profiles WHERE id = ANY(:i)"), {"i": pids}
+        ):
+            out[f"profile:{r.id}"] = str(r.name)
+    if nids:
+        for r in await session.execute(
+            text(
+                "SELECT n.id, n.device_id, g.name FROM node_credentials n "
+                "LEFT JOIN groups g ON g.id = n.group_id WHERE n.id = ANY(:i)"
+            ),
+            {"i": nids},
+        ):
+            out[f"node:{r.id}"] = (
+                "manual (device)" if r.device_id is not None else f"manual (group {r.name})"
+            )
+    return out
+
+
+# ====================================================================== back-off (pure)
+@dataclass(frozen=True)
+class BackoffSettings:
+    enabled: bool = True
+    failures: int = 2
+    initial_s: int = 3600
+    max_s: int = 86_400
+    targets: int = 5
+    window_s: int = 600
+
+    @classmethod
+    def from_values(cls, v: Mapping[str, Any]) -> BackoffSettings:
+        return cls(
+            enabled=bool(v.get("infra_auth_backoff_enabled", True)),
+            failures=int(v.get("infra_auth_backoff_failures", 2)),
+            initial_s=int(v.get("infra_auth_backoff_initial_s", 3600)),
+            max_s=int(v.get("infra_auth_backoff_max_s", 86_400)),
+            targets=int(v.get("infra_auth_backoff_targets", 5)),
+            window_s=int(v.get("infra_auth_backoff_window_s", 600)),
+        )
+
+
+@dataclass(frozen=True)
+class PairState:
+    """The back-off part of one `infra_collection_state` row."""
+
+    auth_failures: int = 0
+    backoff_until: datetime | None = None
+
+
+def backoff_length(failures: int, s: BackoffSettings) -> int:
+    """Seconds of back-off after `failures` consecutive authentication failures (0 below the
+    threshold): initial, doubling each further failure, capped at the maximum."""
+    if failures < s.failures:
+        return 0
+    steps = min(failures - s.failures, 32)
+    return int(min(s.max_s, s.initial_s * (2**steps)))
+
+
+def next_state(
+    state: PairState, outcome: str, error_class: str | None, now: datetime, s: BackoffSettings
+) -> PairState:
+    """The pair's state after one collection. `outcome`: "ok" | "partial" | "failed";
+    only `error_class == "auth_failed"` counts (timeouts, `no_credentials`, … never do)."""
+    if outcome != "failed":
+        return PairState(0, None)
+    if error_class != "auth_failed":
+        return PairState(state.auth_failures, state.backoff_until)
+    n = min(state.auth_failures + 1, 32767)
+    if not s.enabled:
+        return PairState(n, None)
+    length = backoff_length(n, s)
+    return PairState(n, now + timedelta(seconds=length) if length else None)
+
+
+def global_pause(failed_targets: int, s: BackoffSettings) -> bool:
+    """One credential failing on more devices than `targets` within the window."""
+    return s.enabled and failed_targets > s.targets
+
+
+def paused_message(source_label: str, until: datetime | None, now: datetime) -> str:
+    """ "HTTP authentication failed — paused 1 h to avoid locking the account"."""
+    if until is None:
+        return f"{source_label} authentication failed"
+    secs = max(0, int((until - now).total_seconds()))
+    if secs >= 3600:
+        span = f"{round(secs / 3600, 1):g} h"
+    elif secs >= 60:
+        span = f"{secs // 60} min"
+    else:
+        span = f"{secs} s"
+    return f"{source_label} authentication failed — paused {span} to avoid locking the account"
+
+
+def fingerprint(der: bytes) -> str:
+    return hashlib.sha256(der).hexdigest()
+
+
+def pem_to_der(pem: str) -> bytes:
+    body = "".join(
+        line for line in pem.strip().splitlines() if line and not line.startswith("-----")
+    )
+    return base64.b64decode(body)

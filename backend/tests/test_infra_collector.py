@@ -464,6 +464,9 @@ async def test_http_collection_failure_and_detached(
     coll: InfraCollector,
 ) -> None:
     appliance.reset()
+    # [F0-08] members read unknown only while per-device alert grouping is not in effect
+    # (with grouping: down, one grouped message — tests/test_infra_backoff.py)
+    await admin.put("/api/settings", json={"alert_grouping_enabled": False})
     d = await make_device(admin, host="127.0.0.1")
     b = (
         await admin.post(

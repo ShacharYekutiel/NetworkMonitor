@@ -81,7 +81,7 @@ class Resolution:
     def source(self) -> str:
         """`device` | `group` | the kind's fallback source (`default` / `none`)."""
         if self.node is None:
-            return KINDS[self.kind].fallback
+            return ALL_KINDS[self.kind].fallback
         return self.node.type
 
     @property
@@ -108,6 +108,9 @@ class KindSpec:
     # profile data -> the node column value of a manual copy (re-encrypted for the node)
     to_node: Callable[[Any, int, str, int], Any]
     unreadable: Callable[[Any, int, str], bool]
+    # [infra-F0] F0-08: the manual data lives in `node_credentials` (no node column); such a
+    # kind is in NODE_KINDS, not KINDS, so every reader of the node columns is unchanged
+    node_table: bool = False
 
 
 # ---------------------------------------------------------------- snmp
@@ -261,8 +264,60 @@ KINDS: dict[str, KindSpec] = {
 }
 
 
+# ---------------------------------------------------------------- [infra-F0] node-table kinds
+def _http_api_model() -> type[BaseModel]:
+    from netmon.infra.credentials import HttpApiIn
+
+    return HttpApiIn
+
+
+def _http_api_prepare(
+    incoming: Any, stored: Any, profile_id: int | None, secret_key: str, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    from netmon.infra import credentials as cr
+
+    plain = cr.open_data(stored, cr.profile_owner(profile_id))[0] if stored else None
+    return cr.prepare(incoming, plain, loc)
+
+
+def _http_api_effective(res: Resolution) -> Any:
+    """Plaintext data (secrets included: for the resolver / tests only) or None."""
+    from netmon.infra import credentials as cr
+
+    if res.mode == "profile":
+        return cr.open_data(res.stored, cr.profile_owner(res.profile_id))[0] if res.stored else None
+    if res.mode == "manual" and isinstance(res.stored, dict):
+        return cr.open_data(res.stored.get("data"), cr.node_owner(res.stored.get("row_id")))[0]
+    return None
+
+
+def _http_api_spec() -> KindSpec:
+    from netmon.infra import credentials as cr
+
+    return KindSpec(
+        kind="http_api",
+        column="",
+        fallback="none",
+        input_model=_http_api_model,
+        prepare=_http_api_prepare,
+        store=lambda pending, pid: cr.seal(pending, cr.profile_owner(pid)),
+        strip=lambda pending: secretbox.strip_fields(pending, cr.HTTP_API_FIELDS),
+        out=lambda stored, pid: cr.out(stored, cr.profile_owner(pid)),
+        audit_view=lambda stored, pid: cr.audit_view(stored, cr.profile_owner(pid)),
+        effective=_http_api_effective,
+        # plaintext: the node row is sealed once its id (part of the AAD) is known
+        to_node=lambda data, pid, _t, _n: cr.open_data(data, cr.profile_owner(pid))[0],
+        unreadable=lambda stored, pid, _k: cr.open_data(stored, cr.profile_owner(pid))[1],
+        node_table=True,
+    )
+
+
+NODE_KINDS: dict[str, KindSpec] = {"http_api": _http_api_spec()}
+ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
+
+
 def spec(kind: str) -> KindSpec:
-    return KINDS[kind]
+    return ALL_KINDS[kind]
 
 
 # ====================================================================== pure: resolution
@@ -272,7 +327,7 @@ def resolve(kind: str, chain: Iterable[ChainNode], profiles: Mapping[int, Profil
     node's own column is then dormant), else manual data, else go to the parent. Nothing
     found -> the kind's fallback. A repeated node (a cycle) or more than 1 + MAX_GROUP_DEPTH
     nodes end the walk."""
-    if kind not in KINDS:
+    if kind not in ALL_KINDS:
         raise KeyError(kind)
     seen: set[tuple[str, int]] = set()
     for i, node in enumerate(chain):
@@ -294,7 +349,7 @@ def resolve(kind: str, chain: Iterable[ChainNode], profiles: Mapping[int, Profil
 def effective(res: Resolution) -> Any:
     """The value consumers use: SNMP a plaintext credential object (built-in default as the
     fallback), SSH the stored [3] object or None."""
-    return KINDS[res.kind].effective(res)
+    return ALL_KINDS[res.kind].effective(res)
 
 
 def origin(kind: str, chain: list[ChainNode], profiles: Mapping[int, Profile]) -> dict[str, Any]:
@@ -305,7 +360,7 @@ def origin(kind: str, chain: list[ChainNode], profiles: Mapping[int, Profile]) -
 
 def origin_of(res: Resolution, first: ChainNode | None) -> dict[str, Any]:
     out: dict[str, Any] = {
-        "source": KINDS[res.kind].fallback,
+        "source": ALL_KINDS[res.kind].fallback,
         "group_id": None,
         "group_name": None,
         "mode": res.mode,
@@ -443,7 +498,10 @@ async def db_chain(
 ) -> tuple[list[ChainNode], dict[int, Profile]]:
     """The chain from the database: the device (id, its stored column value) when given,
     then `group_id` and its ancestors (at most MAX_GROUP_DEPTH), each with its assignment.
-    Two queries at most (the chain, the referenced profiles)."""
+    Two queries at most (the chain, the referenced profiles). [infra-F0] A node-table kind
+    reads its manual data from `node_credentials` (`creds` = {"row_id", "data"})."""
+    if ALL_KINDS[kind].node_table:
+        return await _db_chain_node_table(session, kind, group_id, device)
     col = KINDS[kind].column
     nodes: list[ChainNode] = []
     params: dict[str, Any] = {"gid": group_id, "kind": kind, "did": device[0] if device else None}
@@ -485,11 +543,57 @@ async def db_chain(
     return nodes, profiles
 
 
+async def _db_chain_node_table(
+    session: AsyncSession, kind: str, group_id: int | None, device: tuple[int, Any] | None
+) -> tuple[list[ChainNode], dict[int, Profile]]:
+    """[infra-F0] `db_chain` of a node-table kind (manual rows in `node_credentials`)."""
+    rows = (
+        await session.execute(
+            text(
+                f"""
+                WITH RECURSIVE chain(id, parent_id, name, depth) AS (
+                    SELECT id, parent_id, name, 0 FROM groups WHERE id = :gid
+                    UNION ALL
+                    SELECT g.id, g.parent_id, g.name, c.depth + 1
+                    FROM groups g JOIN chain c ON g.id = c.parent_id
+                    WHERE c.depth < {MAX_GROUP_DEPTH - 1}
+                )
+                SELECT 'device' AS type, CAST(:did AS integer) AS id, NULL AS name,
+                       n.id AS row_id, n.data, a.profile_id, -1 AS depth
+                FROM (SELECT 1) one
+                LEFT JOIN connection_profile_assignments a
+                       ON a.device_id = CAST(:did AS integer) AND a.kind = :kind
+                LEFT JOIN node_credentials n
+                       ON n.device_id = CAST(:did AS integer) AND n.kind = :kind
+                WHERE CAST(:did AS integer) IS NOT NULL
+                UNION ALL
+                SELECT 'group', c.id, c.name, n.id, n.data, a.profile_id, c.depth FROM chain c
+                LEFT JOIN connection_profile_assignments a
+                       ON a.group_id = c.id AND a.kind = :kind
+                LEFT JOIN node_credentials n ON n.group_id = c.id AND n.kind = :kind
+                ORDER BY depth
+                """  # noqa: S608 - no user text in the statement
+            ),
+            {"gid": group_id, "kind": kind, "did": device[0] if device else None},
+        )
+    ).all()
+    nodes: list[ChainNode] = []
+    for r in rows:
+        creds = {"row_id": int(r.row_id), "data": r.data} if r.row_id is not None else None
+        nodes.append(ChainNode(r.type, int(r.id), creds, r.profile_id, r.name))
+    pids = {n.profile_id for n in nodes if n.profile_id is not None}
+    profiles = await load_profiles(session, pids) if pids else {}
+    return nodes, profiles
+
+
 async def resolve_device(session: AsyncSession, kind: str, device: Any) -> Resolution:
     """`device`: an ORM Device (or any object with id, group_id and the kind's column)."""
-    col = KINDS[kind].column
+    col = ALL_KINDS[kind].column
     chain, profiles = await db_chain(
-        session, kind, device.group_id, (int(device.id), getattr(device, col, None))
+        session,
+        kind,
+        device.group_id,
+        (int(device.id), getattr(device, col, None) if col else None),
     )
     return resolve(kind, chain, profiles)
 
@@ -840,7 +944,7 @@ async def lock_discovery_ids(
 def copy_value(kind: str, profile: Profile, node_type: str, node_id: int, secret_key: str) -> Any:
     """The node column value of a manual copy of `profile` (secrets re-encrypted for the
     node). Raises ValueError when a secret of the profile cannot be decrypted."""
-    sp = KINDS[kind]
+    sp = ALL_KINDS[kind]
     if sp.unreadable(profile.data, profile.id, secret_key):
         raise ValueError("unreadable")
     return sp.to_node(profile.data, profile.id, node_type, node_id)
@@ -851,7 +955,7 @@ def profile_out(p: Any, usage_counts: Mapping[str, int] | None = None) -> dict[s
     """api.md `ConnectionProfile` (secrets never returned)."""
     from netmon.services.serialize import iso
 
-    sp = KINDS.get(p.kind)
+    sp = ALL_KINDS.get(p.kind)
     return {
         "id": p.id,
         "kind": p.kind,
@@ -874,7 +978,7 @@ def validate_credentials(kind: str, raw: Any, loc: tuple[str, ...]) -> Any:
 
     from netmon.api.errors import ApiError
 
-    model = KINDS[kind].input_model()
+    model = ALL_KINDS[kind].input_model()
     if not isinstance(raw, dict):
         raise ApiError(
             422,

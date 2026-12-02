@@ -31,6 +31,10 @@ SETTINGS_FIELDS: dict[str, list[tuple[str, bytes]]] = {
 }
 
 
+# [infra-F0] node-table credential kinds -> their secret fields (netmon.infra.credentials)
+NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {"http_api": ("password", "token")}
+
+
 class RekeyError(RuntimeError):
     pass
 
@@ -105,6 +109,9 @@ def rekey_all(conn: Any, old: str, new: str) -> int:
             if r.kind == "snmp":
                 owner = secretbox.conn_profile_owner(r.id)
                 v = _box(old, new, r.data, secretbox.SNMP_FIELDS, owner)
+            elif r.kind in NODE_TABLE_FIELDS:  # [infra-F0] http_api (owner conn_profile:<id>)
+                owner = secretbox.conn_profile_owner(r.id)
+                v = _box(old, new, r.data, NODE_TABLE_FIELDS[r.kind], owner)
             else:
                 pairs = [(f"{f}_enc", f"ssh.{f}".encode()) for f in SSH_FIELDS]
                 v = _fields(old, new, r.data, pairs, f"conn_profile:{r.id}:ssh")
@@ -114,6 +121,15 @@ def rekey_all(conn: Any, old: str, new: str) -> int:
                     v,
                     i=r.id,
                 )
+    # [infra-F0] manual credentials of the node-table kinds (owner node_credential:<id>)
+    if conn.execute(text("SELECT to_regclass('public.node_credentials') IS NOT NULL")).scalar():
+        for r in conn.execute(text("SELECT id, kind, data FROM node_credentials")).all():
+            fields = NODE_TABLE_FIELDS.get(r.kind)
+            if not fields:
+                continue
+            v = _box(old, new, r.data, fields, f"node_credential:{r.id}")
+            if v is not None:
+                upd("UPDATE node_credentials SET data = CAST(:v AS jsonb) WHERE id = :i", v, i=r.id)
     ssh_pairs = [(f"{f}_enc", f"ssh.{f}".encode()) for f in SSH_FIELDS]
     for r in conn.execute(text("SELECT id, options FROM discovery_profiles")).all():
         owner = secretbox.profile_owner(r.id)

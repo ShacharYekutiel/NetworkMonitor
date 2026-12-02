@@ -271,6 +271,9 @@ class InfraCollector:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._probe_due: dict[int, float] = {}  # binding -> next version probe
+        # [F0-08] resolved credentials per (device, source), until the next plan reload or a
+        # credential change: (handle or None, credential ref or None)
+        self._creds: dict[tuple[int, str], Any] = {}
         self.lag_s: deque[float] = deque(maxlen=LAG_SAMPLES)
         self.jobs_run = 0
         self.queries_run = 0
@@ -456,6 +459,7 @@ class InfraCollector:
                 for u in plan_binding(b, live, plan.devices[b.device_id]):
                     plan.units[u.key] = u
         self.plan = plan
+        self._creds.clear()  # [F0-08] re-resolved at the next job
         now = self.clock()
         due = {key: self._due.get(key, now) for key in plan.units}
         interval = float(self.settings.get("infra_version_probe_interval_s") or 86_400)
@@ -658,7 +662,81 @@ class InfraCollector:
         return bool(events)
 
     # ---------------------------------------------------------------- one job
-    def build_job(self, gk: tuple[int, str], units: list[Unit]) -> CollectJob:
+    def credentials_changed(self) -> None:
+        """[F0-08] A credential, an assignment or a back-off changed: resolve again."""
+        self._creds.clear()
+
+    def run_device_soon(self, device_id: int, source: str) -> None:
+        """[F0-08] "Retry now": the (device, source)'s queries are due at once."""
+        if not self.running:
+            return
+        now = self.clock()
+        for key, u in self.plan.units.items():
+            if u.device_id == device_id and u.source == source:
+                self._due[key] = now
+                heapq.heappush(self._heap, (now, key))
+        self._wake.set()
+
+    async def resolve_credential(self, gk: tuple[int, str]) -> Any:
+        """[F0-08] The ONE place a job's credential is decided (`credentials.resolve_device`):
+        a `CredentialHandle` (never a secret) or None. A later remote collector receives the
+        per-job secret for this handle instead of the key."""
+        from netmon.infra import credentials as cr
+
+        if gk in self._creds:
+            return self._creds[gk]
+        kind = cr.SOURCE_KIND.get(gk[1])
+        handle = None
+        if kind is not None:
+            from netmon.models import Device
+
+            async with self.rt.sessionmaker() as session:
+                d = await session.get(Device, gk[0])
+                if d is not None:
+                    handle = (await cr.resolve_device(session, d, kind)).handle
+        self._creds[gk] = handle
+        return handle
+
+    async def open_credential(self, handle: Any) -> Any:
+        """The secret of `handle` for a session (in this process; never logged)."""
+        from netmon.infra import credentials as cr
+
+        async with self.rt.sessionmaker() as session:
+            return await cr.open_handle(session, handle)
+
+    async def _blocked(self, gk: tuple[int, str], handle: Any) -> CollectResult | None:
+        """[F0-08] While the pair or its credential is paused (authentication back-off), no
+        collection is attempted: a failed result says why (not counted as a new failure)."""
+        from datetime import UTC, datetime
+
+        from netmon.infra import backoff
+        from netmon.infra import credentials as cr
+        from netmon.infra.bindings.service import SOURCE_LABELS
+        from netmon.infra.collector.interface import CollectError
+
+        if handle is None:
+            return None
+        now = datetime.now(UTC)
+        async with self.rt.sessionmaker() as session:
+            s = await backoff.settings(session)
+            block = await backoff.blocked(session, gk[0], gk[1], handle.ref, now, s.enabled)
+        if block is None:
+            return None
+        msg = cr.paused_message(SOURCE_LABELS.get(gk[1], gk[1]), block.until, now)
+        ts = utc_iso()
+        return CollectResult(
+            CollectJob.new_id(),
+            gk[1],
+            gk[0],
+            ts,
+            ts,
+            "failed",
+            error=CollectError("auth", "auth_failed", msg),
+        )
+
+    def build_job(
+        self, gk: tuple[int, str], units: list[Unit], credential: Any = None
+    ) -> CollectJob:
         device = self.plan.devices[gk[0]]
         queries = [u.query for u in units]
         deadline = min(JOB_DEADLINE_MAX_S, sum(q.timeout_s for q in queries) + 5.0)
@@ -668,7 +746,7 @@ class InfraCollector:
             device=device,
             binding_ids=sorted({u.binding_id for u in units if u.binding_id}),
             queries=queries,
-            credential=None,  # F0-08: the device's effective credential of this source
+            credential=credential,  # F0-08: the resolver's handle (never a secret)
             deadline_s=deadline,
             previous_facts=None,
         )
@@ -696,10 +774,14 @@ class InfraCollector:
         if not to_run:
             ts = utc_iso()
             return CollectResult(CollectJob.new_id(), gk[1], gk[0], ts, ts, "ok", results=cached)
-        job = self.build_job(gk, to_run)
+        handle = await self.resolve_credential(gk)
+        blocked = await self._blocked(gk, handle)
+        if blocked is not None:
+            return blocked
+        job = self.build_job(gk, to_run, handle)
         # the job crosses the interface as plain data (as it will to a remote collector)
         job = CollectJob.from_dict(dataclasses.asdict(job))
-        result = await self.pool.run_job(job, self.exec_ctx())
+        result = await self.pool.run_job(job, self.exec_ctx(), self.open_credential)
         result = CollectResult.from_dict(dataclasses.asdict(result))
         self.jobs_run += 1
         self.queries_run += len(job.queries)
@@ -729,7 +811,9 @@ class InfraCollector:
         if sid is not None:
             targets.append(Target(sid, "status", None))
         version_text = next((u.version_text for u in units if u.version_text), None)
-        await self.writer.put(WriteItem(result, targets, None, version_text))
+        handle = self._creds.get(gk)
+        ref = handle.ref if handle is not None else None
+        await self.writer.put(WriteItem(result, targets, ref, version_text))
 
     # ---------------------------------------------------------------- reads
     def query_status(self, binding_id: int) -> dict[str, dict[str, Any]]:
