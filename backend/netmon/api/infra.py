@@ -1,6 +1,7 @@
 """[infra-F0] F0-08 endpoints (api.md § [infra-F0] Endpoints): node credentials of the node-table
 kinds (`http_api`) on groups and devices, the collection state of a device and "retry now".
-Every route answers `409 feature_disabled` while every infra area toggle is OFF."""
+Every route answers `409 feature_disabled` while every infra area toggle is OFF, except F0-09's
+`GET /api/infra/load` (admin, available whatever the toggles)."""
 
 from __future__ import annotations
 
@@ -339,3 +340,15 @@ async def retry(device_id: int, source: str, _: Admin, rt: RT, session: DB, ctx:
         coll.credentials_changed()
         coll.run_device_soon(device_id, source)
     return Response(status_code=202)
+
+
+# ---------------------------------------------------------------- F0-09 monitoring load
+@router.get("/api/infra/load")
+async def infra_load(_: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    """`InfraLoad` — available whatever the toggles (it measures every sensor's lag)."""
+    monitor = getattr(rt, "infra_load", None)
+    if monitor is None:  # not started (cannot happen in a running server)
+        from netmon.infra.load import LoadMonitor
+
+        monitor = LoadMonitor(rt)
+    return await monitor.load_out(session)

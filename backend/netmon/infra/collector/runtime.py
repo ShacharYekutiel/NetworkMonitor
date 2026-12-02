@@ -257,6 +257,9 @@ class InfraCollector:
     def __init__(self, rt: Any, clock: Callable[[], float] = time.monotonic) -> None:
         self.rt = rt
         self.clock = clock
+        # [F0-09] only real time is a measurement of this server's load: a collector driven
+        # by a test clock does not feed `rt.infra_load`
+        self.report_load = clock is time.monotonic
         self.settings: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
         self.pool = SessionPool(int(self.settings["infra_sessions_per_target"]))
         self.cache = ResultCache(clock)
@@ -518,6 +521,30 @@ class InfraCollector:
             return STRETCH_FACTOR.get(state, 1)
         return 1
 
+    def stretched(self) -> dict[int, int]:
+        """[F0-09] sensor id -> the interval it is collected at now, for every binding sensor
+        whose query is stretched (`Sensor.stretched_interval_s`); empty while the load is ok."""
+        out: dict[int, int] = {}
+        for u in self.plan.units.values():
+            factor = self._stretch(u)
+            if factor > 1:
+                for t in u.targets:
+                    out[t.sensor_id] = u.interval_s * factor
+        return out
+
+    def load_changed(self) -> None:
+        """[F0-09] The load eased: a stretched query does not wait out its long interval; it
+        is due at most one (now shorter) interval from now."""
+        now = self.clock()
+        for key, u in self.plan.units.items():
+            if u.priority_class not in STRETCH_CLASSES:
+                continue
+            nxt = now + u.interval_s * self._stretch(u)
+            if self._due.get(key, now) > nxt:
+                self._due[key] = nxt
+                heapq.heappush(self._heap, (nxt, key))
+        self._wake.set()
+
     def due_groups(
         self, now: float | None = None
     ) -> list[tuple[tuple[int, str], list[Unit], float]]:
@@ -755,6 +782,9 @@ class InfraCollector:
         async with self._sem:
             started = self.clock()
             self.lag_s.append(max(0.0, started - due))
+            load = getattr(self.rt, "infra_load", None)
+            if load is not None and self.report_load:  # [F0-09] one run per sensor served
+                load.observe_many([t.sensor_id for u in units for t in u.targets], started - due)
             try:
                 result = await self.flight.run(gk, lambda: self._collect(gk, units))
             except Exception:  # noqa: BLE001 - a job never kills the collector

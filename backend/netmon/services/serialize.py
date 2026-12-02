@@ -362,6 +362,13 @@ def _binding_ref(s: Any) -> dict[str, Any] | None:
     return sensor_binding_ref(s.config, getattr(s, "origin", None))
 
 
+def _stretched(s: Any) -> int | None:
+    """[infra-F0] F0-09 `Sensor.stretched_interval_s` (null unless the load stretched it)."""
+    from netmon.infra.load import stretched_interval_s
+
+    return stretched_interval_s(s.id)
+
+
 def _primary_channel(s: Any, tdef: Any) -> str:
     """The type's primary channel; [infra-F0] a binding-only type has no fixed channels: its
     primary is the snapshot's, stored as the sensor's first channel row."""
@@ -399,7 +406,7 @@ def sensor_out(
         # [infra-F0] binding sensors only (a network sensor's object is unchanged): the binding
         # it belongs to (filled by F0-07a) and the interval used while degraded (F0-09)
         **(
-            {"binding": _binding_ref(s), "stretched_interval_s": None}
+            {"binding": _binding_ref(s), "stretched_interval_s": _stretched(s)}
             if tdef is not None and tdef.binding_only
             else {}
         ),

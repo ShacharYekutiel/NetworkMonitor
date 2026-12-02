@@ -8,6 +8,7 @@ import heapq
 import logging
 import random
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import select
@@ -169,7 +170,9 @@ class Scheduler:
                     log.debug("Sensor %s still running; skipping this run", sid)
                     continue
                 self._running.add(sid)
-                task = asyncio.create_task(self._run_one(sid))
+                # [infra-F0] F0-09: the scheduled start as a wall-clock time (lag observation)
+                scheduled_at = datetime.now(UTC) - timedelta(seconds=self._loop_time() - when)
+                task = asyncio.create_task(self._run_one(sid, scheduled_at=scheduled_at))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
             timeout = None
@@ -178,7 +181,23 @@ class Scheduler:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
 
-    async def _run_one(self, sensor_id: int, remove_on_pause: bool = True) -> None:
+    def _observe_lag(
+        self, sensor_id: int, scheduled_at: datetime, started_at: datetime, values: dict
+    ) -> None:
+        """[infra-F0] F0-09: lag = actual start (after the concurrency slot) − scheduled start,
+        handed to the in-memory load monitor; observation only, never changes the run."""
+        load = getattr(self.rt, "infra_load", None)
+        if load is None:
+            return
+        try:
+            rows = sum(1 for v in (values or {}).values() if v is not None)
+            load.observe(sensor_id, (started_at - scheduled_at).total_seconds(), rows)
+        except Exception:  # noqa: BLE001 - a measurement never breaks a check
+            log.debug("Lag observation failed", exc_info=True)
+
+    async def _run_one(
+        self, sensor_id: int, remove_on_pause: bool = True, scheduled_at: datetime | None = None
+    ) -> None:
         try:
             async with self.rt.sessionmaker() as session:
                 sensor = await session.get(Sensor, sensor_id)
@@ -195,6 +214,8 @@ class Scheduler:
                     return
                 ctx = await build_context(session, sensor, device)
             raw, duration, checked_at = await execute_check(ctx, self.rt.semaphore)
+            if scheduled_at is not None:
+                self._observe_lag(sensor_id, scheduled_at, checked_at, raw.values)
             await persist(self.rt, sensor_id, raw, duration, checked_at)
         except asyncio.CancelledError:
             raise

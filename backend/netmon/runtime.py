@@ -99,6 +99,7 @@ class Runtime:
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
+        self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -284,6 +285,11 @@ class Runtime:
 
         self.ai_features = AiFeatures(self)
         self.features.register(self.ai_features)
+        # [infra-F0] F0-09 lag / load measurement (in memory; runs whatever the toggles)
+        from netmon.infra.load import LoadMonitor
+
+        self.infra_load = LoadMonitor(self)
+        self.features.register(self.infra_load)
         if run_poller:  # [infra-F0] binding sensors' collector (runs while an infra area is ON)
             from netmon.infra.collector.runtime import InfraCollector
 
