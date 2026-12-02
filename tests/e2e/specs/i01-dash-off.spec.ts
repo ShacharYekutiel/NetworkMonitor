@@ -253,7 +253,18 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
         await p.getByRole('button', { name: tr('kiosk.add', {}, lang) }).click();
         await expect(p.getByRole('dialog')).toBeVisible();
       }
-      expect(await bodyDump(now, [], '[role=dialog]'), `${lang}: kiosk screen form as 1.8.0`).toEqual(await bodyDump(today, [], '[role=dialog]'));
+      // the form fills its defaults in an effect after the first paint: compare once both have settled
+      let fa: string[] = [];
+      let fb: string[] = [];
+      await expect
+        .poll(async () => {
+          fa = await bodyDump(today, [], '[role=dialog]');
+          fb = await bodyDump(now, [], '[role=dialog]');
+          return JSON.stringify(fa) === JSON.stringify(fb);
+        }, { timeout: 10_000 })
+        .toBe(true)
+        .catch(() => undefined);
+      expect(fb, `${lang}: kiosk screen form as 1.8.0`).toEqual(fa);
       await today.context().close();
       await now.context().close();
     }
