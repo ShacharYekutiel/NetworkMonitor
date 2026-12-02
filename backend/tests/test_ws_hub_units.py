@@ -284,3 +284,17 @@ async def test_raw_frames_and_unregister() -> None:
     await hub.unregister(c)
     assert c.task is not None and c.task.done()
     c.send(make_message("pong", {}))  # after unregister: ignored, no error
+
+
+async def test_resync_counts_every_frame_dropped_since_the_last_one() -> None:
+    hub = Hub()
+    hub.queue_max = 100
+    ws = FakeWS()
+    c = hub.register(ws)
+    for i in range(1000):  # ten overflows before the sender runs
+        hub.broadcast("sensor.update", upd(i))
+    await drained(hub)
+    resyncs = [m for m in ws.sent if m["type"] == "resync"]
+    assert len(resyncs) == 1 and c.resyncs == 1
+    delivered = [m for m in ws.sent if m["type"] == "sensor.update"]
+    assert resyncs[0]["data"]["dropped"] == 1000 - len(delivered) == c.dropped

@@ -126,6 +126,7 @@ class _Client:
         self.outbox: deque[_Slot] = deque()
         self.index: dict[tuple[str, Any], _Slot] = {}  # waiting coalescable frames
         self.resync_queued = False
+        self._resync_dropped = 0
         self.task: asyncio.Task[None] | None = None
         self.topics: set[str] = set()  # [2b-3] live views (syslog, trap); per socket
         self.closed = False
@@ -172,9 +173,13 @@ class _Client:
         dropped = before - len(kept) - (1 if self.resync_queued else 0)
         self.outbox = kept
         self.index.clear()
-        self.outbox.append(_Slot(Frame(RESYNC, {"reason": "overflow", "dropped": dropped})))
         if not self.resync_queued:
             self.resyncs += 1
+            self._resync_dropped = 0
+        self._resync_dropped += dropped  # since the last resync that was sent
+        self.outbox.append(
+            _Slot(Frame(RESYNC, {"reason": "overflow", "dropped": self._resync_dropped}))
+        )
         self.resync_queued = True
         self.dropped += dropped
         now = time.monotonic()
