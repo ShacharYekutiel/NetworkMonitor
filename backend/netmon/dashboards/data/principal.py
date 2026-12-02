@@ -21,18 +21,22 @@ class Principal:
     screen_id: int | None = None
     scope_group_id: int | None = None  # kiosk: NULL = everything
     show_addresses: bool = True
+    language: str = "en"  # kiosk: the screen's language (labels of the home map)
 
     @staticmethod
     def for_user(user: Any) -> Principal:
         return Principal("user", user_id=user.id, is_admin=user.role == "admin")
 
     @staticmethod
-    def for_kiosk(screen_id: int, scope_group_id: int | None, show_addresses: bool) -> Principal:
+    def for_kiosk(
+        screen_id: int, scope_group_id: int | None, show_addresses: bool, language: str = "en"
+    ) -> Principal:
         return Principal(
             "kiosk",
             screen_id=screen_id,
             scope_group_id=scope_group_id,
             show_addresses=show_addresses,
+            language=language,
         )
 
     @property

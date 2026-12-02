@@ -67,6 +67,15 @@ class DashboardDataRequest(_In):
     pages: dict[str, PageIn] = Field(default_factory=dict)
 
 
+class DashboardPreviewRequest(_In):
+    """`POST /api/dashboards/data-preview`: an unsaved definition (validated like PUT)."""
+
+    definition: Any
+    variables: dict[str, StrictInt] = Field(default_factory=dict)
+    widgets: list[str] | None = Field(default=None, max_length=500)
+    pages: dict[str, PageIn] = Field(default_factory=dict)
+
+
 DashKind = Literal["all", "personal", "team", "shared", "builtin"]
 
 

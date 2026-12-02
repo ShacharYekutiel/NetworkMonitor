@@ -66,8 +66,17 @@ async def _fixture(rt: Runtime, admin: httpx.AsyncClient) -> Labels:
     return lb
 
 
+# Additive `Sensor` keys of [infra-F0] (api.md § [infra-F0] Type changes): they arrive with task
+# F0-M independently of this refactor, so they are not part of the golden.
+F0_SENSOR_KEYS = ("binding", "stretched_interval_s")
+
+
 def _norm(body: dict[str, Any], lb: Labels) -> dict[str, Any]:
     out = normalise(body, lb)
+    for part in ("problem_sensors", "acknowledged_sensors"):
+        for s in out[part]:
+            for key in F0_SENSOR_KEYS:
+                s.pop(key, None)
     windows = lb.by_kind.get("window", {})
     out["maintenance"]["active_window_ids"] = [
         windows.get(i, f"window:?{i}") for i in body["maintenance"]["active_window_ids"]

@@ -26,6 +26,7 @@ from netmon.schemas.dashboards import (
     DashboardDataRequest,
     DashboardDuplicate,
     DashboardPatch,
+    DashboardPreviewRequest,
     DashboardPut,
     DashKind,
     OwnerIn,
@@ -511,6 +512,37 @@ async def get_revision(dashboard_id: int, number: int, user: Viewer, session: DB
 
 
 # ---------------------------------------------------------------- batch data
+@router.post("/api/dashboards/data-preview")
+async def dashboard_data_preview(
+    body: DashboardPreviewRequest, user: Viewer, session: DB, rt: RT
+) -> dict[str, Any]:
+    """The editor's live preview of an unsaved definition: validated like PUT (422), computed
+    with the caller's principal, never cached (`dashboard_id` / `revision` null)."""
+    from netmon.dashboards.data import engine
+    from netmon.dashboards.data.principal import Principal
+
+    limits = await store.load_limits(session)
+    definition = _definition(body.definition, limits)
+    ids = {w["id"] for w in definition["widgets"]}
+    for key in body.pages:
+        if key not in ids:
+            raise _invalid(("body", "pages", key), "not a widget of this definition")
+    principal = Principal.for_user(user)
+    await session.rollback()  # the engine uses its own sessions; release this connection
+    return await engine.compute(
+        rt,
+        dashboard_id=None,
+        revision=None,
+        definition=definition,
+        principal=principal,
+        limits=limits,
+        variables=body.variables,
+        widget_ids=body.widgets,
+        pages={k: v.model_dump() for k, v in body.pages.items()},
+        use_cache=False,
+    )
+
+
 @router.post("/api/dashboards/{dashboard_id}/data")
 async def dashboard_data(
     dashboard_id: int, body: DashboardDataRequest, user: Viewer, session: DB, rt: RT

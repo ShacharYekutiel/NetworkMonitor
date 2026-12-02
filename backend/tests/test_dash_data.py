@@ -404,8 +404,8 @@ async def test_variables(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
     }
     w = out["widgets"]
     assert w["byimp"]["state"] == "misconfigured" and w["byimp"]["reason"] == "variable_unset"
-    # group_tiles always carries its own payload (never client_source): task D1-B5
-    assert w["tiles"]["state"] == "error" and w["tiles"]["data"] is None
+    # group_tiles always carries its own payload (never client_source)
+    assert w["tiles"]["state"] == "ok" and list(w["tiles"]["data"]) == ["group_tiles"]
     assert w["bydev"]["state"] == "misconfigured" and w["bydev"]["reason"] == "variable_unset"
     assert w["bydev"]["reason_detail"] == "dev"
     assert [i["name"] for i in w["bygrp"]["data"]["items"]] == ["sw-1", "sw-2"]

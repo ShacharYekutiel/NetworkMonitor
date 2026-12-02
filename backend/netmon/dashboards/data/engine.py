@@ -85,6 +85,17 @@ class WidgetCtx:
     page: dict[str, Any] | None = None
     allowed_groups: set[int] | None = None
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # shared by the widgets of one call: computations several widgets need (one home-page
+    # build per scope, ...) run once; values are asyncio tasks
+    memo: dict[Any, Any] = field(default_factory=dict)
+
+    def once(self, key: Any, make: Callable[[], Awaitable[Any]]) -> Awaitable[Any]:
+        """The shared computation `key` of this call (started by the first widget asking)."""
+        task = self.memo.get(key)
+        if task is None:
+            task = asyncio.ensure_future(make())
+            self.memo[key] = task
+        return asyncio.shield(task)
 
     def session(self) -> Any:
         return self.rt.sessionmaker()
@@ -116,14 +127,10 @@ class WidgetCtx:
 
 
 def _registry() -> dict[str, WidgetFn]:
-    from netmon.dashboards.data import builtin, gauge, selector, value
+    from netmon.dashboards.data import builtin, chart, gauge, selector, table, top_n, value
 
     async def text_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
         return result("ok", data=None)
-
-    async def later(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
-        # table / chart / top_n arrive with task D1-B5
-        return result("error", reason="internal", detail="widget type not served yet")
 
     return {
         "value": value.value_widget,
@@ -132,9 +139,9 @@ def _registry() -> dict[str, WidgetFn]:
         "status_list": selector.status_list_widget,
         "text": text_widget,
         "builtin": builtin.builtin_widget,
-        "table": later,
-        "chart": later,
-        "top_n": later,
+        "table": table.table_widget,
+        "chart": chart.chart_widget,
+        "top_n": top_n.top_n_widget,
     }
 
 
@@ -151,9 +158,7 @@ def widget_fn(wtype: str) -> WidgetFn:
 @dataclass
 class DataCache:
     # key -> (expires at, result, orphan: computed after its call returned, not yet delivered)
-    entries: dict[tuple[Any, ...], tuple[float, dict[str, Any], bool]] = field(
-        default_factory=dict
-    )
+    entries: dict[tuple[Any, ...], tuple[float, dict[str, Any], bool]] = field(default_factory=dict)
     inflight: dict[tuple[Any, ...], asyncio.Task[dict[str, Any]]] = field(default_factory=dict)
     delivered: set[tuple[Any, ...]] = field(default_factory=set)  # cache off: already answered
 
@@ -242,6 +247,7 @@ async def compute(
     cache = cache_of(rt)
     ttl = float(limits["dashboards_cache_s"]) if use_cache and dashboard_id is not None else 0.0
     sem = asyncio.Semaphore(_pool_size(rt))
+    memo: dict[Any, Any] = {}
 
     results: dict[str, dict[str, Any]] = {}
     tasks: dict[str, asyncio.Task[dict[str, Any]]] = {}
@@ -266,7 +272,7 @@ async def compute(
             if running is not None and not running.done():
                 tasks[w["id"]] = running
                 continue
-        ctx = WidgetCtx(rt, inv, principal, resolved, limits, page, allowed)
+        ctx = WidgetCtx(rt, inv, principal, resolved, limits, page, allowed, memo=memo)
         task = asyncio.create_task(_run(ctx, w, sem))
         tasks[w["id"]] = task
         if dashboard_id is not None:
@@ -300,7 +306,8 @@ async def compute(
         "definition_changed": definition_changed,
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "variables": {
-            k: {"id": v["id"], "name": v["name"], "exists": v["exists"]} for k, v in resolved.items()
+            k: {"id": v["id"], "name": v["name"], "exists": v["exists"]}
+            for k, v in resolved.items()
         },
         "widgets": ordered,
         # not truncated to ws_subscription_max_ids: a longer list makes the socket overflow,
