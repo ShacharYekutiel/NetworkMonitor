@@ -40,6 +40,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import struct
 import ssl
 import sys
 import threading
@@ -210,6 +211,14 @@ def _guid(seed: str) -> bytes:
     return hashlib.md5(seed.encode()).digest()  # noqa: S324 - deterministic test GUID
 
 
+def group_sid(seed: str, rid: int | None = None) -> bytes:
+    """[teams-T] binary objectSid S-1-5-21-<3 sub-authorities from the seed>-<rid>."""
+    h = hashlib.sha256(seed.encode()).digest()
+    subs = [21] + [int.from_bytes(h[i:i + 4], "little") for i in (0, 4, 8)]
+    subs.append(rid if rid is not None else 1000 + int.from_bytes(h[12:14], "little"))
+    return bytes([1, len(subs)]) + (5).to_bytes(6, "big") + struct.pack("<" + "I" * len(subs), *subs)
+
+
 def load_directory(path: str | Path | dict) -> Directory:
     data = path if isinstance(path, dict) else yaml.safe_load(Path(path).read_text())
     domain = data["domain"]
@@ -259,6 +268,7 @@ def load_directory(path: str | Path | dict) -> Directory:
         e.set("sAMAccountName", [g.get("sam", g["name"])])
         e.set("distinguishedName", [dn])
         e.set("objectGUID", [_guid("group:" + g["name"])])
+        e.set("objectSid", [group_sid("group:" + g["name"], g.get("rid"))])  # [teams-T]
         e.set("groupType", ["-2147483646"])
         if g.get("description"):
             e.set("description", [g["description"]])

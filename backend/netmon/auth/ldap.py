@@ -22,6 +22,7 @@ from typing import Any
 
 from netmon.auth import ldap_pure
 from netmon.auth.ldap_config import LdapConfig
+from netmon.services import team_sync  # [teams-T]
 
 log = logging.getLogger("netmon.auth.ldap")
 
@@ -484,8 +485,10 @@ def authenticate_sync(
     deadline: float,
     last_good: _LastGood | None = None,
     now: Callable[[], datetime] | None = None,
+    teams: list[Any] | None = None,
 ) -> AuthOutcome:
-    """The full § 12.7 sequence (blocking; call in a thread)."""
+    """The full § 12.7 sequence (blocking; call in a thread). [teams-T] `teams` (feature
+    `user_teams` ON only): their membership is refreshed on this connection and deadline."""
     steps: list[Step] = []
     name = ldap_pure.parse_login(username, cfg.domain, cfg.netbios_domain)
     if name is None:
@@ -547,6 +550,8 @@ def authenticate_sync(
             steps.append(Step("groups", False, "not a member of the admin or viewer group", label))
             return AuthOutcome(False, "not_in_group", user=user, server=label, steps=steps)
         steps.append(Step("groups", True, f"role {role}", label))
+        if teams:  # [teams-T] never fails the sign-in
+            user.team_refresh = team_sync.refresh_ldap(svc, user.dn, teams, deadline)  # type: ignore[attr-defined]
         return AuthOutcome(True, None, role=role, user=user, server=label, steps=steps)
     finally:
         if ucon is not None:
@@ -561,6 +566,7 @@ def lookup_sync(
     deadline: float,
     last_good: _LastGood | None = None,
     now: Callable[[], datetime] | None = None,
+    teams: list[Any] | None = None,
 ) -> AuthOutcome:
     """[3] SSO (Kerberos): the § 12.7 sequence minus the user bind — the identity was already
     proven by the Kerberos ticket. Service bind, find by sAMAccountName, account state, groups
@@ -604,6 +610,8 @@ def lookup_sync(
             return AuthOutcome(False, "directory_unavailable", user=user, server=label, steps=steps)
         if role is None:
             return AuthOutcome(False, "not_in_group", user=user, server=label, steps=steps)
+        if teams:  # [teams-T] never fails the sign-in
+            user.team_refresh = team_sync.refresh_ldap(svc, user.dn, teams, deadline)  # type: ignore[attr-defined]
         return AuthOutcome(True, None, role=role, user=user, server=label, steps=steps)
     finally:
         if svc is not None:
@@ -793,7 +801,12 @@ class Directory:
             raise
 
     async def authenticate(
-        self, cfg: LdapConfig, username: str, password: str, now: datetime | None = None
+        self,
+        cfg: LdapConfig,
+        username: str,
+        password: str,
+        now: datetime | None = None,
+        teams: list[Any] | None = None,
     ) -> AuthOutcome:
         if password == "":
             return AuthOutcome(
@@ -809,7 +822,13 @@ class Directory:
             return await self._run(
                 cfg.budget_s,
                 lambda dl: authenticate_sync(
-                    cfg, username, password, dl, self.last_good, (lambda: now) if now else None
+                    cfg,
+                    username,
+                    password,
+                    dl,
+                    self.last_good,
+                    (lambda: now) if now else None,
+                    teams,
                 ),
             )
         except TimeoutError:
@@ -824,7 +843,13 @@ class Directory:
                 False, "directory_unavailable", steps=[Step("connect", False, _short(exc))]
             )
 
-    async def lookup(self, cfg: LdapConfig, sam: str, now: datetime | None = None) -> AuthOutcome:
+    async def lookup(
+        self,
+        cfg: LdapConfig,
+        sam: str,
+        now: datetime | None = None,
+        teams: list[Any] | None = None,
+    ) -> AuthOutcome:
         """[3] SSO: directory checks of an already authenticated account (no user bind)."""
         if cfg.bind_password_unreadable or not cfg.bind_password:
             return AuthOutcome(
@@ -836,7 +861,7 @@ class Directory:
             return await self._run(
                 cfg.budget_s,
                 lambda dl: lookup_sync(
-                    cfg, sam, dl, self.last_good, (lambda: now) if now else None
+                    cfg, sam, dl, self.last_good, (lambda: now) if now else None, teams
                 ),
             )
         except TimeoutError:

@@ -35,7 +35,10 @@ from netmon.schemas import (
     UserCreate,
     UserPatch,
 )
-from netmon.services import audit
+from netmon.services import (
+    audit,
+    team_sync,  # [teams-T]
+)
 from netmon.services import preferences as preferences_svc
 from netmon.services import security as security_svc
 from netmon.services import sessions as sessions_svc
@@ -232,9 +235,10 @@ async def _ldap_login(
         raise _LoginFailed("rate_limited", 429)
     if cfg.bind_password_unreadable:
         await _note_unreadable_password(rt)
+    teams = await team_sync.ldap_teams_for_login(rt, session, name.sam, rt.clock.now())
     await session.close()  # no DB connection is held while the directory answers
     outcome = await request.app.state.directory.authenticate(
-        cfg, username, password, now=rt.clock.now()
+        cfg, username, password, now=rt.clock.now(), teams=teams
     )
     if outcome.unavailable:
         raise _LoginFailed("directory_unavailable", 503)
@@ -357,6 +361,7 @@ async def _upsert_ldap_user(
             raise _LoginFailed("inactive")
         user.ldap_synced_at = now
         user.last_login_at = now
+    await team_sync.write_ldap(session, actor, user, du, now)  # [teams-T] same transaction
     await audit.record(
         session,
         actor,

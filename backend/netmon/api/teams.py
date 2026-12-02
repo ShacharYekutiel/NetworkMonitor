@@ -4,23 +4,24 @@ Feature `user_teams` (OFF by default): every route except `GET /api/teams/mine` 
 `409 feature_disabled` while OFF; `/mine` then answers `{"items": []}`. Admin only, except
 `/mine` (any signed-in user). Audit `team.*`; `config.changed` entity `team` to admins only.
 
-The LDAP group resolution at save (objectSid) and `POST /api/teams/{id}/directory-test` belong
-to task T-B3 (`services/team_sync.py`); until then an `ldap` team saves with `directory_sid`
-null and the test route is not served.
+[teams-T] T-B3: an `ldap` team's group is resolved at save (objectSid read; a DN that does not
+resolve saves with `directory_missing: true`; without a usable directory configuration nothing is
+known and the team saves unresolved). `POST /api/teams/{id}/directory-test` runs the login's
+nested test with the bind account (`services/team_sync.py`).
 """
 
 from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.models.teams import Team
-from netmon.schemas.teams import TeamCreate, TeamMembersPut, TeamPatch, TeamSource
-from netmon.services import audit
+from netmon.schemas.teams import DirectoryTestIn, TeamCreate, TeamMembersPut, TeamPatch, TeamSource
+from netmon.services import audit, team_sync
 from netmon.services import teams as svc
 from netmon.services.features import feature_disabled
 
@@ -86,13 +87,28 @@ async def list_teams(
     return {"items": await svc.teams_out(session, teams)}
 
 
+async def _resolve(request: Request, rt: RT, session: DB, t: Team) -> None:
+    """[teams-T] T-B3: read the group's objectSid when an LDAP team is saved."""
+    if t.source != "ldap" or not t.directory_ref:
+        return
+    res = await team_sync.resolve_on_save(request.app.state.directory, rt, session, t.directory_ref)
+    if not res["available"]:
+        return
+    t.directory_missing = not res["found"]
+    t.directory_sid = res["sid"] if res["found"] else t.directory_sid
+    t.last_directory_check_at = rt.clock.now()
+
+
 @router.post("/api/teams", status_code=201, dependencies=_on)
-async def create_team(body: TeamCreate, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+async def create_team(
+    body: TeamCreate, _: Admin, request: Request, rt: RT, session: DB, ctx: Audit
+) -> dict:
     ref = _directory_ref(body.source, body.directory_ref, ["body", "directory_ref"])
     await session.execute(text("LOCK TABLE teams IN SHARE ROW EXCLUSIVE MODE"))
     if await svc.name_taken(session, body.name):
         raise _conflict()
     t = Team(name=body.name, description=body.description, source=body.source, directory_ref=ref)
+    await _resolve(request, rt, session, t)
     session.add(t)
     await session.flush()
     await audit.record(session, ctx, "team.create", _entity(t), audit.created(svc.audit_values(t)))
@@ -109,7 +125,7 @@ async def get_team(team_id: int, _: Admin, session: DB) -> dict:
 
 @router.patch("/api/teams/{team_id}", dependencies=_on)
 async def patch_team(
-    team_id: int, body: TeamPatch, _: Admin, rt: RT, session: DB, ctx: Audit
+    team_id: int, body: TeamPatch, _: Admin, request: Request, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     t = await _get(session, team_id, lock=True)
     before = svc.audit_values(t)
@@ -134,6 +150,7 @@ async def patch_team(
                 t.directory_sid = None
             t.directory_ref = ref
             t.directory_missing = False
+            await _resolve(request, rt, session, t)
     changes = audit.diff(before, svc.audit_values(t))
     if "directory_ref" in fields and not changes:
         changes = {"directory_ref": [t.directory_ref, t.directory_ref]}  # the re-save
@@ -256,3 +273,34 @@ async def put_members(
     if added or removed:
         _changed(rt, t.id, "updated")
     return out
+
+
+# ---------------------------------------------------------------- directory test (T-B3)
+@router.post("/api/teams/{team_id}/directory-test", dependencies=_on)
+async def directory_test(
+    team_id: int, body: DirectoryTestIn, _: Admin, request: Request, rt: RT, session: DB
+) -> dict:
+    t = await _get(session, team_id, lock=True)
+    if t.source != "ldap" or not t.directory_ref:
+        raise ApiError(
+            422,
+            "directory_test_unsupported",
+            "Only directory (LDAP) teams can be tested; OIDC claims exist only in a sign-in",
+        )
+    res = await team_sync.directory_test(
+        request.app.state.directory,
+        rt,
+        session,
+        team_sync.LdapTeam(t.id, t.directory_ref, t.directory_sid),
+        body.username,
+    )
+    if res is None or not res.get("available", False):
+        raise ApiError(
+            503, "directory_unavailable", "The directory (Active Directory) is not available"
+        )
+    # nothing stored except the check time and the suspended flag
+    t.last_directory_check_at = rt.clock.now()
+    if not res["group_found"]:
+        t.directory_missing = True
+    await session.commit()
+    return {k: res[k] for k in ("member", "user_found", "group_found", "detail")}
