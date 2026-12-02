@@ -6987,16 +6987,38 @@ setting").
 
 ### `params[]`
 
-`{key, type, default, label, help?, required?, min?, max?, max_items?, max_len?, values?}` — `type` ∈ `string`,
-`string_list`, `integer`, `number`, `boolean`, `enum`; `default` must validate against the type (`invalid default
-for param X`); `values` (enum) 1–50 strings; `string` ≤ `max_len` (default 128, max 1024); `string_list` ≤ `max_items`
+`{key, type, default, label, help?, required?, min?, max?, unit?, max_items?, max_len?, values?}` — `type` ∈
+`string`, `string_list`, `integer`, `number`, `boolean`, `enum`; `default` must validate against the type (`invalid
+default for param X`); `required` (default false: the default is used when the user leaves it empty; true and no
+`default` → the bind dialog requires a value); `min` / `max` for `integer` / `number`; `unit` (string ≤ 16, shown
+after a number field, e.g. `%`, `s`); `values` (enum) 1–50 items, each a string or `{value: string, label: l10n}`
+(a plain string is its own label); `string` ≤ `max_len` (default 128, max 1024); `string_list` ≤ `max_items`
 (default 64, max 500). Params are substituted only into **typed** fields (a `where` value, an instance filter, a
 port, a path segment declared `{param: key}`), never into free text (design § 8.3).
 
+**Params never hold secrets.** A template has no credential fields (§ 4.9); credentials come from the connection
+profile / node credential of the device. A param whose `key` contains `password`, `passwd`, `secret`, `token`,
+`apikey`, `api_key` or `credential` (case-insensitive) is refused — `params cannot hold secrets (credentials come
+from a connection profile)`. Param values are stored in `template_bindings.params` in clear and shown to viewers.
+
+**Human-facing texts (all schema-2 l10n values).** Every text a user sees is an l10n object `{en, he}`: param
+`label` (1–64) and `help` (0–500); query `name` (optional, 1–64; the UI falls back to the query id) and `description`
+(optional, 0–300); instance set **`name` (required, 1–64)** and `description` (optional); sensor / rollup `name`,
+channel `name`, view `title`, view column `title`, dashboard `title`, template `name` / `description` as before.
+- **Shipped files** (`templates/library`): both `en` and `he` are required and non-empty wherever the text is
+  required — `missing Hebrew text (shipped templates need en and he)` / `missing English text (…)` at the `.he` /
+  `.en` path. A test checks every shipped file.
+- **User, imported and community files:** at least one of `en` / `he`; the missing language falls back to the other
+  (a file may be written in Hebrew only). A bare string is accepted as both languages.
+- Schema 1 is unchanged (its `_l10n`: `en` required, `he` defaults to `en`).
+These are additive keys of the unreleased `schema: 2` format: the format version (`schema: 2`) and the loader's
+version constants do **not** change; no template has shipped yet, so no file `version` bump is needed (fixtures are
+updated with the loader change). Change: task F0-04c (backend 1); bind dialog: F0-F2b (frontend).
+
 ### `queries[]`
 
-`{id, kind, interval_s, timeout_s?, …kind fields}` or `{id, interval_s, timeout_s?, variants: [{when, verified?,
-kind, …kind fields}, …]}` (1–10 variants).
+`{id, name?, description?, kind, interval_s, timeout_s?, …kind fields}` or `{id, name?, description?, interval_s,
+timeout_s?, variants: [{when, verified?, kind, …kind fields}, …]}` (1–10 variants).
 
 - `interval_s` 10–86 400 — `invalid value: must be 10-86400`; `timeout_s` 1–120 (default 30).
 - `kind`: a registered kind — `unknown query kind: X`. The kind's field schema validates the rest (each kind's
@@ -7038,7 +7060,7 @@ Y`. `value_map` values ∈ status names or numbers.
 
 ### `instance_sets[]`
 
-`{id, query, key, label, attributes: [fields ≤ 16], track: [fields ⊆ attributes]?, auto_add: [[rule …] …]?,
+`{id, name, description?, query, key, label, attributes: [fields ≤ 16], track: [fields ⊆ attributes]?, auto_add: [[rule …] …]?,
 exclude: [rule …]?, max: 1–500, missing_policy: alert | warning | pause_after_days, missing_days?: 1–365,
 sync_interval_s?: 600–86 400, sensor?: {name: l10n with "{label}", channels: […as sensors]}}`. Rule: `{field, op,
 value}` with `op` ∈ `equals`, `ne`, `in`, `not_in`, `regex`, `prefix`, `gt`, `lt`; `value` a scalar, a list (`in` /
