@@ -6539,7 +6539,12 @@ device/group is required → `variable_type_mismatch`.
 
 Rules: references are ids inside the JSON (no foreign keys); validation never looks them up — a missing target is
 a **render** state (`not_found`), so imports and deletions never make a save fail. `view` / `template_sensor` before
-F0 is merged → `binding_not_allowed` (with `details[].msg` "needs infrastructure foundations").
+F0 is merged → `binding_not_allowed` (with `details[].msg` "needs infrastructure foundations"). **"Merged" means
+task F0-06** (views engine): it sets `INFRA_BINDINGS_AVAILABLE = True`. Until then a dashboard copied from a template
+(F0-11) is stored and opens; its `view` / `template_sensor` widgets render `unavailable / needs_infra` ("Needs the
+infrastructure views — not available in this build yet"), and Edit, Duplicate and Export-then-import of that
+dashboard are refused by the validator (`binding_not_allowed`); the UI disables Edit / Duplicate on it with that
+reason. Nothing of this reaches a release: F0-06 lands before any infra slice is released.
 
 ### Options per type (all keys optional on input; defaults shown)
 
@@ -6778,6 +6783,18 @@ All carry `device_id`; `sensor_id` where one sensor is concerned. Visible to vie
   disappears changes nothing until an upgrade is applied.
 - A binding of a template whose `requires.feature` is OFF is kept and not collected; its sensors read `unknown`
   "Feature off: <feature>".
+- **Readings confirmed (F0-07a / F0-07b):** the snapshot also stores `source_template` (the normalised template as
+  bound, params **not** substituted), so a params change re-resolves from it and an upgrade diffs against what was
+  bound; a bind and a params change re-run the version probe; `409 binding_exists` also answers a dry run; with an
+  unknown version the variant without a version condition is used, else the newest variant; upgrades never delete
+  sensors (unfed ones are paused, user-edited thresholds kept unless `take_new_defaults`); an upgrade item whose new
+  form only adds is listed as `changed`, and the preview's `only_adds` is true when every change is additive.
+- **Correction (state `paused`):** pausing a binding makes the collector skip it and does **not** pause its sensors
+  (resuming restores them as they were; only the unbind choice "pause" pauses sensors) — but its sensors must not
+  show stale values as current: while the binding is paused they read `unknown` "Template binding paused" (no
+  alerts: `unknown` never alerts) unless a sensor is individually paused. Task IT-X8 (B2).
+- **`version_status` refinements:** `best_effort` also for a version that lies between two supported ranges (it is
+  not in any of them and not newer than all); `unknown` when the template has a probe but no `supported_versions`.
 
 ## [infra-F0] `infra_instance_sets`
 
@@ -6925,7 +6942,7 @@ as a whole, the member sensors of that (device, source) are set:
 | **Monitoring load** | `netmon.infra.load`; System health page; `GET /api/infra/load` | lag p95, runs per second, result-queue depth, write rate and `write_failures` (always 0 unless reported). **Deviation from design § 3.9:** not a "built-in sensor" — a sensor needs a device to belong to, and there is none for the server itself; instead the health entry, an event of kind `system` on every state change and the WebSocket message `infra.load` |
 | **Degraded state** | `netmon.infra.load` | `ok` → `degraded` when lag p95 > `infra_lag_warning_s` (30) for 5 consecutive minutes; → `overloaded` when p95 > `infra_lag_critical_s` (120); back to `ok` after 10 minutes below. Each change writes an event `system` "Monitoring is running late: p95 delay 45 s" and a WebSocket `infra.load` message; admins see a banner naming the slowest 10 sensors with their delay |
 | **Interval stretching** | collector scheduling of **binding** sensors only | in `degraded` / `overloaded`, binding sensors of priority classes `inventory` (sync), `capacity`, `certificate` (template `priority_class`) run at `×2` / `×4` their interval; each stretched sensor shows "collected every 240 s instead of 60 s: system overloaded" (sensor field `stretched_interval_s`). **Network (non-binding) sensors are never stretched by F0**: that would change network-line behaviour; extending it is a network-line decision |
-| **Back-pressure** | collector result writer | collector results go through one bounded queue (`infra_result_queue_max`, 10 000 results) to a batch writer (one transaction per ≤ 500 results or 1 s). When the queue is full, the collector **waits** to enqueue (the next collections start later, visibly as lag) — results are never discarded. A batch that fails is retried 3 times (1 s, 5 s, 30 s); then its results are counted in `write_failures` (shown on the health page, event `system`) — never silently ignored. The network poller's own write path is unchanged |
+| **Back-pressure** | collector result writer | collector results go through one bounded queue (`infra_result_queue_max`, 10 000 results) to a batch writer (one transaction per ≤ `infra_write_batch_max` results or 1 s). When the queue is full, the collector **waits** to enqueue (the next collections start later, visibly as lag) — results are never discarded. A batch that fails is retried 3 times (1 s, 5 s, 30 s); then its results are counted in `write_failures` (shown on the health page, event `system`) — never silently ignored. The network poller's own write path is unchanged |
 
 ## [infra-F0] Version detection and variant selection (product rule (b))
 
@@ -7003,7 +7020,8 @@ from a connection profile)`. Param values are stored in `template_bindings.param
 
 **Human-facing texts (all schema-2 l10n values).** Every text a user sees is an l10n object `{en, he}`: param
 `label` (1–64) and `help` (0–500); query `name` (optional, 1–64; the UI falls back to the query id) and `description`
-(optional, 0–300); instance set **`name` (required, 1–64)** and `description` (optional); sensor / rollup `name`,
+(optional, 0–300) and **`grant`** (optional, 0–300: what the target's administrator grants when the query is
+denied; replaces the kind's built-in text); instance set **`name` (required, 1–64)** and `description` (optional); sensor / rollup `name`,
 channel `name`, view `title`, view column `title`, dashboard `title`, template `name` / `description` as before.
 - **Shipped files** (`templates/library`): both `en` and `he` are required and non-empty wherever the text is
   required — `missing Hebrew text (shipped templates need en and he)` / `missing English text (…)` at the `.he` /
@@ -7139,29 +7157,38 @@ data; comparisons case-insensitive):
   statement (second SELECT at position 9)`).
 - HTTP headers: as `http_get` above.
 
-## [infra-F0] Settings keys (`GET/PUT /api/settings`, admin; code defaults)
+## [infra-F0] Settings keys (`GET/PUT /api/settings`, admin; code defaults, strict parsing)
 
-| Key | Default (range) | Reason / meaning |
-|---|---|---|
-| `feature_infra_servers_enabled`, `feature_infra_virtualization_enabled`, `feature_infra_storage_enabled`, `feature_infra_hardware_enabled`, `feature_infra_applications_enabled` | **false** | the area toggles (design § 9.1). F0 registers them; with all five OFF no schema-2 template is listed, suggested, bindable or collected — the product is exactly as before |
-| `infra_user_sql_allowed` | false | user-written SQL in templates (protection) |
-| `templates_auto_upgrade` | false | auto-apply upgrades whose preview only adds things |
-| `infra_auth_backoff_enabled` | true | account-lockout protection (§ Collection state) |
-| `infra_auth_backoff_failures` | 2 (1–10) | consecutive failures before backing off |
-| `infra_auth_backoff_initial_s` / `_max_s` | 3600 / 86 400 | back-off length |
-| `infra_auth_backoff_targets` / `_window_s` | 5 / 600 | one credential failing on more targets than this within the window is paused everywhere |
-| `infra_unknown_on_collection_failure` | true | members `unknown` instead of `down` on collection failure without grouping (protection) |
-| `infra_set_max_instances` | 500 (1–100 000) | ceiling for a set's `max`; each instance can be a sensor |
-| `infra_view_max_rows` | 5000 (100–1 000 000) | rows a view evaluates server-side (paged) |
-| `infra_binding_snapshot_max_bytes` | 262 144 (65 536–4 194 304) | size of one binding snapshot |
-| `infra_response_max_bytes` | 4 194 304 (65 536–67 108 864) | one remote response |
-| `infra_query_max_rows` | 5000 (100–1 000 000) | rows one query may return |
-| `infra_sessions_per_target` | 1 (1–8) | concurrent sessions per (device, source) — protection of the target |
-| `infra_collect_concurrency` | `min(64, 8 × CPUs)` (1–1024) | concurrent collections in total (adaptive default) |
-| `infra_result_queue_max` | 10 000 (100–1 000 000) | results waiting to be written (back-pressure) |
-| `infra_lag_warning_s` / `infra_lag_critical_s` | 30 / 120 | degradation thresholds (p95 lag) |
-| `infra_version_probe_interval_s` | 86 400 (3600–604 800) | product-version re-detection |
-| `infra_instance_event_threshold` | 5 (1–1000) | more additions than this in one sync → one summary event |
+Every key is registered in `services/settings.py` and writable through `schemas/infra_settings.py` (task IT-X6,
+backend 2). "Where" = the place in the UI (Settings › Features › "Infrastructure and dashboards"): **Toggles** (the
+feature switches), **Protections** (§ IT.3.12), **Limits and tuning** (a collapsed "Advanced" subsection below them,
+admins, each field with its reason as help text; task IT-X7, frontend). Adaptive defaults are computed at start-up and
+shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a key to automatic.
+
+| Key | Default (range) | Where | Reason / meaning |
+|---|---|---|---|
+| `feature_infra_servers_enabled`, `…_virtualization_…`, `…_storage_…`, `…_hardware_…`, `…_applications_…` | **false** | Toggles | the area toggles (design § 9.1); with all five OFF no schema-2 template is listed, suggested, bindable or collected — the product is exactly as before |
+| `infra_user_sql_allowed` | false | Protections | user-written SQL in templates; the database login's rights are the real control |
+| `templates_auto_upgrade` | false | Protections | auto-apply template upgrades whose preview only adds things and needs no new param value |
+| `infra_auth_backoff_enabled` | true | Protections | account-lockout protection |
+| `infra_unknown_on_collection_failure` | true | Protections | when a collection fails and per-device alert grouping is not in effect for the device, its sensors read `unknown` so only the collection-status sensor alerts (with grouping in effect they read `down` and go out as one grouped message) |
+| `infra_auth_backoff_failures` | 2 (1–10) | Limits | consecutive authentication failures before backing off |
+| `infra_auth_backoff_initial_s` | 3600 (60–86 400) | Limits | first back-off; doubles each time |
+| `infra_auth_backoff_max_s` | 86 400 (3600–604 800) | Limits | longest back-off |
+| `infra_auth_backoff_targets` | 5 (1–1000) | Limits | one credential failing on more devices than this within the window is paused everywhere |
+| `infra_auth_backoff_window_s` | 600 (60–86 400) | Limits | the window for that count |
+| `infra_collect_concurrency` | automatic: `min(64, 8 × CPUs)` (1–1024) | Limits | collections running at the same time in total |
+| `infra_sessions_per_target` | 1 (1–8) | Limits | concurrent sessions per (device, source): protects the monitored system |
+| `infra_result_queue_max` | 10 000 (100–1 000 000) | Limits | results waiting to be written; when full, collection waits (back-pressure, never data loss) |
+| `infra_write_batch_max` | automatic: 500 with TimescaleDB, 250 plain PostgreSQL (10–5000) | Limits | results per database transaction (plain PostgreSQL writes uncompressed rows, so smaller batches keep transactions short) |
+| `infra_response_max_bytes` | 4 194 304 (65 536–67 108 864) | Limits | largest answer accepted from a monitored system |
+| `infra_query_max_rows` | 5000 (100–1 000 000) | Limits | rows one query may return |
+| `infra_set_max_instances` | 500 (1–100 000) | Limits | ceiling for an instance set's `max`; each instance can become a sensor |
+| `infra_view_max_rows` | 5000 (100–1 000 000) | Limits | rows a view evaluates server-side (paged) |
+| `infra_binding_snapshot_max_bytes` | 262 144 (65 536–4 194 304) | Limits | size of one binding snapshot |
+| `infra_version_probe_interval_s` | 86 400 (3600–604 800) | Limits | how often the monitored product's version is re-detected |
+| `infra_instance_event_threshold` | 5 (1–1000) | Limits | more additions than this in one sync → one summary event |
+| `infra_lag_warning_s` / `infra_lag_critical_s` | 30 (5–3600) / 120 (10–86 400; > warning) | Limits | p95 delay at which monitoring counts as degraded / overloaded |
 
 ## [infra-F0] Migration (`0030_infra_foundations`)
 

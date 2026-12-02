@@ -4606,7 +4606,11 @@ NetworkMonitor checks that a statement looks read-only, but that check is not a 
 database login's rights — use a login with read-only rights only." / "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות
 SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא
 ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד."; `templates_auto_upgrade` (OFF);
-`infra_auth_backoff_enabled` (ON); `infra_unknown_on_collection_failure` (ON). Turning `infra_user_sql_allowed` on asks
+`infra_auth_backoff_enabled` (ON); `infra_unknown_on_collection_failure` (ON) — help text: "When collecting from a
+device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of
+“down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one
+grouped message." / "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים)
+במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת." Turning `infra_user_sql_allowed` on asks
 for confirmation repeating the warning; every change is audited (`settings.update`). An import refused for user SQL
 links to this switch (admins). Task IT-X4 (frontend; the backend keys are already writable through D1-B9's mixin).
 
@@ -4653,6 +4657,9 @@ message listing contract readings / deviations; AR (contract) and QA (tests) rev
 | IT-X3 | B2 | Preference key `infra.server.tab` in `services/preferences.py` (append-only, as D1-B10): value `^[a-z][a-z0-9_-]{0,31}$`; frontend F0-F1 follow-up (FE) reads / writes it, `?tab=` wins | — | `services/preferences.py` (shared, append-only), `tests/test_infra_preferences.py` (extend) | valid / invalid values; existing preference tests unchanged | the server page remembers the tab per account |
 | IT-X4 | FE | "Protections" subheading in the Infrastructure section of Settings › Features (§ IT.3.12): four switches, warning + confirm for user SQL, link from the import refusal | D1-F12 | `components/infra/settings/InfraProtections.tsx`, `InfraFeatureSection.tsx` | Vitest: defaults, confirm dialog, PUT bodies, he / en texts | an admin can allow user SQL knowingly |
 | IT-X5 | B1 (hub, owner of D1-B6) + FE | **Filter fix (QA defect):** drop the `"acknowledged" in data` pass condition in `Hub` (`realtime/hub.py` `wants`); FE: `lib/dashLive.ts` applies `sensor.ack` to dashboard widgets (acknowledged marks in status lists / grids / tables) | — (**now**) | `realtime/hub.py`, `tests/test_ws_subscription.py`; `lib/dashLive.ts` (+ test) | QA's case: filtered + `sensors:A`, run B → no B frame; B status change → frame; ack / unack of B → `sensor.ack` on the filtered socket; unfiltered socket frames byte-identical (existing tests); i02 green | the filter saves value frames |
+| IT-X6 | B2 | Register every [infra-F0] settings key with range, default (adaptive ones computed at start: concurrency from CPUs, write batch from the DB mode) and reason (data-model § Settings keys); `null` → automatic | — | `services/settings.py` (shared, append-only), `schemas/infra_settings.py`, `tests/test_infra_settings.py` | each key: default, range edges, strict parsing, `null` → automatic | collector reads registered keys only |
+| IT-X7 | FE | "Limits and tuning" (collapsed Advanced subsection) in the Infrastructure section, every Limits key with its reason as help, "automatic (N)" display; protections wording for `infra_unknown_on_collection_failure` per data-model (mentions alert grouping) | IT-X6, IT-X4 | `components/infra/settings/InfraLimits.tsx` | Vitest: ranges, automatic, he / en | — |
+| IT-X8 | B2 | Upgrade with params (`params_added` / `removed` / `changed` in the preview, `params` on apply, `needs_value` blocks auto-upgrade); `right_to_grant` as l10n (built-in en / he text per kind in `infra/kinds/<kind>` `grant_text(fields) -> L10n`, overridden by a query's `grant`); paused binding → sensors `unknown` "Template binding paused" | F0-07b | `infra/bindings/upgrade.py`, `preview.py`, `api/bindings.py`, `infra/kinds/*` (grant texts only; B1 does not edit kinds in its current tasks), tests | upgrade with a new required param: preview `needs_value`, apply without → 422, with → applied; auto-upgrade skips it; Hebrew grant text in a he preview; paused binding status | — |
 | F0-04c | B1 | Schema-2 human texts and params (data-model § `params[]` "Params never hold secrets", "Human-facing texts"): enum labels, `unit`, `required` semantics, secret-name refusal, query `name` / `description`, set `name` (required) / `description`, shipped = en + he required, user files one language with fallback; list items trimmed to `ServiceTemplateListItem` with `maturity` (`shipped` / `community` / `user`), full template on `GET /api/device-templates/{id}`; the preview set counts with `dropped` and the invariants (computed by the sync planner in `infra/sets/`, B1; F0-07a's `preview.py` (B2) only passes them through — one coordinated change) | F0-04b | `templates/schema2.py`, `api/templates.py`, `infra/sets/` planner counts; fixtures with QA | every new error message once; a Hebrew-only user file loads with English fallback; a shipped file without `he` fails; preview-count invariants on the HTTP sim | the bind dialog can be built from the data alone |
 | F0-F2b | FE | Bind dialog from the params definition: typed fields (text, tags, number with min / max / unit, switch, select with enum labels), required marks, defaults, help; names instead of ids for queries, sets, views; preview set lines with the reason for every difference; Templates page reads coverage from the detail endpoint | F0-04c | `components/infra/bindings/*`, `components/infra/templates/*` | Vitest per field type and the preview lines | no free "name = value" textarea left |
 | D1-F1 | FE | Foundations: `infra.{en,he}.json` + i18n merge, API types and endpoints (`api/dashboards.ts`), routes, feature-off page, menu entry | — (**start now**, from the contract) | `api/dashboards.ts`, `i18n/locales/infra.*.json`, `i18n/index.ts` (shared, 2 lines), `router.tsx` (shared: routes), `pages/dash/DashFeatureOff.tsx`, menu entry in the screens list (shared one entry) | Vitest: i18n keys present in both files (same key set), routes guarded by the feature | builds; OFF shows nothing new except the feature-off page |
@@ -4724,8 +4731,8 @@ when F0-01 and F0-02 are merged; F0-M when D1-B1 is merged.
 
 | Developer | First tasks, in order |
 |---|---|
-| B1 | D1-B6 → F0-01 → F0-02 → IT-X1 → IT-X2 → T-B2 → D1-B9 → T-B3 → F0-M (all landed) → **F0-04a → F0-04b** → F0-03 → F0-08 → F0-05 → F0-06 → F0-09 → F0-10 (reassigned 2026-12 by the team lead: the loader moved from B2 to B1)
-| B2 | T-B1 → D1-B2 → D1-B1 → D1-B3 → D1-B4 → D1-B10 → D1-B5 → D1-B7 → D1-B8 (all landed) → IT-X3 → F0-07a (waits for F0-03 and F0-04b) → F0-07b → F0-11
+| B1 | D1-B6 → F0-01 → F0-02 → IT-X1 → IT-X2 → T-B2 → D1-B9 → T-B3 → F0-M → F0-04a → F0-04b (all landed) → **F0-04c → IT-X5 → F0-05 → F0-06** (F0-06 turns `INFRA_BINDINGS_AVAILABLE` on) |
+| B2 | … D1-B8 → IT-X3 → F0-03 → F0-07a → F0-07b → F0-11 (all landed) → **IT-X6 → IT-X8 → F0-08 → F0-09 → F0-10** (F0-10 with QA; needs F0-05 / F0-06 from B1) |
 | FE | D1-F1 → D1-F3 → D1-F2 → D1-F4 → D1-F5 → D1-F7 → **D1-F4b** → **D1-F12** → D1-F6 → D1-F8 → **D1-F5b** → D1-F9 → D1-F10 → D1-F11 → T-F1 → F0-F1 → F0-F2 → F0-F3 |
 | QA | D1-Q0 → F0-Q1 → D1-Q1 → D1-Q2 → D1-Q3 → T-Q1 → D1-Q4 → F0-Q2 → F0-Q3 → F0-10 (with B1) |
 | AR | reviews; F0-14; renumbering at each main merge; the D20 report after F0-10 |
@@ -4735,10 +4742,16 @@ D1-Q0, F0-Q1 (QA); F0-14 (AR). File ownership has no overlap among them: the onl
 `realtime/hub.py` / `api/ws.py` (D1-B6), `models/__init__.py` (T-B1, one line), `i18n/index.ts` / `router.tsx`
 (D1-F1) and `pages/Dashboard.tsx` (D1-F2).
 
-**Critical path (after the reassignment):** B1's F0-04a → F0-04b → F0-03, which gates B2's F0-07a → F0-07b. File
-ownership stays disjoint: F0-04b owns `api/templates.py` before F0-11 (B2) extends it (F0-11 depends on F0-04b);
-F0-04b's shapes go to `schemas/infra_templates.py`, F0-07a's to `schemas/infra.py`; F0-05 / F0-06 / F0-08 have their
-own routers (`api/infra_sets.py`, `api/infra_views.py`, `api/infra.py`), F0-07a owns `api/bindings.py`.
+**Ownership check (assignment of 2026-12, team lead):** B1 — F0-04c (`templates/schema2.py`, `api/templates.py`,
+sync-planner counts in `infra/sets/`), IT-X5 (`realtime/hub.py`), F0-05 (`infra/sets/*`, `api/infra_sets.py`), F0-06
+(`infra/views/*`, `api/infra_views.py`, `dashboards/definition.py` flag). B2 — IT-X6 (`services/settings.py`,
+`schemas/infra_settings.py`), IT-X8 (`infra/bindings/*`, `api/bindings.py`, grant texts in `infra/kinds/*`), F0-08
+(`infra/credentials.py`, `services/conn_profiles.py`, `api/infra.py`, collection-state parts of
+`infra/collector/writer.py`), F0-09 (`infra/load.py`, `poller/scheduler.py`, stretching in
+`infra/collector/runtime.py`), F0-10 (`infra/harness/*`, `cli.py`). **No file is owned by both.** Touch points that
+are dependencies, not overlaps: F0-05 reads IT-X6's `infra_set_max_instances` (until IT-X6 lands, the documented
+default); F0-04c's preview counts are produced in `infra/sets/` (B1) and passed through `preview.py` (B2) — already
+done in 0fad395; F0-10 needs F0-05 / F0-06 / F0-09.
 
 ### IT.5 Dependencies of later slices (not needed by T, D1 or F0)
 

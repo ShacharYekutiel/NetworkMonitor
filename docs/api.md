@@ -5354,7 +5354,7 @@ type BindingPreview = {                      // dry run: every query run once ag
   infra_kind_change: { from: InfraKind | null; to: InfraKind } | null;          // the dialog asks
   queries: { id: string; kind: string; variant: number | null;
              status: "ok" | "denied" | "not_present" | "unsupported_version" | "timeout" | "error";
-             message: string | null; right_to_grant: string | null; rows: number }[];
+             message: string | null; right_to_grant: L10n | null; rows: number }[];   // the query's `grant`, else the kind's built-in en / he text
   sensors: { key: string; name: string; channels: string[] }[];                // scalar + rollup sensors to create
   sets: { set: string; name: L10n; query: string;
           rows: number;                                // rows the set's query returned
@@ -5377,7 +5377,13 @@ type UpgradePreview = { binding_id: number; from_version: number; to_version: nu
   sensors_added: string[]; sensors_unfed: string[];          // unfed: kept and paused, never deleted
   thresholds_changed: { sensor: string; channel: string; from: Record<string, number | null>;
                         to: Record<string, number | null>; user_edited: boolean }[];
-  sets_added: string[]; sets_changed: string[]; views_changed: string[]; dashboards_changed: string[] };
+  sets_added: string[]; sets_changed: string[]; views_changed: string[]; dashboards_changed: string[];
+  params_added: { key: string; label: L10n; help: L10n | null; type: string; required: boolean;
+                  default: unknown | null; min: number | null; max: number | null; unit: string | null;
+                  values: { value: string; label: L10n }[] | null; needs_value: boolean }[];  // required, no default
+  params_removed: { key: string; value: unknown }[];      // the binding's value that will be dropped
+  params_changed: { key: string; change: string }[] };    // e.g. a narrower range: the current value is re-validated
+// only_adds is false when any params_added item has needs_value (auto-upgrade never applies it)
 
 type InstanceSet = { id: number; binding_id: number; set_key: string; name: L10n; auto_add: "off" | "rules";
   rules: unknown | null; exclude: unknown | null; template_rules: unknown; template_exclude: unknown;
@@ -5427,7 +5433,7 @@ type NodeCredentialState = { kind: string; mode: "inherit" | "profile" | "manual
 | same | admin | `{… "dry_run": false, "infra_kind": InfraKind \| null}` (`infra_kind` = the answer to `infra_kind_change`; omitted = unchanged) | `201 Binding`; the first collection and sync run at once (`run_soon`). `409 binding_exists` (same device, template, `instance_key`); `422` (`params`: `loc: ["body","params","<key>"]`); schema-1 template → `422 template_not_bindable` (apply it with the existing apply endpoint). Audit `binding.create` |
 | `PATCH /api/bindings/{id}` | admin | `{"params"?: {…}, "state"?: "active" \| "paused", "dry_run"?: bool}` | `params` change with `dry_run: true` → `200 BindingPreview`; applied → `200 Binding` (snapshot re-resolved from the **same** template version). Audit `binding.update` |
 | `GET /api/bindings/{id}/upgrade` | admin | — | `200 UpgradePreview`; `404 not_found` when no newer version |
-| `POST /api/bindings/{id}/upgrade` | admin | `{"to_version": 4, "digest": "…", "take_new_defaults": false}` | `200 Binding`. `409 upgrade_stale` when the registry changed since the preview. Thresholds the user edited are kept unless `take_new_defaults`. Audit `binding.upgrade` |
+| `POST /api/bindings/{id}/upgrade` | admin | `{"to_version": 4, "digest": "…", "take_new_defaults": false, "params": {"<new or changed key>": value}?}` | `200 Binding`. `params` gives values for `params_added` (and replaces values the preview flagged in `params_changed`); a param with `needs_value` and no value, or a value that fails the new definition (also a kept value under a changed definition) → `422 validation_error` (`loc: ["body","params","<key>"]`), nothing applied. Removed params are dropped. `409 upgrade_stale` when the registry changed since the preview. Thresholds the user edited are kept unless `take_new_defaults`. Audit `binding.upgrade` (param keys, never needed for secrets: params hold none) |
 | `POST /api/bindings/{id}/upgrade/skip` | admin | `{"version": 4}` | `200 Binding` (badge hidden until a newer version) |
 | `DELETE /api/bindings/{id}` | admin | Query **`sensors` = `keep` \| `pause` \| `delete`** (required, else `422`) | `204`; the three choices are defined under **Unbind choices** below. Audit `binding.delete` with the choice and counts |
 | `POST /api/bindings/{id}/sync` | admin | — | `202` (sync of every set now) |
