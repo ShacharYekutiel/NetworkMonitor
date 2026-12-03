@@ -27,6 +27,7 @@ import { initialParamValues, ParamsForm, paramErrors, paramsBody, serverParamErr
 import { VersionBadge } from './VersionBadge';
 import { SupportText } from './SupportText';
 import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
+import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBindChoice } from './StorageBindBlock';
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
   const ti = useInfraT();
@@ -51,6 +52,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   const [kind, setKind] = useState<'change' | 'keep'>('change');
   // [infra-S1] the vSphere block's choices (reset with every preview) and the 409 privileges_changed note
   const [vs, setVs] = useState<VsphereBindChoice>(initialVsphereChoice(null));
+  // [infra-S2] the storage block's choice (reset with every preview)
+  const [sto, setSto] = useState<StorageBindChoice>(initialStorageChoice());
   const [privChanged, setPrivChanged] = useState(false);
   const body = () => ({ template_id: template, params: paramsBody(params, values) });
   const dry = useMutation({
@@ -58,6 +61,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     onSuccess: (p) => {
       setPreview(p);
       setVs(initialVsphereChoice(p.vsphere));
+      setSto(initialStorageChoice());
     },
   });
   const apply = useMutation({
@@ -67,9 +71,10 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
         ...(preview?.infra_kind_change && kind === 'change' ? { infra_kind: preview.infra_kind_change.to } : {}),
         ...(preview?.vsphere ? { vsphere: vsphereBindBody(preview.vsphere, vs) } : {}),
+        ...(preview?.storage ? { storage: storageBindBody(preview.storage, sto) } : {}),
       }),
     onError: (e) => {
-      // [infra-S1] the account's privileges changed since the preview: read it again, accept again
+      // [infra-S1] [infra-S2] the account's privileges changed since the preview: read it again, accept again
       if (isApiError(e) && e.code === 'privileges_changed') {
         setPrivChanged(true);
         dry.mutate();
@@ -163,6 +168,16 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         {preview && <BindPreview p={preview} tpl={detail.data} />}
         {preview?.vsphere && (
           <VsphereBindBlock preview={preview.vsphere} value={vs} onChange={setVs} privilegesChanged={privChanged} />
+        )}
+        {preview?.storage && (
+          <StorageBindBlock
+            preview={preview.storage}
+            versionStatus={preview.version_status}
+            support={preview.support}
+            value={sto}
+            onChange={setSto}
+            privilegesChanged={privChanged}
+          />
         )}
         {kc && (
           <div role="radiogroup" aria-describedby="kind-help" className="grid gap-1.5 text-[14.5px]" data-testid="bind-kind">

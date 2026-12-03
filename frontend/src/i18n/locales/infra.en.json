@@ -1476,6 +1476,37 @@
           "body": "It cannot change anything, but it can also read the cluster's security settings (users, roles, certificates). For a stricter account, create a custom role with readonly access to only the REST paths the template reads, plus /api/security/accounts and /api/security/roles so the role can still be checked."
         }
       }
+    },
+    "set": {
+      "nodes": "Nodes",
+      "aggregates": "Local tiers (aggregates)",
+      "volumes": "Volumes",
+      "luns": "LUNs",
+      "disks": "Disks",
+      "svms": "SVMs",
+      "ports": "Ethernet ports",
+      "lifs": "Network interfaces (LIFs)",
+      "snapmirror": "SnapMirror relationships"
+    },
+    "bind": {
+      "title": "NetApp ONTAP",
+      "noLogin": "Could not sign in to the cluster, so nothing was read. Check the storage API credentials with the connection test.",
+      "setsTitle": "What was found",
+      "found_one": "one found",
+      "found_other": "{{n}} found",
+      "eachSensor": "each gets its own sensor",
+      "noSensor": "counted in the summaries, no sensor each",
+      "someSensor_one": "one gets its own sensor",
+      "someSensor_other": "{{n}} get their own sensor",
+      "capped": "{{set}}: the sensor limit of this list was reached — {{with_sensor}} of {{rows}} get their own sensor. The others are still read and counted in the summaries (for example “volumes full”). The limit is a setting of the list.",
+      "accept": {
+        "title": "This account can change the cluster",
+        "body": "NetworkMonitor only reads (GET requests only), but an account that can change the cluster is a risk if its password leaks. Without your acceptance the binding is created and collects nothing until an administrator accepts the risk.",
+        "check": "I accept the risk: collect with this account anyway",
+        "blockedNote": "Not accepted: the binding is created blocked.",
+        "warnNote": "Not accepted: the binding collects (the protection is off) and the cluster device keeps a warning mark.",
+        "changed": "The account's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
+      }
     }
   }
 }

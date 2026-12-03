@@ -4,6 +4,7 @@ import { api, buildUrl } from './client';
 import type { L10n } from './dashboards';
 import type { CredentialKind, CredentialMode, CredentialOrigin, Status } from './types';
 import type { VspherePreview, VsphereBindBody } from './infraVsphere';
+import type { StorageBindBody, StoragePreview } from './infraStorage';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -135,6 +136,8 @@ export type BindingPreview = {
   support?: BindingSupport | null;
   /** [infra-S1] non-null for `vmware_vcenter` / standalone `vmware_esxi_host`; absent on an older server */
   vsphere?: VspherePreview | null;
+  /** [infra-S2] non-null for `netapp_ontap`; null for other schema-2 templates; absent on an older server */
+  storage?: StoragePreview | null;
 };
 
 export type UpgradePreview = {
@@ -534,6 +537,8 @@ export const infraApi = {
       infra_kind?: InfraKind | null;
       /** [infra-S1] vCenter / standalone ESXi templates */
       vsphere?: VsphereBindBody;
+      /** [infra-S2] `netapp_ontap` only (another template → 422) */
+      storage?: StorageBindBody;
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (
