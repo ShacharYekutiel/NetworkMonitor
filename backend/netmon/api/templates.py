@@ -225,6 +225,7 @@ async def _service_items(
     section counts, `maturity`, `safety`, `bound_count`, `upgrade_available_count`. `detail`:
     the full normalised template as well (`GET /api/device-templates/{id}`)."""
     from netmon.infra import safety
+    from netmon.templates import schema2
 
     shown = [
         t for t in reg.service_templates if (only is None or t["id"] == only) and _listed(rt, t)
@@ -243,6 +244,9 @@ async def _service_items(
         else:
             maturity = "user"
         item = copy.deepcopy(t) if detail else {k: copy.deepcopy(t.get(k)) for k in LIST_ITEM_KEYS}
+        if not detail:  # [infra-S1] S1 decision 6 (the detail holds the normalised template)
+            item["coverage_note"] = copy.deepcopy(t.get("coverage_note"))
+        item["support_phases"] = schema2.support_phases_out(t)
         item["maturity"] = maturity
         item["counts"] = {k: len(t.get(k) or []) for k in COUNTED}
         item["safety"] = safety.summary(

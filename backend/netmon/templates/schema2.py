@@ -89,6 +89,21 @@ MAX_CARD_FIELDS = 2
 MAX_VALUE_MAP = 100
 MAX_VERSION_RANGES = 50
 MAX_FACT_VALUES = 32
+MAX_SUPPORT_PHASES = 6  # [infra-S1] S1 decision 6
+COVERAGE_NOTE_MAX = 300
+# [infra-S1] data-model § Support phases: the vendor support phases a range may list, and
+# which of them count as vendor support (S1 decisions 6 / 7); `paid_esu` and `self_service`
+# do not. `netmon.infra.bindings.version.COUNTED_PHASES` is this constant.
+SUPPORT_PHASES = (
+    "general",
+    "mainstream",
+    "extended",
+    "technical_guidance",
+    "limited",
+    "self_service",
+    "paid_esu",
+)
+COUNTED_PHASES = frozenset({"general", "mainstream", "extended", "technical_guidance", "limited"})
 STRING_MAX_LEN = 1024
 STRING_DEFAULT_LEN = 128
 LIST_MAX_ITEMS = 500
@@ -1383,6 +1398,7 @@ TOP_KEYS = (
     "coverage_date",
     "supported_versions",
     "best_effort_below",
+    "coverage_note",  # [infra-S1]
     "version_probe",
     "instance_param",
     "priority_class",
@@ -1442,6 +1458,75 @@ def _coverage_date(v: Any) -> str | None:
     except ValueError:
         raise TemplateError("coverage_date", msg) from None
     return v
+
+
+def _phase_end(v: Any, path: str) -> str | None:
+    if v is None:
+        return None
+    msg = "invalid value: must be a date YYYY-MM-DD or null"
+    if isinstance(v, date):  # YAML reads an unquoted 2027-04-02 as a date
+        return v.isoformat()
+    if not isinstance(v, str) or not _DATE_RE.match(v):
+        raise TemplateError(path, msg)
+    try:
+        date.fromisoformat(v)
+    except ValueError:
+        raise TemplateError(path, msg) from None
+    return v
+
+
+def _supported_item(v: Any, path: str) -> tuple[str, dict[str, Any] | None]:
+    """[infra-S1] A `supported_versions` item: the F0 range string, or `{range, phases}` (S1
+    decision 6). Returns (range, normalised `{range, phases: [{phase, ends}]}` or None)."""
+    if not isinstance(v, Mapping):
+        return _range(v, path), None
+    lib._keys(v, path, ("range", "phases"), ("range", "phases"))
+    rng = _range(v["range"], join(path, "range"))
+    ppath = join(path, "phases")
+    items = _items(v["phases"], ppath, "support phases", MAX_SUPPORT_PHASES, 1)
+    phases: list[dict[str, Any]] = []
+    for i, p in enumerate(items):
+        ip = join(ppath, i)
+        d = lib._mapping(p, ip)
+        lib._keys(d, ip, ("phase", "ends"), ("phase", "ends"))
+        if d["phase"] not in SUPPORT_PHASES:
+            raise TemplateError(join(ip, "phase"), f"unknown support phase: {d['phase']}")
+        phases.append({"phase": str(d["phase"]), "ends": _phase_end(d["ends"], join(ip, "ends"))})
+    for i, p in enumerate(phases[:-1]):
+        if p["ends"] is None:
+            raise TemplateError(
+                join(join(ppath, i), "ends"), "only the last phase may have no end date"
+            )
+    for i in range(1, len(phases)):
+        prev, cur = phases[i - 1]["ends"], phases[i]["ends"]
+        if cur is not None and prev is not None and cur <= prev:
+            raise TemplateError(
+                join(join(ppath, i), "ends"), "support phases must end in time order"
+            )
+    return rng, {"range": rng, "phases": phases}
+
+
+def support_ends(phases: list[Mapping[str, Any]]) -> str | None:
+    """`support_ends` of a range: the `ends` of its last counted phase (None = open, and None
+    when no phase counts — see `support_phases_out`)."""
+    counted = [p for p in phases if p["phase"] in COUNTED_PHASES]
+    return counted[-1]["ends"] if counted else None
+
+
+def support_phases_out(template: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """api.md `ServiceTemplateListItem.support_phases`: the normalised phases with `counted`
+    per phase and the derived `support_ends` per range (`[]` when the template has none)."""
+    return [
+        {
+            "range": r["range"],
+            "phases": [
+                {"phase": p["phase"], "ends": p["ends"], "counted": p["phase"] in COUNTED_PHASES}
+                for p in r["phases"]
+            ],
+            "support_ends": support_ends(r["phases"]),
+        }
+        for r in template.get("support_phases") or []
+    ]
 
 
 def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -1520,8 +1605,8 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     out["replaces"] = lib._replaces(data.get("replaces"), entries)
     out["requires"] = _requires(data["requires"])
     out["applies_to"] = _applies_to(data.get("applies_to"))
-    supported = [
-        _range(r, join("supported_versions", i))
+    sv = [
+        _supported_item(r, join("supported_versions", i))
         for i, r in enumerate(
             _items(
                 data.get("supported_versions"),
@@ -1531,10 +1616,17 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
             )
         )
     ]
+    supported = [rng for rng, _ in sv]
     out["coverage_date"] = _coverage_date(data.get("coverage_date"))
     if supported and out["coverage_date"] is None:
         raise TemplateError("", "missing key: coverage_date")
     out["supported_versions"] = supported
+    # [infra-S1] S1 decision 6: the map items' phases (`supported_versions` stays the ranges)
+    out["support_phases"] = [p for _, p in sv if p is not None]
+    note = data.get("coverage_note")
+    out["coverage_note"] = (
+        None if note is None else _text(note, "coverage_note", 1, COVERAGE_NOTE_MAX)
+    )
     below = data.get("best_effort_below")
     if below is not None and parse_version(below) is None:
         raise TemplateError("best_effort_below", f"invalid version: {below}")
@@ -1578,6 +1670,11 @@ def template_digest(template: Mapping[str, Any]) -> str:
     """SHA-256 of the canonical JSON (sorted keys, UTF-8) of the normalised template, without
     the registry's source keys (`resolved_digest`, the import digest uses the file text)."""
     body = {k: v for k, v in template.items() if k not in SOURCE_KEYS}
+    # [infra-S1] keys added by S1 decision 6 count only when used: a file without them keeps
+    # its F0 digest (no spurious "upgrade available")
+    for key, empty in (("support_phases", []), ("coverage_note", None)):
+        if key in body and body[key] == empty:
+            del body[key]
     text = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

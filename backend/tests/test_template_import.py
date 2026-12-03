@@ -56,6 +56,8 @@ ITEM_KEYS = {
     "coverage_date",
     "supported_versions",
     "best_effort_below",
+    "support_phases",  # [infra-S1] S1-16
+    "coverage_note",  # [infra-S1] S1-16
     "counts",
     "safety",
     "bound_count",
@@ -634,3 +636,47 @@ async def test_community_maturity(
     assert r.json()["template"]["maturity"] == "user"
     assert r.json()["summary"]["source"] == "user"
     assert not (lib / "custom" / "qa_appliance.community").exists()  # noqa: ASYNC240
+
+
+# ------------------------------------------------------------------ [infra-S1] S1-16 support phases
+async def test_list_item_support_phases(admin: httpx.AsyncClient, rt: Runtime, lib: Path) -> None:
+    await _on(rt, "infra_applications")
+    content = V1.replace(
+        'supported_versions: [">=2.0,<3.0"]',
+        "supported_versions:\n"
+        '  - range: ">=2.0,<3.0"\n'
+        "    phases:\n"
+        "      - {phase: general, ends: 2026-10-02}\n"
+        "      - {phase: technical_guidance, ends: 2027-04-02}\n"
+        "      - {phase: paid_esu, ends: null}\n"
+        '  - ">=3.0,<4.0"\n'
+        "coverage_note: {en: Dates from a secondary source, he: תאריכים ממקור משני}",
+    )
+    assert content != V1
+    r = await _apply(admin, content)
+    assert r.status_code == 201, r.text
+    item = r.json()["template"]
+    assert set(item) == ITEM_KEYS
+    assert item["supported_versions"] == [">=2.0,<3.0", ">=3.0,<4.0"]
+    assert item["support_phases"] == [
+        {
+            "range": ">=2.0,<3.0",
+            "phases": [
+                {"phase": "general", "ends": "2026-10-02", "counted": True},
+                {"phase": "technical_guidance", "ends": "2027-04-02", "counted": True},
+                {"phase": "paid_esu", "ends": None, "counted": False},
+            ],
+            "support_ends": "2027-04-02",
+        }
+    ]
+    assert item["coverage_note"] == {
+        "en": "Dates from a secondary source",
+        "he": "תאריכים ממקור משני",
+    }
+    detail = (await admin.get("/api/device-templates/qa_appliance")).json()
+    assert {k: detail[k] for k in item} == item
+    # a file without maps: the keys are there, empty
+    r = await _apply(admin, V1, replace=True)
+    assert r.status_code == 201, r.text
+    item = r.json()["template"]
+    assert item["support_phases"] == [] and item["coverage_note"] is None

@@ -826,3 +826,234 @@ def test_area_features_match_the_registry() -> None:
     from netmon.services.features import INFRA_AREA_FEATURES
 
     assert schema2.INFRA_AREA_FEATURES == INFRA_AREA_FEATURES
+
+
+# ------------------------------------------------------------------ [infra-S1] S1-16 support phases
+VC_PHASES = [
+    {
+        "range": ">=7.0,<8.0",
+        "phases": [
+            {"phase": "general", "ends": "2025-10-02"},
+            {"phase": "technical_guidance", "ends": "2027-04-02"},
+        ],
+    },
+    {"range": ">=8.0,<9.0", "phases": [{"phase": "general", "ends": "2027-10-11"}]},
+    ">=9.0,<9.2",
+]
+
+
+def _sv(items: Any, **extra: Any) -> dict[str, Any]:
+    return mut({"coverage_date": "2026-12-03", "supported_versions": items, **extra})
+
+
+def _range_with(phases: Any) -> list[Any]:
+    return [{"range": ">=7.0,<8.0", "phases": phases}]
+
+
+SUPPORT_ERRORS: list[tuple[str, Any, str, str]] = [
+    # (case id, supported_versions, path, message)
+    (
+        "map_missing_phases",
+        [{"range": ">=7.0"}],
+        "supported_versions[0]",
+        "missing key: phases",
+    ),
+    (
+        "map_unknown_key",
+        [{"range": ">=7.0", "phases": [{"phase": "general", "ends": None}], "note": "x"}],
+        "supported_versions[0]",
+        "unknown key: note",
+    ),
+    (
+        "map_bad_range",
+        [{"range": "7.x", "phases": [{"phase": "general", "ends": None}]}],
+        "supported_versions[0].range",
+        "invalid version range: 7.x",
+    ),
+    (
+        "phases_empty",
+        _range_with([]),
+        "supported_versions[0].phases",
+        "invalid value: must be a list of 1-6 items",
+    ),
+    (
+        "phases_too_many",
+        _range_with([{"phase": "general", "ends": f"202{i}-01-01"} for i in range(7)]),
+        "supported_versions[0].phases",
+        "too many support phases (max 6)",
+    ),
+    (
+        "phases_not_list",
+        _range_with("general"),
+        "supported_versions[0].phases",
+        "invalid value: must be a list",
+    ),
+    (
+        "phase_not_mapping",
+        _range_with(["general"]),
+        "supported_versions[0].phases[0]",
+        "invalid value: must be a mapping",
+    ),
+    (
+        "phase_missing_ends",
+        _range_with([{"phase": "general"}]),
+        "supported_versions[0].phases[0]",
+        "missing key: ends",
+    ),
+    (
+        "phase_unknown_key",
+        _range_with([{"phase": "general", "ends": None, "since": "2020-01-01"}]),
+        "supported_versions[0].phases[0]",
+        "unknown key: since",
+    ),
+    (
+        "phase_unknown",
+        _range_with([{"phase": "premier", "ends": None}]),
+        "supported_versions[0].phases[0].phase",
+        "unknown support phase: premier",
+    ),
+    (
+        "ends_bad_date",
+        _range_with([{"phase": "general", "ends": "2027-02-30"}]),
+        "supported_versions[0].phases[0].ends",
+        "invalid value: must be a date YYYY-MM-DD or null",
+    ),
+    (
+        "ends_not_text",
+        _range_with([{"phase": "general", "ends": 2027}]),
+        "supported_versions[0].phases[0].ends",
+        "invalid value: must be a date YYYY-MM-DD or null",
+    ),
+    (
+        "open_not_last",
+        _range_with([{"phase": "general", "ends": None}, {"phase": "extended", "ends": None}]),
+        "supported_versions[0].phases[0].ends",
+        "only the last phase may have no end date",
+    ),
+    (
+        "out_of_order",
+        _range_with(
+            [
+                {"phase": "general", "ends": "2027-04-02"},
+                {"phase": "technical_guidance", "ends": "2025-10-02"},
+            ]
+        ),
+        "supported_versions[0].phases[1].ends",
+        "support phases must end in time order",
+    ),
+    (
+        "same_day",
+        _range_with(
+            [
+                {"phase": "general", "ends": "2027-04-02"},
+                {"phase": "extended", "ends": "2027-04-02"},
+            ]
+        ),
+        "supported_versions[0].phases[1].ends",
+        "support phases must end in time order",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("items", "path", "message"),
+    [c[1:] for c in SUPPORT_ERRORS],
+    ids=[c[0] for c in SUPPORT_ERRORS],
+)
+def test_support_phase_errors(items: Any, path: str, message: str) -> None:
+    assert error_of(_sv(items)) == (path, message)
+
+
+def test_support_phase_cases_unique() -> None:
+    assert len({c[0] for c in SUPPORT_ERRORS}) == len(SUPPORT_ERRORS)
+
+
+def test_support_phases_need_coverage_date_and_note_text() -> None:
+    assert error_of(mut({"supported_versions": VC_PHASES})) == ("", "missing key: coverage_date")
+    assert error_of(_sv(VC_PHASES, coverage_note="x"), "shipped")[0] == "coverage_note.he"
+    assert error_of(_sv(VC_PHASES, coverage_note={"en": "x" * 301, "he": "y"}))[0] == (
+        "coverage_note.en"
+    )
+
+
+def test_support_phases_normalised() -> None:
+    note = {"en": "Dates from a secondary source", "he": "תאריכים ממקור משני"}
+    t = load(_sv(VC_PHASES, coverage_note=note))
+    assert t["supported_versions"] == [">=7.0,<8.0", ">=8.0,<9.0", ">=9.0,<9.2"]
+    assert t["support_phases"] == [
+        {
+            "range": ">=7.0,<8.0",
+            "phases": [
+                {"phase": "general", "ends": "2025-10-02"},
+                {"phase": "technical_guidance", "ends": "2027-04-02"},
+            ],
+        },
+        {"range": ">=8.0,<9.0", "phases": [{"phase": "general", "ends": "2027-10-11"}]},
+    ]
+    assert t["coverage_note"] == note
+    # YAML reads unquoted dates as dates; an open last phase; every phase name loads
+    import datetime as dt
+
+    t = load(
+        _sv(
+            [
+                {
+                    "range": ">=1.0",
+                    "phases": [
+                        {"phase": p, "ends": dt.date(2020 + i, 1, 1)}
+                        for i, p in enumerate(schema2.SUPPORT_PHASES[:5])
+                    ]
+                    + [{"phase": "paid_esu", "ends": None}],
+                }
+            ]
+        )
+    )
+    phases = t["support_phases"][0]["phases"]
+    assert [p["phase"] for p in phases] == list(schema2.SUPPORT_PHASES[:5]) + ["paid_esu"]
+    assert phases[0]["ends"] == "2020-01-01" and phases[-1]["ends"] is None
+    out = schema2.support_phases_out(t)[0]
+    assert out["support_ends"] == "2024-01-01"  # the last counted phase (`limited`)
+    assert [p["counted"] for p in out["phases"]] == [True] * 5 + [False]
+
+
+def test_support_ends_rules() -> None:
+    assert schema2.support_ends([{"phase": "general", "ends": None}]) is None  # open
+    assert (
+        schema2.support_ends(
+            [{"phase": "general", "ends": "2025-01-01"}, {"phase": "self_service", "ends": None}]
+        )
+        == "2025-01-01"
+    )
+    assert schema2.COUNTED_PHASES == {
+        "general",
+        "mainstream",
+        "extended",
+        "technical_guidance",
+        "limited",
+    }
+    assert set(schema2.SUPPORT_PHASES) - schema2.COUNTED_PHASES == {"paid_esu", "self_service"}
+
+
+def test_string_items_unchanged_digest_and_keys() -> None:
+    """A file without maps loads exactly as before: same ranges, no phases, no note, and the
+    template digest of F0 (the new keys do not enter it while empty)."""
+    t = load(_sv([">=2.0,<3.0", "==1.9.2"]))
+    assert t["supported_versions"] == [">=2.0,<3.0", "==1.9.2"]
+    assert t["support_phases"] == [] and t["coverage_note"] is None
+    body = {
+        k: v
+        for k, v in t.items()
+        if k not in (*schema2.SOURCE_KEYS, "support_phases", "coverage_note")
+    }
+    import hashlib
+    import json
+
+    f0 = hashlib.sha256(
+        json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert schema2.template_digest(t) == f0
+    # used keys do enter the digest
+    with_phases = load(_sv(VC_PHASES))
+    assert schema2.template_digest(with_phases) != schema2.template_digest(
+        {**with_phases, "support_phases": []}
+    )
