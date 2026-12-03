@@ -309,6 +309,7 @@ async def cleanup_run(
     job = rt.ingest.cleanup
     if job is not None and job["state"] == "running":
         raise ApiError(409, "cleanup_running", "A syslog cleanup is already running")
+    await ops_hooks.check_limit(rt, user.id)  # [ops] before the audit row
     job = {
         "rule_id": rule_id,
         "rule_name": r["name"],

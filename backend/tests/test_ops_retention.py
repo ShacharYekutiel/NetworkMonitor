@@ -21,6 +21,8 @@ async def test_purge(rt: Runtime, admin: httpx.AsyncClient) -> None:
     uid = await user_id(rt)
     store = rt.operations.store
     store.ensure()
+    for p in store.root.iterdir():  # independent of earlier tests (ids restart after TRUNCATE)
+        p.unlink()
     async with rt.sessionmaker() as s:
         # 12 000 old finished rows (3 batches), 5 young ones, 1 running one started long ago
         await s.execute(

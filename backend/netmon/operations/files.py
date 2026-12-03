@@ -141,10 +141,11 @@ class ExportStore:
                 removed = True
         return removed
 
-    def sweep(self, keep: Iterable[str], *, parts: bool) -> int:
+    def sweep(self, keep: Iterable[str], *, parts: bool, newer_than: float | None = None) -> int:
         """Delete every file not named in `keep` (relative names of `ready` / `building` rows);
-        with `parts`, every ``.part`` too (startup: nothing is building yet). Returns the number
-        deleted."""
+        with `parts`, every ``.part`` too (startup: nothing is building yet). Files modified at
+        or after `newer_than` (epoch seconds) are kept: they may belong to an export that started
+        after `keep` was read. Returns the number deleted."""
         keep_set = set(keep)
         n = 0
         try:
@@ -161,6 +162,8 @@ class ExportStore:
             with contextlib.suppress(OSError):
                 if e.is_dir(follow_symlinks=False):
                     continue
+                if newer_than is not None and e.stat(follow_symlinks=False).st_mtime >= newer_than:
+                    continue  # written after the kept names were read: a starting export
                 os.unlink(e.path)
                 n += 1
         return n

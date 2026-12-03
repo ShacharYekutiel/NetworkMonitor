@@ -351,9 +351,6 @@ async def test_export_file_download(
     path = rt.operations.store.root / f"{op['id']}.csv"
     assert path.stat().st_mode & 0o777 == 0o600
     assert (await admin.get(f"/api/operations/{op['id']}/file")).status_code == 404  # not the owner
-    path.unlink()
-    r = await viewer.get(f"/api/operations/{op['id']}/file")
-    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
     async with rt.sessionmaker() as s:
         await s.execute(
             text("UPDATE operations SET file_expires_at = now() - interval '1 s' WHERE id = :i"),
@@ -363,6 +360,28 @@ async def test_export_file_download(
     r = await viewer.get(f"/api/operations/{op['id']}/file")
     assert r.status_code == 410 and r.json()["error"]["code"] == "export_expired"
     assert (await viewer.get(f"/api/operations/{op['id']}")).json()["file"]["state"] == "expired"
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE operations SET file_expires_at = now() + interval '1 h' WHERE id = :i"),
+            {"i": op["id"]},
+        )
+        await s.commit()
+    # a missing file (restored database, deleted by hand): 410, the row says `removed` (no
+    # Download any more) and the owner's panels get the frame at once (review R8)
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    rt.hub.listeners.append(q)
+    path.unlink()
+    r = await viewer.get(f"/api/operations/{op['id']}/file")
+    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
+    after = (await viewer.get(f"/api/operations/{op['id']}")).json()["file"]
+    assert after["state"] == "removed" and after["size"] is None and after["expires_at"] is None
+    frames = []
+    while not q.empty():
+        frames.append(q.get_nowait())
+    upd = [m for m in frames if m["type"] == "operation.update"]
+    assert upd and upd[-1]["data"]["operation"]["file"]["state"] == "removed"
+    r = await viewer.get(f"/api/operations/{op['id']}/file")
+    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
     # disk limits at start
     store = rt.operations.store
     saved = (store.max_total_mb, store.min_free_mb)
@@ -490,3 +509,76 @@ async def test_results_endpoint(
     r = await admin.get(f"/api/operations/{t.id}/results")
     assert r.json() == {"items": [], "total": 0, "page": 1, "page_size": 100}
     assert (await admin.get(f"/api/operations/{t.id}")).json()["results_total"] == 0
+
+
+# ---------------------------------------------------------------------------- R5: per-user limit
+@pytest.fixture
+async def limit2(rt: Runtime, admin: httpx.AsyncClient) -> AsyncIterator[None]:
+    r = await admin.put("/api/settings", json={"operations_active_max_per_user": 2})
+    assert r.status_code == 200, r.text
+    assert rt.operations.active_max_per_user == 2
+    yield
+    await admin.put("/api/settings", json={"operations_active_max_per_user": 20})
+
+
+async def _op_count(rt: Runtime) -> int:
+    async with rt.sessionmaker() as s:
+        return int((await s.execute(text("SELECT count(*) FROM operations"))).scalar() or 0)
+
+
+async def test_active_limit_per_user(
+    rt: Runtime, admin: httpx.AsyncClient, fakes: dict[str, Any], limit2: None
+) -> None:
+    from netmon.operations.service import TooManyOperations
+
+    uid = await user_id(rt)
+    fakes["bulk"].gate.clear()
+    body = start_body(sensor_ids=[1, 2])
+    r = await admin.post("/api/operations", json=body)
+    assert r.status_code == 202, r.text
+    other = await rt.operations.start(user_id=uid, kind="topology.refresh")
+    # scheduled runs are neither counted nor refused
+    sched = await rt.operations.start(user_id=uid, kind="discovery.scan", origin="schedule")
+    n = await _op_count(rt)
+    r = await admin.post("/api/operations", json=start_body(sensor_ids=[3]))
+    assert r.status_code == 409, r.text  # admins are limited too
+    err = r.json()["error"]
+    assert err["code"] == "too_many_operations" and err["details"] == [{"max": 2, "active": 2}]
+    assert await _op_count(rt) == n  # no row
+    # a replay of an existing request_id is answered, never refused
+    r = await admin.post("/api/operations", json=body)
+    assert r.status_code == 202 and r.json()["replayed"] is True
+    # a subsystem route is refused before it starts anything (no scan row)
+    gid = (await admin.get("/api/groups", params={"parent_id": "root"})).json()["items"][0]["id"]
+    r = await admin.post("/api/discovery/scans", json={"targets": ["192.0.2.1"], "group_id": gid})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "too_many_operations"
+    async with rt.sessionmaker() as s:
+        assert (await s.execute(text("SELECT count(*) FROM discovery_scans"))).scalar() == 0
+    # the service refuses whatever `strict` says
+    with pytest.raises(TooManyOperations):
+        await rt.operations.start(user_id=uid, kind="ports.refresh")
+    # 0 = off
+    await admin.put("/api/settings", json={"operations_active_max_per_user": 0})
+    extra = await rt.operations.start(user_id=uid, kind="ports.refresh")
+    assert extra.id is not None
+    for h in (other, sched, extra):
+        await h.finish("succeeded")
+    fakes["bulk"].gate.set()
+
+
+async def test_active_limit_is_race_safe(
+    rt: Runtime, admin: httpx.AsyncClient, limit2: None
+) -> None:
+    from netmon.operations.service import TooManyOperations
+
+    uid = await user_id(rt)
+    first = await rt.operations.start(user_id=uid, kind="topology.refresh")
+    results = await asyncio.gather(
+        *(rt.operations.start(user_id=uid, kind="ports.refresh") for _ in range(5)),
+        return_exceptions=True,
+    )
+    ok = [x for x in results if not isinstance(x, BaseException)]
+    refused = [x for x in results if isinstance(x, TooManyOperations)]
+    assert len(ok) == 1 and len(refused) == 4
+    for h in (first, *ok):
+        await h.finish("succeeded")

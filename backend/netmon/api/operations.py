@@ -647,6 +647,10 @@ async def download(op_id: int, request: Request, user: Viewer, rt: RT, session: 
     except ValueError:
         raise ApiError(410, "export_missing", "The export file is not available") from None
     if not await asyncio.to_thread(path.is_file):
+        # the row stops offering Download (`removed`) and the panels learn it at once
+        if await rt.operations.mark_removed([op_id]):
+            op = await one_out(rt, session, await _fetch(session, op_id), role, auth_kind)
+            rt.hub.send_to_user(user.id, "operation.update", {"id": op_id, "operation": op})
         raise ApiError(410, "export_missing", "The export file is not on the server any more")
     name = r.file_name or path.name
     ascii_name = name.encode("ascii", "replace").decode("ascii").replace("?", "_")

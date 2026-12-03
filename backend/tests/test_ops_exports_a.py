@@ -117,6 +117,13 @@ def test_store_modes_part_and_space(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     (store.root / "10.csv.part").write_bytes(b"p")
     (store.root / "11.zip").write_bytes(b"o")
     assert store.sweep({"7.csv"}, parts=True) == 2
+    # review R7: a .part written after the kept names were read is not an orphan
+    import time as time_mod
+
+    before = time_mod.time()
+    (store.root / "12.csv.part").write_bytes(b"starting")
+    assert store.sweep({"7.csv"}, parts=False, newer_than=before) == 0
+    assert store.sweep({"7.csv"}, parts=False, newer_than=None) == 1
     assert sorted(p.name for p in store.root.iterdir()) == ["7.csv"]
     u = store.usage()
     assert u["used_mb"] == 0 and u["max_total_mb"] == 5120

@@ -20,7 +20,7 @@ from sqlalchemy import event, text
 
 from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
-from netmon.operations import ResultRef, Target, registry, sanitize
+from netmon.operations import FileSpec, ResultRef, Target, registry, sanitize
 from netmon.operations.service import OperationsService
 from netmon.runtime import Runtime
 from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, requires_db
@@ -448,6 +448,7 @@ async def test_startup_sweep_and_stop(rt: Runtime, ops: OperationsService) -> No
     (ops.store.root / "999999.csv.part").write_bytes(b"x")
     (ops.store.root / "123.csv").write_bytes(b"orphan")
     fresh = OperationsService(rt)
+    fresh.active_max_per_user = 0  # many operations of one user
     await fresh.start_sweep()
     try:
         r = await row(rt, crashed)
@@ -662,3 +663,188 @@ async def test_item_results(rt: Runtime, ops: OperationsService) -> None:
         await t.finish("succeeded")
     finally:
         ops.result_details_max = saved
+
+
+# ---------------------------------------------------------------------------- review fixes
+async def test_deleted_owner_does_not_poison_the_flush(rt: Runtime, ops: OperationsService) -> None:
+    """R1: a user deleted while their operation runs: their rows cascade, the flush keeps
+    writing everyone else's progress, the orphaned handle stops, its finish is dropped."""
+    keep_uid = await user_id(rt)
+    gone_uid = await add_user(rt, "leaving")
+    a = await ops.start(user_id=gone_uid, kind="discovery.import", total=10)
+    b = await ops.start(user_id=keep_uid, kind="sensors.bulk_delete", total=10)
+    async with rt.sessionmaker() as s:
+        await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": gone_uid})
+        await s.commit()
+    a.fail_item(name="x", code="timeout")
+    a.add_result(outcome="created", name="sw1")
+    a.progress(3)
+    b.fail_item(name="s1", code="batch_failed")
+    b.progress(5)
+    await ops.flush()
+    r = await row(rt, b.id)
+    assert (r.progress_done, r.failures_total) == (5, 1)  # the other user's work is written
+    assert a.gone and a.finished and a.cancel_requested and ops.get(a.id) is None
+    await a.finish("succeeded")  # dropped silently
+    b.progress(6)
+    await ops.flush()
+    assert (await row(rt, b.id)).progress_done == 6
+    # a finish that failed earlier and whose row is gone is dropped by the retry, not retried
+    c_uid = await add_user(rt, "leaving2")
+    c = await ops.start(user_id=c_uid, kind="topology.refresh")
+    async with rt.sessionmaker() as s:
+        await s.execute(text("DELETE FROM users WHERE id = :u"), {"u": c_uid})
+        await s.commit()
+    await c.finish("succeeded")  # 0 rows: dropped, not queued for retries
+    assert c.gone and ops._unfinished == []  # noqa: SLF001
+    await b.finish("succeeded")
+    # the API's delete hook stops the handles at once
+    d_uid = await add_user(rt, "leaving3")
+    d = await ops.start(user_id=d_uid, kind="topology.refresh")
+    ops.user_deleted(d_uid)
+    assert d.gone and ops.get(d.id) is None
+
+
+async def test_finish_retries_release_the_lock(rt: Runtime, ops: OperationsService) -> None:
+    """R2: while a finish waits between attempts (database down) the lock is free."""
+    uid = await user_id(rt)
+    h = await ops.start(user_id=uid, kind="topology.refresh")
+    saved = ops.rt.sessionmaker
+
+    def broken() -> Any:
+        raise OSError("down")
+
+    ops.rt.sessionmaker = broken  # type: ignore[assignment]
+    try:
+        task = asyncio.create_task(h.finish("succeeded"))
+        await asyncio.sleep(0.2)  # first attempt failed, now sleeping 0.5 s
+        assert not task.done()
+        await asyncio.wait_for(ops._lock.acquire(), 0.1)  # noqa: SLF001 - free
+        ops._lock.release()  # noqa: SLF001
+        await task
+    finally:
+        ops.rt.sessionmaker = saved
+    assert h in ops._unfinished  # noqa: SLF001
+    await ops.flush()
+    assert (await row(rt, h.id)).state == "succeeded"
+
+
+async def test_stop_writes_every_operation_in_one_statement(
+    rt: Runtime, ops: OperationsService
+) -> None:
+    """R2: shutdown finishes the remaining operations with one UPDATE, bounded in time even
+    when the database is down."""
+    uid = await user_id(rt)
+    fresh = OperationsService(rt)
+    fresh.active_max_per_user = 0  # many operations of one user
+    await fresh.start_sweep()
+    hs = [await fresh.start(user_id=uid, kind="discovery.scan", total=10) for _ in range(30)]
+    for i, h in enumerate(hs):
+        h.progress(i)
+    with StatementCounter(rt, "error_code = 'shutdown'") as upd:
+        await fresh.stop()
+    assert upd.n == 1
+    async with rt.sessionmaker() as s:
+        rows = (
+            await s.execute(
+                text("SELECT state, error_code, progress_done FROM operations WHERE id = ANY(:i)"),
+                {"i": [h.id for h in hs]},
+            )
+        ).all()
+    assert {(r.state, r.error_code) for r in rows} == {("interrupted", "shutdown")}
+    assert sorted(r.progress_done for r in rows) == list(range(30))
+    # database down: stop() still returns quickly (one attempt, no retries)
+    down = OperationsService(rt)
+    down.active_max_per_user = 0  # many operations of one user
+    await down.start_sweep()
+    more = [await down.start(user_id=uid, kind="discovery.scan") for _ in range(20)]
+    saved = down.rt.sessionmaker
+
+    def broken() -> Any:
+        raise OSError("down")
+
+    down.rt.sessionmaker = broken  # type: ignore[assignment]
+    t0 = time.monotonic()
+    try:
+        await down.stop()
+    finally:
+        down.rt.sessionmaker = saved
+    assert time.monotonic() - t0 < 5
+    assert all(h.finished for h in more)
+    async with rt.sessionmaker() as s:  # the next start's sweep marks them
+        await s.execute(
+            text("UPDATE operations SET state = 'failed', finished_at = now() WHERE id = ANY(:i)"),
+            {"i": [h.id for h in more]},
+        )
+        await s.commit()
+
+
+async def test_loop_survives_an_error(rt: Runtime, ops: OperationsService) -> None:
+    """R9: an exception inside one loop iteration is logged and the loop keeps running."""
+    uid = await user_id(rt)
+    q = frames(rt)
+    orig = ops._send_due_frames  # noqa: SLF001
+    calls = {"n": 0}
+
+    def boom(now: float) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("injected")
+        return orig(now)
+
+    ops._send_due_frames = boom  # type: ignore[method-assign]  # noqa: SLF001
+    try:
+        errors0 = ops.stats.get("loop_errors", 0)
+        h = await ops.start(user_id=uid, kind="sensors.bulk_delete", total=10)
+        drain(q)
+        h.progress(1)
+        await asyncio.sleep(0.6)
+        assert ops.stats.get("loop_errors", 0) == errors0 + 1
+        assert ops._task is not None and not ops._task.done()  # noqa: SLF001
+        h.progress(2)
+        await asyncio.sleep(0.3)
+        upd = drain(q, "operation.update")
+        assert upd and upd[-1]["data"]["operation"]["progress"]["done"] == 2
+        await ops.flush()
+        assert (await row(rt, h.id)).progress_done == 2
+        await h.finish("succeeded")
+    finally:
+        del ops._send_due_frames  # noqa: SLF001
+
+
+async def test_purge_marks_missing_files_and_keeps_live_parts(
+    rt: Runtime, ops: OperationsService
+) -> None:
+    """R8: a ready file missing on disk → `removed`; R7: the .part of a live export stays."""
+    uid = await user_id(rt)
+    ops.store.ensure()
+    for p in ops.store.root.iterdir():
+        p.unlink()
+    async with rt.sessionmaker() as s:
+        rid = (
+            await s.execute(
+                text(
+                    "INSERT INTO operations (user_id, kind, state, finished_at, file_state, "
+                    "file_name, file_expires_at) VALUES (:u, 'export.audit_csv', 'succeeded', "
+                    "now(), 'ready', 'x.csv', now() + interval '1 day') RETURNING id"
+                ),
+                {"u": uid},
+            )
+        ).scalar()
+        await s.execute(
+            text("UPDATE operations SET file_path = id || '.csv' WHERE id = :i"), {"i": rid}
+        )
+        await s.commit()
+    live = await ops.start(
+        user_id=uid, kind="export.audit_csv", queued=True, file=FileSpec("a.csv", "text/csv", "csv")
+    )
+    part = ops.store.root / f"{live.id}.csv.part"
+    part.write_bytes(b"in progress")
+    import os as os_mod
+
+    os_mod.utime(part, (0, 0))  # old mtime: only the live handle protects it
+    out = await ops.purge()
+    assert out["files_removed"] == 1
+    assert (await row(rt, rid)).file_state == "removed"
+    assert part.exists()
+    await live.finish("cancelled")

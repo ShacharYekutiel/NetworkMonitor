@@ -4325,6 +4325,13 @@ Semantics:
   (`state` `queued` or `running`, `started_at` = now for running), sends `operation.update` and schedules the summary.
   Call order in a route: checks → `start` → hand the subsystem the handle (or start it) → on a subsystem refusal
   (`ScanRunningError`, `RefreshRunningError`, …) `await handle.discard()` and answer as today.
+  **Per-user limit** (owner decision R5): for `origin = "user"`, `start` takes `pg_advisory_xact_lock(727031,
+  user_id)` in its INSERT transaction, counts the user's queued + running `origin = 'user'` rows and raises
+  `TooManyOperations` (an `ApiError`: `409 too_many_operations`, `details [{max, active}]`) at
+  `operations_active_max_per_user` — whatever `strict` says, so the route answers 409 before the subsystem starts
+  anything (`kinds/existing.start_op` re-raises it). Routes that write an audit row before `start` (report run /
+  resend, syslog cleanup) call `kinds/existing.check_limit` first. Scheduled runs are neither counted nor refused;
+  `POST /api/operations` checks a `request_id` replay before, so a replay is never refused.
 - **`progress` / `fail_item` / `set_result`** are sync and O(1): memory only, mark the handle dirty. `progress` takes
   absolute values (`done`, `total`, `counters` replace) or increments (`add`, `inc`). Safe from any task on the event
   loop; never call them from a worker thread (use `loop.call_soon_threadsafe`).
@@ -4620,6 +4627,9 @@ Shared-file rules:
   rows; `request_id` replay (`replayed: true`) and `409 request_id_conflict`; the old synchronous endpoints unchanged
   (golden responses from 1.8.1) and their new `422` with `max` / `use_kind` above the setting; settings ranges
   (`422` outside, applied at once inside); preferences whitelist (`422` unknown value).
+- **Per-user limit** (`operations_active_max_per_user`): at the limit `409 too_many_operations` with `{max, active}`
+  and no row / no subsystem work (also a discovery scan start and "Run again"); admins too; `0` = off; a `request_id`
+  replay passes; two parallel starts at limit − 1: exactly one passes; scheduled runs not counted.
 - **Permissions**: another user's id → 404 on every `{id}` endpoint (also cancel, rerun, file, failures); viewer
   sees own `export.ports_csv` only and gets 403 on admin kinds; an admin demoted to viewer: `result.available:
   false`, `reason: "forbidden"`, download 403, cancel 403, the row still listed; API tokens: read own, start
