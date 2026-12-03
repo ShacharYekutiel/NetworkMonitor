@@ -12,7 +12,7 @@ name: E2E
 # line's e2e-infra job in ci.yml (same packages, installs and lab prerequisites).
 on:
   push:
-    branches: ["main", "ci-e2e"]  # TEMPORARY: verification of the branch (dispatch API refused); removed before hand-off
+    branches: ["main"]
   pull_request:
   workflow_dispatch:
 
