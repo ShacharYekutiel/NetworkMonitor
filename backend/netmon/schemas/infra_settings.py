@@ -103,6 +103,11 @@ class InfraSettingsPut(BaseModel):
     infra_support_end_notice_days: int | None = _limit("infra_support_end_notice_days")
     infra_object_picker_max: int | None = _limit("infra_object_picker_max")
     infra_maintenance_follow_horizon_s: int | None = _limit("infra_maintenance_follow_horizon_s")
+    # [infra-S1] S1-15 capacity forecast (shared with S2)
+    infra_forecast_window_days: int | None = _limit("infra_forecast_window_days")
+    infra_forecast_min_days: int | None = _limit("infra_forecast_min_days")
+    infra_forecast_min_r2_pct: int | None = _limit("infra_forecast_min_r2_pct")
+    infra_forecast_max_days: int | None = _limit("infra_forecast_max_days")
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:

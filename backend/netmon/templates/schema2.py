@@ -839,6 +839,7 @@ def _value_map(v: Any, path: str) -> dict[str, Any]:
 # op → (required args, allowed args)
 SENSOR_OPS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "pct_used": (("total",), ("total", "free", "used")),
+    "forecast_days": (("total",), ("total", "free", "used")),  # [infra-S1] S1-15
     "pct": (("part", "total"), ("part", "total")),
     "rate": (("field",), ("field",)),
     "delta": (("field",), ("field",)),
@@ -874,8 +875,8 @@ def _compute(
     for a in required:
         if a not in d:
             raise TemplateError(path, f"missing argument {a} for op {op}")
-    if op == "pct_used" and ("free" in d) == ("used" in d):
-        raise TemplateError(path, "missing argument free or used for op pct_used")
+    if op in ("pct_used", "forecast_days") and ("free" in d) == ("used" in d):
+        raise TemplateError(path, f"missing argument free or used for op {op}")
     out: dict[str, Any] = {"op": op}
     for a in allowed:
         if a not in d:

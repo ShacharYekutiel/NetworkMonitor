@@ -34,6 +34,10 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_support_end_notice_days": (90, 0, 730),
     "infra_object_picker_max": (50, 10, 1000),
     "infra_maintenance_follow_horizon_s": (3600, 600, 86_400),
+    "infra_forecast_window_days": (14, 7, 30),  # S1-15
+    "infra_forecast_min_days": (3, 2, 30),
+    "infra_forecast_min_r2_pct": (50, 0, 100),
+    "infra_forecast_max_days": (3650, 30, 36_500),
 }
 FLAGS_CONTRACT = {
     "infra_maintenance_follows_host": True,

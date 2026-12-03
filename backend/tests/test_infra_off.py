@@ -147,6 +147,10 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_support_end_notice_days": 90,
     "infra_object_picker_max": 50,
     "infra_maintenance_follow_horizon_s": 3600,
+    "infra_forecast_window_days": 14,  # S1-15
+    "infra_forecast_min_days": 3,
+    "infra_forecast_min_r2_pct": 50,
+    "infra_forecast_max_days": 3650,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

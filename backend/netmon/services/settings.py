@@ -102,6 +102,9 @@ INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
 }
 # [infra-S1] data-model § [infra-S1] Settings keys (append-only; kept apart from the F0 registry,
 # whose contract test lists exactly the F0 keys): protections (booleans) -> default ...
+from netmon.infra.sets.forecast import REASONS as _FORECAST_REASONS  # noqa: E402 - pure
+from netmon.infra.sets.forecast import SETTINGS as _FORECAST_SETTINGS  # noqa: E402
+
 VSPHERE_FLAGS: dict[str, bool] = {
     "infra_maintenance_follows_host": True,  # protection, ON
     "infra_vsphere_block_excess_privileges": True,  # protection, ON (owner decision 4)
@@ -124,8 +127,10 @@ VSPHERE_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_support_end_notice_days": (90, 0, 730),  # S1 decision 6
     "infra_object_picker_max": (50, 10, 1000),  # reading S1-F1
     "infra_maintenance_follow_horizon_s": (3600, 600, 86_400),
+    **_FORECAST_SETTINGS,  # S1-15 capacity forecast (shared with S2)
 }
 VSPHERE_REASONS: dict[str, str] = {
+    **_FORECAST_REASONS,
     "infra_maintenance_follows_host": "host maintenance mode opens a maintenance window for the "
     "host and its VMs (protection, ON)",
     "infra_vsphere_block_excess_privileges": "an account with more than read rights collects "

@@ -109,9 +109,14 @@ def compute_channel(
     rows: list[Mapping[str, Any]],
     state: dict[str, Any],
     now: float,
+    *,
+    sensor_state: dict[str, Any] | None = None,
+    forecast_settings: Any = None,
 ) -> ChannelValue:
     """One channel from the rows (a scalar query's first row; for `count` / `count_where` /
-    `sum` / `min` / `max` every row). `state` keeps what `rate` / `delta` need between runs."""
+    `sum` / `min` / `max` every row). `state` keeps what `rate` / `delta` need between runs;
+    [infra-S1] `sensor_state` (the sensor's whole state dict, persisted by the caller) keeps
+    the `forecast_days` rings (`netmon.infra.sets.forecast`)."""
     row = rows[0] if rows else {}
     key = ch["key"]
     if ch.get("from") is not None:
@@ -134,6 +139,24 @@ def compute_channel(
         else:
             used = num(row.get(c["used"]))
         return ChannelValue(key, None if used is None else round(used / total * 100.0, 4))
+    if op == "forecast_days":  # [infra-S1] S1-15
+        from netmon.infra.sets import forecast as fc
+
+        total = num(row.get(c["total"]))
+        if c.get("free") is not None:
+            free = num(row.get(c["free"]))
+            used = None if free is None or total is None else total - free
+        else:
+            used = num(row.get(c["used"]))
+        f = fc.evaluate(
+            key,
+            total,
+            used,
+            sensor_state if sensor_state is not None else state,
+            now,
+            forecast_settings or fc.Settings(),
+        )
+        return ChannelValue(key, f.days)
     if op == "pct":
         part, total = num(row.get(c["part"])), num(row.get(c["total"]))
         if part is None or not total:
@@ -177,6 +200,14 @@ def compute_channel(
             return ChannelValue(key, num(row.get(c["field"])), mapped)
         return ChannelValue(key, num(mapped))
     return ChannelValue(key, None)
+
+
+def _has_forecast(t: Any) -> bool:
+    """[infra-S1] S1-15 whether a target has a `forecast_days` channel."""
+    d = ((t.set_def or {}).get("sensor") or {}) if t.kind == "instance" else (t.definition or {})
+    return any(
+        (c.get("compute") or {}).get("op") == "forecast_days" for c in d.get("channels") or []
+    )
 
 
 def _thresholds(row: Any) -> dict[str, float | None]:
@@ -508,6 +539,8 @@ def evaluate_target(
     unknown_on_failure: bool = True,
     set_view: Any = None,
     channel_values: Mapping[str, Mapping[str, float | None]] | None = None,
+    sensor_state: dict[str, Any] | None = None,
+    forecast_settings: Any = None,
 ) -> EvaluatedResult:
     """The status, message and channel values of one target for one collection result.
     [F0-05] `set_view` (`netmon.infra.sets.executor.SetView`): the set's instances in this
@@ -578,7 +611,12 @@ def evaluate_target(
             # duplicates, rows without key and excluded rows are not instances), with the
             # instance sensors' channel values as `channel.<key>`
             rows = set_rows_with_channels(set_view.rows, channel_values)
-    values = [compute_channel(c, rows, state, now) for c in defs]
+    values = [
+        compute_channel(
+            c, rows, state, now, sensor_state=sensor_state, forecast_settings=forecast_settings
+        )
+        for c in defs
+    ]
     message = ""
     if t.kind == "rollup":
         sd = t.set_def or {}
@@ -638,6 +676,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         inv_outcomes: list[Any] = []
         marks_changed: list[int] = []  # [infra-S1] S1-09 devices whose warning mark changed
         inv_values: dict[str, Any] | None = None
+        fc_settings: Any = None  # [infra-S1] S1-15 forecast settings, read once per batch
         bo_settings = None
         if any(it.result.outcome == "failed" for it in batch):
             from netmon.infra import backoff
@@ -687,6 +726,15 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 state = dict(s.state or {})
                 rate_state = dict(state.get("infra_rate") or {})
                 vk = (t.binding_id, str((t.set_def or {}).get("id")))
+                if fc_settings is None and _has_forecast(t):  # [infra-S1] S1-15, once a batch
+                    from netmon.infra.sets import forecast as fc
+                    from netmon.services import settings as settings_svc
+
+                    fc_settings = fc.Settings.of(
+                        inv_values
+                        if inv_values is not None
+                        else await settings_svc.get_all(session)
+                    )
                 ev = evaluate_target(
                     t,
                     item,
@@ -695,6 +743,8 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                     unknown_on_failure=item_unknown,
                     set_view=views.get(vk) if t.kind in ("instance", "rollup") else None,
                     channel_values=inst_values.get(vk),
+                    sensor_state=state,
+                    forecast_settings=fc_settings,
                 )
                 if t.kind == "instance":
                     if ev.ok:
@@ -710,6 +760,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         )
                 if rate_state != (state.get("infra_rate") or {}):
                     state["infra_rate"] = rate_state
+                if state != (s.state or {}):  # rate state, [infra-S1] forecast rings
                     s.state = state
                 if ev.status == "down":
                     if dev.id not in parents:

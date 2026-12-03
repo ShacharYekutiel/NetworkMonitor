@@ -380,6 +380,18 @@ def _primary_channel(s: Any, tdef: Any) -> str:
     return tdef.primary_channel
 
 
+def _forecast(s: Any, tdef: Any) -> dict[str, Any]:
+    if tdef is None or not tdef.binding_only:
+        return {}
+    state = getattr(s, "state", None)
+    if not state or "infra_forecast_state" not in state:
+        return {}
+    from netmon.infra.sets.forecast import sensor_out as forecast_out
+
+    out = forecast_out(state)
+    return {} if out is None else {"forecast": out}
+
+
 def sensor_out(
     s: Any,
     device_name: str,
@@ -410,6 +422,9 @@ def sensor_out(
             if tdef is not None and tdef.binding_only
             else {}
         ),
+        # [infra-S1] S1-15 capacity forecast: the stored last evaluation (no computation, no
+        # query per row); present only when a `forecast_days` channel has been evaluated
+        **_forecast(s, tdef),
         "enabled": s.enabled,
         "status": s.status,
         "status_message": s.status_message,
