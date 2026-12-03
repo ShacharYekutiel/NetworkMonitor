@@ -131,7 +131,7 @@ class Mirror:
         self.objects: dict[str, MObj] = {}
         self.flat: dict[str, InventoryObject] = {}
         self.partial = False  # an array element change was not applied: re-read in full soon
-        self.tags: dict[str, str] = {}  # vm ref -> "a,b" (tags.py)
+        self.tags: dict[str, list[str]] = {}  # vm ref -> tag names (tags.py)
         self.prev_guest: dict[str, Any] = {}  # vm ref -> guest state before its last change
         self.powered_off: list[str] = []  # VMs whose power went on -> off in the last delta
 
@@ -215,7 +215,7 @@ class Mirror:
         if t == "vm":
             a["cluster_ref"] = self._host_cluster(a.get("host_ref"))
             a["folder_path"] = self._folder_path(parent)
-            a["tags"] = self.tags.get(ref)
+            a["tags"] = list(self.tags.get(ref, []))  # type: ignore[assignment]
         elif t == "host":
             a["cluster_ref"] = parent if self._type(parent) == "ClusterComputeResource" else None
             a["vm_count"] = 0  # counted in `_relations`
@@ -299,14 +299,14 @@ class Mirror:
         v = self.prev_guest.get(ref)
         return str(v) if v is not None else None
 
-    def set_tags(self, tags: Mapping[str, str]) -> InventoryDelta:
+    def set_tags(self, tags: Mapping[str, list[str]]) -> InventoryDelta:
         """New VM tags (`tags.py`): the changed `tags` attributes as a delta."""
-        self.tags = {r: t for r, t in tags.items() if t}
+        self.tags = {r: list(t) for r, t in tags.items() if t}
         changed: list[InventoryChange] = []
         for r, o in list(self.flat.items()):
             if o.type != "vm":
                 continue
-            v = self.tags.get(r)
+            v = list(self.tags.get(r, []))
             if o.attributes.get("tags") != v:
                 self.flat[r] = InventoryObject(
                     o.ref, o.type, o.name, o.parent_ref, o.uuid, {**o.attributes, "tags": v}

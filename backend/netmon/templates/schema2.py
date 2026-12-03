@@ -992,26 +992,27 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
         lib._keys(
             d,
             path,
-            ("id", "name", "query", "interval_s", "channels"),
+            ("id", "name", "query", "interval_s", "channels", "availability"),
             ("id", "name", "query", "channels"),
         )
         sid = _id(d, path, seen)
         q = d["query"]
         if q not in queries:
             raise TemplateError(join(path, "query"), f"unknown query: {q}")
-        out.append(
-            {
-                "id": sid,
-                "name": _text(d["name"], join(path, "name"), 1, 128),
-                "query": q,
-                "interval_s": lib._opt_int(
-                    d.get("interval_s"), join(path, "interval_s"), 10, 86400
-                ),
-                "channels": _channels(
-                    d["channels"], join(path, "channels"), queries[q]["row_fields"], params
-                ),
-            }
-        )
+        sensor = {
+            "id": sid,
+            "name": _text(d["name"], join(path, "name"), 1, 128),
+            "query": q,
+            "interval_s": lib._opt_int(d.get("interval_s"), join(path, "interval_s"), 10, 86400),
+            "channels": _channels(
+                d["channels"], join(path, "channels"), queries[q]["row_fields"], params
+            ),
+        }
+        # [infra-S1] the sensor whose state is the device's availability (data-model
+        # § dependency_mode infra); the key only when set, so F0 templates keep their digest
+        if lib._bool(d.get("availability", False), join(path, "availability")):
+            sensor["availability"] = True
+        out.append(sensor)
     return out
 
 
@@ -1207,15 +1208,123 @@ def _view_field(v: Any, path: str, s: Mapping[str, Any], other: Mapping[str, Any
     return str(v)
 
 
-def _views(v: Any, sets: Mapping[str, dict[str, Any]]) -> list[dict[str, Any]]:
+# [infra-S1] object views (architecture § IT.6.7): a table over the vSphere inventory objects
+OBJECT_VIEW_TYPES = ("vm", "host", "cluster", "datastore")
+OBJECT_VIEW_FIXED = ("label", "key", "status", "since", "device", "host.name", "cluster.name")
+OBJECT_CONDITIONS = (
+    "power_off_unexpected",
+    "snapshot_age",
+    "tools_not_running",
+    "heartbeat_lost",
+    "guest_disk_full",
+)
+
+
+def object_view_attributes(obj_type: str) -> tuple[str, ...]:
+    from netmon.infra.vsphere import attrs
+
+    extra = ("snapshot_oldest_age_d",) if obj_type == "vm" else ()
+    return (*attrs.ATTRIBUTES.get(obj_type, {}), *extra)
+
+
+def _object_field(v: Any, path: str, obj_type: str) -> str:
+    ok = False
+    if isinstance(v, str):
+        if v in OBJECT_VIEW_FIXED:
+            ok = True
+        elif v.startswith("attr."):
+            ok = v[5:] in object_view_attributes(obj_type)
+        elif v.startswith("condition."):
+            ok = v[10:] in OBJECT_CONDITIONS
+    if not ok:
+        raise TemplateError(path, f"unknown field: {v}")
+    return str(v)
+
+
+def _object_view(d: Mapping[str, Any], path: str, vid: str, source: str) -> dict[str, Any]:
+    if source != "vsphere":
+        raise TemplateError(join(path, "objects"), "object views need a vsphere template")
+    if d.get("lookup") is not None:
+        raise TemplateError(join(path, "lookup"), "lookup is not allowed on object views")
+    t = d["objects"]
+    if t not in OBJECT_VIEW_TYPES:
+        raise TemplateError(
+            join(path, "objects"),
+            f"invalid value: must be one of {', '.join(OBJECT_VIEW_TYPES)}",
+        )
+    cpath = join(path, "columns")
+    cols = d["columns"]
+    if not isinstance(cols, list) or not 1 <= len(cols) <= MAX_VIEW_COLUMNS:
+        raise TemplateError(cpath, f"invalid value: must be a list of 1-{MAX_VIEW_COLUMNS} items")
+    columns = []
+    for j, c in enumerate(cols):
+        p = join(cpath, j)
+        cd = lib._mapping(c, p)
+        lib._keys(cd, p, ("field", "title", "address"), ("field", "title"))
+        field = _object_field(cd["field"], join(p, "field"), t)
+        columns.append(
+            {
+                "field": field,
+                "title": _text(cd["title"], join(p, "title"), 1, 64),
+                # the address attributes are always address columns (kiosk blanking)
+                "address": lib._bool(cd.get("address", False), join(p, "address"))
+                or field in OBJECT_ADDRESS_FIELDS,
+            }
+        )
+    sort = []
+    if d.get("default_sort") is not None:
+        spath = join(path, "default_sort")
+        sv = d["default_sort"]
+        if not isinstance(sv, list) or len(sv) > MAX_SORT:
+            raise TemplateError(spath, f"invalid value: must be a list of 0-{MAX_SORT} items")
+        for j, e in enumerate(sv):
+            p = join(spath, j)
+            ed = lib._mapping(e, p)
+            lib._keys(ed, p, ("field", "dir"), ("field",))
+            direction = ed.get("dir", "asc")
+            if direction not in SORT_DIRS:
+                raise TemplateError(join(p, "dir"), "invalid value: must be asc or desc")
+            sort.append(
+                {"field": _object_field(ed["field"], join(p, "field"), t), "dir": direction}
+            )
+    cards = []
+    if d.get("card_fields") is not None:
+        kpath = join(path, "card_fields")
+        kv = d["card_fields"]
+        if not isinstance(kv, list) or not 1 <= len(kv) <= MAX_CARD_FIELDS:
+            raise TemplateError(
+                kpath, f"invalid value: must be a list of 1-{MAX_CARD_FIELDS} items"
+            )
+        cards = [_object_field(f, join(kpath, j), t) for j, f in enumerate(kv)]
+    return {
+        "id": vid,
+        "title": _text(d["title"], join(path, "title"), 1, 128),
+        "set": None,
+        "objects": t,
+        "lookup": None,
+        "columns": columns,
+        "default_sort": sort,
+        "card_fields": cards,
+    }
+
+
+OBJECT_ADDRESS_FIELDS = ("attr.ip", "attr.ips", "attr.mgmt_ip", "attr.hostname")
+
+
+def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list[dict[str, Any]]:
     out = []
     seen: set[str] = set()
-    keys = ("id", "title", "set", "lookup", "columns", "default_sort", "card_fields")
+    keys = ("id", "title", "set", "objects", "lookup", "columns", "default_sort", "card_fields")
     for i, w in enumerate(_items(v, "views", "views", MAX_VIEWS)):
         path = join("views", i)
         d = lib._mapping(w, path)
-        lib._keys(d, path, keys, ("id", "title", "set", "columns"))
+        lib._keys(d, path, keys, ("id", "title", "columns"))
         vid = _id(d, path, seen)
+        if ("set" in d) == ("objects" in d):
+            raise TemplateError(path, "a view needs exactly one of set / objects")
+        if "objects" in d:
+            out.append(_object_view(d, path, vid, source))
+            continue
         sk = d["set"]
         if sk not in sets:
             raise TemplateError(join(path, "set"), f"unknown set: {sk}")
@@ -1655,7 +1764,7 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     out["instance_sets"] = sets
     rollups = _rollups(data.get("rollups"), by_set, {s["id"] for s in sensors}, by_param)
     out["rollups"] = rollups
-    views = _views(data.get("views"), by_set)
+    views = _views(data.get("views"), by_set, out["requires"]["source"])
     out["views"] = views
     channels = {s["id"]: [c["key"] for c in s["channels"]] for s in (*sensors, *rollups)}
     out["dashboards"] = _dashboards(data.get("dashboards"), tid, channels, {v["id"] for v in views})

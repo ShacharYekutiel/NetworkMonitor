@@ -534,7 +534,7 @@ def test_attributes_from_property_collector_values() -> None:
     assert a["ips"] == "10.0.0.5,fe80::1,10.0.1.5"
     assert a["tools"] == "not_running"
     assert a["template"] is False
-    assert a["datastore_refs"] == "ds-1"
+    assert a["datastore_refs"] == ["ds-1"]
     assert a["boot_time"] == "2026-01-01T00:00:00Z"
     assert a["ip"] is None
     assert "snapshot_count" not in a  # derived by the mirror (S1-03)

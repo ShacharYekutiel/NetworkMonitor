@@ -178,15 +178,15 @@ def test_alarm_rows_dedupe_and_exclude() -> None:
 
 
 def test_tags_joined_and_set_on_the_mirror() -> None:
-    assert tags.joined({"vm-1": ["b", "a", "a"]}) == {"vm-1": "a,b"}
-    assert tags.joined({"vm-1": [f"t{i:02d}" for i in range(40)]})["vm-1"].count(",") == 31
+    assert tags.joined({"vm-1": ["b", "a", "a"]}) == {"vm-1": ["a", "b"]}
+    assert len(tags.joined({"vm-1": [f"t{i:02d}" for i in range(40)]})["vm-1"]) == 32
     m = mirror.Mirror()
     t, left = m.apply([mirror.Entry("enter", "vm-1", "VirtualMachine", [("name", "assign", "a")])])
     m.delta(True, t, left)
-    d = m.set_tags({"vm-1": "prod"})
-    assert d.tags_available is True and d.changed == [InventoryChange("vm-1", {"tags": "prod"})]
-    assert m.set_tags({"vm-1": "prod"}).changed == []
-    assert m.set_tags({}).changed == [InventoryChange("vm-1", {"tags": None})]
+    d = m.set_tags({"vm-1": ["prod"]})
+    assert d.tags_available is True and d.changed == [InventoryChange("vm-1", {"tags": ["prod"]})]
+    assert m.set_tags({"vm-1": ["prod"]}).changed == []
+    assert m.set_tags({}).changed == [InventoryChange("vm-1", {"tags": []})]
 
 
 # ------------------------------------------------------------------ vcsim
@@ -322,7 +322,7 @@ async def test_vcsim_tags_reach_the_delta(
     await s.refresh_inventory(ctx)
     d = s.take_inventory()
     assert d is not None and d.tags_available is True
-    assert InventoryChange(vm, {"tags": "prod"}) in d.changed
+    assert InventoryChange(vm, {"tags": ["prod"]}) in d.changed
 
     # unavailable: never a collection error, the delta says so
     async def broken(*_a: Any) -> Any:
@@ -332,5 +332,5 @@ async def test_vcsim_tags_reach_the_delta(
     await s.refresh_inventory(ctx)
     d = s.take_inventory()
     assert d is not None and d.tags_available is False and d.changed == []
-    assert s.mirror.flat[vm].attributes["tags"] == "prod"  # kept until tags are readable again
+    assert s.mirror.flat[vm].attributes["tags"] == ["prod"]  # kept until tags are readable again
     await s.close()

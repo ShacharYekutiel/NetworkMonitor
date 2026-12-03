@@ -344,6 +344,15 @@ async def evaluate(
 ) -> Page:
     """One page of `view` over the instances of `binding_ids` (callers check visibility).
     Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`."""
+    if view.get("objects"):  # [infra-S1] an object view: the inventory objects' row source
+        from netmon.infra.views import objects
+
+        try:
+            return await objects.view_page(
+                session, view, binding_ids, req, max_rows, hide_addresses
+            )
+        except objects.ObjectRequestError as exc:
+            raise ViewRequestError(exc.field, exc.message) from None
     cols = columns_out(view)
     hidden = {c["field"] for c in cols if c["address"]} if hide_addresses else set()
     s = _sort_of(view, req, hidden)

@@ -8,7 +8,8 @@ and `/rest/com/vmware/cis/…` (older, and what vcsim v0.56.2 serves). The REST 
 and closed for every read. A failure is never a collection error: the delta says
 `tags_available: false`.
 
-Result: `vm ref → "name1,name2"` (≤ 32 names, sorted) — the `tags` attribute of VMs."""
+Result: `vm ref → ["name1", "name2"]` (≤ 32 names of ≤ 128 characters, sorted) — the `tags`
+attribute of VMs (an array, reading S1-F1)."""
 
 from __future__ import annotations
 
@@ -109,11 +110,11 @@ def _by_vm(assoc: Any, names: Mapping[str, str]) -> dict[str, list[str]]:
     return out
 
 
-def joined(by_vm: Mapping[str, list[str]]) -> dict[str, str]:
-    return {ref: ",".join(sorted(set(n))[:MAX_TAGS]) for ref, n in by_vm.items()}
+def joined(by_vm: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    return {ref: sorted({x[:128] for x in n})[:MAX_TAGS] for ref, n in by_vm.items()}
 
 
-async def read(host: str, secret: Mapping[str, Any]) -> dict[str, str]:
+async def read(host: str, secret: Mapping[str, Any]) -> dict[str, list[str]]:
     """`vm ref → tags` (raises `TagsUnavailable`; the caller reports `tags_available: false`)."""
     s = dict(secret)
     port = int(s.get("port") or 443)

@@ -17,6 +17,9 @@ from netmon.infra import denylist
 from netmon.infra.collector.interface import CELL_MAX_CHARS, Cell
 
 LIST_MAX_ITEMS = 16  # lists are `,`-joined, ≤ 16 items (architecture § IT.6.2)
+# attributes stored as arrays of strings, not joined (data-model, reading S1-F1)
+ARRAY_ATTRIBUTES = frozenset({"datastore_refs", "tags"})
+TAG_MAX_CHARS = 128
 ATTRIBUTE_MAX_CHARS = 256  # an attribute string ≤ 256 (data-model)
 
 # vSphere managed-object type → `infra_objects.type`
@@ -224,6 +227,10 @@ def attribute(obj_type: str, key: str, props: Mapping[str, Any]) -> Cell:
             raw = _read({"_": raw}, ["_[]", *[s for s in rest.split(".") if s]])
         if raw is None:
             continue
+        if key in ARRAY_ATTRIBUTES:
+            items = raw if isinstance(raw, list | tuple) else [raw]
+            vals = [_scalar(x, ATTRIBUTE_MAX_CHARS) for x in items]
+            return [str(x) for x in vals if x is not None][:LIST_MAX_ITEMS]  # type: ignore[return-value]
         v = flatten(raw, ATTRIBUTE_MAX_CHARS)
         vmap = VALUE_MAPS.get((obj_type, key))
         if vmap is not None and isinstance(v, str):
