@@ -42,7 +42,8 @@ Sections marked **[backup-report]** (one report per configuration backup run, re
 [§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
 **Cross-reference (infrastructure line, branch `infra`; not yet released):** sections marked **[teams-T]** (teams,
 membership only), **[dash-D1]** (dashboard builder) and **[infra-F0]** (infrastructure foundations) are at the end of
-this file, provisional migrations `0028_infra_teams`, `0029_infra_dashboards`, `0030_infra_foundations` (renumbered
+this file, provisional migrations `0028_infra_teams`, `0029_infra_dashboards`, `0030_infra_foundations`,
+`0031_infra_kiosk_display` (renumbered
 after each network release, § [infra-F0] Migration numbering).
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
@@ -6447,6 +6448,18 @@ rotation; readers order by `position` and never rely on contiguity. At most `kio
 `kiosk_screens` gains `rotation_s integer NOT NULL DEFAULT 30 CHECK (rotation_s BETWEEN 10 AND 3600)`. **No rows for a
 screen = today's fixed widgets** (`widgets`, unchanged). With rows, `widgets` is kept but not shown.
 
+**[dash-D1] Owner decision 2026-12-03 — a dashboard taller than the screen** (migration `0031_infra_kiosk_display`,
+provisional; `kiosk_screens` has no JSON options column, so these are plain columns):
+
+| Column | Type | Constraints |
+|---|---|---|
+| display | text | NOT NULL DEFAULT `'fit'`, `CHECK (display IN ('fit','scroll'))` — `fit`: the kiosk scales the dashboard to fit the screen (never clipped); `scroll`: slow scroll down and back |
+| viewport_w, viewport_h | integer | NULL — the CSS-pixel size the kiosk page last reported (`GET /api/kiosk/view?viewport=`); `CHECK` both NULL or both 100–20000. Written only while `dashboards` is ON and the screen has rotation rows |
+
+`0031`: `revision = "0031"`, `down_revision = "0030"`; plain DDL, identical in both modes, idempotent (`ADD COLUMN IF
+NOT EXISTS`, the viewport CHECK dropped and re-added); the upgrade changes no value (every screen `fit`, size
+unknown). `downgrade()` drops the three columns.
+
 ## [dash-D1] Visibility and edit rights (one predicate, `netmon.dashboards.access`)
 
 For user U (role `admin` or `viewer`; `T(U)` = the teams with a `team_members` row for U):
@@ -6678,7 +6691,7 @@ server page's last chosen tab; an unknown id → the first tab).
 |---|---|
 | `/` renders today's `DashboardPage` (the unchanged component); no "Dashboards" menu entry | `/` renders the home dashboard (`dashboard.home`, default Overview) |
 | `/api/dashboards*` → `409 feature_disabled` | API available |
-| kiosk screens show their fixed widgets even if rotation rows exist; `PATCH /api/kiosk-screens/{id}` with `dashboards` / `rotation_s` → `409 feature_disabled` (other fields as today) | rotation rows used |
+| kiosk screens show their fixed widgets even if rotation rows exist; `PATCH /api/kiosk-screens/{id}` with `dashboards` / `rotation_s` / `display` → `409 feature_disabled` (other fields as today); the reported viewport is not written | rotation rows used |
 | the WebSocket topics of § WebSocket are accepted (transport level; harmless) but the SPA never sends them | the SPA sends them from dashboard pages |
 | data kept | — |
 
@@ -7368,7 +7381,7 @@ says so).
 
 Main = 1.8.0, head `0027_backup_run_report`; `rel-1.8.1` had no migration on 2026-12-02 (`git ls-tree
 origin/rel-1.8.1 backend/netmon/migrations/versions/`) but may add `0028` and more. The infra line uses the
-**provisional** chain `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` (infra-monitoring.md
-§ 10.4). When a network release reaches main with N new migrations, the merge of main into `infra` renumbers the
-three to `0027+N+1` … in order (file name, `revision`, `down_revision`, the docs' headings), in one commit. Tests
+**provisional** chain `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` →
+`0031_infra_kiosk_display` (infra-monitoring.md § 10.4). When a network release reaches main with N new migrations,
+the merge of main into `infra` renumbers them to `0027+N+1` … in order (file name, `revision`, `down_revision`, the docs' headings), in one commit. Tests
 find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards")`), never by number.

@@ -2,9 +2,10 @@
 // dashboards, in which order, and the seconds of each (empty = the screen's `rotation_s`). A
 // reorderable list, so it works the same on a phone.
 import { useQuery } from '@tanstack/react-query';
-import { dashApi, qkDash } from '../../api/dashboards';
+import { dashApi, qkDash, type KioskDisplay, type KioskViewport } from '../../api/dashboards';
 import { useInfraT } from '../../i18n/infra';
-import { Button, Field, FieldGroup, Input, Select } from '../ui';
+import { RADIO } from '../kit';
+import { Button, Field, FieldGroup, Input, Select, cx } from '../ui';
 
 export type RotationRow = { dashboard_id: number; dwell_s: number | null };
 
@@ -21,12 +22,20 @@ export function KioskRotationEditor({
   rotationS,
   onRotationS,
   touched,
+  display = 'fit',
+  onDisplay,
+  viewport,
 }: {
   rows: RotationRow[];
   onRows: (r: RotationRow[]) => void;
   rotationS: string;
   onRotationS: (v: string) => void;
   touched?: boolean;
+  /** [dash-D1] 2026-12-03: a dashboard taller than the screen — scaled to fit / slow scroll */
+  display?: KioskDisplay;
+  onDisplay?: (d: KioskDisplay) => void;
+  /** the size the screen last reported (null: not yet) */
+  viewport?: KioskViewport | null;
 }) {
   const ti = useInfraT();
   const list = useQuery({ queryKey: qkDash.list(), queryFn: () => dashApi.list() });
@@ -151,6 +160,46 @@ export function KioskRotationEditor({
               onChange={(e) => onRotationS(e.target.value)}
             />
           </Field>
+        )}
+        {rows.length > 0 && onDisplay && (
+          <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0" data-testid="kiosk-display">
+            <legend className="mb-1.5 p-0 text-[13.5px] text-ink-muted">
+              {ti('dash.kiosk.display')}
+            </legend>
+            {(['fit', 'scroll'] as const).map((d) => (
+              <label
+                key={d}
+                className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-chip px-3 py-2"
+              >
+                <input
+                  type="radio"
+                  name="kiosk-display"
+                  value={d}
+                  data-testid={`kiosk-display-${d}`}
+                  className={cx(RADIO, 'mt-0.5 shrink-0')}
+                  checked={display === d}
+                  onChange={() => onDisplay(d)}
+                />
+                <span className="grid min-w-0 gap-0.5">
+                  <span className="text-[14px] font-medium text-ink">
+                    {ti(d === 'fit' ? 'dash.kiosk.fit' : 'dash.kiosk.scroll')}
+                  </span>
+                  <span className="text-[12.5px] text-ink-muted">
+                    {ti(d === 'fit' ? 'dash.kiosk.fitHint' : 'dash.kiosk.scrollHint')}
+                  </span>
+                </span>
+              </label>
+            ))}
+            <p className="m-0 text-xs text-ink-subtle" data-testid="kiosk-viewport">
+              {viewport ? (
+                <>
+                  {ti('dash.kiosk.viewport')} <bdi dir="ltr">{`${viewport.w}×${viewport.h}`}</bdi>
+                </>
+              ) : (
+                ti('dash.kiosk.viewportUnknown')
+              )}
+            </p>
+          </fieldset>
         )}
       </div>
     </FieldGroup>

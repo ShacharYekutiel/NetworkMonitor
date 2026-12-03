@@ -28,6 +28,7 @@ import { newWidget } from '../../components/dash/palette/defaults';
 import { WidgetSettings } from '../../components/dash/settings/WidgetSettings';
 import { VariablesEditor } from '../../components/dash/settings/VariablesEditor';
 import { EditFrame, type MenuAction } from '../../components/dash/EditFrame';
+import { KioskTallWarnings } from '../../components/dash/KioskTallWarning';
 import { rowsPx } from '../../components/dash/DashGrid';
 import type { WidgetCtx } from '../../components/dash/WidgetFrame';
 import { DashWidgetView } from '../../components/dash/widgets';
@@ -363,6 +364,8 @@ export function DashboardEditor({ d }: { d: Dashboard }) {
       {Object.keys(s.errors).some((k) => k) && (
         <Banner tone="down" className="mb-4" title={ti('dash.ed.errors')} />
       )}
+      {/* [dash-D1] 2026-12-03: taller than a wall screen that shows it — always said */}
+      <KioskTallWarnings definition={def} screens={d.kiosk_screens ?? []} />
       {phone && <p className="mb-3 text-[13px] text-ink-muted">{ti('dash.ed.phoneHint')}</p>}
 
       <p className="sr-only" aria-live="polite" data-testid="dash-live">

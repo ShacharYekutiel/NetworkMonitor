@@ -40,7 +40,8 @@ AUTH_TIMEOUT_S = 5.0
 COLUMNS = (
     "k.id, k.name, k.enabled, k.token_hash, k.token_prefix, k.allowed_sources, "
     "k.scope_group_id, g.name AS scope_group_name, k.widgets, k.language, k.show_addresses, "
-    "k.refresh_s, k.last_seen_at, k.last_seen_ip, k.created_at, k.updated_at, k.rotation_s"
+    "k.refresh_s, k.last_seen_at, k.last_seen_ip, k.created_at, k.updated_at, k.rotation_s, "
+    "k.display, k.viewport_w, k.viewport_h"
 )
 FROM = "FROM kiosk_screens k LEFT JOIN groups g ON g.id = k.scope_group_id"
 KioskWidget = Literal["summary", "down_devices", "problems", "recent_alerts", "map", "group_tiles"]
@@ -81,6 +82,9 @@ def screen_out(r: Any, rotation: list[Any] | None = None) -> dict[str, Any]:
         # [dash-D1] the rotation (stored rows; data kept while the feature is OFF)
         "dashboards": kiosk_rotation.dashboards_out(rotation or []),
         "rotation_s": r.rotation_s,
+        # [dash-D1] 2026-12-03: a dashboard taller than the screen, and the reported size
+        "display": r.display,
+        "viewport": kiosk_rotation.viewport_out(r),
     }
 
 
@@ -105,6 +109,7 @@ class ScreenIn(BaseModel):
     refresh_s: int | None = Field(default=None, ge=10, le=300)
     dashboards: list[RotationItemIn] | None = None  # [dash-D1]
     rotation_s: int | None = Field(default=None, ge=10, le=3600)  # [dash-D1]
+    display: Literal["fit", "scroll"] | None = None  # [dash-D1] 2026-12-03
 
     @field_validator("name")
     @classmethod
@@ -190,9 +195,9 @@ async def _rotation_in(
     rt: Any, session: Any, admin: Any, body: ScreenIn
 ) -> list[tuple[int, int | None]] | None:
     """[dash-D1] The checked `dashboards` list of a POST / PATCH (None: not sent). The keys
-    `dashboards` / `rotation_s` need the feature ON; each dashboard must be visible to the
-    acting admin; at most `kiosk_rotation_max`."""
-    sent = {"dashboards", "rotation_s"} & body.model_fields_set
+    `dashboards` / `rotation_s` / `display` need the feature ON; each dashboard must be visible
+    to the acting admin; at most `kiosk_rotation_max`."""
+    sent = {"dashboards", "rotation_s", "display"} & body.model_fields_set
     if not sent:
         return None
     if not feature_on(rt, "dashboards"):
@@ -268,6 +273,7 @@ async def create_screen(body: ScreenIn, admin: Admin, rt: RT, session: DB, ctx: 
         "show_addresses": bool(body.show_addresses),
         "refresh_s": body.refresh_s or 30,
         "rotation_s": body.rotation_s or 30,  # [dash-D1]
+        "display": body.display or "fit",  # [dash-D1] 2026-12-03
     }
     try:
         sid = (
@@ -275,9 +281,9 @@ async def create_screen(body: ScreenIn, admin: Admin, rt: RT, session: DB, ctx: 
                 text(
                     "INSERT INTO kiosk_screens (name, enabled, token_hash, token_prefix, "
                     "allowed_sources, scope_group_id, widgets, language, show_addresses, "
-                    "refresh_s, rotation_s) VALUES (:name, :enabled, :h, :p, :allowed_sources, "
-                    ":scope_group_id, :widgets, :language, :show_addresses, :refresh_s, "
-                    ":rotation_s) RETURNING id"
+                    "refresh_s, rotation_s, display) VALUES (:name, :enabled, :h, :p, "
+                    ":allowed_sources, :scope_group_id, :widgets, :language, :show_addresses, "
+                    ":refresh_s, :rotation_s, :display) RETURNING id"
                 ),
                 {**values, "h": kiosk.token_hash(token), "p": kiosk.token_prefix(token)},
             )
@@ -315,12 +321,16 @@ async def patch_screen(
     after = dict(before)
     for k in body.model_fields_set:
         v = getattr(body, k)
-        if k in ("dashboards", "rotation_s"):
+        if k in ("dashboards", "rotation_s", "display"):
             continue
         if v is None and k != "scope_group_id":
             continue
         after[k] = v
-    rot_before = {"rotation_s": row.rotation_s, "dashboards": await _rotation_names(session, sid)}
+    rot_before = {
+        "rotation_s": row.rotation_s,
+        "dashboards": await _rotation_names(session, sid),
+        "display": row.display,
+    }
     await _check_group(session, after["scope_group_id"])
     try:
         await session.execute(
@@ -343,6 +353,11 @@ async def patch_screen(
             text("UPDATE kiosk_screens SET rotation_s = :r WHERE id = :i"),
             {"r": body.rotation_s, "i": sid},
         )
+    display = body.display if body.display is not None else row.display
+    if display != row.display:
+        await session.execute(
+            text("UPDATE kiosk_screens SET display = :d WHERE id = :i"), {"d": display, "i": sid}
+        )
     if rotation is not None:
         await kiosk_rotation.write_rotation(session, sid, rotation)
     rot_after = {
@@ -350,6 +365,7 @@ async def patch_screen(
         if "rotation_s" in body.model_fields_set and body.rotation_s is not None
         else row.rotation_s,
         "dashboards": await _rotation_names(session, sid),
+        "display": display,
     }
     changes = {**changes, **audit.diff(rot_before, rot_after)}
     if changes:
@@ -451,6 +467,20 @@ async def _seen(rt: Any, session: Any, row: Any, ip: str) -> None:
         await session.commit()
 
 
+async def _viewport(session: Any, row: Any, q: str | None) -> None:
+    """[dash-D1] 2026-12-03: the screen size the kiosk reports (`?viewport=<w>x<h>`, CSS pixels)
+    is kept for the dashboard editor's "taller than the screen" warning; written when it
+    changes. Anything else is ignored (never an error: the kiosk's view must not fail)."""
+    size = kiosk_rotation.parse_viewport(q)
+    if size is None or (row.viewport_w, row.viewport_h) == size:
+        return
+    await session.execute(
+        text("UPDATE kiosk_screens SET viewport_w = :w, viewport_h = :h WHERE id = :i"),
+        {"w": size[0], "h": size[1], "i": row.id},
+    )
+    await session.commit()
+
+
 @router.get("/api/kiosk/view")
 async def kiosk_view(request: Request, rt: RT, session: DB) -> Response:
     ip = client_ip(request, rt)
@@ -464,6 +494,8 @@ async def kiosk_view(request: Request, rt: RT, session: DB) -> Response:
         return _not_found()
     view = await _view(rt, session, row, request.query_params.get("step"))
     await _seen(rt, session, row, ip)
+    if view.get("rotation") is not None:  # [dash-D1] feature ON with rotation rows only
+        await _viewport(session, row, request.query_params.get("viewport"))
     return JSONResponse(view, headers={"Cache-Control": "no-store"})
 
 

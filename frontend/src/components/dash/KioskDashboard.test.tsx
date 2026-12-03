@@ -85,11 +85,12 @@ describe('[dash-D1] kiosk rotation', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync((10 - PREFETCH_S) * 1000 - 100);
     });
-    expect(calls).toEqual([]);
+    // [dash-D1] 2026-12-03: the screen reports its size once shown (for the editor's warning)
+    expect(calls).toEqual(['/api/kiosk/view?step=0&viewport=1024x768']);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(200);
     });
-    expect(calls).toEqual(['/api/kiosk/view?step=1']);
+    expect(calls.slice(1)).toEqual(['/api/kiosk/view?step=1&viewport=1024x768']);
     expect(screen.getByText('Wall 0')).toBeInTheDocument(); // prefetched, not shown yet
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PREFETCH_S * 1000);
@@ -159,6 +160,8 @@ describe('[dash-D1] kiosk screen form: rotation', () => {
     updated_at: '',
     dashboards: [{ dashboard_id: 5, name: 'Core', dwell_s: null, exists: true }],
     rotation_s: 30,
+    display: 'fit',
+    viewport: { w: 1920, h: 1080 },
   };
   function setup(on: boolean) {
     return mockFetchHeaders((m, url, body) => {
@@ -218,6 +221,25 @@ describe('[dash-D1] kiosk screen form: rotation', () => {
       { dashboard_id: 6, dwell_s: null },
     ]);
     expect(body.rotation_s).toBe(45);
+    expect(body.display).toBe('fit'); // [dash-D1] 2026-12-03: the default
+  });
+
+  it('ON: a tall dashboard is fitted or scrolled — the choice is sent; the reported size shown', async () => {
+    const calls = setup(true);
+    await openForm().catch(() => undefined);
+    const editBtn = screen
+      .queryAllByRole('button')
+      .find((b) => /edit/i.test(b.getAttribute('aria-label') ?? b.textContent ?? ''));
+    if (!screen.queryByRole('dialog') && editBtn) fireEvent.click(editBtn);
+    const dlg = await screen.findByRole('dialog');
+    const fs = await within(dlg).findByTestId('kiosk-display');
+    expect((within(fs).getByTestId('kiosk-display-fit') as HTMLInputElement).checked).toBe(true);
+    expect(within(fs).getByTestId('kiosk-viewport')).toHaveTextContent('1920×1080');
+    fireEvent.click(within(fs).getByLabelText(/Slow scroll/));
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const body = calls.find((c) => c.method === 'PATCH')!.body as Record<string, unknown>;
+    expect(body.display).toBe('scroll');
   });
 
   it('OFF: no rotation editor and the keys are never sent', async () => {
@@ -232,6 +254,7 @@ describe('[dash-D1] kiosk screen form: rotation', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
     const body = calls.find((c) => c.method === 'PATCH')!.body as Record<string, unknown>;
-    expect('dashboards' in body || 'rotation_s' in body).toBe(false);
+    expect('dashboards' in body || 'rotation_s' in body || 'display' in body).toBe(false);
+    expect(within(dlg).queryByTestId('kiosk-display')).toBeNull();
   });
 });

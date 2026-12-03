@@ -680,7 +680,9 @@ async def test_delete_on_kiosk_needs_confirm(rt: Runtime, app: Any, on: httpx.As
         d["id"],
     )
     got = (await admin.get(f"/api/dashboards/{d['id']}")).json()
-    assert got["kiosk_screens"] == [{"id": sid, "name": "NOC left"}]
+    assert got["kiosk_screens"] == [
+        {"id": sid, "name": "NOC left", "display": "fit", "viewport": None}  # 2026-12-03
+    ]
     item = next(
         i for i in (await admin.get("/api/dashboards")).json()["items"] if i["id"] == d["id"]
     )

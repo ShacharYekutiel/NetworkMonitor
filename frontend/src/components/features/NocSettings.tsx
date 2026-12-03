@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { KioskScreenD1 } from '../../api/dashboards';
+import type { KioskDisplay, KioskScreenD1 } from '../../api/dashboards';
 import { KioskRotationEditor, secondsValid, type RotationRow } from '../dash/KioskRotationEditor';
 import { useInfraFeature } from '../../hooks/infraFeatures';
 import { useTranslation } from 'react-i18next';
@@ -137,6 +137,7 @@ function ScreenModal({
   const dashboardsOn = useInfraFeature('dashboards').on;
   const [rotation, setRotation] = useState<RotationRow[]>([]);
   const [rotationS, setRotationS] = useState('30');
+  const [display, setDisplay] = useState<KioskDisplay>('fit'); // [dash-D1] 2026-12-03
   useEffect(() => {
     if (!open) return;
     const d1 = screen as (KioskScreen & KioskScreenD1) | null;
@@ -144,6 +145,7 @@ function ScreenModal({
       (d1?.dashboards ?? []).map((x) => ({ dashboard_id: x.dashboard_id, dwell_s: x.dwell_s })),
     );
     setRotationS(String(d1?.rotation_s ?? 30));
+    setDisplay(d1?.display === 'scroll' ? 'scroll' : 'fit');
     setName(screen?.name ?? '');
     setEnabled(screen?.enabled ?? true);
     setSources((screen?.allowed_sources ?? []).join('\n'));
@@ -173,7 +175,7 @@ function ScreenModal({
         language,
         show_addresses: addresses,
         refresh_s: Number(refresh),
-        ...(dashboardsOn ? { dashboards: rotation, rotation_s: Number(rotationS) } : {}),
+        ...(dashboardsOn ? { dashboards: rotation, rotation_s: Number(rotationS), display } : {}),
       };
       if (screen) {
         await endpoints3.updateKioskScreen(screen.id, body);
@@ -309,6 +311,9 @@ function ScreenModal({
             rotationS={rotationS}
             onRotationS={setRotationS}
             touched={touched}
+            display={display}
+            onDisplay={setDisplay}
+            viewport={(screen as (KioskScreen & KioskScreenD1) | null)?.viewport ?? null}
           />
         )}
         <div className="flex flex-col gap-1.5">

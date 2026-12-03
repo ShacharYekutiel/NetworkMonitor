@@ -130,7 +130,8 @@ export type Dashboard = {
   definition: DashboardDefinition;
   source: DashboardSource | null;
   rights: DashboardRights;
-  kiosk_screens: { id: number; name: string }[];
+  /** screens showing it; [dash-D1] 2026-12-03: + how each shows a tall dashboard, and its size */
+  kiosk_screens: KioskScreenRef[];
   created_by_name: string | null;
   updated_by_name: string | null;
   created_at: string;
@@ -407,11 +408,33 @@ export type KioskRotationItem = {
   dwell_s: number | null;
   exists: true;
 };
+/** [dash-D1] 2026-12-03: a dashboard taller than the screen is scaled to fit, or scrolled slowly. */
+export type KioskDisplay = 'fit' | 'scroll';
+/** The CSS-pixel size the kiosk page last reported (null: not yet). */
+export type KioskViewport = { w: number; h: number };
+/** A screen showing a dashboard (`Dashboard.kiosk_screens`). */
+export type KioskScreenRef = {
+  id: number;
+  name: string;
+  display?: KioskDisplay;
+  viewport?: KioskViewport | null;
+};
 /** `KioskScreen` additions. */
-export type KioskScreenD1 = { dashboards?: KioskRotationItem[]; rotation_s?: number };
+export type KioskScreenD1 = {
+  dashboards?: KioskRotationItem[];
+  rotation_s?: number;
+  display?: KioskDisplay;
+  viewport?: KioskViewport | null;
+};
 /** `KioskView` additions (null = no rotation rows, or the feature is OFF). */
 export type KioskViewD1 = {
-  rotation?: { count: number; step: number; dwell_s: number; next_step: number } | null;
+  rotation?: {
+    count: number;
+    step: number;
+    dwell_s: number;
+    next_step: number;
+    display?: KioskDisplay;
+  } | null;
   dashboard?: {
     id: number;
     name: string;
@@ -421,15 +444,19 @@ export type KioskViewD1 = {
   } | null;
 };
 
-/** GET /api/kiosk/view?step=<n> with the screen's token (no session, as the [3] kiosk). */
+/**
+ * GET /api/kiosk/view?step=<n> with the screen's token (no session, as the [3] kiosk);
+ * `viewport` ("1920x1080") reports the screen's size (kept for the editor's warning).
+ */
 export async function kioskViewStep<T>(
   token: string,
   step: number,
   signal?: AbortSignal,
+  viewport?: string,
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(buildUrl('/kiosk/view', { step }), {
+    res = await fetch(buildUrl('/kiosk/view', { step, viewport }), {
       method: 'GET',
       credentials: 'omit',
       cache: 'no-store',

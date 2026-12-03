@@ -464,7 +464,23 @@
       "remove": "Remove {{name}}",
       "up": "Move {{name}} up",
       "down": "Move {{name}} down",
-      "badSeconds": "Enter 10 to 3600 seconds."
+      "badSeconds": "Enter 10 to 3600 seconds.",
+      "display": "A dashboard taller than the screen",
+      "fit": "Fit to screen",
+      "fitHint": "Scaled down so the whole dashboard is visible. Nothing is cut off.",
+      "scroll": "Slow scroll",
+      "scrollHint": "Scrolls down slowly, pauses at the bottom, and back up. The screen stays on the dashboard for at least one full pass. With reduced motion it shows one page at a time.",
+      "viewport": "Screen size reported by the screen:",
+      "viewportUnknown": "The screen has not reported its size yet; the editor assumes 1920×1080.",
+      "tall": {
+        "fitTitle": "Taller than one screen of “{{screen}}”",
+        "fit": "At {{size}}{{assumed}} the screen scales this dashboard down to {{pct}}% so all of it is visible. A wall screen is not scrolled by anyone.",
+        "scrollTitle": "Taller than one screen of “{{screen}}”",
+        "scroll": "At {{size}}{{assumed}} the screen scrolls slowly down and back up. One pass takes about {{s}} seconds, and the screen stays on this dashboard at least that long.",
+        "illegibleTitle": "Too tall to fit legibly on “{{screen}}”",
+        "illegible": "At {{size}}{{assumed}} fitting it would scale it to {{pct}}%, below the {{floor}}% needed for legible text. Set this screen to slow scroll, or split the dashboard into several dashboards in the rotation.",
+        "assumed": " (assumed: the screen has not reported its size yet)"
+      }
     },
     "view": {
       "infraLocked": "This dashboard uses infrastructure views, which are not available in this build yet: it cannot be edited or duplicated."

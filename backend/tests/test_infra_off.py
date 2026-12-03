@@ -134,7 +134,12 @@ NEW_SETTINGS: dict[str, Any] = {
         and all(e["active"] is True and type(e["value"]) is int for e in v.values())
     ),
 }
-ADDITIVE_KIOSK_SCREEN = {"dashboards": [], "rotation_s": 30}  # api.md § [dash-D1] Kiosk screens
+ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
+    "dashboards": [],
+    "rotation_s": 30,
+    "display": "fit",  # owner decision 2026-12-03
+    "viewport": None,
+}
 ADDITIVE_KIOSK_VIEW = {"rotation": None, "dashboard": None}
 # api.md § [dash-D1] WebSocket: `subscribed` additive keys, OFF / unfiltered
 ADDITIVE_SUBSCRIBED = {

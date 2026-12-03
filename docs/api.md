@@ -4903,7 +4903,8 @@ architecture.md § IT.2. Feature `dashboards` (`feature_dashboards_enabled`), **
 With `dashboards` OFF (default, also after the upgrade) the product behaves exactly as 1.8.0: `/` is today's page
 (the unchanged component), `GET /api/dashboard` is byte-identical, kiosks show their fixed widgets, every socket
 receives every message. Additive, always-present fields that OFF leaves `null` / empty: `KioskScreen.dashboards`
-(`[]`), `KioskScreen.rotation_s` (30), `KioskView.rotation` / `KioskView.dashboard` (`null`), the `subscribed`
+(`[]`), `KioskScreen.rotation_s` (30), `KioskScreen.display` (`"fit"`), `KioskScreen.viewport` (`null`),
+`KioskView.rotation` / `KioskView.dashboard` (`null`), the `subscribed`
 message's new keys. How it is proved: the existing suite (backend both modes, E2E 59-noc, home-page and preference
 specs) passes unchanged at the new head; a golden test compares `GET /api/dashboard` before and after the refactor
 of task D1-B5; `tests/e2e/specs/i01-dash-off.spec.ts` checks `/`, the menu, `/dashboards` (feature-off page) and a
@@ -4948,7 +4949,8 @@ type DashboardRights = { can_edit: boolean; can_delete: boolean; can_share: bool
 type Dashboard = {
   id: number; name: string; owner: DashboardOwner; shared_all: boolean; team_can_edit: boolean;
   revision: number; definition: DashboardDefinition; source: DashboardSource | null; rights: DashboardRights;
-  kiosk_screens: { id: number; name: string }[];    // screens showing it; [] for viewers who cannot edit it
+  kiosk_screens: { id: number; name: string;        // screens showing it; [] for viewers who cannot edit it
+                   display: "fit" | "scroll"; viewport: { w: number; h: number } | null }[];  // [dash-D1] 2026-12-03
   created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string };
 type DashboardListItem = Omit<Dashboard, "definition" | "kiosk_screens"> & { widget_count: number;
   on_kiosk: boolean };
@@ -5176,12 +5178,16 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
 ```ts
   dashboards: { dashboard_id: number; name: string; dwell_s: number | null; exists: true }[];  // rotation, in order
   rotation_s: number;                                  // 10–3600, default 30
+  display: "fit" | "scroll";                           // [dash-D1] 2026-12-03, default "fit" (below)
+  viewport: { w: number; h: number } | null;           // [dash-D1] 2026-12-03, the size the screen last reported
 ```
 
 - `POST` / `PATCH /api/kiosk-screens/{id}` accept `dashboards: [{dashboard_id, dwell_s?}]` (replaces the list; ≤
   `kiosk_rotation_max`; each id visible to the acting admin — any team dashboard, shared, the Overview, his own
   personal ones; else `422`) and `rotation_s`. While `dashboards` is OFF these two keys → `409 feature_disabled`
   (other fields as today). Audit `kiosk_screen.update` with change keys `dashboards` (names) and `rotation_s`.
+  **[dash-D1] 2026-12-03:** `display` (`"fit"` \| `"scroll"`, default `"fit"`) is accepted the same way (feature OFF →
+  `409 feature_disabled`; another value → `422`); audit change key `display`.
 - **Kiosk principal.** A kiosk has no user: every widget is computed with the screen as principal — only objects
   inside `scope_group_id` (NULL = everything); a fixed sensor / device / group outside the scope → `not_found`; a
   selector counts what it leaves out in `outside_scope`; device hosts and view columns flagged `address` are `null`
@@ -5190,7 +5196,8 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
 - `GET /api/kiosk/view?step=<n>` (`n` ≥ 0, taken modulo the rotation length; default 0). `KioskView` gains:
 
 ```ts
-  rotation: { count: number; step: number; dwell_s: number; next_step: number } | null;   // null = no rotation rows
+  rotation: { count: number; step: number; dwell_s: number; next_step: number;
+              display: "fit" | "scroll" } | null;                                         // null = no rotation rows
   dashboard: { id: number; name: string; revision: number; definition: DashboardDefinition;
                data: DashboardData } | null;                                              // the dashboard of this step
 ```
@@ -5208,6 +5215,27 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
   (`loc: ["body","mapping","<ref>"]`).
 - `/ws/kiosk` still sends only `kiosk.refresh`; it is now also sent (debounced 5 s) when a dashboard in the screen's
   rotation is saved, deleted or re-shared, and when the feature is toggled.
+
+**[dash-D1] A dashboard taller than the screen (owner decision 2026-12-03).** A wall is not scrolled by anyone, so:
+- **Screen size.** The kiosk page sends `GET /api/kiosk/view?viewport=<w>x<h>` (CSS pixels of the window) when a
+  rotation is shown, after a resize (debounced 2 s) and with every step fetch. The server stores it on the screen
+  when it changed (`KioskScreen.viewport`, `Dashboard.kiosk_screens[].viewport`) — only with the feature ON and
+  rotation rows; a malformed or out-of-range value (100–20000) is ignored, never an error.
+- **Editor warning (always, not dismissible):** for every screen in `Dashboard.kiosk_screens` whose size (reported,
+  else 1920×1080 assumed — said in the text) leaves less room than the dashboard needs, the editor shows a warning
+  (test ids `dash-kiosk-tall` / `kiosk-tall`, `data-screen-id`, `data-kind` = `fit` \| `scroll` \| `illegible`):
+  "scaled to N %", "scrolls slowly … one pass ≈ N s", or — `fit` below the legibility floor **75 %** — "too tall to
+  fit legibly … set this screen to slow scroll, or split the dashboard across the rotation". The estimate is the
+  layout's height (48 px rows, 16 px gaps; the phone column below 640 px) against the window height less the kiosk
+  page around the grid (213 px at ≥ 640 px); auto-height widgets can only make it taller.
+- **`fit` (default):** the kiosk measures the grid and, when it is taller than the space left, scales it by
+  `available / height` (laid out wider by the same factor so it still fills the width; origin at the start edge);
+  never clipped, also below the floor (the editor has said so).
+- **`scroll`:** pause 6 s at the top, scroll down at 30 px/s, pause 6 s at the bottom, back up at 30 px/s, repeat.
+  With `prefers-reduced-motion: reduce` it pages instead: pages of the visible height less one grid row (64 px)
+  of overlap, 10 s each, then the first again. **Dwell:** a step stays on screen at least one full pass (top pause +
+  down + bottom pause; reduced motion: every page once) — the effective dwell is `max(dwell_s, pass)`, the speed never
+  changes; the next step is fetched 5 s before that end. With a single dashboard the scroll simply loops.
 
 ### [dash-D1] Permissions
 

@@ -128,12 +128,20 @@ async def list_rows(session: AsyncSession, visible_sql: str, params: dict[str, A
 async def kiosk_screens(session: AsyncSession, dashboard_id: int) -> list[dict[str, Any]]:
     rows = await session.execute(
         text(
-            "SELECT DISTINCT k.id, k.name FROM kiosk_screen_dashboards r "
-            "JOIN kiosk_screens k ON k.id = r.screen_id WHERE r.dashboard_id = :d ORDER BY k.name"
+            "SELECT DISTINCT k.id, k.name, k.display, k.viewport_w, k.viewport_h "
+            "FROM kiosk_screen_dashboards r JOIN kiosk_screens k ON k.id = r.screen_id "
+            "WHERE r.dashboard_id = :d ORDER BY k.name"
         ),
         {"d": dashboard_id},
     )
-    return [{"id": r.id, "name": r.name} for r in rows]
+    from netmon.kiosk.rotation import viewport_out
+
+    # [dash-D1] 2026-12-03: how each screen shows a tall dashboard, and its reported size (the
+    # editor's "taller than the screen" warning)
+    return [
+        {"id": r.id, "name": r.name, "display": r.display, "viewport": viewport_out(r)}
+        for r in rows
+    ]
 
 
 def owner_of(row: Any) -> dict[str, Any]:

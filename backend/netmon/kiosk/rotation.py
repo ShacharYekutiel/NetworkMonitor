@@ -14,12 +14,35 @@ No rotation rows, or the feature `dashboards` OFF, means today's fixed widgets.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 FIXED_KEYS = ("summary", "down_devices", "problems", "recent_alerts", "group_tiles", "map")
+
+
+DISPLAYS = ("fit", "scroll")
+VIEWPORT_MIN, VIEWPORT_MAX = 100, 20000  # CSS pixels (the column CHECK)
+_VIEWPORT = re.compile(r"^(\d{3,5})x(\d{3,5})$")
+
+
+def parse_viewport(q: str | None) -> tuple[int, int] | None:
+    """`"1920x1080"` -> (1920, 1080); anything else (or out of range) -> None."""
+    m = _VIEWPORT.match(q or "")
+    if m is None:
+        return None
+    w, h = int(m.group(1)), int(m.group(2))
+    ok = all(VIEWPORT_MIN <= v <= VIEWPORT_MAX for v in (w, h))
+    return (w, h) if ok else None
+
+
+def viewport_out(r: Any) -> dict[str, int] | None:
+    """`KioskScreen.viewport` / the editor's screen size: null until the kiosk reported one."""
+    if r.viewport_w is None or r.viewport_h is None:
+        return None
+    return {"w": r.viewport_w, "h": r.viewport_h}
 
 
 async def rotation_of(session: AsyncSession, screen_ids: list[int]) -> dict[int, list[Any]]:
@@ -102,6 +125,7 @@ async def rotation_view(
             "step": step,
             "dwell_s": dwell,
             "next_step": (step + 1) % count,
+            "display": screen.display,  # [dash-D1] 2026-12-03: fit | scroll
         },
         "dashboard": {
             "id": r.dashboard_id,

@@ -41,11 +41,15 @@ async def on(
     await rt.features.apply({"noc": False})
 
 
-async def _view(app: Any, token: str, step: int | None = None) -> dict[str, Any]:
+async def _view(
+    app: Any, token: str, step: int | None = None, viewport: str | None = None
+) -> dict[str, Any]:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as c:
-        params = {"step": step} if step is not None else {}
+        params: dict[str, Any] = {"step": step} if step is not None else {}
+        if viewport is not None:
+            params["viewport"] = viewport
         r = await c.get("/api/kiosk/view", headers={kiosk.HEADER: token}, params=params)
         assert r.status_code == 200, r.text
         return r.json()
@@ -111,7 +115,7 @@ async def test_rotation_api_and_view(rt: Runtime, app: Any, on: httpx.AsyncClien
     assert changes["rotation_s"] == [30, 20]
     # step 0: the Overview with the kiosk principal; fixed keys null
     v = await _view(app, token)
-    assert v["rotation"] == {"count": 2, "step": 0, "dwell_s": 20, "next_step": 1}
+    assert v["rotation"] == {"count": 2, "step": 0, "dwell_s": 20, "next_step": 1, "display": "fit"}
     assert all(v[k] is None for k in FIXED)
     assert v["screen"]["widgets"]  # the stored fixed widgets are still named
     dash = v["dashboard"]
@@ -121,7 +125,7 @@ async def test_rotation_api_and_view(rt: Runtime, app: Any, on: httpx.AsyncClien
     assert w["status_counts"]["data"]["device_counts"]["total"] == 2  # the screen's scope
     # step 3 -> 3 mod 2 = 1: the board, its own dwell
     v = await _view(app, token, step=3)
-    assert v["rotation"] == {"count": 2, "step": 1, "dwell_s": 15, "next_step": 0}
+    assert v["rotation"] == {"count": 2, "step": 1, "dwell_s": 15, "next_step": 0, "display": "fit"}
     w = v["dashboard"]["data"]["widgets"]
     assert w["in"]["state"] == "ok" and w["out"]["state"] == "not_found"  # outside the scope
     assert w["devs"]["data"]["total"] == 2 and w["devs"]["outside_scope"] == 1
@@ -138,7 +142,7 @@ async def test_rotation_api_and_view(rt: Runtime, app: Any, on: httpx.AsyncClien
     r = await admin.delete(f"/api/dashboards/{d['id']}", params={"confirm_kiosk": "true"})
     assert r.status_code == 204
     v = await _view(app, token, step=1)
-    assert v["rotation"] == {"count": 1, "step": 0, "dwell_s": 20, "next_step": 0}
+    assert v["rotation"] == {"count": 1, "step": 0, "dwell_s": 20, "next_step": 0, "display": "fit"}
     # feature OFF: the fixed widgets even with rows; the rotation keys -> 409
     await rt.features.apply({"dashboards": False})
     v = await _view(app, token)
@@ -192,6 +196,71 @@ async def test_rotation_validation(rt: Runtime, app: Any, on: httpx.AsyncClient)
         assert r.status_code == 403
     finally:
         await vera.aclose()
+
+
+async def test_display_and_viewport(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
+    """[dash-D1] owner decision 2026-12-03: `display` (fit, the default | scroll) on the screen,
+    in `KioskView.rotation` and in `Dashboard.kiosk_screens`; the viewport the kiosk reports is
+    kept (rotation rows and the feature ON only; bad values ignored, never an error)."""
+    admin = on
+    await rt.features.apply({"audit": True})
+    d = await _create(admin, "Tall")
+    scr = await make_screen(admin, name="Wall")
+    sid, token = scr["item"]["id"], scr["token"]
+    assert scr["item"]["display"] == "fit" and scr["item"]["viewport"] is None
+    # without rotation rows the kiosk's size is not recorded (today's view)
+    await _view(app, token, viewport="1920x1080")
+    assert (await admin.get("/api/kiosk-screens")).json()["items"][0]["viewport"] is None
+    r = await admin.patch(
+        f"/api/kiosk-screens/{sid}",
+        json={"dashboards": [{"dashboard_id": d["id"]}], "display": "scroll"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["display"] == "scroll"
+    rows = await _sql(
+        rt,
+        "SELECT changes::text AS c FROM audit_log WHERE action = 'kiosk_screen.update' "
+        "ORDER BY id DESC",
+    )
+    assert __import__("json").loads(rows[0]["c"])["display"] == ["fit", "scroll"]
+    assert (
+        await admin.patch(f"/api/kiosk-screens/{sid}", json={"display": "zoom"})
+    ).status_code == 422
+    v = await _view(app, token, viewport="1920x1080")
+    assert v["rotation"]["display"] == "scroll"
+    item = (await admin.get("/api/kiosk-screens")).json()["items"][0]
+    assert item["viewport"] == {"w": 1920, "h": 1080}
+    for bad in ("1920", "99x99", "1920x99999", "abcxdef", ""):
+        await _view(app, token, viewport=bad)  # ignored, the view still answers
+    await _view(app, token)  # no viewport: kept
+    assert (await admin.get("/api/kiosk-screens")).json()["items"][0]["viewport"] == {
+        "w": 1920,
+        "h": 1080,
+    }
+    await _view(app, token, viewport="1280x1024")
+    got = (await admin.get(f"/api/dashboards/{d['id']}")).json()["kiosk_screens"]
+    assert got == [
+        {"id": sid, "name": "Wall", "display": "scroll", "viewport": {"w": 1280, "h": 1024}}
+    ]
+    # create with a display; the feature OFF refuses the key (the other fields as today)
+    r = await admin.post(
+        "/api/kiosk-screens",
+        json={"name": "W2", "allowed_sources": ["127.0.0.0/8"], "display": "scroll"},
+    )
+    assert r.status_code == 201 and r.json()["item"]["display"] == "scroll"
+    await rt.features.apply({"dashboards": False})
+    try:
+        r = await admin.patch(f"/api/kiosk-screens/{sid}", json={"display": "fit"})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+        r = await admin.patch(f"/api/kiosk-screens/{sid}", json={"refresh_s": 60})
+        assert r.status_code == 200 and r.json()["display"] == "scroll"  # data kept
+        await _view(app, token, viewport="800x600")  # OFF: not recorded
+        item = next(
+            i for i in (await admin.get("/api/kiosk-screens")).json()["items"] if i["id"] == sid
+        )
+        assert item["viewport"] == {"w": 1280, "h": 1024}
+    finally:
+        await rt.features.apply({"dashboards": True})
 
 
 class _FakeWs:
