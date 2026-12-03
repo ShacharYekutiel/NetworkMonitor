@@ -109,6 +109,7 @@ class Outcome:
     maintenance_changed: bool = False
     new_hosts: bool = False  # [S1-10] new host objects: the automatic host addition
     rule_candidates: list[int] = field(default_factory=list)  # [S1-13] VMs for the rules
+    sensor_updates: list[dict[str, Any]] = field(default_factory=list)  # [S1-11] condition sensors
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -237,6 +238,11 @@ async def apply_item(
             out.run_soon = await _sensor_ids(session, changed_vms)
     out.maintenance_changed = await _follow(session, rt, st, bid, rows, delta, at, values)
     await _counts(session, bid, delta)
+    # [S1-11] the inventory conditions and their sensors (B1)
+    from netmon.infra.inventory import conditions as inv_conditions
+
+    prev = {r.ref: r.prev for r in rows.values() if not r.is_new}
+    await inv_conditions.step(session, rt, bid, dev, delta, prev, at, values, out)
     await _purge(session, st, bid, at, values)
     debounce = float(values.get("infra_object_change_debounce_s", 60))
     due = st.tracker.due(at.timestamp(), debounce) + st.tracker.settled(at.timestamp(), bid)
@@ -710,6 +716,9 @@ def after_commit(rt: Any, outcomes: list[Outcome]) -> None:
     from netmon.services import events as events_svc
 
     st = state_of(rt)
+    for o in outcomes:  # [S1-11] condition sensors (B1)
+        for u in o.sensor_updates:
+            rt.hub.broadcast("sensor.update", u)
     events = [e for o in outcomes for e in o.events]
     if events:
         events_svc.published(rt, events)

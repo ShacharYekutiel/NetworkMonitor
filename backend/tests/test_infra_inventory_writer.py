@@ -361,6 +361,12 @@ def _power(ref: str, value: str) -> InventoryDelta:
 
 async def test_events_debounced_and_collapsed(rt: Runtime, virt: httpx.AsyncClient) -> None:
     lab = await _lab(rt, virt)
+    # [S1-11] the condition state changes write their own events (test_infra_vsphere_conditions)
+    r = await virt.put(
+        f"/api/infra/vsphere/{lab['binding']}/conditions/power_off_unexpected",
+        json={"enabled": False},
+    )
+    assert r.status_code == 200, r.text
     await _set(rt, "infra_object_change_debounce_s", 60)
     try:
         await feed(rt, lab["vc"], full(CLUSTER, host("host-1"), vm("vm-1", name="web01")), T0)

@@ -556,3 +556,102 @@ async def rules_delete(
     await session.commit()
     _rules_changed(rt, int(r.id), "deleted")
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- inventory conditions (S1-11, B1)
+class ConditionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool | None = None
+    params: dict[str, Any] | None = None
+
+
+async def _conditions(session: Any, b: Any) -> dict[str, Any]:
+    """The binding's condition rows, created when missing (a binding made before S1-11)."""
+    from netmon.infra.inventory import conditions as ic
+    from netmon.models import Device
+    from netmon.services import settings as settings_svc
+
+    dev = await session.get(Device, b.device_id)
+    lang = str(await settings_svc.get(session, "default_language") or "en")
+    return await ic.ensure(session, b.id, dev, b.template_id, lang=lang)
+
+
+@router.get("/api/infra/vsphere/{binding_id}/conditions")
+async def conditions_list(binding_id: int, _: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    from netmon.infra.inventory import conditions as ic
+    from netmon.infra.vsphere import conditions as cd
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    defs = await _conditions(session, b)
+    await session.commit()
+    counts = await ic.object_counts(session, b.id)
+    return {"items": [ic.info_out(defs[c], counts[c]) for c in cd.CONDITIONS if c in defs]}
+
+
+@router.put("/api/infra/vsphere/{binding_id}/conditions/{condition}")
+async def conditions_update(
+    binding_id: int, condition: str, body: ConditionIn, _: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    import json
+
+    from netmon.api.errors import not_found
+    from netmon.infra.inventory import conditions as ic
+    from netmon.infra.vsphere import conditions as cd
+    from netmon.models import Device
+    from netmon.services import audit
+    from netmon.services import events as events_svc
+    from netmon.services import settings as settings_svc
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    if condition not in cd.CONDITIONS:
+        raise not_found("Condition")
+    defs = await _conditions(session, b)
+    d = defs[condition]
+    before = {"enabled": d.enabled, "params": {**cd.defaults(condition), **d.params}}
+    params = before["params"]
+    if body.params is not None:
+        try:
+            params = cd.validate_params(condition, body.params, d.params)
+        except cd.ParamError as exc:
+            raise validation_error(["body", "params", exc.key], exc.message) from None
+    enabled = d.enabled if body.enabled is None else body.enabled
+    evs: list[Any] = []
+    sid = d.sensor_id
+    if enabled and not d.enabled:
+        if sid is None:  # deleted meanwhile (or never made): one sensor per enabled condition
+            dev = await session.get(Device, b.device_id)
+            lang = str(await settings_svc.get(session, "default_language") or "en")
+            sid = await ic.create_sensor(session, b.id, dev, condition, b.template_id, lang)
+        else:
+            evs += await ic.switch_on(session, sid)
+    elif d.enabled and not enabled:
+        evs += await ic.switch_off(session, b.id, condition, sid)
+    await session.execute(
+        text(
+            "UPDATE infra_inventory_conditions SET enabled = :e, params = CAST(:p AS jsonb), "
+            "updated_at = now() WHERE binding_id = :b AND condition = :c"
+        ),
+        {"e": enabled, "p": json.dumps(params), "b": b.id, "c": condition},
+    )
+    after = {"enabled": enabled, "params": params}
+    changes = audit.diff(before, after)
+    if changes:
+        changes["condition"] = [condition, condition]
+        await audit.record(
+            session,
+            ctx,
+            "infra_condition.update",
+            _entity(b, await _device_name(session, b.device_id)),
+            changes,
+        )
+    await session.commit()
+    events_svc.published(rt, evs)
+    if changes:
+        ic.mark_dirty(rt, b.id)  # every object at the next update batch
+        if sid is not None and enabled != d.enabled:
+            rt.config_changed("sensor", sid, "updated")
+    defs = await ic.load(session, b.id)
+    counts = await ic.object_counts(session, b.id)
+    return ic.info_out(defs[condition], counts[condition])

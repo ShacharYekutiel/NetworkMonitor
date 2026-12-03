@@ -1,8 +1,9 @@
 """[infra-S1] `infra_object_change` events of the vSphere inventory (data-model § `infra_objects`
 "Change events"). Pure; the state lives in memory (per runtime).
 
-- Tracked fields: `power`, `host_ref` (vMotion), `connection`, `maintenance` (condition states
-  are added by the condition step, S1-11, through the same tracker).
+- Tracked fields: `power`, `host_ref` (vMotion), `connection`, `maintenance`; condition states
+  are added by the condition step (S1-11, `inventory.conditions`) through the same tracker, as
+  the field `condition:<condition>` (old / new = the state, `None` when not met).
 - **Debounce:** a change is written only when the new value is still the same
   `infra_object_change_debounce_s` later; a change reverted within that time writes nothing
   (0 = at once). A further change before then restarts the wait from the original value.
@@ -89,6 +90,14 @@ class Change:
             return f"on host {self.detail or new}"
         if f == "connection":
             return str(new).replace("_", " ")
+        if f.startswith("condition:"):  # [S1-11]
+            from netmon.infra.vsphere.conditions import NAMES
+
+            cond = f.split(":", 1)[1]
+            label = NAMES.get(cond, {}).get("en", cond)
+            if new is None:
+                return f"{label} cleared"
+            return f"{label} {new}" + (f" ({self.detail})" if self.detail else "")
         return f"{f} {self.old} → {new}"
 
     def details(self) -> dict[str, Any]:
