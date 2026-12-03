@@ -57,6 +57,7 @@ from netmon.api import (  # [3]
 from netmon.api import (
     notification_log as notification_log_api,  # [notif-log]
 )
+from netmon.api import operations as operations_api  # [ops]
 from netmon.api import settings as settings_api
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
@@ -127,6 +128,7 @@ ROUTERS = (
     assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
+    operations_api.router,  # [ops] My operations
     testclock.router,
     ws.router,
 )

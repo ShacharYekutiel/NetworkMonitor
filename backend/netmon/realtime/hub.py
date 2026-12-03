@@ -54,6 +54,9 @@ COALESCE_KEYS: dict[str, str] = {
     "device_incident.updated": "id",
     "config_backup.update": "device_id",
     "discovery.progress": "scan_id",
+    # [ops] the whole latest operation / summary (api.md § [ops] WebSocket); owner sockets only
+    "operation.update": "id",
+    "operations.summary": "user_id",
 }
 
 
