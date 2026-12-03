@@ -37,7 +37,11 @@ jobs:
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # [infra-S1] 30 -> 45 (2026-12-03): the full suite runs 14-24 min in postgres mode and 18-29 min in
+    # TimescaleDB mode on green runs (same commit: up to 1.7x apart, runner to runner); d4ece9a's
+    # TimescaleDB job was cancelled at 30 min / 85 % with no slow or hanging test (every 5 % segment
+    # ~2x its postgres job, the new S1 test files ~1 min in total). Headroom, not a skip.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -112,7 +116,7 @@ jobs:
           ruff check .
 
       - name: Test (pytest)
-        run: pytest -q -rs
+        run: pytest -q -rs --durations=25  # [infra-S1] slowest tests in the log (timeout analysis)
 
   # ---------------------------------------------------------------------------
   # Frontend: lint, unit tests, production build
