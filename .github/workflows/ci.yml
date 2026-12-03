@@ -77,6 +77,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,kerberos]"
           python -c "import asyncssh, gssapi; print('asyncssh', asyncssh.__version__, '/ gssapi ok')"
+          # [infra-S1] pyvmomi is a main dependency (vSphere collector, imported lazily)
+          python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))"
           # [3b] botocore is a TEST-ONLY dependency: the Bedrock mock (tests/sim/bedrock) checks
           # every request with botocore's SigV4Auth as an independent implementation. The app
           # itself signs with its own SigV4 code (httpx) and the image never contains botocore.
@@ -263,6 +265,8 @@ jobs:
         run: |
           set -eu
           $COMPOSE exec -T netmon sh -c 'pip check && python -c "import asyncssh, gssapi.raw; print(\"asyncssh\", asyncssh.__version__, \"/ gssapi ok\")"'
+          # [infra-S1] vSphere SOAP API (pyvmomi, main dependency) is in the image
+          $COMPOSE exec -T netmon python -c 'import pyVmomi, importlib.metadata as m; print("pyvmomi", m.version("pyvmomi"))'
           for p in 2055 4739 6343; do $COMPOSE port --protocol udp netmon "$p"; done
           curl -fsS -b cookies.txt http://localhost:8080/api/health/details -o health.json
           python3 - <<'EOF'
@@ -575,5 +579,136 @@ jobs:
             tests/e2e/test-results
             !tests/e2e/test-results/base-spa-*
             !tests/e2e/test-results/screenshots
+          retention-days: 5
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # [infra-S1] vSphere simulator: the backend tests marked `vcsim` (architecture § IT.6.9),
+  # in both DB modes, against vcsim (govmomi, pinned in tests/sim/vcsim/VERSION) from the
+  # S1-Q0 harness; interface: tests/sim/vcsim/README.md ("For DevOps"). Not a required check.
+  # On a developer machine those tests skip when the binary is missing; here such a skip
+  # FAILS the job (last check), so a mis-wired fetch can never turn the job green with
+  # nothing tested. vcsim is CI-only, never in the image.
+  #
+  # Checksum: `fetch.sh --auto` downloads the release tarball of the pinned tag and verifies
+  # it against RELEASE_SHA256 COMMITTED in VERSION (a mismatch exits 3 and fails the job; it
+  # is never papered over by a build). That value is still the placeholder: OWNER / LEAD
+  # ACTION, fill it from the release's checksums.txt on a machine that reaches github.com
+  # and set RELEASE_SHA256_SOURCE. Until then fetch.sh builds vcsim from the Go module proxy:
+  # module archives verified by Go's checksum database (sum.golang.org) and against the h1:
+  # hashes in VERSION, toolchain pinned by GOTOOLCHAIN from VERSION (go1.25.5). The job does
+  # NOT fetch checksums.txt at run time to compare with: it comes from the same release as
+  # the tarball, so it proves transport integrity only, which HTTPS already gives.
+  # ---------------------------------------------------------------------------
+  vsphere-sim:
+    name: vsphere-sim (${{ matrix.db.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db:
+          - name: timescaledb
+            image: timescale/timescaledb:latest-pg16
+          - name: postgres
+            image: postgres:16
+    services:
+      postgres:
+        image: ${{ matrix.db.image }}
+        env:
+          POSTGRES_USER: netmon
+          POSTGRES_PASSWORD: netmon
+          POSTGRES_DB: netmon
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U netmon -d netmon"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql://netmon:netmon@localhost:5432/postgres
+      NETMON_DATA_DIR: ${{ github.workspace }}/.devdata
+      # fetch.sh's binary + (build path) toolchain and module cache: fresh per run
+      VCSIM_CACHE: ${{ runner.temp }}/netmon-vcsim
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+
+      # Bootstrap Go for fetch.sh's module-proxy build only (any Go >= 1.21): fetch.sh itself
+      # sets GOTOOLCHAIN from VERSION, so the toolchain that builds vcsim is the pinned one.
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25.5"
+          cache: false
+
+      # same as the backend job: the kerberos extra builds python-gssapi against MIT krb5
+      - name: System packages (MIT krb5 headers)
+        run: |
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libkrb5-dev
+
+      - name: Install backend
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,kerberos]"
+          python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))"
+
+      - name: Fetch vcsim (release tarball + committed SHA-256, else the pinned module-proxy build)
+        run: |
+          cat tests/sim/vcsim/VERSION
+          out="$(bash tests/sim/vcsim/fetch.sh --auto)"
+          bin="${out##*$'\n'}"
+          test -x "$bin" || { echo "::error::fetch.sh did not report an executable vcsim ($bin)"; exit 1; }
+          origin="$(cat "$(dirname "$bin")/vcsim.origin" 2>/dev/null || echo unknown)"
+          echo "vcsim: $bin ($origin)"
+          echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
+          case "$origin" in
+            release*) ;;
+            *) echo "::warning::vcsim was built from the Go module proxy ($origin): RELEASE_SHA256 in tests/sim/vcsim/VERSION is still to be filled from the release's checksums.txt (owner / lead)" ;;
+          esac
+
+      - name: Tests marked vcsim
+        id: vcsim_tests
+        working-directory: backend
+        run: pytest -q -rs -m vcsim --junitxml="$RUNNER_TEMP/vcsim-junit.xml"
+
+      # The fixtures skip (reason names the vcsim binary / fetch.sh / VCSIM_PYTHON) when the
+      # simulator or pyVmomi is missing; in this job that is a failure, and so is an empty
+      # selection.
+      - name: vcsim tests ran (none skipped for a missing simulator)
+        if: always() && steps.vcsim_tests.outcome != 'skipped'
+        run: |
+          python3 - "$RUNNER_TEMP/vcsim-junit.xml" <<'EOF'
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = list(root.iter("testcase"))
+          bad = []
+          for c in cases:
+              s = c.find("skipped")
+              if s is not None:
+                  why = (s.get("message") or "") + (s.text or "")
+                  if "vcsim" in why.lower() or "fetch.sh" in why or "pyvmomi" in why.lower():
+                      bad.append(f"{c.get('classname')}::{c.get('name')}: {why.strip()[:200]}")
+          print(f"vcsim-marked test cases: {len(cases)}")
+          if not cases:
+              sys.exit("::error::no test marked vcsim was collected")
+          if bad:
+              print("::error::vcsim tests skipped for a missing simulator:\n" + "\n".join(bad))
+              sys.exit(1)
+          EOF
+
+      - name: Upload vcsim test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vsphere-sim-${{ matrix.db.name }}
+          path: ${{ runner.temp }}/vcsim-junit.xml
           retention-days: 5
           if-no-files-found: ignore
