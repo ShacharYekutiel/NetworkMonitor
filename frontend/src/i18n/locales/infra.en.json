@@ -479,7 +479,12 @@
         "scroll": "At {{size}}{{assumed}} the screen scrolls slowly down and back up. One pass takes about {{s}} seconds, and the screen stays on this dashboard at least that long.",
         "illegibleTitle": "Too tall to fit legibly on “{{screen}}”",
         "illegible": "At {{size}}{{assumed}} fitting it would scale it to {{pct}}%, below the {{floor}}% needed for legible text. Set this screen to slow scroll, or split the dashboard into several dashboards in the rotation.",
-        "assumed": " (assumed: the screen has not reported its size yet)"
+        "assumed": " (assumed: the screen has not reported its size yet)",
+        "summaryTitle_one": "Taller than one screen of a wall screen that shows it",
+        "summaryTitle_other": "Taller than one screen on {{count}} wall screens that show it",
+        "summaryIllegible_one": "Too tall to fit legibly on one of them.",
+        "summaryIllegible_other": "Too tall to fit legibly on {{count}} of them.",
+        "details": "Details per screen"
       }
     },
     "view": {

@@ -476,6 +476,18 @@ for (const [lang, width] of [['en', 1280], ['he', 1280], ['he', 390], ['en', 390
       await expect(box).toBeVisible();
       const warn = (id: number) => box.locator(`[data-testid=kiosk-tall][data-screen-id="${id}"]`);
       await expect(box.getByTestId('kiosk-tall')).toHaveCount(3);
+      // open item 5: several screens → one summary line with the count; the per-screen warnings open on demand
+      // (collapsed by default at phone width, open on wider screens)
+      await expect(box.getByTestId('kiosk-tall-summary')).toContainText(t('summaryTitle', { count: 3 }));
+      const toggle = box.getByTestId('dash-kiosk-tall-toggle');
+      await expect(toggle).toHaveAttribute('aria-expanded', width < 640 ? 'false' : 'true');
+      if (width < 640) {
+        await expect(warn(sFit.id)).toBeHidden();
+        await page.screenshot({ path: join(SHOTS, `i13-editor-tall-collapsed-${lang}-${width}.png`), fullPage: false });
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      }
+      await expect(warn(sFit.id)).toBeVisible();
       // fit, reported 1920×1080
       await expect(warn(sFit.id)).toHaveAttribute('data-kind', 'fit');
       await expect(warn(sFit.id)).toContainText(t('fitTitle', { screen: sFit.name }));
@@ -487,11 +499,18 @@ for (const [lang, width] of [['en', 1280], ['he', 1280], ['he', 390], ['en', 390
       // not reported yet: 1920×1080 assumed, and said
       await expect(warn(sNew.id)).toHaveAttribute('data-kind', 'fit');
       await expect(warn(sNew.id)).toContainText(t('fit', { size: '1920×1080', assumed: t('assumed'), pct: e.pct }));
-      // always: not dismissible
-      await expect(box.locator('button')).toHaveCount(0);
+      // always: not dismissible — the only button is the disclosure, and collapsing keeps the summary
+      await expect(box.locator('button')).toHaveCount(1);
+      await expect(box.locator('button')).toHaveAttribute('aria-expanded', 'true');
       if (lang === 'he') expect(await warn(sFit.id).evaluate((el) => getComputedStyle(el).direction)).toBe('rtl');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scroll').toBe(true);
       await page.screenshot({ path: join(SHOTS, `i13-editor-tall-${lang}-${width}.png`), fullPage: false });
+      // collapsing (keyboard) never hides the warning itself
+      await toggle.focus();
+      await page.keyboard.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(warn(sFit.id)).toBeHidden();
+      await expect(box.getByTestId('kiosk-tall-summary')).toBeVisible();
 
       // too tall to fit legibly
       await page.goto(`/dashboards/${HUGE}/edit`);
