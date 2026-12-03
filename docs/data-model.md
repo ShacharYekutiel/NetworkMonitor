@@ -7606,6 +7606,7 @@ sent to an unpinned server; asserted by a test). No credential resolved → the 
 | risk_accepted_by | integer | NULL FK `users.id` ON DELETE SET NULL |
 | last_update_at | timestamptz | NULL — last inventory update applied |
 | inventory_counts | jsonb | NOT NULL DEFAULT '{}' — `{"vm": n, "host": n, …, "removed_vm": n}` written with each update batch |
+| pending_hosts | jsonb | NULL — **[S1-14]** the bind dialog's host choice (`{"group_id", "auto_add", "overrides", "actor": {"type", "user_id", "name", "token_id", "ip"}}`) until it is applied: written in the bind transaction; host devices need the stored inventory, so the inventory writer's after-commit hook claims it (read and cleared in one statement) after the binding's first inventory write and applies it as `hosts/confirm` would, audited `infra_vsphere.hosts_confirm` as the binding user; a failure puts it back for the next write. Survives a restart (lead ruling on S1-14 reading 1: a user's decision is never dropped) |
 
 Created with the binding of `vmware_vcenter` (or a standalone `vmware_esxi_host`), deleted with it.
 
@@ -7661,7 +7662,14 @@ devices')." Contract:
   host, `match` = an existing device with the same name (case-insensitive, also the short name before the first dot)
   or whose `host` equals the host's `mgmt_ip` — a unique match is offered as **link** (the existing device becomes the
   host device: `infra_kind` set to `hypervisor` with the user's confirmation, binding added), else **create**; the user
-  may set **skip** per host. Nothing is created before the confirmation.
+  may set **skip** per host. Nothing is created before the confirmation. Match candidates are only devices not
+  already linked to an inventory object and **never a vCenter's own device** (the device of a `vmware_vcenter`
+  binding or the source of inventory objects; e.g. vcsim reports every host at the vCenter's address). A device that
+  is the only match of **several** hosts is not unique: those hosts are `ambiguous` ("needs a decision", `match`
+  null), never linked automatically; a `link` override for them → `422` at `body.overrides.<ref>`. Confirm
+  re-checks each link target in its transaction (linked meanwhile → skipped), so one device never gets two objects.
+  The same candidate rule applies to the suggestions and `link` of VM promotion (`422` at `body.link.<object id>`
+  for a vCenter's device, an already-linked device or one device named twice).
 - **Confirm:** target group (required), per-host overrides, `auto_add` (default true). Creates / links in one
   transaction per batch of ≤ 100 hosts: device `name` = host name, `host` = `mgmt_ip` or the name, `infra_kind =
   'hypervisor'`, a `vmware_esxi_host` binding with `via_binding_id` / `object_ref`, a `member_of` relation, the
@@ -7771,7 +7779,17 @@ PK `(binding_id, condition)`.
 Defaults are the template's shipped values; **the bind preview lists every condition with the number of VMs it would
 flag right now**, and the admin switches any off before confirming (owner rule 4: the choice before anything alerts).
 Objects excluded from every condition: VM templates, removed objects, and objects whose **host is in maintenance mode**
-or that a NetworkMonitor maintenance window covers (promoted VMs and host devices).
+or that a NetworkMonitor maintenance window covers (promoted VMs and host devices). The exclusion blocks **new** hits and
+clears the non-sticky states; an unexpected power-off raised **before** the maintenance stays (lead ruling on S1-11
+reading 2: maintenance never hides an earlier problem).
+
+**Evaluation (S1-11, as built).** In the inventory writer's update batch, after the objects are written: the VMs the
+delta touched; every VM after a full re-read, a params / switch change, a host maintenance-mode change, and hourly
+(`snapshot_age` moves with time). Changed states are stored in one statement. Each object state change is an
+`infra_object_change` event through the same debounce / collapse as the other tracked fields, as the field
+`condition:<condition>` — e.g. "VM web01: Unexpected power-off down (power-off source unknown)", "VM web01: Old
+snapshots cleared". The rows of `infra_inventory_conditions` and the sensors are created at bind (S1-14), or on first
+use for a binding made earlier.
 
 **Unexpected power-off — owner decision 3 (2026-12-03), as recorded:** "a VM that was on and is now off alerts
 unless (a) the power-off was initiated by a vCenter user (a task / event with a user name), (b) the VM or its host
@@ -7798,7 +7816,8 @@ writer, never by a query. Channels `down_count` (`down_max: 0`) and `warning_cou
 status message "<n> VMs: <names ≤ 10>, +k more" with the worst state first. Thresholds, alert rules, grouping,
 maintenance and acknowledge apply (D6). Switching a condition **off** pauses its sensor ("Condition turned off") and
 clears the objects' state for it (no recovery notification is sent for a paused sensor); **on** resumes it.
-Changing params re-evaluates every object at the next update batch.
+Changing params re-evaluates every object at the next update batch. A sensor whose values did not change is
+re-written (last check, measurements) at most every 60 s.
 
 ## [infra-S1] vCenter alarms rollup (owner decision 5, 2026-12-03)
 
