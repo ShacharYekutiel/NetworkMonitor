@@ -151,6 +151,13 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_forecast_min_days": 3,
     "infra_forecast_min_r2_pct": 50,
     "infra_forecast_max_days": 3650,
+    # [infra-S2] S2-05 (data-model § [infra-S2] Settings keys)
+    "infra_storage_block_excess_privileges": True,
+    "infra_storage_privilege_check_interval_s": 86_400,
+    "infra_rest_page_size": 1000,
+    "infra_rest_server_timeout_s": 15,
+    "infra_rest_cursor_lookback_s": 900,
+    "infra_vendor_events_max_per_poll": 100,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

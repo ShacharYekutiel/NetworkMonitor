@@ -23,6 +23,10 @@
   sealing, write-only secret, rekey) with the same TLS rules. The stored data of the two kinds
   differ by `port` (always present in `vsphere` data, never in `http_api` data), which is how the
   kind-free helpers (`out`, `prepare`) tell them apart where a caller does not name the kind.
+- **Kind `storage_api`** ([infra-S2], data-model § Credential kind `storage_api`): `{auth: "basic",
+  username, password, port, verify_tls, ca_pem, pinned_sha256}`, registered exactly like
+  `vsphere` with the same TLS rules; `auth` has the single value `basic` in S2. Its stored data
+  has both `auth` and `port` (vsphere: `port` only; http_api: `auth` only).
 """
 
 from __future__ import annotations
@@ -47,9 +51,16 @@ HTTP_API_FIELDS = ("password", "token")
 VSPHERE = "vsphere"  # [infra-S1]
 VSPHERE_FIELDS = ("password",)
 VSPHERE_DEFAULT_PORT = 443
+STORAGE_API = "storage_api"  # [infra-S2]
+STORAGE_API_FIELDS = ("password",)
+STORAGE_DEFAULT_PORT = 443
 NODE_CREDENTIAL = "node_credential"
 # collector source -> credential kind (sources without an entry need no credential)
-SOURCE_KIND: dict[str, str] = {"http": HTTP_API, "vsphere": VSPHERE}
+SOURCE_KIND: dict[str, str] = {
+    "http": HTTP_API,
+    "vsphere": VSPHERE,
+    "storage_api": STORAGE_API,  # [infra-S2]
+}
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
 
@@ -128,6 +139,8 @@ def prepare(
 
     if isinstance(incoming, VsphereIn):  # [infra-S1]
         return prepare_vsphere(incoming, plain_stored, loc)
+    if isinstance(incoming, StorageApiIn):  # [infra-S2]
+        return prepare_storage(incoming, plain_stored, loc)
 
     stored = dict(plain_stored or {})
     given = incoming.model_fields_set
@@ -189,7 +202,56 @@ def prepare_vsphere(
 
 
 def is_vsphere_data(plain: Mapping[str, Any]) -> bool:
-    return "port" in plain
+    return "port" in plain and "auth" not in plain
+
+
+# ====================================================================== [infra-S2] storage_api data
+class StorageApiIn(BaseModel):
+    """API object of kind `storage_api` (the password is write-only: omitted / null keep, ""
+    clears). `auth` has the single value `basic` in S2 (another value → 422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: Literal["basic"] = "basic"
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    port: int = Field(default=STORAGE_DEFAULT_PORT, ge=1, le=65535, strict=True)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+def prepare_storage(
+    incoming: StorageApiIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `storage_api`: TLS exactly as `http_api` / `vsphere`; a username (1-256)
+    is required."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (
+            getattr(incoming, k)
+            if k in given
+            else stored.get(k, StorageApiIn.model_fields[k].default)
+        )
+        for k in ("auth", "username", "port", "verify_tls", "ca_pem", "pinned_sha256")
+    }
+    out["auth"] = "basic"
+    out["password"] = merge_secret(
+        incoming.password if "password" in given else None, stored.get("password")
+    )
+    if not isinstance(out["port"], int) or not 1 <= out["port"] <= 65535:
+        out["port"] = STORAGE_DEFAULT_PORT  # an explicit null keeps the default
+    if not out["username"]:
+        raise _err(loc, "username", "a storage API credential needs a username")
+    _tls(out, loc)
+    return out
+
+
+def is_storage_data(plain: Mapping[str, Any]) -> bool:
+    return "port" in plain and "auth" in plain
 
 
 def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
@@ -216,6 +278,18 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain, bad = open_data(stored, owner)
+    if is_storage_data(stored):  # [infra-S2] `auth` / `port` stored in clear
+        return {
+            "auth": "basic",
+            "username": plain.get("username"),
+            "password": None,
+            "password_set": bool(plain.get("password")),
+            "port": int(plain.get("port") or STORAGE_DEFAULT_PORT),
+            "verify_tls": bool(plain.get("verify_tls", True)),
+            "ca_pem": plain.get("ca_pem"),
+            "pinned_sha256": plain.get("pinned_sha256"),
+            "credentials_unreadable": bad,
+        }
     if is_vsphere_data(stored):  # [infra-S1] `port` is stored in clear
         return {
             "username": plain.get("username"),
@@ -246,7 +320,7 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain = open_data(stored, owner)[0]
-    if is_vsphere_data(plain) and "username" in plain:
+    if (is_vsphere_data(plain) or is_storage_data(plain)) and "username" in plain:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
         plain["username_enc"] = plain.pop("username")
@@ -320,6 +394,8 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
         return None
     if handle.kind == VSPHERE:  # [infra-S1]
         return vsphere_session_secret(plain)
+    if handle.kind == STORAGE_API:  # [infra-S2]
+        return storage_session_secret(plain)
     return session_secret(plain)
 
 
@@ -329,6 +405,21 @@ def vsphere_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
         "username": plain.get("username") or "",
         "password": plain.get("password") or "",
         "port": int(plain.get("port") or VSPHERE_DEFAULT_PORT),
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "ca_pem": plain.get("ca_pem"),
+        "pinned_sha256": plain.get("pinned_sha256"),
+    }
+
+
+def storage_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S2] What a `storage_api` session receives: basic login, port and the TLS
+    settings (the pin is checked before any HTTP byte, so the password never reaches an
+    unpinned server)."""
+    return {
+        "auth": "basic",
+        "username": plain.get("username") or "",
+        "password": plain.get("password") or "",
+        "port": int(plain.get("port") or STORAGE_DEFAULT_PORT),
         "verify_tls": bool(plain.get("verify_tls", True)),
         "ca_pem": plain.get("ca_pem"),
         "pinned_sha256": plain.get("pinned_sha256"),

@@ -35,6 +35,7 @@ SETTINGS_FIELDS: dict[str, list[tuple[str, bytes]]] = {
 NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
     "http_api": ("password", "token"),
     "vsphere": ("password",),  # [infra-S1]
+    "storage_api": ("password",),  # [infra-S2]
 }
 
 

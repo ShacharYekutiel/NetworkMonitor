@@ -17,6 +17,8 @@ from netmon.services.settings import (
     DASHBOARD_LIMITS,
     INFRA_FLAGS,
     INFRA_LIMITS,
+    STORAGE_FLAGS,
+    STORAGE_LIMITS,
     TEAMS_SETTINGS,
     VSPHERE_FLAGS,
     VSPHERE_LIMITS,
@@ -27,7 +29,13 @@ if TYPE_CHECKING:
 
 
 def _limit(key: str) -> Any:
-    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS, **INFRA_LIMITS, **VSPHERE_LIMITS}[key]
+    _default, lo, hi = {
+        **DASHBOARD_LIMITS,
+        **TEAMS_SETTINGS,
+        **INFRA_LIMITS,
+        **VSPHERE_LIMITS,
+        **STORAGE_LIMITS,
+    }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
 
@@ -108,6 +116,15 @@ class InfraSettingsPut(BaseModel):
     infra_forecast_min_days: int | None = _limit("infra_forecast_min_days")
     infra_forecast_min_r2_pct: int | None = _limit("infra_forecast_min_r2_pct")
     infra_forecast_max_days: int | None = _limit("infra_forecast_max_days")
+    # [infra-S2] data-model § [infra-S2] Settings keys
+    infra_storage_block_excess_privileges: bool | None = Field(default=None, strict=True)
+    infra_storage_privilege_check_interval_s: int | None = _limit(
+        "infra_storage_privilege_check_interval_s"
+    )
+    infra_rest_page_size: int | None = _limit("infra_rest_page_size")
+    infra_rest_server_timeout_s: int | None = _limit("infra_rest_server_timeout_s")
+    infra_rest_cursor_lookback_s: int | None = _limit("infra_rest_cursor_lookback_s")
+    infra_vendor_events_max_per_poll: int | None = _limit("infra_vendor_events_max_per_poll")
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:
@@ -115,12 +132,18 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     from netmon.services import settings as settings_svc
 
     await _check_lag_pair(body, fields, session)
-    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS, *INFRA_LIMITS, *VSPHERE_LIMITS):
+    for key in (
+        *DASHBOARD_LIMITS,
+        *TEAMS_SETTINGS,
+        *INFRA_LIMITS,
+        *VSPHERE_LIMITS,
+        *STORAGE_LIMITS,  # [infra-S2]
+    ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
         elif key in fields and key in settings_svc.ADAPTIVE_KEYS:  # null -> automatic
             await settings_svc.reset(session, key)
-    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS):  # [infra-F0], [infra-S1]
+    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS):  # [infra-F0], [S1], [S2]
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, bool(getattr(body, key)))
 
@@ -167,6 +190,7 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
 
     await follow.after_settings_change(rt, before, after)  # [infra-S1] follow windows end
     keys = (*INFRA_FLAGS, *INFRA_LIMITS, *VSPHERE_FLAGS, *VSPHERE_LIMITS)
+    keys += (*STORAGE_FLAGS, *STORAGE_LIMITS)  # [infra-S2]
     changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:

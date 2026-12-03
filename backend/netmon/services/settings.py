@@ -165,6 +165,32 @@ VSPHERE_REASONS: dict[str, str] = {
     "infra_maintenance_follow_horizon_s": "a host-maintenance window ends on its own this long "
     "after NetworkMonitor last heard from vCenter",
 }
+# [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
+STORAGE_FLAGS: dict[str, bool] = {
+    "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
+}
+# ... and limits -> (default, minimum, maximum)
+STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_storage_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_rest_page_size": (1000, 50, 10_000),
+    "infra_rest_server_timeout_s": (15, 1, 120),
+    "infra_rest_cursor_lookback_s": (900, 60, 86_400),
+    "infra_vendor_events_max_per_poll": (100, 0, 10_000),
+}
+STORAGE_REASONS: dict[str, str] = {
+    "infra_storage_block_excess_privileges": "a storage account that can change the system "
+    "collects nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_storage_privilege_check_interval_s": "how often the storage account's role is "
+    "re-checked",
+    "infra_rest_page_size": "records asked per page of a vendor REST list; smaller pages keep "
+    "each answer below the response cap and the array responsive",
+    "infra_rest_server_timeout_s": "time the array may spend on one page before it answers with "
+    "what it has; longer asks more of the array",
+    "infra_rest_cursor_lookback_s": "how far back an event query reads at its first collection "
+    "(or when its cursor was lost)",
+    "infra_vendor_events_max_per_poll": "vendor events written per collection; more are counted "
+    "in one summary event, never dropped silently; 0 = count only",
+}
 
 # the one-line reason of every [infra-F0] setting (data-model § Settings keys; product rule (a)).
 # The UI shows its own he / en help texts (IT-X7); these are for logs, docs and the harness.
@@ -340,6 +366,8 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in INFRA_LIMITS.items()},  # [infra-F0] IT-X6
     **VSPHERE_FLAGS,  # [infra-S1]
     **{k: v[0] for k, v in VSPHERE_LIMITS.items()},  # [infra-S1]
+    **STORAGE_FLAGS,  # [infra-S2]
+    **{k: v[0] for k, v in STORAGE_LIMITS.items()},  # [infra-S2]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -510,6 +538,8 @@ def settings_out(
         **{k: values[k] for k in INFRA_LIMITS},  # [infra-F0] IT-X6
         **{k: bool(values[k]) for k in VSPHERE_FLAGS},  # [infra-S1]
         **{k: values[k] for k in VSPHERE_LIMITS},  # [infra-S1]
+        **{k: bool(values[k]) for k in STORAGE_FLAGS},  # [infra-S2]
+        **{k: values[k] for k in STORAGE_LIMITS},  # [infra-S2]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

@@ -55,6 +55,7 @@ SEALED_SETTINGS = ("smtp", "trap_communities", "trap_v3_users")
 NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
     "http_api": ("password", "token"),
     "vsphere": ("password",),  # [infra-S1]
+    "storage_api": ("password",),  # [infra-S2]
 }
 
 _KEY: str | None = None
