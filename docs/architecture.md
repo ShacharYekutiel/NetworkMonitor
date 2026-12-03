@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**. Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -4591,7 +4591,9 @@ warm-up). Results: `docs/dev/infra-load-results.md` Run 1 — a 900 s **smoke ru
 container, both modes: criteria met at that size, **no ceiling claimed**. What it proves and does not, and what it
 changed (tasks IT-X27, IT-X28): infra-monitoring.md § 3.9 "D20 status". **D20 stays open and gates S1** until the
 reference run (after IT-X27 / IT-X28) is made on the owner's machine; the recovery phase and the event-loop stall
-profile (≈ 0.5 s max) are to be added to that run.
+profile (≈ 0.5 s max) are to be added to that run. **Superseded 2026-12-03 (owner, D20):** S1 starts without the
+reference run; the run is deferred (no date), so no "tested up to" figure is published and the design target stays
+an estimate (§ IT.6).
 
 #### IT.3.11 Server page skeleton (frontend)
 
@@ -4842,7 +4844,7 @@ the suite never imports them. Versions and licences read from PyPI on 2026-12-02
 
 | Package | Version (latest) | Licence | Slice | Use |
 |---|---|---|---|---|
-| `pyvmomi` | 9.1.2.0 (2026-11-25) | Apache-2.0 | S1 | vSphere SOAP API |
+| `pyvmomi` | 9.1.2.0 (2026-11-25; re-read 2026-12-03, unchanged) | Apache-2.0 | S1 | vSphere SOAP API — proposed as a main dependency (§ IT.6.11) |
 | `pypsrp` | 0.9.1 (2026-03-16) | MIT | S3 (WS-Man transport), S6b (PSRP) | WinRM / PSRP client |
 | `pyspnego` | 0.12.4 (2026-10-06) | MIT | S3 | Kerberos / NTLM / SSPI for WinRM |
 | `python-tds` | 1.17.1 (2025-09-13) | MIT | S5 | SQL Server (TDS) |
@@ -4851,6 +4853,367 @@ the suite never imports them. Versions and licences read from PyPI on 2026-12-02
 | `pywbem` | 1.9.1 (2026-08-31) | LGPL-2.1-or-later (used unmodified as a library) | later, on request | SMI-S |
 | `impacket` | 0.13.1 (2026-05-19) | "Apache modified" (Apache-1.1-style) | later, on request | WMI over DCOM |
 | `gssapi` | 1.12.0 (2026-08-26) | ISC | already an optional extra (`kerberos`) | Kerberos initiator for WinRM |
-| vcsim (govmomi) | — (Go binary) | Apache-2.0 (recollection, **unverified**) | S1, CI only | vSphere simulator |
+| vcsim (govmomi) | v0.56.2 (Go module proxy, 2026-10-26; needs Go ≥ 1.25) | Apache-2.0 (**verified** 2026-12-03: `LICENSE.txt` of the module archive) | S1, CI only | vSphere simulator (§ IT.6.9) |
 
 npm: **none** for D1 (own drag implementation; `markdown-it` present). No later slice is known to need one.
+
+### IT.6 [infra-S1] VMware vCenter / ESXi
+
+Tag **[infra-S1]**. Design: infra-monitoring.md § 2.4, § 3.3–3.7, § 4.2–4.9, § 4.7 / § 4.7.1, § 6.1–6.2, § 7.3, § 8,
+§ 9, § 10.1, § 11 and the owner decisions of 2026-12-03 (D20 no longer gates S1; S1 decisions 2–5). Data model:
+data-model.md § [infra-S1]; API: api.md § [infra-S1]. Feature toggle: the existing `infra_virtualization` (OFF by
+default; OFF = exactly today, data-model § [infra-S1] "OFF is today"). D20: the reference load run is deferred (owner,
+2026-12-03); S1 publishes no "tested up to" figure and the design target stays an estimate.
+
+Shared with the network line (each change additive, named in its task, flagged in the commit for the network
+architect):
+
+| Shared piece | What S1 changes | Guard |
+|---|---|---|
+| `services/dependencies.py`, `services/status.py` (`Inventory`) | `infra` mode: parent = the VM's `runs_on` host; `Inventory.runs_on: dict[int, int]` loaded with the inventory (one query) | existing 2b-1 dependency tests unchanged; new cases (S1-12) |
+| `services/maintenance.py` | follow windows (`infra_follow = 'host'`) also cover devices whose `runs_on` points at the window's device | existing maintenance tests unchanged; S1-12 cases |
+| `api/devices.py`, `api/groups.py` dependency validation, `schemas` | `mode: "infra"` accepted (feature ON), ids must be null | network dependency tests unchanged |
+| `api/maintenance.py` (window out) | `infra_follow` key present only when set | maintenance API golden unchanged |
+| `Device` serialisation | `infra_source`, `infra_warnings` present only when set | QA OFF golden (`test_infra_off.py`) |
+| `poller/processor.py` | none (the cascade reads the effective parent as today) | — |
+
+#### IT.6.1 Package layout and the lazy import
+
+```
+netmon/infra/vsphere/            collector code (no database, no runtime: tests/test_infra_import_rules.py covers it)
+  __init__.py                    imports nothing from pyVmomi
+  client.py                      the ONLY module that imports pyVmomi, inside functions (import_pyvmomi() -> module
+                                 or raises NotInstalled); SmartConnect replacement, login / logout / relogin
+  tls.py                         NameBoundContext (connect to the checked IP, SNI + hostname check against the
+                                 configured name), CA / verify / pin from the credential (tlspin semantics)
+  session.py                     VsphereSession(SourceSession): one SOAP session per vCenter, a lock that serialises
+                                 calls, the thread pool, about / version facts
+  mirror.py                      the inventory waiter: own PropertyCollector + ContainerView + filter,
+                                 WaitForUpdatesEx polling, the in-memory mirror, InventoryDelta
+  perf.py                        counter-id map, QueryPerf batching
+  alarms.py                      triggered alarm rows from the mirror + alarm definitions cache
+  privileges.py                  pure: privilege universe, read set, batching plan, digest; + the call wrapper
+  poweroff.py                    pure: classification of an on → off change from tasks / events / guest state
+  conditions.py                  pure: per-object condition states from attributes + params + maintenance facts
+  attrs.py                       pure: ATTRIBUTES per type, flattening of property values, derived attributes
+  tags.py                        vSphere tagging over the F0 egress-guarded httpx client (kinds/tlspin.client)
+netmon/infra/kinds/vsphere.py    kind registry entry: field schema (pure), describe, grant_text, executor → session
+netmon/infra/inventory/          database side (not collector code)
+  writer.py                      applies InventoryDelta in the F0 batch writer: infra_objects, relations, events,
+                                 condition sensors, follow windows, housekeeping (retention purge)
+  hosts.py  promote.py  rules.py  sources.py (privilege state, block / accept)
+netmon/api/infra_vsphere.py, netmon/api/infra_objects.py, netmon/schemas/infra_vsphere.py
+netmon/templates/library/vmware/vmware_vcenter.yaml, vmware_esxi_host.yaml
+```
+
+**Missing pyvmomi = "collector not installed", never an import error.** `kinds.REGISTRY["vsphere"]` is built without
+importing pyVmomi; its `installed` flag is `importlib.util.find_spec("pyVmomi") is not None`, evaluated once at start
+(`GET /api/infra/kinds` → `installed: false`). Every pyVmomi use goes through `client.import_pyvmomi()`; `NotInstalled`
+makes the job fail with `error_step: connect`, `error_class: not_installed` (a new listed value of the F0 column;
+never counts for back-off) and the message "Collector not installed: the vSphere library (pyvmomi) is missing from
+this installation" (en / he in `infra/texts.py`); the bind preview reports every query `error` with that message;
+the Templates page shows the two VMware templates with "collector not installed". The test suite runs with and
+without the package (`tests/test_infra_vsphere_notinstalled.py` hides it with an import hook).
+
+#### IT.6.2 Kind `vsphere` (R1, user-authorable; data-model § [infra-F0] Safety)
+
+Typed fields only — our code builds the property specs; nothing in a template reaches vCenter as text:
+
+| `mode` | Fields | Rows |
+|---|---|---|
+| `objects` | `type` (allow-list: `HostSystem`, `VirtualMachine`, `Datastore`, `ClusterComputeResource`, `ComputeResource`, `Datacenter`, `ResourcePool`, `Folder`), `fields: {<row field>: <property path>}` (1–32; path `^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){0,7}$`), `list: <path>?` (one list property expanded into one row per element, e.g. `runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo`, with `item_fields`) | one row per object (+ `moref`, `name`, `parent`) — read from the **mirror**, no remote call |
+| `perf` | `entity_type` (`HostSystem`, `VirtualMachine`, `ClusterComputeResource`, `Datastore`), `counters` (1–32, `group.name.rollup`, e.g. `cpu.usage.average`), `instance` (`""` aggregate \| `"*"`), `interval` (`realtime` 20 s \| `historical` 300 s) | one row per entity: `moref`, `name`, one field per counter (the average of the samples since the last collection) |
+| `alarms` | `exclude: string_list \| {param: key}` | one row per triggered alarm state (data-model § vCenter alarms rollup) — from the mirror (`triggeredAlarmState` of every entity type is part of the filter), alarm definitions cached per alarm moref |
+| `about` | — | one row: `version`, `build`, `api_type`, `api_version`, `product_line`, `instance_uuid` (the version probe: `parse: dotted`, `platform_field: api_type`) |
+
+- Scope: a binding with `object_ref` (a host via its vCenter) sees only that object (`objects` / `perf` / `alarms`
+  restricted to it; VMs of an object view: `host_ref = object_ref`).
+- **Deny-list** (code, `netmon.infra.denylist.VSPHERE_PROPERTIES`, applied at load and to returned data):
+  `config.extraConfig`, `config.vAppConfig`, `vAppConfig` (guest variables and OVF properties can hold passwords),
+  `config.annotation`, `summary.config.annotation` (free text), any path segment containing `password`, `secret` or
+  `key` except the allow-list `keyId`; refusal `property X is on the deny-list`.
+- Value flattening (`attrs.py`): enums → their string, morefs → their value, datetimes → ISO UTC, booleans and
+  numbers as they are, lists → `,`-joined (≤ 16 items) unless `list:` expands them; cells ≤ 1 KiB (F0).
+- `grant_text`: "Grant the account the Read-only role on the vCenter object (or the folders / clusters to monitor),
+  propagated to children" (en / he).
+
+#### IT.6.3 Session, thread pool, egress guard, TLS
+
+- **One session per vCenter**: the F0 session pool is keyed by (device, source); via-bindings (host devices) map to
+  their vCenter's device, so their queries join the vCenter's job (`CollectJob.device` = the vCenter; each query keeps
+  its own `binding_id`; the writer derives the host device from the binding and mirrors the vCenter's collection state
+  onto the host device's (device, `vsphere`) row with the text "via vCenter <name>: …").
+- **Thread pool** (design § 2.4): `ThreadPoolExecutor(max_workers=infra_collect_threads_vsphere,
+  thread_name_prefix="netmon-vsphere")`, rebuilt on a settings change (running calls finish). Every pyVmomi call is
+  `await loop.run_in_executor(pool, …)` under the session's lock (calls of one session never overlap; pyVmomi's stub
+  is not shared between concurrent calls). Each call has the query's timeout as the socket timeout; the job deadline
+  bounds the whole job. No fork, no process pool (Windows Proactor loop compatible, design § 2.11).
+- **Egress guard** (design § 2.4, § 8.4): before every connect, `util.egress.checked_addresses(host, port)` resolves
+  and checks the configured name (at save time the device host already passed `netguard`); pyVmomi connects to the
+  **first allowed IP** with `tls.NameBoundContext(base_ctx, server_name=<configured host>)` — an `ssl.SSLContext`
+  subclass whose `wrap_socket` passes the configured name as `server_hostname`, so SNI and the hostname check use the
+  name while the socket goes to the checked IP. No redirect is followed (SOAP has none; the tagging client is the F0
+  guarded httpx client with redirects off).
+- **TLS** from the `vsphere` credential, `tlspin` semantics: verify (system store + `ca_pem`) by default; with
+  `pinned_sha256` pyVmomi's `thumbprint` argument (SHA-256, 64 hex) is passed so the certificate is compared after the
+  handshake and **before the login request**; `verify_tls: false` only with a pin. Test (S1-02): a TLS server with
+  another certificate receives no SOAP body (asserted on the server side).
+- Login (`SessionManager.Login`); `vim.fault.InvalidLogin` → `auth_failed` (F0 back-off); `NotAuthenticated` on a
+  call → one silent re-login, then the call is retried once. **Logout** on close, on shutdown and after every
+  connection test / preview (vCenter session limits). The session cookie lives in memory only.
+- `Host` header: pyVmomi sends the connect address; whether a vCenter reverse proxy needs the name there is
+  **unverified** (open question IT.6.12-2).
+
+#### IT.6.4 Inventory: one waiter per vCenter, `WaitForUpdatesEx` (design § 2.4, § 4.7.1)
+
+- At session open the waiter creates **its own** `PropertyCollector` (`CreatePropertyCollector`, so no other filter
+  of the account interferes), a recursive `ContainerView` over the root folder for the seven inventory types, and one
+  filter whose property set is the union of the code's `INVENTORY_PATHS` (data-model attributes, `triggeredAlarmState`)
+  and the property paths of every `objects`-mode query of the bindings served by the session. A change of that union
+  (bind, upgrade, unbind) rebuilds the filter and does a full read.
+- **One waiter per vCenter** (govmomi: one caller per PropertyCollector at a time — verified in revision 2): exactly one
+  coroutine owns the collector and its `version`. It calls `WaitForUpdatesEx(version, maxWaitSeconds=0,
+  maxObjectUpdates=1000)` every `infra_vsphere_update_interval_s` (15 s), looping while `truncated`. **Why not a
+  long poll:** a call parked for minutes would hold one pool thread per vCenter, so threads would have to grow with
+  the number of vCenters (rule (a)); with `maxWaitSeconds = 0` each call returns at once with only what changed
+  (verified on vcsim: initial read, then a single `modify` of `runtime.powerState` after a power-off). Latency of a
+  change = the interval.
+- The mirror (`ref → {type, props}`) applies `enter` / `modify` / `leave`; flattened attributes are diffed and an
+  **`InventoryDelta`** `{full: bool, added: [obj], changed: [{ref, attrs}], removed: [ref], poweroff: {ref:
+  {source, user}}, counts}` is attached to the job's result — a new optional field `CollectResult.inventory`
+  (additive to the normative interface; JSON round-trip test extended). `full: true` after a (re)connect,
+  `InvalidCollectorVersion`, a filter rebuild or the daily `infra_vsphere_resync_interval_s`; the writer reconciles a
+  full delta against the stored rows (removal with the flood guard of data-model § `infra_objects`).
+- More than `infra_vsphere_inventory_max_objects` objects → the collection fails "inventory too large (N objects;
+  setting …)"; nothing is half-applied.
+- `objects` / `alarms` / `about` queries read the mirror snapshot (no remote call); so 30 sensors over hosts,
+  datastores and clusters cost **no** extra request — only the incremental call per interval.
+- **Power-off lookup:** for each `on → off` change in a delta the waiter reads, in one call per batch, the VM's tasks
+  (`TaskManager` collector) and events (`EventManager.QueryEvents`, by entity, since `infra_vsphere_poweroff_lookback_s`);
+  more than 50 VMs powered off in one batch → one events query for the window, filtered locally. `poweroff.py`
+  classifies (user / guest / unknown). Maintenance (rule (b)) is decided on the database side.
+- **Tags** (`tags.py`): every `infra_vsphere_tags_interval_s`, list tags and their attached VM objects over the
+  tagging REST endpoints (variants: `/api/cis/tagging/…`, `/rest/com/vmware/cis/tagging/…`, **unverified**); results
+  go into the delta as `tags` attribute changes; failure → `tags_available: false`, never a collection error.
+
+#### IT.6.5 Performance: `QueryPerf` batching (design § 2.4)
+
+One `QueryPerf` call per vCenter per interval kind (realtime 20 s samples read at the query interval, historical 300 s)
+for **all** entities that have a `perf` query due in that job, ≤ `infra_vsphere_perf_batch` entities per call
+(several calls above that). Counter ids are resolved once per session from `perfManager.perfCounter`
+(`group.name.rollup` → key; verified on vcsim: 560 counters incl. `cpu.usage.average`, `mem.usage.average`, and
+`QueryPerf` with `intervalId = 20`). Rows carry the average of the samples since the previous collection (`maxSample`
+derived from the interval). Units: percentages in vSphere's hundredths are divided by 100 (`cpu.usage.average`
+`3279` → 32.79 %; unit table per counter in `perf.py`; per-version units **unverified**).
+
+#### IT.6.6 Database side: writer, relations, conditions, hosts, promotion
+
+- `inventory/writer.py` runs inside the F0 batch writer (same queue, same back-pressure, same retry / `write_failures`
+  accounting): upserts `infra_objects` (one batched statement per batch), relations, `infra_object_change` events
+  (debounce / collapse as IT-X15), the condition evaluation (`vsphere/conditions.py`, pure) and the condition
+  sensors' values through the F0 status path (alert engine, grouping, maintenance, acknowledge unchanged), follow
+  windows (`maintenance.request()` after a change), `infra.inventory` frames (debounced), `inventory_counts`.
+- Actions that create devices — host auto-add, promotion rules — are **queued** by the writer and run by
+  `inventory/hosts.py` / `rules.py` in their own transactions (≤ 100 devices each) through the device service, so a
+  write batch never waits on device creation and device creation follows every network rule (names, audit,
+  `config.changed`).
+- Housekeeping (hourly, in the writer's loop): purge removed objects past retention (data-model), extend follow
+  windows, close follow windows whose host left maintenance or whose source is gone.
+- **Privilege state** (`inventory/sources.py`): the collector reports the check's result in `CollectResult.facts`
+  (`{"privileges": {...}}`); the source row is updated; `blocked` is decided there and read by the runtime before a
+  job is built (a blocked source gets only "login, check, logout" jobs at the check interval or on demand).
+
+#### IT.6.7 Loader and views additions (schema 2, additive)
+
+- `views[].objects: "vm" | "host" | "cluster" | "datastore"` instead of `set` (exactly one of the two — `a view
+  needs exactly one of set / objects`); only in templates with `requires.source: vsphere` (`object views need a
+  vsphere template`). Columns: `label` (name), `key` (ref), `status` (worst condition), `since`, `device`,
+  `attr.<attribute of the type>` (data-model attributes; `unknown field: X`), `condition.<id>`, `host.name`,
+  `cluster.name`. `lookup` is not allowed on object views. The F0 engine (`infra/views/engine.py`) gains an object
+  row source with the same sort / filter / keyset paging / cap / address blanking (`attr.ip`, `attr.ips`,
+  `attr.mgmt_ip`, `attr.hostname` are address columns, blanked on kiosks without `show_addresses`). Dashboard `view`
+  widgets work on object views unchanged; `status_grid` / `status_list` over an object view list promoted objects
+  only (rows with a device's sensors), as F0 does for rows without an instance sensor.
+- `sensors[].availability: bool` (data-model § `dependency_mode = 'infra'`).
+- vsphere kind fields (IT.6.2).
+
+#### IT.6.8 Templates (`templates/library/vmware/`)
+
+Both files: `schema: 2`, `vendor: vmware`, `requires: {source: vsphere, feature: infra_virtualization}`, `verified:
+false` (true only after a real-environment stop, infra-monitoring.md § 11, which can verify only the version it has),
+`coverage_date: 2026-12-03`, `supported_versions: [">=8.0,<9.0", ">=9.0,<9.2"]`, `best_effort_below: "8.0"` (7.0 past
+end of general support 2025-10-02, 6.7 best effort; dates from the secondary source — **unverified at the vendor**,
+F0-14), `version_probe: {query: about, field: version, parse: dotted, platform_field: api_type}`, `priority_class`
+per query family. **Variants:** every query whose properties or counters are known to differ by version carries
+variants `>=9.0`, `>=8.0`, `>=7.0` (best effort) — none is known today, so the first version holds one variant per
+query with `when: {version: ">=7.0"}` and `verified: false`; S1-06 records in its commit which properties it checked
+against the vSphere API reference per version (each **unverified** until tested). vcsim reports `about.version 6.5.0`
+whatever `-api-version` says (verified on vcsim), so the variant tests use the per-version vcsim models of S1-Q0.
+
+| Template | Bound to | Contents (headline; thresholds as design § 4.7) |
+|---|---|---|
+| `vmware_vcenter` | service device (`applies_to: [service]`) | params `alarm_exclude` (the default list of data-model); queries `about`, `clusters`, `hosts`, `datastores`, `alarms`; sets `clusters` (sensor per cluster: HA, DRS, admission control, effective / total hosts, overall status), `hosts` (attributes-only), `datastores` (sensor per datastore: `used_pct` 85 / 95 %, `free`, `accessible`), `alarms` (attributes-only); rollups `alarms` (red → down, yellow → warning, exclusions applied), `hosts_not_connected` (down > 0), `datastores_inaccessible` (down > 0); the condition sensors (code, data-model); views `clusters`, `hosts`, `datastores`, `alarms`, `vms` (object view), `snapshots` (object view filtered `snapshot_count > 0`, sorted by age); dashboard **"VMware overview"** |
+| `vmware_esxi_host` | hypervisor device (`applies_to: [hypervisor]`) — via a vCenter or standalone | queries `about` (standalone) / host `version` (via vCenter: `summary.config.product.version`), `state`, `perf` (`cpu.usage.average`, `mem.usage.average`, `disk.maxTotalLatency.latest`, `net.usage.average`), `hardware` (`list:` numeric sensor info); sensors `state` (`availability: true`; connection / power / overall value maps, maintenance 0 / 1 without threshold, uptime), `cpu` (80 / 95 %), `memory` (85 / 95 %), `disk_latency`, `network`; set `hardware` (attributes-only) + rollup `hardware_not_green`; view `hardware`, `vms` (object view: VMs on this host) |
+
+**"VMware overview" dashboard** (template `dashboards[]`, D1 definition; references only `vmware_vcenter`; variable
+`vcenter` of type `binding`): row 1 `value` widgets — alarms (red / yellow), hosts not connected, each condition
+sensor's `down_count`; row 2 `table` over view `datastores` (used % column with cell status) and `top_n` of datastore
+`used_pct`; row 3 `table` over view `vms` filtered to `status ≠ up` (VMs with a condition) and `table` over view
+`alarms`; row 4 `table` over view `clusters` and `snapshots`. Phone order: values, VMs with a condition, alarms,
+datastores. Copied to the user per D16 (personal / team / shared at apply time).
+
+#### IT.6.9 Simulator strategy: vcsim (govmomi)
+
+**What was checked on this machine (2026-12-03).**
+- GitHub release assets cannot be read from here: `github.com` answers **403** through the agent proxy and the GitHub
+  API has no access to the `vmware/govmomi` repository in this session. So the release tarball
+  (`vcsim_Linux_x86_64.tar.gz`) and its `checksums.txt` could **not** be fetched or checked here.
+- The **Go module proxy** works (`proxy.golang.org`): govmomi **v0.56.2** (2026-10-26, commit `10a792ca`) is the latest
+  tag; its `LICENSE.txt` is **Apache-2.0** (verified in the module archive — the IT.5 row was a recollection). vcsim is
+  a nested module (`github.com/vmware/govmomi/vcsim`, untagged pseudo-versions, with `replace … => ../`), so `go
+  install …/vcsim@<version>` is refused; it builds from the two module archives placed side by side.
+- Go **1.24.7** is installed system-wide here; govmomi v0.56.2 needs **Go ≥ 1.25**. With `GOTOOLCHAIN=go1.25.5` Go
+  downloaded its own toolchain into a scratch `GOPATH` (no system-wide install, nothing outside the scratchpad).
+  Result: `vcsim` built with `CGO_ENABLED=0 go build -trimpath` — a 37 MB static binary,
+  `/tmp/claude-0/-home-user-NetworkMonitor/49a22c3e-3499-5658-9366-a0a71341b974/scratchpad/vcsim/bin/vcsim`,
+  SHA-256 `11849909234410e28650d894bcd6616d83cb0f9f7ccfa49b4a81c50aed532dda` (a local build; not comparable to the
+  release's checksum). pyvmomi 9.1.2.0 was installed into a **scratch** venv only (not into `backend/.venv`).
+- Smoke run against it (pyvmomi 9.1.2.0): login, `about` (`VirtualCenter`, version **6.5.0** even with
+  `-api-version 8.0`), `WaitForUpdatesEx` initial + incremental, power-off task with `TaskReasonUser` + user name,
+  `QueryPerf` (realtime), host `EnterMaintenanceMode`, datastore summary, `HasPrivilegeOnEntities` all **work**;
+  `FetchUserPrivilegeOnEntities` → `MethodNotFound`; **vcsim does not model privileges**: `privilegeList` is empty,
+  `HasPrivilegeOnEntities` answers "granted" for any id and a user with the `ReadOnly` role may power off a VM. Default
+  alarms: only `alarm.HostErrorAlarm`, `alarm.VmErrorAlarm`.
+
+**Strategy.**
+- **CI (pinned, checksummed):** job `vsphere-sim` downloads `vcsim_Linux_x86_64.tar.gz` of govmomi **v0.56.2** from the
+  GitHub release and verifies it against a SHA-256 **committed in the repository** (`tests/sim/vcsim/VERSION`: tag +
+  SHA-256 of the tarball; DevOps takes the value from the release's `checksums.txt` on a machine that can reach
+  GitHub and records where it came from). Fallback when the release asset is unavailable: build from the Go module
+  proxy as above (module archives are verified by Go's checksum database), with the toolchain pinned by
+  `GOTOOLCHAIN=go1.25.5`. No Docker image is needed (the `vmware/vcsim` image would also do, but adds a registry).
+- **Dev box:** the scratch build above; `tests/sim/vcsim/run.sh` (S1-Q0) starts it on a free port with a test CA
+  certificate (`-tlscert` / `-tlskey`), the model size flags (`-dc`, `-cluster`, `-host`, `-vm`, …) and prints the
+  URL. Tests that need it are marked `vcsim` and skipped with a reason when the binary is missing (never failing a
+  developer's run for a missing tool).
+- **Per-version models:** vcsim's `-load <dir>` loads a saved model; S1-Q0 saves the default model once (`govc
+  object.save`, built the same way) and keeps three variants that differ in `about` (7.0.3, 8.0.3, 9.1.0 — version
+  strings only; the API behaviour stays vcsim's) for the variant / version-status tests.
+- **Privileges** cannot be tested on vcsim: a small Python **SOAP shim** in `tests/sim/vcsim/privshim.py` (aiohttp,
+  in front of vcsim) answers `privilegeList` / `HasPrivilegeOnEntities` / `FetchUserPrivilegeOnEntities` from a
+  fixture (read-only, excess, method missing) and passes everything else through. No hook in product code.
+- **Scale:** `-vm 800 -host 20` profiles feed the S1 inventory tests (statement counts, delta sizes) — a functional
+  check, not the D20 reference run.
+
+#### IT.6.10 Screens (frontend)
+
+- **VM list** (`/infra/vms`; menu entry under Infrastructure while `infra_virtualization` is ON; design § 6.2): server
+  side filtering / sorting / paging (`GET /api/infra/objects`), own windowed rows (`hooks/useWindowedRows.ts`, fixed
+  row height, no new package), column chooser `table.infra-vms`, filters (source, cluster, host, folder, tag, power,
+  condition, status, promoted, include removed) kept in `infra.vms.view`, condition badges per row (status colour **and**
+  text), "no longer exists" rows greyed, per-row **Promote** and multi-select bulk promote (≤ 100), live refresh on
+  `infra.inventory` frames; phone: cards with name, power, host, worst condition, Promote. Hebrew RTL with LTR
+  isolation for names / addresses (`<bdi dir="auto">`).
+- **Bind dialog** for `vmware_vcenter` (extends F0-F1): privilege report (and, for `excess`, the explicit "I accept the
+  risk" step with the warning text; without it the binding is created blocked), host preview (group picker, per-host
+  link / create / skip, cap line), conditions with "would flag now" counts and switches.
+- **vCenter device page** (server layout, `infra_kind = service`): a "VMware" card — version and status, privilege
+  state with accept / withdraw, host devices summary with "confirm hosts" dialog, conditions settings, promotion rules
+  (list, editor with RE2 validation, preview before enable), link to the VM list filtered to this vCenter. Warning
+  mark (`infra_warnings`) in the device header and as an icon in the tree.
+- **Promoted VM / host device**: "source object" strip (vCenter, power, host, tools; "no longer exists" with keep /
+  pause / delete).
+- Device / group dependency form: mode "Infrastructure: each VM follows its current host" (shown while the feature is
+  ON). Settings: the two protections and the Limits rows of data-model § [infra-S1] Settings keys.
+
+#### IT.6.11 Dependencies (new)
+
+| Package | Version (PyPI, read 2026-12-03) | Licence | Where |
+|---|---|---|---|
+| `pyvmomi` | **9.1.2.0** (uploaded 2026-11-25; one `py3-none-any` wheel, 1.5 MB; classifiers Python 3.10–3.14) | Apache-2.0 (PyPI classifier "Apache Software License"; `license_expression` not set in the metadata) | **proposed: a main dependency** in `backend/pyproject.toml` `[project] dependencies`: `"pyvmomi>=9.1.2.0",` with the comment `# [infra-S1] vSphere SOAP API (Apache-2.0); imported lazily by netmon.infra.vsphere.client only` |
+
+Why main and not an optional extra: it has **no** runtime dependencies (its `requires_dist` lists only the `sso`
+extra's `cryptography` / `lxml`, which we do not use), is pure Python (≈ 11 MB installed), and the native installers
+install the package **without** extras (`deploy/windows/install.ps1` installs `$pkg`; `deploy/linux/install.sh` adds only
+`[kerberos]`), so an extra would leave vSphere "not installed" on native Windows / Linux installs. The image
+(`Dockerfile`: `pip install "/src/backend[kerberos]"`) and CI (`pip install -e ".[dev,kerberos]"`) then get it with no
+other change. The lazy import (IT.6.1) stays, so a development environment not yet reinstalled still starts. The
+architect does not edit `pyproject.toml`; task S1-D1 (DevOps) does, together with the third-party licence list.
+vcsim: CI only, never in the image.
+
+#### IT.6.12 Open technical questions (not product questions)
+
+1. **Privilege check on a Read-only session** — whether `HasPrivilegeOnEntities` (for the session's own key) or
+   `FetchUserPrivilegeOnEntities` is callable by a Read-only account on 7.0 / 8.0 / 9.x, and whether the privilege
+   universe is `privilegeList` (vcsim: empty) — unverifiable here; first evidence at the real-environment stop (infra-monitoring.md § 11). Until
+   then the code treats "cannot call" as `unknown` (warning only), as decided.
+2. **`Host` header** — pyVmomi sends the connect address (the checked IP); a vCenter (envoy) reverse proxy may route by
+   name. If it does, `client.py` sets the header to the configured name (pyVmomi `customHeaders`, **unverified** that
+   it overrides `Host`) or connects through a socket factory. To be tried first against vcsim (which ignores it) and
+   then at the real-environment stop (infra-monitoring.md § 11).
+3. **Power-off sources** — which tasks / events (and user names) vCenter writes for a guest-initiated shutdown, an HA
+   action, a vSphere Client power-off and an API power-off; until known, unknown = alert (decision 3).
+4. **Alarm system names** for the default exclude list (data-model) — unverified; vcsim has two.
+5. **`days_to_full` on datastores** (design § 4.7 / § 7.1) needs the forecast computation (a ring of daily maxima in
+   `sensors.state`), which F0 did not build and which S2 (NetApp) also needs. Proposed as its own small contract
+   shared by S1 / S2 (task S1-15, after the S1 core); the S1 templates ship without the channel until then.
+6. **Perf units per counter and version** (hundredths of a percent, KB vs MB) — from the vSphere API reference per
+   version, unverified; covered by fixtures once recorded at the real-environment stop (infra-monitoring.md § 11).
+7. **Maintenance window rows for follow windows** — `maintenance_windows` gains `infra_follow` (a network-line table);
+   the network architect is asked to confirm the additive column and the coverage rule (alternative considered: an
+   in-memory coverage overlay in `MaintenanceTracker` — rejected because reports and the timeline read the stored
+   windows / events).
+
+#### IT.6.13 Work breakdown
+
+Roles as IT.4 (B1, B2, FE, QA, AR, **DevOps**). Effort relative: **S** small, **M** medium, **L** large (L tasks are
+split where a split point exists). "Done (every task)" of IT.4 applies; in addition every S1 task: feature
+`infra_virtualization` OFF → nothing new happens (asserted where the task touches a shared path), backend tests in
+both DB modes (TimescaleDB is installed on the development machine now), tests that need vcsim skip with a reason
+without it, and nothing under `netmon/infra/vsphere/` imports the database layer (import-rule test).
+
+| ID | Owner | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|---|
+| S1-M | B2 | Migration `0032_infra_vmware` + ORM models (all data-model § [infra-S1] tables / columns / CHECKs) | — (**start now**) | `migrations/versions/0032_infra_vmware.py`, `models/infra_vmware.py`, `models/__init__.py` (one line, shared), `tests/test_infra_migration_vmware.py` | up / down / up in both modes (revision by slug); every CHECK and unique index (a `runs_on` duplicate refused, `via_binding_id` without `object_ref` refused, `dependency_mode = 'infra'` accepted, old values still accepted); downgrade turns `infra` into `none`, `blocked` into `failed`, deletes condition sensors / follow windows / new-kind events; upgrade of a populated `0031` DB changes no row | M |
+| S1-01 | B1 | Kind `vsphere`: registry entry, field schema for the four modes, deny-list, describe / grant text, `installed` via `find_spec`; interface additions (`CollectResult.inventory: InventoryDelta \| None`, dataclasses with JSON round-trip); `client.import_pyvmomi()` + `NotInstalled` path; `error_class` `not_installed` | — (**start now**) | `infra/kinds/vsphere.py`, `infra/kinds/__init__.py` (one entry), `infra/denylist.py` (the vSphere list), `infra/collector/interface.py` (additive), `infra/vsphere/__init__.py`, `client.py` (import part), `attrs.py`, `tests/test_infra_vsphere_kind.py`, `tests/test_infra_vsphere_notinstalled.py` | every field error message once (table-driven); deny-listed paths refused at load and dropped at run time; round-trip of `InventoryDelta`; with pyVmomi hidden: the app starts, `GET /api/infra/kinds` → `installed: false`, a job fails `not_installed` without back-off, no `ImportError` anywhere; import-rule test covers `infra/vsphere/` | M |
+| S1-Q0 | QA | vcsim harness: `tests/sim/vcsim/` (`VERSION` with tag + SHA-256, `fetch.sh` (release tarball + checksum; module-proxy build fallback with pinned toolchain), `run.sh` (free port, test CA, model flags), per-version models 7.0.3 / 8.0.3 / 9.1.0, `privshim.py`), pytest fixture `vcsim` (skip with reason when missing) | — (**start now**) | `tests/sim/vcsim/*`, `backend/tests/conftest_vcsim.py` (fixture module, imported from conftest by one line, shared) | the fixture starts / stops vcsim in < 5 s, a login works with the test CA (verify ON) and with a pin; the shim answers read-only / excess / method-missing fixtures; skip text names the missing binary and `fetch.sh` | M |
+| S1-D1 | DevOps | `pyvmomi>=9.1.2.0` as a main dependency (IT.6.11) + third-party licence list; CI job `vsphere-sim` (fetch pinned vcsim, verify SHA-256, run the `vcsim`-marked tests in both DB modes); confirm the image and both native installers contain pyvmomi (an import check in the image smoke test) | — (**start now**) | `backend/pyproject.toml`, `.github/workflows/ci.yml` (new job), licence notice file, image smoke test | CI green with the job; `docker run … python -c "import pyVmomi"` passes; Windows / Linux installer dry runs list pyvmomi | S |
+| S1-F1 | FE | VM list page, contract-mocked: route, menu entry, windowed list, filters, column chooser, `infra.vms.view` preference, condition badges, removed rows, phone cards, he / en strings (`infra.s1.*` in `infra.{en,he}.json`) | — (**start now**, mocks from api.md) | `pages/infra/VmListPage.tsx`, `components/infra/vsphere/*` (list parts), `hooks/useWindowedRows.ts`, `api/infraVsphere.ts`, `router.tsx` (shared: one route), menu entry (shared: one line), `infra.{en,he}.json` | Vitest: windowing renders only visible rows (1 000 mocked), every filter builds the right query, sort / cursor paging, preference read / write, RTL, phone cards | M |
+| S1-02 | B1 | `VsphereSession`: egress-checked connect, `NameBoundContext`, verify / CA / pin (thumbprint), login / relogin / logout, thread pool (resizable), session lock, `about`; F0 session-pool mapping of via-bindings to the vCenter's session | S1-01, S1-Q0 | `infra/vsphere/session.py`, `tls.py`, `client.py`, `infra/collector/sessions.py` (the session-key mapping only; shared with B2's F0 file — B2 informed), `tests/test_infra_vsphere_session.py` | vcsim: login with verify + test CA, with pin; a wrong pin → no SOAP body reached the server; egress-blocked host refused before connect; `InvalidLogin` twice → F0 back-off; `NotAuthenticated` → one relogin; logout on close (session count on vcsim back to 0); pool resize while calls run | M |
+| S1-03 | B1 | Inventory waiter: own PropertyCollector, ContainerView, filter from `INVENTORY_PATHS` ∪ template paths, `WaitForUpdatesEx` polling + truncation + version, mirror, flattening, `InventoryDelta` (full / incremental), filter rebuild, object cap; `objects` / `about` executors from the mirror | S1-02 | `infra/vsphere/mirror.py`, `attrs.py` (derived attributes), `tests/test_infra_vsphere_mirror.py` | vcsim (`-vm 800 -host 20`): first delta `full` with every object; power-off / vMotion / rename / VM destroy → one incremental delta each with exactly the changed attributes; `InvalidCollectorVersion` → full; object cap → failure message; `objects` query of 30 sensors issues no remote call (call counter) | L |
+| S1-04 | B1 | `QueryPerf` batching + units; `alarms` mode (triggered states from the mirror, definitions cache, `exclude`); tags reader; power-off lookup + `poweroff.py` classification | S1-03 | `infra/vsphere/perf.py`, `alarms.py`, `tags.py`, `poweroff.py`, `tests/test_infra_vsphere_perf.py`, `tests/test_infra_vsphere_poweroff.py` | one `QueryPerf` per interval for 20 hosts (call counter), batch split above the setting; units; alarm rows with `excluded`; classification table: user task / guest shutdown / host in maintenance flag / nothing → unknown / `alert_every_power_off`; vcsim power-off by user → `user`; tags unavailable → `tags_available: false` | M |
+| S1-07 | B2 | Settings keys (data-model table; `infra_collect_threads_vsphere` automatic), Protections, feature gating helper for [infra-S1] routes, credential kind `vsphere` (node table, TLS rules, test endpoint shell), `Device.infra_source` / `infra_warnings` serialisation (present only when set) | S1-M | `services/settings.py` (shared, append-only), `schemas/infra_settings.py`, `services/conn_profiles.py` (shared: one `NODE_KINDS` entry), `infra/credentials.py` (vsphere fields), `api/devices.py` serialisation (shared: two conditional keys), `tests/test_infra_vsphere_settings.py`, `tests/test_infra_vsphere_credentials.py` | each key default / range / strict parsing; automatic entry in `settings_automatic`; `verify_tls: false` without pin → 422; secrets write-only and sealed; rekey covers it; device JSON byte-identical for a network device; QA's OFF golden updated in the same commit (`NEW_SETTINGS`, third automatic key) | M |
+| S1-08 | B2 | Inventory writer: apply deltas (objects, flood guard, reappearance, uuid re-registration), relations (`runs_on` / `member_of` / `uses_storage`), `infra_object_change` events (debounce / collapse), `inventory_counts`, retention purge, `infra.inventory` frames, via-binding collection-state mirroring | S1-M, S1-01 (delta type) | `infra/inventory/writer.py`, `infra/collector/writer.py` (the one dispatch to it; F0 file, B2's), `tests/test_infra_inventory_writer.py` | synthetic deltas (no vcsim needed): one statement per batch at 800 objects (statement counter); zero-object full resync → collection failure, nothing deleted; reappear clears `deleted_at`; vMotion moves `runs_on` and calls `run_soon` once; retention purge skips rows with a device; events debounced (a change reverted within the debounce writes nothing) and collapsed after 3 / h; frames debounced per binding | L |
+| S1-09 | B2 | Privilege state: `privileges.py` (pure plan + digest) with B1's call wrapper, source row update, **block** in the runtime, accept / withdraw / check endpoints, connection test `vsphere` with steps and privilege report, audit, warning marks | S1-07, S1-02 | `infra/vsphere/privileges.py`, `infra/inventory/sources.py`, `api/infra_vsphere.py` (privilege routes), `infra/collector/runtime.py` (the "blocked → check-only job" branch; F0 file, B2's), `tests/test_infra_vsphere_privileges.py` | via the shim: read-only → collects; excess → blocked, status sensor down with the text, no query beyond login / check / logout (shim log); accept with the right digest → collects at once; wrong digest → 409; a new privilege later → blocked again; subset → stays accepted; withdraw → blocked; protection OFF → warning only; method missing → `unknown`, warning only; test endpoint never stores | M |
+| S1-10 | B2 | Host devices: preview (matching by name / address, ambiguity), confirm (≤ 100 per transaction), cap, later auto-add, removal mark, `vmware_esxi_host` via-bindings, vCenter unbind `devices` choice | S1-08, S1-06 (template), S1-07 | `infra/inventory/hosts.py`, `api/infra_vsphere.py` (host routes), `api/bindings.py` (the `devices` choice on unbind; shared with F0 routes, B2's), `tests/test_infra_vsphere_hosts.py` | nothing created before confirm; link vs create vs skip; ambiguous never linked; cap 3 with 5 hosts → 3 devices + one warning event; a host added on vcsim → device + one `infra_sync` event; a removed host → `infra_source.exists = false`, nothing paused / deleted; unbind keep / pause / delete applied to host and promoted devices, linked devices only unlinked | M |
+| S1-05 | B1 | Loader: `views[].objects`, `sensors[].availability`, vsphere kind fields in schema 2; views engine object row source (sort / filter / paging / cap / address blanking); `GET /api/infra/objects` + `/{id}` with every filter, facets, statement-count guarantee | S1-01, S1-M | `templates/schema2.py`, `infra/views/engine.py`, `api/infra_objects.py`, `schemas/infra_vsphere.py` (object types), `tests/test_infra_object_views.py`, `tests/test_infra_objects_api.py` | every new loader message; object view paging stable with ties; statement count per page equal at 50 and 5 000 objects; `capped` total; kiosk blanking of address attributes; visibility; feature OFF → 409; schema-1 golden green | L |
+| S1-06 | B1 | Template files `vmware_vcenter.yaml`, `vmware_esxi_host.yaml` (+ "VMware overview" dashboard), en + he texts, version probe and variants as IT.6.8; the commit lists the properties checked per version | S1-05, S1-04 | `templates/library/vmware/*.yaml`, `tests/test_infra_vmware_templates.py` | both load in every file-source context; bind preview against vcsim (each per-version model): every query `ok`, `version_status` 7.0.3 → `best_effort`, 8.0.3 → `supported`, 9.1.0 → `supported`, 9.2 model → `newer`; the dashboard copies and renders data for one vCenter | M |
+| S1-11 | B1 | Conditions: `conditions.py` (pure), condition sensors (creation with the binding, values through the F0 status path, pause on off), conditions API, objects' `conditions` column, maintenance / host-maintenance exclusions | S1-08, S1-04 | `infra/vsphere/conditions.py`, `infra/inventory/writer.py` (the condition step only — coordinate with B2, who owns the file; the step is a function call into B1's module), `api/infra_vsphere.py` (condition routes), `tests/test_infra_vsphere_conditions.py` | pure table: every condition × state × params; maintenance excludes; templates excluded; sensor text lists ≤ 10 names; switching off pauses and sends no recovery; params change re-evaluates; an alert rule on the condition sensor fires once for two VMs (grouping as F0) | M |
+| S1-12 | B2 | `dependency_mode = 'infra'` (shared `dependencies.py`, `status.py` Inventory, device / group API validation) and host-maintenance follow windows (shared `maintenance.py`, `api/maintenance.py` key) | S1-08 | the shared files listed in IT.6 "Shared", `infra/inventory/writer.py` (follow-window step), `tests/test_infra_dependency_infra.py`, `tests/test_infra_maintenance_follow.py` | VM device with `infra`: host down → VM sensors `unreachable` with the host name; vMotion → new parent without user action; group `infra` → each VM its own host, a physical device below → no parent; feature OFF → as `none`; host enters maintenance → one window covering host + VMs, `maintenance` events, report rows; leaves → `ends_at = now`; user deletes the window → not reopened until the next maintenance period; horizon expiry when vCenter is silent; all 2b-1 dependency and maintenance tests unchanged | M |
+| S1-13 | B2 | Promotion: manual promote (dry run, link, templates, ping, `runs_on`), rules CRUD, previews with digest, evaluation in the writer's action queue, cap with one event, group-deleted disable | S1-10, S1-05 | `infra/inventory/promote.py`, `rules.py`, `api/infra_vsphere.py` (rule routes), `api/infra_objects.py` (the promote route; B1's file — one route, B1 informed), `tests/test_infra_vsphere_promote.py` | promote 3 VMs → 3 devices with `infra` mode, ping, `runs_on`; already / template / removed skipped; rule saved disabled; enable without preview → 409; definition change of an enabled rule without preview → 409, unchanged; cap 2 with 5 matches → 2 + one event, repeat run → no second event; RE2 refused patterns; tags unavailable → preview says so; deleting a rule leaves devices | M |
+| S1-14 | B1 | Bind preview `vsphere` block + apply body (conditions, hosts, `accept_risk_digest`), `VsphereSource` GET endpoints | S1-09, S1-10, S1-11 | `infra/bindings/preview.py` (the vsphere block; F0 file, B2's — one hook, B2 informed), `api/infra_vsphere.py` (GET routes), `tests/test_infra_vsphere_bind.py` | dry run against vcsim + shim: about, privileges, host preview, condition counts in ≤ 60 s; apply with hosts and acceptance → binding active, host devices created, audit rows; stale digest → 409, nothing created; standalone ESXi (`vcsim -esx`) → `hosts: null` | M |
+| S1-15 | AR → B1 | Forecast contract (`days_to_full`, design § 7.1) shared by S1 datastores and S2, then the implementation (open question 5) | S1-06 | contract in data-model / api; then `infra/sets/forecast.py` | (contract first) | M |
+| S1-F2 | FE | Bind dialog `vsphere` block: privilege report, explicit accept step, host preview with group picker and per-host choice, conditions switches with counts | S1-F1 (shared strings), contract-mocked until S1-14 | `components/infra/bindings/VsphereBindBlock.tsx` (+ test), `components/infra/vsphere/*` | Vitest: each privilege state, accept sends the digest + confirm literal, 409 `privileges_changed` re-reads the preview, host choices → body, cap line; he / en, phone | M |
+| S1-F3 | FE | vCenter device "VMware" card: status, privileges accept / withdraw (confirm dialog), hosts summary + confirm dialog, conditions settings, promotion rules list / editor / preview-before-enable | S1-F2, contract-mocked until S1-09 / S1-11 / S1-13 | `components/infra/vsphere/VcenterCard.tsx`, `PromotionRules*.tsx`, `ConditionsSettings.tsx`, `components/infra/server/*` (one mount in the server layout; F0-F1 file, FE's) | Vitest: enable button disabled until a preview of the current definition, 409 `preview_required` handled, RE2 errors shown, withdraw confirm, condition params ranges; he / en, phone | M |
+| S1-F4 | FE | Promote dialog (single + bulk, group, templates, ping, link suggestions, cap line), source-object strip on promoted / host devices with keep / pause / delete, `infra_warnings` icon in tree and header | S1-F1, contract-mocked until S1-13 | `components/infra/vsphere/PromoteDialog.tsx`, `SourceObjectStrip.tsx`, tree icon (shared: one conditional icon in the tree row) | Vitest: dry-run result rendering, skipped reasons, removed-source strip actions; tree unchanged for network devices | M |
+| S1-F5 | FE | `vsphere` credential form (profile kind and node credentials) + connection test with steps, certificate pin offer and privilege report | S1-07 (contract-mocked before) | `components/infra/credentials/*` (vsphere parts) | Vitest: pin only with verify off, steps rendering, excess list; he / en | S |
+| S1-F6 | FE | Dependency mode "Infrastructure" option in the device / group dependency forms (shared, shown only while the feature is ON), Protections and Limits rows for the S1 keys | S1-07 / S1-12 (contract-mocked before) | dependency form component (shared: one option), `components/infra/settings/InfraProtections.tsx`, `InfraLimits.tsx` | Vitest: option hidden with the feature OFF, sends `mode: "infra"` with null ids; settings rows; network form tests unchanged | S |
+| S1-Q1 | QA | Backend end-to-end against vcsim (`-vm 800 -host 20`, per-version models, shim): bind → inventory → conditions → host devices → promote → vMotion → host maintenance → power-off sources → privilege block / accept; both DB modes | S1-14, S1-12, S1-13 | `backend/tests/test_infra_vmware_e2e.py` | the listed flow green in both modes; statement counts recorded | L |
+| S1-Q2 | QA | **OFF is today** + E2E specs: `i14-vmware-off.spec.ts` (feature OFF: no menu entry, routes feature-off page, `infra` mode absent, endpoints 409), `i15-vmware-bind.spec.ts` (bind with privilege report and acceptance, host preview / confirm), `i16-vm-list.spec.ts` (filters, paging, promote, removed rows, phone cards), `i17-vmware-dependency.spec.ts` (host down → VM unreachable, maintenance follow) — he / en, 1280 / 390; `test_infra_off.py` entries for every new key / setting | S1-F1…F6, S1-Q1 | `tests/e2e/specs/i14…i17`, `backend/tests/test_infra_off.py` | as listed; E2E through the suite lock, vcsim started by the spec's setup | L |
+| S1-Q3 | QA + AR | Real-environment stop script (infra-monitoring.md § 11): read-only role check, privilege method, `Host` header, power-off sources, alarm system names, perf units; results recorded in infra-monitoring.md § 12 | S1-Q1 | `docs/dev/infra-s1-stop.md` (script + result form) | the unverified items of IT.6.12 answered or stated as still open | S |
+| S1-AR | AR | Contracts (this section); review of every S1 commit; F0-14 vendor lifecycle check still open; renumbering at main merges | — | docs | — | — |
+
+**Starting now, in parallel (no file overlap):** S1-M (B2), S1-01 (B1), S1-Q0 (QA), S1-D1 (DevOps), S1-F1 (FE).
+Their shared touch points: `models/__init__.py` (S1-M, one line), `infra/kinds/__init__.py` (S1-01, one entry),
+`router.tsx` / menu (S1-F1, one line each), `pyproject.toml` / `ci.yml` (S1-D1).
+
+**Order after that.** **B1:** S1-01 → S1-02 → S1-03 → S1-04 → S1-05 → S1-06 → S1-11 → S1-14 → S1-15. **B2:** S1-M →
+S1-07 → S1-08 → S1-09 → S1-10 → S1-12 → S1-13. **FE:** S1-F1 → S1-F5 → S1-F2 → S1-F3 → S1-F4 → S1-F6. **QA:** S1-Q0 →
+(fixtures for B1 / B2 as they need them) → S1-Q1 → S1-Q2 → S1-Q3. **DevOps:** S1-D1. Critical path: S1-01 → S1-02 →
+S1-03 → S1-05 → S1-06 → S1-10 → S1-14 → S1-Q1 → S1-Q2.
+
+**File ownership notes.** B2 owns the F0 files `infra/collector/writer.py`, `runtime.py`, `sessions.py`,
+`infra/bindings/preview.py`, `api/bindings.py`; B1's S1-02 / S1-14 touch them with one named hook each (B2 informed in
+the commit). B1 owns `api/infra_objects.py`; S1-13 adds one route to it (B1 informed). `infra/inventory/writer.py` is
+B2's; S1-11 adds one call into B1's pure module. `api/infra_vsphere.py` is shared by route group (privileges and
+hosts: B2; conditions and GET: B1; rules: B2) — each task appends its routes in its own block.

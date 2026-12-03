@@ -7382,6 +7382,472 @@ says so).
 Main = 1.8.0, head `0027_backup_run_report`; `rel-1.8.1` had no migration on 2026-12-02 (`git ls-tree
 origin/rel-1.8.1 backend/netmon/migrations/versions/`) but may add `0028` and more. The infra line uses the
 **provisional** chain `0028_infra_teams` → `0029_infra_dashboards` → `0030_infra_foundations` →
-`0031_infra_kiosk_display` (infra-monitoring.md § 10.4). When a network release reaches main with N new migrations,
+`0031_infra_kiosk_display` → `0032_infra_vmware` ([infra-S1]) (infra-monitoring.md § 10.4). When a network release reaches main with N new migrations,
 the merge of main into `infra` renumbers them to `0027+N+1` … in order (file name, `revision`, `down_revision`, the docs' headings), in one commit. Tests
 find revisions by slug (`tests/infra_helpers.py` `revision_of("infra_dashboards")`), never by number.
+
+# **[infra-S1]** VMware vCenter / ESXi (infrastructure line, slice S1)
+
+Design: infra-monitoring.md § 2.4, § 3.3–3.7, § 4.2–4.9, § 4.7 (S1 row), § 4.7.1, § 6.1–6.2, § 7.3, § 8, § 9, § 10.1,
+§ 11, and the owner decisions of **2026-12-03** (S1 decisions 2–5, D20) — quoted where they apply, never reinterpreted.
+API: [api.md § [infra-S1]](api.md#infra-s1-vmware-vcenter--esxi). Architecture and work breakdown: architecture.md
+§ IT.6. Migration `0032_infra_vmware` (provisional, below). Builds on [infra-F0]: bindings, instance sets, rollups,
+views, node credentials, collection state, back-off, load accounting; nothing of F0 changes meaning.
+
+**OFF is today.** Everything here is gated by the existing toggle **`feature_infra_virtualization_enabled`** (OFF by
+default, also after an upgrade). With it OFF: no vSphere collection, no inventory update, no host device created, no
+VM promoted, no rule evaluated, no condition evaluated, no maintenance window opened; `dependency_mode = 'infra'`
+resolves as `none` (no suppression from stale data); stored inventory, rules and settings are **kept** and shown as
+stale where shown at all; every [infra-S1] endpoint answers `409 feature_disabled` (`details: [{"feature":
+"infra_virtualization"}]`). Upgrading a database changes no existing row (new tables empty, new columns NULL, the
+widened CHECKs accept every old value). A test proves it (task S1-Q2, `test_infra_off.py` entries).
+
+**Unverified vendor facts** in this section are marked **unverified**; "verified on vcsim" means checked against
+govmomi's simulator `vcsim` built from govmomi v0.56.2 on 2026-12-03 (architecture § IT.6.9) — that is evidence about
+the simulator, **not** about vCenter.
+
+## [infra-S1] `infra_objects` (inventory objects that are not devices; design § 3.6)
+
+One row per vSphere managed object of the inventory of one vCenter (or standalone ESXi) binding. 800 VMs = 800 small
+rows, refreshed incrementally, **no sensors** unless promoted. The VM list (§ 6.2), the conditions, the promotion
+rules and the relations read from it.
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | bigint | identity PK |
+| binding_id | integer | NOT NULL FK `template_bindings.id` ON DELETE CASCADE — the `vmware_vcenter` (or standalone `vmware_esxi_host`) binding whose collector reports the object |
+| source_device_id | integer | NOT NULL FK `devices.id` ON DELETE CASCADE — denormalised (the binding's device) |
+| type | text | NOT NULL `CHECK (type IN ('datacenter','cluster','host','vm','datastore','resource_pool','folder'))` — later slices widen the CHECK (design § 3.6: `pool`, `volume`, `disk`) |
+| ref | varchar(64) | NOT NULL — the managed-object reference value (`vm-62`, `host-12`); `UNIQUE (binding_id, ref)` |
+| uuid | varchar(64) | NULL — VM `config.instanceUuid`, host `hardware.systemInfo.uuid`; used to recognise a VM that was re-registered under a new moref (same `uuid`, old row `deleted_at` set) |
+| name | varchar(256) | NOT NULL |
+| parent_ref | varchar(64) | NULL — the inventory parent (folder / cluster / resource pool) |
+| attributes | jsonb | NOT NULL DEFAULT '{}' — the fixed attribute list of the type (below); ≤ 8 KiB per row (larger values truncated, `attributes._truncated = true`) |
+| conditions | jsonb | NOT NULL DEFAULT '{}' — `{"<condition>": {"state": "warning" \| "down", "since": iso, "detail": str ≤ 200}}`, only conditions currently met (§ Inventory conditions) |
+| device_id | integer | NULL FK `devices.id` ON DELETE SET NULL — the device this object **is** (a promoted VM, a host device, a linked existing device); `UNIQUE (device_id)` where not null (one device ↔ one object) |
+| first_seen, last_seen | timestamptz | NOT NULL |
+| deleted_at | timestamptz | NULL — the object no longer exists in vCenter ("no longer exists", never removed at once) |
+| updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+Indexes: `ix_infra_objects_list (binding_id, type, lower(name), id) WHERE deleted_at IS NULL` (the VM list's default
+order and paging), `ix_infra_objects_removed (binding_id, type, deleted_at) WHERE deleted_at IS NOT NULL`,
+`ix_infra_objects_device (device_id) WHERE device_id IS NOT NULL`, `ix_infra_objects_uuid (binding_id, uuid)`.
+
+**Attributes per type** (code constant `netmon.infra.vsphere.attrs.ATTRIBUTES`; each value a string ≤ 256, number,
+boolean or null; morefs as their value; times ISO UTC). Property paths are the collector's; every path is
+**unverified** per version unless the variant marks say otherwise (§ Versions):
+
+| type | attributes (key ← vSphere property) |
+|---|---|
+| `vm` | `power` ← `runtime.powerState` (`on` / `off` / `suspended`); `host_ref` ← `runtime.host`; `cluster_ref` (derived: the host's cluster); `folder_path` (derived: the VM-folder chain below the datacenter, `/`-joined, ≤ 256); `resource_pool_ref` ← `resourcePool`; `guest_os` ← `config.guestFullName` (else `summary.guest.guestFullName`); `ip` ← `guest.ipAddress`; `ips` ← `guest.net[].ipAddress` (≤ 16, joined `,`); `hostname` ← `guest.hostName`; `tools` ← `guest.toolsRunningStatus` (`running` / `not_running` / `executing_scripts`); `tools_version_status` ← `guest.toolsVersionStatus2`; `heartbeat` ← `guestHeartbeatStatus` (`green` / `yellow` / `red` / `gray`); `cpu_mhz` ← `summary.quickStats.overallCpuUsage`; `cpu_count` ← `config.hardware.numCPU`; `mem_mb_used` ← `summary.quickStats.guestMemoryUsage`; `mem_mb` ← `config.hardware.memoryMB`; `snapshot_count`, `snapshot_oldest` (ISO), `snapshot_oldest_age_d` (derived at read time) ← `snapshot.rootSnapshotList` (walked, depth ≤ 32); `datastore_refs` ← `datastore` (≤ 16, joined `,`); `guest_disk_max_pct` (derived from `guest.disk[]` capacity / freeSpace; null without guest info); `template` ← `config.template` (templates are listed, never promoted by rules); `annotation` — **not read** (free text that may hold secrets); `tags` (≤ 32 names, from the tagging service, § Tags); `boot_time` ← `runtime.bootTime` |
+| `host` | `connection` ← `runtime.connectionState` (`connected` / `disconnected` / `not_responding`); `power` ← `runtime.powerState` (`on` / `off` / `standby` / `unknown`); `maintenance` ← `runtime.inMaintenanceMode` (bool); `overall` ← `overallStatus`; `cluster_ref`; `version` ← `summary.config.product.version`; `build` ← `summary.config.product.build`; `mgmt_ip` (first `config.network.vnic[].spec.ip.ipAddress` of a management vmknic, **unverified** how to tell management vmknics apart per version; fallback the name when it is an address); `cpu_mhz` ← `summary.quickStats.overallCpuUsage`; `mem_mb_used` ← `summary.quickStats.overallMemoryUsage`; `boot_time` ← `runtime.bootTime`; `vm_count` (derived) |
+| `cluster` | `ha` ← `configurationEx.dasConfig.enabled`; `drs` ← `configurationEx.drsConfig.enabled`; `admission_control` ← `configurationEx.dasConfig.admissionControlEnabled`; `hosts`, `effective_hosts` ← `summary.numHosts` / `numEffectiveHosts`; `overall` ← `overallStatus` |
+| `datastore` | `capacity`, `free` ← `summary.capacity` / `freeSpace` (bytes); `accessible` ← `summary.accessible`; `ds_type` ← `summary.type`; `url` ← `summary.url`; `overall` ← `overallStatus`; `maintenance` ← `summary.maintenanceMode` |
+| `datacenter`, `folder`, `resource_pool` | none beyond `name` / `parent_ref` (they exist for the folder path and the filters) |
+
+**Write rules** (normative, the F0 attribute-refresh pattern): the collector's inventory deltas (architecture
+§ IT.6.3) are applied in the batch writer — only rows whose `name`, `parent_ref`, `attributes` or `deleted_at` changed
+are written, in **one** batched `UPDATE … FROM unnest(…)` / `INSERT … ON CONFLICT` per write batch; `last_seen` is
+written at most once per `infra_vsphere_resync_interval_s` per row. An object that leaves the property collector's view
+(`exit` in the update set) gets `deleted_at = now` (once). **Flood guard:** a full re-sync (reconnect, truncated
+update, daily re-sync) that returns **zero** objects of a type where rows of that type exist, or fewer than half of
+them while the session saw an error, is a **collection failure** (collection status), not "everything deleted" — the
+F0 rule "whole set gone" applied to inventory. An object that reappears (same `ref`) gets `deleted_at = NULL`.
+
+**Retention of removed objects.** A row with `deleted_at` older than **`infra_inventory_removed_retention_days`**
+(setting, default **30**, reason: "how long a VM deleted in vCenter stays visible as 'no longer exists'") is purged by
+the collector's hourly housekeeping — **except** while `device_id` is set (the device keeps its "source object no
+longer exists" mark until the user decides; owner decision D17). Visible meanwhile with the filter "include removed".
+
+**Change events.** A change of `power`, `host_ref` (vMotion), `connection`, `maintenance`, or a condition state
+writes one `infra_object_change` event (kind below) — debounced: written only when the new value is still the same
+`infra_object_change_debounce_s` (setting, default **60**) later, and collapsed like `track: event` (more than 3
+changes of one object in 1 h → one opening "changing often" event and one closing summary, the IT-X15 texts with
+the object name as label). Events carry `device_id` = the vCenter device (and the object's own device when promoted,
+in `details.object_device_id`) and `details: {"object_id", "ref", "type", "field", "from", "to"}`.
+
+## [infra-S1] `infra_relations` (design § 3.5)
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | bigint | identity PK |
+| from_device_id | integer | NOT NULL FK `devices.id` ON DELETE CASCADE |
+| kind | text | NOT NULL `CHECK (kind IN ('runs_on','member_of','uses_storage','managed_by','hosts_app','backed_by'))` (S1 writes the first three) |
+| to_device_id | integer | NULL FK `devices.id` ON DELETE CASCADE |
+| to_object_id | bigint | NULL FK `infra_objects.id` ON DELETE CASCADE |
+| source | text | NOT NULL `CHECK (source IN ('vsphere','manual'))` (S1: `vsphere` only; `manual` arrives with the slice that offers it) |
+| binding_id | integer | NULL FK `template_bindings.id` ON DELETE CASCADE — the binding whose inventory wrote it (NULL for `manual`) |
+| updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+`CHECK (num_nonnulls(to_device_id, to_object_id) >= 1)`; `CHECK (to_device_id IS DISTINCT FROM from_device_id)`;
+`UNIQUE (from_device_id, kind, COALESCE(to_device_id, 0), COALESCE(to_object_id, 0))` (expression index);
+`ux_infra_relations_runs_on (from_device_id) WHERE kind = 'runs_on'` (a device runs on at most one host);
+`ix_infra_relations_to (to_device_id)`.
+
+S1 writes, from the inventory, **only between objects that are devices** (`infra_objects.device_id` set):
+
+| kind | from → to | written when |
+|---|---|---|
+| `runs_on` | VM device → host device (`to_object_id` = the host object too) | the VM's `host_ref` object has a device; updated in the same write batch as the `host_ref` change (vMotion, HA restart) — no user action; deleted when the host has no device or the VM no longer exists |
+| `member_of` | host device → the vCenter service device (`to_device_id`) **and** its cluster object (`to_object_id`; NULL for a host outside a cluster) — one row | host device created / linked; cluster change updates the row. This is what `scope=service` of the F0 views endpoints means for a vCenter ("a service device and its `member_of` members") |
+| `uses_storage` | VM / host device → datastore object | from `datastore_refs`; for the impact list on the alert page (design § 7.3), no notification of its own |
+
+Every change of a `runs_on` row asks the poller to re-check the VM device's sensors (`run_soon`, design § 7.3) and
+re-evaluates its effective dependency (below). Relations of a binding are deleted with the binding (FK).
+
+## [infra-S1] `dependency_mode = 'infra'` (design § 3.5, § 7.3; shared with the network line)
+
+The CHECKs `devices_dependency_mode_check` and `groups_dependency_mode_check` ([2b-1]) become
+`dependency_mode IN ('inherit','none','device','infra')` (append-only value). With `infra`, `dependency_device_id`
+and `dependency_sensor_id` are stored NULL (API `422` otherwise, loc `["body","dependency","device_id"]`).
+
+**Effective parent** ([2b-1] § Effective dependency, one step added; `netmon.services.dependencies.effective_parent`):
+- device `D.dependency_mode = infra` → parent = the `to_device_id` of D's `runs_on` relation (source `infra`); no
+  relation → no parent;
+- `inherit` reaching a group whose mode is `infra` → the same rule for D ("each VM below depends on its own host"),
+  source `infra`, `group_id` = that group; a device below without a `runs_on` relation (a physical server in the same
+  group) → **no parent** (never the group's own dependency device: an `infra` group has none);
+- while `feature_infra_virtualization_enabled` is OFF, `infra` resolves as **none** everywhere (OFF = no effect).
+
+**Dependency sensor** of a host parent: the configured rule of [2b-1] (the host's primary `ping` sensor), else — new —
+the host device's **availability sensor of a binding**: the sensor of the template sensor marked `availability: true`
+(schema-2 key below; in `vmware_esxi_host` the `state` sensor), else "whole device". Parent down, `unreachable`
+statuses and messages, transitivity and the H2 rule are unchanged. Cycles cannot arise from `runs_on` (VM → host only;
+a host has no `runs_on`), and `find_cycle` still runs on every dependency / move change.
+
+**Schema-2 addition** (`sensors[]`, additive; F0 file format): `availability: bool` (default false; at most one per
+template — `only one sensor can be the availability sensor`); ignored for schema 1.
+
+## [infra-S1] Host maintenance mode = maintenance window (design § 7.3, protection ON)
+
+Setting **`infra_maintenance_follows_host`** (protection, default **true**, off switch in Protections). While ON and a
+host **device** is in vSphere maintenance mode (`host.maintenance = true`), NetworkMonitor keeps **one** maintenance
+window open for it, so alert suppression, reports, the timeline and the `maintenance` events work exactly as for a
+window an admin created:
+- `maintenance_windows` gains **`infra_follow`** `text NULL CHECK (infra_follow IN ('host'))` (shared table; NULL for
+  every existing and user-made window). A follow window has `scope = 'device'` (the host device), `kind = 'once'`,
+  `starts_at` = the moment the host entered maintenance mode, `created_by` NULL, `name` "Host maintenance mode: <host
+  name>" (≤ 128), `comment` "Opened by NetworkMonitor because vCenter reports the host in maintenance mode; closes when
+  the host leaves it."
+- **Coverage:** a window with `infra_follow = 'host'` covers its device **and every device whose current `runs_on`
+  relation points to that device** (the VMs on the host; `MaintenanceTracker` reads the relations in the same
+  evaluation — one query). Non-follow windows: unchanged.
+- **End:** `ends_at` is kept at `now + infra_maintenance_follow_horizon_s` (setting, default **3600**, reason: "if
+  NetworkMonitor stops hearing from vCenter, suppression ends on its own instead of lasting forever"), extended by the
+  inventory writer at most every horizon / 4; when the host leaves maintenance mode, the host device is deleted, the
+  setting or the feature goes OFF, `ends_at = now` (the window then ends through the normal evaluation, writing the
+  "ended" event). Never re-opened for the same maintenance period after a user deleted or edited it (the user's
+  choice wins; the host object's `attributes.maintenance_window_id` remembers it until the host leaves maintenance).
+- Hosts without a device (no host devices confirmed) open no window; the conditions still honour maintenance from
+  the inventory (§ Inventory conditions).
+
+## [infra-S1] `template_bindings` additions (collection through the vCenter)
+
+| Column | Type | Constraints |
+|---|---|---|
+| via_binding_id | integer | NULL FK `template_bindings.id` ON DELETE CASCADE — a host binding whose data comes **through** a vCenter binding (the host device has no credential of its own to use) |
+| object_ref | varchar(64) | NULL — the managed object this binding reads (the host's moref); `CHECK ((via_binding_id IS NULL) = (object_ref IS NULL))` |
+
+A `vmware_esxi_host` binding on a host device created or linked from a vCenter has both set: its jobs run on the
+vCenter's session (same session, same mirror, same credential, same back-off pair), restricted to `object_ref`; the
+host device's own `vsphere` credential (if any) is not used. A standalone ESXi binding has both NULL and uses the
+device's own credential. Unbinding a vCenter applies the unbind's `sensors` choice to its via-bindings too (api.md).
+
+## [infra-S1] Credential kind `vsphere` (node table; design § 3.7)
+
+Registered in `conn_profiles.NODE_KINDS` exactly like F0's `http_api` (profiles, node credentials, inherit / manual /
+profile, sealing with owner `node_credential:<id>` / `conn_profile:<id>`, write-only, rekey, "copy into manual",
+usage counts through the IT-X17 chain):
+
+`{"username": str (1–256), "password": secret, "port": 1–65535 (default 443), "verify_tls": true, "ca_pem": str |
+null, "pinned_sha256": str | null}` — **TLS exactly as `http_api`** (data-model § [infra-F0] `node_credentials`,
+`infra/kinds/tlspin.py` semantics): `verify_tls` default **true** with the system trust store plus `ca_pem`;
+`verify_tls: false` only together with `pinned_sha256` (64 lowercase hex), else `422`; a pin with `verify_tls: true`
+is checked as well. The pin is checked **after the TLS handshake and before the login request** (the credential is never
+sent to an unpinned server; asserted by a test). No credential resolved → the collection fails `error_step: auth`,
+`error_class: no_credentials` ("No vSphere credentials"), no back-off. Login failures (`vim.fault.InvalidLogin`) are
+`auth_failed` and count for the F0 back-off (two failures → paused, so a changed password never locks the SSO account).
+
+## [infra-S1] `infra_vsphere_sources` (one per vCenter / standalone ESXi binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| api_type | text | NULL — `VirtualCenter` / `HostAgent` (from `about.apiType`) |
+| hosts_group_id | integer | NULL FK `groups.id` ON DELETE SET NULL — target group of host devices, chosen in the host preview |
+| hosts_confirmed_at | timestamptz | NULL — NULL = the host preview was not confirmed: **no host device is created** |
+| hosts_auto_add | boolean | NOT NULL DEFAULT true — after confirmation, hosts added to vCenter later become devices automatically (owner decision 2); the admin may switch it off |
+| privilege_state | text | NOT NULL DEFAULT 'not_checked' `CHECK (privilege_state IN ('not_checked','read_only','excess','unknown'))` |
+| privileges_excess | jsonb | NOT NULL DEFAULT '[]' — sorted privilege ids beyond read (≤ 2 000), with the entities where they were found (`[{"privilege", "entities": [name ≤ 5], "more": n}]`) |
+| privileges_digest | char(64) | NULL — SHA-256 of the sorted excess privilege ids (newline-joined) |
+| privileges_checked_at | timestamptz | NULL |
+| privilege_method | text | NULL — `has_privilege_on_entities` \| `fetch_user_privileges` \| `none` (what the check could use on this version) |
+| risk_accepted_digest | char(64) | NULL — the `privileges_digest` an admin accepted |
+| risk_accepted_at | timestamptz | NULL |
+| risk_accepted_by | integer | NULL FK `users.id` ON DELETE SET NULL |
+| last_update_at | timestamptz | NULL — last inventory update applied |
+| inventory_counts | jsonb | NOT NULL DEFAULT '{}' — `{"vm": n, "host": n, …, "removed_vm": n}` written with each update batch |
+
+Created with the binding of `vmware_vcenter` (or a standalone `vmware_esxi_host`), deleted with it.
+
+**Privilege check and the block — owner decision 4 (2026-12-03), as recorded:** "the connection test reads the
+connected account's effective privileges … and lists every privilege beyond read. **Protection ON by default:**
+collection does not start with such an account until an admin explicitly accepts the risk for that vCenter ('I
+accept the risk'), which is audited and leaves a permanent warning mark on the vCenter device; the acceptance can be
+withdrawn. Where the privileges cannot be read reliably on a version, the behaviour there is warning-only, and the
+owner is told." Contract:
+- **Read set** (code constant): `System.Anonymous`, `System.Read`, `System.View` — the privileges of the built-in
+  Read-only role (**unverified** per version; vcsim's role list is not the vendor's).
+- **Check** (at the connection test, in the bind preview, at the first connect of a session, then every
+  `infra_vsphere_privilege_check_interval_s`, default 86 400): the collector asks
+  `AuthorizationManager.HasPrivilegeOnEntities` for the current session over the root folder, every datacenter,
+  cluster, host, folder, resource pool and datastore of the inventory (not VMs: too many; batched ≤
+  `infra_vsphere_privilege_batch` entities per call, default 200), with the full `privilegeList` minus the read set.
+  Where that method is missing (`MethodNotFound`) it tries `FetchUserPrivilegeOnEntities`; where both fail,
+  `privilege_state = 'unknown'`, `privilege_method = 'none'`. On vcsim v0.56.2 (2026-12-03): `HasPrivilegeOnEntities`
+  answers, `FetchUserPrivilegeOnEntities` is `MethodNotFound` — **verified on vcsim**; on vCenter 7.0 / 8.0 / 9.x
+  whether a Read-only session may call either for itself is **unverified** (the real-environment stop (infra-monitoring.md § 11)).
+- **State:** `read_only` (nothing beyond the read set) → collect. `excess` → **collection blocked** unless
+  `risk_accepted_digest = privileges_digest`: the (device, source) collection state is `blocked` (new value, below),
+  the collection-status sensor is `down` "Collection blocked: the vCenter account has more than read rights (N
+  privileges) — accept the risk or use a read-only account", no query is sent beyond the session login, the check
+  itself and the logout. `unknown` → **warning only**: collection runs, the vCenter device carries the warning mark
+  "Privileges could not be read on this version", the status sensor stays `up` with that text appended; the owner is
+  told through the release notes (decision: "warning-only, and the owner is told").
+- **A different excess set later** (a privilege added, so the digest changes) blocks again until accepted again; a
+  smaller set that is a subset of the accepted one keeps the acceptance (digest recomputed and stored as accepted, audit
+  `system`). Withdrawing the acceptance blocks at once.
+- **Off switch** (owner rule 2): setting **`infra_vsphere_block_excess_privileges`** (protection, default **true**).
+  OFF → `excess` is warning-only like `unknown` (still checked, still marked, still audited).
+- **Warning mark** (permanent while it applies): the vCenter device carries `infra_warnings` (api.md) —
+  `excess_privileges_accepted` while an acceptance is in force (also while the switch is OFF and the state is
+  `excess`: `excess_privileges`), `privileges_unknown` for `unknown`.
+
+`infra_collection_state.state` CHECK gains **`blocked`**; `error_class` gains `excess_privileges`. A blocked state
+never counts for back-off and is left only by an acceptance, a new check that finds `read_only`, or the switch OFF.
+
+## [infra-S1] ESXi hosts as devices (owner decision 2, 2026-12-03)
+
+As recorded: "when a vCenter is bound, every ESXi host it reports becomes a device (`infra_kind = hypervisor`, template
+`vmware_esxi_host`, `member_of` its cluster) **after a preview**: the user sees the hosts found, picks the target group
+and confirms. A host added to vCenter later is added automatically with one `infra_sync` event; a host removed from
+vCenter is marked 'source object no longer exists' and is never deleted automatically (keep / pause / delete is the
+user's choice). A per-vCenter cap applies (setting, default 200, reason: 'a mistaken binding must not create a flood of
+devices')." Contract:
+- **Preview** (in the bind dry run and again any time before / after confirmation): every `host` object with, per
+  host, `match` = an existing device with the same name (case-insensitive, also the short name before the first dot)
+  or whose `host` equals the host's `mgmt_ip` — a unique match is offered as **link** (the existing device becomes the
+  host device: `infra_kind` set to `hypervisor` with the user's confirmation, binding added), else **create**; the user
+  may set **skip** per host. Nothing is created before the confirmation.
+- **Confirm:** target group (required), per-host overrides, `auto_add` (default true). Creates / links in one
+  transaction per batch of ≤ 100 hosts: device `name` = host name, `host` = `mgmt_ip` or the name, `infra_kind =
+  'hypervisor'`, a `vmware_esxi_host` binding with `via_binding_id` / `object_ref`, a `member_of` relation, the
+  dependency mode untouched (hosts have no parent by default). One audit entry `infra_vsphere.hosts_confirm` and one
+  `infra_sync` event ("12 ESXi hosts added from vCenter VC1", ≥ `infra_instance_event_threshold` → one summary).
+- **Cap:** **`infra_vsphere_host_device_cap`** (setting, default **200**, range 0–100 000, reason as quoted). Hosts
+  beyond the cap are not created and are listed "not added (limit)"; one warning event. The cap counts host devices
+  linked to this vCenter (created or linked).
+- **Later additions** (`hosts_auto_add` true): a new host object → created / linked automatically (unique match →
+  link, ambiguous match → **not** added, listed "needs a decision" in the preview), audited `system`
+  (`infra_vsphere.host_add`), one `infra_sync` event per update batch.
+- **Removal:** a host object with `deleted_at` whose `device_id` is set → the device shows "source object no longer
+  exists" (api.md `Device.infra_source.exists = false`); its binding's sensors read `unknown` "The host no longer
+  exists in vCenter"; nothing is paused or deleted until the user chooses keep / pause / delete (existing device
+  actions).
+- Skipped hosts and hosts over the cap stay inventory objects (filterable, promotable by hand from the hosts list).
+
+## [infra-S1] VMs: promotion (owner decision D17, 2026-12-02)
+
+"Inventory list + manual promote per VM, and **promotion rules** (folder / tag / name pattern (RE2) / power state) that
+promote matching VMs into a chosen group with chosen templates and `dependency_mode = infra`. Rules are **OFF by
+default**; each rule shows a preview count before it is enabled; a per-vCenter cap applies (setting, default 200, with
+the reason 'a mistaken rule must not create thousands of devices'; raising it is allowed)."
+
+**Promote** (manual or by a rule) = in one transaction: create the device (`name` = VM name, `host` = the VM's `ip`
+when present, else its `hostname`, else the name; `infra_kind = 'vm'`; `group_id` = the chosen group;
+`dependency_mode = 'infra'`), set `infra_objects.device_id`, write the `runs_on` relation when the host has a device,
+add a `ping` sensor when `add_ping` (default true; omitted when the VM has no address — the dialog says so), apply /
+bind each chosen template (schema-1 apply or schema-2 bind with defaults; a template that cannot apply is reported per
+VM, never fatal). A VM that already has a device → `skipped: already_device`; a VM template (`attributes.template`) →
+`skipped: vm_template`; a removed object → `skipped: removed`. Linking an existing device instead of creating one is
+offered when its name / host matches uniquely (as for hosts).
+
+**`infra_promotion_rules`**
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | identity PK |
+| binding_id | integer | NOT NULL FK `template_bindings.id` ON DELETE CASCADE |
+| name | varchar(128) | NOT NULL; `UNIQUE (binding_id, lower(name))` |
+| enabled | boolean | NOT NULL DEFAULT **false** |
+| match | jsonb | NOT NULL — `{"folder"?: [path prefix ≤ 256] ≤ 20, "tag"?: [tag name ≤ 128] ≤ 20, "name_regex"?: RE2 ≤ 200, "power"?: ["on" \| "off" \| "suspended"]}`; AND of the given keys, OR within a list; at least one key — `a rule needs at least one condition` |
+| group_id | integer | NULL FK `groups.id` ON DELETE SET NULL — NULL after the group was deleted: the rule is **disabled** by the same transaction (event, audit `system`) |
+| templates | jsonb | NOT NULL DEFAULT '[]' — template ids (≤ 10), each validated at save (`unknown template: X`) |
+| add_ping | boolean | NOT NULL DEFAULT true |
+| sort_order | integer | NOT NULL DEFAULT 0 — first matching enabled rule wins for a VM |
+| definition_digest | char(64) | NOT NULL — SHA-256 of the canonical JSON of `match`, `group_id`, `templates`, `add_ping` |
+| previewed_digest | char(64) | NULL — the `definition_digest` whose preview an admin last fetched (enabling requires equality) |
+| last_run_at | timestamptz | NULL |
+| last_result | jsonb | NULL — `{"matched", "promoted", "already", "capped", "errors": [≤ 10 texts]}` |
+| created_by | integer | NULL FK `users.id` ON DELETE SET NULL |
+| created_at, updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+- **Preview before enable:** a rule is stored disabled; `PATCH enabled: true` requires `preview_digest` =
+  `definition_digest` of the rule as stored, obtained from the rule's preview (else `409 preview_required`). A PATCH
+  that changes `match` / `group_id` / `templates` / `add_ping` of an **enabled** rule must carry the `preview_digest`
+  of the new definition (from `POST …/promotion-rules/preview` with the new body), else `409 preview_required` and
+  nothing changes — an enabled rule never runs a definition nobody previewed.
+- **Evaluation:** at every inventory update batch for VMs that are new or whose `folder_path` / `tags` / `name` /
+  `power` changed, and for all VMs when a rule is enabled; first matching enabled rule (by `sort_order`, then id).
+- **Cap:** **`infra_vm_autopromote_cap`** (setting, default **200**, range 0–100 000, reason as quoted). Counted per
+  vCenter binding: VM objects of that binding with `device_id` set (promoted manually or by rules). When a rule would
+  exceed it, it promotes up to the cap, nothing beyond, records `capped` in `last_result`, writes **one** warning
+  event per rule and run where the capped count grew (the F0 cap-event rule), and its preview shows `over_cap`.
+  Manual promote of up to 100 VMs per request is **not** stopped by the cap (an explicit choice per VM) but counts
+  toward it; the dialog states the count against the cap.
+- Deleting a rule never touches devices it created. A VM that stops matching is never demoted.
+
+**Tags.** vSphere tags are not properties of the SOAP inventory; they are read from the vSphere Automation tagging
+service (`/api/cis/tagging/…` from 7.0 U2, `/rest/com/vmware/cis/tagging/…` before; **unverified** paths, variants per
+version) with the same credential over the egress-guarded HTTPS client, every `infra_vsphere_tags_interval_s`
+(default 600). Unavailable (refused, not present) → `attributes.tags` absent, rules with `tag` conditions match
+nothing and their preview says "tags cannot be read from this vCenter"; never an error of the collection.
+
+## [infra-S1] Inventory conditions (alerts on the inventory without promoting; D17, decision 3)
+
+As recorded: "inventory alert conditions are evaluated per object at every inventory update and feed ordinary rollup
+sensors on the vCenter service device (D6: every value is a sensor or instance row), so alert rules, grouping and
+maintenance apply. Shipped conditions (each on / off, thresholds editable): unexpected power-off …, snapshot older than
+N days, VMware Tools not running, heartbeat lost, guest disk above N % (when guest info is available). The rollup
+sensor's status text names the objects; each object's row in the list shows its own condition state; an
+`infra_object_change` event is written per object state change (debounced)."
+
+**`infra_inventory_conditions`** — one row per (vCenter binding, condition), created with the binding:
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | FK `template_bindings.id` ON DELETE CASCADE |
+| condition | text | `CHECK (condition IN ('power_off_unexpected','snapshot_age','tools_not_running','heartbeat_lost','guest_disk_full'))` |
+| enabled | boolean | NOT NULL |
+| params | jsonb | NOT NULL — per condition (below) |
+| sensor_id | integer | NULL FK `sensors.id` ON DELETE SET NULL — the condition's rollup sensor |
+| updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+PK `(binding_id, condition)`.
+
+| condition | object state | params (default; range) | default |
+|---|---|---|---|
+| `power_off_unexpected` | `down` | `alert_every_power_off` (false) | ON |
+| `snapshot_age` | `warning` at ≥ `warning_days`, `down` at ≥ `down_days` (oldest snapshot) | `warning_days` (3; 1–3650), `down_days` (14; 1–3650, ≥ warning) | ON |
+| `heartbeat_lost` | `down` when `power = on`, tools installed and `heartbeat = red` | — | ON |
+| `tools_not_running` | `warning` when `power = on` and `tools ≠ running` | `only_installed` (true: VMs without Tools installed are not counted) | ON |
+| `guest_disk_full` | `warning` at ≥ `warning_pct`, `down` at ≥ `down_pct` of `guest_disk_max_pct` | `warning_pct` (85; 1–100), `down_pct` (95; 1–100, ≥ warning) | ON |
+
+Defaults are the template's shipped values; **the bind preview lists every condition with the number of VMs it would
+flag right now**, and the admin switches any off before confirming (owner rule 4: the choice before anything alerts).
+Objects excluded from every condition: VM templates, removed objects, and objects whose **host is in maintenance mode**
+or that a NetworkMonitor maintenance window covers (promoted VMs and host devices).
+
+**Unexpected power-off — owner decision 3 (2026-12-03), as recorded:** "a VM that was on and is now off alerts
+unless (a) the power-off was initiated by a vCenter user (a task / event with a user name), (b) the VM or its host
+was in maintenance, or (c) a clean guest shutdown is recognisable (VMware Tools). When the source cannot be
+determined, it **alerts** and the text says 'power-off source unknown'. A per-condition switch 'alert on every
+power-off' restores the plain behaviour." Contract:
+- Trigger: `power` changes `on` → `off` in an inventory update (not `on` → `suspended`; not a VM first seen off).
+- Classification (collector, within `infra_vsphere_poweroff_lookback_s` = 600 s before the change): (a) a power-off /
+  shutdown / reset task or event of that VM whose `userName` is non-empty → expected ("powered off by <user>");
+  (b) the VM's host was in maintenance mode at the change, or a maintenance window covered the VM's or its host's
+  device → expected; (c) a guest shutdown event or the guest state `shuttingDown` seen before `off` → expected ("shut
+  down from the guest"); otherwise → **alert**, detail "power-off source unknown". vcsim records the power-off task
+  with `TaskReasonUser` and a user name (**verified on vcsim**); which events vCenter writes for each source, and
+  whether an internal user (e.g. a solution user) appears as a user name, is **unverified** (checked on vcsim first and
+  at the real-environment stop (infra-monitoring.md § 11)); where it is not possible, every power-off is "source unknown".
+- `alert_every_power_off: true` → every `on` → `off` change is `down` with the source in the detail when known.
+- The state stays until the VM is powered on, removed, or the admin acknowledges the condition sensor (ordinary
+  acknowledge) — a powered-off VM is not "fixed" by time.
+
+**Condition sensors.** One sensor per enabled condition on the vCenter service device, type `vsphere`,
+`origin = 'template:vmware_vcenter'`, **an additional `config` form** of binding sensors (F0 § Sensor types):
+`{"binding_id": B, "query": "inventory.condition", "condition": "<condition>"}` — collected by the inventory
+writer, never by a query. Channels `down_count` (`down_max: 0`) and `warning_count` (`warning_max: 0`), unit `count`;
+status message "<n> VMs: <names ≤ 10>, +k more" with the worst state first. Thresholds, alert rules, grouping,
+maintenance and acknowledge apply (D6). Switching a condition **off** pauses its sensor ("Condition turned off") and
+clears the objects' state for it (no recovery notification is sent for a paused sensor); **on** resumes it.
+Changing params re-evaluates every object at the next update batch.
+
+## [infra-S1] vCenter alarms rollup (owner decision 5, 2026-12-03)
+
+As recorded: "triggered vCenter alarms feed one rollup sensor on the vCenter service device that **alerts**, except
+alarms that duplicate our own sensors (datastore usage, host connection / power, hardware health, host and VM CPU /
+memory), which are **excluded by default** through an editable exclude list on the binding; every triggered alarm
+(excluded or not) is always shown in the 'alarms' view and on the dashboard. One problem → one alert."
+- The exclude list is the `vmware_vcenter` **binding param `alarm_exclude`** (`string_list`, max 200 items, each a
+  built-in alarm's system name `alarm.<Name>` or an alarm's exact name), edited through `PATCH /api/bindings/{id}`
+  (audited `binding.update`). The shipped default (**unverified** identifiers, from VMware documentation and vcsim;
+  checked at the real-environment stop (infra-monitoring.md § 11)): `alarm.DatastoreDiskUsageAlarm`, `alarm.HostConnectionStateAlarm`,
+  `alarm.HostConnectivityAlarm`, `alarm.HostPowerStateAlarm`, `alarm.HostCPUUsageAlarm`, `alarm.HostMemoryUsageAlarm`,
+  `alarm.VmCPUUsageAlarm`, `alarm.VmMemoryUsageAlarm`, `alarm.HostHardwareFanAlarm`, `alarm.HostHardwarePowerAlarm`,
+  `alarm.HostHardwareTemperatureAlarm`, `alarm.HostHardwareVoltageAlarm`, `alarm.HostHardwareSystemBoardAlarm`,
+  `alarm.HostHardwareStorageAlarm`, `alarm.HostHardwareMemoryAlarm`, `alarm.HostHardwareProcessorAlarm`. vcsim
+  v0.56.2 defines only `alarm.HostErrorAlarm` and `alarm.VmErrorAlarm` (**verified on vcsim**), so tests define their
+  own alarms.
+- The `alarms` query (kind `vsphere`, mode `alarms`, architecture § IT.6.2) returns one row per triggered alarm state
+  (`key` = alarm moref + `/` + entity moref; `system_name`, `name`, `status` red / yellow, `entity_type`,
+  `entity_name`, `time`, `acknowledged`, `excluded` (matched by `exclude: {param: alarm_exclude}`)) into the
+  attributes-only instance set `alarms`; the rollup `alarms` counts `status = red` and not excluded (`down_max: 0`) and
+  `status = yellow` and not excluded (`warning_max: 0`); its status text names the alarms. The `alarms` view lists all
+  rows with the `excluded` column.
+
+## [infra-S1] Settings keys (`GET/PUT /api/settings`, admin; registered as F0 IT-X6)
+
+| Key | Default (range) | Where | Reason / meaning |
+|---|---|---|---|
+| `infra_maintenance_follows_host` | **true** | Protections | host maintenance mode opens a maintenance window for the host and its VMs (design § 7.3) |
+| `infra_vsphere_block_excess_privileges` | **true** | Protections | an account with more than read rights collects nothing until an admin accepts the risk (owner decision 4); OFF = warning only |
+| `infra_collect_threads_vsphere` | automatic: `min(8, max(2, CPUs))` (1–64) | Limits | threads that run vSphere calls (pyVmomi is synchronous); every vCenter uses one session, so more threads help only with many vCenters |
+| `infra_vsphere_update_interval_s` | 15 (5–300) | Limits | how often each vCenter is asked for inventory changes; each call returns only what changed |
+| `infra_vsphere_resync_interval_s` | 86 400 (3600–604 800) | Limits | full re-read of the inventory, a guard against a missed change |
+| `infra_vsphere_perf_batch` | 250 (10–5000) | Limits | entities per performance query call; protects vCenter from very large calls |
+| `infra_vsphere_inventory_max_objects` | 100 000 (1000–5 000 000) | Limits | objects one vCenter may report before the collection stops with "inventory too large" (protects memory; each object ≈ 2 KiB in memory) |
+| `infra_vsphere_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the account's privileges are re-checked |
+| `infra_vsphere_privilege_batch` | 200 (10–2000) | Limits | entities per privilege-check call |
+| `infra_vsphere_tags_interval_s` | 600 (60–86 400) | Limits | how often vSphere tags are read (for promotion rules and the VM list) |
+| `infra_vsphere_poweroff_lookback_s` | 600 (60–3600) | Limits | how far back tasks / events are searched to explain a power-off |
+| `infra_vsphere_host_device_cap` | 200 (0–100 000) | Limits | "a mistaken binding must not create a flood of devices" (owner decision 2) |
+| `infra_vm_autopromote_cap` | 200 (0–100 000) | Limits | "a mistaken rule must not create thousands of devices" (D17) |
+| `infra_inventory_removed_retention_days` | 30 (1–3650) | Limits | how long an object deleted in vCenter stays visible as "no longer exists" |
+| `infra_object_change_debounce_s` | 60 (0–3600) | Limits | a change of an inventory object is recorded as an event only when it lasts this long |
+| `infra_maintenance_follow_horizon_s` | 3600 (600–86 400) | Limits | a host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter |
+
+`infra_inventory_change_retention_days` (design § 9.2) is **not** introduced: object changes are `infra_object_change`
+events, which follow the existing event retention; a second retention for them would be a second rule for one table.
+
+## [infra-S1] Event kinds
+
+`events_kind_check` + **`infra_object_change`** (append-only): written per object state change as § `infra_objects`
+"Change events" (message e.g. `VM web01: powered off (power-off source unknown)`, `VM db02 moved to host esx3`). The
+F0 kind `infra_sync` also covers host additions / removals and promotion-rule runs that created devices or hit the cap.
+
+## [infra-S1] Preferences (`users.preferences`, append-only; as D1-B10)
+
+- `table.infra-vms` — the VM list's column layout, in the existing `table.<id>` family (design § 6.2 named it
+  `table.infra_vms`; the family pattern allows `-` only, so the id is `infra-vms`).
+- `infra.vms.view` — one-key family as `infra.server.tab`: `{"filters": {"source"?: int, "power"?: [..], "condition"?:
+  str, "promoted"?: bool, "include_removed"?: bool}, "sort"?: {"field": str, "dir": "asc"|"desc"}}`, ≤ 2 KiB; unknown
+  keys → `422`. Search text is **not** stored.
+
+## [infra-S1] Migration (`0032_infra_vmware`, provisional)
+
+`revision = "0032"`, `down_revision = "0031"` (the branch's head on 2026-12-03 is `0031_infra_kiosk_display`;
+renumbered with the chain, § [infra-F0] Migration numbering; tests find it with `revision_of("infra_vmware")`). Plain
+DDL, identical in both DB modes (no hypertable involved), idempotent:
+tables `infra_objects`, `infra_relations`, `infra_vsphere_sources`, `infra_inventory_conditions`,
+`infra_promotion_rules`; `template_bindings.via_binding_id` / `object_ref` (+ CHECK); `maintenance_windows.infra_follow`;
+`devices_dependency_mode_check` / `groups_dependency_mode_check` + `infra`; `infra_collection_state` state CHECK +
+`blocked`; `events_kind_check` + `infra_object_change`. No sensor type is added (`vsphere` exists since F0), so
+`sensors_type_check` is untouched. Upgrade changes no existing row.
+
+`downgrade()`: deletes sensors whose `config->>'query' = 'inventory.condition'`, `events` of kind
+`infra_object_change`, follow windows (`infra_follow IS NOT NULL`); sets `dependency_mode = 'none'` where it is
+`infra` (no suppression — the safe reading; the downgrade note says so) and `state = 'failed'` where it is `blocked`;
+then drops the tables / columns and restores the four CHECKs to their `0031` lists.

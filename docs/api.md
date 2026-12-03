@@ -5746,3 +5746,195 @@ to API tokens). The key is **absent while every infra area is OFF**, so the answ
 monitor, CI) read this endpoint, not the admin-only `GET /api/infra/load`; a degraded collector must be visible to
 them without an admin session. `status` is **not** changed by it (`"degraded"` there keeps its meaning: database /
 poller trouble). The System health page shows the details from `GET /api/infra/load` (admins).
+
+## [infra-S1] VMware vCenter / ESXi
+
+Infrastructure line, slice S1: the `vsphere` collector, the `vmware_vcenter` / `vmware_esxi_host` templates, the
+inventory (`infra_objects`), the VM list, promotion, inventory conditions, host devices, the privilege check and
+`dependency_mode = infra`. Data model: [data-model.md § [infra-S1]](data-model.md#infra-s1-vmware-vcenter--esxi-infrastructure-line-slice-s1).
+Architecture: architecture.md § IT.6. Builds on § [infra-F0] (bindings, views, node credentials, collection state).
+
+**Feature.** Every endpoint below needs **`infra_virtualization`** ON; OFF → `409 feature_disabled` with `details:
+[{"feature": "infra_virtualization"}]` (whatever the other areas). Network endpoints that gain [infra-S1] keys keep
+working with the feature OFF and then never show the new keys / values (below). With the feature OFF nothing new is
+sent on sockets.
+
+### [infra-S1] Type changes (additive; the [infra-F0] "present only when it carries infrastructure data" rule)
+
+| Type | Change |
+|---|---|
+| `Device` | `infra_source: {binding_id: number; source_device_id: number; source_name: string; object_id: number; type: "vm" \| "host"; ref: string; exists: boolean; deleted_at: string \| null} ` — present only on a device linked to an inventory object (a promoted VM, a host device); `exists: false` = "source object no longer exists". `infra_warnings: ("excess_privileges_accepted" \| "excess_privileges" \| "privileges_unknown")[]` — present only when not empty (the vCenter device's permanent mark, data-model § `infra_vsphere_sources`) |
+| `Dependency` | `mode` gains `"infra"` (then `device_id` / `sensor_id` / names are `null`). `PUT`/`PATCH` of a device or group dependency with `mode: "infra"` while `infra_virtualization` is OFF → `409 feature_disabled`; with a `device_id` / `sensor_id` → `422` (`loc: ["body","dependency","device_id"]`) |
+| `EffectiveDependency` | `source` gains `"infra"` (the parent is the VM's current host; `group_id` set when a group's `infra` mode decided); `sensor_id` / `sensor_name` = the host's dependency sensor (ping, else the binding's availability sensor, else null) |
+| `MaintenanceWindow` | `infra_follow: "host"` — present only on a window NetworkMonitor opened for a host in maintenance mode (data-model § Host maintenance mode); such a window may be edited or deleted like any other (it is then not re-opened for that maintenance period) |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"vsphere"` (a new value) |
+| `QueryKindInfo` (`GET /api/infra/kinds`) | the `vsphere` entry; `installed: false` when the `pyvmomi` package cannot be imported (the source then reports "collector not installed", architecture § IT.6.1) |
+| `BindingPreview` | `vsphere: VspherePreview \| null` — present (non-null) for `vmware_vcenter` and standalone `vmware_esxi_host`; always present as `null` for other schema-2 templates (a new key of an infra type: always-present convention) |
+| `Binding` | `via_binding_id: number \| null`, `object_ref: string \| null` (always present, infra type) |
+| `ViewPage` | rows of an **object view** (`views[].objects`, architecture § IT.6.5) have `instance_id` = the `infra_objects.id`, `present` = `deleted_at IS NULL`; same shape otherwise |
+
+### [infra-S1] Types
+
+```ts
+type PrivilegeReport = {
+  state: "not_checked" | "read_only" | "excess" | "unknown";
+  method: "has_privilege_on_entities" | "fetch_user_privileges" | "none" | null;
+  excess: { privilege: string; entities: string[]; more: number }[];   // sorted by privilege; entities ≤ 5 names
+  digest: string | null;                     // SHA-256 of the sorted excess privilege ids; what an acceptance names
+  checked_at: string | null;
+  blocking: boolean;                         // true = collection is blocked now (excess, not accepted, protection ON)
+  message_l10n: L10n };                      // "The account has 14 privileges beyond read: …" / "Privileges could not be read …"
+type VsphereSource = {
+  binding_id: number; device_id: number; device_name: string;
+  api_type: "VirtualCenter" | "HostAgent" | null; version: string | null; build: string | null;
+  version_status: Binding["version_status"];
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;   // username snapshot
+          digest: string | null; current: boolean };   // current: the accepted digest equals today's
+  hosts: { confirmed: boolean; group_id: number | null; group_name: string | null; auto_add: boolean;
+           devices: number; not_added_limit: number; needs_decision: number; removed_with_device: number;
+           cap: number };
+  counts: { vm: number; host: number; cluster: number; datastore: number; removed_vm: number; promoted_vm: number };
+  promote_cap: number;
+  stale: boolean;                            // feature OFF, collection not ok, or blocked: the inventory may be old
+  last_update_at: string | null;
+  collection: CollectionState };             // the (device, "vsphere") state, [infra-F0] shape; state may be "blocked"
+type HostPreviewItem = { object_id: number; ref: string; name: string; cluster: string | null;
+  connection: string | null; mgmt_ip: string | null; version: string | null;
+  device_id: number | null;                  // already a host device of this vCenter
+  match: { device_id: number; device_name: string; by: "name" | "address" } | null;   // unique match only
+  ambiguous: boolean;                        // more than one device matches: never linked automatically
+  proposed: "link" | "create" | "skip" | "existing";
+  over_cap: boolean };
+type HostPreview = { items: HostPreviewItem[]; total: number; would_create: number; would_link: number;
+  over_cap: number; cap: number };
+type ConditionInfo = { condition: "power_off_unexpected" | "snapshot_age" | "tools_not_running" | "heartbeat_lost"
+                         | "guest_disk_full";
+  name: L10n; enabled: boolean; params: Record<string, number | boolean>;
+  param_defs: { key: string; type: "integer" | "boolean"; min: number | null; max: number | null; unit: string | null;
+                label: L10n }[];
+  sensor_id: number | null; objects: { down: number; warning: number } };
+type VspherePreview = {                      // in the bind dry run of vmware_vcenter / standalone vmware_esxi_host
+  about: { api_type: string; version: string; build: string; product: string } | null;
+  privileges: PrivilegeReport;
+  hosts: HostPreview | null;                 // null for a standalone ESXi
+  conditions: ConditionInfo[];               // objects = what each condition would flag right now
+  tags_available: boolean;
+  inventory: { vm: number; host: number; cluster: number; datastore: number } };
+type InfraObject = {
+  id: number; binding_id: number; source_device_id: number; source_name: string;
+  type: "vm" | "host" | "cluster" | "datastore" | "datacenter" | "folder" | "resource_pool";
+  ref: string; name: string;
+  attributes: Record<string, string | number | boolean | null>;   // data-model § attributes per type
+  host: { ref: string; name: string; device_id: number | null } | null;          // VMs: names joined at read time
+  cluster: { ref: string; name: string } | null;
+  conditions: Record<string, { state: "warning" | "down"; since: string; detail: string; detail_l10n: L10n }>;
+  status: "up" | "warning" | "down";         // worst condition state; "up" when none
+  device: { id: number; name: string } | null;                      // promoted / host device
+  first_seen: string; last_seen: string; deleted_at: string | null };
+type ObjectPage = { items: InfraObject[]; total: number; capped: boolean; next_cursor: string | null;
+  facets: { power: Record<string, number>; condition: Record<string, number>; promoted: number } | null;
+  stale: boolean };
+type PromoteRequest = { object_ids: number[];                     // 1–100, VMs (and hosts not yet devices)
+  group_id: number; templates: string[];                          // ≤ 10 template ids, applied / bound with defaults
+  add_ping: boolean; link?: Record<string, number>;               // object id → existing device id to link instead
+  dry_run: boolean };
+type PromoteResult = {
+  created: { object_id: number; device_id: number | null; name: string; templates: { id: string; ok: boolean;
+             message: string | null }[] }[];                      // device_id null in a dry run
+  linked: { object_id: number; device_id: number }[];
+  skipped: { object_id: number; reason: "already_device" | "vm_template" | "removed" | "not_found" | "not_promotable" }[];
+  count_after: number; cap: number };        // VM devices of this vCenter after the request; manual promote is not capped
+type PromotionRule = { id: number; binding_id: number; name: string; enabled: boolean;
+  match: { folder?: string[]; tag?: string[]; name_regex?: string; power?: ("on" | "off" | "suspended")[] };
+  group_id: number | null; group_name: string | null; templates: string[]; add_ping: boolean; sort_order: number;
+  definition_digest: string; previewed: boolean;                  // previewed: the stored definition was previewed
+  last_run_at: string | null;
+  last_result: { matched: number; promoted: number; already: number; capped: number; errors: string[] } | null;
+  created_at: string; updated_at: string };
+type RulePreview = { digest: string;          // the definition digest to send when enabling
+  matched: number; already_devices: number; would_promote: number; over_cap: number; cap: number;
+  claimed_by_earlier_rules: number;           // matching VMs an earlier enabled rule takes first
+  tags_available: boolean;
+  sample: { object_id: number; name: string; folder_path: string | null; power: string }[] };   // ≤ 20
+```
+
+### [infra-S1] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `vsphere`: `{"device_id" \| "host", "port"?: 1–65535}` (default: the credential's `port`, else 443) | `200 {"ok": true, "kind": "vsphere", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {…} \| null, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 vsphere_error` with the failing step (`details[0] = {step, steps, certificate_sha256}`, as F0's `http_error`). Logs out at the end; stores nothing (a test never pins, never accepts). `ok` is `true` also with `state: "excess"` (the connection works; the report says what blocks) |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/vsphere` | admin | [infra-F0] shape | as F0 (kind `vsphere`) |
+| `POST /api/devices/{id}/bindings` (`vmware_vcenter`, `dry_run: true`) | admin | as F0 | `200 BindingPreview` with `vsphere: VspherePreview` (one login, the privilege check, one inventory read; nothing stored; ≤ 60 s — on a very large inventory the counts may be `capped` by the deadline, said in `warnings`) |
+| same, `dry_run: false` | admin | F0 body + `"vsphere": {"conditions"?: {"<condition>": bool}, "hosts"?: {"group_id": int, "auto_add"?: bool, "overrides"?: {"<object ref>": "link" \| "create" \| "skip"}} \| null, "accept_risk_digest"?: string}` | `201 Binding`. `hosts` omitted / null = host devices **not** created now (confirm later). `accept_risk_digest` = the preview's `privileges.digest`: records the acceptance with the binding (else an `excess` account is bound **blocked**). A digest that is not today's → `409 privileges_changed` (`details: [{"digest": "<current>"}]`), nothing created. Audit `binding.create` (+ `infra_vsphere.risk_accept`, `infra_vsphere.hosts_confirm` when given) |
+| `GET /api/infra/vsphere` | viewer | — | `{"items": VsphereSource[]}` (every vCenter / standalone ESXi binding whose device the caller can see; `privileges.excess` only for admins, `[]` for others) |
+| `GET /api/infra/vsphere/{binding_id}` | viewer | — | `VsphereSource`; `404` for an invisible or non-vSphere binding |
+| `POST /api/infra/vsphere/{binding_id}/privileges/check` | admin | — | `200 VsphereSource` after a fresh check (does not change an acceptance; may block or unblock per the rules) |
+| `POST /api/infra/vsphere/{binding_id}/privileges/accept` | admin | `{"digest": "<64 hex>", "confirm": "accept_risk"}` | `200 VsphereSource`; `409 privileges_changed` when `digest` ≠ the current `privileges_digest`; `409 conflict` when the state is not `excess`; `confirm` must be the literal (the UI's explicit "I accept the risk" step; `422` otherwise). Collection starts at once (`run_soon`). Audit `infra_vsphere.risk_accept` with the excess privilege ids |
+| `DELETE /api/infra/vsphere/{binding_id}/privileges/accept` | admin | — | `200 VsphereSource` (blocked again at once while the state is `excess` and the protection is ON). Audit `infra_vsphere.risk_withdraw` |
+| `GET /api/infra/vsphere/{binding_id}/hosts/preview` | admin | — | `200 HostPreview` from the stored inventory (no remote call) |
+| `POST /api/infra/vsphere/{binding_id}/hosts/confirm` | admin | `{"group_id": int, "auto_add": bool, "overrides"?: {"<ref>": "link" \| "create" \| "skip"}}` | `200 {"created": int, "linked": int, "skipped": int, "over_cap": int, "source": VsphereSource}`; unknown group → `422`; a `link` for an ambiguous or missing match → `422` (`loc: ["body","overrides","<ref>"]`). Repeatable: later calls handle hosts that are not devices yet and update `group_id` / `auto_add` (existing host devices are not moved). Audit `infra_vsphere.hosts_confirm` |
+| `GET /api/infra/vsphere/{binding_id}/conditions` | viewer | — | `{"items": ConditionInfo[]}` |
+| `PUT /api/infra/vsphere/{binding_id}/conditions/{condition}` | admin | `{"enabled"?: bool, "params"?: {…}}` (unknown param / out of range → `422` at `["body","params","<key>"]`; `down_days` < `warning_days` → `422`) | `200 ConditionInfo`. Audit `infra_condition.update` |
+| `GET /api/infra/objects` | viewer | Query below | `ObjectPage` |
+| `GET /api/infra/objects/{id}` | viewer | — | `InfraObject` (also a removed one) |
+| `POST /api/infra/objects/promote` | admin | `PromoteRequest` | `200 PromoteResult` (dry run: nothing written) / `201 PromoteResult`; objects of several vCenters in one request → `422`. Audit `infra_object.promote` (object refs, names, group, templates, counts) |
+| `GET /api/infra/vsphere/{binding_id}/promotion-rules` | viewer | — | `{"items": PromotionRule[]}` (order: `sort_order`, id) |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules` | admin | `{name, match, group_id, templates, add_ping, sort_order}` | `201 PromotionRule` — always stored `enabled: false`. `422` per field (`name_regex` RE2 ≤ 200 → `invalid regex: …`; empty `match` → `a rule needs at least one condition`; unknown template → `unknown template: X`); duplicate name → `409 conflict`. Audit `infra_promotion_rule.create` |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules/preview` | admin | a rule body (unsaved) | `200 RulePreview` (from the stored inventory; no remote call) |
+| `POST /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}/preview` | admin | — | `200 RulePreview` of the stored rule; records `previewed_digest` |
+| `PATCH /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}` | admin | subset of the create body, `enabled`, `preview_digest` | `200 PromotionRule`. Enabling, or changing the definition of an enabled rule, needs `preview_digest` = the new definition's digest from a preview → else `409 preview_required` (nothing changed). Enabling runs the rule at once over all VMs (in the writer, not the request). Audit `infra_promotion_rule.update` |
+| `DELETE /api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}` | admin | — | `204`; devices it created are untouched. Audit `infra_promotion_rule.delete` |
+| `DELETE /api/bindings/{id}` for a `vmware_vcenter` binding | admin | F0 query `sensors` + **`devices` = `keep` \| `pause` \| `delete`** (required for a vCenter binding that has host or promoted VM devices, else `422`) | `204`. The `sensors` choice applies to the vCenter's and its via-bindings' sensors; `devices` to the host devices it created and the VMs promoted from it (`keep`: they stay, marked "source object no longer exists"; `pause`: also disabled; `delete`: deleted with their history — the dialog states the counts). Linked pre-existing devices are never deleted (only unlinked). Audit `binding.delete` with both choices and counts |
+
+**`GET /api/infra/objects` — the VM list (design § 6.2; rule (a): server-side filtering and paging).**
+- Query: `type` (default `vm`; `host`, `cluster`, `datastore`), `binding_id` or `source_device_id` (one vCenter; else
+  every visible vCenter), `q` (case-insensitive substring of name, `ip`, `hostname`, `guest_os`), `power` (comma
+  list), `host` (ref), `cluster` (ref), `folder` (path prefix), `tag` (exact name), `condition` (`any` or a condition
+  id), `status` (`up` \| `warning` \| `down`), `promoted` (`true` \| `false`), `include_removed` (default `false`;
+  `only` lists removed objects only), `sort` (`name` default, `power`, `host`, `cluster`, `guest_os`, `ip`, `cpu_mhz`,
+  `mem_mb_used`, `snapshot_oldest_age_d`, `snapshot_count`, `status`, `first_seen`, `deleted_at`), `dir`, `cursor`,
+  `limit` (25–500, default 100), `facets` (`true` adds `facets`, counted under every filter except the facet's own).
+- Order: the sort field, then `lower(name)`, then id; keyset cursor; a cursor made for other filters / sort → the
+  first page; malformed → `422`. `total` counted under the filters, **capped** at `infra_view_max_rows` (`capped:
+  true`, `total` = the cap) so a count never scans unbounded; the page itself is never capped.
+- A fixed number of statements per page (page, count, facets when asked, one join for host / cluster / device names),
+  independent of the page size and of the inventory size (asserted by a test at 50 and 5 000 objects).
+- Visibility: objects of bindings whose device the caller can see (F0 rule); `device` only when that device is
+  visible. Kiosk screens are refused (as `GET /api/bindings`). `stale: true` while the source is not collecting.
+- Snapshot age and other derived values are computed at read time from stored times (current without writes).
+
+### [infra-S1] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `feature_disabled` | `infra_virtualization` OFF (every [infra-S1] endpoint; `mode: infra` in a dependency) |
+| 409 | `privileges_changed` | an acceptance names a digest that is not the current excess set |
+| 409 | `preview_required` | enabling a promotion rule, or changing an enabled rule's definition, without the matching preview digest |
+| 422 | `not_vsphere_binding` | a `{binding_id}` of [infra-S1] paths that is not a `vmware_vcenter` / standalone `vmware_esxi_host` binding |
+| 502 | `vsphere_error` | `vsphere` connection test failed (`message`: step and sanitised reason) |
+
+### [infra-S1] Audit actions (feature `audit`)
+
+`infra_vsphere.risk_accept` (binding, device, privilege ids, digest), `infra_vsphere.risk_withdraw`,
+`infra_vsphere.hosts_confirm` (group, auto_add, counts, overrides), `infra_condition.update`,
+`infra_object.promote` (`rule_id` and actor `system` when a rule did it), `infra_promotion_rule.create` / `update` /
+`delete`, `binding.delete` with `devices`; actor `system`: `infra_vsphere.host_add` (host devices added later),
+`infra_vsphere.blocked` / `infra_vsphere.unblocked` (a check changed the state; privilege ids), `infra_promotion_rule.disable`
+(its group was deleted). Connection tests: `connection_profile.test` as [profiles]. Audit values never hold the
+password; usernames of the vSphere account are not logged in audit values either (the credential's name is).
+
+### [infra-S1] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.inventory` | `{"binding_id": 7, "added": 2, "changed": 40, "removed": 1, "conditions_changed": 3}` | after an inventory update batch changed rows; debounced ≥ 5 s per binding; **only sockets subscribed to `bindings:<id>`** (the F0 id topic; the VM list subscribes to the vCenters it shows) |
+| `infra.collection` | F0 `CollectionState` (state may be `blocked`, `error_class` `excess_privileges`) | as F0 |
+| `config.changed` | entities `"infra_promotion_rule"`, `"infra_vsphere_source"`, `"infra_condition"`; devices created / linked by host confirmation or promotion use the existing `device` entity (one frame per batch, `ids` listed) | admins for rules / sources; devices as today |
+
+### [infra-S1] Settings
+
+The keys of data-model § [infra-S1] Settings keys are top-level `Settings` keys (always present, at their defaults
+while the feature is OFF — the F0 rule for the admin `Settings` object); `infra_collect_threads_vsphere` is automatic
+and therefore listed in `settings_automatic` (QA's OFF golden: `NEW_SETTINGS` gains the keys and the third automatic
+entry).

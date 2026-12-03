@@ -2,39 +2,45 @@
 
 For the developers of the second (infrastructure) team: architect, backend 1, backend 2, frontend, QA. The
 contracts are in `docs/data-model.md`, `docs/api.md` and `docs/architecture.md` under the tags **`[teams-T]`**,
-**`[dash-D1]`** and **`[infra-F0]`**; the task lists, file ownership and "done" definitions are in
-`docs/architecture.md` § IT.4 (work breakdown). The design they come from is `docs/infra-monitoring.md`.
+**`[dash-D1]`**, **`[infra-F0]`** and **`[infra-S1]`**; the task lists, file ownership and "done" definitions are in
+`docs/architecture.md` § IT.4 (work breakdown) and, for S1, § IT.6.13. The design they come from is `docs/infra-monitoring.md`.
 
 ## Paths
 
-`S=/tmp/claude-0/-home-user-NetworkMonitor/16ad14dd-a7d0-5876-b595-93e990b74b75/scratchpad`
+`S=/tmp/claude-0/-home-user-NetworkMonitor/49a22c3e-3499-5658-9366-a0a71341b974/scratchpad` (this machine, session
+of 2026-12-03; a new session has its own scratchpad — the lead's `ENV.md` there is authoritative)
 
 | What | Where |
 |---|---|
-| Worktree (branch `infra`) | `$S/wt-infrateam` |
-| Other worktrees (network line, e.g. `rel-1.8.1`) | elsewhere under `$S`; **never edit them** |
-| Python venv (shared with the network line) | `$S/venv-depsbe314` — **read-only for us**: never `pip install` into it |
-| `frontend/node_modules`, `tests/e2e/node_modules` | symlinks to the network worktree's — **no `npm install`** |
+| Worktree (branch `infra`) | `/home/user/NetworkMonitor` — the only branch we commit to; the repository is a full clone (not shallow) |
+| Python venv | `backend/.venv` (Python 3.14; `.[dev,kerberos]` + `botocore` installed) — **our own venv**: a task that adds a dependency installs it here (`backend/.venv/bin/pip install …`), after DevOps added it to `pyproject.toml` |
+| Node | Node **24** in `/opt/node24/bin` — always `export PATH=/opt/node24/bin:$PATH` first (the system Node 22 breaks some Vitest tests; CI uses 26). `frontend/node_modules` and `tests/e2e/node_modules` are installed in the worktree |
+| vcsim (S1) | `$S/vcsim/bin/vcsim` — a local build of govmomi v0.56.2 (architecture § IT.6.9); `tests/sim/vcsim/` (task S1-Q0) takes over |
+| Branches never touched | `main`, `rel-1.8.1`, `ops`, `release-premium` |
 
 ## Running tests
 
 | Command | What it does |
 |---|---|
-| `$S/rinfra/betest.sh [pytest args]` | backend tests against DB `netmon_infra` (override with `DB=name`). Add `NETMON_DISABLE_TIMESCALE=1` in front for plain-PostgreSQL mode |
-| `$S/rinfra/be-both.sh` | the full backend suite in both DB modes; logs in `$S/rinfra/be-ts.log` and `$S/rinfra/be-plain.log` — **shared names**: a run queued behind the lock truncates them, so until the wrapper takes a log prefix, run the two modes yourself with your own names: `flock -o $S/suite.lock $S/rinfra/betest.sh -q > $S/rinfra/be-ts-<you>.log 2>&1` and `NETMON_DISABLE_TIMESCALE=1 flock -o $S/suite.lock $S/rinfra/betest.sh -q > $S/rinfra/be-plain-<you>.log 2>&1`, `<you>` ∈ `b1`, `b2`, `fe`, `qa`, `ar` (same convention for `e2e.sh` output: `> $S/rinfra/e2e-<you>.log`) |
-| `$S/rinfra/e2e.sh specs/<file>` | one Playwright spec against a server started from this worktree |
+| `$S/rinfra/betest.sh [pytest args]` | backend tests (`backend/.venv/bin/pytest -rs`) against `postgres://postgres:postgres@localhost:5432`, data dir `$S/devdata`. **Default = TimescaleDB mode** (TimescaleDB is installed; PostgreSQL 16 preloads it). `NETMON_DISABLE_TIMESCALE=1` in front = plain-PostgreSQL mode |
+| `flock -o $S/suite.lock $S/rinfra/betest.sh -q -p no:cacheprovider > $S/rinfra/be-ts-<you>.log 2>&1` | full suite, TimescaleDB mode |
+| `NETMON_DISABLE_TIMESCALE=1 flock -o $S/suite.lock $S/rinfra/betest.sh -q -p no:cacheprovider > $S/rinfra/be-plain-<you>.log 2>&1` | full suite, plain mode |
+| `cd /home/user/NetworkMonitor && flock -o $S/suite.lock tests/e2e/run.sh specs/<file> --trace off > $S/rinfra/e2e-<you>.log 2>&1` | one Playwright spec against a server started from the worktree (`SKIP_BUILD=1` only when the SPA in `backend/netmon/static` is current) |
 
-- All **full** runs (`be-both.sh`, `e2e.sh`) take the lock `$S/suite.lock`, which the network line uses too: they
-  queue. Run the targeted tests of your task with `betest.sh -k …` first; run a full suite once per task, before you
-  ask for review.
-- A migration task runs its migration test in **both** modes (`betest.sh tests/test_infra_migrations.py` and
-  `NETMON_DISABLE_TIMESCALE=1 betest.sh tests/test_infra_migrations.py`).
+`<you>` ∈ `b1`, `b2`, `fe`, `qa`, `ar`, `devops`.
+
+- **Both DB modes** for every backend task that touches the database; a migration task runs its migration test in
+  both (`betest.sh tests/test_infra_migration_<slug>.py` and the same with `NETMON_DISABLE_TIMESCALE=1`).
+- **One lock for everything heavy:** full backend suites and every E2E run take `$S/suite.lock` — the E2E lab uses
+  fixed 127.0.0.x addresses, so only one `run.sh` may run on this box at a time. Run your targeted tests (`-k …`)
+  first; a full suite once per task, before you ask for review.
 - PostgreSQL may be down after a container restart: `pg_isready -h localhost`; if it is down:
   `rm -f /var/lib/postgresql/16/main/postmaster.pid; pg_ctlcluster 16 main start`.
-- Frontend: `cd $S/wt-infrateam/frontend && npx vitest run <path>`. Type-check with
-  **`npx tsc -p tsconfig.app.json --noEmit`** — never `tsc -b`: it writes build-info into `node_modules`, which is a
-  symlink shared with the network worktree. A full `npm run build` only when the task needs the built SPA for E2E
-  (disk is tight).
+- Ruff (inside `backend/`): `.venv/bin/ruff format --no-cache --check . && .venv/bin/ruff check --no-cache .`.
+- Frontend (with Node 24 on `PATH`): `cd frontend && npx vitest run <path>`; type-check with
+  **`npx tsc -p tsconfig.app.json --noEmit`** (never `tsc -b`: it writes build-info into `node_modules`). A full
+  `npm run build` only when the task needs the built SPA for E2E.
+- Tests that need vcsim (S1) are marked `vcsim` and skip with a reason when the binary is missing.
 - No coverage tool is installed: "done" criteria are stated as named test cases / asserted code sets, never as a
   coverage percentage.
 - `backend/.gitignore` ignores `data/`: files under `backend/netmon/dashboards/data/` must be added with
@@ -42,24 +48,28 @@ contracts are in `docs/data-model.md`, `docs/api.md` and `docs/architecture.md` 
 
 ## Disk
 
-About 2.5 GB free. No installs, no image builds, no large downloads. Delete your own temporary files. Do not keep
-Playwright traces (`--trace off` is the wrapper's default).
+About 59 GB free on this machine (2026-12-03). Still: no image builds unless the task is DevOps's, no large downloads
+outside the scratchpad, delete your own temporary files, and do not keep Playwright traces (`--trace off`).
 
 ## Dependencies
 
-- **No new Python package can be installed here** (the venv is shared). F0, D1 and T are designed to need **none**
-  (everything they use is already a dependency: PyYAML, google-re2 via `netmon.util.saferegex`, httpx, ldap3).
-  Later slices need new packages (pyVmomi for S1, pypsrp/pyspnego for S3, python-tds for S5, …); they are listed in
-  `docs/architecture.md` § IT.5 and are imported **only inside their collector module**, lazily, so the rest of the
-  suite runs without them (a missing package makes that source report "collector not installed", never an import
-  error at start-up).
-- **No new npm package.** D1's drag / resize is our own code (architecture § IT.2.6). `markdown-it` (already a
-  dependency, MIT) renders the `text` widget. If a task seems to need a package, stop and tell the architect.
+- **Python:** `backend/.venv` is ours, so a package **may** be installed into it — but only one that is (or is being)
+  added to `backend/pyproject.toml` by its task (DevOps for S1's `pyvmomi`, architecture § IT.6.11), so the venv never
+  holds what CI and the image do not. F0, D1 and T need none (PyYAML, google-re2 via `netmon.util.saferegex`, httpx,
+  ldap3). Later slices' packages are listed in `docs/architecture.md` § IT.5 / § IT.6.11 and are imported **only
+  inside their collector module**, lazily, so the rest of the suite runs without them (a missing package makes that
+  source report "collector not installed", never an import error at start-up).
+- **Simulators / tools** (vcsim, …): built or downloaded into the scratchpad or `tests/sim/<name>/` by their task,
+  pinned (version + checksum), never installed system-wide. A download or install that the permission system denies
+  is reported to the lead, never worked around.
+- **No new npm package.** D1's drag / resize is our own code (architecture § IT.2.6); S1's windowed VM list too
+  (§ IT.6.10). `markdown-it` (already a dependency, MIT) renders the `text` widget. If a task seems to need a package,
+  stop and tell the architect.
 
 ## Migrations
 
 - Provisional numbers (main's head is `0027`): `0028_infra_teams` (T), `0029_infra_dashboards` (D1),
-  `0030_infra_foundations` (F0), chained in that order. Never hard-code a number in a test: use
+  `0030_infra_foundations` (F0), `0031_infra_kiosk_display` (D1), `0032_infra_vmware` (S1), chained in that order. Never hard-code a number in a test: use
   `tests/infra_helpers.py` `revision_of("infra_teams")` (reads the script directory by slug).
 - When `rel-1.8.1` (or any network release) reaches `main`, the architect merges `main` into `infra` and renumbers
   our unreleased migrations to follow main's new head (file name, `revision`, `down_revision`), in one commit, then
