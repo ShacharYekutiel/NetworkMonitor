@@ -1724,7 +1724,8 @@ export type Acknowledgement = {
   status: 'down' | 'warning';
 };
 
-export type DependencyMode = 'inherit' | 'none' | 'device';
+/** [infra-S1] `infra`: each VM follows its current host (offered while infra_virtualization is ON) */
+export type DependencyMode = 'inherit' | 'none' | 'device' | 'infra';
 export const DEPENDENCY_MODES: DependencyMode[] = ['inherit', 'none', 'device'];
 export type Dependency = {
   mode: DependencyMode;
@@ -1745,7 +1746,8 @@ export type EffectiveDependency = {
   /** the resolved dependency sensor (null = whole device) */
   sensor_id: number | null;
   sensor_name: string | null;
-  source: 'device' | 'group';
+  /** [infra-S1] `infra`: the VM's current host */
+  source: 'device' | 'group' | 'infra';
   /** set when source = group */
   group_id: number | null;
   parent_down: boolean;

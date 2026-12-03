@@ -32,6 +32,11 @@ import {
   TAG_TONE,
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
+import {
+  FollowWindowTag,
+  isInfraFollowWindow,
+  useFollowDeleteTexts,
+} from '../components/infra/vsphere/FollowWindow';
 import { errorMessage } from '../lib/errors';
 import {
   formatInTz,
@@ -252,6 +257,7 @@ function WindowRow({
   const tz = useServerTimeZone();
   const locale = useLocale();
   const [open, setOpen] = useState(false);
+  const follow = isInfraFollowWindow(w);
   const toggle = useMutation({
     mutationFn: () => endpoints.updateMaintenanceWindow(w.id, { enabled: !w.enabled }),
     onSuccess: () => {
@@ -276,6 +282,8 @@ function WindowRow({
             {!w.enabled && (
               <span className={cx(TAG, TAG_TONE.neutral)}>{t('maintenance.disabled')}</span>
             )}
+            {/* [infra-S1] opened by the VMware host-maintenance follow: no edit, delete ends it early */}
+            {follow && <FollowWindowTag className={cx(TAG, TAG_TONE.neutral)} />}
           </b>
           <span className="text-[13.5px] text-ink-muted">
             <ScopeText w={w} /> · <bdi>{schedule(w)}</bdi>
@@ -323,21 +331,25 @@ function WindowRow({
           </Button>
           {isAdmin && (
             <>
-              <Switch
-                label={t('common.enabled')}
-                checked={w.enabled}
-                disabled={toggle.isPending}
-                onChange={() => toggle.mutate()}
-                className="mx-1.5"
-              />
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={t('common.edit')}
-                onClick={() => onEdit(w)}
-              >
-                <EditIcon size={14} />
-              </Button>
+              {!follow && (
+                <>
+                  <Switch
+                    label={t('common.enabled')}
+                    checked={w.enabled}
+                    disabled={toggle.isPending}
+                    onChange={() => toggle.mutate()}
+                    className="mx-1.5"
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t('common.edit')}
+                    onClick={() => onEdit(w)}
+                  >
+                    <EditIcon size={14} />
+                  </Button>
+                </>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
@@ -369,6 +381,12 @@ export function MaintenancePage() {
   const tz = useServerTimeZone();
   const [edit, setEdit] = useState<MaintenanceWindow | 'new' | null>(null);
   const [del, setDel] = useState<MaintenanceWindow | null>(null);
+  // [infra-S1] a follow window is never edited (409 infra_follow_window); its delete says it does not re-open
+  const openEdit = (w: MaintenanceWindow) => {
+    if (!isInfraFollowWindow(w)) setEdit(w);
+  };
+  const delFollow = isInfraFollowWindow(del);
+  const followTexts = useFollowDeleteTexts();
   const [showPast, setShowPast] = useState(false);
   const list = useQuery({
     queryKey: qk.maintenanceWindows({ include_past: true }),
@@ -447,7 +465,7 @@ export function MaintenancePage() {
       <ErrorBox error={list.error} />
       {list.data && (
         <div className="grid gap-[26px]">
-          <WeekView windows={all} onOpen={isAdmin ? setEdit : undefined} />
+          <WeekView windows={all} onOpen={isAdmin ? openEdit : undefined} />
           {all.length === 0 ? (
             <div className="rounded-xl bg-surface shadow-card">
               <EmptyState icon={WrenchIcon} title={t('maintenance.emptyTitle')}>
@@ -471,8 +489,12 @@ export function MaintenancePage() {
       />
       <ConfirmDialog
         open={!!del}
-        title={t('maintenance.deleteTitle')}
-        message={t('common.deleteConfirm', { name: del?.name })}
+        title={delFollow ? followTexts(del?.name ?? '').title : t('maintenance.deleteTitle')}
+        message={
+          delFollow
+            ? followTexts(del?.name ?? '').message
+            : t('common.deleteConfirm', { name: del?.name })
+        }
         onConfirm={() => del && remove.mutate(del)}
         onClose={() => setDel(null)}
         busy={remove.isPending}

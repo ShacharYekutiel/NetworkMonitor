@@ -15,19 +15,35 @@ export const PROTECTIONS = [
   { key: 'infra_auth_backoff_enabled', def: true },
   { key: 'infra_unknown_on_collection_failure', def: true },
 ] as const;
-export type ProtectionKey = (typeof PROTECTIONS)[number]['key'];
+/** [infra-S1] shown only when the server's settings have the key (data-model § [infra-S1] Settings keys) */
+export const S1_PROTECTIONS = [
+  { key: 'infra_maintenance_follows_host', def: true },
+  { key: 'infra_vsphere_block_excess_privileges', def: true },
+] as const;
+export type ProtectionKey =
+  | (typeof PROTECTIONS)[number]['key']
+  | (typeof S1_PROTECTIONS)[number]['key'];
 
 /** The stored values; an absent key (an older server) reads as its default. */
-export function protectionValues(s: object): Record<ProtectionKey, boolean> {
+export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]['key'], boolean> {
   const r = s as Record<string, unknown>;
   return Object.fromEntries(
     PROTECTIONS.map((p) => [p.key, typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def]),
-  ) as Record<ProtectionKey, boolean>;
+  ) as Record<(typeof PROTECTIONS)[number]['key'], boolean>;
+}
+
+/** The rows shown: F0's, then the [infra-S1] ones the server has, with their values. */
+function shownProtections(s: object): { key: ProtectionKey; on: boolean }[] {
+  const r = s as Record<string, unknown>;
+  return [...PROTECTIONS, ...S1_PROTECTIONS.filter((p) => p.key in r)].map((p) => ({
+    key: p.key,
+    on: typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def,
+  }));
 }
 
 export function InfraProtections({ settings }: { settings: Settings }) {
   const ti = useInfraT();
-  const v = protectionValues(settings);
+  const rows = shownProtections(settings);
   const save = useSaveSettings({ toast: false });
   const [pending, setPending] = useState<ProtectionKey | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -51,16 +67,16 @@ export function InfraProtections({ settings }: { settings: Settings }) {
         {ti('protect.title')}
       </h3>
       <ul className="divide-y divide-line">
-        {PROTECTIONS.map(({ key }) => (
+        {rows.map(({ key, on: value }) => (
           <li key={key} className="flex items-start gap-3 px-4 py-3" data-protection={key}>
             <div className="pt-0.5">
-              <Toggle checked={v[key]} onChange={(on) => toggle(key, on)} label={ti(`protect.name.${key}`)} busy={pending === key} />
+              <Toggle checked={value} onChange={(on) => toggle(key, on)} label={ti(`protect.name.${key}`)} busy={pending === key} />
             </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="font-medium">{ti(`protect.name.${key}`)}</span>
-                <span className={cx('text-xs', v[key] ? 'text-status-up' : 'text-ink-muted')}>
-                  {v[key] ? ti('protect.on') : ti('protect.off')}
+                <span className={cx('text-xs', value ? 'text-status-up' : 'text-ink-muted')}>
+                  {value ? ti('protect.on') : ti('protect.off')}
                 </span>
               </div>
               <p className={cx('text-sm', key === 'infra_user_sql_allowed' ? 'text-status-warning' : 'text-ink-muted')}>

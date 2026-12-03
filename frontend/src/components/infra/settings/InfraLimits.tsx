@@ -53,12 +53,32 @@ export function automaticOf(settings: object): Automatic | null {
   return a && typeof a === 'object' ? (a as Automatic) : null;
 }
 
-/** LIMITS plus any automatic key the server lists that this build does not know (no code change). */
+/** [infra-S1] data-model § [infra-S1] Settings keys (each shown only when the server has it). */
+export const S1_LIMITS: Limit[] = [
+  { key: 'infra_collect_threads_vsphere', def: null, min: 1, max: 64, since: 'S1' },
+  { key: 'infra_vsphere_update_interval_s', def: 15, min: 5, max: 300, unit: 's', since: 'S1' },
+  { key: 'infra_vsphere_resync_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S1' },
+  { key: 'infra_vsphere_perf_batch', def: 250, min: 10, max: 5000, since: 'S1' },
+  { key: 'infra_vsphere_inventory_max_objects', def: 100_000, min: 1000, max: 5_000_000, since: 'S1' },
+  { key: 'infra_vsphere_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S1' },
+  { key: 'infra_vsphere_privilege_batch', def: 200, min: 10, max: 2000, since: 'S1' },
+  { key: 'infra_vsphere_tags_interval_s', def: 600, min: 60, max: 86_400, unit: 's', since: 'S1' },
+  { key: 'infra_vsphere_poweroff_lookback_s', def: 600, min: 60, max: 3600, unit: 's', since: 'S1' },
+  { key: 'infra_vsphere_host_device_cap', def: 200, min: 0, max: 100_000, since: 'S1' },
+  { key: 'infra_vm_autopromote_cap', def: 200, min: 0, max: 100_000, since: 'S1' },
+  { key: 'infra_inventory_removed_retention_days', def: 30, min: 1, max: 3650, since: 'S1' },
+  { key: 'infra_object_change_debounce_s', def: 60, min: 0, max: 3600, unit: 's', since: 'S1' },
+  { key: 'infra_support_end_notice_days', def: 90, min: 0, max: 730, since: 'S1' },
+  { key: 'infra_object_picker_max', def: 50, min: 10, max: 1000, since: 'S1' },
+  { key: 'infra_maintenance_follow_horizon_s', def: 3600, min: 600, max: 86_400, unit: 's', since: 'S1' },
+];
+
+/** LIMITS (+ [infra-S1]) plus any automatic key the server lists that this build does not know. */
 export function limitsOf(auto: Automatic | null): Limit[] {
   const extra = Object.keys(auto ?? {})
-    .filter((k) => !LIMITS.some((l) => l.key === k))
+    .filter((k) => ![...LIMITS, ...S1_LIMITS].some((l) => l.key === k))
     .map((key) => ({ key, def: null, min: null, max: null }));
-  return [...LIMITS, ...extra];
+  return [...LIMITS, ...S1_LIMITS, ...extra];
 }
 
 const fmt = (n: number, lang: string) => new Intl.NumberFormat(lang).format(n);

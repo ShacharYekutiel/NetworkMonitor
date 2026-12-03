@@ -932,13 +932,17 @@
       "infra_user_sql_allowed": "התרת SQL של משתמשים",
       "templates_auto_upgrade": "עדכון אוטומטי של תבניות משויכות",
       "infra_auth_backoff_enabled": "השהיה אחרי כישלון התחברות",
-      "infra_unknown_on_collection_failure": "„לא ידוע” כשהאיסוף נכשל"
+      "infra_unknown_on_collection_failure": "„לא ידוע” כשהאיסוף נכשל",
+      "infra_maintenance_follows_host": "מעקב אחרי מצב תחזוקה של שרת מארח",
+      "infra_vsphere_block_excess_privileges": "חסימת חשבונות vCenter עם הרשאות יתר"
     },
     "desc": {
       "infra_user_sql_allowed": "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד.",
       "templates_auto_upgrade": "כשגרסה חדשה של תבנית משויכת רק מוסיפה (שאילתות, חיישנים, טבלאות), היא מוחלת בלי לשאול. עדכונים שמשנים או מסירים משהו עדיין ממתינים לאישורך.",
       "infra_auth_backoff_enabled": "אחרי כישלון התחברות להתקן, הניסיון הבא מתעכב יותר ויותר, כדי שהניטור לעולם לא ינעל חשבון.",
-      "infra_unknown_on_collection_failure": "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים) במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת."
+      "infra_unknown_on_collection_failure": "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים) במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת.",
+      "infra_maintenance_follows_host": "שרת ESXi במצב תחזוקה פותח חלון תחזוקה לשרת ולמכונות הווירטואליות שלו, כך שהם לא מתריעים.",
+      "infra_vsphere_block_excess_privileges": "חשבון עם יותר מהרשאות קריאה לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד."
     }
   },
   "limits": {
@@ -979,7 +983,23 @@
       "infra_lag_warning_s": "עיכוב שנחשב לירידה בביצועים",
       "infra_lag_critical_s": "עיכוב שנחשב לעומס יתר",
       "infra_first_collection_spread_s": "פיזור האיסופים הראשונים על פני",
-      "infra_first_collection_burst": "איסופים ראשונים בבת אחת"
+      "infra_first_collection_burst": "איסופים ראשונים בבת אחת",
+      "infra_collect_threads_vsphere": "תהליכוני vSphere",
+      "infra_vsphere_update_interval_s": "מרווח עדכון מלאי vSphere",
+      "infra_vsphere_resync_interval_s": "מרווח קריאה מלאה של vSphere",
+      "infra_vsphere_perf_batch": "אצוות ביצועים של vSphere",
+      "infra_vsphere_inventory_max_objects": "אובייקטים לכל vCenter",
+      "infra_vsphere_privilege_check_interval_s": "מרווח בדיקת הרשאות חוזרת",
+      "infra_vsphere_privilege_batch": "אצוות בדיקת הרשאות",
+      "infra_vsphere_tags_interval_s": "מרווח תגיות vSphere",
+      "infra_vsphere_poweroff_lookback_s": "חיפוש לאחור בכיבוי",
+      "infra_vsphere_host_device_cap": "התקני שרת מארח לכל vCenter",
+      "infra_vm_autopromote_cap": "התקני מכונה לכל vCenter מכללים",
+      "infra_inventory_removed_retention_days": "שמירת אובייקטים שהוסרו (ימים)",
+      "infra_object_change_debounce_s": "השהיית שינוי אובייקט",
+      "infra_support_end_notice_days": "הודעה לפני סוף תמיכה (ימים)",
+      "infra_object_picker_max": "שורות בבורר",
+      "infra_maintenance_follow_horizon_s": "אופק מעקב תחזוקת שרת מארח"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1001,7 +1021,23 @@
       "infra_lag_warning_s": "עיכוב (אחוזון 95) שבו הניטור נחשב לירידה בביצועים.",
       "infra_lag_critical_s": "עיכוב (אחוזון 95) שבו הניטור נחשב לעומס יתר; גבוה מערך הירידה בביצועים.",
       "infra_first_collection_spread_s": "אחרי הפעלה, או כשמשייכים התקנים רבים בבת אחת, האיסופים הראשונים שלהם מפוזרים על פני הזמן הזה (כל אחד עדיין בתוך המרווח שלו), כדי לא להציף את מסד הנתונים ואת המסכים הפתוחים. 0 = כולם בבת אחת.",
-      "infra_first_collection_burst": "כמה איסופים ראשונים שיוך או חידוש יכולים להתחיל בבת אחת בתוך הזמן הזה, לפני שהבאים מפוזרים. שיוך בודד מתבצע מיד."
+      "infra_first_collection_burst": "כמה איסופים ראשונים שיוך או חידוש יכולים להתחיל בבת אחת בתוך הזמן הזה, לפני שהבאים מפוזרים. שיוך בודד מתבצע מיד.",
+      "infra_collect_threads_vsphere": "תהליכונים שמריצים קריאות vSphere. כל vCenter משתמש בהפעלה אחת, ולכן יותר תהליכונים עוזרים רק כשיש הרבה שרתי vCenter.",
+      "infra_vsphere_update_interval_s": "באיזו תדירות כל vCenter נשאל על שינויים במלאי; כל קריאה מחזירה רק את מה שהשתנה.",
+      "infra_vsphere_resync_interval_s": "קריאה מלאה של המלאי, הגנה מפני שינוי שהוחמץ.",
+      "infra_vsphere_perf_batch": "ישויות בכל קריאת ביצועים; מגן על vCenter מקריאות גדולות מאוד.",
+      "infra_vsphere_inventory_max_objects": "אובייקטים ש-vCenter אחד רשאי לדווח לפני שהאיסוף נעצר עם „מלאי גדול מדי” (כל אובייקט תופס כ-2 KiB זיכרון).",
+      "infra_vsphere_privilege_check_interval_s": "באיזו תדירות הרשאות החשבון נבדקות שוב.",
+      "infra_vsphere_privilege_batch": "ישויות בכל קריאת בדיקת הרשאות.",
+      "infra_vsphere_tags_interval_s": "באיזו תדירות נקראות תגיות vSphere (לכללי הפיכה להתקן ולרשימת המכונות).",
+      "infra_vsphere_poweroff_lookback_s": "כמה רחוק לאחור מחפשים משימות ואירועים כדי להסביר כיבוי.",
+      "infra_vsphere_host_device_cap": "שיוך שגוי לא אמור ליצור הצפה של התקנים.",
+      "infra_vm_autopromote_cap": "כלל שגוי לא אמור ליצור אלפי התקנים.",
+      "infra_inventory_removed_retention_days": "כמה זמן אובייקט שנמחק ב-vCenter נשאר גלוי כ„כבר לא קיים”.",
+      "infra_object_change_debounce_s": "שינוי של אובייקט במלאי נרשם כאירוע רק כשהוא נמשך זמן זה.",
+      "infra_support_end_notice_days": "זמן לתכנן שדרוג לפני שגרסה יוצאת מתמיכת היצרן; 0 = בלי הודעה.",
+      "infra_object_picker_max": "שורות שבורר שרת מארח או אשכול מציג בכל הקשה; ההקלדה מצמצמת את הרשימה, רשימה ארוכה רק מאטה את המסך.",
+      "infra_maintenance_follow_horizon_s": "חלון תחזוקה של שרת מארח מסתיים מעצמו זמן זה אחרי ש-NetworkMonitor שמע לאחרונה מ-vCenter."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -1379,6 +1415,18 @@
       "pause": "השהיה",
       "paused": "ההתקן הושהה.",
       "delete": "מחיקה…"
+    },
+    "dep": {
+      "mode": "תשתית: כל מכונה וירטואלית תלויה בשרת המארח הנוכחי שלה",
+      "hint": "מכונה וירטואלית מ-vCenter תלויה בשרת ה-ESXi שהיא רצה עליו עכשיו; אחרי vMotion משמש השרת החדש. להתקן שאינו מכונה כזו אין הורה.",
+      "effective": "השרת המארח הנוכחי מ-vCenter",
+      "offNote": "(הווירטואליזציה כבויה: נחשב כאין הורה)"
+    },
+    "mw": {
+      "label": "נפתח על ידי מעקב התחזוקה של VMware",
+      "noEdit": "נפתח אוטומטית כל עוד השרת המארח במצב תחזוקה: אי אפשר לערוך אותו.",
+      "deleteTitle": "סיום מוקדם של חלון התחזוקה",
+      "deleteBody": "החלון „{{name}}” מסתיים עכשיו. הוא לא ייפתח שוב בתקופת התחזוקה הזו של השרת המארח; בפעם הבאה שהשרת ייכנס למצב תחזוקה ייפתח חלון חדש."
     }
   }
 }

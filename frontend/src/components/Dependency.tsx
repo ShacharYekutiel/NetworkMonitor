@@ -9,6 +9,12 @@ import { useTree } from '../hooks/queries';
 import { allDevices, findGroup } from '../lib/tree';
 import { Field, FieldGroup, Input, Select } from './ui';
 import { useLocalizeMessage } from '../hooks/localize';
+import {
+  InfraEffectiveSuffix,
+  InfraModeHint,
+  InfraModeLabel,
+  useInfraDependencyMode,
+} from './infra/vsphere/InfraDependency';
 
 /** Device select from the tree; shows a search box when the list is long. */
 export function DevicePicker({
@@ -114,7 +120,14 @@ export function DependencyEditor({
     enabled: value.mode === 'device' && value.device_id !== null,
   });
   const exclude = useMemo(() => (selfDeviceId ? [selfDeviceId] : []), [selfDeviceId]);
-  const modes: DependencyInput['mode'][] = ['inherit', 'none', 'device'];
+  // [infra-S1] "Infrastructure" while infra_virtualization is ON (or already stored)
+  const infra = useInfraDependencyMode(value.mode);
+  const modes: DependencyInput['mode'][] = [
+    'inherit',
+    'none',
+    'device',
+    ...(infra ? (['infra'] as const) : []),
+  ];
   return (
     <fieldset className="min-w-0 rounded-lg border border-line px-4 py-3.5">
       <legend className="px-1 text-xs font-semibold text-ink-muted">{t('dependency.title')}</legend>
@@ -137,13 +150,18 @@ export function DependencyEditor({
                   })
                 }
               />
-              {m === 'inherit'
-                ? t(forGroup ? 'dependency.modes.inheritParent' : 'dependency.modes.inherit')
-                : t(`dependency.modes.${m}`)}
+              {m === 'infra' ? (
+                <InfraModeLabel />
+              ) : m === 'inherit' ? (
+                t(forGroup ? 'dependency.modes.inheritParent' : 'dependency.modes.inherit')
+              ) : (
+                t(`dependency.modes.${m}`)
+              )}
             </label>
           ))}
         </div>
       </FieldGroup>
+      {value.mode === 'infra' && <InfraModeHint />}
       {value.mode === 'device' && (
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('dependency.parentDevice')} required>
@@ -207,7 +225,9 @@ export function EffectiveDependencyText({
         {effective.device_name}
       </Link>
       {effective.sensor_name && <span className="text-ink-muted"> / {effective.sensor_name}</span>}{' '}
-      {groupName ? (
+      {effective.source === 'infra' && !groupName ? (
+        <InfraEffectiveSuffix />
+      ) : groupName ? (
         <span className="text-ink-muted">({t('dependency.fromGroup', { group: groupName })})</span>
       ) : (
         <span className="text-ink-muted">({t('dependency.fromDevice')})</span>

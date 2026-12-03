@@ -904,13 +904,17 @@
       "infra_user_sql_allowed": "Allow user SQL",
       "templates_auto_upgrade": "Update bound templates automatically",
       "infra_auth_backoff_enabled": "Pause after failed logins",
-      "infra_unknown_on_collection_failure": "“Unknown” when collection fails"
+      "infra_unknown_on_collection_failure": "“Unknown” when collection fails",
+      "infra_maintenance_follows_host": "Follow host maintenance mode",
+      "infra_vsphere_block_excess_privileges": "Block over-privileged vCenter accounts"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
       "templates_auto_upgrade": "When a newer version of a bound template only adds things (queries, sensors, tables), apply it without asking. Updates that change or remove anything still wait for you.",
       "infra_auth_backoff_enabled": "After a login to a device fails, wait longer and longer before trying again, so monitoring never locks out an account.",
-      "infra_unknown_on_collection_failure": "When collecting from a device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of “down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one grouped message."
+      "infra_unknown_on_collection_failure": "When collecting from a device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of “down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one grouped message.",
+      "infra_maintenance_follows_host": "An ESXi host in maintenance mode opens a maintenance window for the host and its VMs, so they do not alert.",
+      "infra_vsphere_block_excess_privileges": "An account with more than read rights collects nothing until an administrator accepts the risk. Off: a warning only."
     }
   },
   "limits": {
@@ -951,7 +955,23 @@
       "infra_lag_warning_s": "Delay counted as degraded",
       "infra_lag_critical_s": "Delay counted as overloaded",
       "infra_first_collection_spread_s": "First collections spread over",
-      "infra_first_collection_burst": "First collections at once"
+      "infra_first_collection_burst": "First collections at once",
+      "infra_collect_threads_vsphere": "vSphere threads",
+      "infra_vsphere_update_interval_s": "vSphere inventory update interval",
+      "infra_vsphere_resync_interval_s": "vSphere full re-read interval",
+      "infra_vsphere_perf_batch": "vSphere performance batch",
+      "infra_vsphere_inventory_max_objects": "Objects per vCenter",
+      "infra_vsphere_privilege_check_interval_s": "Privilege re-check interval",
+      "infra_vsphere_privilege_batch": "Privilege check batch",
+      "infra_vsphere_tags_interval_s": "vSphere tags interval",
+      "infra_vsphere_poweroff_lookback_s": "Power-off look-back",
+      "infra_vsphere_host_device_cap": "Host devices per vCenter",
+      "infra_vm_autopromote_cap": "VM devices per vCenter from rules",
+      "infra_inventory_removed_retention_days": "Removed objects kept (days)",
+      "infra_object_change_debounce_s": "Object change debounce",
+      "infra_support_end_notice_days": "Support-end notice (days)",
+      "infra_object_picker_max": "Picker rows",
+      "infra_maintenance_follow_horizon_s": "Host maintenance follow horizon"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -973,7 +993,23 @@
       "infra_lag_warning_s": "Delay (95th percentile) at which monitoring counts as degraded.",
       "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value.",
       "infra_first_collection_spread_s": "After a start, or when many devices are bound at once, their first collections are spread over this time (each still within its interval), so the database and open screens are not flooded. 0 = all at once.",
-      "infra_first_collection_burst": "How many first collections a bind or a resume may start at once within that time before further ones are spread. A single bind stays immediate."
+      "infra_first_collection_burst": "How many first collections a bind or a resume may start at once within that time before further ones are spread. A single bind stays immediate.",
+      "infra_collect_threads_vsphere": "Threads that run vSphere calls. Every vCenter uses one session, so more threads help only with many vCenters.",
+      "infra_vsphere_update_interval_s": "How often each vCenter is asked for inventory changes; each call returns only what changed.",
+      "infra_vsphere_resync_interval_s": "A full re-read of the inventory, a guard against a missed change.",
+      "infra_vsphere_perf_batch": "Entities per performance query call; protects vCenter from very large calls.",
+      "infra_vsphere_inventory_max_objects": "Objects one vCenter may report before collection stops with “inventory too large” (each object takes about 2 KiB of memory).",
+      "infra_vsphere_privilege_check_interval_s": "How often the account's privileges are checked again.",
+      "infra_vsphere_privilege_batch": "Entities per privilege-check call.",
+      "infra_vsphere_tags_interval_s": "How often vSphere tags are read (for promotion rules and the VM list).",
+      "infra_vsphere_poweroff_lookback_s": "How far back tasks and events are searched to explain a power-off.",
+      "infra_vsphere_host_device_cap": "A mistaken binding must not create a flood of devices.",
+      "infra_vm_autopromote_cap": "A mistaken rule must not create thousands of devices.",
+      "infra_inventory_removed_retention_days": "How long an object deleted in vCenter stays visible as “no longer exists”.",
+      "infra_object_change_debounce_s": "A change of an inventory object is recorded as an event only when it lasts this long.",
+      "infra_support_end_notice_days": "Time to plan an upgrade before a version leaves vendor support; 0 = no notice.",
+      "infra_object_picker_max": "Rows a host or cluster picker shows per keystroke; typing narrows the list, a long list would only slow the screen.",
+      "infra_maintenance_follow_horizon_s": "A host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -1346,6 +1382,18 @@
       "pause": "Pause",
       "paused": "The device is paused.",
       "delete": "Delete…"
+    },
+    "dep": {
+      "mode": "Infrastructure: each VM follows its current host",
+      "hint": "A VM from vCenter depends on the ESXi host it runs on now; after a vMotion the new host is used. A device that is not such a VM has no parent.",
+      "effective": "current host from vCenter",
+      "offNote": "(virtualization is off: treated as no parent)"
+    },
+    "mw": {
+      "label": "Opened by VMware maintenance follow",
+      "noEdit": "Opened automatically while the host is in maintenance mode: it cannot be edited.",
+      "deleteTitle": "End this maintenance window early",
+      "deleteBody": "The window “{{name}}” ends now. It will not be opened again for this maintenance period of the host; the next time the host enters maintenance mode, a new window is opened."
     }
   }
 }
