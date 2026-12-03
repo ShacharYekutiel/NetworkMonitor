@@ -5804,7 +5804,8 @@ type VsphereSource = {
   promote_cap: number;
   stale: boolean;                            // feature OFF, collection not ok, or blocked: the inventory may be old
   last_update_at: string | null;
-  collection: CollectionState };             // the (device, "vsphere") state, [infra-F0] shape; state may be "blocked"
+  collection: CollectionState | null };      // the (device, "vsphere") state, [infra-F0] shape; state may be "blocked";
+                                             // null until the first collection (e.g. right after bind)
 type HostPreviewItem = { object_id: number; ref: string; name: string; cluster: string | null;
   connection: string | null; mgmt_ip: string | null; version: string | null;
   device_id: number | null;                  // already a host device of this vCenter
@@ -5962,3 +5963,98 @@ The keys of data-model § [infra-S1] Settings keys are top-level `Settings` keys
 while the feature is OFF — the F0 rule for the admin `Settings` object); `infra_collect_threads_vsphere` is automatic
 and therefore listed in `settings_automatic` (QA's OFF golden: `NEW_SETTINGS` gains the keys and the third automatic
 entry).
+
+## [infra-S2] NetApp ONTAP
+
+Infrastructure line, slice S2: the `rest_get` kind, the `storage_api` credential kind, the `netapp_ontap` template,
+the ONTAP privilege check and vendor events. Data model: [data-model.md § [infra-S2]](data-model.md#infra-s2-netapp-ontap-infrastructure-line-slice-s2).
+Architecture: architecture.md § IT.7. Builds on § [infra-F0] (bindings, views, sets, node credentials, collection
+state) and § [infra-S1] (`PrivilegeReport`, warning marks, `Binding.support`, `Sensor.forecast`).
+
+**Feature.** Every endpoint below needs **`infra_storage`** ON; OFF → `409 feature_disabled` with `details:
+[{"feature": "infra_storage"}]`. Existing endpoints that gain [infra-S2] values keep working with the feature OFF and
+then never show them. With the feature OFF nothing new is sent on sockets. **No endpoint, frame, audit value, export
+or log line carries the storage password** (write-only `*_set` flags as F0), nor the `Authorization` header.
+
+### [infra-S2] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"storage_api"` |
+| `QueryKindInfo` (`GET /api/infra/kinds`) | the `rest_get` entry (`source: "storage_api"`, `safety_class: "R1"`, `installed: true`, field help) |
+| `Device.infra_warnings`, `TreeDevice.infra_warnings` | the S1 values may now also mark an ONTAP cluster device (same values, same rules) |
+| `PrivilegeReport` ([infra-S1]) | `method` gains `"ontap_role"`; new key **`notes: ("broad_read")[]`** — always present (`[]` for vSphere reports): information that never blocks (owner list decision 5) |
+| `BindingPreview` | **`storage: StoragePreview \| null`** — non-null for `netapp_ontap`; always present as `null` for other schema-2 templates (the always-present convention of infra types) |
+| `ServiceTemplateListItem.support_phases`, `Binding.support.phase` | phase value `"full"` (NetApp's full support; counted) |
+| `InstanceSet.last_sync_result` | key `purged: number` — present only for sets with `purge_missing` |
+| `Event.kind` | gains `"infra_vendor_event"` (event list filter value) |
+
+### [infra-S2] Types
+
+```ts
+type StorageSource = {
+  binding_id: number; device_id: number; device_name: string;
+  vendor: "netapp";
+  cluster: { name: string | null; uuid: string | null; version: string | null };
+  version_status: Binding["version_status"]; support: Binding["support"];
+  account: { scope: "cluster" | "svm" | null; svm: string | null };   // never the username or password
+  privileges: PrivilegeReport;               // [infra-S1] type; `excess` only for admins, [] for others
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;
+          digest: string | null; current: boolean };
+  counts: Record<string, number>;            // per set: nodes, aggregates, volumes, luns, disks, svms, ports, lifs, snapmirror
+  capped: string[];                          // sets whose last sync hit their cap
+  stale: boolean;                            // feature OFF, collection not ok, or blocked
+  collection: CollectionState };             // the (device, "storage_api") state; may be "blocked"
+type StoragePreview = {                      // bind dry run of netapp_ontap
+  about: { product: "ONTAP"; version: string; cluster_name: string; cluster_uuid: string } | null;   // null: no login
+  account: { scope: "cluster" | "svm" | null; svm: string | null; partial_text: L10n | null };
+  privileges: PrivilegeReport;
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean }> };
+```
+
+### [infra-S2] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `storage_api`: `{"device_id" \| "host", "port"?}` | `200 {"ok": true, "kind": "storage_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {product, version, cluster_name, cluster_uuid} \| null, "account": {scope, svm}, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 storage_api_error` with the failing step (`details[0] = {step, steps, certificate_sha256}`). Only GETs are sent; nothing is stored (a test never pins, never accepts). Below ONTAP 9.6 (no REST): `502` at step `about` with "ONTAP REST is available from 9.6" |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/storage_api` | admin | [infra-F0] shape | as F0 (`verify_tls: false` without `pinned_sha256` → `422`) |
+| `POST /api/devices/{id}/bindings` (`netapp_ontap`, `dry_run: true`) | admin | as F0 | `200 BindingPreview` with `storage: StoragePreview` (one connection, the privilege check, every query once; nothing stored; ≤ 60 s) |
+| same, `dry_run: false` | admin | F0 body + `"storage"?: {"accept_risk_digest"?: string}` | `201 Binding`; the `infra_storage_sources` row is created in the same transaction. Without a matching digest an `excess` account is bound **blocked**; a digest that is not today's → `409 privileges_changed` (`details: [{"digest"}]`), nothing created; `storage` on another template → `422` at `["body","storage"]`. Audit `binding.create` (+ `infra_storage.risk_accept`) |
+| `GET /api/infra/storage` | viewer | — | `{"items": StorageSource[]}` (bindings whose device the caller can see) |
+| `GET /api/infra/storage/{binding_id}` | viewer | — | `StorageSource`; `404` invisible; `422 not_storage_binding` for another template |
+| `POST /api/infra/storage/{binding_id}/privileges/check` | admin | — | `200 StorageSource` after a fresh check |
+| `POST /api/infra/storage/{binding_id}/privileges/accept` | admin | `{"digest": "<64 hex>", "confirm": "accept_risk"}` | `200 StorageSource`; `409 privileges_changed`; `409 conflict` when the state is not `excess`; `confirm` literal required (`422`). Collection starts at once. Audit `infra_storage.risk_accept` (entries, digest) |
+| `DELETE /api/infra/storage/{binding_id}/privileges/accept` | admin | — | `200 StorageSource` (blocked again at once while `excess` and the protection ON). Audit `infra_storage.risk_withdraw` |
+
+Views, sets, rollups, forecast, dashboards, unbind and upgrade of `netapp_ontap` bindings use the [infra-F0] /
+[infra-S1] endpoints unchanged (`GET /api/bindings/{id}/views/{view}`, `GET /api/devices/{id}/infra/sets`, …).
+
+### [infra-S2] Errors
+
+| Status | Code | When |
+|---|---|---|
+| 409 | `feature_disabled` | `infra_storage` OFF (every [infra-S2] endpoint) |
+| 409 | `privileges_changed` | an acceptance names a digest that is not the current excess set ([infra-S1] code, reused) |
+| 422 | `not_storage_binding` | a `{binding_id}` of [infra-S2] paths that is not a `netapp_ontap` binding |
+| 502 | `storage_api_error` | `storage_api` connection test failed (`message`: step and sanitised reason) |
+
+### [infra-S2] Audit actions (feature `audit`)
+
+`infra_storage.risk_accept` (binding, device, excess entries, digest), `infra_storage.risk_withdraw`; actor `system`:
+`infra_storage.blocked` / `infra_storage.unblocked` (a check changed the state; entries). Connection tests:
+`connection_profile.test` as [profiles]. Audit values never hold the password or the storage account's username (the
+credential's name is logged).
+
+### [infra-S2] WebSocket
+
+| type | data | When / who |
+|---|---|---|
+| `infra.collection` | F0 `CollectionState` (source `storage_api`; state may be `blocked`) | as F0 |
+| `config.changed` | entity `"infra_storage_source"` (`ids`: binding ids) | admins; after a check changed the state, an accept / withdraw |
+| `event.created` (existing) | `Event` of kind `infra_vendor_event` | as every event |
+
+### [infra-S2] Settings
+
+The keys of data-model § [infra-S2] Settings keys are top-level `Settings` keys (always present, at their defaults
+while the feature is OFF). None is automatic (`settings_automatic` unchanged); QA's OFF golden `NEW_SETTINGS` gains the
+six keys.

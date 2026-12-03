@@ -156,8 +156,9 @@ export type VsphereSource = {
   promote_cap: number;
   stale: boolean;
   last_update_at: string | null;
-  /** the (device, "vsphere") state, [infra-F0] shape; [infra-S1] adds the state `blocked` */
-  collection: Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' };
+  /** the (device, "vsphere") state, [infra-F0] shape; [infra-S1] adds the state `blocked`;
+   *  null until the first collection (e.g. right after bind) */
+  collection: (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;
 };
 
 export type PromoteRequest = {
