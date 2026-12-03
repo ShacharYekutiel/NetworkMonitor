@@ -464,11 +464,22 @@ export function finishText(t: TFunction, op: Operation): string {
   return t(key, { title, counters });
 }
 
+/** A number for plain text, isolated left-to-right (U+2066 … U+2069) so it reads right in Hebrew. */
+export const ltrNumber = (n: number): string => `\u2066${formatNumber(n, 0)}\u2069`;
+
 /** An error of an operations request, with the [ops] codes translated (api.md § Errors). */
 export function operationErrorMessage(t: TFunction, e: unknown): string {
   if (isApiError(e)) {
     const own = t(`operations.apiError.${e.code}`, { defaultValue: '' });
     if (own) {
+      if (e.code === 'too_many_operations') {
+        const d = e.details?.[0] as Record<string, unknown> | undefined;
+        if (d && typeof d.max === 'number' && typeof d.active === 'number')
+          return t('operations.apiError.too_many_operations_detail', {
+            active: ltrNumber(d.active),
+            max: ltrNumber(d.max),
+          });
+      }
       if (e.code === 'export_space') {
         const d = e.details?.[0] as Record<string, unknown> | undefined;
         if (d && typeof d.limit === 'string')

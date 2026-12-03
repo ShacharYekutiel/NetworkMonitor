@@ -6003,6 +6003,8 @@
       "operation_not_finished": "The file is still being prepared.",
       "export_space": "There is not enough room for exports right now.",
       "export_space_detail": "There is not enough room for exports ({{limit}}): {{used}} MB used, {{free}} MB free, limit {{max}} MB.",
+      "too_many_operations": "You already have the maximum number of active operations. Wait for one to finish or ask an administrator to raise the limit.",
+      "too_many_operations_detail": "You already have {{active}} active operations (the limit is {{max}}). Wait for one to finish or ask an administrator to raise the limit.",
       "export_expired": "The file has expired.",
       "export_missing": "The file is no longer on the server."
     },

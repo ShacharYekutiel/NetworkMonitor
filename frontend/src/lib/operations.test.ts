@@ -242,6 +242,17 @@ describe('[ops] kind registry mirror', () => {
     );
   });
 
+  it('too_many_operations in Hebrew keeps the numbers LTR', async () => {
+    await i18n.changeLanguage('he');
+    const m = operationErrorMessage(
+      t,
+      new ApiError(409, 'too_many_operations', 'x', [{ max: 1000, active: 1000 } as never]),
+    );
+    expect(m).toContain('\u20661,000\u2069');
+    expect(m).toMatch(/^כבר יש לך/);
+    await i18n.changeLanguage('en');
+  });
+
   it('the Hebrew accessible name of the contract', async () => {
     await i18n.changeLanguage('he');
     expect(
@@ -262,6 +273,17 @@ describe('[ops] kind registry mirror', () => {
         ]),
       ),
     ).toMatch(/5100 MB used, 900 MB free, limit 5120 MB/);
+    expect(
+      operationErrorMessage(
+        t,
+        new ApiError(409, 'too_many_operations', 'x', [{ max: 20, active: 20 } as never]),
+      ),
+    ).toBe(
+      'You already have \u206620\u2069 active operations (the limit is \u206620\u2069). Wait for one to finish or ask an administrator to raise the limit.',
+    );
+    expect(operationErrorMessage(t, new ApiError(409, 'too_many_operations', 'x'))).toMatch(
+      /maximum number of active operations/,
+    );
     expect(operationErrorMessage(t, new ApiError(404, 'not_found', 'x'))).toBe(
       t('errors.not_found'),
     );
