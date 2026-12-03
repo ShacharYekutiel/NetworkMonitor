@@ -1,0 +1,86 @@
+{
+ "records": [
+  {
+   "destination": {
+    "path": "svm_dr:vol_svm_dr_033",
+    "svm": {
+     "name": "svm_dr"
+    }
+   },
+   "healthy": true,
+   "lag_time": "PT2H15M",
+   "policy": {
+    "name": "MirrorAllSnapshots",
+    "type": "async"
+   },
+   "source": {
+    "path": "svm1:vol_svm1_002",
+    "svm": {
+     "name": "svm1"
+    }
+   },
+   "state": "snapmirrored",
+   "transfer": {
+    "state": "success"
+   },
+   "uuid": "dbd22bfa-063e-5585-a09c-3de7bdd27611"
+  },
+  {
+   "destination": {
+    "path": "svm_dr:vol_svm_dr_034",
+    "svm": {
+     "name": "svm_dr"
+    }
+   },
+   "healthy": true,
+   "lag_time": "PT45M",
+   "policy": {
+    "name": "MirrorAllSnapshots",
+    "type": "async"
+   },
+   "source": {
+    "path": "svm1:vol_svm1_003",
+    "svm": {
+     "name": "svm1"
+    }
+   },
+   "state": "snapmirrored",
+   "transfer": {
+    "state": "success"
+   },
+   "uuid": "7b25d85c-758a-5115-8026-d5f60579c765"
+  },
+  {
+   "destination": {
+    "path": "svm_dr:vol_svm_dr_035",
+    "svm": {
+     "name": "svm_dr"
+    }
+   },
+   "healthy": false,
+   "lag_time": "P3DT4H",
+   "policy": {
+    "name": "MirrorAllSnapshots",
+    "type": "async"
+   },
+   "source": {
+    "path": "svm2:vol_svm2_021",
+    "svm": {
+     "name": "svm2"
+    }
+   },
+   "state": "snapmirrored",
+   "transfer": {
+    "state": "failed"
+   },
+   "unhealthy_reason": [
+    {
+     "arguments": [],
+     "code": "6619546",
+     "message": "Transfer failed: destination volume is offline"
+    }
+   ],
+   "uuid": "eff89c67-c6eb-576a-9159-665137e77744"
+  }
+ ]
+}

@@ -1,0 +1,145 @@
+{
+ "records": [
+  {
+   "builtin": true,
+   "name": "admin",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "all",
+     "path": "/api"
+    }
+   ]
+  },
+  {
+   "builtin": true,
+   "name": "readonly",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "readonly",
+     "path": "/api"
+    }
+   ]
+  },
+  {
+   "builtin": true,
+   "name": "backup",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "read_create_modify",
+     "path": "/api/storage/volumes"
+    }
+   ]
+  },
+  {
+   "builtin": true,
+   "name": "none",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "none",
+     "path": "/api"
+    }
+   ]
+  },
+  {
+   "builtin": true,
+   "name": "vsadmin-readonly",
+   "owner": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "privileges": [
+    {
+     "access": "readonly",
+     "path": "/api"
+    }
+   ]
+  },
+  {
+   "builtin": true,
+   "name": "vsadmin",
+   "owner": {
+    "name": "svm1",
+    "uuid": "0b9ef9e9-eb69-5349-9bb5-8fc66097b56a"
+   },
+   "privileges": [
+    {
+     "access": "all",
+     "path": "/api"
+    }
+   ]
+  },
+  {
+   "builtin": false,
+   "name": "qa_readonly_custom",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "readonly",
+     "path": "/api/cluster"
+    },
+    {
+     "access": "readonly",
+     "path": "/api/storage"
+    },
+    {
+     "access": "readonly",
+     "path": "/api/network"
+    },
+    {
+     "access": "readonly",
+     "path": "/api/svm"
+    },
+    {
+     "access": "readonly",
+     "path": "/api/snapmirror"
+    },
+    {
+     "access": "readonly",
+     "path": "/api/support/ems"
+    },
+    {
+     "access": "none",
+     "path": "/api/security"
+    }
+   ]
+  },
+  {
+   "builtin": false,
+   "name": "qa_volumes_rw",
+   "owner": {
+    "name": "qa-cluster-01",
+    "uuid": "120a1e3f-7505-5a28-9bac-005c5403f032"
+   },
+   "privileges": [
+    {
+     "access": "readonly",
+     "path": "/api"
+    },
+    {
+     "access": "read_create_modify",
+     "path": "/api/storage/volumes",
+     "query": "-vserver svm1"
+    }
+   ]
+  }
+ ]
+}

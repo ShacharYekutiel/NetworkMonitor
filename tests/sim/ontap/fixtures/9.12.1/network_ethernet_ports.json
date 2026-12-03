@@ -1,0 +1,144 @@
+{
+ "records": [
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Data"
+   },
+   "enabled": true,
+   "mtu": 9000,
+   "name": "e0a",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "speed": 25000,
+   "state": "up",
+   "type": "physical",
+   "uuid": "fa5ef183-f923-526e-b695-3cb4fd0075c2"
+  },
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Data"
+   },
+   "enabled": true,
+   "mtu": 9000,
+   "name": "e0b",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "speed": 25000,
+   "state": "up",
+   "type": "physical",
+   "uuid": "af2dd37c-7c9f-5981-a16d-8bd204d5e971"
+  },
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Default"
+   },
+   "enabled": true,
+   "mtu": 1500,
+   "name": "e0c",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "speed": 25000,
+   "state": "up",
+   "type": "physical",
+   "uuid": "b9bebe6d-4d2b-56dc-83c0-6931495f7c94"
+  },
+  {
+   "enabled": false,
+   "mtu": 1500,
+   "name": "e0d",
+   "node": {
+    "name": "qa-cluster-01-n1",
+    "uuid": "f987c663-d1ab-5180-83bf-226b0cb0976d"
+   },
+   "speed": 25000,
+   "state": "down",
+   "type": "physical",
+   "uuid": "794471e9-a0a1-5832-bd78-186daea050aa"
+  },
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Data"
+   },
+   "enabled": true,
+   "mtu": 9000,
+   "name": "e0a",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "speed": 25000,
+   "state": "up",
+   "type": "physical",
+   "uuid": "82fa9700-003e-5a93-bdd2-0328b7c50d10"
+  },
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Data"
+   },
+   "enabled": true,
+   "mtu": 9000,
+   "name": "e0b",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "speed": 25000,
+   "state": "up",
+   "type": "physical",
+   "uuid": "a8068714-3f62-57a9-9843-78dd766126b7"
+  },
+  {
+   "broadcast_domain": {
+    "ipspace": {
+     "name": "Default"
+    },
+    "name": "Default"
+   },
+   "enabled": true,
+   "mtu": 1500,
+   "name": "e0c",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "speed": 25000,
+   "state": "down",
+   "type": "physical",
+   "uuid": "37d5fae4-693d-54e0-9048-4906b7e98ccd"
+  },
+  {
+   "enabled": false,
+   "mtu": 1500,
+   "name": "e0d",
+   "node": {
+    "name": "qa-cluster-01-n2",
+    "uuid": "b7e8e60a-70b7-56ea-84e2-ba30d778dde1"
+   },
+   "speed": 25000,
+   "state": "down",
+   "type": "physical",
+   "uuid": "0a9a6214-70ab-5988-88a5-5423ef99c886"
+  }
+ ]
+}
