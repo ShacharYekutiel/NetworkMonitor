@@ -43,6 +43,8 @@ function op(
     counters: { deleted: 10 },
     failures_total: 0,
     failures_stored: 0,
+    results_total: 0,
+    results_stored: 0,
     error_code: null,
     error: null,
     result: null,

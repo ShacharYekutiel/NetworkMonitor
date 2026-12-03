@@ -184,6 +184,10 @@ export interface Operation {
   counters: Record<string, number>;
   failures_total: number;
   failures_stored: number;
+  /** exact number of per-item results (template.apply, discovery.import; else 0) */
+  results_total: number;
+  /** how many are stored (GET …/results); <= results_total ("showing N of M") */
+  results_stored: number;
   error_code: OperationErrorCode | null;
   /** sanitized, often English device text: show with dir="auto" */
   error: string | null;
@@ -214,6 +218,31 @@ export interface OperationFailure {
   code: string;
   /** sanitized, <= 500 chars, dir="auto" */
   message: string | null;
+}
+
+/**
+ * A per-item result (api.md § [ops] Item results): template.apply (`created`, `replaced`,
+ * `removed`, `kept_important`, `skipped`) and discovery.import (`created`, `failed`,
+ * `not_started`). Other kinds have none.
+ */
+export interface OperationResultItem {
+  /** 1.. in the order written (the order the old response listed them) */
+  seq: number;
+  outcome: string;
+  item: { type: string | null; id: number | null; name: string };
+  /** e.g. a skip reason ("exists", "not_applicable", …) */
+  code: string | null;
+  /** sanitized, <= 500 chars, dir="auto" */
+  message: string | null;
+  /** only the kind's whitelisted keys; never a secret */
+  detail: Record<string, unknown>;
+}
+
+export interface OperationResultsQuery {
+  /** the kind's outcomes (sent as csv) */
+  outcome?: string[];
+  page?: number;
+  page_size?: number;
 }
 
 export type OperationsPage = Page<Operation> & { summary: OperationSummary };
@@ -279,6 +308,9 @@ export const FINISHED_PAGE_SIZE = 20;
 /** The panel's running list (one page; more running than this is unusual). */
 export const ACTIVE_PAGE_SIZE = 100;
 
+/** Page size of `opsApi.allResults` (the API's maximum page size). */
+export const RESULTS_PAGE_SIZE = 1000;
+
 const csv = (v: readonly string[] | undefined) => (v && v.length ? v.join(',') : undefined);
 
 /** Query keys (architecture § 18.8 "Live cache"); every key starts with 'operations'. */
@@ -291,6 +323,8 @@ export const qkOps = {
   detail: (id: number) => ['operations', 'detail', id] as const,
   failuresAll: (id: number) => ['operations', 'failures', id] as const,
   failures: (id: number, page: number) => ['operations', 'failures', id, page] as const,
+  resultsAll: (id: number) => ['operations', 'results', id] as const,
+  results: (id: number, q: OperationResultsQuery = {}) => ['operations', 'results', id, q] as const,
   historyAll: ['operations', 'history'] as const,
   history: (filters: OperationHistoryFilters) => ['operations', 'history', filters] as const,
   limits: ['operations', 'limits'] as const,
@@ -318,6 +352,24 @@ export const opsApi = {
   get: (id: number) => api.get<Operation>(`/operations/${id}`),
   failures: (id: number, page = 1, page_size = 100) =>
     api.get<Page<OperationFailure>>(`/operations/${id}/failures`, { page, page_size }),
+  results: (id: number, q: OperationResultsQuery = {}) =>
+    api.get<Page<OperationResultItem>>(`/operations/${id}/results`, {
+      outcome: csv(q.outcome),
+      page: q.page ?? 1,
+      page_size: q.page_size ?? 1000,
+    }),
+  /**
+   * Every stored result item (all pages of RESULTS_PAGE_SIZE, by `seq`), e.g. to rebuild the old
+   * ApplyTemplateResult / ImportResponse. Bounded by `operations_result_details_max`.
+   */
+  allResults: async (id: number, outcome?: string[]): Promise<OperationResultItem[]> => {
+    const out: OperationResultItem[] = [];
+    for (let page = 1; ; page++) {
+      const r = await opsApi.results(id, { outcome, page, page_size: RESULTS_PAGE_SIZE });
+      out.push(...r.items);
+      if (!r.items.length || out.length >= r.total) return out;
+    }
+  },
   start: (body: OperationStart) => api.post<OperationStartResult>('/operations', body),
   cancel: (id: number) => api.post<Operation>(`/operations/${id}/cancel`),
   rerun: (id: number) => api.post<{ operation: Operation }>(`/operations/${id}/rerun`),
