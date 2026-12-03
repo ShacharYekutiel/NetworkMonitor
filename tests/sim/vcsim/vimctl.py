@@ -3,7 +3,7 @@
 
     vimctl.py READY_JSON ACTION NAME [TARGET] [--user U --password P]
 
-ACTION: poweroff | poweron | maint-enter | maint-exit (NAME = host) | migrate (NAME = VM, TARGET = host)
+ACTION: poweroff | poweron | destroy | maint-enter | maint-exit (NAME = host) | migrate (NAME = VM, TARGET = host)
 | list (prints {"vms": {name: {power, host}}, "hosts": {name: maintenance}}).
 Connects straight to vcsim (`vcsim_url` of the READY JSON, not the privilege shim), verifying with the
 test CA. Login: --user / --password, else the test-only constants of credentials.py. Prints one JSON
@@ -26,7 +26,7 @@ from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # no
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("ready")
-    ap.add_argument("action", choices=["poweroff", "poweron", "maint-enter", "maint-exit", "migrate", "list"])
+    ap.add_argument("action", choices=["poweroff", "poweron", "destroy", "maint-enter", "maint-exit", "migrate", "list"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("target", nargs="?")
     ap.add_argument("--user", default=VCSIM_TEST_ONLY_USERNAME)
@@ -68,6 +68,15 @@ def main() -> int:
         if a.action in ("poweroff", "poweron"):
             vm = find(vim.VirtualMachine, a.name)
             task = vm.PowerOffVM_Task() if a.action == "poweroff" else vm.PowerOnVM_Task()
+        elif a.action == "destroy":
+            vm = find(vim.VirtualMachine, a.name)
+            if vm.runtime.powerState == "poweredOn":
+                t = vm.PowerOffVM_Task()
+                for _ in range(200):
+                    if t.info.state in ("success", "error"):
+                        break
+                    time.sleep(0.05)
+            task = vm.Destroy_Task()
         elif a.action == "migrate":
             vm = find(vim.VirtualMachine, a.name)
             task = vm.RelocateVM_Task(spec=vim.vm.RelocateSpec(host=find(vim.HostSystem, a.target)))
