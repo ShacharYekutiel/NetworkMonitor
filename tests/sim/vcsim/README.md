@@ -200,6 +200,10 @@ when it has pyVmomi, else `$VCSIM_PYTHON`, else a skip. Product code needs no ho
   (`runtime.powerState`, as the mirror does). The saved models fix the value.
 - Reading an unset VM `snapshot` with pyVmomi's accessor raises on vcsim; through a `PropertyCollector` path it
   works.
+- **Host maintenance mode is not notified**: vcsim's `EnterMaintenanceMode_Task` / `ExitMaintenanceMode_Task` set
+  `runtime.inMaintenanceMode` without a property-collector update, so an incremental `WaitForUpdatesEx` never reports
+  it; only a full read sees it (`backend/tests/test_infra_vmware_e2e.py` lowers `infra_vsphere_resync_interval_s` for
+  that step). Power-off and `RelocateVM_Task` (vMotion) are notified normally.
 - `WaitForUpdatesEx` truncates at about 100 objects per call even with `maxObjectUpdates=1000` (820 objects → 9
   rounds), so truncation is exercised on any model above ~100 objects.
 - **9.2 model**: pyVmomi falls back to the 6.0 namespace (vcsim lists only 6.0 / 5.5 as prior versions; a real

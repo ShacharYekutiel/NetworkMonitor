@@ -48,8 +48,28 @@ class Lab:
         self.rt = rt
         self.now = [1000.0]
         self.c = InfraCollector(rt, clock=lambda: self.now[0])
+        self.ran: list[int] = []
 
-    async def start(self) -> None:
+    async def start(self, monkeypatch: pytest.MonkeyPatch | None = None) -> None:
+        if monkeypatch is not None:
+            # the vSphere session decides "update interval passed" on time.monotonic(): give it
+            # the lab clock, so one cycle (+4000 s) also brings the mirror up to date
+            import types
+
+            from netmon.infra.vsphere import session as vsession
+
+            clock = types.SimpleNamespace(
+                **{
+                    k: getattr(vsession.time, k)
+                    for k in dir(vsession.time)
+                    if not k.startswith("_")
+                }
+            )
+            clock.monotonic = lambda: self.now[0]
+            from netmon.infra.vsphere import mirror as vmirror
+
+            monkeypatch.setattr(vsession, "time", clock)
+            monkeypatch.setattr(vmirror, "time", clock)  # waiter.last_full: the same clock
         self.c.running = True
         await self.c.load_settings()
         self.c.writer.start()
@@ -61,7 +81,7 @@ class Lab:
             await self.c.idle()
             self.now[0] += 4000
             await self.c.reload()
-            await self.c.run_due()
+            self.ran.append(await self.c.run_due())
             await self.c.writer.flush()
             await self.rt.drain()
 
@@ -131,7 +151,8 @@ async def bind_vcenter(
 ) -> dict[str, Any]:
     """The vCenter service device with its vsphere credential. `host` is `localhost` (in the
     test certificate): every vcsim host reports the listen address 127.0.0.1 as its management
-    address, so a vCenter device at 127.0.0.1 would match all of them (see the xfail below)."""
+    address, so a vCenter device at 127.0.0.1 would match all of them (covered by
+    test_hosts_sharing_one_matching_device_are_ambiguous)."""
     d = await make_device(admin, name="vc-e2e", host=host, infra_kind="service")
     cred = {
         "username": vc.username,
@@ -327,7 +348,7 @@ async def test_part_a_bind_inventory_hosts_list_promote(
         await coll.end()
 
 
-# ------------------------------------------------------------------ defects found by S1-Q1
+# ------------------------------------------------------------------ defects found by S1-Q1 (fixed)
 async def test_hosts_sharing_one_matching_device_are_ambiguous(
     rt: Runtime, virt: httpx.AsyncClient, vcsim_factory: Callable[..., Any]
 ) -> None:
@@ -352,5 +373,293 @@ async def test_hosts_sharing_one_matching_device_are_ambiguous(
         gid = await default_group_id(admin)
         r = await admin.post(f"/api/infra/vsphere/{binding}/hosts/confirm", json={"group_id": gid})
         assert r.status_code == 200, r.text
+    finally:
+        await coll.end()
+
+
+# ------------------------------------------------------------------ part B
+async def setup_through_promote(
+    rt: Runtime, admin: httpx.AsyncClient, vc: Any, coll: Lab
+) -> dict[str, Any]:
+    """Part A without its assertions: bound, collected, hosts confirmed, the two cluster VMs
+    promoted. Returns binding, device ids by VM / host name."""
+    dev = (await bind_vcenter(rt, admin, vc))["device"]
+    r = await admin.post(
+        f"/api/devices/{dev}/bindings", json={"template_id": "vmware_vcenter", "dry_run": False}
+    )
+    assert r.status_code == 201, r.text
+    binding = int(r.json()["id"])
+    await coll.cycle(2)
+    gid = await default_group_id(admin)
+    r = await admin.post(f"/api/infra/vsphere/{binding}/hosts/confirm", json={"group_id": gid})
+    assert r.status_code == 200, r.text
+    await coll.cycle()
+    vms = {
+        r.name: int(r.id)
+        for r in await q(
+            rt,
+            "SELECT id, name FROM infra_objects WHERE binding_id = :b AND type = 'vm' "
+            "AND name LIKE 'DC0_C0_%'",
+            b=binding,
+        )
+    }
+    body = {"object_ids": sorted(vms.values()), "group_id": gid, "templates": []}
+    r = await admin.post("/api/infra/objects/promote", json={**body, "add_ping": False})
+    assert r.status_code == 201, r.text
+    await coll.cycle()
+    rows = await q(
+        rt,
+        "SELECT name, type, ref, device_id, attributes->>'host_ref' AS host_ref FROM infra_objects "
+        "WHERE binding_id = :b AND type IN ('vm', 'host') AND device_id IS NOT NULL",
+        b=binding,
+    )
+    return {"binding": binding, "vc_device": dev, "objs": {r.name: r for r in rows}}
+
+
+async def runs_on(rt: Runtime, device_id: int) -> int | None:
+    rows = await q(
+        rt,
+        "SELECT to_device_id FROM infra_relations WHERE from_device_id = :d AND kind = 'runs_on'",
+        d=device_id,
+    )
+    return int(rows[0].to_device_id) if rows else None
+
+
+async def test_part_b_poweroff_vmotion_maintenance_follow(
+    rt: Runtime,
+    virt: httpx.AsyncClient,
+    vcsim_factory: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    admin = virt
+    r = await admin.put("/api/settings", json={"infra_object_change_debounce_s": 0})
+    assert r.status_code == 200, r.text
+    vc = vcsim_factory(version="8.0.3", shim="read_only")
+    coll = Lab(rt)
+    await coll.start(monkeypatch)
+    si = await asyncio.to_thread(vim_si, vc)
+    try:
+        lab = await setup_through_promote(rt, admin, vc, coll)
+        objs = lab["objs"]
+        vm_names = sorted(n for n, o in objs.items() if o.type == "vm")
+        assert len(vm_names) == 2, objs
+        hosts_by_ref = {o.ref: o for o in objs.values() if o.type == "host"}
+        v1, v2 = (objs[n] for n in vm_names)
+
+        # 1. power-off by a vCenter user: power off, classified `user`, the event names the user
+        def power_off() -> None:
+            wait_task(vim_obj(si, "vm", v1.name).PowerOffVM_Task())
+
+        await asyncio.to_thread(power_off)
+        await coll.cycle()
+        a = (
+            await q(
+                rt,
+                "SELECT attributes FROM infra_objects WHERE device_id = :d",
+                d=v1.device_id,
+            )
+        )[0].attributes
+        assert a.get("power") == "off", a
+        msgs = [
+            r.message
+            for r in await q(
+                rt, "SELECT message FROM events WHERE kind = 'infra_object_change' ORDER BY id"
+            )
+        ]
+        assert any(
+            v1.name in m and f"powered off by {VCSIM_TEST_ONLY_USERNAME}" in m for m in msgs
+        ), msgs
+        _pending(
+            "S1-11 condition sensor `power_off_unexpected` (expected: not flagged, powered off "
+            "by a user)"
+        )
+
+        # 2. vMotion: v2 moves to another cluster host → runs_on follows without user action
+        old_host = v2.host_ref
+        new_ref = next(
+            ref
+            for ref, h in hosts_by_ref.items()
+            if ref != old_host and h.name.startswith("DC0_C0_")
+        )
+
+        def vmotion() -> None:
+            from pyVmomi import vim
+
+            vm = vim_obj(si, "vm", v2.name)
+            target = vim_obj(si, "host", hosts_by_ref[new_ref].name)
+            wait_task(vm.RelocateVM_Task(spec=vim.vm.RelocateSpec(host=target)))
+
+        await asyncio.to_thread(vmotion)
+        await coll.cycle()
+        assert await runs_on(rt, v2.device_id) == hosts_by_ref[new_ref].device_id
+
+        # 3. host maintenance mode → one follow window covering the host and the VM on it
+        host = hosts_by_ref[new_ref]
+
+        def maintenance(enter: bool) -> None:
+            h = vim_obj(si, "host", host.name)
+            wait_task(
+                h.EnterMaintenanceMode_Task(timeout=0)
+                if enter
+                else h.ExitMaintenanceMode_Task(timeout=0)
+            )
+
+        # vcsim sets runtime.inMaintenanceMode without a property-collector notification (an
+        # incremental WaitForUpdatesEx never reports it; tests/sim/vcsim/README.md): from here
+        # each cycle (+4000 s) is past the shortest resync interval, i.e. a full read
+        r = await admin.put("/api/settings", json={"infra_vsphere_resync_interval_s": 3600})
+        assert r.status_code == 200, r.text
+        await coll.c.load_settings()
+        await asyncio.to_thread(maintenance, True)
+        await coll.cycle()
+        wins = await q(
+            rt,
+            "SELECT id, device_id, infra_follow, ends_at FROM maintenance_windows WHERE "
+            "infra_follow IS NOT NULL",
+        )
+        assert (
+            len(wins) == 1
+            and wins[0].device_id == host.device_id
+            and wins[0].infra_follow == "host"
+        ), wins
+        for d in (host.device_id, v2.device_id):
+            r = await admin.get(f"/api/devices/{d}")
+            assert r.json()["in_maintenance"] is True, (d, r.json().get("in_maintenance"))
+        r = await admin.get(f"/api/maintenance-windows/{wins[0].id}")
+        assert r.json().get("infra_follow") == "host"
+        await asyncio.to_thread(maintenance, False)
+        await coll.cycle()
+        end = (
+            await q(
+                rt,
+                "SELECT ends_at <= now() AS over FROM maintenance_windows WHERE id = :w",
+                w=wins[0].id,
+            )
+        )[0]
+        assert end.over, "the follow window ends when the host leaves maintenance mode"
+        r = await admin.get(f"/api/devices/{v2.device_id}")
+        assert r.json()["in_maintenance"] is False
+    finally:
+        from pyVim.connect import Disconnect
+
+        await asyncio.to_thread(Disconnect, si)
+        await coll.end()
+
+
+async def test_part_b_privilege_block_accept_withdraw(
+    rt: Runtime, virt: httpx.AsyncClient, vcsim_factory: Callable[..., Any]
+) -> None:
+    admin = virt
+    vc = vcsim_factory(version="8.0.3", shim="read_only")
+    coll = Lab(rt)
+    await coll.start()
+    try:
+        lab = await setup_through_promote(rt, admin, vc, coll)
+        b, dev = lab["binding"], lab["vc_device"]
+
+        async def source() -> Any:
+            return (
+                await q(
+                    rt,
+                    "SELECT privilege_state, privileges_digest, privileges_excess, "
+                    "risk_accepted_digest FROM infra_vsphere_sources WHERE binding_id = :b",
+                    b=b,
+                )
+            )[0]
+
+        async def state() -> str:
+            return (
+                await q(
+                    rt,
+                    "SELECT state FROM infra_collection_state WHERE device_id = :d AND source = "
+                    "'vsphere'",
+                    d=dev,
+                )
+            )[0].state
+
+        # the account gains privileges (shim `excess`): a check finds them and blocks
+        vc.shim_set_profile("excess")
+        r = await admin.post(f"/api/infra/vsphere/{b}/privileges/check")
+        assert r.status_code == 200, r.text
+        s = await source()
+        assert s.privilege_state == "excess" and s.privileges_digest, s
+        ids = sorted(e["privilege"] for e in s.privileges_excess)
+        assert ids == [
+            "Authorization.ModifyPermissions",
+            "Host.Config.Maintenance",
+            "VirtualMachine.Interact.PowerOff",
+            "VirtualMachine.Interact.PowerOn",
+        ], ids
+        await coll.cycle()
+        assert await state() == "blocked"
+        # blocked: nothing beyond login / the check / logout reaches vCenter
+        vc.shim_clear_calls()
+        await coll.cycle()
+        sent = {c["method"] for c in vc.shim_calls()} - {"GET /sdk/vimServiceVersions.xml"}
+        allowed = {
+            "RetrieveServiceContent",
+            "Login",
+            "Logout",
+            "HasPrivilegeOnEntities",
+            "Fetch",
+            "RetrievePropertiesEx",
+            "CreateContainerView",
+            "DestroyView",
+            "RetrieveProperties",
+        }
+        assert sent <= allowed, sent - allowed
+        assert "WaitForUpdatesEx" not in sent
+        # accept: a stale digest 409, the right one collects at once
+        r = await admin.post(
+            f"/api/infra/vsphere/{b}/privileges/accept",
+            json={"digest": "0" * 64, "confirm": "accept_risk"},
+        )
+        assert r.status_code == 409 and r.json()["error"]["code"] == "privileges_changed", r.text
+        r = await admin.post(
+            f"/api/infra/vsphere/{b}/privileges/accept",
+            json={"digest": s.privileges_digest, "confirm": "accept_risk"},
+        )
+        assert r.status_code == 200, r.text
+        vc.shim_clear_calls()
+        await coll.cycle(2)  # the check-only job, then the collection
+        assert await state() == "ok"
+        assert "WaitForUpdatesEx" in {c["method"] for c in vc.shim_calls()}
+        r = await admin.get(f"/api/devices/{dev}")
+        assert "excess_privileges_accepted" in (r.json().get("infra_warnings") or []), r.json().get(
+            "infra_warnings"
+        )
+        # a different (larger) set later blocks again
+        vc.shim_set_profile("excess_plus")
+        r = await admin.post(f"/api/infra/vsphere/{b}/privileges/check")
+        assert r.status_code == 200, r.text
+        await coll.cycle()
+        assert await state() == "blocked"
+        # withdraw: blocked at once; back to read-only: collects, no mark
+        s2 = await source()
+        r = await admin.post(
+            f"/api/infra/vsphere/{b}/privileges/accept",
+            json={"digest": s2.privileges_digest, "confirm": "accept_risk"},
+        )
+        assert r.status_code == 200, r.text
+        r = await admin.delete(f"/api/infra/vsphere/{b}/privileges/accept")
+        assert r.status_code == 200, r.text
+        assert await state() == "blocked"
+        vc.shim_set_profile("read_only")
+        r = await admin.post(f"/api/infra/vsphere/{b}/privileges/check")
+        assert r.status_code == 200, r.text
+        await coll.cycle()
+        assert (await source()).privilege_state == "read_only"
+        assert await state() == "ok"
+        r = await admin.get(f"/api/devices/{dev}")
+        assert not r.json().get("infra_warnings"), r.json().get("infra_warnings")
+        audit = [
+            r.action
+            for r in await q(
+                rt, "SELECT action FROM audit_log WHERE action LIKE 'infra_vsphere.%' ORDER BY id"
+            )
+        ]
+        assert (
+            audit.count("infra_vsphere.risk_accept") == 2 and "infra_vsphere.risk_withdraw" in audit
+        ), audit
     finally:
         await coll.end()
