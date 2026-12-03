@@ -116,6 +116,8 @@ function viewPrefError(v: unknown): string | null {
     tag: (x) => typeof x === 'string' && x.length <= 128,
   };
   for (const [k, x] of Object.entries(f)) if (!types[k]?.(x)) return `filters.${k}`;
+  // S1-07b (757eafa): a host / cluster ref only together with its vCenter
+  if (('host' in f || 'cluster' in f) && !('source' in f)) return 'filters.host needs source';
   if (
     v.hidden !== undefined &&
     !(Array.isArray(v.hidden) && v.hidden.every((c) => typeof c === 'string'))
@@ -469,7 +471,11 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     // the chosen host shows by name (from the rows), not by ref
     await waitFor(() => expect(host).toHaveValue('esx1.lab.test'));
     await waitFor(() =>
-      expect((prefs['infra.vms.view'] as { filters: object }).filters).toEqual({ host: 'host-1' }),
+      // the picked host's vCenter becomes the source (a ref is only meaningful within one vCenter)
+      expect((prefs['infra.vms.view'] as { filters: object }).filters).toEqual({
+        source: 7,
+        host: 'host-1',
+      }),
     );
     fireEvent.click(screen.getByTestId('vm-filter-host-clear'));
     await waitFor(() => expect(lastVmQuery(calls).get('host')).toBeNull());
@@ -527,6 +533,21 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     expect(q.get('binding_id')).toBe('7');
     expect(q.get('host')).toBe('host-3');
     expect(prefs['infra.vms.view']).toBeUndefined();
+  });
+
+  it('a host from the address without a source applies to the visit but is never stored', async () => {
+    const { calls, prefs } = mock({ pages: { '': mkPage(sample()) } });
+    renderPage('/infra/vms?host=host-3&cluster=domain-c1');
+    await screen.findByTestId('vm-table');
+    expect(vmCalls(calls)[0].get('host')).toBe('host-3');
+    fireEvent.change(screen.getByTestId('vm-filter-condition'), { target: { value: 'any' } });
+    await waitFor(() => expect(lastVmQuery(calls).get('condition')).toBe('any'));
+    expect(lastVmQuery(calls).get('host')).toBe('host-3');
+    await waitFor(() => expect(prefs['infra.vms.view']).toEqual({ filters: { condition: 'any' } }));
+    // no preference request was refused
+    expect(calls.some((c) => c.method === 'PATCH' && JSON.stringify(c.body).includes('host'))).toBe(
+      false,
+    );
   });
 
   it('a column turned off in the Columns menu is hidden and kept in infra.vms.view', async () => {

@@ -128,6 +128,16 @@ describe('[infra-S1] infra.vms.view', () => {
     ).toEqual({ filters: { removed: 'include' } });
   });
 
+  it('host / cluster are stored and read only together with a source', () => {
+    const f = { ...EMPTY_FILTERS, host: 'host-1', cluster: 'c-1' };
+    expect(storedView({ ...DEFAULT_VIEW, filters: f })).toBeNull();
+    expect(storedView({ ...DEFAULT_VIEW, filters: { ...f, source: 7 } })).toEqual({
+      filters: { source: 7, host: 'host-1', cluster: 'c-1' },
+    });
+    expect(normalizeView({ filters: { host: 'host-1' } })!.filters.host).toBeNull();
+    expect(normalizeView({ filters: { source: 7, host: 'host-1' } })!.filters.host).toBe('host-1');
+  });
+
   it('reads malformed or unknown values as the defaults', () => {
     expect(normalizeView('x')).toBeUndefined();
     expect(

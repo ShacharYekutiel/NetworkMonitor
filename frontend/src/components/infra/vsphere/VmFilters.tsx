@@ -53,7 +53,8 @@ function RefPicker({
   multi: boolean;
   value: string | null;
   name: string | null;
-  onChange: (v: string | null) => void;
+  /** the chosen ref and the vCenter binding it belongs to (null = cleared) */
+  onChange: (v: string | null, bindingId?: number) => void;
 }) {
   const ti = useInfraT();
   const [draft, setDraft] = useState('');
@@ -81,9 +82,9 @@ function RefPicker({
   const id = `vm-filter-${kind}`;
   const listId = `${id}-list`;
   const shownName = value ? (name ?? (picked?.ref === value ? picked.name : null) ?? value) : '';
-  const choose = (o: { ref: string; name: string }) => {
+  const choose = (o: { ref: string; name: string; binding_id: number }) => {
     setPicked(o);
-    onChange(o.ref);
+    onChange(o.ref, o.binding_id);
     setDraft('');
     setOpen(false);
   };
@@ -273,6 +274,15 @@ export function VmFilterBar({
     filters.tag !== '' ||
     filters.status !== null;
   const [more, setMore] = useState(moreUsed);
+  // a host / cluster belongs to one vCenter: picking one also chooses its vCenter (when none is)
+  const pickRef = (k: 'host' | 'cluster', v: string | null, bindingId?: number) =>
+    onChange({
+      ...filters,
+      [k]: v,
+      ...(v !== null && filters.source === null && bindingId !== undefined
+        ? { source: bindingId }
+        : {}),
+    });
   const [open, setOpen] = useState(false);
   const condCount = (id: string) => facets?.condition?.[id];
   const active = activeFilterCount(filters);
@@ -464,7 +474,7 @@ export function VmFilterBar({
                 multi={sources.length > 1}
                 value={filters.host}
                 name={names?.host ?? null}
-                onChange={(v) => set('host', v)}
+                onChange={(v, b) => pickRef('host', v, b)}
               />
               <RefPicker
                 className={label}
@@ -473,7 +483,7 @@ export function VmFilterBar({
                 multi={sources.length > 1}
                 value={filters.cluster}
                 name={names?.cluster ?? null}
-                onChange={(v) => set('cluster', v)}
+                onChange={(v, b) => pickRef('cluster', v, b)}
               />
               <label className={label} htmlFor="vm-filter-folder">
                 {ti('s1.f.folder')}

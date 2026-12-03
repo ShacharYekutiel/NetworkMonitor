@@ -158,8 +158,9 @@ export function normalizeView(raw: unknown): VmView | undefined {
     filters: {
       source,
       power,
-      host: ref(f.host),
-      cluster: ref(f.cluster),
+      // a host / cluster ref is meaningful only within one vCenter (S1-07b refuses it without `source`)
+      host: source !== null ? ref(f.host) : null,
+      cluster: source !== null ? ref(f.cluster) : null,
       folder: text(f.folder, MAX_FOLDER),
       tag: text(f.tag, MAX_TAG),
       condition,
@@ -181,8 +182,10 @@ export function storedView(v: VmView): Record<string, unknown> | null {
   if (v.filters.promoted !== null) filters.promoted = v.filters.promoted;
   if (v.filters.status !== null) filters.status = v.filters.status;
   if (v.filters.removed !== 'hide') filters.removed = v.filters.removed;
-  if (v.filters.host) filters.host = v.filters.host;
-  if (v.filters.cluster) filters.cluster = v.filters.cluster;
+  // host / cluster only together with the vCenter they belong to (S1-07b: 422 otherwise); without a
+  // source (e.g. `?host=` in the address) they apply to this visit only
+  if (v.filters.source !== null && v.filters.host) filters.host = v.filters.host;
+  if (v.filters.source !== null && v.filters.cluster) filters.cluster = v.filters.cluster;
   const folder = v.filters.folder.trim().slice(0, MAX_FOLDER);
   if (folder) filters.folder = folder;
   const tag = v.filters.tag.trim().slice(0, MAX_TAG);
