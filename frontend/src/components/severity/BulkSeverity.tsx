@@ -107,7 +107,7 @@ export function BulkSeverityModal({
           <p className="m-0 text-xs text-ink-subtle">
             {nothing ? t('severity.bulk.pickOne') : t('severity.overrideHint')}
           </p>
-          <ErrorBox error={d.error} />
+          <ErrorBox error={d.shownError} />
         </div>
       )}
     </Modal>

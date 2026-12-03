@@ -13,10 +13,12 @@ import {
   type StartableKind,
 } from '../../api/operations';
 import { useOperation, useOperationFinished, useStartOperation } from '../../hooks/operations';
+import { operationErrorMessage } from '../../lib/operations';
 import { Button } from '../ui';
 import { OperationCounters, OperationProgress } from './OperationProgress';
 
 export function useOperationDialog(open: boolean, onFinished?: (op: Operation) => void) {
+  const { t } = useTranslation();
   const start = useStartOperation();
   const [op, setOp] = useState<Operation | null>(null);
   const requestId = useRef(newRequestId());
@@ -61,7 +63,17 @@ export function useOperationDialog(open: boolean, onFinished?: (op: Operation) =
   const live = useOperation(op?.id).data;
   const current = op && live && live.id === op.id ? live : op;
   const finished = !!current && !isActiveState(current.state);
-  return { op: current, run, finish, finished, pending: start.isPending, error: start.error };
+  // the start's refusal in words ([ops] codes such as too_many_operations / export_space included)
+  const shownError = start.error ? new Error(operationErrorMessage(t, start.error)) : null;
+  return {
+    op: current,
+    run,
+    finish,
+    finished,
+    pending: start.isPending,
+    error: start.error,
+    shownError,
+  };
 }
 
 /** The dialog body once the operation started: live progress, "Continue in background". */

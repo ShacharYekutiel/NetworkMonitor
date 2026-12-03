@@ -6295,6 +6295,10 @@
       "operations_result_details_max": {
         "label": "Result details kept per operation",
         "reason": "Per-item results kept per operation (apply template, discovery import), about 300 bytes each; an imported host with skipped sensors up to about 20 KB. 10 000 covers an apply on any switch and a large import in full; above it the count stays exact and the screen says \"showing N of M\". 0 keeps counts only."
+      },
+      "operations_active_max_per_user": {
+        "label": "Running operations per user",
+        "reason": "Most operations one user (or one API token) may have waiting or running at the same time; more are refused with a clear message until one finishes. One user cannot fill the export queue, the server memory and the export disk space so that other users are refused. One action over thousands of items is one operation, so normal work is not limited by it. 0 = no limit."
       }
     }
   }

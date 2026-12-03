@@ -183,7 +183,7 @@ function BuiltinRulesDialog({
               />
             ))}
           </div>
-          <ErrorBox error={m.error} />
+          <ErrorBox error={m.shownError} />
         </div>
       )}
     </Modal>

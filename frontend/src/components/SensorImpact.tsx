@@ -141,7 +141,7 @@ export function BulkImpactModal({
               hint={t(`impact.hint.${v}`)}
             />
           ))}
-          <ErrorBox error={d.error} />
+          <ErrorBox error={d.shownError} />
         </div>
       )}
     </Modal>

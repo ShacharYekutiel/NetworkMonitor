@@ -18,6 +18,7 @@ import type {
 } from '../../api/types';
 import { formatDuration } from '../../lib/format';
 import type { Operation } from '../../api/operations';
+import { operationErrorMessage } from '../../lib/operations';
 import {
   useOperationFailures,
   useOperationFinished,
@@ -598,7 +599,7 @@ export function ExistingProblemsDialog({
               )}
             </div>
           )}
-          {!!error && <ErrorBox error={error} />}
+          {!!error && <ErrorBox error={new Error(operationErrorMessage(t, error))} />}
         </div>
       )}
     </ModalShell>

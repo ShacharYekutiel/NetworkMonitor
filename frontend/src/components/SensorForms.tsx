@@ -433,7 +433,7 @@ function InterfacePicker({
           </tbody>
         </Table>
       </div>
-      <ErrorBox error={add.error} />
+      <ErrorBox error={add.shownError} />
       <div className="flex items-center justify-end gap-2">
         <span className="text-sm text-ink-muted">
           {t('iface.selected', { count: selected.length })}
@@ -835,7 +835,7 @@ function StoragePicker({
       )}
       {mode === 'multi' && rows.length > 0 && (
         <>
-          <ErrorBox error={add.error} />
+          <ErrorBox error={add.shownError} />
           <div className="flex flex-wrap items-center justify-end gap-2">
             <span className="me-auto text-xs text-ink-muted">{t('storage.manualHint')}</span>
             <Button

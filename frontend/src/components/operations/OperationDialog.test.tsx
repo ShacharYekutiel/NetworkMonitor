@@ -47,3 +47,39 @@ describe('[ops] useOperationDialog', () => {
     expect(ids[2]).not.toBe(ids[1]);
   });
 });
+
+describe('[ops] R5: too many active operations', () => {
+  it('the dialog shows the refusal in words', async () => {
+    mockFetch((m, url) =>
+      m === 'POST' && url === '/api/operations'
+        ? {
+            status: 409,
+            body: {
+              error: {
+                code: 'too_many_operations',
+                message: 'too many',
+                details: [{ max: 20, active: 20 }],
+              },
+            },
+          }
+        : undefined,
+    );
+    function ErrProbe() {
+      const d = useOperationDialog(true);
+      return (
+        <div>
+          <button onClick={() => d.run('sensors.bulk_delete', { sensor_ids: [1] })}>go</button>
+          <span data-testid="err">{d.shownError?.message}</span>
+        </div>
+      );
+    }
+    render(
+      <Wrap>
+        <ErrProbe />
+      </Wrap>,
+    );
+    fireEvent.click(screen.getByText('go'));
+    await waitFor(() => expect(screen.getByTestId('err').textContent).toMatch(/active operations/));
+    expect(screen.getByTestId('err').textContent).not.toBe('too many');
+  });
+});

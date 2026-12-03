@@ -475,7 +475,7 @@ export function BulkNoiseModal({
           <p className="m-0 text-xs text-ink-subtle sm:col-span-2">
             {body ? t('noiseOv.bulk.hint') : t('noiseOv.bulk.pickOne')}
           </p>
-          <ErrorBox error={d.error} />
+          <ErrorBox error={d.shownError} />
         </div>
       )}
     </Modal>

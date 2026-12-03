@@ -18,8 +18,7 @@ import {
   type Operation,
 } from '../../api/operations';
 import { useExportsModePref, useStartOperation } from '../../hooks/operations';
-import type { ExportsMode } from '../../lib/operations';
-import { errorMessage } from '../../lib/errors';
+import { operationErrorMessage, type ExportsMode } from '../../lib/operations';
 import { ChevronDownIcon, DownloadIcon } from '../icons';
 import { useToast } from '../toast';
 import { buttonClass, cx, Spinner } from '../ui';
@@ -115,7 +114,7 @@ export function ExportButton({
             onClick: () => navigate(`/operations/${r.operation.id}`),
           });
         },
-        onError: (e) => toast.push('error', exportSpaceText(t, e) ?? errorMessage(t, e)),
+        onError: (e) => toast.push('error', exportSpaceText(t, e) ?? operationErrorMessage(t, e)),
       },
     );
 

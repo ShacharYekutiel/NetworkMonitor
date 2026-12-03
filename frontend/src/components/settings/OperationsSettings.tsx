@@ -23,6 +23,7 @@ export const OPS_SETTINGS: Record<'operations' | 'large' | 'exports', OpsSetting
     { key: 'operations_frame_interval_ms', min: 100, max: 10000, def: 500 },
     { key: 'operations_failure_details_max', min: 0, max: 1000000, def: 1000 },
     { key: 'operations_result_details_max', min: 0, max: 1000000, def: 10000 },
+    { key: 'operations_active_max_per_user', min: 0, max: 100000, def: 20 },
   ],
   large: [
     { key: 'operations_sensor_batch_size', min: 10, max: 10000, def: 1000 },

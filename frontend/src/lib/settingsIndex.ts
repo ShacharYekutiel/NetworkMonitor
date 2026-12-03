@@ -38,6 +38,7 @@ const OPS_SETTINGS_KEYS = {
     'operations_frame_interval_ms',
     'operations_failure_details_max',
     'operations_result_details_max',
+    'operations_active_max_per_user',
   ],
   large: [
     'operations_sensor_batch_size',

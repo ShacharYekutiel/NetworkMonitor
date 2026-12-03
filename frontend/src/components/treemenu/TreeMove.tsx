@@ -40,6 +40,7 @@ import {
   DialogProgressFooter,
   useOperationDialog,
 } from '../operations/OperationDialog';
+import { operationErrorMessage } from '../../lib/operations';
 import { Button, cx, Input, Modal, Spinner } from '../ui';
 
 /** The drag in progress (dragged in this window; other drags are ignored). */
@@ -108,6 +109,9 @@ function moveError(t: TFunction, e: unknown, ix: MoveIndex): string {
   }
   if (isApiError(e) && e.code === 'validation_error')
     return `${t('treeMove.errors.changed')} ${errorMessage(t, e)}`;
+  // [ops] the operation's own refusals (too_many_operations, …) in their words
+  if (isApiError(e) && t(`operations.apiError.${e.code}`, { defaultValue: '' }))
+    return operationErrorMessage(t, e);
   return errorMessage(t, e, { deviceName: (id) => ix.devices.get(id)?.device.name });
 }
 

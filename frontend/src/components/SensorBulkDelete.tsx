@@ -94,7 +94,7 @@ export function BulkDeleteModal({
               </li>
             ))}
           </ul>
-          <ErrorBox error={d.error} />
+          <ErrorBox error={d.shownError} />
         </div>
       )}
     </Modal>

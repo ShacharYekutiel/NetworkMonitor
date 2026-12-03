@@ -443,7 +443,7 @@ export function ApplyTemplateModal({
           )}
           <p className="text-xs text-ink-muted">{t('templates.applyHint')}</p>
           {apply.pending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
-          <ErrorBox error={apply.error} />
+          <ErrorBox error={apply.shownError} />
         </div>
       )}
     </Modal>

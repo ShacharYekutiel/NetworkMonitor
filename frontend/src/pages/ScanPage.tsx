@@ -1009,7 +1009,7 @@ export function ScanPage() {
             </div>
             {doImport.error ? (
               <div className="w-full space-y-1" role="alert">
-                <ErrorBox error={doImport.error} />
+                <ErrorBox error={doImport.shownError} />
               </div>
             ) : null}
           </div>

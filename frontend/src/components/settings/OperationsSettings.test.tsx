@@ -102,6 +102,7 @@ describe('[ops] operations settings tab', () => {
       operations_frame_interval_ms: 500,
       operations_failure_details_max: 1000,
       operations_result_details_max: 10000,
+      operations_active_max_per_user: 20,
     });
     expect(screen.getByTestId('range-discovery_keep_scans').textContent).toMatch(/default 200$/);
     // export disk use, with the visible "refused" reason
