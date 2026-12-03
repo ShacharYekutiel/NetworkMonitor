@@ -174,6 +174,10 @@ export type PromoteResult = {
     device_id: number | null;
     name: string;
     templates: { id: string; ok: boolean; message: string | null }[];
+    /** dry run only: a unique existing device to link instead (sent back in `link`) */
+    match?: { device_id: number; device_name: string; by: 'name' | 'address' } | null;
+    /** dry run only: several devices match, never linked automatically */
+    ambiguous?: boolean;
   }[];
   linked: { object_id: number; device_id: number }[];
   skipped: {
@@ -437,3 +441,40 @@ export const vcenterApi = {
   ) => api.patch<PromotionRule>(`${vs(b)}/promotion-rules/${id}`, body),
   deleteRule: (b: number, id: number) => api.del(`${vs(b)}/promotion-rules/${id}`),
 };
+
+// ---------------------------------------------------------------------------------------------
+// S1-F4: `Device.infra_source` / `infra_warnings` and `TreeDevice.infra_warnings` (additive keys,
+// present only when set; the shared types are not widened, as `deviceInfraKind`)
+// ---------------------------------------------------------------------------------------------
+
+export const INFRA_WARNINGS = [
+  'excess_privileges_accepted',
+  'excess_privileges',
+  'privileges_unknown',
+] as const;
+export type InfraWarning = (typeof INFRA_WARNINGS)[number];
+
+export type InfraSource = {
+  binding_id: number;
+  source_device_id: number;
+  source_name: string;
+  object_id: number;
+  type: 'vm' | 'host';
+  ref: string;
+  exists: boolean;
+  deleted_at: string | null;
+};
+
+export function infraWarningsOf(d: object | null | undefined): InfraWarning[] {
+  const w = (d as { infra_warnings?: unknown } | null | undefined)?.infra_warnings;
+  return Array.isArray(w)
+    ? w.filter((x): x is InfraWarning => (INFRA_WARNINGS as readonly unknown[]).includes(x))
+    : [];
+}
+
+export function infraSourceOf(d: object | null | undefined): InfraSource | null {
+  const s = (d as { infra_source?: unknown } | null | undefined)?.infra_source;
+  return s && typeof s === 'object' && typeof (s as InfraSource).object_id === 'number'
+    ? (s as InfraSource)
+    : null;
+}

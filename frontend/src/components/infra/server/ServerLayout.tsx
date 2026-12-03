@@ -17,6 +17,10 @@ import { BindingsTab } from '../bindings/BindingsTab';
 import { ServerStrips } from './ServerStrips';
 import { ViewsTab } from './ViewsTab';
 import { VcenterCards } from '../vsphere/VcenterCard';
+import { useQuery } from '@tanstack/react-query';
+import { endpoints, qk } from '../../../api/endpoints';
+import { InfraWarningLine } from '../vsphere/InfraWarningMark';
+import { SourceObjectStrip } from '../vsphere/SourceObjectStrip';
 
 export const SERVER_TABS = ['views', 'bindings'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
@@ -56,6 +60,8 @@ export function ServerLayout({
   const { t } = useTranslation();
   const ti = useInfraT();
   const all: string[] = [...tabs.slice(0, tabs.indexOf('sensors') + 1), ...SERVER_TABS, ...tabs.slice(tabs.indexOf('sensors') + 1)];
+  // the device page's own query (same key: from the cache)
+  const device = useQuery({ queryKey: qk.device(deviceId), queryFn: () => endpoints.device(deviceId) });
   const [saved, setSaved] = useAccountPref<string | null>(TAB_PREF, null, { normalize: normalizeServerTab });
   const current = isServerTab(tab) ? tab : fallback;
   // no `?tab=`: the remembered tab (unknown → the first tab) goes into the URL
@@ -70,6 +76,9 @@ export function ServerLayout({
   const label = (k: string) => (isServerTab(k) ? ti(`f0.tab.${k}`) : t(`devices.tab.${k}`));
   return (
     <>
+      {/* [infra-S1] the vCenter's warning mark and the source-object strip of a promoted VM / host device */}
+      {device.data && <InfraWarningLine device={device.data} />}
+      {device.data && <SourceObjectStrip device={device.data} />}
       <ServerStrips deviceId={deviceId} kind={kind} />
       {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device (nothing while the feature is OFF) */}
       {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}

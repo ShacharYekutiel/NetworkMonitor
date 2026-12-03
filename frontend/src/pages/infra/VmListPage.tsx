@@ -24,11 +24,8 @@ import { Banner, EmptyState } from '../../components/kit';
 import { ColumnsMenu, useColumnLayout } from '../../components/kitTable';
 import { ServerStackIcon } from '../../components/icons';
 import { Button, Card, ErrorBox, Loading, PageHeader, buttonClass } from '../../components/ui';
-import {
-  PromoteStub,
-  promoteTarget,
-  type PromoteTarget,
-} from '../../components/infra/vsphere/PromoteEntry';
+import { promoteTarget, type PromoteTarget } from '../../components/infra/vsphere/PromoteEntry';
+import { PromoteDialog } from '../../components/infra/vsphere/PromoteDialog';
 import { VmFilterBar } from '../../components/infra/vsphere/VmFilters';
 import { VM_COLUMN_SPECS, VmCards, VmTable } from '../../components/infra/vsphere/VmList';
 import {
@@ -388,7 +385,7 @@ export function VmListPage() {
         </Card>
       </div>
       {promote && (
-        <PromoteStub
+        <PromoteDialog
           targets={promote}
           onClose={() => setPromote(null)}
           onDone={() => {

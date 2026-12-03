@@ -1101,12 +1101,6 @@
     "selMax": "At most {{max}} virtual machines per promotion.",
     "selectLoaded": "Select every promotable row loaded",
     "selectRow": "Select {{name}}",
-    "promoteStub": {
-      "title": "Promote to device",
-      "body": "Chosen virtual machines:",
-      "next": "The group, templates and ping are chosen here once the promotion dialog is available.",
-      "close": "Close"
-    },
     "sortBy": "Sort by {{name}}",
     "selMixed": "Choose virtual machines of one vCenter per promotion.",
     "cred": {
@@ -1299,6 +1293,59 @@
         "tooMany": "At most {{max}}."
       },
       "deleteDo": "Delete"
+    },
+    "promoteDlg": {
+      "title_one": "Promote to a device",
+      "title_other": "Promote {{count}} virtual machines to devices",
+      "chosen": "Chosen virtual machines",
+      "group": "Group for the devices",
+      "chooseGroup": "Choose a group",
+      "groupRequired": "Choose the group the devices go into.",
+      "templates": "Templates to apply",
+      "templatesHint": "Applied or bound with their defaults (up to {{max}}).",
+      "ping": "Add a ping sensor",
+      "pingHint": "A VM without an IP address or host name gets no ping sensor.",
+      "preview": "Preview",
+      "promote": "Promote",
+      "previewFirst": "Preview first: it shows what will be created and linked.",
+      "create": "Will become devices",
+      "linkTo": "Link to the existing device {{name}} instead ({{by}})",
+      "by": {
+        "name": "same name",
+        "address": "same address"
+      },
+      "ambiguous": "Several existing devices match: a new device is created.",
+      "tplFail": "Template {{id}}: {{message}}",
+      "linked": "Will be linked",
+      "skipped": "Skipped",
+      "reason": {
+        "already_device": "already a device",
+        "vm_template": "a vSphere template",
+        "removed": "no longer exists in vCenter",
+        "not_found": "not found",
+        "not_promotable": "cannot be promoted"
+      },
+      "cap": "After this, {{count}} VMs of this vCenter are devices. Promotion rules stop at {{cap}}; promoting by hand is not limited.",
+      "done": "{{created}} devices created, {{linked}} linked."
+    },
+    "strip": {
+      "title": "Source in vCenter",
+      "type": {
+        "vm": "Virtual machine",
+        "host": "ESXi host"
+      },
+      "source": "vCenter",
+      "power": "Power",
+      "host": "Host",
+      "tools": "Tools",
+      "gone": "The source object no longer exists in vCenter (removed {{time}}).",
+      "goneNoTime": "The source object no longer exists in vCenter.",
+      "choose": "Nothing is changed automatically. Keep the device, pause it, or delete it:",
+      "keep": "Keep",
+      "kept": "Kept. The mark stays as information.",
+      "pause": "Pause",
+      "paused": "The device is paused.",
+      "delete": "Delete…"
     }
   }
 }
