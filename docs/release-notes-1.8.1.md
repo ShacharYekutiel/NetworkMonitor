@@ -14,6 +14,12 @@ a typical installation. A restart now writes no status change for a sensor whose
 that really changed while the server was down (for example, now down) is recorded as before. A sensor the poller
 cannot reach for three of its intervals after the start still shows *unknown*.
 
+### Deleting a device while it is being checked
+
+Deleting a device or a group at the moment one of its sensors changed status could fail with a database deadlock
+(the delete answered with an error, or the check result was lost). The check now takes its database locks in the
+same order as the delete, so both complete.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at
