@@ -5177,6 +5177,15 @@ vcsim: CI only, never in the image.
    the network architect is asked to confirm the additive column and the coverage rule (alternative considered: an
    in-memory coverage overlay in `MaintenanceTracker` — rejected because reports and the timeline read the stored
    windows / events).
+   **Answer (network-line lead, 2026-12-03): confirmed, with conditions:** (1) additive and NULL by default — every
+   existing network-line row, report and timeline reads exactly as before; (2) with the infra features OFF no row carries
+   it and `MaintenanceTracker` coverage is unchanged — a case in `tests/test_infra_off.py`; (3) the network-line
+   maintenance UI / API must not let a user edit a follow window into an inconsistent state — **chosen (infra lead):
+   follow windows are read-only for edit (`PATCH` → `409 infra_follow_window`, the edit form is not offered), clearly
+   labelled "Opened by VMware maintenance follow" in the list and detail, and may be ended early by delete (with a
+   confirmation that says it will not be re-opened for this maintenance period)**; (4) migration numbers stay
+   provisional, renumbered after 1.8.1 (0028–0030) and the ops line (provisional 0031) land. No other network-line
+   table changes without asking the network lead first. Affects S1-12 (backend) and S1-F6 (frontend label / read-only).
 
 #### IT.6.13 Work breakdown
 

@@ -7536,8 +7536,8 @@ window an admin created:
   NetworkMonitor stops hearing from vCenter, suppression ends on its own instead of lasting forever"), extended by the
   inventory writer at most every horizon / 4; when the host leaves maintenance mode, the host device is deleted, the
   setting or the feature goes OFF, `ends_at = now` (the window then ends through the normal evaluation, writing the
-  "ended" event). Never re-opened for the same maintenance period after a user deleted or edited it (the user's
-  choice wins; the host object's `attributes.maintenance_window_id` remembers it until the host leaves maintenance).
+  "ended" event). Never re-opened for the same maintenance period after a user deleted it (editing a follow window is refused,
+  network-line lead condition 2026-12-03; the user's choice wins; the host object's `attributes.maintenance_window_id` remembers it until the host leaves maintenance).
 - Hosts without a device (no host devices confirmed) open no window; the conditions still honour maintenance from
   the inventory (§ Inventory conditions).
 
