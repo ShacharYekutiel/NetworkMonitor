@@ -180,6 +180,20 @@ export function applyOperationMessage(qc: QueryClient, msg: OpsMessage, batch: B
       for (const [key, op] of qc.getQueriesData<Operation>({ queryKey: ['operations', 'detail'] }))
         if (op && match(op))
           qc.setQueryData<Operation>(key, { ...op, dismissed: true, seen: true });
+      // [R4] an operation the subsystem refused (discard(): the row is deleted) was running: it
+      // leaves the active list and its detail goes, so no ghost "running" card stays
+      if (msg.data.ids?.length) {
+        const ids = new Set(msg.data.ids);
+        qc.setQueryData<OperationsPage>(qkOps.active, (old) =>
+          old && Array.isArray(old.items) ? remove(old, (x) => ids.has(x.id)) : old,
+        );
+        for (const id of ids) {
+          known(qc).delete(id);
+          const d = qc.getQueryData<Operation>(qkOps.detail(id));
+          if (d && isActiveState(d.state))
+            qc.removeQueries({ queryKey: qkOps.detail(id), exact: true });
+        }
+      }
       batch.add(qkOps.historyAll);
       break;
     }

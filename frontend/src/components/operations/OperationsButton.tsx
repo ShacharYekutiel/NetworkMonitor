@@ -89,12 +89,17 @@ export function OperationsButton() {
       if (rootRef.current?.contains(el) || panelRef.current?.contains(el)) return;
       // a confirmation opened from the panel (portalled modal) is not "outside"
       if (el?.closest?.('[role="dialog"][aria-modal="true"]')) return;
+      // (the phone sheet is itself aria-modal: it was handled by the panelRef check above)
       close(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      // a dialog opened from the panel closes first
-      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      // a dialog opened from the panel closes first (the phone sheet itself is modal: not counted)
+      const panel = panelRef.current;
+      const modals = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+      );
+      if (modals.some((m) => m !== panel)) return;
       e.stopPropagation();
       close(true);
     };

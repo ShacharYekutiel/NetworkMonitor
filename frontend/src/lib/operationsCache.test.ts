@@ -226,6 +226,24 @@ describe('[ops] operations cache', () => {
     expect(qc.getQueryData<Operation>(qkOps.detail(1))!.dismissed).toBe(true);
   });
 
+  it('[R4] operation.removed of a discarded running operation leaves the active list and the detail', () => {
+    qc.setQueryData(qkOps.active, page([op(5), op(3)]));
+    applyLiveMessage(qc, upd(op(5)), batch);
+    expect(qc.getQueryData<Operation>(qkOps.detail(5))).toBeTruthy();
+    applyLiveMessage(
+      qc,
+      { type: 'operation.removed', ts: '', data: { ids: [5], finished_before: null } },
+      batch,
+    );
+    const a = qc.getQueryData<OperationsPage>(qkOps.active)!;
+    expect(a.items.map((x) => x.id)).toEqual([3]);
+    expect(a.total).toBe(1);
+    expect(qc.getQueryData(qkOps.detail(5))).toBeUndefined();
+    // a later finish frame for it is no live finish (it was forgotten)
+    applyLiveMessage(qc, upd(done(5)), batch);
+    expect(finished).toEqual([]);
+  });
+
   it('operations.seen marks rows seen (never running ones)', () => {
     qc.setQueryData(qkOps.finished(1), page([done(2), done(1)]));
     qc.setQueryData(qkOps.active, page([op(4)]));

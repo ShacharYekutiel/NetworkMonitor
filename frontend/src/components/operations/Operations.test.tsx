@@ -271,6 +271,19 @@ describe('[ops] panel', () => {
     );
   });
 
+  it('phone: the modal sheet closes on Escape and stays open on a click inside it', async () => {
+    viewport(390);
+    mount(<OperationsButton />, { finished: [op(4)] });
+    const btn = await screen.findByTestId('ops-button');
+    fireEvent.click(btn);
+    const sheet = await screen.findByRole('dialog', { name: 'My operations' });
+    fireEvent.mouseDown(await within(sheet).findByTestId('op-card'));
+    expect(screen.getByRole('dialog')).toBe(sheet);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(btn).toHaveFocus();
+  });
+
   it('phone: a sheet with a close button and the focus trapped', async () => {
     viewport(390);
     mount(<OperationsButton />, { finished: [op(4)] });
@@ -278,6 +291,7 @@ describe('[ops] panel', () => {
     fireEvent.click(btn);
     const sheet = await screen.findByRole('dialog', { name: 'My operations' });
     expect(sheet).toHaveAttribute('data-mode', 'sheet');
+    expect(sheet).toHaveAttribute('aria-modal', 'true');
     await within(sheet).findByTestId('op-card');
     const close = within(sheet).getByTestId('op-close');
     const showAll = within(sheet).getByTestId('op-show-all');
