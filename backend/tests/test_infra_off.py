@@ -187,6 +187,14 @@ OFF_ENDPOINTS = (
     ("POST", "/api/dashboards/data-preview", "dashboards"),
     ("GET", "/api/teams", "user_teams"),
     ("GET", "/api/infra/kinds", None),  # None: any infra area feature
+    # [infra-S2] api.md § [infra-S2] Endpoints: every one 409 while infra_storage is OFF
+    ("GET", "/api/infra/storage", "infra_storage"),
+    ("GET", "/api/infra/storage/1", "infra_storage"),
+    ("POST", "/api/infra/storage/1/privileges/check", "infra_storage"),
+    ("POST", "/api/infra/storage/1/privileges/accept", "infra_storage"),
+    ("DELETE", "/api/infra/storage/1/privileges/accept", "infra_storage"),
+    ("PUT", "/api/devices/1/node-credentials/storage_api", "infra_storage"),
+    ("PUT", "/api/groups/1/node-credentials/storage_api", "infra_storage"),
 )
 
 
@@ -455,9 +463,9 @@ def _route_exists(app: Any, method: str, path: str) -> bool:
             inner = getattr(route, "original_router", None)
             if inner is not None and walk(inner.routes):
                 return True
-            if getattr(route, "path", None) == path and method in (
-                getattr(route, "methods", None) or ()
-            ):
+            rx = getattr(route, "path_regex", None)  # `{id}` patterns too ([infra-S2] paths)
+            matches = rx.match(path) if rx is not None else getattr(route, "path", None) == path
+            if matches and method in (getattr(route, "methods", None) or ()):
                 return True
         return False
 
@@ -544,7 +552,7 @@ async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
     route lands it is today's 404 (405 when a sibling pattern matches). `GET /api/teams/mine` is
     the documented exception: 200 []."""
     for method, path, feature in OFF_ENDPOINTS:
-        r = await admin.request(method, path, json={} if method == "POST" else None)
+        r = await admin.request(method, path, json={} if method in ("POST", "PUT") else None)
         if not _route_exists(app, method, path):
             # not built yet: today's answer (404; 405 where a sibling path pattern matches)
             assert r.status_code in (404, 405), (path, r.status_code, r.text)
@@ -605,6 +613,77 @@ async def test_infra_s1_network_paths_off(admin: httpx.AsyncClient) -> None:
     r = await admin.patch(f"/api/devices/{d['id']}", json={"dependency": {"mode": "none"}})
     assert r.status_code == 200 and r.json()["dependency"]["mode"] == "none"
     await admin.delete(f"/api/devices/{d['id']}")
+
+
+# [infra-S2] data-model § [infra-S2] "OFF is today"
+STORAGE_PROFILE = {
+    "kind": "storage_api",
+    "name": "off-ontap",
+    "credentials": {"auth": "basic", "username": "off-user", "password": "off-secret-1"},
+}
+
+
+async def test_infra_s2_storage_off(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    """[infra-S2] infra_storage OFF — also while another infra area is ON: every [infra-S2]
+    endpoint answers 409 feature_disabled (infra_storage), the storage_api credential kind too
+    while every infra area is OFF (with another area ON: the xfail test below);
+    the event list accepts the new kind value and shows nothing; no netapp_ontap template is
+    listed; nothing is stored in the new tables."""
+    for others_on in (False, True):
+        if others_on:
+            rt.features.values["infra_virtualization"] = True
+        try:
+            if not others_on:
+                # the F0 rule for node-table kinds: refused while every infra area is OFF. With
+                # another area ON a storage_api profile can be stored (as vsphere with
+                # infra_virtualization OFF); it is not used while infra_storage is OFF.
+                r = await admin.post("/api/connection-profiles", json=STORAGE_PROFILE)
+                assert r.status_code == 409, (others_on, r.status_code, r.text)
+                assert {"feature": "infra_storage"} in r.json()["error"]["details"], r.text
+                d = await make_device(admin, name="off-ontap", host="192.0.2.50")
+                r = await admin.put(
+                    f"/api/devices/{d['id']}/node-credentials/storage_api",
+                    json={"credentials": STORAGE_PROFILE["credentials"]},
+                )
+                assert r.status_code == 409, (others_on, r.status_code, r.text)
+            r = await admin.get("/api/infra/storage")
+            if r.status_code != 404:  # the route lands with S2-07
+                assert r.status_code == 409, r.text
+                assert r.json()["error"]["details"] == [{"feature": "infra_storage"}], r.text
+            r = await admin.get("/api/events", params={"kind": "infra_vendor_event"})
+            assert r.status_code == 200 and r.json()["items"] == [], r.text
+            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+            assert "netapp_ontap" not in ids, ids
+        finally:
+            rt.features.values.pop("infra_virtualization", None)
+    for table in ("infra_storage_sources", "infra_query_cursors"):
+        assert (await sql(rt, f"SELECT count(*) FROM {table}"))[0][0] == 0, table
+    q = "SELECT count(*) FROM events WHERE kind = 'infra_vendor_event'"
+    assert (await sql(rt, q))[0][0] == 0
+    n = "SELECT count(*) FROM node_credentials WHERE kind = 'storage_api'"
+    assert (await sql(rt, n))[0][0] == 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="QA defect (S2-05): PUT /api/devices/{id}/node-credentials/storage_api stores the "
+    "credential (200) while infra_storage is OFF and another infra area is ON; api.md § [infra-S2] "
+    "lists it among the endpoints that answer 409 feature_disabled (infra_storage)",
+)
+async def test_infra_s2_storage_credential_needs_infra_storage(
+    rt: Runtime, admin: httpx.AsyncClient
+) -> None:
+    rt.features.values["infra_virtualization"] = True
+    try:
+        d = await make_device(admin, name="off-ontap-virt", host="192.0.2.51")
+        r = await admin.put(
+            f"/api/devices/{d['id']}/node-credentials/storage_api",
+            json={"credentials": STORAGE_PROFILE["credentials"]},
+        )
+        assert r.status_code == 409, (r.status_code, r.text)
+        assert r.json()["error"]["details"] == [{"feature": "infra_storage"}], r.text
+    finally:
+        rt.features.values.pop("infra_virtualization", None)
 
 
 # ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)
@@ -973,7 +1052,7 @@ async def test_upgrade_from_1_8_0_changes_nothing_and_everything_new_is_off(
             assert [x["name"] for x in screens] == ["Upgrade wall"]
             strip_additive(screens[0], ADDITIVE_KIOSK_SCREEN, "KioskScreen after upgrade")
             for method, path, _feature in OFF_ENDPOINTS:
-                r = await a.request(method, path, json={} if method == "POST" else None)
+                r = await a.request(method, path, json={} if method in ("POST", "PUT") else None)
                 assert r.status_code in (
                     (409,) if _route_exists(app, method, path) else (404, 405)
                 ), (
