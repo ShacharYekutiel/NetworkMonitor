@@ -96,7 +96,8 @@ async def test_frames_go_to_the_owner_only_and_are_throttled(
         await h.finish("succeeded", counters={"deleted": 100})
         await asyncio.sleep(0.3)
         await drained(rt.hub)
-        assert theirs.sent == [] and anon.sent == []
+        for ws in (theirs, anon):  # broadcasts (status rollups) may arrive; no operation frame
+            assert not [m for m in ws.sent if m["type"].startswith("operation")]
         upd = [m for m in mine.sent if m["type"] == "operation.update"]
         # start + throttled progress (≤ 1 per 200 ms over ~1 s) + finish
         assert 2 <= len(upd) <= 2 + 8
