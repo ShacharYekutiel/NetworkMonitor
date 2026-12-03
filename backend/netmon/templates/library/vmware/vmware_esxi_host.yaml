@@ -92,7 +92,7 @@ queries:
         list: runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo
         item_fields:
           sensor: name
-          health: healthState.label
+          health: healthState.key
           sensor_type: sensorType
           reading: currentReading
           unit: baseUnits
@@ -163,7 +163,7 @@ rollups:
     list_field: label
     channels:
       - key: count
-        compute: {op: count_where, where: {field: health, op: not_in, value: [Green, green, Unknown, unknown]}}
+        compute: {op: count_where, where: {field: health, op: not_in, value: [green, unknown]}}
         warning_max: 0
 views:
   - id: hardware

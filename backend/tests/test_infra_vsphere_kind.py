@@ -383,6 +383,11 @@ DENIED = [
     "config.cryptoKeyId.providerId.monkey",
     "config.encryption.keyIds",
     "a[].passwordHash",
+    "config.key",
+    "healthState.keys",  # only the exact segment `key` after healthState
+    "healthStateX.key",
+    "sensor.healthState.key.secret",
+    "key.healthState",
 ]
 ALLOWED = [
     "runtime.powerState",
@@ -392,6 +397,9 @@ ALLOWED = [
     "config.annotations2x",  # not below `config.annotation`: a different property
     "guest.net[].ipAddress",
     "name",
+    "healthState.key",  # a health enum (lead ruling)
+    "runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo.healthState.key",
+    "HEALTHSTATE.KEY",
 ]
 
 

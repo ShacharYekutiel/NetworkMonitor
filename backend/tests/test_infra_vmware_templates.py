@@ -96,6 +96,8 @@ def test_esxi_contents() -> None:
     assert sensors["state"]["availability"] is True
     assert set(sensors) == {"state", "cpu", "memory", "disk_latency", "network"}
     assert [c["warning_max"] for c in sensors["cpu"]["channels"]] == [80]
+    hw = next(q for q in t["queries"] if q["id"] == "hardware")["variants"][0]["fields"]
+    assert hw["item_fields"]["health"] == "healthState.key"  # stable across languages
     perf = next(q for q in t["queries"] if q["id"] == "perf")
     assert [c["counter"] for c in perf["variants"][0]["fields"]["counters"]] == [
         "cpu.usage.average",

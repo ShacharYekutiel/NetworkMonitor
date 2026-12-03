@@ -51,8 +51,12 @@ VSPHERE_PROPERTIES = (
 )
 VSPHERE_DENIED_SUBSTRINGS = ("password", "secret", "key")  # in any path segment
 VSPHERE_ALLOWED_SEGMENTS = ("keyId",)
+# a `key` segment allowed only right after this one: `healthState.key` is a health enum of an
+# ElementDescription (green / yellow / red / unknown), not a secret (lead ruling, S1-06 reading 6)
+VSPHERE_ALLOWED_KEY_AFTER = ("healthState",)
 _VSPHERE_DENIED = tuple(p.casefold() for p in VSPHERE_PROPERTIES)
 _VSPHERE_ALLOWED = frozenset(s.casefold() for s in VSPHERE_ALLOWED_SEGMENTS)
+_VSPHERE_KEY_AFTER = frozenset(s.casefold() for s in VSPHERE_ALLOWED_KEY_AFTER)
 
 # families a kind declares in its registry entry (`deny_checks`)
 WMI = "wmi_properties"
@@ -91,12 +95,16 @@ def http_header_denied(name: str) -> bool:
 def vsphere_property_denied(path: str) -> bool:
     """[infra-S1] A vSphere property path (`config.extraConfig`, `guest.net[].ipAddress`) is
     denied when it is, or lies below, a listed path, or when one of its segments contains
-    `password`, `secret` or `key` (except the allow-listed `keyId`). Case-insensitive."""
+    `password`, `secret` or `key` (except the allow-listed `keyId`, and the exact segment `key`
+    right after `healthState`). Case-insensitive."""
     p = path.replace("[]", "").casefold()
     if any(p == d or p.startswith(d + ".") for d in _VSPHERE_DENIED):
         return True
-    for seg in p.split("."):
+    segs = p.split(".")
+    for i, seg in enumerate(segs):
         if seg in _VSPHERE_ALLOWED:
+            continue
+        if seg == "key" and i > 0 and segs[i - 1] in _VSPHERE_KEY_AFTER:
             continue
         if any(s in seg for s in VSPHERE_DENIED_SUBSTRINGS):
             return True
