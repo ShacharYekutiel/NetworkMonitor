@@ -245,6 +245,9 @@ def plan_key(plan: MovePlan) -> tuple[Any, ...]:
     return (plan.target_group_id, tuple(plan.devices), tuple(plan.groups))
 
 
+CHUNK = 1000  # [ops] moved rows per UPDATE / audit executemany
+
+
 async def apply_move(
     rt: Any,
     session: Any,
@@ -260,11 +263,14 @@ async def apply_move(
     concurrent move cannot slip a cycle past the checks). Same effect as the single edits: one
     audit row per moved item. Raises ApiError like `plan_move`; with `expect` (the plan the
     operation checked at its start) a different plan raises MoveConflict; with `op` a cancel
-    request before the commit raises MoveCancelled (the caller rolls back)."""
+    request before the commit raises MoveCancelled (the caller rolls back).
+
+    [ops] The rows move in chunks of CHUNK: one `UPDATE … WHERE id = ANY(:ids)` and one audit
+    executemany per chunk (no per-item SELECT while the lock is held). Progress is reported
+    only after the commit: before it nothing is done (all or nothing)."""
     from sqlalchemy import text
 
     from netmon.api.common import commit_or_conflict
-    from netmon.models import Device, Group
     from netmon.services import audit
     from netmon.services import dependencies as deps
     from netmon.services.status import load_inventory
@@ -283,36 +289,48 @@ async def apply_move(
         if op is not None and op.cancel_requested:
             raise MoveCancelled()
 
-    for gid, old_parent in plan.groups:
+    for i in range(0, len(plan.groups), CHUNK):
         check_cancel()
-        g = await session.get(Group, gid)
-        assert g is not None  # checked by plan_move under the lock
-        g.parent_id = target
-        await audit.record(
+        chunk = plan.groups[i : i + CHUNK]
+        await session.execute(
+            text("UPDATE groups SET parent_id = :t WHERE id = ANY(:ids)"),
+            {"t": target, "ids": [g for g, _ in chunk]},
+        )
+        await audit.record_many(
             session,
             ctx,
-            "group.move",
-            audit.entity("group", g.id, g.name),
-            {"parent_id": [old_parent, target], "parent": [gname(old_parent), gname(target)]},
+            [
+                (
+                    "group.move",
+                    audit.entity("group", gid, str(inv.groups[gid]["name"])),
+                    {
+                        "parent_id": [old_parent, target],
+                        "parent": [gname(old_parent), gname(target)],
+                    },
+                )
+                for gid, old_parent in chunk
+            ],
         )
-        if op is not None:
-            op.progress(add=1, inc={"moved_groups": 1})
-    for did, old_group in plan.devices:
+    for i in range(0, len(plan.devices), CHUNK):
         check_cancel()
-        d = await session.get(Device, did)
-        assert d is not None
         assert target is not None  # plan_move: devices always need a group
-        d.group_id = target
-        await audit.record(
+        chunk = plan.devices[i : i + CHUNK]
+        await session.execute(
+            text("UPDATE devices SET group_id = :t WHERE id = ANY(:ids)"),
+            {"t": target, "ids": [d for d, _ in chunk]},
+        )
+        await audit.record_many(
             session,
             ctx,
-            "device.move",
-            audit.entity("device", d.id, d.name, device_id=d.id),
-            {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
+            [
+                (
+                    "device.move",
+                    audit.entity("device", did, str(inv.devices[did]["name"]), device_id=did),
+                    {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
+                )
+                for did, old_group in chunk
+            ],
         )
-        if op is not None:
-            op.progress(add=1, inc={"moved_devices": 1})
-    await session.flush()
     after = await load_inventory(session)
     for gid, _old in plan.groups:  # belt and braces: the stored tree has no loop
         if gid in after.ancestors(after.groups[gid]["parent_id"] or 0):
@@ -323,6 +341,11 @@ async def apply_move(
     if op is not None:
         op.block_cancel()  # the commit starts: 409 not_cancellable from now on
     await commit_or_conflict(session)
+    if op is not None:  # done only now: the move committed
+        op.progress(
+            len(plan.devices) + len(plan.groups),
+            counters={"moved_devices": len(plan.devices), "moved_groups": len(plan.groups)},
+        )
     if rt.scheduler:
         for did, _old in plan.devices:
             await rt.scheduler.reload_device(did)

@@ -59,10 +59,12 @@ class TreeMoveHandler:
                 )
             except MoveCancelled:
                 await session.rollback()
+                handle.progress(0, counters=_none(skipped))  # rolled back: nothing is done
                 await handle.finish("cancelled", counters=_none(skipped))
                 return
             except (MoveConflict, ApiError) as exc:
                 await session.rollback()
+                handle.progress(0, counters=_none(skipped))
                 await handle.finish(
                     "failed",
                     error_code="conflict",

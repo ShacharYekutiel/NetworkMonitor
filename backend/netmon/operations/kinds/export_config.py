@@ -95,6 +95,9 @@ class ConfigZipHandler:
         names = ZipNames()
         devices = 0
         zf: zipfile.ZipFile | None = None
+        # the device filter once (a group's subtree from one inventory read), not per page
+        async with ctx.rt.sessionmaker() as session:
+            base_where, base_params = await config_zip_where(session, data.group_id)
         try:
             with writer:
                 f = writer.file
@@ -108,7 +111,7 @@ class ConfigZipHandler:
                             await handle.finish("cancelled", counters={"devices": devices})
                             return
                         async with ctx.rt.sessionmaker() as session:
-                            where, params = await config_zip_where(session, data.group_id)
+                            where, params = base_where, dict(base_params)
                             if last is not None:
                                 where += " AND (d.name, d.id) > (:ln, :li)"
                                 params.update(ln=last[0], li=last[1])
