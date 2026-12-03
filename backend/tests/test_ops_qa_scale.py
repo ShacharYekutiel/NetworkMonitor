@@ -269,3 +269,95 @@ async def test_audit_export_three_million_rows(
         f"estimate {t_est * 1000:.0f} ms, RSS peak +{(peak - rss0) // 1024} MB during the export"
     )
     assert (peak - rss0) < 150 * 1024  # bounded: the file is not built in memory
+
+
+@needs("sensors.bulk_impact")
+async def test_200_concurrent_operations_of_20_users(
+    rt: Runtime, app: Any, admin: httpx.AsyncClient, prod_intervals: None
+) -> None:
+    """20 admins start 10 bulk actions each at once: 200 operations, one batched progress UPDATE
+    per flush for all of them, frames per operation throttled, every frame to its owner only."""
+    from tests.test_ops_qa_permissions import _client, _login, _user
+
+    dev = await make_device(admin, name="sw-200", host="127.0.72.1")
+    ids = await seed_sensors(rt, dev["id"], 500)
+    await admin.put("/api/settings", json={"operations_sensor_batch_size": 10})
+    users = {}
+    for i in range(20):
+        users[f"conc{i:02d}"] = await _user(admin, f"conc{i:02d}", "admin")
+    clients = []
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=10_000_000)
+    rt.hub.listeners.append(q)
+    try:
+        for name in users:
+            c = _client(app)
+            await _login(c, name)
+            clients.append((name, c))
+        with Statements(rt, "UPDATE operations AS o", "UPDATE operations SET state") as st:
+            t0 = time.monotonic()
+
+            async def start_ten(name: str, c: httpx.AsyncClient) -> list[int]:
+                out = []
+                for k in range(10):
+                    chunk = ids[(k * 50) % 500 : (k * 50) % 500 + 50]
+                    r = await c.post(
+                        "/api/operations",
+                        json={
+                            "kind": "sensors.bulk_impact",
+                            "request_id": str(uuid.uuid4()),
+                            "params": {
+                                "sensor_ids": chunk,
+                                "impact": "warning" if k % 2 else "none",
+                            },
+                        },
+                    )
+                    assert r.status_code == 202, r.text
+                    out.append(r.json()["operation"]["id"])
+                return out
+
+            started = await asyncio.gather(*(start_ten(n, c) for n, c in clients))
+            owner = {
+                op: users[n] for (n, _), ops in zip(clients, started, strict=True) for op in ops
+            }
+            end = time.monotonic() + 300
+            while True:  # every finish written (the rows, not the in-memory handles)
+                async with rt.sessionmaker() as s:
+                    left = (
+                        await s.execute(
+                            text("SELECT count(*) FROM operations WHERE finished_at IS NULL")
+                        )
+                    ).scalar()
+                if not left or time.monotonic() > end:
+                    break
+                await asyncio.sleep(0.1)  # noqa: ASYNC110 - polling the database
+            wall = time.monotonic() - t0
+        async with rt.sessionmaker() as s:
+            states = dict(
+                (
+                    await s.execute(text("SELECT state, count(*) FROM operations GROUP BY state"))
+                ).all()
+            )
+        assert states == {"succeeded": 200}, states
+        frames: dict[int, int] = {}
+        wrong = 0
+        while not q.empty():
+            m = q.get_nowait()
+            if m["type"] == "operation.update" and m["data"]["id"] in owner:
+                frames[m["data"]["id"]] = frames.get(m["data"]["id"], 0) + 1
+                wrong += m.get("user_id") != owner[m["data"]["id"]]
+        flushes = st.counts["UPDATE operations AS o"]
+        print(
+            f"\n[ops-qa-perf] 200 concurrent bulk impacts of 20 users: {wall:.1f}s wall, "
+            f"{flushes} batched progress UPDATEs, "
+            f"{st.counts['UPDATE operations SET state']} finish UPDATEs, "
+            f"{sum(frames.values())} frames (max {max(frames.values())} per operation)"
+        )
+        assert wrong == 0
+        assert st.counts["UPDATE operations SET state"] == 200
+        assert flushes <= wall / 2.0 + 3
+        assert max(frames.values()) <= wall / 0.5 + 3
+    finally:
+        rt.hub.listeners.remove(q)
+        for _, c in clients:
+            await c.aclose()
+        await admin.put("/api/settings", json={"operations_sensor_batch_size": 1000})
