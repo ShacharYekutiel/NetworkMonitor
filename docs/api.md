@@ -5910,7 +5910,8 @@ type RulePreview = { digest: string;          // the definition digest to send w
   &binding_id=…&q=…&limit=…` — `q` matches the name case-insensitively, **prefix matches first**, then other
   substring matches, each by `lower(name)`; `limit` for `type` `host` / `cluster` / `datastore` is 1 –
   `infra_object_picker_max` (setting, default **50**, range 10–1000, reason: "a picker shows a short list to choose
-  from; typing narrows it — a long list would only slow the screen"); above it → `422`. Removed objects are excluded
+  from; typing narrows it — a long list would only slow the screen"); a larger `limit` is **clamped** to the
+  setting, not refused (the UI cannot read an admin setting; lead ruling on S1-F1b, 2026-12-03); `limit` < 1 → `422`. Removed objects are excluded
   unless `removed` says otherwise; `facets` is ignored. The answer is the ordinary `ObjectPage` (`next_cursor` may be
   used, but pickers type instead of paging). The VM list's `limit` range (25–500) applies to `type=vm` only.
 
