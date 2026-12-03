@@ -1122,6 +1122,13 @@ gives: vSphere/ESXi **9.1** released 2026-05-12, end of general support 2028-08-
 and 9.1 as vendor-supported and 7.0 as best effort with its own variants (still widely deployed); 6.7 best effort.
 8-only and 9-only properties are always behind a variant. Status **unverified at the vendor**.
 
+**vCenter's own alarms — decision (owner, 2026-12-03, S1 decision 5):** triggered vCenter alarms feed one rollup
+sensor on the vCenter service device that **alerts**, except alarms that duplicate our own sensors (datastore usage,
+host connection / power, hardware health, host and VM CPU / memory), which are **excluded by default** through an
+editable exclude list on the binding; every triggered alarm (excluded or not) is always shown in the "alarms" view
+and on the dashboard. One problem → one alert. The built-in alarm identifiers used for the default exclude list are
+**unverified** (taken from vcsim and VMware documentation; checked at the owner's 7.0.3 test stop).
+
 #### 4.7.2 NetApp ONTAP
 
 ONTAP REST (`/api/...`; REST exists from ONTAP 9.6 per NetApp's per-version REST reference sites, which start at
