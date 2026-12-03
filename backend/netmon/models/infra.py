@@ -30,7 +30,7 @@ from netmon.models.base import Base, TimestampMixin
 
 INFRA_KINDS = ("server", "hypervisor", "vm", "storage", "bmc", "service")
 VERSION_STATUSES = ("supported", "best_effort", "newer", "unknown")
-COLLECTION_STATES = ("ok", "failed", "backoff", "disabled")
+COLLECTION_STATES = ("ok", "failed", "backoff", "disabled", "blocked")  # blocked: [infra-S1]
 
 
 class TemplateBinding(TimestampMixin, Base):
@@ -48,6 +48,9 @@ class TemplateBinding(TimestampMixin, Base):
             name="template_bindings_version_status_check",
         ),
         CheckConstraint("state IN ('active','paused')", name="template_bindings_state_check"),
+        CheckConstraint(  # [infra-S1] collection through a vCenter binding (0032)
+            "(via_binding_id IS NULL) = (object_ref IS NULL)", name="template_bindings_via_check"
+        ),
         Index("ux_template_bindings", "device_id", "template_id", "instance_key", unique=True),
         Index("ix_template_bindings_template", "template_id"),
     )
@@ -78,6 +81,11 @@ class TemplateBinding(TimestampMixin, Base):
         Text, nullable=False, default="active", server_default=text("'active'")
     )
     skipped_version: Mapped[int | None] = mapped_column(Integer)
+    # [infra-S1] (0032): a host binding whose data comes through a vCenter binding
+    via_binding_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("template_bindings.id", ondelete="CASCADE")
+    )
+    object_ref: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -190,7 +198,7 @@ class InfraCollectionState(Base):
     __tablename__ = "infra_collection_state"
     __table_args__ = (
         CheckConstraint(
-            "state IN ('ok','failed','backoff','disabled')",
+            "state IN ('ok','failed','backoff','disabled','blocked')",
             name="infra_collection_state_state_check",
         ),
         CheckConstraint("char_length(error) <= 300", name="infra_collection_state_error_check"),

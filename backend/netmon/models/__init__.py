@@ -28,6 +28,13 @@ from netmon.models.infra import (  # [infra-F0]
     NodeCredential,
     TemplateBinding,
 )
+from netmon.models.infra_vmware import (  # [infra-S1]
+    InfraInventoryCondition,
+    InfraObject,
+    InfraPromotionRule,
+    InfraRelation,
+    InfraVsphereSource,
+)
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
@@ -60,6 +67,11 @@ __all__ = [
     "InfraCredentialBackoff",
     "InfraInstance",
     "InfraInstanceSet",
+    "InfraInventoryCondition",
+    "InfraObject",
+    "InfraPromotionRule",
+    "InfraRelation",
+    "InfraVsphereSource",
     "KioskScreenDashboard",
     "MaintenanceWindow",
     "NodeCredential",
