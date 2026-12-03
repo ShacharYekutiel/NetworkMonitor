@@ -543,6 +543,12 @@ dependency (§ 7.3) and maintenance-mode follow need the host to be a device.
   "any power-off"), snapshot older than N days, VMware Tools not running, heartbeat lost, guest disk above N %
   (when guest info is available). The rollup sensor's status text names the objects; each object's row in the list
   shows its own condition state; an `infra_object_change` event is written per object state change (debounced).
+- **"Unexpected power-off" — definition (owner, 2026-12-03, S1 decision 3):** a VM that was on and is now off alerts
+  unless (a) the power-off was initiated by a vCenter user (a task / event with a user name), (b) the VM or its host
+  was in maintenance, or (c) a clean guest shutdown is recognisable (VMware Tools). When the source cannot be
+  determined, it **alerts** and the text says "power-off source unknown". A per-condition switch "alert on every
+  power-off" restores the plain behaviour. Telling the sources apart is **unverified** against vCenter: checked on
+  vcsim first and at the owner's 7.0.3 test stop; where it is not possible, every power-off is "source unknown".
 - **Deleted in vCenter ⇒ "no longer exists", not removed.** The row gets `deleted_at` and stays visible (filter
   "include removed") for `infra_inventory_removed_retention_days` (setting, default 30); a promoted device whose VM
   disappeared is marked "source object no longer exists" and is never deleted automatically (the user chooses:
