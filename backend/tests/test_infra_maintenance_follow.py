@@ -313,3 +313,120 @@ async def test_vm_report_rows_show_the_host_maintenance(
             )
         ).scalar_one()
     assert n == 1
+
+
+# ---------------------------------------------------------------- network-lead conditions
+_EVENT_COLS = (
+    "kind, message, device_id, device_name, group_id, sensor_id, sensor_name, old_status, "
+    "new_status, in_maintenance, severity, noise, incident_id, hold_reason, cause_event_id"
+)
+
+
+async def _maint_events(rt: Runtime, since_id: int) -> list[dict]:
+    async with rt.sessionmaker() as s:
+        rows = await s.execute(
+            text(
+                f"SELECT {_EVENT_COLS} FROM events WHERE kind = 'maintenance' AND id > :i "  # noqa: S608
+                "ORDER BY id"
+            ),
+            {"i": since_id},
+        )
+        return [dict(r._mapping) for r in rows]  # noqa: SLF001
+
+
+async def _last_event_id(rt: Runtime) -> int:
+    async with rt.sessionmaker() as s:
+        return int((await s.execute(text("SELECT coalesce(max(id), 0) FROM events"))).scalar_one())
+
+
+async def test_off_ordinary_windows_events_unchanged(
+    rt: Runtime, admin: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    """Network-lead condition (1): infra OFF, only ordinary windows (a `runs_on` relation in
+    the table changes nothing) → exactly the 2b-1 maintenance events: one started / ended per
+    window, scope fields as before, no device-level event for a device a window covers."""
+    assert not rt.features.enabled("infra_virtualization")
+    lab = await _lab(rt, admin)  # vc, host, vm (runs_on host), other
+    root = (await admin.get("/api/groups", params={"parent_id": "root"})).json()["items"][0]
+    t0 = clock.now()
+    mk = []
+    for name, extra in (
+        ("dev-win", {"scope": "device", "device_id": lab["host"]}),
+        ("grp-win", {"scope": "group", "group_id": root["id"]}),
+        ("glob-win", {"scope": "global"}),
+    ):
+        r = await admin.post(
+            "/api/maintenance-windows",
+            json={
+                "name": name,
+                "kind": "once",
+                "starts_at": (t0 + timedelta(minutes=1)).isoformat(),
+                "ends_at": (t0 + timedelta(minutes=5)).isoformat(),
+                **extra,
+            },
+        )
+        assert r.status_code == 201, r.text
+        mk.append(r.json()["id"])
+    start = await _last_event_id(rt)
+    clock.advance(120)
+    await rt.maintenance.evaluate()
+    assert rt.maintenance.in_maintenance(lab["vm"])  # covered by the group / global window
+    clock.advance(240)
+    await rt.maintenance.evaluate()
+    got = await _maint_events(rt, start)
+    base = {
+        "kind": "maintenance",
+        "sensor_id": None,
+        "sensor_name": None,
+        "old_status": None,
+        "new_status": None,
+        "in_maintenance": False,
+        "noise": None,
+        "incident_id": None,
+        "hold_reason": None,
+        "cause_event_id": None,
+    }
+    want = []
+    for verb in ("started", "ended"):
+        for name, fields in (
+            ("dev-win", {"device_id": lab["host"], "device_name": "esx1", "group_id": None}),
+            ("grp-win", {"device_id": None, "device_name": None, "group_id": root["id"]}),
+            ("glob-win", {"device_id": None, "device_name": None, "group_id": None}),
+        ):
+            want.append({**base, **fields, "message": f'Maintenance "{name}" {verb}'})
+    key = lambda e: (e["message"], e["device_id"] or 0, e["group_id"] or 0)  # noqa: E731
+    strip = [{k: v for k, v in e.items() if k != "severity"} for e in got]
+    assert sorted(strip, key=key) == sorted(want, key=key)
+    for wid in mk:
+        await admin.delete(f"/api/maintenance-windows/{wid}")
+
+
+async def test_runs_on_coverage_events_match_window_events(
+    rt: Runtime, virt: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    """Network-lead condition (2): the events of a device covered through `runs_on` use the
+    same kind and fields as the window's own device-scoped events (only the device differs)."""
+    lab = await _lab(rt, virt)
+    start = await _last_event_id(rt)
+    assert await _sync(rt, lab, clock.now(), True)
+    clock.advance(60)
+    assert await _sync(rt, lab, clock.now(), False)
+    clock.advance(1)
+    await rt.maintenance.evaluate()
+    got = await _maint_events(rt, start)
+    host = [e for e in got if e["device_id"] == lab["host"]]
+    vm = [e for e in got if e["device_id"] == lab["vm"]]
+    assert (
+        [e["message"] for e in host]
+        == [e["message"] for e in vm]
+        == [
+            'Maintenance "Host maintenance mode: esx1" started',
+            'Maintenance "Host maintenance mode: esx1" ended',
+        ]
+    )
+    for h, v in zip(host, vm, strict=True):
+        assert {k: x for k, x in h.items() if k not in ("device_id", "device_name")} == {
+            k: x for k, x in v.items() if k not in ("device_id", "device_name")
+        }
+        assert v["device_name"] == "web01"
+    assert {e["kind"] for e in got} == {"maintenance"}
