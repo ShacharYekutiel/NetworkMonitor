@@ -39,6 +39,13 @@ screen. The arrangement is saved only when an administrator changes it: dragging
 was dragged in, including the positions placed automatically), *Save layout*, *Arrange automatically* or *Reset*.
 Before, every administrator who opened a map with a new or unplaced device saved positions for everyone.
 
+### The report button never covers a page's buttons
+
+At the very bottom of a page the floating report button could sit on top of a button at the end of the last row,
+for example *Save* on a Settings tab. Every page now ends with free space at least as tall as the button's corner
+(also on phones, with the device's safe-area inset, in Hebrew and English), so the last buttons stay visible and
+clickable when the page is scrolled to its end.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at

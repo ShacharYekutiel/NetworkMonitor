@@ -8,7 +8,7 @@ import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } 
 import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
 import { MenuPanel } from './shell/MenuPanel';
-import { ReportButton } from './shell/ReportButton';
+import { FAB_CLEARANCE, ReportButton } from './shell/ReportButton';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
@@ -163,7 +163,9 @@ export function Layout() {
             <div
               ref={pageRef}
               className={cx(
-                'pb-16 pt-2 print:max-w-none print:p-0',
+                // [net-next] the bottom safe area keeps the last actions clear of the report button
+                FAB_CLEARANCE,
+                'pt-2 print:max-w-none print:p-0',
                 // pinned: the column fills the space next to the menu with 36px gutters (§ 6b)
                 pinned ? 'px-9' : 'mx-auto max-w-page px-6',
               )}

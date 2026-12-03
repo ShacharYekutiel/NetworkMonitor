@@ -211,3 +211,68 @@ test('not on the kiosk page and not on the sign-in page', async ({ browser }) =>
   await expect(fab(page)).toHaveCount(0);
   await ctx.close();
 });
+
+// [net-next] The button must never hide a page's primary action. Every page keeps a bottom safe area
+// at least as tall as the button's corner (Layout: FAB_CLEARANCE), so at the very end of the longest
+// Settings tab its last Save button is clickable: the element at its centre is the button itself.
+// Phone and desktop width, English (button at the right) and Hebrew (mirrored, at the left).
+// Mirrors frontend/src/lib/features.ts SETTINGS_TABS.
+const SETTINGS_TABS = [
+  'general', 'features', 'ingest', 'siem', 'ldap', 'sso', 'connectionProfiles', 'backup', 'flows',
+  'newDevices', 'reports', 'noc', 'chatAck', 'audit', 'assistant',
+];
+
+test('the Save button at the bottom of the longest Settings tab is never under the button (1280 / 390, en / he)', async ({ browser }) => {
+  for (const [lang, width] of [
+    ['en', 1280],
+    ['he', 1280],
+    ['en', 390],
+    ['he', 390],
+  ] as const) {
+    const page = await open(browser, ADMIN_U, { lang, width, path: '/settings' });
+    const save = page.getByRole('button', { name: T('common.save', {}, lang), exact: true });
+    // the longest tab with a Save button at this width
+    let longest = { tab: '', height: 0 };
+    for (const tab of SETTINGS_TABS) {
+      await page.goto(tab === 'general' ? '/settings' : `/settings?tab=${tab}`);
+      await expect(page.locator('main [role="tablist"]').first()).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      if (!(await save.count())) continue;
+      const height = await page.locator('main').evaluate((m) => m.scrollHeight);
+      if (height > longest.height) longest = { tab, height };
+    }
+    expect(longest.tab, 'a Settings tab with a Save button').not.toBe('');
+    await page.goto(longest.tab === 'general' ? '/settings' : `/settings?tab=${longest.tab}`);
+    await expect(save.first()).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    // the exact bottom edge of the page: scrolled to the end
+    await page.locator('main').evaluate((m) => m.scrollTo({ top: m.scrollHeight }));
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const last = save.last();
+    await expect(last).toBeInViewport();
+    const hit = await last.evaluate((b) => {
+      const r = b.getBoundingClientRect();
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return { onButton: !!at && (at === b || b.contains(at)), at: at ? `${at.tagName}[data-testid=${at.getAttribute('data-testid')}]` : 'null' };
+    });
+    expect(hit.onButton, `${lang} ${width}px, tab ${longest.tab}: elementFromPoint at the Save button's centre is ${hit.at}`).toBe(true);
+    // and the button's whole box stays clear of the floating button
+    const b = (await last.boundingBox())!;
+    const f = (await fab(page).boundingBox())!;
+    const overlap = b.x < f.x + f.width && f.x < b.x + b.width && b.y < f.y + f.height && f.y < b.y + b.height;
+    expect(overlap, `${lang} ${width}px, tab ${longest.tab}: Save ${JSON.stringify(b)} vs report button ${JSON.stringify(f)}`).toBe(false);
+    // the guarantee behind it, for any page action at the end of the content (not only this tab's Save,
+    // which sits in a padded card): the page column's content ends clear of the button's top edge (before
+    // the fix the column ended exactly at it, 0 px, and under it with a safe-area inset)
+    const contentBottom = await page.locator('main').evaluate((m) => {
+      const col = m.lastElementChild as HTMLElement;
+      return col.getBoundingClientRect().bottom - parseFloat(getComputedStyle(col).paddingBottom);
+    });
+    expect(f.y - contentBottom, `${lang} ${width}px: page content ends ${f.y - contentBottom}px above the report button`).toBeGreaterThanOrEqual(8);
+    // Playwright's own hit test (receives pointer events at the button), without clicking; a Save of an
+    // unchanged form is disabled, which the hit test does not care about
+    await last.hover({ trial: true, timeout: 5_000 });
+    test.info().annotations.push({ type: 'longest settings tab', description: `${lang} ${width}px: ${longest.tab} (${longest.height}px)` });
+    await page.context().close();
+  }
+});
