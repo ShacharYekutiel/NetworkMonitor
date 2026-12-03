@@ -4991,6 +4991,16 @@ Typed fields only — our code builds the property specs; nothing in a template 
   the number of vCenters (rule (a)); with `maxWaitSeconds = 0` each call returns at once with only what changed
   (verified on vcsim: initial read, then a single `modify` of `runtime.powerState` after a power-off). Latency of a
   change = the interval.
+  **As built (S1-03, accepted):** the waiter is not a free-running coroutine — the collector stays "job in, result
+  out". Any `vsphere` query of the vCenter's job refreshes the mirror when `infra_vsphere_update_interval_s` has
+  passed (one incremental call, under the session lock in the pool), and the delta rides on that job's
+  `CollectResult.inventory` (a delta not yet handed over is merged with the next, never lost). Latency of a change =
+  the longer of the interval and the shortest query interval of the bound templates, so the `vmware_vcenter`
+  template has one cheap query at the update interval (S1-06). The path union only grows during a session (a removed
+  query's paths stay until the session reopens). A path the server refuses (`InvalidProperty`) is dropped from the
+  filter and the queries that asked for it answer `property X is not valid for TYPE on this server`. A change of a
+  list element (`guest.net["4000"]`) is not applied in place: the next update re-reads in full. vcsim accepts
+  unknown paths and never raises `InvalidCollectorVersion`; both are tested with a stand-in collector.
 - The mirror (`ref → {type, props}`) applies `enter` / `modify` / `leave`; flattened attributes are diffed and an
   **`InventoryDelta`** `{full: bool, added: [obj], changed: [{ref, attrs}], removed: [ref], poweroff: {ref:
   {source, user}}, counts, tags_available}` is attached to the job's result — a new optional field
@@ -4998,20 +5008,38 @@ Typed fields only — our code builds the property specs; nothing in a template 
   `collector/interface.py`): `added` = `InventoryObject {ref, type, name, parent_ref, uuid, attributes}`;
   `changed` = `InventoryChange {ref, attrs, name?, parent_ref?}` (`name` / `parent_ref` set only on a rename / move);
   `poweroff` = `PowerOff {source: user | guest | unknown, user}`; `tags_available: bool | null` (null = tags not read
-  in this collection). `full: true` after a (re)connect,
+  in this collection); `partial: bool` + `partial_reason` (1d671d0, the writer's flood-guard signal "the session
+  saw an error": set when an update round reported property faults (`missingSet`) or a re-login happened during the
+  read — the read then restarts in full; a read that cannot complete gives no delta at all; a later full read
+  replaces an earlier partial one). Derived attributes as built: `folder_path` = `/Prod/Web` below the datacenter's
+  VM folder, `/` for a VM in that folder, null for a VM in a vApp; a standalone host's `ComputeResource` is a
+  `cluster` row (ha / drs / admission_control null). `full: true` after a (re)connect,
   `InvalidCollectorVersion`, a filter rebuild or the daily `infra_vsphere_resync_interval_s`; the writer reconciles a
   full delta against the stored rows (removal with the flood guard of data-model § `infra_objects`).
 - More than `infra_vsphere_inventory_max_objects` objects → the collection fails "inventory too large (N objects;
   setting …)"; nothing is half-applied.
 - `objects` / `alarms` / `about` queries read the mirror snapshot (no remote call); so 30 sensors over hosts,
   datastores and clusters cost **no** extra request — only the incremental call per interval.
-- **Power-off lookup:** for each `on → off` change in a delta the waiter reads, in one call per batch, the VM's tasks
-  (`TaskManager` collector) and events (`EventManager.QueryEvents`, by entity, since `infra_vsphere_poweroff_lookback_s`);
-  more than 50 VMs powered off in one batch → one events query for the window, filtered locally. `poweroff.py`
-  classifies (user / guest / unknown). Maintenance (rule (b)) is decided on the database side.
+- **Power-off lookup** (as built, S1-04, accepted): for the `on → off` changes of a delta, one
+  `EventManager.QueryEvents` (types `VmPoweredOffEvent`, `VmGuestShutdownEvent`, `VmResettingEvent`) and one
+  `TaskManager` task collector for the window `infra_vsphere_poweroff_lookback_s`, both filtered locally to the VMs
+  (fewer calls than per VM at any count). Tasks counted: `VirtualMachine.powerOff` / `shutdownGuest` / `reset`; the
+  newest evidence with a user name wins. `poweroff.py` classifies (user / guest / unknown); the guest state seen
+  before the change (`guest.guestState` = `shuttingDown`) counts as a guest shutdown. Maintenance (rule (b)) is
+  decided on the database side: `poweroff.condition(p, in_maintenance=…, alert_every_power_off=…)` takes it as a
+  flag (S1-11; detail "powered off during maintenance"). On vcsim the event's user is the session user and the
+  task's reason user is `vcsim`.
 - **Tags** (`tags.py`): every `infra_vsphere_tags_interval_s`, list tags and their attached VM objects over the
   tagging REST endpoints (variants: `/api/cis/tagging/…`, `/rest/com/vmware/cis/tagging/…`, **unverified**); results
   go into the delta as `tags` attribute changes; failure → `tags_available: false`, never a collection error.
+  As built (S1-04): `/api` is tried first, a 404 falls back to `/rest/com/vmware/cis` (the only family vcsim
+  v0.56.2 serves); a server with no tag at all → no association call; while tags cannot be read the last known
+  `tags` attributes are kept.
+- **Collector hooks** (S1-03 / S1-04, additive in `collector/sessions.py`; a session without them is unchanged):
+  `prepare_job(queries, ctx)` runs before a job's queries (the inventory update and the job's `QueryPerf` calls),
+  `take_inventory()` hands the delta to the job's result. The vSphere limits reach the collector as `ExecCtx` fields
+  (`vsphere_update_interval_s`, `…_resync_interval_s`, `…_inventory_max_objects`, `…_perf_batch`,
+  `…_poweroff_lookback_s`, `…_tags_interval_s`), read by the runtime from the settings.
 
 #### IT.6.5 Performance: `QueryPerf` batching (design § 2.4)
 
@@ -5021,7 +5049,12 @@ for **all** entities that have a `perf` query due in that job, ≤ `infra_vspher
 (`group.name.rollup` → key; verified on vcsim: 560 counters incl. `cpu.usage.average`, `mem.usage.average`, and
 `QueryPerf` with `intervalId = 20`). Rows carry the average of the samples since the previous collection (`maxSample`
 derived from the interval). Units: percentages in vSphere's hundredths are divided by 100 (`cpu.usage.average`
-`3279` → 32.79 %; unit table per counter in `perf.py`; per-version units **unverified**).
+`3279` → 32.79 %; per-version units **unverified**). As built (S1-04, accepted): the batch covers every `perf`
+query of the job (`prepare_job`); a counter is divided by 100 when vCenter's own `perfCounter` unit is `percent`
+(no hand-written unit table); the first collection of an entity reads one sample, later ones the samples newer than
+the previous collection (`maxSample` from the elapsed time, ≤ 1 h); a counter the server does not know gives a null
+field (all unknown → `not_present`); `instance: "*"` lists every instance the server returns, the aggregate `""`
+included.
 
 #### IT.6.6 Database side: writer, relations, conditions, hosts, promotion
 
