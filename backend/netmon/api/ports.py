@@ -33,6 +33,7 @@ from netmon.services import audit
 from netmon.services import settings as settings_svc
 from netmon.services.serialize import sensor_out
 from netmon.services.status import load_inventory
+from netmon.util.disposition import attachment
 
 router = APIRouter()
 
@@ -165,7 +166,7 @@ async def device_ports_csv(device_id: int, _: Viewer, rt: RT, session: DB) -> Re
     return Response(
         "".join(lines),
         media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{ports_csv_name(d.name)}"'},
+        headers={"Content-Disposition": attachment(ports_csv_name(d.name))},
     )
 
 

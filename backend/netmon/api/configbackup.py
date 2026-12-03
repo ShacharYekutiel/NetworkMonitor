@@ -32,6 +32,7 @@ from netmon.services.features import feature_disabled
 from netmon.services.serialize import page
 from netmon.services.status import load_inventory
 from netmon.util import saferegex
+from netmon.util.disposition import attachment
 
 router = APIRouter()
 FEATURE = [Depends(feature_disabled("config_backup"))]
@@ -344,7 +345,7 @@ async def export_zip(
         for i in range(0, len(data), 65536):
             yield data[i : i + 65536]
 
-    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    headers = {"Content-Disposition": attachment(filename)}
     if truncated:
         headers["X-Netmon-Truncated"] = "true"
     return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
@@ -553,7 +554,7 @@ async def download_version(
     return Response(
         content=row["content"].encode("utf-8"),
         media_type="text/plain; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        headers={"Content-Disposition": attachment(fname)},
     )
 
 

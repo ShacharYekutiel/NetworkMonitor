@@ -499,9 +499,6 @@ def test_iso_ms_roundtrip() -> None:
 
 
 @needs("export.config_zip")
-@pytest.mark.xfail(
-    strict=True, reason="defects.md D7: an unknown group_id starts an empty config export"
-)
 async def test_config_zip_unknown_group_is_refused_before_start(
     rt: Runtime, admin: httpx.AsyncClient, feats: Any, fast: None
 ) -> None:

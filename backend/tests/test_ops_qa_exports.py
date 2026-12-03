@@ -157,10 +157,6 @@ async def test_modes_and_no_tmp(
     assert (await viewer.get(f"/api/operations/{p['id']}/file")).status_code == 200
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="defects.md D1: direct ports.csv answers 500 for a non-ASCII device name",
-)
 async def test_direct_ports_csv_non_ascii_device_name(admin: httpx.AsyncClient) -> None:
     dev = await make_device(admin, name="מתג-ראשי", host="127.0.90.3")
     r = await admin.get(f"/api/devices/{dev['id']}/ports.csv")
