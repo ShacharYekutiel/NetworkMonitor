@@ -179,6 +179,14 @@ async def test_dry_run_and_apply(rt: Runtime, virt: httpx.AsyncClient, vcsim_fac
     assert s["risk"]["accepted"] and s["risk"]["current"] and s["risk"]["accepted_by"] == "admin"
     assert s["privileges"]["blocking"] is False and s["hosts"]["confirmed"] is False
 
+    # the host choice is stored with the binding: a restart before the first collection keeps it
+    pend = await _q(
+        rt, "SELECT pending_hosts FROM infra_vsphere_sources WHERE binding_id = :b", b=bid
+    )
+    assert pend[0]["pending_hosts"]["group_id"] == gid
+    assert pend[0]["pending_hosts"]["actor"]["name"] == "admin"
+    if hasattr(rt, "infra_bind_hosts_checked"):
+        del rt.infra_bind_hosts_checked  # what a restart loses: nothing the choice needs
     # the first collection writes the inventory; the host choice is applied after it
     now = [1000.0]
     c = InfraCollector(rt, clock=lambda: now[0])
@@ -205,11 +213,16 @@ async def test_dry_run_and_apply(rt: Runtime, virt: httpx.AsyncClient, vcsim_fac
     finally:
         rt.infra_collector = old
         await c.end()
+    pend = await _q(
+        rt, "SELECT pending_hosts FROM infra_vsphere_sources WHERE binding_id = :b", b=bid
+    )
+    assert pend == [{"pending_hosts": None}]  # applied once
     s = (await admin.get(f"/api/infra/vsphere/{bid}")).json()
     assert s["hosts"]["confirmed"] and s["hosts"]["devices"] == 4 and not s["hosts"]["auto_add"]
-    acts = {
-        a["action"] for a in (await admin.get("/api/audit", params={"limit": 200})).json()["items"]
-    }
+    entries = (await admin.get("/api/audit", params={"limit": 200})).json()["items"]
+    acts = {a["action"] for a in entries}
+    confirm = [a for a in entries if a["action"] == "infra_vsphere.hosts_confirm"]
+    assert confirm and confirm[0]["actor_type"] == "user" and confirm[0]["actor_name"] == "admin"
     assert {"binding.create", "infra_vsphere.risk_accept", "infra_vsphere.hosts_confirm"} <= acts
     # the list; a non-vSphere binding is 404 on the GET
     items = (await admin.get("/api/infra/vsphere")).json()["items"]

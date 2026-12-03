@@ -199,6 +199,8 @@ class InfraVsphereSource(Base):
     inventory_counts: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'")
     )
+    # [S1-14] the bind dialog's host choice until the first inventory write applies it
+    pending_hosts: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class InfraInventoryCondition(Base):

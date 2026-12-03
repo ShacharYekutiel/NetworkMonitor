@@ -200,9 +200,13 @@ UPGRADE = [
         risk_accepted_at timestamptz NULL,
         risk_accepted_by integer NULL REFERENCES users(id) ON DELETE SET NULL,
         last_update_at timestamptz NULL,
-        inventory_counts jsonb NOT NULL DEFAULT '{{}}'
+        inventory_counts jsonb NOT NULL DEFAULT '{{}}',
+        pending_hosts jsonb NULL
     )
     """,
+    # [S1-14] a bind-time host choice waiting for the first inventory (lead ruling); the
+    # ALTER for databases that ran this provisional migration before the column existed
+    "ALTER TABLE infra_vsphere_sources ADD COLUMN IF NOT EXISTS pending_hosts jsonb NULL",
     f"""
     CREATE TABLE IF NOT EXISTS infra_inventory_conditions (
         binding_id integer NOT NULL REFERENCES template_bindings(id) ON DELETE CASCADE,

@@ -229,6 +229,7 @@ async def _constraints(conn: asyncpg.Connection, ids: dict[str, int]) -> dict[st
     assert src["hosts_auto_add"] is True and src["privilege_state"] == "not_checked"
     assert src["privileges_excess"] == "[]" and src["inventory_counts"] == "{}"
     assert src["hosts_confirmed_at"] is None
+    assert src["pending_hosts"] is None  # [S1-14] bind-time host choice, NULL by default
     with pytest.raises(asyncpg.UniqueViolationError):
         await conn.execute("INSERT INTO infra_vsphere_sources (binding_id) VALUES ($1)", vcb)
     with pytest.raises(asyncpg.CheckViolationError, match="privilege_state_check"):

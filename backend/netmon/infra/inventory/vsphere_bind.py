@@ -12,9 +12,10 @@
   → `409 privileges_changed`; with the binding: the condition rows / sensors with the dialog's
   switches, the report and the acceptance (audit `infra_vsphere.risk_accept`), and the host
   choice. Host devices need the inventory, which the first collection writes: the choice is
-  kept in memory and applied right after that write (`after_inventory`, audit
-  `infra_vsphere.hosts_confirm` as the user). Lost on a restart before the first collection:
-  the source then shows the hosts as not confirmed (the admin confirms them in the source view).
+  stored with the binding (`infra_vsphere_sources.pending_hosts`, the bind transaction) and
+  applied, as the binding user, right after an inventory write of that binding commits
+  (`after_inventory`; audit `infra_vsphere.hosts_confirm`) — also after a restart (lead ruling
+  on S1-14 reading 1: a user's decision is never dropped).
 """
 
 from __future__ import annotations
@@ -253,20 +254,23 @@ async def before_bind(session: Any, device: Any, vs: Any) -> dict[str, Any] | No
     return rep
 
 
-@dataclass
-class HostsChoice:
-    group_id: int
-    auto_add: bool
-    overrides: dict[str, str] | None
-    ctx: Any  # the binding user's audit context
+def _checked(rt: Any) -> set[int]:
+    """Bindings known to have no pending host choice (one look-up per binding per process)."""
+    c = getattr(rt, "infra_bind_hosts_checked", None)
+    if c is None:
+        c = set()
+        rt.infra_bind_hosts_checked = c
+    return c
 
 
-def _pending(rt: Any) -> dict[int, HostsChoice]:
-    p = getattr(rt, "infra_bind_hosts", None)
-    if p is None:
-        p = {}
-        rt.infra_bind_hosts = p
-    return p
+def _actor(actx: Any) -> dict[str, Any]:
+    return {
+        "type": actx.actor_type,
+        "user_id": actx.actor_user_id,
+        "name": actx.actor_name,
+        "token_id": actx.token_id,
+        "ip": actx.ip,
+    }
 
 
 async def after_bind(
@@ -313,32 +317,91 @@ async def after_bind(
             },
         )
     if vs is not None and vs.hosts is not None:
+        import json
+
         h = vs.hosts
-        _pending(rt)[b.id] = HostsChoice(
-            h.group_id, bool(h.auto_add), dict(h.overrides or {}) or None, actx
+        choice = {
+            "group_id": h.group_id,
+            "auto_add": bool(h.auto_add),
+            "overrides": dict(h.overrides or {}) or None,
+            "actor": _actor(actx),
+        }
+        await session.execute(
+            text(
+                "INSERT INTO infra_vsphere_sources AS s (binding_id, pending_hosts) "
+                "VALUES (:b, CAST(:p AS jsonb)) ON CONFLICT (binding_id) DO UPDATE "
+                "SET pending_hosts = EXCLUDED.pending_hosts"
+            ),
+            {"b": b.id, "p": json.dumps(choice)},
         )
+        _checked(rt).discard(b.id)
 
 
 def after_inventory(rt: Any, binding_ids: list[int]) -> None:
-    """After an inventory write was committed: apply a bind-time host choice (once)."""
-    pend = getattr(rt, "infra_bind_hosts", None)
-    if not pend:
-        return
-    for bid in binding_ids:
-        choice = pend.pop(bid, None)
-        if choice is not None:
-            rt.spawn(_apply_hosts(rt, bid, choice))
+    """After an inventory write was committed: apply a stored bind-time host choice (once)."""
+    checked = _checked(rt)
+    for bid in dict.fromkeys(binding_ids):
+        if bid not in checked:
+            checked.add(bid)
+            rt.spawn(apply_pending(rt, bid))
 
 
-async def _apply_hosts(rt: Any, bid: int, choice: HostsChoice) -> None:
+async def apply_pending(rt: Any, bid: int) -> bool:
+    """Claim the binding's pending host choice (cleared in the same statement, so it is applied
+    once) and apply it; on a failure the choice is put back for the next inventory write."""
+    import json
+    import logging
+
+    from sqlalchemy import text
+
     from netmon.infra.inventory import hosts
+    from netmon.services import audit
 
-    await hosts.apply(
-        rt.sessionmaker,
-        rt,
-        bid,
-        group_id=choice.group_id,
-        overrides=choice.overrides,
-        ctx=choice.ctx,
-        auto_add=choice.auto_add,
+    async with rt.sessionmaker() as session:
+        p = (
+            await session.execute(
+                text(
+                    "UPDATE infra_vsphere_sources s SET pending_hosts = NULL FROM "
+                    "(SELECT pending_hosts FROM infra_vsphere_sources WHERE binding_id = :b "
+                    "FOR UPDATE) o WHERE s.binding_id = :b AND o.pending_hosts IS NOT NULL "
+                    "RETURNING o.pending_hosts"
+                ),
+                {"b": bid},
+            )
+        ).scalar_one_or_none()
+        await session.commit()
+    if p is None:
+        return False
+    a = p.get("actor") or {}
+    ctx = audit.AuditCtx(
+        actor_type=str(a.get("type") or "system"),
+        actor_user_id=a.get("user_id"),
+        actor_name=str(a.get("name") or ""),
+        token_id=a.get("token_id"),
+        ip=a.get("ip"),
+        enabled=audit.audit_enabled(rt),
     )
+    try:
+        await hosts.apply(
+            rt.sessionmaker,
+            rt,
+            bid,
+            group_id=int(p["group_id"]),
+            overrides=p.get("overrides"),
+            ctx=ctx,
+            auto_add=bool(p.get("auto_add", True)),
+        )
+    except Exception:
+        logging.getLogger("netmon.infra.inventory").exception("bind-time host choice failed")
+        async with rt.sessionmaker() as session:
+            await session.execute(
+                text(
+                    "UPDATE infra_vsphere_sources SET pending_hosts = CAST(:p AS jsonb) "
+                    "WHERE binding_id = :b AND pending_hosts IS NULL"
+                ),
+                {"b": bid, "p": json.dumps(p)},
+            )
+            await session.commit()
+        _checked(rt).discard(bid)
+        return False
+    return True
