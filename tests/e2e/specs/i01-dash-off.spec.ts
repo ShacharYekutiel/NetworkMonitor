@@ -116,6 +116,13 @@ async function expectTodayMenu(page: Page, api: Api, isAdmin: boolean, lang: Lan
   await closeMenu(page);
 }
 
+/** A relative time ("12 seconds ago", "לפני 12 שניות") with its number replaced, so two reads a second apart compare equal. */
+function relTime(line: string): string {
+  return line
+    .replace(/\b\d+ (seconds?|minutes?|hours?) ago\b/g, '<n> $1 ago')
+    .replace(/לפני \d+ /g, 'לפני <n> ');
+}
+
 test('precondition: every infra toggle the backend knows is OFF', async () => {
   await expectInfraOff(admin);
   const r = await admin.ctx.get('/api/dashboard');
@@ -235,8 +242,9 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([today.goto(route), now.goto(route)]);
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
-          a = await bodyDump(today);
-          b = await bodyDump(now, ['[data-testid=infra-features]']);
+          // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
+          a = (await bodyDump(today)).map(relTime);
+          b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
           if (JSON.stringify(a) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(a);
