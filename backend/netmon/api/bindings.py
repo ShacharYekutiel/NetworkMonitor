@@ -326,6 +326,9 @@ async def delete_binding(
 
     vs = inv_hosts.UnbindPlan()
     if b.template_id in ("vmware_vcenter", "vmware_esxi_host") and b.via_binding_id is None:
+        from netmon.infra.inventory import locks  # [infra-S1] QA D1: the binding row first
+
+        await locks.lock_for_delete(session, b.id)
         vs = await inv_hosts.unbind_plan(session, b.id)
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(

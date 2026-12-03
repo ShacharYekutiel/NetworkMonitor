@@ -649,6 +649,13 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     rows: list[dict[str, Any]] = []
     noise = getattr(rt, "event_noise", None)
     async with rt.sessionmaker() as session:
+        if any(it.result.source == "vsphere" for it in batch):
+            # [infra-S1] QA D1 lock order: the source bindings first (a binding delete waits)
+            from netmon.infra.inventory import locks
+
+            await locks.share_sources(
+                session, [it.result.device_id for it in batch if it.result.source == "vsphere"]
+            )
         sensors = {
             s.id: s
             for s in (

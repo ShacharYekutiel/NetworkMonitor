@@ -380,6 +380,10 @@ async def apply(
         chunk = todo[start : start + BATCH]
         last = start + BATCH >= len(todo)
         async with session_factory() as session:
+            from netmon.infra.inventory import locks  # [infra-S1] QA D1 lock order (B1)
+
+            if not await locks.share_binding(session, bid):
+                break  # the binding was deleted meanwhile: nothing more to add
             for i, how, did in chunk:
                 if did is not None and (
                     did in linked_now or await link_target_error(session, did) is not None
