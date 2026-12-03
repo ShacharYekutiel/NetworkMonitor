@@ -1,6 +1,6 @@
 // [ops] History page: list, filters to the query, detail with "details of N of M", not found.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import i18n from '../i18n';
@@ -116,6 +116,52 @@ describe('[ops] history page', () => {
     const f = await within(d).findByTestId('ops-failures');
     expect(f.textContent).toContain('Details of 1,000 of 4,210 failures are kept.');
     expect((await within(f).findAllByTestId('ops-failure'))[0].textContent).toContain('Gi1/0/3');
+  });
+
+  it('/operations/:id: parameter values in words (en + he), names as they are', async () => {
+    const apply = mkOp(13, 'template.apply', {
+      params: {
+        template_id: 'hpe_comware',
+        template_name: 'Comware 7',
+        interfaces: 'all',
+        remove: 0,
+      },
+      target: { type: 'device', id: 4, name: 'core-sw' },
+    });
+    mockFetch((m, url) => {
+      if (m === 'GET' && url.startsWith('/api/operations/history'))
+        return { status: 200, body: { items: [apply], total: 1, page: 1, page_size: 50 } };
+      if (m === 'GET' && url === '/api/operations/13') return { status: 200, body: apply };
+      if (m === 'GET' && url === '/api/device-templates')
+        return {
+          status: 200,
+          body: {
+            items: [
+              {
+                id: 'hpe_comware',
+                name: { en: 'HPE Comware switch', he: 'מתג HPE Comware' },
+                priority: 1,
+              },
+            ],
+          },
+        };
+      return undefined;
+    });
+    mount('/operations/13');
+    const d = await screen.findByTestId('ops-detail');
+    await waitFor(() => expect(d.textContent).toContain('HPE Comware switch'));
+    expect(d.textContent).toContain('InterfacesAll');
+    expect(d.textContent).toContain('Comware 7');
+    expect(d.textContent).not.toContain('hpe_comware');
+    expect(d.textContent).not.toMatch(/Interfaces\s*all/);
+    await act(async () => {
+      await i18n.changeLanguage('he');
+    });
+    expect(d.textContent).toContain('מתג HPE Comware');
+    expect(d.textContent).toContain('ממשקיםהכול');
+    await act(async () => {
+      await i18n.changeLanguage('en');
+    });
   });
 
   it('an unknown (or foreign) id says so', async () => {

@@ -18,7 +18,10 @@ import {
 beforeAll(async () => {
   await i18n.changeLanguage('en');
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await i18n.changeLanguage('en');
+});
 
 const applyItems = [
   mkItem(
@@ -271,5 +274,84 @@ describe('[ops] existing problems result', () => {
       </Wrap>,
     );
     expect(screen.getByText('Already done earlier — nothing sent again.')).toBeTruthy();
+  });
+
+  it("notify: the result is the operation's counter, not the pre-run estimate (en + he)", async () => {
+    mockFetch(() => undefined);
+    const op = mkOp(11, 'alert_rule.existing_problems', { counters: { notifications: 6 } });
+    const view = render(
+      <Wrap>
+        <ExistingResult op={op} action="notify" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    const line = () => within(screen.getByTestId('existing-result')).getAllByRole('paragraph')[0];
+    expect(screen.getByText('6 notifications queued for sending')).toBeTruthy();
+    expect(screen.queryByText(/queued: 50 messages/)).toBeNull();
+    expect(line().className).toContain('text-status-up');
+    await i18n.changeLanguage('he');
+    view.rerender(
+      <Wrap>
+        <ExistingResult op={op} action="notify" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('6 התראות נכנסו לתור השליחה')).toBeTruthy();
+    expect(screen.queryByText(/50/)).toBeNull();
+  });
+
+  it('notify: nothing queued says so', () => {
+    mockFetch(() => undefined);
+    render(
+      <Wrap>
+        <ExistingResult
+          op={mkOp(12, 'alert_rule.existing_problems', { counters: {} })}
+          action="notify"
+          preview={preview}
+          replayed={false}
+        />
+      </Wrap>,
+    );
+    expect(screen.getByText('No notification was queued.')).toBeTruthy();
+  });
+
+  it('summary: counts from the counters when the channel names do not match them', async () => {
+    mockFetch(() => undefined);
+    // 3 messages sent although the confirmed preview listed 2 channels: no names, the real count
+    const op = mkOp(13, 'alert_rule.existing_problems', {
+      counters: { messages_sent: 3, messages_failed: 0 },
+    });
+    const view = render(
+      <Wrap>
+        <ExistingResult op={op} action="summary" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    expect(screen.getByText('Summary sent: 3 messages')).toBeTruthy();
+    expect(screen.queryByText('Summary sent to mail, tg')).toBeNull();
+    await i18n.changeLanguage('he');
+    view.rerender(
+      <Wrap>
+        <ExistingResult op={op} action="summary" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('הסיכום נשלח: 3 הודעות')).toBeTruthy();
+  });
+
+  it('summary: the channel names when the counters agree (en + he)', async () => {
+    mockFetch(() => undefined);
+    const op = mkOp(14, 'alert_rule.existing_problems', {
+      counters: { messages_sent: 2, messages_failed: 0 },
+    });
+    const view = render(
+      <Wrap>
+        <ExistingResult op={op} action="summary" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    expect(screen.getByText('Summary sent to mail, tg')).toBeTruthy();
+    await i18n.changeLanguage('he');
+    view.rerender(
+      <Wrap>
+        <ExistingResult op={op} action="summary" preview={preview} replayed={false} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('הסיכום נשלח אל mail, tg')).toBeTruthy();
   });
 });

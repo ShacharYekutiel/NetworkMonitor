@@ -5382,7 +5382,15 @@
     "escalation": "If not acknowledged within {{duration}}: {{messages}}",
     "escalationMessages_one": "{{count}} escalation message",
     "escalationMessages_other": "up to {{count}} escalation messages",
-    "updatedTitle": "Rule “{{name}}” saved"
+    "updatedTitle": "Rule “{{name}}” saved",
+    "toastNotifyDone_one": "{{count, number}} notification queued for sending",
+    "toastNotifyDone_other": "{{count, number}} notifications queued for sending",
+    "toastNotifyNone": "No notification was queued.",
+    "toastSummaryCount_one": "Summary sent: {{count, number}} message",
+    "toastSummaryCount_other": "Summary sent: {{count, number}} messages",
+    "toastFailedCount_one": "{{count, number}} summary message could not be sent (see the event log)",
+    "toastFailedCount_other": "{{count, number}} summary messages could not be sent (see the event log)",
+    "toastNothingSent": "Nothing was sent."
   },
   "credMode": {
     "label": "Credentials",
@@ -6162,7 +6170,10 @@
       "export-assistant-table": "Assistant table export"
     },
     "walkDraft": "Draft a template from this walk",
-    "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept)."
+    "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept).",
+    "value": {
+      "mixedTypes": "Several types"
+    }
   },
   "exports": {
     "choose": "Download options",

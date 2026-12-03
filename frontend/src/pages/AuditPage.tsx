@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from 'react';
-import type { TFunction } from 'i18next';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -24,7 +23,13 @@ import {
   TAG_TONE,
 } from '../components/ui';
 import { FeatureOffNotice, useFeatures } from '../hooks/features';
-import { AUDIT_ACTION_PREFIXES, AUDIT_ENTITY_TYPES, auditTone, changeRows } from '../lib/audit';
+import {
+  AUDIT_ACTION_PREFIXES,
+  AUDIT_ENTITY_TYPES,
+  auditActionTitle as actionTitle,
+  auditTone,
+  changeRows,
+} from '../lib/audit';
 import { formatDateTime, formatShortTime } from '../lib/format';
 import { isoToLocal, localToIso } from '../lib/logs';
 
@@ -72,18 +77,6 @@ function Changes({ e }: { e: AuditEntry }) {
       ))}
     </dl>
   );
-}
-
-/** "Alert rules · updated" from "alert_rule.update" (unknown verbs as words). */
-function actionTitle(t: TFunction, action: string): string {
-  const dot = action.indexOf('.');
-  const group = dot > 0 ? action.slice(0, dot) : action;
-  const verb = dot > 0 ? action.slice(dot + 1) : '';
-  // sign-ins read as one word ("Signed in"), the rest as "Alert rules · changed"
-  if (group === 'auth' && verb) return t(`audit.authVerb.${verb}`, { defaultValue: action });
-  const g = t(`audit.actionGroup.${group}`, { defaultValue: group });
-  if (!verb) return g;
-  return `${g} · ${t(`audit.verb.${verb}`, { defaultValue: verb.replace(/_/g, ' ') })}`;
 }
 
 function AuditDetail({ e }: { e: AuditEntry }) {

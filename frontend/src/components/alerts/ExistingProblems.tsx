@@ -303,29 +303,47 @@ export function ExistingResult({
   if (replayed) lines = [{ tone: 'info', text: t('existing.replayed') }];
   else if (!preview.sensor_count) lines = [{ tone: 'info', text: t('existing.nothingLeft') }];
   else if (action === 'summary') {
+    // [ops] what was actually sent: the operation's counters; the channel names (the confirmed
+    // preview, minus the failures' names) only when they agree with the counters
+    const sent = op.counters.messages_sent ?? 0;
+    const failedN = op.counters.messages_failed ?? 0;
     const failed = new Set((failures.data?.items ?? []).map((f) => f.item.name));
     const all = preview.summary.channels.map((c) => c.name);
-    const known = failed.size > 0 || (op.counters.messages_failed ?? 0) === 0;
-    const ok = known ? all.filter((n) => !failed.has(n)) : [];
-    const bad = [...failed];
+    const okNames = all.filter((n) => !failed.has(n));
+    const named = failed.size === failedN && okNames.length === sent;
     lines = [
-      ...(ok.length
-        ? [{ tone: 'ok' as const, text: t('existing.toastSummary', { channels: ok.join(', ') }) }]
+      ...(sent
+        ? [
+            {
+              tone: 'ok' as const,
+              text: named
+                ? t('existing.toastSummary', { channels: okNames.join(', ') })
+                : t('existing.toastSummaryCount', { count: sent }),
+            },
+          ]
         : []),
-      ...(bad.length
-        ? [{ tone: 'bad' as const, text: t('existing.toastFailed', { channels: bad.join(', ') }) }]
+      ...(failedN
+        ? [
+            {
+              tone: 'bad' as const,
+              text: named
+                ? t('existing.toastFailed', { channels: [...failed].join(', ') })
+                : t('existing.toastFailedCount', { count: failedN }),
+            },
+          ]
         : []),
     ];
-  } else
-    lines = [
-      {
-        tone: 'ok',
-        text: t('existing.toastNotify', {
-          sensors: t('existing.sensors', { count: preview.sensor_count }),
-          messages: t('existing.messages', { count: preview.notify.messages }),
-        }),
-      },
-    ];
+    if (!lines.length && op.state === 'succeeded')
+      lines = [{ tone: 'info', text: t('existing.toastNothingSent') }];
+  } else {
+    // [ops] the notifications the run queued (not the pre-run estimate)
+    const n = op.counters.notifications ?? 0;
+    lines = n
+      ? [{ tone: 'ok', text: t('existing.toastNotifyDone', { count: n }) }]
+      : op.state === 'succeeded'
+        ? [{ tone: 'info', text: t('existing.toastNotifyNone') }]
+        : [];
+  }
   return (
     <div className="grid gap-1" data-testid="existing-result">
       {lines.map((l) => (

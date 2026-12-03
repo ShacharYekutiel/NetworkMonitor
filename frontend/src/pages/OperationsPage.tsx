@@ -58,6 +58,7 @@ import {
   TAG_TONE,
 } from '../components/ui';
 import { formatDateTime, formatDuration, formatNumber } from '../lib/format';
+import { paramValue } from '../lib/opParams';
 import { localToIso } from '../lib/logs';
 import {
   countersLine,
@@ -345,16 +346,9 @@ function Failures({ op }: { op: Operation }) {
   );
 }
 
-function paramValue(t: TFunction, v: unknown): string {
-  if (v === null || v === undefined) return '—';
-  if (typeof v === 'boolean') return v ? t('opsHistory.yes') : t('opsHistory.no');
-  if (typeof v === 'number') return formatNumber(v, 0);
-  return String(v);
-}
-
 /** The detail view of one operation (`/operations/:id`). */
 export function OperationDetail({ id, onNavigate }: { id: number; onNavigate?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const q = useOperation(id);
   const templates = useDeviceTemplates();
   if (q.isLoading) return <Loading />;
@@ -423,7 +417,11 @@ export function OperationDetail({ id, onNavigate }: { id: number; onNavigate?: (
             : []),
           ...params.map(([k, v]) => ({
             k: t(`opsHistory.param.${k}`, { defaultValue: k }),
-            v: <bdi dir="auto">{paramValue(t, v)}</bdi>,
+            v: (
+              <bdi dir="auto">
+                {paramValue(t, op, k, v, { templates: templates.data, lang: i18n.language })}
+              </bdi>
+            ),
           })),
         ]}
       />

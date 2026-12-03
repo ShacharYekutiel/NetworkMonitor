@@ -265,7 +265,9 @@ describe('[existing] dialog', () => {
       confirm_flood: true,
       expected_messages: 50,
     });
-    expect(await screen.findByText('5 sensors queued: 50 messages')).toBeTruthy();
+    // [ops] the actual result (the operation's `notifications` counter), not the estimate of 50
+    expect(await screen.findByText('5 notifications queued for sending')).toBeTruthy();
+    expect(screen.queryByText('5 sensors queued: 50 messages')).toBeNull();
   });
 
   it('re-renders every text after a language switch (Hebrew)', async () => {

@@ -5492,7 +5492,18 @@
     "escalationMessages_one": "הודעת הסלמה אחת",
     "escalationMessages_two": "עד 2 הודעות הסלמה",
     "escalationMessages_other": "עד {{count}} הודעות הסלמה",
-    "updatedTitle": "הכלל „{{name}}” נשמר"
+    "updatedTitle": "הכלל „{{name}}” נשמר",
+    "toastNotifyDone_one": "התראה אחת נכנסה לתור השליחה",
+    "toastNotifyDone_two": "{{count, number}} התראות נכנסו לתור השליחה",
+    "toastNotifyDone_other": "{{count, number}} התראות נכנסו לתור השליחה",
+    "toastNotifyNone": "לא נכנסה אף התראה לתור.",
+    "toastSummaryCount_one": "הסיכום נשלח: הודעה אחת",
+    "toastSummaryCount_two": "הסיכום נשלח: {{count, number}} הודעות",
+    "toastSummaryCount_other": "הסיכום נשלח: {{count, number}} הודעות",
+    "toastFailedCount_one": "לא ניתן היה לשלוח הודעת סיכום אחת (ראה ביומן האירועים)",
+    "toastFailedCount_two": "לא ניתן היה לשלוח {{count, number}} הודעות סיכום (ראה ביומן האירועים)",
+    "toastFailedCount_other": "לא ניתן היה לשלוח {{count, number}} הודעות סיכום (ראה ביומן האירועים)",
+    "toastNothingSent": "לא נשלח דבר."
   },
   "credMode": {
     "label": "פרטי התחברות",
@@ -6339,7 +6350,10 @@
       "export-assistant-table": "ייצוא טבלת העוזר"
     },
     "walkDraft": "טיוטת תבנית מהסריקה הזו",
-    "resultsCapped": "מוצגים {{stored}} מתוך {{total}} פריטים (השאר נספרו ולא נשמרו)."
+    "resultsCapped": "מוצגים {{stored}} מתוך {{total}} פריטים (השאר נספרו ולא נשמרו).",
+    "value": {
+      "mixedTypes": "כמה סוגים"
+    }
   },
   "exports": {
     "choose": "אפשרויות הורדה",
