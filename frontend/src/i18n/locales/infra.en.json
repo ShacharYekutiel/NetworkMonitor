@@ -1195,6 +1195,110 @@
         "flagNow": "Would flag now: {{down}} down, {{warning}} warning",
         "flagNone": "Would flag nothing now"
       }
+    },
+    "card": {
+      "title": "VMware",
+      "version": "{{product}} {{version}} (build {{build}})",
+      "apiType": {
+        "VirtualCenter": "vCenter Server",
+        "HostAgent": "Standalone ESXi host"
+      },
+      "counts": "{{vm}} VMs ({{promoted}} promoted, {{removed}} removed), {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores",
+      "lastUpdate": "Inventory updated {{time}}",
+      "never": "Inventory not read yet",
+      "stale": "The inventory may be out of date: collection is not running.",
+      "openList": "Open the VM list",
+      "check": "Check privileges now",
+      "checked": "Privileges checked.",
+      "accept": "Accept the risk…",
+      "withdraw": "Withdraw the acceptance…",
+      "accepted": "Risk accepted by {{user}} on {{time}}.",
+      "acceptedOld": "An earlier acceptance does not cover today's privileges; accept again or use a read-only account.",
+      "acceptTitle": "Accept the risk for {{name}}",
+      "acceptBody": "The account can change things in vSphere. NetworkMonitor never does, but if the password leaks the account can be misused. Collection starts at once; the device keeps a permanent warning mark; the acceptance is audited and can be withdrawn.",
+      "acceptCheck": "I accept the risk for exactly these privileges",
+      "acceptDo": "Accept the risk",
+      "withdrawTitle": "Withdraw the acceptance for {{name}}",
+      "withdrawBody": "While the account has more than read rights and the protection is on, collection stops at once.",
+      "withdrawDo": "Withdraw",
+      "changed": "The privileges changed meanwhile; the card shows the current ones. Review them and accept again.",
+      "mark": {
+        "excess_privileges_accepted": "Account with more than read rights (risk accepted)",
+        "excess_privileges": "Account with more than read rights",
+        "privileges_unknown": "Privileges could not be read on this version"
+      }
+    },
+    "hostsCard": {
+      "title": "ESXi host devices",
+      "notConfirmed": "The hosts have not been added as devices yet.",
+      "summary": "{{devices}} host devices in {{group}}; adding new hosts automatically: {{auto}}.",
+      "yes": "on",
+      "no": "off",
+      "needsDecision_one": "{{count}} host needs a decision (several devices match).",
+      "needsDecision_other": "{{count}} hosts need a decision (several devices match).",
+      "overLimit_one": "{{count}} host not added (limit {{cap}}).",
+      "overLimit_other": "{{count}} hosts not added (limit {{cap}}).",
+      "removed_one": "{{count}} host device whose host no longer exists in vCenter.",
+      "removed_other": "{{count}} host devices whose host no longer exists in vCenter.",
+      "confirm": "Confirm hosts…",
+      "confirmTitle": "ESXi hosts of {{name}}",
+      "confirmDo": "Confirm",
+      "done": "{{created}} created, {{linked}} linked, {{skipped}} skipped."
+    },
+    "condset": {
+      "title": "Inventory conditions",
+      "save": "Save",
+      "saved": "Saved.",
+      "objects": "Now: {{down}} down, {{warning}} warning",
+      "range": "From {{min}} to {{max}}",
+      "orderErr": "Must not be below “{{other}}”.",
+      "rangeErr": "Must be from {{min}} to {{max}}.",
+      "offNote": "Off: its sensor is paused and the VMs' state for it is cleared."
+    },
+    "rules": {
+      "title": "Promotion rules",
+      "intro": "Rules make matching VMs devices automatically. A rule is saved off; it can be turned on only after a preview of exactly what it would do.",
+      "none": "No promotion rules.",
+      "add": "Add a rule",
+      "edit": "Edit",
+      "delete": "Delete…",
+      "deleteTitle": "Delete the rule {{name}}",
+      "deleteBody": "Devices the rule created are kept.",
+      "on": "On",
+      "off": "Off",
+      "preview": "Preview",
+      "enable": "Turn on",
+      "disable": "Turn off",
+      "enableHint": "Preview the rule first: it can be turned on only for the definition that was previewed.",
+      "previewRequired": "The rule changed since its preview. Preview it again before turning it on.",
+      "lastRun": "Last run {{time}}: {{matched}} matched, {{promoted}} promoted, {{already}} already devices, {{capped}} over the limit",
+      "never": "Not run yet",
+      "pv": {
+        "summary": "{{matched}} VMs match: {{would}} would become devices, {{already}} already are, {{claimed}} are taken by an earlier rule.",
+        "cap": "{{over}} are over the limit of {{cap}} devices from this vCenter and would not be added.",
+        "noTags": "Tags cannot be read from this vCenter: the tag condition matches nothing.",
+        "sample": "Examples"
+      },
+      "form": {
+        "titleNew": "New promotion rule",
+        "titleEdit": "Edit {{name}}",
+        "name": "Name",
+        "folders": "Folders (path starts with, one per line)",
+        "tags": "Tags (exact names, one per line)",
+        "regex": "Name pattern (RE2)",
+        "power": "Power state",
+        "group": "Group for the devices",
+        "chooseGroup": "Choose a group",
+        "templates": "Templates to apply",
+        "ping": "Add a ping sensor",
+        "order": "Order (lower first)",
+        "needCondition": "A rule needs at least one condition.",
+        "save": "Save",
+        "savedOff": "Saved. The rule is off until you preview it and turn it on.",
+        "enabledNeedsPreview": "This rule is on: preview the changed definition before saving.",
+        "tooMany": "At most {{max}}."
+      },
+      "deleteDo": "Delete"
     }
   }
 }

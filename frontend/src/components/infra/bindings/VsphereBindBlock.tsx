@@ -7,6 +7,7 @@
 import { useTranslation } from 'react-i18next';
 import type {
   HostChoice,
+  HostPreview,
   HostPreviewItem,
   VsphereBindBody,
   VsphereCondition,
@@ -47,7 +48,10 @@ export function hostChoices(h: HostPreviewItem): HostChoice[] {
   return h.match && !h.ambiguous ? ['link', 'create', 'skip'] : ['create', 'skip'];
 }
 
-export function hostChoice(h: HostPreviewItem, c: VsphereBindChoice): HostChoice | 'existing' {
+export function hostChoice(
+  h: HostPreviewItem,
+  c: Pick<HostsValue, 'overrides'>,
+): HostChoice | 'existing' {
   return c.overrides[h.ref] ?? h.proposed;
 }
 
@@ -84,7 +88,7 @@ export function vsphereBindBody(p: VspherePreview, c: VsphereBindChoice): Vspher
 }
 
 /** Counts after the user's choices (the preview's counts are for the proposal). */
-function hostCounts(items: HostPreviewItem[], c: VsphereBindChoice) {
+function hostCounts(items: HostPreviewItem[], c: Pick<HostsValue, 'overrides'>) {
   let create = 0;
   let link = 0;
   for (const h of items) {
@@ -96,17 +100,25 @@ function hostCounts(items: HostPreviewItem[], c: VsphereBindChoice) {
   return { create, link };
 }
 
-function HostsPart({
-  p,
+/** The host choices kept by the bind block and the vCenter card's "confirm hosts" dialog. */
+export type HostsValue = Pick<VsphereBindChoice, 'hostsNow' | 'groupId' | 'autoAdd' | 'overrides'>;
+
+/**
+ * Host preview with group, auto-add and per-host choices. `withNow`: the "add now / not now" switch
+ * (the bind dialog); without it the hosts are always confirmed (the vCenter card).
+ */
+export function HostsChooser<V extends HostsValue>({
+  hosts,
   value,
   onChange,
+  withNow = true,
 }: {
-  p: VspherePreview;
-  value: VsphereBindChoice;
-  onChange: (c: VsphereBindChoice) => void;
+  hosts: HostPreview;
+  value: V;
+  onChange: (c: V) => void;
+  withNow?: boolean;
 }) {
   const ti = useInfraT();
-  const hosts = p.hosts!;
   const counts = hostCounts(hosts.items, value);
   const label = (h: HostPreviewItem, v: HostChoice) =>
     v === 'link'
@@ -116,12 +128,14 @@ function HostsPart({
     <section className="grid gap-3" data-testid="vs-bind-hosts">
       <h3 className="m-0 text-[15px] font-semibold">{ti('s1.bind.hosts.title')}</h3>
       <p className="m-0 text-[13px] text-ink-muted">{ti('s1.bind.hosts.intro')}</p>
-      <Checkbox
-        label={ti('s1.bind.hosts.now')}
-        checked={value.hostsNow}
-        onChange={(v) => onChange({ ...value, hostsNow: v })}
-      />
-      {!value.hostsNow ? (
+      {withNow && (
+        <Checkbox
+          label={ti('s1.bind.hosts.now')}
+          checked={value.hostsNow}
+          onChange={(v) => onChange({ ...value, hostsNow: v })}
+        />
+      )}
+      {withNow && !value.hostsNow ? (
         <p className="m-0 text-[13px] text-ink-muted" data-testid="vs-bind-hosts-later">
           {ti('s1.bind.hosts.later')}
         </p>
@@ -331,7 +345,7 @@ export function VsphereBindBlock({
         </div>
       )}
 
-      {p.hosts && <HostsPart p={p} value={value} onChange={onChange} />}
+      {p.hosts && <HostsChooser hosts={p.hosts} value={value} onChange={onChange} />}
 
       {p.conditions.length > 0 && (
         <section className="grid gap-2" data-testid="vs-bind-conditions">

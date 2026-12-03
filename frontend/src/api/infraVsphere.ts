@@ -333,3 +333,107 @@ export type VsphereBindBody = {
   } | null;
   accept_risk_digest?: string;
 };
+
+// ---------------------------------------------------------------------------------------------
+// S1-F3: the vCenter card (api.md § [infra-S1] Endpoints: sources, privileges, hosts, conditions,
+// promotion rules)
+// ---------------------------------------------------------------------------------------------
+
+export type RuleMatch = {
+  folder?: string[];
+  tag?: string[];
+  name_regex?: string;
+  power?: VmPower[];
+};
+export type PromotionRule = {
+  id: number;
+  binding_id: number;
+  name: string;
+  enabled: boolean;
+  match: RuleMatch;
+  group_id: number | null;
+  group_name: string | null;
+  templates: string[];
+  add_ping: boolean;
+  sort_order: number;
+  definition_digest: string;
+  /** the stored definition was previewed */
+  previewed: boolean;
+  last_run_at: string | null;
+  last_result: {
+    matched: number;
+    promoted: number;
+    already: number;
+    capped: number;
+    errors: string[];
+  } | null;
+  created_at: string;
+  updated_at: string;
+};
+export type RuleBody = {
+  name: string;
+  match: RuleMatch;
+  group_id: number;
+  templates: string[];
+  add_ping: boolean;
+  sort_order: number;
+};
+export type RulePreview = {
+  /** the definition digest to send when enabling */
+  digest: string;
+  matched: number;
+  already_devices: number;
+  would_promote: number;
+  over_cap: number;
+  cap: number;
+  claimed_by_earlier_rules: number;
+  tags_available: boolean;
+  sample: { object_id: number; name: string; folder_path: string | null; power: string }[];
+};
+export type HostsConfirmResult = {
+  created: number;
+  linked: number;
+  skipped: number;
+  over_cap: number;
+  source: VsphereSource;
+};
+
+export const qkVcenter = {
+  source: (b: number) => ['infra', 'vsphere', 'source', b] as const,
+  hosts: (b: number) => ['infra', 'vsphere', 'hosts', b] as const,
+  conditions: (b: number) => ['infra', 'vsphere', 'conditions', b] as const,
+  rules: (b: number) => ['infra', 'vsphere', 'rules', b] as const,
+};
+
+const vs = (b: number) => `/infra/vsphere/${b}`;
+export const vcenterApi = {
+  source: (b: number) => api.get<VsphereSource>(vs(b)),
+  checkPrivileges: (b: number) => api.post<VsphereSource>(`${vs(b)}/privileges/check`),
+  acceptRisk: (b: number, digest: string) =>
+    api.post<VsphereSource>(`${vs(b)}/privileges/accept`, { digest, confirm: 'accept_risk' }),
+  withdrawRisk: (b: number) => api.del<VsphereSource>(`${vs(b)}/privileges/accept`),
+  hostsPreview: (b: number) => api.get<HostPreview>(`${vs(b)}/hosts/preview`),
+  hostsConfirm: (
+    b: number,
+    body: { group_id: number; auto_add: boolean; overrides?: Record<string, HostChoice> },
+  ) => api.post<HostsConfirmResult>(`${vs(b)}/hosts/confirm`, body),
+  conditions: (b: number) => api.get<{ items: ConditionInfo[] }>(`${vs(b)}/conditions`),
+  putCondition: (
+    b: number,
+    c: VsphereCondition,
+    body: { enabled?: boolean; params?: Record<string, number | boolean> },
+  ) => api.put<ConditionInfo>(`${vs(b)}/conditions/${c}`, body),
+  rules: (b: number) => api.get<{ items: PromotionRule[] }>(`${vs(b)}/promotion-rules`),
+  createRule: (b: number, body: RuleBody) =>
+    api.post<PromotionRule>(`${vs(b)}/promotion-rules`, body),
+  previewDraft: (b: number, body: RuleBody) =>
+    api.post<RulePreview>(`${vs(b)}/promotion-rules/preview`, body),
+  previewRule: (b: number, id: number) =>
+    api.post<RulePreview>(`${vs(b)}/promotion-rules/${id}/preview`),
+  patchRule: (
+    b: number,
+    id: number,
+    body: Partial<RuleBody> & { enabled?: boolean; preview_digest?: string },
+  ) => api.patch<PromotionRule>(`${vs(b)}/promotion-rules/${id}`, body),
+  deleteRule: (b: number, id: number) => api.del(`${vs(b)}/promotion-rules/${id}`),
+};

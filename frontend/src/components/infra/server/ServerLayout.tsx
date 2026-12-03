@@ -16,6 +16,7 @@ import { SEG_TRACK, Select, cx, tabClass } from '../../ui';
 import { BindingsTab } from '../bindings/BindingsTab';
 import { ServerStrips } from './ServerStrips';
 import { ViewsTab } from './ViewsTab';
+import { VcenterCards } from '../vsphere/VcenterCard';
 
 export const SERVER_TABS = ['views', 'bindings'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
@@ -70,6 +71,8 @@ export function ServerLayout({
   return (
     <>
       <ServerStrips deviceId={deviceId} kind={kind} />
+      {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device (nothing while the feature is OFF) */}
+      {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
       <div className="sm:hidden">
         <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (
