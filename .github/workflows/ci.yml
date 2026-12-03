@@ -1,21 +1,30 @@
 name: CI
 
-# Runs once per commit: on pushes to main, and on pull requests for every other branch
-# (a branch without a PR is not checked; open a draft PR for long-lived phase branches).
-# No path filters: these jobs are required status checks in the main ruleset, and a
-# required check that never runs blocks the merge.
+# Runs once per commit, in GitHub Actions (owner decision 2026-12-03: the full suites run here, developer
+# machines run only targeted tests; docs/conventions.md "CI"):
+# - push to ANY branch (not tags: release.yml handles v* tags; branch deletions run nothing).
+# - pull_request ONLY for pull requests from forks. A pull request from a branch of this repository is
+#   already covered by the push run of its head commit: check runs attach to the commit SHA and the main
+#   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts;
+#   app GitHub Actions, any event) are satisfied by them. Such a pull request still starts this workflow
+#   (no trigger filter exists for forks) but every job is skipped and named "... (same-repo PR, see the
+#   push run)", so a skipped run can never stand in for a required check of the push run.
+# No path filters: these jobs are required status checks, and a required check that never runs on the
+# head commit (a docs-only push) blocks the merge.
 on:
   push:
-    branches: ["main"]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run per branch: a newer push cancels the older run of the same branch. Never on main: every main
+# run gets its own group (also no "pending run replaced by a newer one" cancellation there).
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -24,6 +33,9 @@ jobs:
   # ---------------------------------------------------------------------------
   backend:
     name: backend (${{ matrix.db.name }})
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -106,6 +118,10 @@ jobs:
   # Frontend: lint, unit tests, production build
   # ---------------------------------------------------------------------------
   frontend:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'frontend (same-repo PR, see the push run)' || 'frontend' }}
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -135,6 +151,10 @@ jobs:
   # Docker: build the image and run the real compose stack end to end
   # ---------------------------------------------------------------------------
   docker:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'docker (same-repo PR, see the push run)' || 'docker' }}
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -461,6 +481,10 @@ jobs:
   # Installer scripts: static checks
   # ---------------------------------------------------------------------------
   scripts:
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'scripts (same-repo PR, see the push run)' || 'scripts' }}
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -492,7 +516,10 @@ jobs:
   # baseSpaDist), hence the full-history checkout.
   # ---------------------------------------------------------------------------
   e2e-infra:
-    name: e2e infra (timescaledb)
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'e2e infra (timescaledb) (same-repo PR, see the push run)' || 'e2e infra (timescaledb)' }}
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -602,6 +629,9 @@ jobs:
   # ---------------------------------------------------------------------------
   vsphere-sim:
     name: vsphere-sim (${{ matrix.db.name }})
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
