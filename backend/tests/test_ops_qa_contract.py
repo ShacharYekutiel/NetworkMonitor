@@ -496,3 +496,17 @@ def test_iso_ms_roundtrip() -> None:
 
     dt = datetime.fromisoformat("2026-12-03T10:00:00.123999+00:00")
     assert iso_ms(dt) == "2026-12-03T10:00:00.123Z"
+
+
+@needs("export.config_zip")
+@pytest.mark.xfail(
+    strict=True, reason="defects.md D7: an unknown group_id starts an empty config export"
+)
+async def test_config_zip_unknown_group_is_refused_before_start(
+    rt: Runtime, admin: httpx.AsyncClient, feats: Any, fast: None
+) -> None:
+    feats(config_backup=True)
+    n0 = await op_count(rt)
+    r = await start(admin, "export.config_zip", group_id=99999999)
+    assert r.status_code in (404, 422), r.text
+    assert await op_count(rt) == n0
