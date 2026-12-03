@@ -105,10 +105,9 @@ test.beforeAll(async () => {
   await expect
     .poll(
       async () => {
-        // 422 not_vsphere_binding until the first collection writes the source row (reported: data-model says
-        // the row is created with the binding)
-        const r = await admin.call('GET', `/api/infra/objects?type=host&binding_id=${lab.binding}&limit=10`, undefined, [200, 422]);
-        return r.items?.length ?? 0;
+        // the source exists with the binding: an empty stale page until the first collection (30674cd, e623eb1)
+        const r = await admin.get(`/api/infra/objects?type=host&binding_id=${lab.binding}&limit=10`);
+        return r.items.length;
       },
       { timeout: 120_000, intervals: [2000] },
     )
