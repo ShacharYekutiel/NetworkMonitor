@@ -48,6 +48,41 @@ def port_open(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def test_shim_drops_headers_with_control_characters():
+    """CodeQL (response splitting): an upstream header carrying CR / LF or another control
+    character, or with a name that is not an RFC 7230 token, is never forwarded."""
+    sys.path.insert(0, str(VCSIM_DIR))
+    import privshim
+
+    upstream = [
+        ("Content-Type", "text/xml; charset=utf-8"),
+        ("Set-Cookie", 'vmware_soap_session="abc"; Path=/; HttpOnly'),
+        ("X-Evil", "x\r\nSet-Cookie: injected=1"),
+        ("X-Lf", "a\nb"),
+        ("X-Nul", "a\x00b"),
+        ("Bad Name", "v"),
+        ("X-Evil\r\nInjected", "v"),
+        ("X-Tab", "a\tb"),
+        ("Transfer-Encoding", "chunked"),
+    ]
+    assert privshim.safe_headers(upstream) == [
+        ("Content-Type", "text/xml; charset=utf-8"),
+        ("Set-Cookie", 'vmware_soap_session="abc"; Path=/; HttpOnly'),
+        ("X-Tab", "a\tb"),
+    ]
+    assert privshim.safe_reason("OK\r\nSet-Cookie: injected=1") == ""
+    assert privshim.safe_reason("Internal Server Error") == "Internal Server Error"
+
+
+def test_ready_line_and_files_never_carry_the_password():
+    """CodeQL (clear-text storage / logging): READY JSON, env and logs hold no credential."""
+    from tests.conftest_vcsim import VCSIM_TEST_ONLY_PASSWORD
+
+    src = (VCSIM_DIR / "vcsimctl.py").read_text()
+    assert VCSIM_TEST_ONLY_PASSWORD not in src  # one place only: credentials.py
+    assert '"password"' not in src and "VCSIM_PASSWORD" not in src
+
+
 def test_skip_reason_names_binary_and_fetch_sh():
     reason = missing_reason()
     assert "vcsim binary not found" in reason
@@ -119,6 +154,21 @@ def test_login_with_pin_and_wrong_pin_reaches_no_soap_body(vcsim_factory, vcsim_
     bad = smoke(vcsim_python, inst, "--wrong-pin")
     assert bad == {"ok": False, "error": "('certificate pin mismatch',)", "error_type": "SSLError"}
     assert inst.shim_calls() == []
+
+
+@pytest.mark.vcsim
+def test_no_credential_in_ready_env_or_logs(vcsim_factory):
+    from tests.conftest_vcsim import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME
+
+    inst = vcsim_factory(shim="read_only")
+    assert inst.info["login"] == "test_only"
+    assert "password" not in inst.info and "username" not in inst.info
+    assert inst.username == VCSIM_TEST_ONLY_USERNAME
+    blobs = [json.dumps(inst.info)]
+    for f in inst.state_dir.rglob("*"):
+        if f.is_file() and f.suffix not in (".key",):
+            blobs.append(f.read_text(errors="replace"))
+    assert not [b for b in blobs if VCSIM_TEST_ONLY_PASSWORD in b]
 
 
 @pytest.mark.vcsim

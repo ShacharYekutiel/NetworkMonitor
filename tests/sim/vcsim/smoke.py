@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """[infra-S1] S1-Q0 — pyVmomi smoke client for a running vcsim (needs an interpreter with pyVmomi).
 
-    smoke.py READY_JSON [--pin | --wrong-pin] [--poweroff] [--privileges] [--password X]
+    smoke.py READY_JSON [--pin | --wrong-pin] [--poweroff] [--privileges] [--user U] [--password X]
 
 READY_JSON is the state dir's ready.json (or the JSON of the READY line). Prints one JSON object on stdout:
 login / about / one WaitForUpdatesEx round (initial read, then — with --poweroff — one incremental round after a
@@ -19,6 +19,10 @@ import json
 import ssl
 import sys
 import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # noqa: E402
 
 
 class PinnedContext(ssl.SSLContext):
@@ -46,7 +50,8 @@ def main() -> int:
     ap.add_argument("--wrong-pin", action="store_true")
     ap.add_argument("--poweroff", action="store_true")
     ap.add_argument("--privileges", action="store_true")
-    ap.add_argument("--password", default=None)
+    ap.add_argument("--user", default=None, help="default: credentials.py (needed for login 'custom')")
+    ap.add_argument("--password", default=None, help="default: credentials.py")
     a = ap.parse_args()
     text = a.ready
     if not text.lstrip().startswith("{"):
@@ -69,8 +74,8 @@ def main() -> int:
     t0 = time.monotonic()
     try:
         si = SmartConnect(
-            user=ready.get("username") or "any",
-            pwd=a.password if a.password is not None else (ready.get("password") or "any"),
+            user=a.user if a.user is not None else VCSIM_TEST_ONLY_USERNAME,
+            pwd=a.password if a.password is not None else VCSIM_TEST_ONLY_PASSWORD,
             sslContext=ctx,
             connectionPoolTimeout=-1,
             **kw,

@@ -107,6 +107,27 @@ def granted_on(fixture: dict, moref: str) -> set[str]:
 
 
 # ------------------------------------------------------------------------------------------------ SOAP bodies
+# RFC 7230 header field name (token) and a value without CR / LF / other control characters
+# (HTAB allowed): an upstream header that is not both is dropped, never forwarded (no response
+# splitting through the shim).
+HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+HEADER_VALUE_RE = re.compile(r"^[\t\x20-\x7e\x80-\uffff]*$")
+
+
+def safe_headers(headers: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The forwardable headers: hop-by-hop ones and any with an invalid name / value removed."""
+    return [
+        (k, v)
+        for k, v in headers
+        if k.lower() not in HOP_BY_HOP and HEADER_NAME_RE.match(k) and HEADER_VALUE_RE.match(v)
+    ]
+
+
+def safe_reason(reason: str) -> str:
+    """A status reason phrase without control characters (else empty)."""
+    return reason if HEADER_VALUE_RE.match(reason or "") else ""
+
+
 def _privilege_xml(priv_id: str) -> str:
     group, _, name = priv_id.rpartition(".")
     return (
@@ -246,9 +267,8 @@ class Handler(BaseHTTPRequestHandler):
             conn = self._upstream()
             try:
                 conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
-                for k, v in self.headers.items():
-                    if k.lower() not in HOP_BY_HOP:
-                        conn.putheader(k, v)
+                for k, v in safe_headers(list(self.headers.items())):
+                    conn.putheader(k, v)
                 conn.putheader("Content-Length", str(len(body)))
                 conn.endheaders(body)
                 resp = conn.getresponse()
@@ -262,10 +282,9 @@ class Handler(BaseHTTPRequestHandler):
         raise RuntimeError("unreachable")
 
     def _send(self, status: int, reason: str, headers: list[tuple[str, str]], data: bytes) -> None:
-        self.send_response(status, reason)
-        for k, v in headers:
-            if k.lower() not in HOP_BY_HOP:
-                self.send_header(k, v)
+        self.send_response(status, safe_reason(reason))
+        for k, v in safe_headers(headers):
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         if self.command != "HEAD":

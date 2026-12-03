@@ -33,10 +33,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import aboutpatch  # noqa: E402
 
-# Simulator credentials: TEST-ONLY constants (vcsim accepts exactly these when started by this script). They protect
-# nothing and are not secrets; tests that need a wrong login use any other value.
-VCSIM_TEST_ONLY_USERNAME = "netmon-test"
-VCSIM_TEST_ONLY_PASSWORD = "vcsim-test-only-password"
+# Simulator login: TEST-ONLY constants in credentials.py (never written to ready.json / env / stdout)
+from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # noqa: E402
 SERVER_NAME = "vcsim.netmon.test"  # extra DNS name in the test certificate (name-bound TLS tests)
 BASE_MODEL = HERE / "models" / "base"
 READY_TIMEOUT_S = 30.0  # default; 600 s with model size flags (-vm 800 -host 20: ~60 s)
@@ -236,6 +234,8 @@ def cmd_run(a: argparse.Namespace) -> int:
             ]
             if not a.any_login:
                 vargs += ["-username", a.username, "-password", a.password]
+            # vcsim prints GOVC_URL (with user:password) to -E; send it nowhere so no log holds the login
+            vargs += ["-E", os.devnull]
             if a.esx:
                 vargs.append("-esx")
             if a.version != "default":
@@ -308,14 +308,21 @@ def cmd_run(a: argparse.Namespace) -> int:
             }
         else:
             public_port = vport
+        if a.any_login:
+            login_kind = "any"
+        elif (a.username, a.password) == (VCSIM_TEST_ONLY_USERNAME, VCSIM_TEST_ONLY_PASSWORD):
+            login_kind = "test_only"
+        else:
+            login_kind = "custom"
         version = a.about or (a.version if a.version != "default" else "6.5.0")
         ready = {
             "url": f"https://{host}:{public_port}/sdk",
             "host": host,
             "port": public_port,
             "server_name": SERVER_NAME,
-            "username": None if a.any_login else a.username,
-            "password": None if a.any_login else a.password,
+            # "test_only": credentials.py; "custom": the --username / --password the caller passed;
+            # "any": vcsim accepts any pair. The values themselves are never written out.
+            "login": login_kind,
             "ca_file": certs["ca_file"],
             "cert_sha256": certs["cert_sha256"],
             "version": version,
@@ -335,8 +342,7 @@ def cmd_run(a: argparse.Namespace) -> int:
             "VCSIM_HOST": host,
             "VCSIM_PORT": str(public_port),
             "VCSIM_SERVER_NAME": SERVER_NAME,
-            "VCSIM_USERNAME": ready["username"] or "",
-            "VCSIM_PASSWORD": ready["password"] or "",
+            "VCSIM_LOGIN": login_kind,
             "VCSIM_CA_FILE": certs["ca_file"],
             "VCSIM_CERT_SHA256": certs["cert_sha256"],
             "VCSIM_VERSION": version,
@@ -466,8 +472,8 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     ap.add_argument(
         "--port", type=int, default=0, help="public port (default: a free port in 20000-32000)"
     )
-    ap.add_argument("--username", default=VCSIM_TEST_ONLY_USERNAME)
-    ap.add_argument("--password", default=VCSIM_TEST_ONLY_PASSWORD)
+    ap.add_argument("--username", default=VCSIM_TEST_ONLY_USERNAME, help="default: credentials.py")
+    ap.add_argument("--password", default=VCSIM_TEST_ONLY_PASSWORD, help="default: credentials.py; never echoed")
     ap.add_argument("--any-login", action="store_true", help="vcsim accepts any user / password")
     ap.add_argument(
         "--vcsim-bin",

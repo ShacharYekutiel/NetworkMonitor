@@ -19,6 +19,7 @@ Fixtures:
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import queue
@@ -42,6 +43,21 @@ VCSIM_DIR = REPO / "tests" / "sim" / "vcsim"
 VCSIMCTL = VCSIM_DIR / "vcsimctl.py"
 FETCH_SH = VCSIM_DIR / "fetch.sh"
 START_TIMEOUT_S = 40.0
+
+
+def _load_credentials() -> Any:
+    spec = importlib.util.spec_from_file_location("vcsim_credentials", VCSIM_DIR / "credentials.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# the simulator login: TEST-ONLY constants of tests/sim/vcsim/credentials.py (the READY line,
+# ready.json and the env file never carry them)
+_CRED = _load_credentials()
+VCSIM_TEST_ONLY_USERNAME: str = _CRED.VCSIM_TEST_ONLY_USERNAME
+VCSIM_TEST_ONLY_PASSWORD: str = _CRED.VCSIM_TEST_ONLY_PASSWORD
 SCALED_START_TIMEOUT_S = 660.0  # model size flags (-vm 800 -host 20 builds for ~60 s)
 
 
@@ -90,6 +106,15 @@ class VcsimInstance:
     state_dir: Path
     started_in_s: float
     _stderr: Any = field(repr=False, default=None)
+
+    @property
+    def username(self) -> str | None:
+        """The test-only user (None when started with ``any_login``: any pair is accepted)."""
+        return VCSIM_TEST_ONLY_USERNAME if self.info.get("login") == "test_only" else None
+
+    @property
+    def password(self) -> str | None:
+        return VCSIM_TEST_ONLY_PASSWORD if self.info.get("login") == "test_only" else None
 
     def __getattr__(self, name: str) -> Any:
         try:
