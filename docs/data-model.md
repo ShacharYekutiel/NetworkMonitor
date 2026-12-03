@@ -8115,11 +8115,12 @@ F0 put `cursor` into `ResolvedQuery` / `QueryResult` but stored it nowhere. S2 s
 |---|---|---|
 | binding_id | integer | FK `template_bindings.id` ON DELETE CASCADE |
 | query_id | varchar(32) | NOT NULL |
-| cursor | jsonb | NOT NULL — the kind's cursor document (`rest_get`: `{"value": "<ISO time>"}`), ≤ 1 KiB (larger → not stored, the query reads from its look-back again and the status text says so) |
+| cursor | jsonb | NOT NULL — the kind's cursor document (`rest_get`: `{"value": "<ISO time>"}`), ≤ 1 KiB serialised (larger → **not stored**: the stored cursor stays as it was, the query reads from it (or its look-back) again and the status text says so — reading S2-06) |
 | updated_at | timestamptz | NOT NULL DEFAULT now() |
 
 PK `(binding_id, query_id)`. Written by the batch writer in the result's transaction (one batched upsert per batch);
-only an `ok` and not `truncated` result advances it. Read by the runtime when it builds a job. A binding upgrade that
+only an `ok` and not `truncated` result advances it (a failed, partial or truncated result leaves the stored cursor
+unchanged, so the same events are read again rather than lost; reading S2-06). Read by the runtime when it builds a job. A binding upgrade that
 removes the query leaves the row until the binding is deleted (harmless; purged with it). Never in an API answer,
 frame or export.
 
@@ -8135,8 +8136,11 @@ frame or export.
   decides). False (every existing template): F0's "missing rows are never deleted" unchanged. The key is present in
   the normalised form only when true (existing digests unchanged).
 - **`queries[].events`** (any row-returning kind): `{time, level, level_map: {<vendor value>: "info" | "warning" |
-  "critical"}, name, text, subject?}` — each a row field of the query (`unknown field: X`); `level_map` 1–16 entries.
-  Effect: § Vendor events below.
+  "critical"}, name, text, subject?, prefix?}` — each a row field of the query (`unknown field: X`); `level_map` 1–16
+  entries; `prefix` (optional, 1–16 characters, the message prefix; **default the query id upper-cased**: `ems` →
+  `EMS` — reading S2-06). **An `events` declaration needs a `cursor` on its query** (on every variant that has the
+  declaration): without one the loader refuses the file — `events need a cursor on query X` (reading S2-06: without a
+  cursor every collection would write the same events again). Effect: § Vendor events below.
 - **Support phase `full`** (S1 § Support phases, the phase list): NetApp's "full support"; **counted**
   (`COUNTED_PHASES` gains it). Unknown phases still refused.
 
@@ -8167,12 +8171,20 @@ blanked on kiosks without `show_addresses`, F0). `track: event` on `nodes.state`
 
 `events_kind_check` + **`infra_vendor_event`** (append-only). Written by the batch writer for each new row of a query
 with an `events` declaration (S2: `ems`): `device_id` = the binding's device, `sensor_id` = the query's events sensor
-(`ems`), `message` = `<vendor event prefix from the template, e.g. "EMS"> <level> <name> on <subject>: <text>`
+(`ems`), `message` = `<prefix, e.g. "EMS"> <level> <name> on <subject>: <text>`
 (≤ 300 characters, control characters stripped, secret patterns redacted — the same redaction the assistant
 context uses), `new_status` = `down` for `critical`, `warning` for `warning`, NULL for `info`; `severity` resolved by
-the existing [severity] rules. At most **`infra_vendor_events_max_per_poll`** per collection; the rest is counted in
-**one** summary event of the same kind ("EMS: N more events in this collection, not stored individually") — never a
-silent drop. Viewers see them like other events; retention = the event retention.
+the existing [severity] rules. Readings S2-06 (settled):
+- **Time:** the event's `time` is the vendor's time from the row, unless it is unparseable or later than the
+  collection time — then the collection time.
+- **Written once:** rows are written only for a result whose cursor **advanced** (the stored cursor changed in this
+  batch); a result served from the F0 result cache, or a repeated delivery of the same result, writes nothing.
+- **Cap:** at most **`infra_vendor_events_max_per_poll`** per collection. Above it the writer keeps the **most
+  severe first** (`critical`, then `warning`, then `info`), then the **newest** within a level; the rest is counted in
+  **one** summary event of the same kind naming how many were not stored per level ("EMS: 150 more events in this
+  collection not stored individually (3 critical, 147 warning) — see the array's event log") — never a silent drop.
+  A limit of **0** writes only the summary event (with the full count).
+Viewers see them like other events; retention = the event retention.
 
 ## [infra-S2] Settings keys (`GET/PUT /api/settings`, admin; registered as F0 IT-X6)
 
