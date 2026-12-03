@@ -5,6 +5,8 @@ the network consumers handle it generically, no crash on a kind they do not know
 - Device timeline: an unknown event kind is skipped, the timeline answers.
 - SIEM forwarder: it forwards ingested syslog / trap records only (events are never forwarded,
   of any kind); a record of an unknown kind is refused by `Target.accepts`, never an error.
+- Exports: there is no per-event export; the reports (the export that reads events) build every
+  section over a window holding the kind.
 - Notification rules act on sensor status changes, not on event rows: a vendor event reaches
   them through its events sensor (S2-06 tests that path)."""
 
@@ -79,3 +81,24 @@ def test_forwarder_refuses_an_unknown_record_kind() -> None:
     t2 = Target.from_dict({"id": "t2", "host": "192.0.2.10", "kinds": ["infra_vendor_event"]})
     # even a target configured with the kind never raises on it (severity read generically)
     assert t2.accepts({**rec, "raised_status": "warning"}) in (True, False)
+
+
+@requires_db
+async def test_reports_build_with_the_kind(rt: Any, admin: httpx.AsyncClient) -> None:
+    from datetime import timedelta
+
+    from netmon.reports import data
+
+    d = await make_device(admin, name="nas3")
+    await _vendor_event(rt, d["id"])
+    now = datetime.now(UTC)
+    report = {"sections": list(data.SECTIONS), "scope_device_ids": [d["id"]]}
+    features = dict.fromkeys(data.SECTION_FEATURE.values(), True)
+    async with rt.sessionmaker() as s:
+        out = await data.gather(
+            s, report, now - timedelta(days=1), now + timedelta(minutes=1), "UTC", features, now, rt
+        )
+    assert out["sections"] == list(data.SECTIONS)
+    assert not [n for n in out["notes"] if n.get("note") not in ("feature_off", "no_data")], out[
+        "notes"
+    ]
