@@ -6,7 +6,8 @@ detail}}`, only the conditions currently met. Also the params schema (defaults, 
 for `ConditionInfo.param_defs`) and the condition sensor's status text.
 
 Excluded from every condition: VM templates, removed objects, and objects whose host is in
-maintenance mode or that a NetworkMonitor maintenance window covers.
+maintenance mode or that a NetworkMonitor maintenance window covers — except that an unexpected
+power-off raised before the maintenance stays (lead ruling, S1-11 reading 2).
 
 `power_off_unexpected` is sticky: set by an `on → off` change (with the collector's power-off
 classification, `poweroff.condition`) and kept until the VM is powered on or removed (or its
@@ -193,6 +194,16 @@ def evaluate(
     if facts.removed or attrs.get("template") is True:
         return {}
     if facts.host_in_maintenance or facts.in_window:
+        # no new hit during maintenance; an unexpected power-off from before it stays (lead
+        # ruling on S1-11 reading 2: maintenance must not hide an earlier problem)
+        cond = "power_off_unexpected"
+        if (
+            enabled.get(cond)
+            and attrs.get("power") == "off"
+            and not facts.powered_off_now
+            and prev.get(cond)
+        ):
+            return {cond: dict(prev[cond])}
         return {}
     out: dict[str, dict[str, Any]] = {}
     power = attrs.get("power")

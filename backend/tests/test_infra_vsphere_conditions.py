@@ -131,6 +131,20 @@ def test_power_off_sticky_and_alert_every() -> None:
     assert cd.evaluate({"power": "off"}, {}, off, {}, cd.Facts(powered_off_now=True), T0) == {}
 
 
+def test_maintenance_keeps_an_earlier_power_off() -> None:
+    first = cd.evaluate({"power": "off"}, {}, ALL_ON, {}, cd.Facts(powered_off_now=True), T0)
+    a = {"power": "off", "snapshot_oldest": _ago(30)}
+    prev = {**first, "snapshot_age": {"state": "down", "since": "x", "detail": "d"}}
+    for facts in (cd.Facts(host_in_maintenance=True), cd.Facts(in_window=True)):
+        got = cd.evaluate(a, prev, ALL_ON, {}, facts, T0 + timedelta(hours=1))
+        assert got == {"power_off_unexpected": first["power_off_unexpected"]}  # snapshot cleared
+    # a power-off during maintenance raises nothing
+    got = cd.evaluate(
+        {"power": "off"}, {}, ALL_ON, {}, cd.Facts(powered_off_now=True, in_window=True), T0
+    )
+    assert got == {}
+
+
 def test_since_kept_while_the_state_holds() -> None:
     a = {"power": "on", "snapshot_oldest": _ago(4)}
     first = cd.evaluate(a, {}, ALL_ON, {}, cd.Facts(), T0)
