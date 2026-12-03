@@ -52,6 +52,17 @@ unhealthy with a 3-day lag) and 12 EMS events (9 of severity emergency / alert /
 | 9.12.1 | everything above; the account's role at the top level (`role.name`) |
 | 9.19.1 | as 9.12.1, but the account's role per application (`applications[].role.name`); `role.name` is a known field with no value |
 
+### Serving a capture (S2-Q4)
+
+`netmon infra-capture --binding <id> --out FILE` (admin CLI on the server; `backend/netmon/infra/harness/capture.py`)
+runs a binding's `rest_get` queries once through the normal collector path. It writes the answers as one JSON file
+(`"format": "netmon-capture/1"`, a `_comment` with the release and the date, `endpoints: {path: document}`). Names,
+addresses (IPv4, IPv6, MAC), serial numbers, UUIDs, e-mail addresses and contact / location texts are replaced by
+stable placeholders (`vol-3`, `192.0.2.7`, `SERIAL-0001`, `00000000-0000-4000-8000-000000000001`). The file holds no
+header, credential, host or query string. A binding whose template's feature is OFF is refused.
+`server.py --capture FILE` serves the captured endpoints over the release's fixtures; the accounts and roles stay
+the fixture's. The owner's 9.12.1 capture replaces the synthetic 9.12.1 set this way (S2-Q3 step 12).
+
 ## ONTAP side (`/api/...`)
 
 - **HTTP Basic** on every request. The accounts are the profiles below and the password is the run's password

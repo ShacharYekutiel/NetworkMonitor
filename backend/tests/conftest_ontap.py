@@ -5,7 +5,8 @@ interpreter (standard library only), prints one ``READY {json}`` line and stops 
 needs the ``openssl`` CLI for the per-run test CA; without it the fixtures skip with that reason.
 
 Fixtures:
-  ``ontap_mock_factory``  ``start(release="9.12.1", scale=False)`` → :class:`OntapMock`;
+  ``ontap_mock_factory``  ``start(release="9.12.1", scale=False, capture=None)``
+                          → :class:`OntapMock`;
                           everything started is stopped at teardown
   ``ontap_mock``          one 9.12.1 instance with the small cluster
 
@@ -154,13 +155,17 @@ class OntapMock:
         return p.read_text(errors="replace")[-4000:] if p.exists() else ""
 
 
-def start_ontap_mock(state_dir: Path, *, release: str = "9.12.1", scale: bool = False) -> OntapMock:
+def start_ontap_mock(
+    state_dir: Path, *, release: str = "9.12.1", scale: bool = False, capture: Path | None = None
+) -> OntapMock:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
     cmd = [sys.executable, str(SERVER), "--password-stdin", "--release", release]
     cmd += ["--state-dir", str(state_dir)]
     if scale:
         cmd.append("--scale")
+    if capture is not None:
+        cmd += ["--capture", str(capture)]
     err = open(state_dir / "server.err", "wb")  # noqa: SIM115 - closed by OntapMock.stop
     t0 = time.monotonic()
     proc = subprocess.Popen(

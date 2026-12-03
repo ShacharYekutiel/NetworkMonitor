@@ -303,6 +303,9 @@ def main(argv: list[str] | None = None) -> None:
     from netmon.infra.harness import command as harness_cmd  # [infra-F0] F0-10
 
     harness_cmd.add_parser(sub)
+    from netmon.infra.harness import capture as capture_cmd  # [infra-S2] S2-Q4
+
+    capture_cmd.add_parser(sub)
     args = parser.parse_args(argv)
     if args.command == "serve":
         sys.exit(cmd_serve(args))
@@ -318,5 +321,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "infra-harness":
         _setup_logging("warning")
         sys.exit(harness_cmd.main(args))
+    if args.command == "infra-capture":
+        _setup_logging("warning")
+        sys.exit(capture_cmd.main(args))
     parser.print_help()
     sys.exit(2)
