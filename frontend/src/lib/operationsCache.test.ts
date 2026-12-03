@@ -115,8 +115,21 @@ describe('[ops] operations cache', () => {
   });
 
   it('a finish of an operation created after the page loaded fires even if its start was coalesced', () => {
-    resetOperationsLive(qc, Date.parse('2026-12-03T07:00:00Z'));
-    applyLiveMessage(qc, upd(done(7)), batch);
+    const now = Date.now();
+    resetOperationsLive(qc, now - 60_000);
+    const iso = (t: number) => new Date(t).toISOString();
+    applyLiveMessage(
+      qc,
+      upd(done(7, { created_at: iso(now - 30_000), finished_at: iso(now) })),
+      batch,
+    );
+    expect(finished.map((x) => x.id)).toEqual([7]);
+    // a later frame of an old row (finished long ago) is no finish
+    applyLiveMessage(
+      qc,
+      upd(done(6, { created_at: iso(now - 30_000), finished_at: iso(now - 3_600_000) })),
+      batch,
+    );
     expect(finished.map((x) => x.id)).toEqual([7]);
   });
 

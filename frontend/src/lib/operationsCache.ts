@@ -65,10 +65,20 @@ function wasActive(qc: QueryClient, op: Operation): boolean {
   for (const [, page] of qc.getQueriesData<OperationsPage>({ queryKey: qkOps.finishedAll }))
     if (page?.items?.some((x) => x.id === op.id)) return false;
   // never seen: a short operation whose start frame was coalesced away; it finished live when it
-  // was created while this page was open (an older one is learned by a refetch, not a frame)
+  // was created while this page was open and finished just now (an older one is learned by a
+  // refetch, not a frame; a later frame of an old row, e.g. its file expiring, is no finish)
   const created = Date.parse(op.created_at);
-  return !Number.isNaN(created) && created >= sessionStart;
+  const ended = op.finished_at ? Date.parse(op.finished_at) : NaN;
+  return (
+    !Number.isNaN(created) &&
+    created >= sessionStart &&
+    !Number.isNaN(ended) &&
+    Math.abs(Date.now() - ended) <= RECENT_FINISH_MS
+  );
 }
+
+/** A finish frame of an operation never seen running counts as live only this close to now. */
+export const RECENT_FINISH_MS = 10 * 60_000;
 
 // --- list patches -------------------------------------------------------------------------------
 
