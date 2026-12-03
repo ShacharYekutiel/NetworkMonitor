@@ -49,6 +49,7 @@ Terminal = Literal["succeeded", "partial", "failed", "cancelled", "interrupted"]
 FLUSH_INTERVAL_S = 2.0
 FRAME_INTERVAL_S = 0.5
 FAILURE_DETAILS_MAX = 1000
+RESULT_DETAILS_MAX = 10_000
 RETENTION_DAYS = 30
 EXPORTS_RETENTION_HOURS = 72
 EXPORTS_CONCURRENCY = 2
@@ -147,6 +148,10 @@ class Handle:
         self.failures_total = 0
         self.failures_stored = 0
         self._pending: list[tuple[Any, ...]] = []  # failure rows not yet written
+        self.results_total = 0
+        self.results_stored = 0
+        self._pending_results: list[tuple[Any, ...]] = []  # result rows not yet written
+        self._warned_outcomes: set[str] = set()
         self.error_code: str | None = None
         self.error: str | None = None
         self.result = result
@@ -266,6 +271,51 @@ class Handle:
             )
         self._svc._touch(self)
 
+    def add_result(
+        self,
+        *,
+        outcome: str,
+        name: str,
+        item_type: str | None = None,
+        item_id: int | None = None,
+        code: str | None = None,
+        message: str | None = None,
+        detail: Mapping[str, Any] | None = None,
+    ) -> None:
+        """A per-item result (api.md § Item results): memory only, O(1); written by the flush.
+        Only the kind's outcomes and `detail` keys are kept; the first
+        `operations_result_details_max` are stored, `results_total` counts every one."""
+        if self.id is None or self._finished or self.kind is None:
+            return
+        if outcome not in self.kind.result_outcomes:
+            if outcome not in self._warned_outcomes:
+                self._warned_outcomes.add(outcome)
+                log.warning(
+                    "operation %s: result outcome %r is not one of %s (dropped)",
+                    self.id,
+                    outcome,
+                    self.kind.name,
+                )
+            return
+        assert self._svc is not None
+        self.results_total += 1
+        if self.results_stored < self._svc.result_details_max:
+            self.results_stored += 1
+            self._pending_results.append(
+                (
+                    self.id,
+                    self.results_stored,
+                    outcome,
+                    sanitize.name(item_type, 64) if item_type else None,
+                    int(item_id) if item_id is not None else None,
+                    sanitize.name(name) or "?",
+                    sanitize.code(code) if code is not None else None,
+                    sanitize.message_text(message),
+                    json.dumps(sanitize.detail(self.kind.result_detail_keys, detail)),
+                )
+            )
+        self._svc._touch(self)
+
     def set_result(self, result: ResultRef) -> None:
         if self.id is None or self._finished:
             return
@@ -362,6 +412,8 @@ class Handle:
             "counters": dict(self.counters),
             "failures_total": self.failures_total,
             "failures_stored": self.failures_stored,
+            "results_total": self.results_total,
+            "results_stored": self.results_stored,
             "error_code": self.error_code,
             "error": self.error,
             "result_type": rt_,
@@ -468,6 +520,8 @@ def operation_out(
         "counters": {k: int(v) for k, v in counters.items()},
         "failures_total": int(row.get("failures_total") or 0),
         "failures_stored": int(row.get("failures_stored") or 0),
+        "results_total": int(row.get("results_total") or 0),
+        "results_stored": int(row.get("results_stored") or 0),
         "error_code": row.get("error_code"),
         "error": row.get("error"),
         "result": result,
@@ -584,13 +638,16 @@ _FLUSH_SQL = text(
         progress_done = v.done, progress_total = v.total, counters = v.counters::jsonb,
         failures_total = v.ft, failures_stored = v.fs, state = v.state,
         started_at = v.started, target_type = v.tt, target_id = v.tid, target_name = v.tn,
-        result_type = v.rt, result_id = v.rsid, result_key = v.rk, updated_at = v.upd
+        result_type = v.rt, result_id = v.rsid, result_key = v.rk, updated_at = v.upd,
+        results_total = v.rtot, results_stored = v.rst
     FROM unnest(CAST(:ids AS bigint[]), CAST(:done AS bigint[]), CAST(:total AS bigint[]),
                 CAST(:counters AS text[]), CAST(:ft AS bigint[]), CAST(:fs AS integer[]),
                 CAST(:state AS text[]), CAST(:started AS timestamptz[]), CAST(:tt AS text[]),
                 CAST(:tid AS bigint[]), CAST(:tn AS text[]), CAST(:rt AS text[]),
-                CAST(:rsid AS bigint[]), CAST(:rk AS text[]), CAST(:upd AS timestamptz[]))
-         AS v(id, done, total, counters, ft, fs, state, started, tt, tid, tn, rt, rsid, rk, upd)
+                CAST(:rsid AS bigint[]), CAST(:rk AS text[]), CAST(:upd AS timestamptz[]),
+                CAST(:rtot AS bigint[]), CAST(:rst AS integer[]))
+         AS v(id, done, total, counters, ft, fs, state, started, tt, tid, tn, rt, rsid, rk, upd,
+              rtot, rst)
     WHERE o.id = v.id AND o.finished_at IS NULL
     """
 )
@@ -606,11 +663,24 @@ _FAILURES_SQL = text(
     """
 )
 
+_RESULTS_SQL = text(
+    """
+    INSERT INTO operation_results (operation_id, seq, outcome, item_type, item_id, item_name,
+        code, message, detail)
+    SELECT op, seq, oc, it, iid, nm, cd, msg, CAST(dt AS jsonb)
+    FROM unnest(CAST(:op AS bigint[]), CAST(:seq AS integer[]), CAST(:oc AS text[]),
+        CAST(:it AS text[]), CAST(:iid AS bigint[]), CAST(:nm AS text[]), CAST(:cd AS text[]),
+        CAST(:msg AS text[]), CAST(:dt AS text[])) AS v(op, seq, oc, it, iid, nm, cd, msg, dt)
+    ON CONFLICT DO NOTHING
+    """
+)
+
 _FINISH_SQL = text(
     """
     UPDATE operations SET state = :state, error_code = :ec, error = :err,
         progress_done = :done, progress_total = :total, counters = CAST(:counters AS jsonb),
         failures_total = :ft, failures_stored = :fs,
+        results_total = :rtot, results_stored = :rst,
         target_type = :tt, target_id = :tid, target_name = :tn,
         result_type = :rt, result_id = :rsid, result_key = :rk,
         started_at = COALESCE(started_at, :started), finished_at = :fin, updated_at = :fin,
@@ -618,6 +688,12 @@ _FINISH_SQL = text(
     WHERE id = :id AND finished_at IS NULL
     """
 )
+
+
+def _result_params(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
+    cols = list(zip(*rows, strict=True))
+    keys = ("op", "seq", "oc", "it", "iid", "nm", "cd", "msg", "dt")
+    return {k: list(c) for k, c in zip(keys, cols, strict=True)}
 
 
 def _failure_params(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
@@ -645,6 +721,7 @@ class OperationsService:
         self.flush_interval_s = FLUSH_INTERVAL_S
         self.frame_interval_s = FRAME_INTERVAL_S
         self.failure_details_max = FAILURE_DETAILS_MAX
+        self.result_details_max = RESULT_DETAILS_MAX
         self.retention_days = RETENTION_DAYS
         self.exports_retention_hours = EXPORTS_RETENTION_HOURS
         self.exports_concurrency = EXPORTS_CONCURRENCY
@@ -677,6 +754,7 @@ class OperationsService:
         self.flush_interval_s = num("operations_flush_interval_s", FLUSH_INTERVAL_S)
         self.frame_interval_s = num("operations_frame_interval_ms", FRAME_INTERVAL_S * 1000) / 1000
         self.failure_details_max = int(num("operations_failure_details_max", FAILURE_DETAILS_MAX))
+        self.result_details_max = int(num("operations_result_details_max", RESULT_DETAILS_MAX))
         self.retention_days = int(num("operations_retention_days", RETENTION_DAYS))
         self.exports_retention_hours = int(num("exports_retention_hours", EXPORTS_RETENTION_HOURS))
         old = self.exports_concurrency
@@ -993,15 +1071,23 @@ class OperationsService:
             return
         fails: list[tuple[Any, ...]] = []
         taken: list[tuple[Handle, int]] = []
+        results: list[tuple[Any, ...]] = []
+        taken_r: list[tuple[Handle, int]] = []
         for h in batch:
             n = len(h._pending)  # noqa: SLF001
             if n:
                 fails.extend(h._pending[:n])  # noqa: SLF001
                 taken.append((h, n))
+            n = len(h._pending_results)  # noqa: SLF001
+            if n:
+                results.extend(h._pending_results[:n])  # noqa: SLF001
+                taken_r.append((h, n))
         try:
             async with self.rt.sessionmaker() as session:
                 if fails:
                     await session.execute(_FAILURES_SQL, _failure_params(fails))
+                if results:
+                    await session.execute(_RESULTS_SQL, _result_params(results))
                 if batch:
                     await session.execute(_FLUSH_SQL, self._flush_params(batch))
                     self.stats["updates"] += 1
@@ -1018,8 +1104,11 @@ class OperationsService:
         self.stats["flushes"] += 1
         for h, n in taken:
             del h._pending[:n]  # noqa: SLF001
+        for h, n in taken_r:
+            del h._pending_results[:n]  # noqa: SLF001
         for h in retry:
             h._pending.clear()  # noqa: SLF001
+            h._pending_results.clear()  # noqa: SLF001
 
     @staticmethod
     def _flush_params(batch: list[Handle]) -> dict[str, list[Any]]:
@@ -1041,6 +1130,8 @@ class OperationsService:
                 "rsid",
                 "rk",
                 "upd",
+                "rtot",
+                "rst",
             )
         }
         now = now_ms()
@@ -1063,11 +1154,15 @@ class OperationsService:
             cols["rsid"].append(rid)
             cols["rk"].append(rk)
             cols["upd"].append(now)
+            cols["rtot"].append(h.results_total)
+            cols["rst"].append(h.results_stored)
         return cols
 
     async def _write_finish(self, session: Any, h: Handle) -> None:
         if h._pending:  # noqa: SLF001
             await session.execute(_FAILURES_SQL, _failure_params(h._pending))  # noqa: SLF001
+        if h._pending_results:  # noqa: SLF001
+            await session.execute(_RESULTS_SQL, _result_params(h._pending_results))  # noqa: SLF001
         tt, tid, tn = _target_tuple(h.target)
         rt_, rid, rk = _result_tuple(h.result)
         await session.execute(
@@ -1082,6 +1177,8 @@ class OperationsService:
                 "counters": json.dumps(h.counters),
                 "ft": h.failures_total,
                 "fs": h.failures_stored,
+                "rtot": h.results_total,
+                "rst": h.results_stored,
                 "tt": tt,
                 "tid": tid,
                 "tn": tn,
@@ -1150,6 +1247,7 @@ class OperationsService:
                         await self._write_finish(session, h)
                         await session.commit()
                     h._pending.clear()  # noqa: SLF001
+                    h._pending_results.clear()  # noqa: SLF001
                     written = True
                     break
                 except asyncio.CancelledError:

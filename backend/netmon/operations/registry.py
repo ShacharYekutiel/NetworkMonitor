@@ -104,6 +104,9 @@ class Kind:
     handler: str | None = None  # "module:ATTR" of an `api` kind
     rerun_handler: str | None = None  # "module:fn" of a kind started by its own endpoint
     export: bool = False  # an export kind (file, estimate, exports slot)
+    # per-item results (api.md § Item results): the outcomes and the `detail` keys kept
+    result_outcomes: tuple[str, ...] = ()
+    result_detail_keys: tuple[str, ...] = ()
 
 
 _K = "netmon.operations.kinds"
@@ -224,6 +227,22 @@ KINDS: dict[str, Kind] = {
             cancel=True,
             api=True,
             handler=f"{_K}.discovery_import:HANDLER",
+            result_outcomes=("created", "failed", "not_started"),
+            result_detail_keys=(
+                "result_id",
+                "ip",
+                "template_id",
+                "sensors_created",
+                "sensors_skipped",
+                "sensors_skipped_total",
+                "snmp_mode",
+                "snmp_profile_id",
+                "snmp_profile_name",
+                "ssh_mode",
+                "ssh_profile_id",
+                "ssh_profile_name",
+                "device_id",
+            ),
         ),
         Kind(
             "sensors.bulk_impact",
@@ -309,6 +328,8 @@ KINDS: dict[str, Kind] = {
             rerun=True,
             api=True,
             handler=f"{_K}.template_apply:HANDLER",
+            result_outcomes=("created", "replaced", "removed", "kept_important", "skipped"),
+            result_detail_keys=("type",),
         ),
         Kind(
             "alert_rule.existing_problems",
@@ -437,12 +458,13 @@ class StartContext:
 
 @dataclass
 class Plan:
-    """What a kind's precheck decided; the service starts the operation from it."""
+    """What a kind's precheck decided; the service starts the operation from it. The stored
+    `input` is always the validated params (JSON): "Run again" and the `request_id` replay
+    check use exactly that; anything else the run needs from the checks goes in `extra`."""
 
     params: Mapping[str, Any] = field(default_factory=dict)  # public; whitelisted again
     target: Target | None = None
     total: int | None = None
-    input: Mapping[str, Any] | None = None  # None: the validated params (JSON)
     result: ResultRef | None = None
     file: FileSpec | None = None  # export kinds: the download name and media type
     queued: bool = False

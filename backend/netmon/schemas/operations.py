@@ -17,6 +17,7 @@ SETTINGS_RANGES: dict[str, tuple[int, int, int]] = {
     "operations_flush_interval_s": (2, 1, 60),
     "operations_frame_interval_ms": (500, 100, 10_000),
     "operations_failure_details_max": (1000, 0, 1_000_000),
+    "operations_result_details_max": (10_000, 0, 1_000_000),
     "operations_sensor_batch_size": (1000, 10, 10_000),
     "sensor_bulk_sync_max": (1000, 1, 100_000),
     "tree_move_sync_max_devices": (5000, 1, 1_000_000),
@@ -48,6 +49,7 @@ class OperationsSettingsMixin(BaseModel):
     operations_flush_interval_s: int | None = _field("operations_flush_interval_s")
     operations_frame_interval_ms: int | None = _field("operations_frame_interval_ms")
     operations_failure_details_max: int | None = _field("operations_failure_details_max")
+    operations_result_details_max: int | None = _field("operations_result_details_max")
     operations_sensor_batch_size: int | None = _field("operations_sensor_batch_size")
     sensor_bulk_sync_max: int | None = _field("sensor_bulk_sync_max")
     tree_move_sync_max_devices: int | None = _field("tree_move_sync_max_devices")

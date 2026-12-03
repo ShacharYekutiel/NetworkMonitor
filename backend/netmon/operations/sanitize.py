@@ -110,3 +110,47 @@ def counters(allowed: Iterable[str], values: Mapping[str, Any] | None) -> dict[s
         if k in keys and isinstance(v, int | float) and not isinstance(v, bool):
             out[k] = max(0, int(v))
     return out
+
+
+MAX_DETAIL_LIST = 200  # entries of a list inside a result `detail` (import `sensors_skipped`)
+MAX_OUTCOME = 32
+
+
+def _detail_value(key: str, v: Any) -> Any:
+    if v is None or isinstance(v, bool | int):
+        return v
+    if isinstance(v, float):
+        return v if v == v and v not in (float("inf"), float("-inf")) else None
+    if isinstance(v, str):
+        return message_text(v) if key == "message" else name(v, MAX_PARAM)
+    return None
+
+
+def detail(allowed: Iterable[str], values: Mapping[str, Any] | None) -> dict[str, Any]:
+    """A result item's `detail`: only the kind's whitelisted keys; values are scalars or a list
+    (≤ `MAX_DETAIL_LIST` entries) of scalars / flat objects of scalars; a `message` text is
+    redacted like an error, other strings cut to 200."""
+    out: dict[str, Any] = {}
+    if not values:
+        return out
+    keys = set(allowed)
+    for k, v in values.items():
+        if k not in keys:
+            continue
+        if isinstance(v, list | tuple):
+            items: list[Any] = []
+            for x in list(v)[:MAX_DETAIL_LIST]:
+                if isinstance(x, Mapping):
+                    items.append(
+                        {
+                            str(kk)[:64]: _detail_value(str(kk), vv)
+                            for kk, vv in x.items()
+                            if not isinstance(vv, Mapping | list | tuple)
+                        }
+                    )
+                elif not isinstance(x, Mapping | list | tuple):
+                    items.append(_detail_value(k, x))
+            out[k] = items
+        elif not isinstance(v, Mapping):
+            out[k] = _detail_value(k, v)
+    return out

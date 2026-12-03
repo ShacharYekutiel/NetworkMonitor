@@ -16,7 +16,7 @@ from netmon.models.discovery import (
     DiscoveryScan,
 )
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
-from netmon.models.operations import Operation, OperationFailure  # [ops]
+from netmon.models.operations import Operation, OperationFailure, OperationResult  # [ops]
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
 from netmon.models.settings import Setting
@@ -45,6 +45,7 @@ __all__ = [
     "NotificationChannel",
     "Operation",
     "OperationFailure",
+    "OperationResult",
     "Sensor",
     "SensorChannel",
     "Setting",

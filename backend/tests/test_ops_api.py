@@ -447,3 +447,46 @@ async def test_preferences(admin: httpx.AsyncClient) -> None:
     ):
         r = await admin.patch("/api/auth/me", json={"preferences": bad})
         assert r.status_code == 422, bad
+
+
+async def test_results_endpoint(
+    rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient
+) -> None:
+    uid = await user_id(rt)
+    h = await rt.operations.start(user_id=uid, kind="template.apply")
+    for outcome, n in (("created", 3), ("skipped", 2)):
+        for i in range(n):
+            h.add_result(
+                outcome=outcome,
+                name=f"{outcome}{i}",
+                item_type="sensor",
+                item_id=None if outcome == "skipped" else i + 1,
+                code="exists" if outcome == "skipped" else None,
+                detail={"type": "snmp_interface", "x": 1},
+            )
+    await rt.operations.flush()
+    # while running: what is stored so far
+    r = await admin.get(f"/api/operations/{h.id}/results", params={"page_size": 2})
+    assert r.status_code == 200 and r.json()["total"] == 5 and len(r.json()["items"]) == 2
+    assert r.json()["items"][0] == {
+        "seq": 1,
+        "outcome": "created",
+        "item": {"type": "sensor", "id": 1, "name": "created0"},
+        "code": None,
+        "message": None,
+        "detail": {"type": "snmp_interface"},
+    }
+    r = await admin.get(f"/api/operations/{h.id}/results", params={"outcome": "skipped"})
+    assert [x["name"] for x in (i["item"] for i in r.json()["items"])] == ["skipped0", "skipped1"]
+    assert r.json()["items"][0]["code"] == "exists"
+    r = await admin.get(f"/api/operations/{h.id}/results", params={"outcome": "failed"})
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "outcome"]
+    assert (await viewer.get(f"/api/operations/{h.id}/results")).status_code == 404
+    await h.finish("succeeded")
+    op = (await admin.get(f"/api/operations/{h.id}")).json()
+    assert (op["results_total"], op["results_stored"]) == (5, 5)
+    t = await rt.operations.start(user_id=uid, kind="topology.refresh")
+    await t.finish("succeeded")
+    r = await admin.get(f"/api/operations/{t.id}/results")
+    assert r.json() == {"items": [], "total": 0, "page": 1, "page_size": 100}
+    assert (await admin.get(f"/api/operations/{t.id}")).json()["results_total"] == 0

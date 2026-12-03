@@ -39,6 +39,8 @@ class Operation(Base):
     )
     failures_total: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     failures_stored: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    results_total: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    results_stored: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     result_type: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -75,3 +77,23 @@ class OperationFailure(Base):
     item_name: Mapped[str] = mapped_column(Text, nullable=False)
     code: Mapped[str] = mapped_column(Text, nullable=False)
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class OperationResult(Base):
+    """Per-item results of `template.apply` / `discovery.import` (api.md § Item results)."""
+
+    __tablename__ = "operation_results"
+
+    operation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("operations.id", ondelete="CASCADE"), primary_key=True
+    )
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    outcome: Mapped[str] = mapped_column(Text, nullable=False)
+    item_type: Mapped[str | None] = mapped_column(Text, nullable=True)
+    item_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    item_name: Mapped[str] = mapped_column(Text, nullable=False)
+    code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detail: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )

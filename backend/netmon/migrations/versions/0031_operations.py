@@ -4,6 +4,9 @@
 - `operations`: owner, kind (registry key, no CHECK), state machine, progress, counters, exact
   failure count, sanitized error, result reference, export file, timestamps. Plain table in
   both database modes (never a hypertable).
+- `operation_results`: per-item results of `template.apply` / `discovery.import` (the lists
+  their old synchronous responses held; the first `operations_result_details_max`, the count
+  `operations.results_total` exact).
 - `operation_failures`: per-item failure details (only the first
   `operations_failure_details_max` of an operation; `operations.failures_total` stays exact).
 - [ops-sched] `configured_by` on `discovery_profiles` and `reports` (SCHEDULED_UPGRADE /
@@ -56,6 +59,8 @@ UPGRADE = [
         counters jsonb NOT NULL DEFAULT '{{}}'::jsonb,
         failures_total bigint NOT NULL DEFAULT 0,
         failures_stored integer NOT NULL DEFAULT 0,
+        results_total bigint NOT NULL DEFAULT 0,
+        results_stored integer NOT NULL DEFAULT 0,
         error_code text NULL
             CONSTRAINT operations_error_code_check CHECK (error_code IN ({ERROR_CODES})),
         error text NULL,
@@ -105,6 +110,26 @@ UPGRADE = [
         PRIMARY KEY (operation_id, seq)
     )
     """,
+    # per-item results of the kinds whose old response listed every item (template.apply,
+    # discovery.import); a database made by an earlier draft of this migration gets the columns
+    "ALTER TABLE operations ADD COLUMN IF NOT EXISTS results_total bigint NOT NULL DEFAULT 0",
+    "ALTER TABLE operations ADD COLUMN IF NOT EXISTS results_stored integer NOT NULL DEFAULT 0",
+    """
+    CREATE TABLE IF NOT EXISTS operation_results (
+        operation_id bigint NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+        seq integer NOT NULL,
+        outcome text NOT NULL,
+        item_type text NULL,
+        item_id bigint NULL,
+        item_name text NOT NULL,
+        code text NULL,
+        message text NULL,
+        detail jsonb NOT NULL DEFAULT '{}'::jsonb,
+        PRIMARY KEY (operation_id, seq)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_operation_results_outcome "
+    "ON operation_results (operation_id, outcome, seq)",
 ]
 
 # [ops-sched] who saved a schedule (architecture § 18.10 removes exactly these two lists)
@@ -120,6 +145,7 @@ SCHEDULED_DOWNGRADE = [
 ]
 
 DOWNGRADE = [
+    "DROP TABLE IF EXISTS operation_results",
     "DROP TABLE IF EXISTS operation_failures",
     "DROP TABLE IF EXISTS operations",
 ]

@@ -38,7 +38,8 @@ router = APIRouter()
 COLS = (
     "id, user_id, kind, origin, params, (input IS NOT NULL) AS has_input, target_type, "
     "target_id, target_name, state, progress_done, progress_total, counters, failures_total, "
-    "failures_stored, error_code, error, result_type, result_id, result_key, file_name, "
+    "failures_stored, results_total, results_stored, error_code, error, result_type, "
+    "result_id, result_key, file_name, "
     "file_media_type, file_size, file_state, file_expires_at, cancel_requested_at, created_at, "
     "started_at, updated_at, finished_at, seen_at, dismissed_at"
 )
@@ -518,6 +519,56 @@ async def failures(op_id: int, user: Viewer, session: DB, page: Page) -> dict:
             for f in rows
         ],
         "total": int(r.failures_stored),
+        "page": page.page,
+        "page_size": page.page_size,
+    }
+
+
+@router.get("/api/operations/{op_id}/results")
+async def results(
+    op_id: int, user: Viewer, session: DB, page: Page, outcome: str | None = None
+) -> dict:
+    """Per-item results (api.md § Item results), by `seq`; `total` = stored rows matching the
+    filter. A kind without item results: an empty page. While running: what is stored so far."""
+    r = await _own_row(session, user.id, op_id)
+    kind = registry.get(r.kind)
+    allowed = kind.result_outcomes if kind is not None else ()
+    outcomes = _csv("outcome", outcome, allowed) if allowed else None
+    empty = {"items": [], "total": 0, "page": page.page, "page_size": page.page_size}
+    if not allowed:
+        return empty
+    cond, args = "operation_id = :i", {"i": op_id, "n": page.page_size, "o": page.offset}
+    if outcomes:
+        cond += " AND outcome = ANY(:oc)"
+        args["oc"] = outcomes
+    total = (
+        await session.execute(
+            text(f"SELECT count(*) FROM operation_results WHERE {cond}"),  # noqa: S608
+            args,
+        )
+    ).scalar()
+    rows = (
+        await session.execute(
+            text(
+                "SELECT seq, outcome, item_type, item_id, item_name, code, message, detail "  # noqa: S608
+                f"FROM operation_results WHERE {cond} ORDER BY seq LIMIT :n OFFSET :o"
+            ),
+            args,
+        )
+    ).all()
+    return {
+        "items": [
+            {
+                "seq": x.seq,
+                "outcome": x.outcome,
+                "item": {"type": x.item_type, "id": x.item_id, "name": x.item_name},
+                "code": x.code,
+                "message": x.message,
+                "detail": x.detail or {},
+            }
+            for x in rows
+        ],
+        "total": int(total or 0),
         "page": page.page,
         "page_size": page.page_size,
     }

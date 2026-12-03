@@ -159,6 +159,8 @@ async def test_migration_up_down_up(mode: str, rt: Runtime) -> None:
         assert await q("SELECT to_regclass('operations') IS NOT NULL")
         assert await q("SELECT to_regclass('operation_failures') IS NOT NULL")
         assert await q("SELECT to_regclass('ux_operations_request') IS NOT NULL")
+        assert await q("SELECT to_regclass('operation_results') IS NOT NULL")
+        assert await q("SELECT to_regclass('ix_operation_results_outcome') IS NOT NULL")
         n_cols = (
             "SELECT count(*) FROM information_schema.columns WHERE column_name = 'configured_by' "
             "AND table_name IN ('discovery_profiles', 'reports')"
@@ -196,6 +198,7 @@ async def test_migration_up_down_up(mode: str, rt: Runtime) -> None:
             await c.run_sync(lambda sc: _alembic(sc, "downgrade", mig.down_revision))
             await c.commit()
         assert not await q("SELECT to_regclass('operations') IS NOT NULL")
+        assert not await q("SELECT to_regclass('operation_results') IS NOT NULL")
         assert await q(n_cols) == 0
         await run_migrations(engine)  # up again
         assert await q("SELECT to_regclass('operations') IS NOT NULL")
@@ -589,3 +592,73 @@ async def test_progress_cost_200_operations(rt: Runtime, ops: OperationsService)
                 )
             )
         ).scalar() == 200
+
+
+async def test_item_results(rt: Runtime, ops: OperationsService) -> None:
+    """add_result: memory until the flush (one INSERT), the kind's outcomes and detail keys
+    only, the first `operations_result_details_max` stored, `results_total` exact."""
+    uid = await user_id(rt)
+    saved = ops.result_details_max
+    ops.result_details_max = 3
+    try:
+        h = await ops.start(user_id=uid, kind="discovery.import", total=5)
+        with StatementCounter(rt, "INSERT INTO operation_results") as ins:
+            for i in range(5):
+                h.add_result(
+                    outcome="created",
+                    name=f"sw{i}",
+                    item_type="device",
+                    item_id=i + 1,
+                    detail={
+                        "result_id": 100 + i,
+                        "ip": f"192.0.2.{i}",
+                        "snmp_mode": "profile",
+                        "snmp_profile_name": "Campus",
+                        "community": "public-test",  # not whitelisted: dropped
+                        "sensors_skipped": [
+                            {
+                                "name": "Gi1",
+                                "type": "snmp_interface",
+                                "reason": "exists",
+                                "message": "password=hunter2-test",
+                            }
+                        ]
+                        * 300,
+                        "sensors_skipped_total": 300,
+                    },
+                )
+            h.add_result(outcome="bogus", name="x")  # not an outcome of the kind: dropped
+            h.add_result(
+                outcome="failed",
+                name="192.0.2.9",
+                item_type="discovery_result",
+                item_id=9,
+                code="device_exists",
+                message="exists",
+                detail={"device_id": 4},
+            )
+            await ops.flush()
+            assert ins.n == 1
+        assert (h.results_total, h.results_stored) == (6, 3)
+        r = await row(rt, h.id)
+        assert (r.results_total, r.results_stored) == (6, 3)
+        async with rt.sessionmaker() as s:
+            rows = (
+                await s.execute(
+                    text("SELECT * FROM operation_results WHERE operation_id = :i ORDER BY seq"),
+                    {"i": h.id},
+                )
+            ).all()
+        assert [x.seq for x in rows] == [1, 2, 3] and rows[0].outcome == "created"
+        d = rows[0].detail
+        assert "community" not in d and d["snmp_profile_name"] == "Campus"
+        assert len(d["sensors_skipped"]) == 200 and d["sensors_skipped_total"] == 300
+        assert "hunter2-test" not in str(d)
+        await h.finish("succeeded")
+        # a kind without item results ignores them
+        t = await ops.start(user_id=uid, kind="topology.refresh")
+        t.add_result(outcome="created", name="x")
+        assert t.results_total == 0
+        await t.finish("succeeded")
+    finally:
+        ops.result_details_max = saved
