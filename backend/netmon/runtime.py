@@ -79,6 +79,7 @@ class Runtime:
         self.topology: Any = None  # netmon.topology.refresh.TopologyRunner
         self.topology_scheduler: Any = None
         self.ports: Any = None  # [2b-2] netmon.ports.scheduler.PortInventory
+        self.operations: Any = None  # [ops] netmon.operations.service.OperationsService
         # [2b-3] feature toggles, ingestion (traps/syslog), event sensors, flapping
         from netmon.services.features import FeatureManager
 
@@ -179,6 +180,7 @@ class Runtime:
             self.hub.configure(
                 {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
             )
+        await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
 
         await sessions_svc.prune_all(self)  # [premium] signed-in browsers registry
@@ -329,6 +331,44 @@ class Runtime:
         log.info("NetworkMonitor %s started (timescale=%s)", self.version, self.timescale_enabled)
         await self._announce_setup_token()
 
+    async def _start_operations(self) -> None:
+        """[ops] `rt.operations` (architecture § 18.3): settings, the startup sweep (unfinished
+        operations → interrupted, export `.part` / orphan files deleted), the flush loop; and
+        the startup sweeps of the two subsystem records that had none (report runs, digests
+        left `running` by a restart)."""
+        from netmon.operations.service import OperationsService
+
+        self.operations = OperationsService(self)
+        async with self.sessionmaker() as session:
+            self.operations.configure(await settings_svc.get_all(session))
+        await self.operations.start_sweep()
+        try:
+            async with self.sessionmaker() as session:
+                runs = (
+                    await session.execute(
+                        text(
+                            "UPDATE report_runs SET status = 'failed', finished_at = now(), "
+                            "data = data || jsonb_build_object('error', "
+                            "'Interrupted by restart') WHERE status = 'running'"
+                        )
+                    )
+                ).rowcount or 0
+                digests = (
+                    await session.execute(
+                        text(
+                            "UPDATE assistant_artifacts SET status = 'failed' "
+                            "WHERE kind = 'digest' AND status = 'running'"
+                        )
+                    )
+                ).rowcount or 0
+                await session.commit()
+            if runs or digests:
+                log.warning(
+                    "Marked %d interrupted report run(s) and %d digest(s) as failed", runs, digests
+                )
+        except Exception:  # noqa: BLE001 - the server always starts
+            log.exception("Marking interrupted report runs / digests failed")
+
     async def _announce_setup_token(self) -> None:
         """[1.8.1] While no user exists the setup needs the one-time setup token: create it
         and print it in the log (netmon.services.setup_token); after the setup: delete it."""
@@ -360,6 +400,8 @@ class Runtime:
             log.exception("Checking the existing targets against the egress filter failed")
 
     async def stop(self) -> None:
+        if self.operations is not None:  # [ops] a finish("cancelled" | "failed") without a
+            self.operations.stopping = True  # cancel request is now interrupted / shutdown
         saved = getattr(self, "_secretbox_saved", None)
         if saved is not None:  # [1.4.2] a second runtime in one process (tests)
             from netmon.services import secretbox
@@ -391,6 +433,9 @@ class Runtime:
             await self.alerts.stop()
         if self.event_noise is not None:
             await self.event_noise.stop()
+        if self.operations is not None:  # [ops] before the sockets close: last frames
+            with contextlib.suppress(Exception):
+                await self.operations.stop()
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:
