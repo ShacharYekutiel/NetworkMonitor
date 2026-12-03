@@ -575,8 +575,15 @@ async def get_rule(rule_id: int, user: Viewer, session: DB) -> dict:
 async def patch_rule(
     rule_id: int, body: EventRuleIn, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    await update_rule(rt, session, ctx, rule_id, body.model_dump(exclude_unset=True))
+    return rule_out(await _get_rule(session, rule_id), user.language)
+
+
+async def update_rule(rt: Any, session: Any, ctx: Any, rule_id: int, data: dict[str, Any]) -> None:
+    """[ops] The one rule-update path (`PATCH /api/event-rules/{id}`, the
+    `event_rules.enable_many` kind per rule): merge, validate, UPDATE, audit
+    `event_rule.update`, commit, reload. Raises the endpoint's errors (404 unknown rule)."""
     old = await _get_rule(session, rule_id)
-    data = body.model_dump(exclude_unset=True)
     if "kind" in data and data["kind"] != old["kind"]:
         raise validation_error(["body", "kind"], "the kind of a rule cannot be changed")
     merged = {k: old[k] for k in RULE_FIELDS}
@@ -596,7 +603,6 @@ async def patch_rule(
     )
     await session.commit()
     await _rules_changed(rt, rule_id, "updated", drop=True)
-    return rule_out(await _get_rule(session, rule_id), user.language)
 
 
 @router.delete("/api/event-rules/{rule_id}", status_code=204, dependencies=INGEST)

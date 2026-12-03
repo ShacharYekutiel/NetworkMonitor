@@ -297,6 +297,15 @@ async def check_sensor_egress(type_: str, config: dict[str, Any], host: str | No
 
 @router.post("/api/sensors", status_code=201)
 async def create_sensor(body: SensorCreate, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    s = await create_one(rt, session, ctx, body)
+    s, device = await _sensor_full(session, s.id)
+    return await _out1(rt, session, s, device)
+
+
+async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sensor:
+    """[ops] The one sensor-create path (`POST /api/sensors`, the `sensors.create_many`
+    kind per item): validation, audit `sensor.create`, commit, scheduler upsert,
+    `config_changed`. Raises the endpoint's `ApiError`s."""
     tdef = get_type(body.type)
     device = await session.get(Device, body.device_id)
     if device is None:
@@ -361,11 +370,10 @@ async def create_sensor(body: SensorCreate, _: Admin, rt: RT, session: DB, ctx: 
         session, ctx, "sensor.create", sensor_entity(s), audit.created(sensor_audit_values(s))
     )
     await session.commit()
-    s, device = await _sensor_full(session, s.id)
     if rt.scheduler:
         await rt.scheduler.upsert(s.id)
     rt.config_changed("sensor", s.id, "created")
-    return await _out1(rt, session, s, device)
+    return s
 
 
 @router.get("/api/sensors/{sensor_id}")
@@ -467,66 +475,65 @@ def _locked_sensors(ids: list[int]) -> Select[tuple[Sensor]]:
     return select(Sensor).where(Sensor.id.in_(ids)).order_by(Sensor.id).with_for_update()
 
 
-# ---------------------------------------------------------------- [1.3] bulk impact
-@router.post("/api/sensors/bulk-impact")
-async def bulk_impact(body: BulkImpactIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
-    """Set the impact of up to 1000 sensors (one `sensor.update` audit row per changed
-    sensor). Unknown ids -> 422 (nothing changed)."""
-    ids = sorted(set(body.sensor_ids))
-    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
-    missing = sorted(set(ids) - {s.id for s in rows})
-    if missing:
-        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
-    updated = 0
+# ---------------------------------------------------------------- [ops] shared bulk work
+# The synchronous endpoints below and the operation kinds `sensors.bulk_*`
+# (netmon.operations.kinds.sensors) run the same functions over the same locked rows: the
+# endpoint over all ids in one transaction, the kind over batches of
+# `operations_sensor_batch_size`, each its own transaction.
+async def sync_ceiling(session: Any, n: int, kind: str, what: str = "sensors") -> None:
+    """[ops] The former fixed `max_length=1000` of a synchronous bulk endpoint, now the setting
+    `sensor_bulk_sync_max`: above it `422` naming the operation kind that has no ceiling."""
+    mx = int(await settings_svc.get(session, "sensor_bulk_sync_max"))
+    if n > mx:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"At most {mx} {what} per request; use POST /api/operations (kind {kind}) for more",
+            [
+                {
+                    "loc": ["body", "sensor_ids"],
+                    "msg": f"at most {mx} items",
+                    "max": mx,
+                    "use_kind": kind,
+                }
+            ],
+        )
+
+
+async def impact_rows(
+    session: Any, ctx: Any, rows: list[Sensor], impact: str
+) -> tuple[list[int], set[int]]:
+    """Set the impact of the locked `rows` (one `sensor.update` audit row per changed sensor).
+    Returns (changed sensor ids, their devices). The caller commits, then `impact_after`."""
     devices: set[int] = set()
-    changed_ids: list[int] = []
+    changed: list[int] = []
     for s in rows:
-        if s.impact == body.impact:
+        if s.impact == impact:
             continue
         devices.add(s.device_id)
-        changed_ids.append(s.id)
+        changed.append(s.id)
         await audit.record(
-            session,
-            ctx,
-            "sensor.update",
-            sensor_entity(s),
-            {"impact": [s.impact, body.impact]},
+            session, ctx, "sensor.update", sensor_entity(s), {"impact": [s.impact, impact]}
         )
-        s.impact = body.impact
-        updated += 1
-    await session.commit()
+        s.impact = impact
+    return changed, devices
+
+
+async def impact_after(rt: Any, ctx: Any, changed: list[int], devices: set[int]) -> None:
     for device_id in sorted(devices):  # one message per device, not per sensor
         rt.config_changed("device", device_id, "updated")
-    if changed_ids:  # [severity] the impact is an input of the mapping
-        await severity_svc.reresolve_now(rt, ctx, sensor_ids=changed_ids, reason="impact")
-    return {"updated": updated}
+    if changed:  # [severity] the impact is an input of the mapping
+        await severity_svc.reresolve_now(rt, ctx, sensor_ids=changed, reason="impact")
 
 
-def _reason(changes: dict[str, Any]) -> str:
-    """[severity] audit `reason` of a re-resolution."""
-    return "override" if {"severity_down", "severity_warning"} & set(changes) else "impact"
-
-
-# ---------------------------------------------------------------- [severity] bulk override
-@router.post("/api/sensors/bulk-severity")
-async def bulk_severity(body: BulkSeverityIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
-    """Set / clear the severity overrides of up to 1000 sensors (one `sensor.update` audit row
-    per changed sensor; active problems re-resolved). Unknown ids -> 422 (nothing changed).
-    Omitted keys keep each sensor's value; at least one of them is required."""
-    keys = [k for k in ("severity_down", "severity_warning") if k in body.model_fields_set]
-    if not keys:
-        raise validation_error(["body"], "give severity_down and/or severity_warning")
-    ids = sorted(set(body.sensor_ids))
-    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
-    missing = sorted(set(ids) - {s.id for s in rows})
-    if missing:
-        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
+async def severity_rows(
+    session: Any, ctx: Any, rows: list[Sensor], values: dict[str, Any]
+) -> tuple[list[int], set[int]]:
+    """Set / clear the severity overrides in `values` (only the keys sent)."""
     changed: list[int] = []
     devices: set[int] = set()
     for s in rows:
-        diff = {
-            k: [getattr(s, k), getattr(body, k)] for k in keys if getattr(s, k) != getattr(body, k)
-        }
+        diff = {k: [getattr(s, k), v] for k, v in values.items() if getattr(s, k) != v}
         if not diff:
             continue
         await audit.record(session, ctx, "sensor.update", sensor_entity(s), diff)
@@ -534,32 +541,27 @@ async def bulk_severity(body: BulkSeverityIn, _: Admin, rt: RT, session: DB, ctx
             setattr(s, k, new)
         changed.append(s.id)
         devices.add(s.device_id)
-    await session.commit()
+    return changed, devices
+
+
+async def severity_after(rt: Any, ctx: Any, changed: list[int], devices: set[int]) -> None:
     for device_id in sorted(devices):
         rt.config_changed("device", device_id, "updated")
     if changed:
         await severity_svc.reresolve_now(rt, ctx, sensor_ids=changed, reason="override")
-    return {"updated": len(changed)}
 
 
-# ---------------------------------------------------------------- [if-noise] bulk overrides
-@router.post("/api/sensors/bulk-event-noise")
-async def bulk_event_noise(
-    body: BulkEventNoiseIn, _: Admin, rt: RT, session: DB, ctx: Audit
-) -> dict:
-    """Set the event noise overrides of up to 1000 sensors (omitted keys keep each sensor's
-    value; one `sensor.update` audit row per changed sensor). Event sensors (trap / syslog /
-    ...) are skipped: the protections only apply to polled sensors. Unknown ids -> 422."""
-    ids = sorted(set(body.sensor_ids))
-    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
-    missing = sorted(set(ids) - {s.id for s in rows})
-    if missing:
-        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
-    changes = body.event_noise.changes()
+async def noise_rows(
+    session: Any, ctx: Any, rows: list[Sensor], changes: dict[str, Any]
+) -> tuple[list[int], set[int], int]:
+    """Set the event noise overrides; event sensors are skipped. Returns (changed, devices,
+    skipped event sensors)."""
     changed: list[int] = []
     devices: set[int] = set()
+    skipped = 0
     for s in rows:
         if is_passive(s.type):
+            skipped += 1
             continue
         before = noise_ov.audit_values(s)
         if not noise_ov.apply(s, changes):
@@ -573,19 +575,95 @@ async def bulk_event_noise(
         )
         changed.append(s.id)
         devices.add(s.device_id)
+    return changed, devices, skipped
+
+
+async def noise_after(rt: Any, devices: set[int]) -> None:
+    """After the commit of `noise_rows` (the caller releases `rt.event_noise` once)."""
+    for device_id in sorted(devices):
+        rt.config_changed("device", device_id, "updated")
+
+
+def severity_keys(body: Any) -> list[str]:
+    return [k for k in ("severity_down", "severity_warning") if k in body.model_fields_set]
+
+
+# ---------------------------------------------------------------- [1.3] bulk impact
+@router.post("/api/sensors/bulk-impact")
+async def bulk_impact(body: BulkImpactIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    """Set the impact of up to `sensor_bulk_sync_max` sensors (one `sensor.update` audit row
+    per changed sensor). Unknown ids -> 422 (nothing changed)."""
+    await sync_ceiling(session, len(body.sensor_ids), "sensors.bulk_impact")
+    ids = sorted(set(body.sensor_ids))
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
+    missing = sorted(set(ids) - {s.id for s in rows})
+    if missing:
+        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
+    changed, devices = await impact_rows(session, ctx, list(rows), body.impact)
+    await session.commit()
+    await impact_after(rt, ctx, changed, devices)
+    return {"updated": len(changed)}
+
+
+def _reason(changes: dict[str, Any]) -> str:
+    """[severity] audit `reason` of a re-resolution."""
+    return "override" if {"severity_down", "severity_warning"} & set(changes) else "impact"
+
+
+# ---------------------------------------------------------------- [severity] bulk override
+@router.post("/api/sensors/bulk-severity")
+async def bulk_severity(body: BulkSeverityIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    """Set / clear the severity overrides of up to `sensor_bulk_sync_max` sensors (one
+    `sensor.update` audit row per changed sensor; active problems re-resolved). Unknown ids ->
+    422 (nothing changed). Omitted keys keep each sensor's value; at least one is required."""
+    await sync_ceiling(session, len(body.sensor_ids), "sensors.bulk_severity")
+    keys = severity_keys(body)
+    if not keys:
+        raise validation_error(["body"], "give severity_down and/or severity_warning")
+    ids = sorted(set(body.sensor_ids))
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
+    missing = sorted(set(ids) - {s.id for s in rows})
+    if missing:
+        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
+    values = {k: getattr(body, k) for k in keys}
+    changed, devices = await severity_rows(session, ctx, list(rows), values)
+    await session.commit()
+    await severity_after(rt, ctx, changed, devices)
+    return {"updated": len(changed)}
+
+
+# ---------------------------------------------------------------- [if-noise] bulk overrides
+@router.post("/api/sensors/bulk-event-noise")
+async def bulk_event_noise(
+    body: BulkEventNoiseIn, _: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict:
+    """Set the event noise overrides of up to `sensor_bulk_sync_max` sensors (omitted keys keep
+    each sensor's value; one `sensor.update` audit row per changed sensor). Event sensors (trap
+    / syslog / ...) are skipped: the protections only apply to polled sensors. Unknown ids ->
+    422."""
+    await sync_ceiling(session, len(body.sensor_ids), "sensors.bulk_event_noise")
+    ids = sorted(set(body.sensor_ids))
+    rows = (await session.execute(_locked_sensors(ids))).scalars().all()
+    missing = sorted(set(ids) - {s.id for s in rows})
+    if missing:
+        raise validation_error(["body", "sensor_ids"], f"unknown sensor ids: {missing[:20]}")
+    changed, devices, _skipped = await noise_rows(
+        session, ctx, list(rows), body.event_noise.changes()
+    )
     await session.commit()
     if changed and rt.event_noise is not None:
         await rt.event_noise.release()
-    for device_id in sorted(devices):
-        rt.config_changed("device", device_id, "updated")
+    await noise_after(rt, devices)
     return {"updated": len(changed)}
 
 
 # ---------------------------------------------------------------- bulk delete
 @router.post("/api/sensors/bulk-delete")
 async def bulk_delete(body: BulkDeleteIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
-    """Delete up to 1000 sensors with their history, in one transaction (one `sensor.delete`
-    audit row per sensor, as the single DELETE). Unknown ids -> 422 (nothing deleted)."""
+    """Delete up to `sensor_bulk_sync_max` sensors with their history, in one transaction (one
+    `sensor.delete` audit row per sensor, as the single DELETE). Unknown ids -> 422 (nothing
+    deleted)."""
+    await sync_ceiling(session, len(body.sensor_ids), "sensors.bulk_delete")
     ids = sorted(set(body.sensor_ids))
     rows = (await session.execute(_locked_sensors(ids))).scalars().all()
     missing = sorted(set(ids) - {s.id for s in rows})

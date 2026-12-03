@@ -380,7 +380,9 @@ class SensorPatch(_In):
 class BulkImpactIn(_In):
     """[1.3] POST /api/sensors/bulk-impact"""
 
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
     impact: Impact
 
 
@@ -389,7 +391,9 @@ class BulkSeverityIn(_In):
     null clears the override, a level sets it."""
 
     model_config = ConfigDict(extra="forbid")
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
     severity_down: Severity | None = None
     severity_warning: Severity | None = None
 
@@ -397,7 +401,9 @@ class BulkSeverityIn(_In):
 class BulkDeleteIn(_In):
     """POST /api/sensors/bulk-delete"""
 
-    sensor_ids: list[int] = Field(min_length=1, max_length=1000)
+    # [ops] no ceiling here: the endpoint checks `sensor_bulk_sync_max` (setting); the
+    # operation kind has none (the request body limit bounds the list)
+    sensor_ids: list[int] = Field(min_length=1)
 
 
 class SensorTestIn(_In):
