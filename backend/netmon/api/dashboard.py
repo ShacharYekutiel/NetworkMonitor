@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 
 from netmon.api.deps import DB, RT, Viewer
 from netmon.models import Device, Event, Sensor
@@ -39,15 +39,27 @@ async def dashboard(user: Viewer, rt: RT, session: DB) -> dict:
     order = [sev, Sensor.last_status_change_at.asc().nulls_first(), Sensor.id]
     if sev_on:  # [severity] highest severity first, then the Phase 1 order
         order.insert(0, case(severity_svc.RANK, value=Sensor.severity, else_=0).desc())
+    unacked_problem = (Sensor.status.in_(["down", "warning"]), Sensor.ack_at.is_(None))
     problems = (
         await session.execute(
             select(Sensor, Device)
             .join(Device, Device.id == Sensor.device_id)
-            .where(Sensor.status.in_(["down", "warning"]), Sensor.ack_at.is_(None))
+            .where(*unacked_problem)
             .order_by(*order)
             .limit(20)
         )
     ).all()
+    # [1.8.1] the exact number behind problem_sensors (the list stays capped at 20)
+    problem_count = int(
+        (
+            await session.execute(
+                select(func.count())
+                .select_from(Sensor)
+                .join(Device, Device.id == Sensor.device_id)
+                .where(*unacked_problem)
+            )
+        ).scalar_one()
+    )
     acked = (
         await session.execute(
             select(Sensor, Device)
@@ -92,6 +104,7 @@ async def dashboard(user: Viewer, rt: RT, session: DB) -> dict:
         "group_count": len(inv.groups),
         "recent_events": [event_out(e) for e in events],
         "problem_sensors": [out(s, d) for s, d in problems],
+        "problem_count": problem_count,  # [1.8.1]
         "acknowledged_sensors": [out(s, d) for s, d in acked[:20]],
         "acknowledged_count": len(acked),
         "unreachable_devices": unreachable,

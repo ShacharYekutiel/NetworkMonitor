@@ -479,6 +479,10 @@ Create request:
   "problem_sensors": [ /* Sensor × up to 20, status down then warning, longest-in-state first */ ] }
 ```
 
+**[1.8.1]** `problem_count` (integer, additive): the exact number of sensors in `down` or `warning` that are not
+acknowledged — the same filter as `problem_sensors` (from [2b-1] on: not acknowledged), without its limit of 20; any
+size. Use it for headline counts ("155 need attention"); `problem_sensors` itself is unchanged (at most 20).
+
 ### Notification channels (admin)
 
 | Method & path | Request | Response |
