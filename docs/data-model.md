@@ -7433,7 +7433,10 @@ rules and the relations read from it.
 
 Indexes: `ix_infra_objects_list (binding_id, type, lower(name), id) WHERE deleted_at IS NULL` (the VM list's default
 order and paging), `ix_infra_objects_removed (binding_id, type, deleted_at) WHERE deleted_at IS NOT NULL`,
-`ix_infra_objects_device (device_id) WHERE device_id IS NOT NULL`, `ix_infra_objects_uuid (binding_id, uuid)`.
+`ux_infra_objects_device (device_id) WHERE device_id IS NOT NULL` (**unique**: the `UNIQUE (device_id)` above and the
+device lookup are one partial unique index — reading S1-M), `ix_infra_objects_uuid (binding_id, uuid)`,
+`ix_infra_objects_source_device (source_device_id)` (reading S1-M: the `ON DELETE CASCADE` lookup of every device
+delete in the product, which would otherwise scan the table).
 
 **Attributes per type** (code constant `netmon.infra.vsphere.attrs.ATTRIBUTES`; each value a string ≤ 256, number,
 boolean or null — except `tags` and `datastore_refs`, arrays of strings; morefs as their value; times ISO UTC). Property paths are the collector's; every path is
@@ -7484,7 +7487,9 @@ in `details.object_device_id`) and `details: {"object_id", "ref", "type", "field
 `CHECK (num_nonnulls(to_device_id, to_object_id) >= 1)`; `CHECK (to_device_id IS DISTINCT FROM from_device_id)`;
 `UNIQUE (from_device_id, kind, COALESCE(to_device_id, 0), COALESCE(to_object_id, 0))` (expression index);
 `ux_infra_relations_runs_on (from_device_id) WHERE kind = 'runs_on'` (a device runs on at most one host);
-`ix_infra_relations_to (to_device_id)`.
+`ix_infra_relations_to (to_device_id)`; `ix_infra_relations_object (to_object_id) WHERE to_object_id IS NOT NULL`
+(reading S1-M: the `ON DELETE CASCADE` lookup when a purge or a binding delete removes many objects). Constraint names:
+`infra_relations_target_check`, `infra_relations_self_check`, `ux_infra_relations`.
 
 S1 writes, from the inventory, **only between objects that are devices** (`infra_objects.device_id` set):
 
@@ -7575,7 +7580,7 @@ sent to an unpinned server; asserted by a test). No credential resolved → the 
 | Column | Type | Constraints |
 |---|---|---|
 | binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
-| api_type | text | NULL — `VirtualCenter` / `HostAgent` (from `about.apiType`) |
+| api_type | text | NULL — `VirtualCenter` / `HostAgent` (from `about.apiType`); no CHECK (reading S1-M: a value the vendor adds must not fail the write) |
 | hosts_group_id | integer | NULL FK `groups.id` ON DELETE SET NULL — target group of host devices, chosen in the host preview |
 | hosts_confirmed_at | timestamptz | NULL — NULL = the host preview was not confirmed: **no host device is created** |
 | hosts_auto_add | boolean | NOT NULL DEFAULT true — after confirmation, hosts added to vCenter later become devices automatically (owner decision 2); the admin may switch it off |
@@ -7583,7 +7588,7 @@ sent to an unpinned server; asserted by a test). No credential resolved → the 
 | privileges_excess | jsonb | NOT NULL DEFAULT '[]' — sorted privilege ids beyond read (≤ 2 000), with the entities where they were found (`[{"privilege", "entities": [name ≤ 5], "more": n}]`) |
 | privileges_digest | char(64) | NULL — SHA-256 of the sorted excess privilege ids (newline-joined) |
 | privileges_checked_at | timestamptz | NULL |
-| privilege_method | text | NULL — `has_privilege_on_entities` \| `fetch_user_privileges` \| `none` (what the check could use on this version) |
+| privilege_method | text | NULL — `has_privilege_on_entities` \| `fetch_user_privileges` \| `none` (what the check could use on this version); no CHECK (reading S1-M: validated in code) |
 | risk_accepted_digest | char(64) | NULL — the `privileges_digest` an admin accepted |
 | risk_accepted_at | timestamptz | NULL |
 | risk_accepted_by | integer | NULL FK `users.id` ON DELETE SET NULL |
@@ -7627,7 +7632,7 @@ owner is told." Contract:
   `excess_privileges_accepted` while an acceptance is in force (also while the switch is OFF and the state is
   `excess`: `excess_privileges`), `privileges_unknown` for `unknown`.
 
-`infra_collection_state.state` CHECK gains **`blocked`**; `error_class` gains `excess_privileges`. A blocked state
+`infra_collection_state.state` CHECK gains **`blocked`**; `error_class` gains `excess_privileges` (a code value: `error_class` has no CHECK, so the migration does nothing for it — reading S1-M). A blocked state
 never counts for back-off and is left only by an acceptance, a new check that finds `read_only`, or the switch OFF.
 
 ## [infra-S1] ESXi hosts as devices (owner decision 2, 2026-12-03)
@@ -7932,7 +7937,10 @@ tables `infra_objects`, `infra_relations`, `infra_vsphere_sources`, `infra_inven
 `infra_promotion_rules`; `template_bindings.via_binding_id` / `object_ref` (+ CHECK); `maintenance_windows.infra_follow`;
 `devices_dependency_mode_check` / `groups_dependency_mode_check` + `infra`; `infra_collection_state` state CHECK +
 `blocked`; `events_kind_check` + `infra_object_change`. No sensor type is added (`vsphere` exists since F0), so
-`sensors_type_check` is untouched. Upgrade changes no existing row.
+`sensors_type_check` is untouched. Upgrade changes no existing row. ORM (reading S1-M): the five tables in
+`models/infra_vmware.py`; the S1 columns of shared tables where those tables are mapped — `TemplateBinding.via_binding_id`
+/ `object_ref` and `COLLECTION_STATES` + `blocked` in `models/infra.py`, `MaintenanceWindow.infra_follow` in
+`models/phase2b.py`. CHECK name of the binding pair: `template_bindings_via_check`.
 
 `downgrade()`: deletes sensors whose `config->>'query' = 'inventory.condition'`, `events` of kind
 `infra_object_change`, follow windows (`infra_follow IS NOT NULL`); sets `dependency_mode = 'none'` where it is
