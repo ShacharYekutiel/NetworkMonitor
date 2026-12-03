@@ -302,6 +302,8 @@ async def test_frames_in_one_tick_over_real_sockets(
 async def test_admin_only_frames_never_reach_a_viewer(
     rt: Any, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, server: int
 ) -> None:
+    r = await admin.put("/api/settings", json={"ws_queue_max_frames": 1000})  # 3 000 overflow it
+    assert r.status_code == 200, r.text
     a, v = await open_screen(server, admin), await open_screen(server, viewer)
     for s in (a, v):
         s.frames.clear()

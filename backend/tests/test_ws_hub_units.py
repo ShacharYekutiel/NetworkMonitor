@@ -330,6 +330,7 @@ async def test_routing_unchanged_under_overflow() -> None:
     """Admin-only, per-user and topic frames reach exactly the sockets they reached before; an
     overflow on one socket neither leaks frames to nor disturbs another."""
     hub = Hub()
+    hub.queue_max = 1000  # the burst below overflows an outbox of 1 000
     admin, viewer, other = FakeWS(), FakeWS(), FakeWS()
     hub.register(admin, user_id=1, is_admin=True)
     v = hub.register(viewer, user_id=2)
