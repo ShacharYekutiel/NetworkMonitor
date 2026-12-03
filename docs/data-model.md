@@ -7565,6 +7565,12 @@ A `vmware_esxi_host` binding on a host device created or linked from a vCenter h
 vCenter's session (same session, same mirror, same credential, same back-off pair), restricted to `object_ref`; the
 host device's own `vsphere` credential (if any) is not used. A standalone ESXi binding has both NULL and uses the
 device's own credential. Unbinding a vCenter applies the unbind's `sensors` choice to its via-bindings too (api.md).
+**Created or linked (reading S1-10, lead accepted):** the inventory object records how its device came to be —
+`attributes.device_origin` = `created` (a host device or a promoted VM this vCenter created) or `linked` (a
+pre-existing device it linked); a key the inventory writer keeps across full re-reads. The unbind's `devices` choice
+pauses / deletes only `created` devices; `linked` ones are only unlinked. With `devices = keep` the kept devices become
+**ordinary devices, no longer linked to vCenter** (no `infra_source`, no mark: the objects go with the binding) — lead
+ruling on S1-10, 2026-12-03.
 
 ## [infra-S1] Credential kind `vsphere` (node table; design § 3.7)
 

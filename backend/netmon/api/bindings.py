@@ -320,7 +320,8 @@ async def delete_binding(
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(
                 ["query", "devices"],
-                "required for a vCenter with host or promoted VM devices: keep, pause or delete",
+                "required for a vCenter with host or promoted VM devices: keep (the devices stay "
+                "as ordinary devices; they are no longer linked to vCenter), pause or delete",
             )
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
     for vid in vs.via:

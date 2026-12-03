@@ -237,6 +237,7 @@ async def test_unbind_devices_choice(rt: Runtime, virt: httpx.AsyncClient) -> No
     url = f"/api/bindings/{lab['binding']}"
     r = await admin.delete(url, params={"sensors": "keep"})
     assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "devices"]
+    assert "no longer linked to vCenter" in r.json()["error"]["details"][0]["msg"]
     r = await admin.delete(url, params={"sensors": "keep", "devices": "delete"})
     assert r.status_code == 204, r.text
     assert await _count(rt, "SELECT count(*) FROM devices WHERE id = :i", i=created) == 0
@@ -263,3 +264,33 @@ async def test_unbind_devices_choice(rt: Runtime, virt: httpx.AsyncClient) -> No
     )
     assert r.status_code == 204, r.text
     assert (await admin.get(f"/api/devices/{pid}")).json()["enabled"] is False
+
+
+async def test_unbind_keep_leaves_ordinary_devices(rt: Runtime, virt: httpx.AsyncClient) -> None:
+    """Lead ruling on S1-10: with `devices=keep` the kept devices become ordinary devices — no
+    `infra_source`, no mark — and are otherwise unchanged."""
+    admin = virt
+    lab = await _vc(rt, admin, "VC5")
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    await feed(
+        rt, lab["vc"], InventoryDelta(full=True, added=[host("k-1", "keep-esx")], counts={}), t0
+    )
+    await admin.post(
+        f"/api/infra/vsphere/{lab['binding']}/hosts/confirm",
+        json={"group_id": gid, "auto_add": True},
+    )
+    did = await _count(rt, "SELECT id FROM devices WHERE name = 'keep-esx'")
+    before = (await admin.get(f"/api/devices/{did}")).json()
+    assert before["infra_source"]["exists"] is True
+    r = await admin.delete(
+        f"/api/bindings/{lab['binding']}", params={"sensors": "keep", "devices": "keep"}
+    )
+    assert r.status_code == 204, r.text
+    after = (await admin.get(f"/api/devices/{did}")).json()
+    assert "infra_source" not in after and "infra_warnings" not in after
+    same = ("name", "host", "group_id", "enabled", "infra_kind", "dependency")
+    assert {k: after[k] for k in same} == {k: before[k] for k in same}
+    audit = (await admin.get("/api/audit", params={"entity_type": "binding"})).json()["items"]
+    entry = next(a for a in audit if a["action"] == "binding.delete")
+    assert entry["changes"]["devices"] == [None, "keep"]
