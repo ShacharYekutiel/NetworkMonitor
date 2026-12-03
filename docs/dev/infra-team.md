@@ -2,8 +2,9 @@
 
 For the developers of the second (infrastructure) team: architect, backend 1, backend 2, frontend, QA. The
 contracts are in `docs/data-model.md`, `docs/api.md` and `docs/architecture.md` under the tags **`[teams-T]`**,
-**`[dash-D1]`**, **`[infra-F0]`** and **`[infra-S1]`**; the task lists, file ownership and "done" definitions are in
-`docs/architecture.md` § IT.4 (work breakdown) and, for S1, § IT.6.13. The design they come from is `docs/infra-monitoring.md`.
+**`[dash-D1]`**, **`[infra-F0]`**, **`[infra-S1]`** and **`[infra-S2]`**; the task lists, file ownership and "done" definitions are in
+`docs/architecture.md` § IT.4 (work breakdown), for S1 § IT.6.13, for S2 `docs/dev/infra-s2-plan.md` (product
+defaults waiting for the owner: `docs/dev/infra-pending-owner.md`). The design they come from is `docs/infra-monitoring.md`.
 
 ## Paths
 
@@ -75,7 +76,7 @@ outside the scratchpad, delete your own temporary files, and do not keep Playwri
   `frontend/src/components/profiles/*`.
 
 - Provisional numbers (main's head is `0027`): `0028_infra_teams` (T), `0029_infra_dashboards` (D1),
-  `0030_infra_foundations` (F0), `0031_infra_kiosk_display` (D1), `0032_infra_vmware` (S1), chained in that order. Never hard-code a number in a test: use
+  `0030_infra_foundations` (F0), `0031_infra_kiosk_display` (D1), `0032_infra_vmware` (S1), `0033_infra_netapp` (S2), chained in that order. Never hard-code a number in a test: use
   `tests/infra_helpers.py` `revision_of("infra_teams")` (reads the script directory by slug).
 - When `rel-1.8.1` (or any network release) reaches `main`, the architect merges `main` into `infra` and renumbers
   our unreleased migrations to follow main's new head (file name, `revision`, `down_revision`), in one commit, then
