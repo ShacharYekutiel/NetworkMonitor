@@ -17,13 +17,16 @@ import {
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { ToggleChip } from '../../kit';
-import { SearchIcon } from '../../icons';
+import { SearchIcon, XIcon } from '../../icons';
 import { Input, Select, SegmentedControl, cx } from '../../ui';
 import { conditionName } from './VmCells';
-import { hasFilters, type IncludeRemoved, type VmFilters } from './vmView';
+import { hasFilters, type RemovedMode, type VmFilters } from './vmView';
 
-/** Host / cluster pickers list at most this many choices (the API's largest page). */
-const PICKER_LIMIT = 500;
+/**
+ * Typeahead rows per keystroke. The server bounds `limit` by `infra_object_picker_max` (10–1000,
+ * default 50; above it → 422) and the setting is not readable by viewers: 10 is valid at any value.
+ */
+export const PICKER_LIMIT = 10;
 
 const LABEL = 'grid gap-1 text-xs font-medium text-ink-muted';
 
@@ -31,12 +34,16 @@ function count(n: number | undefined) {
   return n === undefined ? '' : ` (${formatNumber(n, 0)})`;
 }
 
-/** Host or cluster choices of the shown vCenter(s), loaded when "More filters" opens. */
+/**
+ * Host or cluster filter: a typeahead on the server (api.md [infra-S1] "Typeahead": `q` matches the
+ * name, prefix matches first). `name` is the chosen object's name when known (from the list rows).
+ */
 function RefPicker({
   kind,
   source,
   multi,
   value,
+  name,
   onChange,
   className,
 }: {
@@ -45,50 +52,134 @@ function RefPicker({
   source: number | null;
   multi: boolean;
   value: string | null;
+  name: string | null;
   onChange: (v: string | null) => void;
 }) {
   const ti = useInfraT();
+  const [draft, setDraft] = useState('');
+  const [term, setTerm] = useState('');
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const [picked, setPicked] = useState<{ ref: string; name: string } | null>(null);
+  useEffect(() => {
+    const h = setTimeout(() => setTerm(draft.trim()), 250);
+    return () => clearTimeout(h);
+  }, [draft]);
   const q: ObjectQuery = {
     type: kind,
-    sort: 'name',
-    dir: 'asc',
     limit: PICKER_LIMIT,
     ...(source !== null ? { binding_id: source } : {}),
+    ...(term ? { q: term } : {}),
   };
   const list = useQuery({
     queryKey: qkVsphere.objects(q),
     queryFn: () => vsphereApi.objects(q),
-    staleTime: 60_000,
+    enabled: open,
+    staleTime: 30_000,
   });
-  const items = list.data?.items ?? [];
-  // one entry per ref (the filter matches by ref); the vCenter's name tells equal names apart
-  const seen = new Set<string>();
-  const opts = items.filter((o) => (seen.has(o.ref) ? false : (seen.add(o.ref), true)));
+  const opts = list.data?.items ?? [];
   const id = `vm-filter-${kind}`;
+  const listId = `${id}-list`;
+  const shownName = value ? (name ?? (picked?.ref === value ? picked.name : null) ?? value) : '';
+  const choose = (o: { ref: string; name: string }) => {
+    setPicked(o);
+    onChange(o.ref);
+    setDraft('');
+    setOpen(false);
+  };
   return (
-    <label className={className} htmlFor={id}>
-      {ti(`s1.f.${kind}`)}
-      <Select
-        id={id}
-        data-testid={id}
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value || null)}
-        className="min-w-[180px]"
-      >
-        <option value="">{ti(kind === 'host' ? 's1.f.allHosts' : 's1.f.allClusters')}</option>
-        {value && !opts.some((o) => o.ref === value) && <option value={value}>{value}</option>}
-        {opts.map((o) => (
-          <option key={o.ref} value={o.ref}>
-            {multi && source === null ? `${o.name} — ${o.source_name}` : o.name}
-          </option>
-        ))}
-      </Select>
-      {list.data?.next_cursor && (
-        <span className="font-normal text-ink-subtle">
-          {ti('s1.f.firstN', { count: PICKER_LIMIT })}
-        </span>
+    <div className={cx(className, 'relative')}>
+      <label htmlFor={id}>{ti(`s1.f.${kind}`)}</label>
+      <div className="relative">
+        <Input
+          id={id}
+          data-testid={id}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          autoComplete="off"
+          value={open ? draft : shownName}
+          placeholder={ti(kind === 'host' ? 's1.f.allHosts' : 's1.f.allClusters')}
+          onFocus={() => {
+            setDraft('');
+            setActive(0);
+            setOpen(true);
+          }}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setActive(0);
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, Math.max(0, opts.length - 1)));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === 'Enter' && open && opts[active]) {
+              e.preventDefault();
+              choose(opts[active]);
+            } else if (e.key === 'Escape') setOpen(false);
+          }}
+          className={cx('min-w-[180px]', value && 'pe-9')}
+        />
+        {value && !open && (
+          <button
+            type="button"
+            data-testid={`${id}-clear`}
+            aria-label={ti('s1.f.clearOne', { name: ti(`s1.f.${kind}`) })}
+            title={ti('s1.f.clearOne', { name: ti(`s1.f.${kind}`) })}
+            onClick={() => onChange(null)}
+            className="absolute end-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full text-ink-muted hover:bg-chip hover:text-ink"
+          >
+            <XIcon size={14} />
+          </button>
+        )}
+      </div>
+      {open && (
+        <ul
+          id={listId}
+          role="listbox"
+          data-testid={`${id}-list`}
+          className="absolute inset-x-0 top-full z-20 m-0 mt-1 grid max-h-72 list-none gap-0.5 overflow-y-auto rounded-xl bg-surface p-1 text-sm text-ink shadow-card"
+        >
+          {list.isLoading ? (
+            <li className="px-3 py-2 text-ink-muted">…</li>
+          ) : opts.length === 0 ? (
+            <li className="px-3 py-2 text-ink-muted">{ti('s1.f.noChoice')}</li>
+          ) : (
+            opts.map((o, i) => (
+              <li
+                key={`${o.binding_id}:${o.ref}`}
+                role="option"
+                aria-selected={i === active}
+                data-testid={`${id}-option`}
+                data-ref={o.ref}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  choose(o);
+                }}
+                className={cx(
+                  'cursor-pointer truncate rounded-[10px] px-3 py-2 font-normal',
+                  i === active ? 'bg-chip' : 'hover:bg-chip',
+                )}
+              >
+                <bdi dir="auto">{o.name}</bdi>
+                {multi && source === null && (
+                  <span className="text-ink-muted"> — {o.source_name}</span>
+                )}
+              </li>
+            ))
+          )}
+          {list.data?.next_cursor && (
+            <li className="px-3 py-1.5 text-xs text-ink-subtle">{ti('s1.f.typeMore')}</li>
+          )}
+        </ul>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -144,7 +235,7 @@ export function activeFilterCount(f: VmFilters): number {
     f.condition !== null,
     f.status !== null,
     f.promoted !== null,
-    f.include_removed !== 'no',
+    f.removed !== 'hide',
   ].filter(Boolean).length;
 }
 
@@ -157,7 +248,10 @@ export function VmFilterBar({
   facets,
   onClear,
   compact,
+  names,
 }: {
+  /** names of the chosen host / cluster, when the rows tell them */
+  names?: { host: string | null; cluster: string | null };
   /** phone: only the search and a "Filters (n)" button until it is opened */
   compact?: boolean;
   filters: VmFilters;
@@ -325,14 +419,14 @@ export function VmFilterBar({
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-ink-muted">{ti('s1.f.removed')}</span>
               <span data-testid="vm-filter-removed">
-                <SegmentedControl<IncludeRemoved>
+                <SegmentedControl<RemovedMode>
                   size="sm"
                   label={ti('s1.f.removed')}
-                  value={filters.include_removed}
-                  onChange={(v) => set('include_removed', v)}
+                  value={filters.removed}
+                  onChange={(v) => set('removed', v)}
                   options={[
-                    { value: 'no', label: ti('s1.f.removedNo') },
-                    { value: 'yes', label: ti('s1.f.removedYes') },
+                    { value: 'hide', label: ti('s1.f.removedNo') },
+                    { value: 'include', label: ti('s1.f.removedYes') },
                     { value: 'only', label: ti('s1.f.removedOnly') },
                   ]}
                 />
@@ -369,6 +463,7 @@ export function VmFilterBar({
                 source={filters.source}
                 multi={sources.length > 1}
                 value={filters.host}
+                name={names?.host ?? null}
                 onChange={(v) => set('host', v)}
               />
               <RefPicker
@@ -377,6 +472,7 @@ export function VmFilterBar({
                 source={filters.source}
                 multi={sources.length > 1}
                 value={filters.cluster}
+                name={names?.cluster ?? null}
                 onChange={(v) => set('cluster', v)}
               />
               <label className={label} htmlFor="vm-filter-folder">

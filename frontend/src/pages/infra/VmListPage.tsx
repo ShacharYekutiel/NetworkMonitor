@@ -42,13 +42,11 @@ import {
   buildObjectQuery,
   COLUMN_SORT,
   filtersFromSearch,
-  filtersFromView,
   hasFilters,
   nextSort,
   normalizeView,
   promotable,
   storedView,
-  viewFilters,
   type VmColumn,
   type VmFilters,
   type VmView,
@@ -125,7 +123,7 @@ export function VmListPage() {
   const [view, setView] = useVmView();
   // the account's filters, then those of the address (a link from a vCenter or host page)
   const [filters, setFiltersState] = useState<VmFilters>(() =>
-    filtersFromSearch(params, filtersFromView(view)),
+    filtersFromSearch(params, view.filters),
   );
   const [q, setQ] = useState('');
   const sort = view.sort;
@@ -133,10 +131,7 @@ export function VmListPage() {
   const setFilters = useCallback(
     (f: VmFilters) => {
       setFiltersState(f);
-      const kept = viewFilters(f);
-      setView((v) =>
-        JSON.stringify(v.filters) === JSON.stringify(kept) ? v : { ...v, filters: kept },
-      );
+      setView((v) => (JSON.stringify(v.filters) === JSON.stringify(f) ? v : { ...v, filters: f }));
     },
     [setView],
   );
@@ -276,6 +271,10 @@ export function VmListPage() {
         <Card bodyClassName="px-[22px] py-4">
           <VmFilterBar
             compact={phone}
+            names={{
+              host: rows.find((o) => o.host?.ref === filters.host)?.host?.name ?? null,
+              cluster: rows.find((o) => o.cluster?.ref === filters.cluster)?.cluster?.name ?? null,
+            }}
             filters={filters}
             onChange={setFilters}
             q={q}

@@ -172,7 +172,7 @@ function cellOf(id: VmColumn, o: InfraObject): ReactNode {
     case 'snapshots':
       return <SnapshotsCell o={o} />;
     case 'datastores':
-      return <ListCell items={vmText.datastores(o)} ltr />;
+      return <ListCell items={vmText.datastores(o)} />;
     case 'folder':
       return <AutoText text={vmText.folder(o)} />;
     case 'tags':

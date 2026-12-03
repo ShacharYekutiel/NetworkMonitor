@@ -21,7 +21,9 @@ export const VMS_VIEW_PREF = `infra.vms.view` as PrefKey;
 /** `table.<id>`: column order and widths (useColumnLayout). */
 export const VMS_TABLE_ID = 'infra-vms';
 
-export type IncludeRemoved = 'no' | 'yes' | 'only';
+/** Removed in vCenter: the API query `removed` and the preference use the same values. */
+export const REMOVED_MODES = ['hide', 'include', 'only'] as const;
+export type RemovedMode = (typeof REMOVED_MODES)[number];
 export type ConditionFilter = 'any' | VsphereCondition;
 
 export type VmFilters = {
@@ -37,7 +39,7 @@ export type VmFilters = {
   condition: ConditionFilter | null;
   status: ObjectStatus | null;
   promoted: boolean | null;
-  include_removed: IncludeRemoved;
+  removed: RemovedMode;
 };
 
 export const EMPTY_FILTERS: VmFilters = {
@@ -50,20 +52,23 @@ export const EMPTY_FILTERS: VmFilters = {
   condition: null,
   status: null,
   promoted: null,
-  include_removed: 'no',
+  removed: 'hide',
 };
 
 export type VmSort = { field: ObjectSort; dir: SortDir };
 export const DEFAULT_SORT: VmSort = { field: 'name', dir: 'asc' };
 
-/** What `infra.vms.view` keeps: the filters the contract lists, the sort, the hidden columns. */
+/** What `infra.vms.view` keeps: every filter (not the search text), the sort, the hidden columns. */
 export type VmView = {
-  filters: Pick<VmFilters, 'source' | 'power' | 'condition' | 'promoted'> & {
-    include_removed: boolean;
-  };
+  filters: VmFilters;
   sort: VmSort;
   hidden: string[];
 };
+
+/** Lengths the preference accepts (data-model § [infra-S1] Preferences). */
+export const MAX_FOLDER = 256;
+export const MAX_TAG = 128;
+const MAX_REF = 64;
 
 /** Columns of the VM list (design § 6.2). `select` / `device` are fixed at the edges. */
 export const VM_COLUMNS = [
@@ -109,7 +114,7 @@ export const COLUMN_SORT: Partial<Record<VmColumn, ObjectSort>> = {
 };
 
 export const DEFAULT_VIEW: VmView = {
-  filters: { source: null, power: [], condition: null, promoted: null, include_removed: false },
+  filters: EMPTY_FILTERS,
   sort: DEFAULT_SORT,
   hidden: DEFAULT_HIDDEN,
 };
@@ -131,7 +136,14 @@ export function normalizeView(raw: unknown): VmView | undefined {
       ? (f.condition as ConditionFilter)
       : null;
   const promoted = typeof f.promoted === 'boolean' ? f.promoted : null;
-  const include_removed = f.include_removed === true;
+  const removed = (REMOVED_MODES as readonly unknown[]).includes(f.removed)
+    ? (f.removed as RemovedMode)
+    : 'hide';
+  const ref = (v: unknown) => (typeof v === 'string' && v !== '' && v.length <= MAX_REF ? v : null);
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v.length <= max ? v : '');
+  const status = (OBJECT_STATUSES as readonly unknown[]).includes(f.status)
+    ? (f.status as ObjectStatus)
+    : null;
   const s = isObj(raw.sort) ? raw.sort : {};
   const sort: VmSort =
     (OBJECT_SORTS as readonly unknown[]).includes(s.field) && (s.dir === 'asc' || s.dir === 'desc')
@@ -142,7 +154,22 @@ export function normalizeView(raw: unknown): VmView | undefined {
         (c) => (raw.hidden as unknown[]).includes(c) && !REQUIRED_COLUMNS.includes(c),
       )
     : DEFAULT_HIDDEN;
-  return { filters: { source, power, condition, promoted, include_removed }, sort, hidden };
+  return {
+    filters: {
+      source,
+      power,
+      host: ref(f.host),
+      cluster: ref(f.cluster),
+      folder: text(f.folder, MAX_FOLDER),
+      tag: text(f.tag, MAX_TAG),
+      condition,
+      status,
+      promoted,
+      removed,
+    },
+    sort,
+    hidden,
+  };
 }
 
 /** A view → the stored value (only what differs from the default; null removes the key). */
@@ -152,7 +179,14 @@ export function storedView(v: VmView): Record<string, unknown> | null {
   if (v.filters.power.length) filters.power = v.filters.power;
   if (v.filters.condition !== null) filters.condition = v.filters.condition;
   if (v.filters.promoted !== null) filters.promoted = v.filters.promoted;
-  if (v.filters.include_removed) filters.include_removed = true;
+  if (v.filters.status !== null) filters.status = v.filters.status;
+  if (v.filters.removed !== 'hide') filters.removed = v.filters.removed;
+  if (v.filters.host) filters.host = v.filters.host;
+  if (v.filters.cluster) filters.cluster = v.filters.cluster;
+  const folder = v.filters.folder.trim().slice(0, MAX_FOLDER);
+  if (folder) filters.folder = folder;
+  const tag = v.filters.tag.trim().slice(0, MAX_TAG);
+  if (tag) filters.tag = tag;
   const out: Record<string, unknown> = {};
   if (Object.keys(filters).length) out.filters = filters;
   if (v.sort.field !== DEFAULT_SORT.field || v.sort.dir !== DEFAULT_SORT.dir)
@@ -162,29 +196,6 @@ export function storedView(v: VmView): Record<string, unknown> | null {
     v.hidden.every((c) => DEFAULT_HIDDEN.includes(c as VmColumn));
   if (!sameHidden) out.hidden = v.hidden;
   return Object.keys(out).length ? out : null;
-}
-
-/** The filters the view keeps, applied over the page's full filter set. */
-export function filtersFromView(v: VmView): VmFilters {
-  return {
-    ...EMPTY_FILTERS,
-    source: v.filters.source,
-    power: v.filters.power,
-    condition: v.filters.condition,
-    promoted: v.filters.promoted,
-    include_removed: v.filters.include_removed ? 'yes' : 'no',
-  };
-}
-
-/** The part of the page's filters the view keeps ("only removed" is kept as "include removed"). */
-export function viewFilters(f: VmFilters): VmView['filters'] {
-  return {
-    source: f.source,
-    power: f.power,
-    condition: f.condition,
-    promoted: f.promoted,
-    include_removed: f.include_removed !== 'no',
-  };
 }
 
 /** Filters given in the address (`?source=7&host=host-12…`, a link from a vCenter or host page). */
@@ -202,9 +213,9 @@ export function filtersFromSearch(params: URLSearchParams, base: VmFilters): VmF
   const status = params.get('status');
   if ((OBJECT_STATUSES as readonly string[]).includes(status ?? ''))
     out.status = status as ObjectStatus;
-  const removed = params.get('include_removed');
-  if (removed === 'true') out.include_removed = 'yes';
-  if (removed === 'only') out.include_removed = 'only';
+  const removed = params.get('removed');
+  if ((REMOVED_MODES as readonly string[]).includes(removed ?? ''))
+    out.removed = removed as RemovedMode;
   return out;
 }
 
@@ -219,7 +230,7 @@ export const hasFilters = (f: VmFilters, q: string) =>
   f.condition !== null ||
   f.status !== null ||
   f.promoted !== null ||
-  f.include_removed !== 'no';
+  f.removed !== 'hide';
 
 /** Page size of the list (the contract allows 25–500). */
 export const VM_PAGE_SIZE = 200;
@@ -238,8 +249,7 @@ export function buildObjectQuery(f: VmFilters, q: string, sort: VmSort): ObjectQ
   if (f.condition) out.condition = f.condition;
   if (f.status) out.status = f.status;
   if (f.promoted !== null) out.promoted = f.promoted ? 'true' : 'false';
-  if (f.include_removed === 'yes') out.include_removed = 'true';
-  if (f.include_removed === 'only') out.include_removed = 'only';
+  if (f.removed !== 'hide') out.removed = f.removed;
   out.sort = sort.field;
   out.dir = sort.dir;
   out.limit = VM_PAGE_SIZE;
@@ -274,20 +284,13 @@ export const vmText = {
   guestOs: (o: InfraObject) => str(attr(o, 'guest_os')),
   ip: (o: InfraObject) => str(attr(o, 'ip')),
   folder: (o: InfraObject) => str(attr(o, 'folder_path')),
+  /** `attributes.tags`: an array of names */
   tags: (o: InfraObject) => {
     const v = attr(o, 'tags');
-    return typeof v === 'string' && v
-      ? v
-          .split(',')
-          .map((x) => x.trim())
-          .filter(Boolean)
-      : [];
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
   },
-  /** datastore refs (the contract gives refs only, no names) */
-  datastores: (o: InfraObject) => {
-    const v = str(attr(o, 'datastore_refs'));
-    return v ? v.split(',').filter(Boolean) : [];
-  },
+  /** names resolved by the server (`InfraObject.datastores`) */
+  datastores: (o: InfraObject) => (o.datastores ?? []).map((d) => d.name || d.ref),
   tools: (o: InfraObject) => str(attr(o, 'tools')),
   heartbeat: (o: InfraObject) => str(attr(o, 'heartbeat')),
   cpuMhz: (o: InfraObject) => num(attr(o, 'cpu_mhz')),

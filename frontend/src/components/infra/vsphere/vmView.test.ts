@@ -11,14 +11,13 @@ import {
   VM_PAGE_SIZE,
   buildObjectQuery,
   filtersFromSearch,
-  filtersFromView,
   hasFilters,
   nextSort,
   normalizeView,
   promotable,
   rowConditions,
   storedView,
-  viewFilters,
+  vmText,
   type VmFilters,
 } from './vmView';
 
@@ -48,8 +47,8 @@ describe('[infra-S1] buildObjectQuery', () => {
     ['status', { status: 'down' }, '', { status: 'down' }],
     ['promoted', { promoted: true }, '', { promoted: 'true' }],
     ['not promoted', { promoted: false }, '', { promoted: 'false' }],
-    ['include removed', { include_removed: 'yes' }, '', { include_removed: 'true' }],
-    ['only removed', { include_removed: 'only' }, '', { include_removed: 'only' }],
+    ['include removed', { removed: 'include' }, '', { removed: 'include' }],
+    ['only removed', { removed: 'only' }, '', { removed: 'only' }],
   ])('%s', (_name, f, text, expected) => {
     expect(q(f, text)).toEqual({
       type: 'vm',
@@ -79,14 +78,20 @@ describe('[infra-S1] infra.vms.view', () => {
     expect(storedView(DEFAULT_VIEW)).toBeNull();
   });
 
-  it('round-trips filters, sort and hidden columns', () => {
+  it('round-trips every filter (the search is not part of it), sort and hidden columns', () => {
     const v = {
       filters: {
+        ...EMPTY_FILTERS,
         source: 7,
         power: ['off' as const],
         condition: 'any' as const,
         promoted: false,
-        include_removed: true,
+        removed: 'only' as const,
+        host: 'host-12',
+        cluster: 'domain-c7',
+        folder: '/Prod',
+        tag: 'gold',
+        status: 'down' as const,
       },
       sort: { field: 'host' as const, dir: 'desc' as const },
       hidden: ['guest_os', 'tags'],
@@ -97,69 +102,56 @@ describe('[infra-S1] infra.vms.view', () => {
         source: 7,
         power: ['off'],
         condition: 'any',
+        status: 'down',
         promoted: false,
-        include_removed: true,
+        removed: 'only',
+        host: 'host-12',
+        cluster: 'domain-c7',
+        folder: '/Prod',
+        tag: 'gold',
       },
       sort: { field: 'host', dir: 'desc' },
       hidden: ['guest_os', 'tags'],
     });
-    expect(normalizeView(JSON.parse(JSON.stringify(stored)))).toEqual({
-      ...v,
-      hidden: ['guest_os', 'tags'],
-    });
+    expect(normalizeView(JSON.parse(JSON.stringify(stored)))).toEqual(v);
   });
 
-  it('keeps only the filter keys the contract lists (host / cluster / folder / tag / status / search are not stored)', () => {
-    const kept = viewFilters({
-      ...EMPTY_FILTERS,
-      host: 'host-1',
-      cluster: 'c1',
-      folder: '/x',
-      tag: 't',
-      status: 'down',
-      include_removed: 'only',
-    });
-    expect(kept).toEqual({
-      source: null,
-      power: [],
-      condition: null,
-      promoted: null,
-      include_removed: true,
-    });
-    expect(Object.keys(storedView({ ...DEFAULT_VIEW, filters: kept })!.filters as object)).toEqual([
-      'include_removed',
-    ]);
+  it('stores only what differs from the defaults, within the contract lengths', () => {
+    expect(
+      storedView({
+        ...DEFAULT_VIEW,
+        filters: { ...EMPTY_FILTERS, folder: `  ${'x'.repeat(300)}` },
+      }),
+    ).toEqual({ filters: { folder: 'x'.repeat(256) } });
+    expect(
+      storedView({ ...DEFAULT_VIEW, filters: { ...EMPTY_FILTERS, removed: 'include' } }),
+    ).toEqual({ filters: { removed: 'include' } });
   });
 
   it('reads malformed or unknown values as the defaults', () => {
     expect(normalizeView('x')).toBeUndefined();
     expect(
       normalizeView({
-        filters: { source: -1, power: ['on', 'bogus'], condition: 'nope', promoted: 'yes' },
+        filters: {
+          source: -1,
+          power: ['on', 'bogus'],
+          condition: 'nope',
+          promoted: 'yes',
+          removed: true,
+          status: 'bad',
+          host: 5,
+          tag: 'x'.repeat(129),
+        },
         sort: { field: 'annotation', dir: 'up' },
         hidden: ['name', 'bogus', 'ip'],
       }),
     ).toEqual({
-      filters: {
-        source: null,
-        power: ['on'],
-        condition: null,
-        promoted: null,
-        include_removed: false,
-      },
+      filters: { ...EMPTY_FILTERS, power: ['on'] },
       sort: DEFAULT_SORT,
       // `name` cannot be hidden; unknown ids are dropped
       hidden: ['ip'],
     });
     expect(normalizeView({})!.hidden).toEqual(DEFAULT_HIDDEN);
-  });
-
-  it('turns the stored view into page filters', () => {
-    const f = filtersFromView({
-      ...DEFAULT_VIEW,
-      filters: { ...DEFAULT_VIEW.filters, include_removed: true, power: ['on'] },
-    });
-    expect(f).toEqual({ ...EMPTY_FILTERS, include_removed: 'yes', power: ['on'] });
   });
 });
 
@@ -172,7 +164,7 @@ describe('[infra-S1] sort, address, rows', () => {
 
   it('applies filters given in the address over the stored ones', () => {
     const p = new URLSearchParams(
-      'source=9&host=host-1&cluster=c-2&condition=heartbeat_lost&status=warning&include_removed=only',
+      'source=9&host=host-1&cluster=c-2&condition=heartbeat_lost&status=warning&removed=only',
     );
     expect(filtersFromSearch(p, { ...EMPTY_FILTERS, power: ['on'] })).toEqual({
       ...EMPTY_FILTERS,
@@ -182,7 +174,7 @@ describe('[infra-S1] sort, address, rows', () => {
       cluster: 'c-2',
       condition: 'heartbeat_lost',
       status: 'warning',
-      include_removed: 'only',
+      removed: 'only',
     });
     expect(filtersFromSearch(new URLSearchParams('source=x&condition=bad'), EMPTY_FILTERS)).toEqual(
       EMPTY_FILTERS,
@@ -192,7 +184,7 @@ describe('[infra-S1] sort, address, rows', () => {
   it('knows when a filter is set', () => {
     expect(hasFilters(EMPTY_FILTERS, '')).toBe(false);
     expect(hasFilters(EMPTY_FILTERS, 'x')).toBe(true);
-    expect(hasFilters({ ...EMPTY_FILTERS, include_removed: 'yes' }, '')).toBe(true);
+    expect(hasFilters({ ...EMPTY_FILTERS, removed: 'include' }, '')).toBe(true);
   });
 
   it('offers Promote only for a current, not promoted VM that is not a template', () => {
@@ -201,6 +193,19 @@ describe('[infra-S1] sort, address, rows', () => {
     expect(promotable(mkVm(1, { deleted_at: '2026-12-02T00:00:00Z' }))).toBe(false);
     expect(promotable(mkVm(1, { attributes: { template: true } }))).toBe(false);
     expect(promotable(mkVm(1, { type: 'host' }))).toBe(false);
+  });
+
+  it('reads tags as an array and datastores by name', () => {
+    const o = mkVm(1, {
+      attributes: { tags: ['gold', 'backup, daily'] },
+      datastores: [
+        { ref: 'datastore-1', name: 'ssd-01' },
+        { ref: 'datastore-2', name: '' },
+      ],
+    });
+    expect(vmText.tags(o)).toEqual(['gold', 'backup, daily']);
+    expect(vmText.tags(mkVm(2, { attributes: { tags: 'a,b' } }))).toEqual([]);
+    expect(vmText.datastores(o)).toEqual(['ssd-01', 'datastore-2']);
   });
 
   it('orders a row’s conditions worst first', () => {

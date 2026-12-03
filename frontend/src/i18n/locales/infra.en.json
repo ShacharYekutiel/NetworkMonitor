@@ -1025,7 +1025,9 @@
       "clear": "Clear filters",
       "more": "More filters",
       "fewer": "Fewer filters",
-      "firstN": "Only the first {{count}} are listed; choose a vCenter to narrow the list."
+      "clearOne": "Clear the {{name}} filter",
+      "noChoice": "Nothing matches",
+      "typeMore": "Type to narrow the list"
     },
     "power": {
       "on": "On",

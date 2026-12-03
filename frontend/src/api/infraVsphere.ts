@@ -38,9 +38,12 @@ export type InfraObject = {
   ref: string;
   name: string;
   /** data-model § `infra_objects` "Attributes per type" */
-  attributes: Record<string, string | number | boolean | null>;
+  /** data-model § attributes per type; `tags` (and the internal `datastore_refs`) are arrays */
+  attributes: Record<string, string | number | boolean | null | string[]>;
   host: { ref: string; name: string; device_id: number | null } | null;
   cluster: { ref: string; name: string } | null;
+  /** VMs / hosts: resolved by the server; [] otherwise */
+  datastores: { ref: string; name: string }[];
   conditions: Record<string, ObjectCondition>;
   status: ObjectStatus;
   device: { id: number; name: string } | null;
@@ -96,7 +99,8 @@ export type ObjectQuery = {
   condition?: string;
   status?: ObjectStatus;
   promoted?: 'true' | 'false';
-  include_removed?: 'true' | 'false' | 'only';
+  /** removed in vCenter (default `hide`) */
+  removed?: 'hide' | 'include' | 'only';
   sort?: ObjectSort;
   dir?: SortDir;
   cursor?: string;

@@ -14,6 +14,7 @@ export function mkVm(id: number, extra: Partial<InfraObject> = {}): InfraObject 
     attributes: { power: 'on' },
     host: null,
     cluster: null,
+    datastores: [],
     conditions: {},
     status: 'up',
     device: null,

@@ -37,6 +37,12 @@ function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } 
       return { status: 200, body: { user: user() } };
     if (method === 'PATCH' && url.startsWith('/api/auth/me')) {
       const p = (body as { preferences?: Record<string, unknown> }).preferences ?? {};
+      const bad = viewPrefError(p['infra.vms.view']);
+      if (bad)
+        return {
+          status: 422,
+          body: { error: { code: 'validation_error', message: bad, details: null } },
+        };
       for (const [k, v] of Object.entries(p)) {
         if (v === null) delete prefs[k];
         else prefs[k] = v;
@@ -62,6 +68,14 @@ function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } 
       };
     if (url.startsWith('/api/infra/objects')) {
       const u = new URL(url, 'http://x');
+      // the contract: pickers' limit ≤ infra_object_picker_max (default 50), VM list 25–500
+      const limit = Number(u.searchParams.get('limit') ?? 100);
+      const vms = u.searchParams.get('type') === 'vm';
+      if (u.searchParams.has('include_removed') || (vms ? limit < 25 || limit > 500 : limit > 50))
+        return {
+          status: 422,
+          body: { error: { code: 'validation_error', message: 'q', details: null } },
+        };
       const custom = o.objects?.(u);
       if (custom) return custom;
       if (u.searchParams.get('type') !== 'vm') return { status: 200, body: mkPage([]) };
@@ -71,6 +85,42 @@ function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } 
     return undefined;
   };
   return { route, prefs };
+}
+
+/** data-model § [infra-S1] Preferences `infra.vms.view` (what S1-07b validates). */
+function viewPrefError(v: unknown): string | null {
+  if (v === undefined || v === null) return null;
+  const isObj = (x: unknown): x is Record<string, unknown> =>
+    !!x && typeof x === 'object' && !Array.isArray(x);
+  if (!isObj(v)) return 'not an object';
+  if (JSON.stringify(v).length > 2048) return 'too long';
+  if (Object.keys(v).some((k) => !['filters', 'sort', 'hidden'].includes(k))) return 'unknown key';
+  const f = v.filters ?? {};
+  if (!isObj(f)) return 'filters';
+  const types: Record<string, (x: unknown) => boolean> = {
+    source: (x) => Number.isInteger(x),
+    power: (x) => Array.isArray(x) && x.every((p) => ['on', 'off', 'suspended'].includes(p)),
+    condition: (x) => typeof x === 'string',
+    status: (x) => ['up', 'warning', 'down'].includes(x as string),
+    promoted: (x) => typeof x === 'boolean',
+    removed: (x) => ['hide', 'include', 'only'].includes(x as string),
+    host: (x) => typeof x === 'string',
+    cluster: (x) => typeof x === 'string',
+    folder: (x) => typeof x === 'string' && x.length <= 256,
+    tag: (x) => typeof x === 'string' && x.length <= 128,
+  };
+  for (const [k, x] of Object.entries(f)) if (!types[k]?.(x)) return `filters.${k}`;
+  if (
+    v.hidden !== undefined &&
+    !(Array.isArray(v.hidden) && v.hidden.every((c) => typeof c === 'string'))
+  )
+    return 'hidden';
+  if (v.sort !== undefined) {
+    const s = v.sort as Record<string, unknown>;
+    if (!isObj(s) || typeof s.field !== 'string' || !['asc', 'desc'].includes(s.dir as string))
+      return 'sort';
+  }
+  return null;
 }
 
 function mock(o: Opts) {
@@ -124,6 +174,10 @@ function sample(): InfraObject[] {
       status: 'down',
       host: { ref: 'host-1', name: 'esx1.lab.test', device_id: 41 },
       cluster: { ref: 'domain-c1', name: 'Prod' },
+      datastores: [
+        { ref: 'datastore-11', name: 'ssd-01' },
+        { ref: 'datastore-12', name: 'ssd-02' },
+      ],
       conditions: { heartbeat_lost: cond('down', 'no heartbeat for 5 min') },
       attributes: {
         power: 'on',
@@ -247,6 +301,8 @@ describe('[infra-S1] VM list: rows', () => {
       '/devices/41',
     );
     expect(within(web).getByText('2 · 45 d')).toBeInTheDocument();
+    // datastores by the names the server resolved
+    expect(within(web).getByText('ssd-01, ssd-02')).toBeInTheDocument();
     expect(within(web).getByTestId('vm-promote')).toBeInTheDocument();
 
     // promoted: the device link instead of Promote
@@ -309,7 +365,7 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     const { calls, prefs } = mock({ pages: { '': mkPage(sample()) }, sources: 2 });
     renderPage();
     await screen.findByTestId('vm-table');
-    expect(lastVmQuery(calls).get('include_removed')).toBeNull();
+    expect(lastVmQuery(calls).get('removed')).toBeNull();
 
     fireEvent.change(screen.getByTestId('vm-filter-source'), { target: { value: '8' } });
     await waitFor(() => expect(lastVmQuery(calls).get('binding_id')).toBe('8'));
@@ -326,7 +382,7 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     fireEvent.click(
       within(screen.getByTestId('vm-filter-removed')).getByRole('tab', { name: 'Only removed' }),
     );
-    await waitFor(() => expect(lastVmQuery(calls).get('include_removed')).toBe('only'));
+    await waitFor(() => expect(lastVmQuery(calls).get('removed')).toBe('only'));
 
     fireEvent.change(screen.getByTestId('vm-search'), { target: { value: 'web' } });
     await waitFor(() => expect(lastVmQuery(calls).get('q')).toBe('web'));
@@ -338,19 +394,15 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     await waitFor(() => expect(lastVmQuery(calls).get('tag')).toBe('gold'));
     fireEvent.change(screen.getByTestId('vm-filter-status'), { target: { value: 'warning' } });
     await waitFor(() => expect(lastVmQuery(calls).get('status')).toBe('warning'));
-    // host / cluster choices come from the inventory of the chosen vCenter
+    // the host typeahead asks within the chosen vCenter
+    fireEvent.focus(screen.getByTestId('vm-filter-host'));
     await waitFor(() =>
-      expect(
-        calls.some(
-          (c) =>
-            c.url.includes('type=host') &&
-            c.url.includes('binding_id=8') &&
-            c.url.includes('limit=500'),
-        ),
-      ).toBe(true),
+      expect(calls.some((c) => c.url.includes('type=host') && c.url.includes('binding_id=8'))).toBe(
+        true,
+      ),
     );
 
-    // only the contract's filter keys are kept in the account (search, folder, tag, status are not)
+    // every filter but the search is kept in the account
     await waitFor(() =>
       expect(prefs['infra.vms.view']).toEqual({
         filters: {
@@ -358,7 +410,10 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
           power: ['off'],
           condition: 'any',
           promoted: false,
-          include_removed: true,
+          removed: 'only',
+          folder: '/Prod',
+          tag: 'gold',
+          status: 'warning',
         },
       }),
     );
@@ -370,14 +425,18 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     });
   });
 
-  it('host filter options and value', async () => {
-    const { calls } = mock({
+  it('host filter: server typeahead within the vCenter, choice by ref, kept with the source', async () => {
+    const { calls, prefs } = mock({
       pages: { '': mkPage(sample()) },
       objects: (u) =>
         u.searchParams.get('type') === 'host'
           ? {
               status: 200,
-              body: mkPage([mkVm(90, { type: 'host', ref: 'host-1', name: 'esx1.lab.test' })]),
+              body: mkPage(
+                [mkVm(90, { type: 'host', ref: 'host-1', name: 'esx1.lab.test' })].filter((h) =>
+                  h.name.startsWith(u.searchParams.get('q') ?? ''),
+                ),
+              ),
             }
           : undefined,
     });
@@ -385,9 +444,29 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     await screen.findByTestId('vm-table');
     fireEvent.click(screen.getByTestId('vm-filter-more'));
     const host = await screen.findByTestId('vm-filter-host');
-    await within(host).findByRole('option', { name: 'esx1.lab.test' });
-    fireEvent.change(host, { target: { value: 'host-1' } });
+    fireEvent.focus(host);
+    fireEvent.change(host, { target: { value: 'esx' } });
+    const typedQuery = () =>
+      calls
+        .filter((c) => c.url.includes('type=host'))
+        .map((c) => new URL(c.url, 'http://x').searchParams)
+        .find((q) => q.get('q') === 'esx');
+    await waitFor(() => expect(typedQuery()).toBeDefined());
+    const typed = typedQuery()!;
+    // no vCenter chosen: every visible one; a picker asks a short list (≤ infra_object_picker_max)
+    expect(typed.get('binding_id')).toBeNull();
+    expect(Number(typed.get('limit'))).toBeLessThanOrEqual(50);
+    const opt = await screen.findByTestId('vm-filter-host-option');
+    expect(opt).toHaveTextContent('esx1.lab.test');
+    fireEvent.mouseDown(opt);
     await waitFor(() => expect(lastVmQuery(calls).get('host')).toBe('host-1'));
+    // the chosen host shows by name (from the rows), not by ref
+    await waitFor(() => expect(host).toHaveValue('esx1.lab.test'));
+    await waitFor(() =>
+      expect((prefs['infra.vms.view'] as { filters: object }).filters).toEqual({ host: 'host-1' }),
+    );
+    fireEvent.click(screen.getByTestId('vm-filter-host-clear'));
+    await waitFor(() => expect(lastVmQuery(calls).get('host')).toBeNull());
   });
 
   it('reads filters, sort and hidden columns from the account and writes the sort back', async () => {
@@ -395,7 +474,7 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
       pages: { '': mkPage(sample()) },
       prefs: {
         'infra.vms.view': {
-          filters: { power: ['off'], include_removed: true },
+          filters: { power: ['off'], removed: 'include', tag: 'gold' },
           sort: { field: 'host', dir: 'desc' },
           hidden: ['guest_os'],
         },
@@ -405,7 +484,8 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     await screen.findByTestId('vm-table');
     const first = vmCalls(calls)[0];
     expect(first.get('power')).toBe('off');
-    expect(first.get('include_removed')).toBe('true');
+    expect(first.get('removed')).toBe('include');
+    expect(first.get('tag')).toBe('gold');
     expect(first.get('sort')).toBe('host');
     expect(first.get('dir')).toBe('desc');
     const heads = () =>
