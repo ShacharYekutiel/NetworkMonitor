@@ -58,7 +58,10 @@ def plan(queries: Iterable[ResolvedQuery], entities_of: Any) -> Plan:
         if q.kind != "vsphere" or f.get("mode") != "perf":
             continue
         by = p.wants.setdefault(str(f.get("interval") or "realtime"), {})
+        only = f.get("object_ref")  # a via-binding: its host only
         for ref in entities_of(str(f.get("entity_type"))):
+            if only is not None and ref != only:
+                continue
             want = by.setdefault(ref, set())
             for c in f.get("counters") or []:
                 want.add((str(c["counter"]), str(f.get("instance") or "")))

@@ -445,6 +445,7 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
             f.get("item_fields"),
             ctx.query_max_rows,
             ctx.cell_max_chars,
+            only=f.get("object_ref"),  # a via-binding: its host only
         )
         return result("ok", rows=rows, truncated=truncated)
     if mode == "perf":
@@ -459,6 +460,8 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
             return result("error", message="performance values were not read for this job")
         wsdl = str(f["entity_type"])
         refs = sorted(r for r, o in session.mirror.objects.items() if o.wsdl == wsdl)
+        if f.get("object_ref") is not None:
+            refs = [r for r in refs if r == f["object_ref"]]
         names = {r: session.mirror.objects[r].props.get("name") for r in refs}
         known = session.counters or {}
         if not any(str(c["counter"]) in known for c in f.get("counters") or []):
@@ -482,6 +485,7 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
             exclude if isinstance(exclude, list) else [],
             session.mirror.objects,
             ctx.cell_max_chars,
+            only=f.get("object_ref"),
         )
         return result(
             "ok", rows=rows[: ctx.query_max_rows], truncated=len(rows) > ctx.query_max_rows

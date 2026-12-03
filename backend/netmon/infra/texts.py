@@ -34,6 +34,12 @@ VSPHERE_NOT_INSTALLED: L10n = {
     "he": "רכיב האיסוף אינו מותקן: ספריית vSphere (pyvmomi) חסרה בהתקנה הזאת",
 }
 NOT_INSTALLED_BY_SOURCE: dict[str, L10n] = {"vsphere": VSPHERE_NOT_INSTALLED}
+# [infra-S1] a host device collected through its vCenter whose host object was removed there
+# (owner decision 2: nothing paused or deleted)
+HOST_REMOVED: L10n = {
+    "en": "The host no longer exists in vCenter",
+    "he": "המארח כבר לא קיים ב-vCenter",
+}
 
 EVERYWHERE_EN = " (this credential is paused on every device)"
 EVERYWHERE_HE = " (פרטי ההתחברות האלה מושהים בכל ההתקנים)"

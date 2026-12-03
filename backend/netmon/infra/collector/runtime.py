@@ -183,10 +183,16 @@ def _interval(sensors: list[Any], default: int) -> int:
     return max(10, min(vals) if vals else int(default))
 
 
-def plan_binding(b: Any, sensors: list[Any], device: DeviceRef) -> list[Unit]:
+def plan_binding(
+    b: Any, sensors: list[Any], device: DeviceRef, object_ref: str | None = None
+) -> list[Unit]:
     """The units of one active binding: each query that feeds a sensor (template sensor,
     rollup or instance sensor), with its variant resolved; a query no variant applies to is
-    not run (its sensors read "not supported on <version>")."""
+    not run (its sensors read "not supported on <version>").
+
+    [infra-S1] A via-binding (a host device's `vmware_esxi_host` through its vCenter) is
+    planned on the vCenter's device (`device`): its queries join the vCenter's job and session,
+    each restricted to the host (`object_ref` in the query's fields)."""
     snap = b.resolved
     pclass = str(snap["template"].get("priority_class") or "availability")
     by_query: dict[str, list[tuple[Any, Target]]] = {}
@@ -224,11 +230,14 @@ def plan_binding(b: Any, sensors: list[Any], device: DeviceRef) -> list[Unit]:
         eff = resolve.effective(q, variant)
         if eff is None:
             continue
+        fields = dict(eff["fields"] or {})
+        if object_ref is not None:
+            fields["object_ref"] = object_ref
         rq = ResolvedQuery(
             binding_id=b.id,
             query_id=qid,
             kind=eff["kind"],
-            fields=dict(eff["fields"] or {}),
+            fields=fields,
             variant=variant if q.get("variants") else None,
             timeout_s=float(q.get("timeout_s") or 30),
         )
@@ -246,6 +255,40 @@ def plan_binding(b: Any, sensors: list[Any], device: DeviceRef) -> list[Unit]:
             )
         )
     return units
+
+
+class _ScopedRunner:
+    """[infra-S1] A preview runner whose queries are restricted to one object (a via-binding's
+    host through its vCenter)."""
+
+    def __init__(self, inner: Any, object_ref: str) -> None:
+        self.inner = inner
+        self.object_ref = object_ref
+
+    async def run(self, q: ResolvedQuery, timeout_s: float) -> Any:
+        scoped = dataclasses.replace(q, fields={**q.fields, "object_ref": self.object_ref})
+        return await self.inner.run(scoped, timeout_s)
+
+    async def close(self) -> None:
+        await self.inner.close()
+
+
+async def _removed_via_hosts(session: Any, via: list[Any]) -> set[int]:
+    """[infra-S1] Via-bindings whose host object is removed in vCenter (`deleted_at` set) —
+    one statement."""
+    if not via:
+        return set()
+    from sqlalchemy import text
+
+    rows = await session.execute(
+        text(
+            "SELECT b.id FROM template_bindings b JOIN infra_objects o "
+            "ON o.binding_id = b.via_binding_id AND o.ref = b.object_ref "
+            "WHERE b.id = ANY(:ids) AND o.deleted_at IS NOT NULL"
+        ),
+        {"ids": [b.id for b in via]},
+    )
+    return {int(r[0]) for r in rows}
 
 
 def plan_detached(s: Any, device: DeviceRef) -> Unit | None:
@@ -309,6 +352,8 @@ class InfraCollector:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._probe_due: dict[int, float] = {}  # binding -> next version probe
+        self._first_probe: set[int] = set()  # [infra-S1] new via-bindings: probe at once
+        self._first_probed: set[int] = set()
         self._support_next: Any = None  # [infra-S1] S1-17 next daily support pass (wall clock)
         # [infra-S1] S1-09: next check-only job of a blocked vCenter; forced checks
         self._privilege_due: dict[int, float] = {}
@@ -534,6 +579,11 @@ class InfraCollector:
                         if u is not None:
                             plan.units[u.key] = u
                             active_sources.add((u.device_id, u.source))
+            by_id = {b.id: b for b in bindings}
+            probe_now: list[int] = []  # [infra-S1] new via-bindings: no version detected yet
+            # [infra-S1] via-bindings whose host no longer exists in vCenter (owner decision 2:
+            # nothing paused or deleted; the sensors read unknown with the reason)
+            gone = await _removed_via_hosts(session, [b for b in bindings if b.via_binding_id])
             for b in bindings:
                 d = devices.get(b.device_id)
                 if d is None or not d.enabled:
@@ -558,7 +608,23 @@ class InfraCollector:
                     plan.probes.add(b.id)
                 active_sources.update((b.device_id, src) for src in resolve.sources(b.resolved))
                 live = [s for s in by_binding.get(b.id, []) if s.enabled]
-                for u in plan_binding(b, live, plan.devices[b.device_id]):
+                if b.via_binding_id is not None:  # [infra-S1] through its vCenter
+                    parent = by_id.get(b.via_binding_id)
+                    vc = devices.get(parent.device_id) if parent is not None else None
+                    if parent is None or vc is None or not vc.enabled:
+                        continue
+                    if b.id in gone:
+                        from netmon.infra import texts
+
+                        msg = texts.HOST_REMOVED["en"]
+                        feature_off_sensors += [(s.id, msg) for s in live]
+                        continue
+                    if b.detected_at is None and b.id in plan.probes:
+                        probe_now.append(b.id)  # its variants are chosen by the first probe
+                    units = plan_binding(b, live, plan.devices[vc.id], b.object_ref)
+                else:
+                    units = plan_binding(b, live, plan.devices[b.device_id])
+                for u in units:
                     plan.units[u.key] = u
         # IT-X23 (data-model § Collection status sensor): the collection-status sensor of a
         # (device, source) where nothing is collected (no active binding with its feature ON,
@@ -576,6 +642,9 @@ class InfraCollector:
             reason = PAUSED_MESSAGE if on else f"Feature off: {', '.join(sorted(off))}"
             feature_off_sensors.append((sid, reason))
         self.install_plan(plan)
+        # no unit before the first probe chose its variants: probe once, at the next pass
+        self._first_probe = {b for b in self._first_probe if b in plan.probes}
+        self._first_probe.update(b for b in probe_now if b not in self._first_probed)
         if feature_off_sensors:
             await self._mark_feature_off(feature_off_sensors)
         self._wake.set()
@@ -849,7 +918,9 @@ class InfraCollector:
         now = self.clock() if now is None else now
         interval = float(self.settings.get("infra_version_probe_interval_s") or 86_400)
         tasks = []
-        for bid, due in list(self._probe_due.items()):
+        first, self._first_probe = self._first_probe, set()
+        self._first_probed |= first
+        for bid, due in [*list(self._probe_due.items()), *((b, now) for b in sorted(first))]:
             if due > now:
                 continue
             self._probe_due[bid] = now + interval
@@ -873,6 +944,11 @@ class InfraCollector:
             if b is None or b.state != "active":
                 return False
             d = await session.get(Device, b.device_id)
+            object_ref = None
+            if b.via_binding_id is not None:  # [infra-S1] through the vCenter's device
+                parent = await session.get(TemplateBinding, b.via_binding_id)
+                d = await session.get(Device, parent.device_id) if parent is not None else None
+                object_ref = b.object_ref
             if d is None:
                 return False
             snap = b.resolved
@@ -889,6 +965,8 @@ class InfraCollector:
             )
             await session.rollback()
             deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
+            if object_ref is not None:
+                runner = _ScopedRunner(runner, object_ref)
             try:
                 probe = await pv.probe_version(snap, runner, deadline, binding_id)
             finally:

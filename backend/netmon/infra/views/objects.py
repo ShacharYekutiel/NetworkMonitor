@@ -292,12 +292,49 @@ def _order(sort: str, direction: str) -> list[Any]:
 class Scope:
     binding_ids: list[int]
     max_rows: int  # setting infra_view_max_rows (the count's cap)
+    # [infra-S1] via-bindings: the vCenter binding's objects restricted to one host —
+    # (vCenter binding, host ref) pairs; VMs on that host, or the host itself
+    hosts: list[tuple[int, str]] = field(default_factory=list)
+
+
+async def via_scope(
+    session: Any, binding_ids: Sequence[int]
+) -> tuple[list[int], list[tuple[int, str]]]:
+    """Object-view bindings with via-bindings replaced by (their vCenter binding, host) —
+    one statement."""
+    if not binding_ids:
+        return [], []
+    from sqlalchemy import text as sql_text
+
+    rows = await session.execute(
+        sql_text(
+            "SELECT id, via_binding_id, object_ref FROM template_bindings WHERE id = ANY(:ids)"
+        ),
+        {"ids": list(binding_ids)},
+    )
+    plain: list[int] = []
+    hosts: list[tuple[int, str]] = []
+    for r in rows:
+        if r.via_binding_id is not None and r.object_ref:
+            hosts.append((int(r.via_binding_id), str(r.object_ref)))
+        else:
+            plain.append(int(r.id))
+    return plain, hosts
 
 
 async def page(
     session: Any, q: ObjectQuery, scope: Scope, typeahead: bool | None = None
 ) -> dict[str, Any]:
     f = _filters(q, scope.binding_ids)
+    if scope.hosts:  # [infra-S1] via-bindings: the host itself, or the VMs on it
+        parts = [
+            and_(
+                O.binding_id == b,
+                or_(O.ref == ref, _attr("host_ref") == ref),
+            )
+            for b, ref in scope.hosts
+        ]
+        f["binding"] = or_(f["binding"], *parts)
     where = _where(f)
     key = q.filter_key()
     cur = decode_cursor(q.cursor) if q.cursor else None
@@ -328,7 +365,7 @@ async def page(
     facets = await _facets(session, f) if q.facets and q.type == "vm" else None
     objs = [r[0] for r in rows]
     names = await _names(session, objs)
-    sources = await _sources(session, scope.binding_ids)
+    sources = await _sources(session, sorted({*scope.binding_ids, *(b for b, _r in scope.hosts)}))
     items = [
         serialize(o, names, sources, device_name=r.device_name)
         for o, r in zip(objs, rows, strict=True)
@@ -561,7 +598,8 @@ async def view_page(
     )
     if not binding_ids:
         return engine.Page(cols, [], 0, False, None, None, (wanted or "label", direction))
-    out = await page(session, q, Scope(list(binding_ids), max_rows), typeahead=False)
+    plain, hosts = await via_scope(session, binding_ids)
+    out = await page(session, q, Scope(plain, max_rows, hosts), typeahead=False)
     rows = []
     for item in out["items"]:
         conds = item["conditions"]
