@@ -6023,7 +6023,7 @@ type SetCap = {
   set_id: number | null;                     // infra_instance_sets.id (null in a dry run: nothing stored yet)
   limit: "set_max" | "query_rows";
   // set_max: more matching instances than the set's max_instances — rows exist, only sensors are limited
-  //          remedy: raise the set's max (PUT /api/infra/sets/{set_id}, up to `ceiling`), then the setting
+  //          remedy: raise the set's max (PATCH /api/infra/sets/{set_id}, up to `ceiling`), then the setting
   // query_rows: the array answered more rows than infra_query_max_rows — the list itself is incomplete
   matching: number | null;                   // set_max: instances matching the auto-add rules; query_rows: null
   max_instances: number;                     // the set's current max (set_max) / rows read (query_rows)

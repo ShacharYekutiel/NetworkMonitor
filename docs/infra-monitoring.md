@@ -2082,7 +2082,7 @@ hosts (no `422 feature_dependency`, consistent with phase 4).
   (with origin, like `effective_snmp`).
 - `GET /api/devices/{id}/infra/collection` — per source: last success, last error step, back-off until.
   `POST …/collection/retry`.
-- `GET /api/devices/{id}/infra/sets`, `PUT /api/infra/sets/{id}` (rules, max, missing policy),
+- `GET /api/devices/{id}/infra/sets`, `PATCH /api/infra/sets/{id}` (rules, max, missing policy),
   `POST /api/infra/sets/{id}/sync`, `GET /api/infra/sets/{id}/instances`, `POST …/instances/{key}/monitor|ignore`.
 - `GET /api/infra/objects?source_device_id=&type=vm&q=&cursor=` (VM list), `POST /api/infra/objects/{id}/promote`,
   auto-promote rules `GET/PUT /api/infra/sources/{device_id}/promote-rules`.
