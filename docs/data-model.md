@@ -7206,7 +7206,7 @@ warning_min?, warning_max?, down_min?, down_max?, primary?}]}` — `query` must 
 of `from` (a field of the query's rows; `unknown field: X (not in the query's fields)` when the kind declares its
 fields) and `compute`; channel keys `^[a-z][a-z0-9_]{0,31}$`, unique per sensor; exactly one `primary` (default: the
 first). `compute.op` ∈ `pct_used`, `pct`, `rate`, `delta`, `age_s`, `count`, `count_where`, `sum`, `min`, `max`,
-`first`, `value_map` — `unknown compute op: X`; arguments per op (`pct_used: {total, free | used}`, `pct: {part,
+`first`, `value_map`, **[infra-S1]** `forecast_days` — `unknown compute op: X`; arguments per op (`pct_used: {total, free | used}`, **[infra-S1]** `forecast_days: {total, free | used}` (§ [infra-S1] Capacity forecast), `pct: {part,
 total}`, `rate` / `delta: {field}`, `age_s: {field, format: iso | wmi_datetime | epoch}`, `count_where` / `sum` /
 `min` / `max: {field?, where?}`, `first: {field}`, `value_map: {field, map, default}`) — `missing argument X for op
 Y`. `value_map` values ∈ status names or numbers.
@@ -7823,6 +7823,55 @@ memory), which are **excluded by default** through an editable exclude list on t
   `status = yellow` and not excluded (`warning_max: 0`); its status text names the alarms. The `alarms` view lists all
   rows with the `excluded` column.
 
+## [infra-S1] Capacity forecast `days_to_full` (design § 7.1; task S1-15, shared with S2)
+
+One computation for every capacity sensor of the infrastructure line — S1 datastores now, S2 pools / volumes /
+LUNs and filesystems later. Nothing in it is vSphere-specific; S2 only adds the channel to its templates.
+
+- **Template side.** A schema-2 channel with `compute: {op: forecast_days, total: <field>, free: <field>}` (or
+  `used:` instead of `free:`, exactly as `pct_used`), on a scalar sensor or an instance set's `sensor`. Convention:
+  channel key `days_to_full`, unit `d`, `warning_min: 30`, `down_min: 7` (the design's defaults). These are ordinary
+  **channel thresholds**: user-adjustable per sensor (`PATCH` of the channel, bind-time `ChannelOverride`) like the
+  percentage thresholds next to them — not settings. The forecast never replaces the percentage channels; both exist,
+  and the sensor's status is the worst of its channels as today.
+- **History (stored, no remote call).** Each evaluation of the channel updates a ring of **daily maxima** of the used
+  fraction (`used / total`, 0–1) in `sensors.state.infra_forecast.<channel key>`: `[[day, max_fraction], …]`, `day`
+  = days since 1970-01-01 in UTC, one point per day (today's point is the maximum so far), at most **30 points**
+  (the largest window; older points dropped). Internal: never in any API answer, frame or export; a sensor whose
+  `state` is reset (existing rules, e.g. a type change) starts over. A row without a usable `total` (missing, 0 or
+  negative) or `used` / `free` writes no point. The fraction, not bytes, is kept so that a datastore that is
+  **grown** shows falling usage (no false alarm); the forecast returns once the new growth is a clear trend.
+- **Computation (pure, `netmon.infra.sets.forecast`).** Over the points of the last `infra_forecast_window_days`
+  days (today included): fewer than `infra_forecast_min_days` points (days) → state `not_enough_data`; the
+  least-squares slope of fraction per day ≤ 0 → `not_growing`; coefficient of determination R² below
+  `infra_forecast_min_r2_pct` / 100 → `too_noisy`; otherwise `ok` with `days_to_full = (1 − current fraction) /
+  slope` (current = this evaluation's value; already full → 0), rounded to 0.1 day and capped at
+  `infra_forecast_max_days`. Every state but `ok` gives the channel value **NULL** → channel status `unknown`
+  (ignored by the sensor's status, the existing rule); no measurement row is written for NULL (as today). A
+  `min_days` larger than the window is read as the window.
+- **Explicit state.** The last evaluation's `{state, days, days_of_data, window_days}` is kept next to the ring
+  (`sensors.state.infra_forecast_state.<channel key>`) and returned as `Sensor.forecast` (api.md § [infra-S1] Type
+  changes) with an en / he text, so "not enough data (2 of 3 days)" is shown instead of a bare "no value".
+  States and texts:
+
+  | state | en | he |
+  |---|---|---|
+  | `ok` | Full in about {days} days at the current growth | יתמלא בעוד כ-{days} ימים בקצב הגידול הנוכחי |
+  | `not_enough_data` | Forecast: not enough data yet ({days_of_data} of {min_days} days) | תחזית: אין עדיין מספיק נתונים ({days_of_data} מתוך {min_days} ימים) |
+  | `not_growing` | Forecast: usage is not growing | תחזית: השימוש אינו גדל |
+  | `too_noisy` | Forecast: usage changes too irregularly for a forecast | תחזית: השימוש משתנה באופן לא סדיר מכדי לחזות |
+  | `no_capacity` | Forecast: the capacity is not known | תחזית: הקיבולת אינה ידועה |
+
+- **Settings** (§ [infra-S1] Settings keys): `infra_forecast_window_days`, `infra_forecast_min_days`,
+  `infra_forecast_min_r2_pct`, `infra_forecast_max_days` — read once per writer batch, applied at the next
+  evaluation (no data rewritten: the ring holds raw daily maxima, so a changed window or threshold needs no
+  migration).
+- **Cost.** One JSON array of ≤ 30 pairs per forecast channel in `sensors.state`, written by the batch writer in the
+  same `UPDATE` as today's `state` (only when a point changed or the state changed); no extra query, no history
+  read from the measurements tables. Charts and top-N widgets keep using the hourly aggregate (design § 7.1).
+- **`vmware_vcenter`.** The `datastores` set's sensor gains the `days_to_full` channel (`forecast_days` over
+  `capacity` / `free`); bindings made before keep their snapshot and get the channel through the existing binding upgrade (F0: `template_version` bumped, "following upgrades"); new bindings have it at once.
+
 ## [infra-S1] Support phases and support-end dates in template metadata (S1 decision 6, owner, 2026-12-03)
 
 **Decision (owner, 2026-12-03, S1 decision 6), as recorded:** vCenter / ESXi **7.0 is vendor-supported until the end
@@ -7908,6 +7957,10 @@ binding's support tooltip.
 | `infra_support_end_notice_days` | 90 (0–730) | Limits | time to plan an upgrade before a version leaves vendor support; 0 = no notice (S1 decision 6) |
 | `infra_object_picker_max` | 50 (10–1000) | Limits | rows a host / cluster picker returns per keystroke (typeahead); typing narrows the list, a long list would only slow the screen (reading S1-F1) |
 | `infra_maintenance_follow_horizon_s` | 3600 (600–86 400) | Limits | a host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter |
+| `infra_forecast_window_days` | 14 (7–30) | Limits | days of daily maxima the `days_to_full` trend is fitted on (design § 7.1: 7 / 14 / 30); shorter reacts faster, longer is steadier |
+| `infra_forecast_min_days` | 3 (2–30) | Limits | days of data before a forecast is given; fewer points make a straight line meaningless |
+| `infra_forecast_min_r2_pct` | 50 (0–100) | Limits | how well usage must follow a straight line (R² in percent) before a forecast is trusted; below it the channel reads "too irregular" instead of a misleading date |
+| `infra_forecast_max_days` | 3650 (30–36 500) | Limits | longest forecast shown; a slower trend is shown as this value, since beyond it the trend says nothing useful |
 
 `infra_inventory_change_retention_days` (design § 9.2) is **not** introduced: object changes are `infra_object_change`
 events, which follow the existing event retention; a second retention for them would be a second rule for one table.
