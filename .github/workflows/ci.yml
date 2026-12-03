@@ -629,9 +629,12 @@ jobs:
     env:
       TEST_DATABASE_URL: postgresql://netmon:netmon@localhost:5432/postgres
       NETMON_DATA_DIR: ${{ github.workspace }}/.devdata
-      # fetch.sh's binary + (build path) toolchain and module cache: fresh per run
-      VCSIM_CACHE: ${{ runner.temp }}/netmon-vcsim
     steps:
+      # fetch.sh's binary + (build path) toolchain and module cache: fresh per run. Set in a step:
+      # the `runner` context is not available in a job-level `env` (the workflow would not start).
+      - name: vcsim cache directory
+        run: echo "VCSIM_CACHE=$RUNNER_TEMP/netmon-vcsim" >>"$GITHUB_ENV"
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
