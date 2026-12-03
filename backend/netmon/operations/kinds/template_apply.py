@@ -44,6 +44,39 @@ def counters_of(res: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def _sensor(handle: Any, outcome: str, e: dict[str, Any], *, typed: bool) -> None:
+    handle.add_result(
+        outcome=outcome,
+        name=str(e.get("name") or ""),
+        item_type="sensor",
+        item_id=e.get("sensor_id"),
+        detail={"type": e.get("type")} if typed else None,
+    )
+
+
+def add_results(handle: Any, res: dict[str, Any]) -> None:
+    """[ops] api.md § Item results: one item per entry of the ApplyTemplateResult lists, in the
+    order created, replaced, removed, kept_important, skipped (the old result is rebuilt from
+    them)."""
+    for e in res.get("created") or []:
+        _sensor(handle, "created", e, typed=True)
+    for e in res.get("replaced") or []:
+        _sensor(handle, "replaced", e, typed=True)
+    for e in res.get("removed") or []:
+        _sensor(handle, "removed", e, typed=False)
+    for e in res.get("kept_important") or []:
+        _sensor(handle, "kept_important", e, typed=False)
+    for e in res.get("skipped") or []:
+        handle.add_result(
+            outcome="skipped",
+            name=str(e.get("name") or ""),
+            item_type="sensor",
+            code=e.get("reason"),
+            message=e.get("message"),
+            detail={"type": e.get("type")},
+        )
+
+
 class TemplateApplyHandler:
     model = TemplateApplyIn
     slot = None
@@ -106,6 +139,7 @@ class TemplateApplyHandler:
         # skipped template sensors (probe failed, no rows, ...) are a normal outcome of an
         # apply, as in the endpoint's answer: counted, not failures
         counters = counters_of(res)
+        add_results(handle, res)
         await handle.finish("succeeded", counters=counters)
 
 

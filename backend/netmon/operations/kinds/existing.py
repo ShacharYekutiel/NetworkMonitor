@@ -46,6 +46,9 @@ class _NoopHandle:
     def set_result(self, *args: Any, **kwargs: Any) -> None:
         return None
 
+    def add_result(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
     def set_target(self, *args: Any, **kwargs: Any) -> None:
         return None
 

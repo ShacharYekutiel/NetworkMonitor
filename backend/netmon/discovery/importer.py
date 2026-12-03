@@ -274,22 +274,98 @@ async def import_results(
     if op is None:
         outcomes = await asyncio.gather(*(one(i) for i in items))
     else:
-        outcomes = await _pooled(items, one, op, names or {})
+        outcomes = await _pooled(rt, items, one, op, names or {})
     return {
         "created": [o for kind, o in outcomes if kind == "created"],
         "errors": [o for kind, o in outcomes if kind == "error"],
     }
 
 
+SKIPPED_DETAIL_MAX = 200  # [ops] sensors_skipped entries kept in one result item
+
+
 async def _pooled(
+    rt: Any,
     items: list[dict[str, Any]],
     one: Any,
     op: Any,
     names: dict[int, str],
 ) -> list[tuple[str, dict[str, Any]]]:
-    """[ops] CONCURRENCY workers over the items (memory per running item, not per item)."""
-    out: list[tuple[str, dict[str, Any]]] = [("", {})] * len(items)
+    """[ops] CONCURRENCY workers over the items (memory per running item, not per item). Every
+    item becomes a result item (api.md § Item results) in the order of `items`, emitted as soon
+    as every earlier item is done, so the rebuilt ImportResponse lists hosts like the
+    synchronous endpoint."""
+    out: list[tuple[str, dict[str, Any]] | None] = [None] * len(items)
     todo = iter(enumerate(items))
+    emitted = 0
+    profiles: dict[int, str | None] = {}
+    order = asyncio.Lock()  # emit() awaits (profile names): one emitter at a time keeps order
+
+    async def profile_name(pid: Any) -> str | None:
+        if pid is None:
+            return None
+        pid = int(pid)
+        if pid not in profiles:
+            try:
+                async with rt.sessionmaker() as session:
+                    got = await conn_profiles.load_profiles(session, [pid])
+                profiles[pid] = got[pid].name if pid in got else None
+            except Exception:  # noqa: BLE001 - a name only; the id is kept
+                profiles[pid] = None
+        return profiles[pid]
+
+    async def emit() -> None:
+        async with order:
+            await _emit()
+
+    async def _emit() -> None:
+        nonlocal emitted
+        while emitted < len(items) and out[emitted] is not None:
+            kind, res = out[emitted]  # type: ignore[misc]
+            rid = items[emitted]["result_id"]
+            emitted += 1
+            ip = names.get(rid)
+            if kind == "created":
+                skipped = list(res.get("sensors_skipped") or [])
+                op.add_result(
+                    outcome="created",
+                    name=str(res.get("device_name") or ip or f"#{rid}"),
+                    item_type="device",
+                    item_id=res.get("device_id"),
+                    detail={
+                        "result_id": rid,
+                        "ip": ip,
+                        "template_id": res.get("template_id"),
+                        "sensors_created": int(res.get("sensors_created") or 0),
+                        "sensors_skipped": skipped[:SKIPPED_DETAIL_MAX],
+                        "sensors_skipped_total": len(skipped),
+                        "snmp_mode": res.get("snmp_mode"),
+                        "snmp_profile_id": res.get("snmp_profile_id"),
+                        "snmp_profile_name": await profile_name(res.get("snmp_profile_id")),
+                        "ssh_mode": res.get("ssh_mode"),
+                        "ssh_profile_id": res.get("ssh_profile_id"),
+                        "ssh_profile_name": await profile_name(res.get("ssh_profile_id")),
+                    },
+                )
+            elif kind == "not_started":
+                op.add_result(
+                    outcome="not_started",
+                    name=ip or f"#{rid}",
+                    item_type="discovery_result",
+                    item_id=rid,
+                    code="cancelled",
+                    detail={"result_id": rid, "ip": ip},
+                )
+            else:
+                op.add_result(
+                    outcome="failed",
+                    name=ip or f"#{rid}",
+                    item_type="discovery_result",
+                    item_id=rid,
+                    code=str(res.get("code") or "internal_error"),
+                    message=res.get("message"),
+                    detail={"result_id": rid, "ip": ip, "device_id": res.get("device_id")},
+                )
 
     async def worker() -> None:
         for i, item in todo:
@@ -297,6 +373,7 @@ async def _pooled(
             if op.cancel_requested:
                 out[i] = ("not_started", {"result_id": rid})
                 op.progress(inc={"not_started": 1})
+                await emit()
                 continue
             kind, res = await one(item)
             out[i] = (kind, res)
@@ -311,9 +388,11 @@ async def _pooled(
                     item_type="host",
                     item_id=rid,
                 )
+            await emit()
 
     await asyncio.gather(*(worker() for _ in range(min(CONCURRENCY, len(items)) or 1)))
-    return out
+    await emit()
+    return [o for o in out if o is not None]
 
 
 async def _import_one(

@@ -321,3 +321,221 @@ async def test_existing_problems_notify_max_setting(rt: Runtime) -> None:
         await settings_svc.put(s, "existing_problems_notify_max", 0)  # 0 = no limit
         await s.commit()
         await ep.check_notify_max(s, 10**6)
+
+
+# ---------------------------------------------------------------------------- item results
+async def results(c: httpx.AsyncClient, op_id: int) -> list[dict[str, Any]]:
+    r = await c.get(f"/api/operations/{op_id}/results", params={"page_size": 1000})
+    assert r.status_code == 200, r.text
+    return list(r.json()["items"])
+
+
+def rebuild_apply(op: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """api.md § Item results: the old ApplyTemplateResult from the operation's items."""
+    out: dict[str, Any] = {
+        "device_id": op["target"]["id"],
+        "template_id": op["params"]["template_id"],
+        "created": [],
+        "skipped": [],
+        "removed": [],
+        "replaced": [],
+        "kept_important": [],
+    }
+    for it in items:
+        i, o = it["item"], it["outcome"]
+        if o in ("created", "replaced"):
+            out[o].append({"sensor_id": i["id"], "name": i["name"], "type": it["detail"]["type"]})
+        elif o in ("removed", "kept_important"):
+            out[o].append({"sensor_id": i["id"], "name": i["name"]})
+        else:
+            assert o == "skipped"
+            out[o].append(
+                {
+                    "name": i["name"],
+                    "type": it["detail"]["type"],
+                    "reason": it["code"],
+                    "message": it["message"] or "",  # the old lists say "" for no message
+                }
+            )
+    return out
+
+
+def rebuild_import(items: list[dict[str, Any]]) -> dict[str, Any]:
+    created, errors = [], []
+    for it in items:
+        d = it["detail"]
+        if it["outcome"] == "created":
+            assert len(d["sensors_skipped"]) == d["sensors_skipped_total"]  # below the cap here
+            created.append(
+                {
+                    "result_id": d["result_id"],
+                    "device_id": it["item"]["id"],
+                    "device_name": it["item"]["name"],
+                    "template_id": d["template_id"],
+                    "sensors_created": d["sensors_created"],
+                    "sensors_skipped": d["sensors_skipped"],
+                    "snmp_mode": d["snmp_mode"],
+                    "snmp_profile_id": d["snmp_profile_id"],
+                    "ssh_mode": d["ssh_mode"],
+                    "ssh_profile_id": d["ssh_profile_id"],
+                }
+            )
+        elif it["outcome"] == "failed":
+            errors.append(
+                {
+                    "result_id": d["result_id"],
+                    "code": it["code"],
+                    "message": it["message"],
+                    "device_id": d["device_id"],
+                }
+            )
+    return {"created": created, "errors": errors}
+
+
+async def test_template_apply_items_rebuild_the_result(
+    rt: Runtime, admin: httpx.AsyncClient, monkeypatch: Any
+) -> None:
+    """Every list, in the stated order, rebuilds exactly what apply_template returned."""
+    from netmon.templates import apply as apply_mod
+
+    d = await make_device(admin, name="host", host="127.0.22.1")
+    fixed = {
+        "device_id": d["id"],
+        "template_id": "generic_ping",
+        "created": [{"sensor_id": 11, "name": "Ping", "type": "ping"}],
+        "skipped": [
+            {"name": "Uptime", "type": "snmp_uptime", "reason": "exists", "message": ""},
+            {"name": "CPU", "type": "snmp_cpu", "reason": "probe_failed", "message": "timeout"},
+        ],
+        "removed": [{"sensor_id": 12, "name": "Gi1/0/9"}],
+        "replaced": [{"sensor_id": 13, "name": "old", "type": "snmp_custom"}],
+        "kept_important": [{"sensor_id": 14, "name": "Gi1/0/1"}],
+    }
+
+    async def fake(*a: Any, **kw: Any) -> dict[str, Any]:
+        return dict(fixed)
+
+    monkeypatch.setattr(apply_mod, "apply_template", fake)
+    r = await start(admin, "template.apply", {"device_id": d["id"], "template_id": "generic_ping"})
+    assert r.status_code == 202, r.text
+    op = await wait_done(admin, r.json()["operation"]["id"])
+    items = await results(admin, op["id"])
+    assert [i["outcome"] for i in items] == [
+        "created", "replaced", "removed", "kept_important", "skipped", "skipped"
+    ]  # fmt: skip
+    assert rebuild_apply(op, items) == fixed
+    assert op["results_total"] == 6 == op["results_stored"]
+
+
+async def test_template_apply_items_golden_against_sync(
+    rt: Runtime, admin: httpx.AsyncClient
+) -> None:
+    a = await make_device(admin, name="twin", host="127.0.22.2")
+    b = await make_device(admin, name="twin2", host="127.0.22.3")
+    body = {"template_id": "generic_ping"}
+    sync = await admin.post(f"/api/devices/{a['id']}/apply-template", json=body)
+    assert sync.status_code == 200, sync.text
+    r = await start(admin, "template.apply", {"device_id": b["id"], **body})
+    op = await wait_done(admin, r.json()["operation"]["id"], timeout=60)
+    got = rebuild_apply(op, await results(admin, op["id"]))
+    want = sync.json()
+
+    def norm(x: dict[str, Any]) -> dict[str, Any]:
+        out = {k: x.get(k) or [] for k in ("created", "skipped", "removed", "replaced")}
+        out["kept_important"] = x.get("kept_important") or []
+        for k in ("created", "removed", "replaced", "kept_important"):
+            out[k] = [{**e, "sensor_id": None} for e in out[k]]
+        return out
+
+    assert norm(got) == norm(want)
+    assert got["template_id"] == want["template_id"] and got["device_id"] == b["id"]
+
+
+async def test_discovery_import_items_rebuild_the_response(
+    rt: Runtime, admin: httpx.AsyncClient, monkeypatch: Any
+) -> None:
+    from netmon.discovery import importer
+
+    gid = await default_group_id(admin)
+    sid, ids = await _scan_with_results(rt, gid, 5)
+    await make_device(admin, name="taken", host="127.0.20.5")  # device_exists for the last
+    real = importer.import_results
+    seen: dict[str, Any] = {}
+
+    async def capture(*a: Any, **kw: Any) -> dict[str, Any]:
+        seen["res"] = await real(*a, **kw)
+        return seen["res"]
+
+    monkeypatch.setattr(importer, "import_results", capture)
+    items = [{"result_id": i, "template_id": "generic_ping"} for i in ids]
+    items.append({"result_id": 999999, "template_id": "generic_ping"})  # not_found
+    r = await start(admin, "discovery.import", {"scan_id": sid, "items": items})
+    assert r.status_code == 202, r.text
+    op = await wait_done(admin, r.json()["operation"]["id"], timeout=60)
+    got = await results(admin, op["id"])
+    assert [i["outcome"] for i in got] == ["created"] * 4 + ["failed"] * 2
+    assert rebuild_import(got) == seen["res"]  # exactly the synchronous response's lists
+    ex = got[4]
+    assert ex["item"] == {"type": "discovery_result", "id": ids[4], "name": "127.0.20.5"}
+    assert ex["code"] == "device_exists" and ex["detail"]["device_id"] is not None
+    assert got[0]["detail"]["ip"] == "127.0.20.1"
+    for it in got:  # never a credential
+        assert set(it["detail"]) <= {
+            "result_id", "ip", "template_id", "sensors_created", "sensors_skipped",
+            "sensors_skipped_total", "snmp_mode", "snmp_profile_id", "snmp_profile_name",
+            "ssh_mode", "ssh_profile_id", "ssh_profile_name", "device_id",
+        }  # fmt: skip
+
+
+async def test_discovery_import_items_golden_against_sync(
+    rt: Runtime, admin: httpx.AsyncClient
+) -> None:
+    gid = await default_group_id(admin)
+    sid, ids = await _scan_with_results(rt, gid, 3)
+    sync = await admin.post(
+        f"/api/discovery/scans/{sid}/import",
+        json={"items": [{"result_id": ids[0], "template_id": "generic_ping"}]},
+    )
+    assert sync.status_code == 200, sync.text
+    r = await start(
+        admin,
+        "discovery.import",
+        {"scan_id": sid, "items": [{"result_id": ids[1], "template_id": "generic_ping"}]},
+    )
+    op = await wait_done(admin, r.json()["operation"]["id"], timeout=60)
+    got = rebuild_import(await results(admin, op["id"]))
+    want = sync.json()
+    strip = ("result_id", "device_id", "device_name")
+    assert [{k: v for k, v in c.items() if k not in strip} for c in got["created"]] == [
+        {k: v for k, v in c.items() if k not in strip} for c in want["created"]
+    ]
+    assert got["errors"] == want["errors"] == []
+
+
+async def test_discovery_import_cancel_items(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    from netmon.discovery import importer
+
+    gid = await default_group_id(admin)
+    sid, ids = await _scan_with_results(rt, gid, 6)
+    importer_conc = importer.CONCURRENCY
+    importer.CONCURRENCY = 1
+    try:
+        r = await start(
+            admin,
+            "discovery.import",
+            {
+                "scan_id": sid,
+                "items": [{"result_id": i, "template_id": "generic_ping"} for i in ids],
+            },
+        )
+        op_id = r.json()["operation"]["id"]
+        h = rt.operations.get(op_id)
+        assert h is not None
+        await rt.operations.request_cancel(h)
+        op = await wait_done(admin, op_id, timeout=60)
+    finally:
+        importer.CONCURRENCY = importer_conc
+    got = await results(admin, op_id)
+    assert len(got) == 6 and got[-1]["outcome"] == "not_started"
+    assert got[-1]["code"] == "cancelled" and got[-1]["detail"]["ip"] == "127.0.20.6"
+    assert op["state"] == "cancelled"
