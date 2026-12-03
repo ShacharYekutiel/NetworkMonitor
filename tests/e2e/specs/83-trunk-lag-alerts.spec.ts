@@ -123,8 +123,12 @@ test('LAG degraded: member 3 of Trk1 linkDown -> lag_degraded warning; linkUp ->
   if (!(await admin.get(`/api/devices/${lagAos.id}`)).identity) expect((await raw(admin, 'POST', `/api/devices/${lagAos.id}/identify`)).status).toBe(200);
   await refreshPorts(admin, lagAos.id);
   expect(portOf(await devicePorts(admin, lagAos.id), 11).lag_members).toEqual([3, 4]);
-  linkUp(1, SRC.lagAos); // trap sensor of lag-aos
-  lagTrap = await waitEventSensor(admin, lagAos.id, 'trap');
+  // trap sensor of lag-aos. The device may have been created a moment ago: the ingest learns its
+  // address in the source rebuild that follows (0.5 s debounce, re-triggered by identify and the
+  // ports refresh), and with `ingest_unknown_sources: "drop"` (1.8.1 default) a trap that arrives
+  // before it is dropped as an unknown sender. The source map is not observable through the API, so
+  // the linkUp (a no-op for the conditions) is sent again until the sensor exists.
+  lagTrap = await waitEventSensor(admin, lagAos.id, 'trap', () => true, 20_000, () => linkUp(1, SRC.lagAos));
   await raw(admin, 'POST', `/api/sensors/${lagTrap.id}/clear`);
   await waitConds(lagTrap.id, (x) => x.length === 0);
 

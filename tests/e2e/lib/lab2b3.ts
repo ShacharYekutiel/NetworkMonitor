@@ -214,10 +214,14 @@ export async function sensorsOf(api: Api, deviceId: number): Promise<any[]> {
 export async function eventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap'): Promise<any | null> {
   return (await sensorsOf(api, deviceId)).find((s) => s.type === type) ?? null;
 }
-export async function waitEventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap', pred: (s: any) => boolean = () => true, timeout = 20_000): Promise<any> {
+/** Polls until the device's passive sensor of `type` exists (and matches `pred`). `send`, if given,
+ * runs before every check while there is no such sensor yet (e.g. the trap that creates it, for a
+ * device whose address the ingest may not know yet). */
+export async function waitEventSensor(api: Api, deviceId: number, type: 'trap' | 'syslog' | 'port_flap', pred: (s: any) => boolean = () => true, timeout = 20_000, send?: () => void): Promise<any> {
   let s: any = null;
   await expect
     .poll(async () => {
+      if (send && !s) send();
       s = await eventSensor(api, deviceId, type);
       return !!s && pred(s);
     }, { timeout, intervals: [300, 500, 1000], message: `device ${deviceId}: ${type} event sensor` })
