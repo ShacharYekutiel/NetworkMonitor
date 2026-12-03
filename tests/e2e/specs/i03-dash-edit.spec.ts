@@ -251,6 +251,12 @@ test('conflict between two browsers: reload theirs, save mine as a copy, overwri
       // edit mode wraps the widget in its frame: both match, either shown is fine
       await expect(frame(p1, 'c1').or(widget(p1, 'c1')).first()).toBeVisible();
     }
+    // the real end state before navigating away: no dialog left, and the unsaved-guard's history entry gone
+    // (useUnsavedGuard drops it with an async history.back(); a goto racing it is aborted — net::ERR_ABORTED)
+    await expect(p1.getByRole('dialog')).toHaveCount(0);
+    await expect
+      .poll(() => p1.evaluate(() => !!(window.history.state as Record<string, unknown> | null)?.__nmUnsaved), { message: 'unsaved-guard history entry dropped' })
+      .toBe(false);
     await p1.goto('/');
   }
   await p1.context().close();
