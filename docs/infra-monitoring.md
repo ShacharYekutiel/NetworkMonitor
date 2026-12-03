@@ -261,6 +261,12 @@ WinRM details:
   the folders/clusters the customer wants monitored — that scoping is also the visibility scope). No
   privileges beyond *System.Anonymous / System.Read / System.View* (implicit in Read-only). Standalone ESXi: a local
   user with the **Read-only** role (ESXi host client → Permissions). No root.
+- **Account with more than read rights — decision (owner, 2026-12-03, S1 decision 4):** the connection test reads the
+  connected account's effective privileges (vSphere `AuthorizationManager`, readable by a Read-only session —
+  **unverified** per version) and lists every privilege beyond read. **Protection ON by default:** collection does not
+  start with such an account until an admin explicitly accepts the risk for that vCenter ("I accept the risk"),
+  which is audited and leaves a permanent warning mark on the vCenter device; the acceptance can be withdrawn. Where
+  the privileges cannot be read reliably on a version, the behaviour there is warning-only, and the owner is told.
 - Versions: see § 4.7.1 (**[2.1]** vSphere 8.0 and 9.x supported, 7.0 past end of general support; secondary source,
   vendor page not reachable); 6.7 and older best effort.
   ESXi free editions restrict the API; reading may be refused depending on the licence — the test says so.
