@@ -2,6 +2,18 @@
 
 Security changes of this release: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
 
+## [next]
+
+Changes on the network line after 1.8.1 (not released yet).
+
+### No event-log flood after a restart
+
+After a restart that followed a few minutes of downtime, every sensor that was up wrote two status changes into
+the event log (*up → unknown* at the start, *unknown → up* at its first check), a few hundred rows per restart on
+a typical installation. A restart now writes no status change for a sensor whose state did not change. A sensor
+that really changed while the server was down (for example, now down) is recorded as before. A sensor the poller
+cannot reach for three of its intervals after the start still shows *unknown*.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at

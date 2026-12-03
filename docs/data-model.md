@@ -1064,6 +1064,14 @@ is P (and whose dependency sensor is this sensor, or "whole device" mode):
 Interaction with other statuses: `paused` always wins (paused sensors are not checked); `unknown` (resume,
 stale start) is replaced by the next check result; startup does not touch `unreachable` sensors.
 
+**[next] Stale start.** With the poller running, startup no longer sets `up` sensors to `unknown` (that wrote an
+`up → unknown → up` pair of `status_change` events per sensor on every restart after a downtime of more than 3
+intervals). The stale pass is deferred: every 30 s after the poller started, an `up` sensor that the poller has
+**not checked since it started** and whose 3 intervals have passed since the start becomes `unknown` (with its
+event); the pass ends once every `up` sensor was checked or marked. A sensor checked after the restart keeps its
+real status: no event when it did not change, the usual event when it did. Without a poller (`run_poller=False`)
+the old immediate pass is kept.
+
 **Rollup:** `unreachable` takes part in the worst-of like any status. `status_counts` gain an `unreachable`
 key.
 
