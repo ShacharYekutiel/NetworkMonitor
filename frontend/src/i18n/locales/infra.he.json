@@ -91,7 +91,13 @@
       "outsideScope_other": "עוד {{count}} מחוץ לתחום של המסך הזה",
       "page_one": "פריט אחד",
       "page_two": "שני פריטים",
-      "page_other": "{{count}} פריטים"
+      "page_other": "{{count}} פריטים",
+      "problemsTitle": "תקלות",
+      "problemsCount_one": "תקלה אחת",
+      "problemsCount_two": "שתי תקלות",
+      "problemsCount_other": "{{count}} תקלות",
+      "noProblems": "אין תקלות",
+      "noProblemsHint": "כל הפריטים ברשימה תקינים."
     },
     "bpick": {
       "search": "חיפוש לפי התקן, כתובת או מופע",
@@ -292,7 +298,10 @@
         "7d": "7 הימים האחרונים",
         "30d": "30 הימים האחרונים",
         "90d": "90 הימים האחרונים"
-      }
+      },
+      "show": "הצגה",
+      "showProblems": "תקלות בלבד",
+      "showAll": "כל הפריטים"
     },
     "code": {
       "binding_missing": "יש לבחור מה הרכיב מציג.",

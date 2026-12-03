@@ -5024,7 +5024,7 @@ type DashboardData = {
 | `value` | `{ sensor: {id, name, type, device_id, device_name, status, status_message, acknowledged, in_maintenance}, channel: {key, name, unit, value, status, warning_min, warning_max, down_min, down_max}, sparkline: [iso, number \| null][] \| null }` — sparkline: last 1 h, ≤ 60 points (the history endpoint's downsampling) |
 | `gauge` | as `value` (no sparkline) plus `{min: number, max: number, bands: {from: number, to: number, status: "warning" \| "down"}[]}` |
 | `status_grid` | `{ of, items: {id, name, status, counts: StatusCounts \| null, device_id: number \| null, device_name: string \| null, group_name: string \| null, acknowledged: boolean}[], groups: {key: string, name: string, item_ids: number[]}[] \| null, total: number, shown: number }` |
-| `status_list` | `{ of, rows: {id, name, status, message, since: string \| null, acknowledged, device_id, device_name, group_name}[], total }` (problems first: down, unreachable, warning, unknown, paused, up; then longest in state) |
+| `status_list` | `{ of, rows: {id, name, status, message, since: string \| null, acknowledged, device_id, device_name, group_name}[], total, problems }` (problems first: down, unreachable, warning, unknown, paused, up; then longest in state). **[dash-D1] 2026-12-03 (additive):** `options.show: "problems"` keeps only `down` / `unreachable` / `warning` rows (`total` counts them); `problems` = the number of such items in the list's set (after `include_acknowledged`, before `limit`; whatever `show`) — the UI shows it in the title ("Core switches (3)"; a problems-only list without a title is titled "Problems"; zero → the "no problems" state, test id `status-list-no-problems`). `deps` lists **every candidate** item (not only the shown rows), so an item that turns into a problem refetches the list |
 | `table` (selector) | `{ columns: string[], rows: {id, name, device_id, device_name, group_name, type, status, value: {channel, value, unit} \| null, since, message, address: string \| null}[], total, page_size, next_cursor: string \| null, prev_cursor: string \| null }` — `address` is the device host (null on kiosks without `show_addresses`); a view table ([infra-F0]) returns `ViewPage` |
 | `chart` | `{ range, from, to, series: {sensor_id, sensor_name, device_name, channel, unit, points: [iso, number \| null][], downsampled: boolean}[] }` — ≤ `dashboards_chart_max_points` per series, long ranges from the existing rollups (data-model § history) |
 | `top_n` | `{ rows: {sensor_id, sensor_name, device_id, device_name, value, unit, status}[], candidates: number }` |
@@ -5079,7 +5079,8 @@ such parts), so in a session their `data` is always this payload, never `client_
 `subscribe` (§ WebSocket) and applies: `sensor.update` → `value` / `gauge` (value, status), `chart` (append a point
 when within range), `status_grid` / `status_list` / `top_n` / selector `table` (patch the row; a frame with
 `status_changed: true` also schedules a refetch of that widget, debounced 5 s); `device.status` / `group.status` →
-tiles of `of: devices / groups`; `config.changed` for a sensor / device / group in a widget's deps → refetch that
+tiles of `of: devices / groups` (a `status_list` whose rows do not hold the item refetches when the device is in its
+`deps`, or — `of: groups`, `show: "problems"` — on any group frame); `config.changed` for a sensor / device / group in a widget's deps → refetch that
 widget; `config.changed` entity `dashboard` with this id → refetch the definition; reconnect → refetch all. Socket
 down → polling every 60 s with "updated hh:mm:ss" and the stale banner (the kiosk's pattern).
 

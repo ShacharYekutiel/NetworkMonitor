@@ -246,7 +246,15 @@ export type StatusListRow = {
   device_name: string | null;
   group_name: string | null;
 };
-export type StatusListPayload = { of: SelectorOf; rows: StatusListRow[]; total: number };
+export type StatusListPayload = {
+  of: SelectorOf;
+  rows: StatusListRow[];
+  total: number;
+  /** [dash-D1] 2026-12-03: down / unreachable / warning items (the title's count) */
+  problems?: number;
+};
+/** `status_list` option `show` (absent = "all"; a new widget: "problems"). */
+export type StatusListShow = 'problems' | 'all';
 export type TableColumn =
   'name' | 'device' | 'group' | 'type' | 'status' | 'value' | 'since' | 'message' | 'address';
 export type TableRow = {

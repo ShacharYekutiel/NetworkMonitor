@@ -670,6 +670,7 @@ async def test_widgets_follow_the_viewers_principal(
             _w("t", "table", 0, group_view),
             _w("g", "status_grid", 2, group_view, group_by="device"),
             _w("l", "status_list", 4, group_view),
+            _w("lp", "status_list", 16, group_view, show="problems"),  # [dash-D1] 2026-12-03
             _w(
                 "v",
                 "value",
@@ -715,6 +716,17 @@ async def test_widgets_follow_the_viewers_principal(
     assert {g["name"] for g in grid["groups"]} == {"in1", "out2"}
     assert {i["name"] for i in grid["items"]} == {"Copy c000", "Copy c001", "Copy c002"}
     assert w["l"]["data"]["total"] == 6 and w["l"]["data"]["rows"][0]["message"] is not None
+    assert w["lp"]["data"]["problems"] == 0 and w["lp"]["data"]["rows"] == []
+    # problems only: the view rows that are down / unreachable / warning, counted in both lists
+    first = w["l"]["data"]["rows"][0]["id"]
+    await _x(rt, "UPDATE sensors SET status = 'down' WHERE id = :s", s=first)
+    w = await _compute(rt, doc, user)
+    lp = w["lp"]["data"]
+    bad = [r for r in w["l"]["data"]["rows"] if r["status"] in ("down", "unreachable", "warning")]
+    assert lp["problems"] == w["l"]["data"]["problems"] == len(bad) == lp["total"]
+    assert [r["id"] for r in lp["rows"]] == [r["id"] for r in bad]
+    assert sorted(w["lp"]["deps"]["sensor_ids"]) == sorted(r["id"] for r in w["l"]["data"]["rows"])
+    assert [r["id"] for r in lp["rows"]] == [first]
     assert w["v"]["data"]["sensor"]["device_name"] == "in1"  # first by device name
     assert len(w["c"]["data"]["series"]) == 2
     names = {r["name"] for r in w["s"]["data"]["rows"]}
@@ -730,6 +742,7 @@ async def test_widgets_follow_the_viewers_principal(
         "t",
         "g",
         "l",
+        "lp",
         "v",
         "c",
         "bs",

@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import type {
   DashVariable,
   DashWidget,
+  StatusListPayload,
   TablePageRequest,
   WidgetResult,
 } from '../../api/dashboards';
@@ -176,6 +177,13 @@ export function WidgetState({
   }
 }
 
+/** The number of problems of a `status_list` (its title's count), null for other widgets. */
+export function problemCount(widget: DashWidget, result: WidgetResult | undefined): number | null {
+  if (widget.type !== 'status_list' || result?.state !== 'ok' || !result.data) return null;
+  const n = (result.data as StatusListPayload).problems;
+  return typeof n === 'number' ? n : null;
+}
+
 /** A framed widget (every type except `builtin`). */
 /** Rows / tiles of the widgets, for counting what a fixed box does not show. */
 const ITEM_SELECTOR =
@@ -245,6 +253,13 @@ export function WidgetFrame({
   const { i18n } = useTranslation();
   const ti = useInfraT();
   const title = ctx.editing ? '' : widgetTitle(widget, result, i18n.language);
+  // [dash-D1] 2026-12-03: a status list's title carries its number of problems ("Core (3)"); a
+  // problems-only list without a title of its own is called "Problems"
+  const problems = problemCount(widget, result);
+  const shownTitle =
+    title || (problems !== null && widget.options.show === 'problems' && !ctx.editing)
+      ? title || ti('dash.w.problemsTitle')
+      : '';
   const overflow = useOverflow(result);
   const state =
     result?.state === 'ok' ? null : <WidgetState widget={widget} result={result} ctx={ctx} />;
@@ -254,25 +269,42 @@ export function WidgetFrame({
       data-widget-id={widget.id}
       data-widget-type={widget.type}
       data-state={result?.state ?? 'pending'}
-      aria-label={title || undefined}
+      aria-label={shownTitle || undefined}
       className={cx(
         'flex min-w-0 flex-col overflow-hidden rounded-xl bg-surface shadow-card',
         fill && 'h-full',
       )}
     >
-      {title && (
+      {shownTitle && (
         <h2
           dir="auto"
           className="m-0 truncate px-4 pb-1 pt-3 text-[15px] font-semibold leading-snug text-ink"
         >
-          {title}
+          {shownTitle}
+          {problems !== null && (
+            <>
+              {' '}
+              <span
+                aria-hidden="true"
+                data-testid="status-list-count"
+                data-count={problems}
+                className={cx('num', problems > 0 ? 'text-status-down' : 'text-ink-muted')}
+              >
+                <bdi>({problems})</bdi>
+              </span>
+              <span className="sr-only">
+                {', '}
+                {ti('dash.w.problemsCount', { count: problems })}
+              </span>
+            </>
+          )}
         </h2>
       )}
       <div
         ref={fill ? overflow.ref : undefined}
         className={cx(
           'min-h-0 flex-1 px-4 pb-3',
-          !title && 'pt-3',
+          !shownTitle && 'pt-3',
           // a kiosk cannot scroll: it says what is hidden instead
           fill && (ctx.kiosk ? 'overflow-hidden' : 'overflow-auto [scrollbar-gutter:stable]'),
         )}

@@ -175,6 +175,19 @@ describe('[dash-D1] widget settings', () => {
     });
   });
 
+  it('status list: problems only for a new one, "all" stays a choice', async () => {
+    const onApply = open(newWidget('status_list', []));
+    expect(((await screen.findByTestId('set-show')) as HTMLSelectElement).value).toBe('problems');
+    await choose('set-show', 'all');
+    apply();
+    expect(onApply.mock.calls[0][0].options.show).toBe('all');
+  });
+
+  it('status list stored before the option: shown as "all"', async () => {
+    open({ ...newWidget('status_list', []), options: { limit: 50 } });
+    expect(((await screen.findByTestId('set-show')) as HTMLSelectElement).value).toBe('all');
+  });
+
   it('table: at least one column', async () => {
     const onApply = open(newWidget('table', []));
     for (const c of ['Name', 'Device', 'Status', 'Value', 'Since'])

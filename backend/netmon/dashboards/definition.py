@@ -640,12 +640,17 @@ class _Checker:
         return o
 
     def opt_status_list(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
+        # `show` (owner decision 2026-12-03): absent = "all", so definitions stored or exported
+        # before the key keep showing every item; the editor's new widget writes "problems"
         o = self.options(
-            v, loc, {"limit": 50, "include_acknowledged": True, "sort": "problems_first"}
+            v,
+            loc,
+            {"limit": 50, "include_acknowledged": True, "sort": "problems_first", "show": "all"},
         )
         self.int_range(o["limit"], (*loc, "limit"), 1, 200)
         self.boolean(o["include_acknowledged"], (*loc, "include_acknowledged"))
         self.enum(o["sort"], (*loc, "sort"), ("problems_first", "name", "since"))
+        self.enum(o["show"], (*loc, "show"), ("problems", "all"))
         return o
 
     def opt_table(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:

@@ -20,6 +20,9 @@ from netmon.dashboards.data.engine import WidgetCtx, result
 from netmon.services.serialize import iso
 
 PROBLEM_ORDER = {"down": 0, "unreachable": 1, "warning": 2, "unknown": 3, "paused": 4, "up": 5}
+# [dash-D1] what `status_list` counts as a problem (its `problems` count and `show: "problems"`);
+# unknown / paused / up are not problems
+PROBLEMS = frozenset({"down", "unreachable", "warning"})
 
 
 @dataclass
@@ -233,6 +236,13 @@ async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
     items, outside = resolve(ctx, sel)
     if not opts["include_acknowledged"]:
         items = [i for i in items if not i.acknowledged]
+    # live updates: every candidate (a sensor outside the shown rows that turns into a problem
+    # must make the client refetch the list)
+    candidates, _ = _cap(ctx, list(items))
+    deps = _deps(candidates)
+    problems = sum(1 for i in items if i.status in PROBLEMS)
+    if opts.get("show", "all") == "problems":  # absent = "all" (stored before the key)
+        items = [i for i in items if i.status in PROBLEMS]
     total = len(items)
     detail: dict[int, Any] = {}
     if sel["of"] == "sensors" and items:
@@ -283,8 +293,8 @@ async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
     ]
     return result(
         "ok",
-        data={"of": sel["of"], "rows": rows, "total": total},
+        data={"of": sel["of"], "rows": rows, "total": total, "problems": problems},
         truncated=truncated,
         outside_scope=outside,
-        **_deps(items),
+        **deps,
     )

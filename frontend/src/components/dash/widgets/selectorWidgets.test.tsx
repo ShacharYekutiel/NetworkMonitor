@@ -166,6 +166,62 @@ describe('[dash-D1] status_list', () => {
     expect(screen.getByText('No problems')).toBeInTheDocument();
   });
 
+  it('problems only: the title counts the problems; none = a clear "no problems" state (2026-12-03)', async () => {
+    const { unmount } = show(
+      <DashWidgetView
+        widget={mkWidget('p', 'status_list', 0, 0, 6, 4, {
+          title: 'Core switches',
+          options: { show: 'problems' },
+        })}
+        result={ok({ ...list, problems: 3, total: 3 })}
+        ctx={ctx()}
+      />,
+    );
+    const h = await screen.findByRole('heading');
+    expect(h.textContent).toContain('Core switches (3)');
+    expect(h.textContent).toContain('3 problems'); // for screen readers (the "(3)" is hidden)
+    expect(screen.getByTestId('status-list-count').dataset.count).toBe('3');
+    unmount();
+    // no title of its own: "Problems (0)", and the state instead of an empty box
+    show(
+      <DashWidgetView
+        widget={mkWidget('q', 'status_list', 0, 0, 6, 4, { options: { show: 'problems' } })}
+        result={ok({ ...list, rows: [], total: 0, problems: 0 })}
+        ctx={ctx()}
+      />,
+    );
+    expect(await screen.findByTestId('status-list-no-problems')).toHaveTextContent('No problems');
+    expect(screen.getByRole('heading').textContent).toContain('Problems (0)');
+  });
+
+  it('"all" (and a stored list without the option) keeps every row; the count shows with a title', async () => {
+    show(
+      <DashWidgetView
+        widget={mkWidget('a', 'status_list', 0, 0, 6, 4, { title: 'Everything' })}
+        result={ok({ ...list, problems: 1 })}
+        ctx={ctx()}
+      />,
+    );
+    expect(await screen.findByTestId('list-row')).toBeInTheDocument();
+    expect(screen.getByTestId('status-list-count').textContent).toBe('(1)');
+    expect(screen.queryByTestId('status-list-no-problems')).toBeNull();
+  });
+
+  it('Hebrew: the count and the no-problems state', async () => {
+    mockFetch(dashRoutes({ dashboards: true, lang: 'he' }));
+    await i18n.changeLanguage('he');
+    show(
+      <DashWidgetView
+        widget={mkWidget('q', 'status_list', 0, 0, 6, 4, { options: { show: 'problems' } })}
+        result={ok({ ...list, rows: [], total: 0, problems: 0 })}
+        ctx={ctx()}
+      />,
+    );
+    expect(await screen.findByTestId('status-list-no-problems')).toHaveTextContent('אין תקלות');
+    expect(screen.getByRole('heading').textContent).toContain('תקלות (0)');
+    await i18n.changeLanguage('en');
+  });
+
   it('not_found renders the state, not the list', async () => {
     show(
       <DashWidgetView
@@ -369,8 +425,20 @@ describe('[infra-F0] F0-06 table over a template view', () => {
         { field: 'device', title: { en: 'Appliance', he: 'מכשיר' }, address: true },
       ],
       rows: [
-        { instance_id: 6, device_id: 1, cells: { label: 'archive', 'channel.used_pct': 4.8, device: 'qa-app' }, status: 'up', since: null },
-        { instance_id: 7, device_id: 1, cells: { label: 'scratch', 'channel.used_pct': null, device: null }, status: null, since: null },
+        {
+          instance_id: 6,
+          device_id: 1,
+          cells: { label: 'archive', 'channel.used_pct': 4.8, device: 'qa-app' },
+          status: 'up',
+          since: null,
+        },
+        {
+          instance_id: 7,
+          device_id: 1,
+          cells: { label: 'scratch', 'channel.used_pct': null, device: null },
+          status: null,
+          since: null,
+        },
       ],
       total: 2,
       capped: true,
@@ -379,7 +447,9 @@ describe('[infra-F0] F0-06 table over a template view', () => {
     };
     show(
       <DashWidgetView
-        widget={mkWidget('t', 'table', 0, 0, 12, 4, { bind: { view: { template: 'qa_appliance', view: 'volumes', scope: { var: 'app' } } } })}
+        widget={mkWidget('t', 'table', 0, 0, 12, 4, {
+          bind: { view: { template: 'qa_appliance', view: 'volumes', scope: { var: 'app' } } },
+        })}
         result={ok(page as never)}
         ctx={ctx()}
       />,

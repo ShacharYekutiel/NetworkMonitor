@@ -326,6 +326,68 @@ async def test_status_grid_and_list(rt: Runtime, app: Any, on: httpx.AsyncClient
     assert w["types"]["state"] == "ok" and w["types"]["data"]["items"] == []
 
 
+async def test_status_list_problems_only(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
+    """[dash-D1] owner decision 2026-12-03: `show: "problems"` lists only down / unreachable /
+    warning items; every list carries `problems` (the count for its title); `show` absent = all
+    (definitions stored before the key keep showing every item); every candidate is a dependency
+    (a sensor that turns into a problem refetches the list)."""
+    admin = on
+    inv = await _inventory(admin, rt)
+    s1, s2, s3 = (s["id"] for s in inv["s"])
+    d1, d2, d3 = (d["id"] for d in inv["d"])
+    sel = {"selector": {"of": "sensors"}}
+    d = await _create(
+        admin,
+        "Problems",
+        definition={
+            "schema": 1,
+            "widgets": [
+                W("pr", "status_list", sel, 0, show="problems"),
+                W("legacy", "status_list", sel, 2),
+                W("pr1", "status_list", sel, 4, show="problems", limit=1),
+                W("noack", "status_list", sel, 6, show="problems", include_acknowledged=False),
+                W(
+                    "calm",
+                    "status_list",
+                    {"selector": {"of": "sensors", "name_regex": "^ping 3$"}},
+                    8,
+                    show="problems",
+                ),
+                W("devs", "status_list", {"selector": {"of": "devices"}}, 10, show="problems"),
+            ],
+        },
+    )
+    got = await admin.get(f"/api/dashboards/{d['id']}")
+    opts = {w["id"]: w["options"]["show"] for w in got.json()["definition"]["widgets"]}
+    assert opts == {
+        "pr": "problems",
+        "legacy": "all",
+        "pr1": "problems",
+        "noack": "problems",
+        "calm": "problems",
+        "devs": "problems",
+    }
+    w = (await _data(admin, d["id"]))["widgets"]
+    pr = w["pr"]["data"]
+    assert [r["id"] for r in pr["rows"]] == [s1, s2] and pr["total"] == 2 and pr["problems"] == 2
+    assert sorted(w["pr"]["deps"]["sensor_ids"]) == sorted([s1, s2, s3])  # every candidate
+    legacy = w["legacy"]["data"]
+    assert [r["id"] for r in legacy["rows"]] == [s1, s2, s3] and legacy["problems"] == 2
+    pr1 = w["pr1"]["data"]
+    assert [r["id"] for r in pr1["rows"]] == [s1] and pr1["total"] == 2 and pr1["problems"] == 2
+    noack = w["noack"]["data"]  # the acknowledged warning is left out, and not counted
+    assert [r["id"] for r in noack["rows"]] == [s1] and noack["problems"] == 1
+    calm = w["calm"]
+    assert calm["state"] == "ok" and calm["data"]["rows"] == [] and calm["data"]["problems"] == 0
+    assert calm["data"]["total"] == 0 and calm["deps"]["sensor_ids"] == [s3]
+    devs = w["devs"]["data"]
+    assert devs["rows"]
+    assert {r["status"] for r in devs["rows"]} <= {"down", "unreachable", "warning"}
+    assert d3 not in [r["id"] for r in devs["rows"]]  # edge: only an up sensor
+    assert devs["problems"] == devs["total"] == len(devs["rows"])
+    assert sorted(w["devs"]["deps"]["device_ids"]) == sorted([d1, d2, d3])
+
+
 async def test_selector_truncation(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
     admin = on
     gid = await default_group_id(admin)

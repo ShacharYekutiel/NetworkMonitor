@@ -87,7 +87,12 @@
       "outsideScope_one": "1 more is outside this screen’s scope",
       "outsideScope_other": "{{count}} more are outside this screen’s scope",
       "page_one": "1 item",
-      "page_other": "{{count}} items"
+      "page_other": "{{count}} items",
+      "problemsTitle": "Problems",
+      "problemsCount_one": "1 problem",
+      "problemsCount_other": "{{count}} problems",
+      "noProblems": "No problems",
+      "noProblemsHint": "Everything in this list is fine."
     },
     "bpick": {
       "search": "Search by device, address or instance",
@@ -286,7 +291,10 @@
         "7d": "Last 7 days",
         "30d": "Last 30 days",
         "90d": "Last 90 days"
-      }
+      },
+      "show": "Show",
+      "showProblems": "Problems only",
+      "showAll": "All items"
     },
     "code": {
       "binding_missing": "Choose what this widget shows.",

@@ -44,8 +44,22 @@ export type LiveFrame =
       data: { id: number; status: Status; status_counts?: unknown };
     }
   | { type: 'config.changed'; ts: string; data: { entity: string; id: number; action: string } }
-  | { type: 'sensor.ack'; ts: string; data: { id: number; device_id: number; acknowledgement: object | null } }
-  | { type: typeof INFRA_INSTANCES; ts: string; data: { binding_id: number; set_key: string; added: number; removed: number; changed: number } };
+  | {
+      type: 'sensor.ack';
+      ts: string;
+      data: { id: number; device_id: number; acknowledgement: object | null };
+    }
+  | {
+      type: typeof INFRA_INSTANCES;
+      ts: string;
+      data: {
+        binding_id: number;
+        set_key: string;
+        added: number;
+        removed: number;
+        changed: number;
+      };
+    };
 
 /** The acknowledgement a frame may set: only a status-change frame (IT-X5). */
 const ackOf = (f: SensorFrame) =>
@@ -166,10 +180,16 @@ export function applyFrame(
         if (p.of !== 'sensors') continue;
         if ('items' in p) {
           if (p.items.some((i) => i.id === id && i.acknowledged !== acknowledged))
-            set(wid, { ...r, data: { ...p, items: p.items.map((i) => (i.id === id ? { ...i, acknowledged } : i)) } });
+            set(wid, {
+              ...r,
+              data: { ...p, items: p.items.map((i) => (i.id === id ? { ...i, acknowledged } : i)) },
+            });
         } else {
           if (p.rows.some((i) => i.id === id && i.acknowledged !== acknowledged))
-            set(wid, { ...r, data: { ...p, rows: p.rows.map((i) => (i.id === id ? { ...i, acknowledged } : i)) } });
+            set(wid, {
+              ...r,
+              data: { ...p, rows: p.rows.map((i) => (i.id === id ? { ...i, acknowledged } : i)) },
+            });
           // a list that leaves acknowledged sensors out changes membership: the server decides
           if (byId.get(wid)?.options.include_acknowledged === false) out.refetchSoon.push(wid);
         }
@@ -308,7 +328,17 @@ export function applyFrame(
           },
         });
       } else {
-        if (!p.rows.some((i) => i.id === id)) continue;
+        if (!p.rows.some((i) => i.id === id)) {
+          // [dash-D1] 2026-12-03: an item outside the shown rows (a problems-only list, or beyond
+          // its limit) may now belong in it: the server decides (devices: every candidate is a
+          // dependency; groups have none, so a problems-only list of groups refetches)
+          if (
+            (of === 'devices' && r.deps.device_ids.includes(id)) ||
+            (of === 'groups' && byId.get(wid)?.options.show === 'problems')
+          )
+            out.refetchSoon.push(wid);
+          continue;
+        }
         set(wid, {
           ...r,
           data: { ...p, rows: p.rows.map((i) => (i.id === id ? { ...i, status } : i)) },

@@ -20,7 +20,26 @@ export function StatusListWidget({
   const ti = useInfraT();
   const now = useNow(1000);
   const localize = useLocalizeMessage();
-  void widget;
+  // [dash-D1] 2026-12-03: a problems-only list with nothing wrong says so clearly
+  if (!data.rows.length && widget.options.show === 'problems')
+    return (
+      <div
+        data-testid="status-list-no-problems"
+        role="status"
+        className="flex h-full min-h-[48px] items-center gap-3 rounded-lg bg-status-up-soft px-3 py-2.5"
+      >
+        <span
+          aria-hidden="true"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-status-up text-[15px] font-bold text-surface"
+        >
+          ✓
+        </span>
+        <span className="grid min-w-0">
+          <span className="text-[14.5px] font-semibold text-ink">{ti('dash.w.noProblems')}</span>
+          <span className="text-[13px] text-ink-muted">{ti('dash.w.noProblemsHint')}</span>
+        </span>
+      </div>
+    );
   if (!data.rows.length)
     return <p className="m-0 text-sm text-ink-muted">{ti('dash.w.allGood')}</p>;
   return (

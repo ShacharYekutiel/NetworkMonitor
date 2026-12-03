@@ -14,7 +14,8 @@ export const DEFAULT_OPTIONS: Record<WidgetType, Record<string, unknown>> = {
   value: { sparkline: true, decimals: null },
   gauge: { min: null, max: null },
   status_grid: { group_by: 'none', show_counts: true },
-  status_list: { limit: 50, include_acknowledged: true, sort: 'problems_first' },
+  // owner decision 2026-12-03: a new list shows problems only (stored ones keep theirs: absent = all)
+  status_list: { limit: 50, include_acknowledged: true, sort: 'problems_first', show: 'problems' },
   table: {
     columns: ['name', 'device', 'status', 'value', 'since'],
     page_size: 25,

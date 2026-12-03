@@ -107,6 +107,7 @@ def test_every_default_filled_for_every_type() -> None:
         "limit": 50,
         "include_acknowledged": True,
         "sort": "problems_first",
+        "show": "all",  # absent = all: stored / exported definitions keep their behaviour
     }
     assert by["table"]["options"] == {
         "columns": ["name", "device", "status", "value", "since"],
@@ -812,6 +813,11 @@ ERROR_CASES: list[tuple[str, Any, list[tuple[tuple, str]]]] = [  # type: ignore[
             (("widgets", 0, "options", "include_acknowledged"), "invalid_value"),
             (("widgets", 0, "options", "sort"), "invalid_value"),
         ],
+    ),
+    (
+        "status_list show",
+        doc(W("a", "status_list", options={"show": "down"})),
+        [(("widgets", 0, "options", "show"), "invalid_value")],
     ),
     (
         "table columns empty",

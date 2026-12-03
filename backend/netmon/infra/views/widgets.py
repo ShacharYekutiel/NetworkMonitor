@@ -30,6 +30,7 @@ VIEW_SETTING = "infra_view_max_rows"
 SELECTOR_TABLE_COLUMNS = ["name", "device", "status", "value", "since"]
 SELECTOR_TABLE_SORT = {"col": "status", "dir": "desc"}
 PROBLEM_ORDER = {"down": 0, "unreachable": 1, "warning": 2, "unknown": 3, "paused": 4, "up": 5}
+PROBLEMS = frozenset({"down", "unreachable", "warning"})  # [dash-D1] as selector.PROBLEMS
 
 
 @dataclass
@@ -390,14 +391,19 @@ async def view_status_list(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
         out.sort(
             key=lambda x: (PROBLEM_ORDER.get(x["status"], 9), x["_since"] is None, ts(x), x["id"])
         )
+    # [dash-D1] the problems count and `show` (absent = "all"); every candidate is a dependency
+    sensor_ids = [x["id"] for x in out]
+    problems = sum(1 for x in out if x["status"] in PROBLEMS)
+    if opts.get("show", "all") == "problems":
+        out = [x for x in out if x["status"] in PROBLEMS]
     total = len(out)
     out = out[: opts["limit"]]
     for x in out:
         x.pop("_since")
     return result(
         "ok",
-        data={"of": "sensors", "rows": out, "total": total},
-        sensor_ids=[x["id"] for x in out],
+        data={"of": "sensors", "rows": out, "total": total, "problems": problems},
+        sensor_ids=sensor_ids,
         binding_ids=bids,
         truncated=page.capped or page.total > cap,
     )

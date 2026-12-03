@@ -261,8 +261,13 @@ describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgem
 
   it('a list without acknowledged sensors and scoped blocks are fetched again; other sensors: nothing', () => {
     const def = mkDefinition([
-      mkWidget('sl', 'status_list', 0, 0, 6, 4, { bind: sel('sensors'), options: { include_acknowledged: false } }),
-      mkWidget('b', 'builtin', 0, 4, 12, 4, { bind: { builtin: { block: 'problems', scope: { group_id: 1 } } } }),
+      mkWidget('sl', 'status_list', 0, 0, 6, 4, {
+        bind: sel('sensors'),
+        options: { include_acknowledged: false },
+      }),
+      mkWidget('b', 'builtin', 0, 4, 12, 4, {
+        bind: { builtin: { block: 'problems', scope: { group_id: 1 } } },
+      }),
     ]);
     const d = mkData({ sl: ok(list, deps), b: ok({ problem_sensors: [] }, deps) });
     expect(applyFrame(d, def, ack({}), 5).refetchSoon.sort()).toEqual(['b', 'sl']);
@@ -273,7 +278,16 @@ describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgem
 describe('[infra-F0] F0-06 dashLive: infra.instances', () => {
   it('refetches (debounced) the widgets whose deps hold the binding', () => {
     const d = mkData({ t: ok(table, { ...deps, binding_ids: [3] }), sg: ok(grid, deps) });
-    const r = applyFrame(d, DEF, { type: 'infra.instances', ts: 'x', data: { binding_id: 3, set_key: 'volumes', added: 1, removed: 0, changed: 0 } }, 5);
+    const r = applyFrame(
+      d,
+      DEF,
+      {
+        type: 'infra.instances',
+        ts: 'x',
+        data: { binding_id: 3, set_key: 'volumes', added: 1, removed: 0, changed: 0 },
+      },
+      5,
+    );
     expect(r.refetchSoon).toEqual(['t']);
     expect(r.data).toBe(d);
   });
@@ -297,6 +311,53 @@ describe('[dash-D1] dashLive: device / group status and config changes', () => {
       applyFrame(DATA, DEF, { type: 'group.status', ts: '', data: { id: 7, status: 'down' } }, 5)
         .data,
     ).toBe(DATA);
+  });
+
+  it('a problems-only list refetches when an item outside its rows changes (owner decision 2026-12-03)', () => {
+    const def = mkDefinition([
+      mkWidget('dl', 'status_list', 0, 0, 6, 4, {
+        bind: sel('devices'),
+        options: { show: 'problems' },
+      }),
+      mkWidget('gl', 'status_list', 6, 0, 6, 4, {
+        bind: sel('groups'),
+        options: { show: 'problems' },
+      }),
+      mkWidget('ga', 'status_list', 0, 4, 6, 4, { bind: sel('groups') }),
+    ]);
+    const empty = (of: 'devices' | 'groups'): StatusListPayload => ({
+      of,
+      rows: [],
+      total: 0,
+      problems: 0,
+    });
+    const d = mkData({
+      dl: ok(empty('devices'), { device_ids: [7, 8] }),
+      gl: ok(empty('groups')),
+      ga: ok(empty('groups')),
+    });
+    const dev = applyFrame(
+      d,
+      def,
+      { type: 'device.status', ts: '', data: { id: 8, status: 'down' } },
+      5,
+    );
+    expect(dev.refetchSoon).toEqual(['dl']);
+    expect(dev.data).toBe(d);
+    const other = applyFrame(
+      d,
+      def,
+      { type: 'device.status', ts: '', data: { id: 99, status: 'down' } },
+      5,
+    );
+    expect(other.refetchSoon).toEqual([]);
+    const grp = applyFrame(
+      d,
+      def,
+      { type: 'group.status', ts: '', data: { id: 3, status: 'warning' } },
+      5,
+    );
+    expect(grp.refetchSoon).toEqual(['gl']); // a list of every group ("all", absent) is as before
   });
 
   it('config.changed of a sensor / device in the deps refetches those widgets; a group change the selectors', () => {

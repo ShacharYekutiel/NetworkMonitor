@@ -23,6 +23,10 @@ describe('[dash-D1] new widgets', () => {
     expect(w.x + w.w).toBeLessThanOrEqual(12);
   });
 
+  it('a new status list shows problems only (owner decision 2026-12-03)', () => {
+    expect(newWidget('status_list', []).options.show).toBe('problems');
+  });
+
   it('binds: none for text, the block for builtin, an unset sensor, an empty selector', () => {
     expect(newWidget('text', []).bind).toBeNull();
     expect(newWidget('builtin', [], 'recent_events').bind).toEqual({

@@ -359,6 +359,17 @@ export function WidgetSettings({
           )}
           {w.type === 'status_list' && (
             <div className="grid gap-3 sm:grid-cols-3">
+              {/* [dash-D1] 2026-12-03: problems only (a new widget) or every item (absent) */}
+              <Field label={ti('dash.set.show')}>
+                <Select
+                  data-testid="set-show"
+                  value={opt('show') === 'problems' ? 'problems' : 'all'}
+                  onChange={(e) => setOpt('show', e.target.value)}
+                >
+                  <option value="problems">{ti('dash.set.showProblems')}</option>
+                  <option value="all">{ti('dash.set.showAll')}</option>
+                </Select>
+              </Field>
               <Field label={ti('dash.set.limit')}>
                 <Input
                   dir="ltr"
