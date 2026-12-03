@@ -18,6 +18,11 @@
   failing on more than `infra_auth_backoff_targets` devices within
   `infra_auth_backoff_window_s` is paused everywhere. Only `auth_failed` counts; timeouts and
   `no_credentials` never back off. A profile / node-credential edit or "retry now" clears it.
+- **Kind `vsphere`** ([infra-S1], data-model § Credential kind `vsphere`): `{username, password,
+  port, verify_tls, ca_pem, pinned_sha256}`, registered exactly like `http_api` (node table,
+  sealing, write-only secret, rekey) with the same TLS rules. The stored data of the two kinds
+  differ by `port` (always present in `vsphere` data, never in `http_api` data), which is how the
+  kind-free helpers (`out`, `prepare`) tell them apart where a caller does not name the kind.
 """
 
 from __future__ import annotations
@@ -39,9 +44,12 @@ from netmon.services import secretbox
 
 HTTP_API = "http_api"
 HTTP_API_FIELDS = ("password", "token")
+VSPHERE = "vsphere"  # [infra-S1]
+VSPHERE_FIELDS = ("password",)
+VSPHERE_DEFAULT_PORT = 443
 NODE_CREDENTIAL = "node_credential"
 # collector source -> credential kind (sources without an entry need no credential)
-SOURCE_KIND: dict[str, str] = {"http": HTTP_API}
+SOURCE_KIND: dict[str, str] = {"http": HTTP_API, "vsphere": VSPHERE}
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
 
@@ -94,25 +102,8 @@ def _err(loc: tuple[str, ...], field: str, msg: str) -> Exception:
     )
 
 
-def prepare(
-    incoming: HttpApiIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
-) -> dict[str, Any]:
-    """The new plaintext data: the given keys over the stored ones (secrets: omitted / null
-    keep, "" clears, a string replaces), checked as a whole (422 at `loc + field`)."""
-    from netmon.api.common import merge_secret
-
-    stored = dict(plain_stored or {})
-    given = incoming.model_fields_set
-    out: dict[str, Any] = {
-        k: (
-            getattr(incoming, k) if k in given else stored.get(k, HttpApiIn.model_fields[k].default)
-        )
-        for k in ("auth", "username", "verify_tls", "ca_pem", "pinned_sha256")
-    }
-    for f in HTTP_API_FIELDS:
-        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
-    if out["username"] == "":
-        out["username"] = None
+def _tls(out: dict[str, Any], loc: tuple[str, ...]) -> None:
+    """The TLS rules shared by `http_api` and `vsphere` (normalises `ca_pem` / the pin)."""
     if out["ca_pem"] in ("", None):
         out["ca_pem"] = None
     elif not _ca_ok(out["ca_pem"]):
@@ -126,11 +117,79 @@ def prepare(
         out["pinned_sha256"] = pin
     if not out["verify_tls"] and out["pinned_sha256"] is None:
         raise _err(loc, "verify_tls", "turning certificate checks off needs a pinned certificate")
+
+
+def prepare(
+    incoming: Any, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """The new plaintext data: the given keys over the stored ones (secrets: omitted / null
+    keep, "" clears, a string replaces), checked as a whole (422 at `loc + field`)."""
+    from netmon.api.common import merge_secret
+
+    if isinstance(incoming, VsphereIn):  # [infra-S1]
+        return prepare_vsphere(incoming, plain_stored, loc)
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (
+            getattr(incoming, k) if k in given else stored.get(k, HttpApiIn.model_fields[k].default)
+        )
+        for k in ("auth", "username", "verify_tls", "ca_pem", "pinned_sha256")
+    }
+    for f in HTTP_API_FIELDS:
+        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
+    if out["username"] == "":
+        out["username"] = None
+    _tls(out, loc)
     if out["auth"] == "basic" and not out["username"]:
         raise _err(loc, "username", "basic authentication needs a username")
     if out["auth"] == "bearer" and not out["token"]:
         raise _err(loc, "token", "bearer authentication needs a token")
     return out
+
+
+# ====================================================================== [infra-S1] vsphere data
+class VsphereIn(BaseModel):
+    """API object of kind `vsphere` (the password is write-only: omitted / null keep, "" clears)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    port: int = Field(default=VSPHERE_DEFAULT_PORT, ge=1, le=65535, strict=True)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+def prepare_vsphere(
+    incoming: VsphereIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `vsphere`: TLS exactly as `http_api`; a username is required."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (
+            getattr(incoming, k) if k in given else stored.get(k, VsphereIn.model_fields[k].default)
+        )
+        for k in ("username", "port", "verify_tls", "ca_pem", "pinned_sha256")
+    }
+    out["password"] = merge_secret(
+        incoming.password if "password" in given else None, stored.get("password")
+    )
+    if not isinstance(out["port"], int) or not 1 <= out["port"] <= 65535:
+        out["port"] = VSPHERE_DEFAULT_PORT  # an explicit null keeps the default
+    if not out["username"]:
+        raise _err(loc, "username", "a vSphere credential needs a username")
+    _tls(out, loc)
+    return out
+
+
+def is_vsphere_data(plain: Mapping[str, Any]) -> bool:
+    return "port" in plain
 
 
 def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
@@ -157,6 +216,17 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain, bad = open_data(stored, owner)
+    if is_vsphere_data(stored):  # [infra-S1] `port` is stored in clear
+        return {
+            "username": plain.get("username"),
+            "password": None,
+            "password_set": bool(plain.get("password")),
+            "port": int(plain.get("port") or VSPHERE_DEFAULT_PORT),
+            "verify_tls": bool(plain.get("verify_tls", True)),
+            "ca_pem": plain.get("ca_pem"),
+            "pinned_sha256": plain.get("pinned_sha256"),
+            "credentials_unreadable": bad,
+        }
     res: dict[str, Any] = {
         "auth": plain.get("auth", "none"),
         "username": plain.get("username"),
@@ -175,7 +245,12 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
     """For the audit diff only: `password` / `token` are SECRET_NAMES (written as "***")."""
     if not isinstance(stored, dict):
         return None
-    return open_data(stored, owner)[0]
+    plain = open_data(stored, owner)[0]
+    if is_vsphere_data(plain) and "username" in plain:
+        # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
+        # either; under an `_enc` name the audit still sees a change but writes "***"
+        plain["username_enc"] = plain.pop("username")
+    return plain
 
 
 def version_of(stored: Any) -> int:
@@ -243,7 +318,21 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
     plain, bad = open_data(row.data, owner)
     if bad:
         return None
+    if handle.kind == VSPHERE:  # [infra-S1]
+        return vsphere_session_secret(plain)
     return session_secret(plain)
+
+
+def vsphere_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S1] What the vSphere session receives: login, port and the TLS settings."""
+    return {
+        "username": plain.get("username") or "",
+        "password": plain.get("password") or "",
+        "port": int(plain.get("port") or VSPHERE_DEFAULT_PORT),
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "ca_pem": plain.get("ca_pem"),
+        "pinned_sha256": plain.get("pinned_sha256"),
+    }
 
 
 def session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:

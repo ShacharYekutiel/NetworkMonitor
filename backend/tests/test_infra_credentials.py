@@ -249,7 +249,10 @@ async def test_node_credentials_modes_and_resolver(rt: Any, infra: httpx.AsyncCl
     url_g = f"/api/groups/{gid}/node-credentials"
     url_d = f"/api/devices/{d['id']}/node-credentials"
     items = (await infra.get(url_g)).json()["items"]
-    assert [(i["kind"], i["mode"]) for i in items] == [("http_api", "inherit")]
+    assert [(i["kind"], i["mode"]) for i in items] == [
+        ("http_api", "inherit"),
+        ("vsphere", "inherit"),  # [infra-S1]
+    ]
     assert (await infra.put(f"{url_g}/snmp", json={"credentials": {}})).status_code == 404
     # manual on the group: the device inherits it
     r = await infra.put(

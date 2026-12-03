@@ -312,7 +312,28 @@ def _http_api_spec() -> KindSpec:
     )
 
 
-NODE_KINDS: dict[str, KindSpec] = {"http_api": _http_api_spec()}
+def _vsphere_spec() -> KindSpec:
+    """[infra-S1] kind `vsphere`: exactly as `http_api` (node table, sealing, write-only secret);
+    the data-specific parts dispatch on the input model / the stored `port`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.VsphereIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "vsphere",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.VSPHERE_FIELDS),
+        }
+    )
+
+
+NODE_KINDS: dict[str, KindSpec] = {
+    "http_api": _http_api_spec(),
+    "vsphere": _vsphere_spec(),  # [infra-S1]
+}
 ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
 
 

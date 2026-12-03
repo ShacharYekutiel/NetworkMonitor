@@ -13,14 +13,21 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field
 
-from netmon.services.settings import DASHBOARD_LIMITS, INFRA_FLAGS, INFRA_LIMITS, TEAMS_SETTINGS
+from netmon.services.settings import (
+    DASHBOARD_LIMITS,
+    INFRA_FLAGS,
+    INFRA_LIMITS,
+    TEAMS_SETTINGS,
+    VSPHERE_FLAGS,
+    VSPHERE_LIMITS,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
 
 def _limit(key: str) -> Any:
-    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS, **INFRA_LIMITS}[key]
+    _default, lo, hi = {**DASHBOARD_LIMITS, **TEAMS_SETTINGS, **INFRA_LIMITS, **VSPHERE_LIMITS}[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
 
@@ -73,6 +80,29 @@ class InfraSettingsPut(BaseModel):
     kiosk_rotation_max: int | None = _limit("kiosk_rotation_max")
     ws_subscription_max_ids: int | None = _limit("ws_subscription_max_ids")
     teams_ldap_max_groups_per_login: int | None = _limit("teams_ldap_max_groups_per_login")
+    # [infra-S1] data-model § [infra-S1] Settings keys (protections, then limits)
+    infra_maintenance_follows_host: bool | None = Field(default=None, strict=True)
+    infra_vsphere_block_excess_privileges: bool | None = Field(default=None, strict=True)
+    infra_collect_threads_vsphere: int | None = _limit("infra_collect_threads_vsphere")
+    infra_vsphere_update_interval_s: int | None = _limit("infra_vsphere_update_interval_s")
+    infra_vsphere_resync_interval_s: int | None = _limit("infra_vsphere_resync_interval_s")
+    infra_vsphere_perf_batch: int | None = _limit("infra_vsphere_perf_batch")
+    infra_vsphere_inventory_max_objects: int | None = _limit("infra_vsphere_inventory_max_objects")
+    infra_vsphere_privilege_check_interval_s: int | None = _limit(
+        "infra_vsphere_privilege_check_interval_s"
+    )
+    infra_vsphere_privilege_batch: int | None = _limit("infra_vsphere_privilege_batch")
+    infra_vsphere_tags_interval_s: int | None = _limit("infra_vsphere_tags_interval_s")
+    infra_vsphere_poweroff_lookback_s: int | None = _limit("infra_vsphere_poweroff_lookback_s")
+    infra_vsphere_host_device_cap: int | None = _limit("infra_vsphere_host_device_cap")
+    infra_vm_autopromote_cap: int | None = _limit("infra_vm_autopromote_cap")
+    infra_inventory_removed_retention_days: int | None = _limit(
+        "infra_inventory_removed_retention_days"
+    )
+    infra_object_change_debounce_s: int | None = _limit("infra_object_change_debounce_s")
+    infra_support_end_notice_days: int | None = _limit("infra_support_end_notice_days")
+    infra_object_picker_max: int | None = _limit("infra_object_picker_max")
+    infra_maintenance_follow_horizon_s: int | None = _limit("infra_maintenance_follow_horizon_s")
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:
@@ -80,12 +110,12 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     from netmon.services import settings as settings_svc
 
     await _check_lag_pair(body, fields, session)
-    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS, *INFRA_LIMITS):
+    for key in (*DASHBOARD_LIMITS, *TEAMS_SETTINGS, *INFRA_LIMITS, *VSPHERE_LIMITS):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
         elif key in fields and key in settings_svc.ADAPTIVE_KEYS:  # null -> automatic
             await settings_svc.reset(session, key)
-    for key in INFRA_FLAGS:  # [infra-F0]
+    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS):  # [infra-F0], [infra-S1]
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, bool(getattr(body, key)))
 
@@ -128,7 +158,8 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     registry, so user templates with `sql_query` queries become errors (switch OFF) or load
     again (ON) — architecture § IT.3.5. IT-X6: a change of any other infra setting reaches the
     running collector at once (no restart); the other readers read the table on each use."""
-    changed = {k for k in (*INFRA_FLAGS, *INFRA_LIMITS) if before.get(k) != after.get(k)}
+    keys = (*INFRA_FLAGS, *INFRA_LIMITS, *VSPHERE_FLAGS, *VSPHERE_LIMITS)
+    changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:
         await collector.settings_changed()

@@ -128,9 +128,30 @@ NEW_SETTINGS: dict[str, Any] = {
     # contract 1acf2e2 (IT-X27): first collections spread over up to 60 s above a burst of 10
     "infra_first_collection_spread_s": 60,
     "infra_first_collection_burst": 10,
+    # [infra-S1] data-model § [infra-S1] Settings keys (S1-07)
+    "infra_maintenance_follows_host": True,
+    "infra_vsphere_block_excess_privileges": True,
+    "infra_collect_threads_vsphere": lambda v: type(v) is int and 2 <= v <= 8,  # automatic
+    "infra_vsphere_update_interval_s": 15,
+    "infra_vsphere_resync_interval_s": 86_400,
+    "infra_vsphere_perf_batch": 250,
+    "infra_vsphere_inventory_max_objects": 100_000,
+    "infra_vsphere_privilege_check_interval_s": 86_400,
+    "infra_vsphere_privilege_batch": 200,
+    "infra_vsphere_tags_interval_s": 600,
+    "infra_vsphere_poweroff_lookback_s": 600,
+    "infra_vsphere_host_device_cap": 200,
+    "infra_vm_autopromote_cap": 200,
+    "infra_inventory_removed_retention_days": 30,
+    "infra_object_change_debounce_s": 60,
+    "infra_support_end_notice_days": 90,
+    "infra_object_picker_max": 50,
+    "infra_maintenance_follow_horizon_s": 3600,
     # contract 2308a04: always present, the automatic values and whether they are in effect
+    # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (
-        set(v) == {"infra_collect_concurrency", "infra_write_batch_max"}
+        set(v)
+        == {"infra_collect_concurrency", "infra_write_batch_max", "infra_collect_threads_vsphere"}
         and all(e["active"] is True and type(e["value"]) is int for e in v.values())
     ),
 }

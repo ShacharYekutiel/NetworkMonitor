@@ -132,6 +132,8 @@ def _automatic(rt: Runtime, key: str) -> int:
 
     if key == "infra_collect_concurrency":
         return min(64, 8 * max(1, os.cpu_count() or 1))
+    if key == "infra_collect_threads_vsphere":  # [infra-S1]
+        return min(8, max(2, os.cpu_count() or 1))
     return 500 if rt.timescale_enabled else 250
 
 
@@ -142,7 +144,9 @@ def test_registry_matches_the_contract() -> None:
         k: v[1:] for k, v in INFRA_KEYS_CONTRACT.items()
     }
     assert s.INFRA_FLAGS == INFRA_FLAGS_CONTRACT
-    assert set(s.ADAPTIVE_KEYS) == {k for k, v in INFRA_KEYS_CONTRACT.items() if v[0] is None}
+    assert set(s.ADAPTIVE_KEYS) == {k for k, v in INFRA_KEYS_CONTRACT.items() if v[0] is None} | {
+        "infra_collect_threads_vsphere"  # [infra-S1] (tests/test_infra_vsphere_settings.py)
+    }
     # every key has its one-line reason
     assert set(s.INFRA_REASONS) == set(s.INFRA_LIMITS) | set(s.INFRA_FLAGS)
     assert all(20 < len(r) <= 160 for r in s.INFRA_REASONS.values())
@@ -284,7 +288,11 @@ async def test_change_reaches_the_running_collector(rt: Runtime, admin: httpx.As
 async def test_settings_automatic_signal(rt: Runtime, admin: httpx.AsyncClient) -> None:
     s = (await admin.get("/api/settings")).json()
     auto = s["settings_automatic"]
-    assert set(auto) == {"infra_collect_concurrency", "infra_write_batch_max"}
+    assert set(auto) == {
+        "infra_collect_concurrency",
+        "infra_write_batch_max",
+        "infra_collect_threads_vsphere",  # [infra-S1]
+    }
     for key, e in auto.items():  # fresh database: automatic, value = the top-level key
         assert e == {"value": _automatic(rt, key), "active": True}
         assert type(e["value"]) is int and s[key] == e["value"]

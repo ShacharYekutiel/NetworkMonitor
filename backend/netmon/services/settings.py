@@ -71,6 +71,8 @@ def set_db_mode(timescale: bool) -> None:
 ADAPTIVE: dict[str, Any] = {
     "infra_collect_concurrency": lambda: min(64, 8 * _cpus()),
     "infra_write_batch_max": lambda: 500 if _DB_MODE["timescale"] else 250,
+    # [infra-S1] threads that run the synchronous pyVmomi calls
+    "infra_collect_threads_vsphere": lambda: min(8, max(2, _cpus())),
 }
 ADAPTIVE_KEYS = frozenset(ADAPTIVE)
 
@@ -98,6 +100,67 @@ INFRA_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_first_collection_spread_s": (60, 0, 600),  # IT-X27
     "infra_first_collection_burst": (10, 1, 10_000),  # IT-X27
 }
+# [infra-S1] data-model § [infra-S1] Settings keys (append-only; kept apart from the F0 registry,
+# whose contract test lists exactly the F0 keys): protections (booleans) -> default ...
+VSPHERE_FLAGS: dict[str, bool] = {
+    "infra_maintenance_follows_host": True,  # protection, ON
+    "infra_vsphere_block_excess_privileges": True,  # protection, ON (owner decision 4)
+}
+# ... and limits -> (default, minimum, maximum); `infra_collect_threads_vsphere` is automatic
+VSPHERE_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_collect_threads_vsphere": (min(8, max(2, _cpus())), 1, 64),
+    "infra_vsphere_update_interval_s": (15, 5, 300),
+    "infra_vsphere_resync_interval_s": (86_400, 3600, 604_800),
+    "infra_vsphere_perf_batch": (250, 10, 5000),
+    "infra_vsphere_inventory_max_objects": (100_000, 1000, 5_000_000),
+    "infra_vsphere_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_vsphere_privilege_batch": (200, 10, 2000),
+    "infra_vsphere_tags_interval_s": (600, 60, 86_400),
+    "infra_vsphere_poweroff_lookback_s": (600, 60, 3600),
+    "infra_vsphere_host_device_cap": (200, 0, 100_000),
+    "infra_vm_autopromote_cap": (200, 0, 100_000),
+    "infra_inventory_removed_retention_days": (30, 1, 3650),
+    "infra_object_change_debounce_s": (60, 0, 3600),
+    "infra_support_end_notice_days": (90, 0, 730),  # S1 decision 6
+    "infra_object_picker_max": (50, 10, 1000),  # reading S1-F1
+    "infra_maintenance_follow_horizon_s": (3600, 600, 86_400),
+}
+VSPHERE_REASONS: dict[str, str] = {
+    "infra_maintenance_follows_host": "host maintenance mode opens a maintenance window for the "
+    "host and its VMs (protection, ON)",
+    "infra_vsphere_block_excess_privileges": "an account with more than read rights collects "
+    "nothing until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_collect_threads_vsphere": "threads that run vSphere calls; every vCenter uses one "
+    "session, so more threads help only with many vCenters; automatic: CPUs, 2 to 8",
+    "infra_vsphere_update_interval_s": "how often each vCenter is asked for inventory changes; "
+    "each call returns only what changed",
+    "infra_vsphere_resync_interval_s": "full re-read of the inventory, a guard against a missed "
+    "change",
+    "infra_vsphere_perf_batch": "entities per performance query call; protects vCenter from very "
+    "large calls",
+    "infra_vsphere_inventory_max_objects": "objects one vCenter may report before the collection "
+    "stops with 'inventory too large' (protects memory)",
+    "infra_vsphere_privilege_check_interval_s": "how often the vCenter account's privileges are "
+    "re-checked",
+    "infra_vsphere_privilege_batch": "entities per privilege-check call",
+    "infra_vsphere_tags_interval_s": "how often vSphere tags are read (promotion rules and the VM "
+    "list)",
+    "infra_vsphere_poweroff_lookback_s": "how far back tasks and events are searched to explain a "
+    "VM power-off",
+    "infra_vsphere_host_device_cap": "a mistaken binding must not create a flood of devices",
+    "infra_vm_autopromote_cap": "a mistaken rule must not create thousands of devices",
+    "infra_inventory_removed_retention_days": "how long an object deleted in vCenter stays "
+    "visible as 'no longer exists'",
+    "infra_object_change_debounce_s": "a change of an inventory object is recorded as an event "
+    "only when it lasts this long",
+    "infra_support_end_notice_days": "time to plan an upgrade before a version leaves vendor "
+    "support; 0 = no notice",
+    "infra_object_picker_max": "rows a host or cluster picker returns per keystroke; typing "
+    "narrows the list, a long list would only slow the screen",
+    "infra_maintenance_follow_horizon_s": "a host-maintenance window ends on its own this long "
+    "after NetworkMonitor last heard from vCenter",
+}
+
 # the one-line reason of every [infra-F0] setting (data-model § Settings keys; product rule (a)).
 # The UI shows its own he / en help texts (IT-X7); these are for logs, docs and the harness.
 INFRA_REASONS: dict[str, str] = {
@@ -270,6 +333,8 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in TEAMS_SETTINGS.items()},  # [teams-T]
     **INFRA_FLAGS,  # [infra-F0]
     **{k: v[0] for k, v in INFRA_LIMITS.items()},  # [infra-F0] IT-X6
+    **VSPHERE_FLAGS,  # [infra-S1]
+    **{k: v[0] for k, v in VSPHERE_LIMITS.items()},  # [infra-S1]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -438,6 +503,8 @@ def settings_out(
         **{k: values[k] for k in TEAMS_SETTINGS},  # [teams-T]
         **{k: bool(values[k]) for k in INFRA_FLAGS},  # [infra-F0]
         **{k: values[k] for k in INFRA_LIMITS},  # [infra-F0] IT-X6
+        **{k: bool(values[k]) for k in VSPHERE_FLAGS},  # [infra-S1]
+        **{k: values[k] for k in VSPHERE_LIMITS},  # [infra-S1]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

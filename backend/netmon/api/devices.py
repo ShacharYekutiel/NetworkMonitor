@@ -9,6 +9,7 @@ from netmon.api.common import apply_credentials, commit_or_conflict, csv_list
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.api.groups import grouping_glob
+from netmon.infra.inventory import sources as infra_sources
 from netmon.models import Device, Group, Sensor
 from netmon.poller.sensor_types import AUTO_SENSOR_TYPES, default_sensor_name, validate_config
 from netmon.poller.snmp_client import SnmpError
@@ -123,8 +124,15 @@ async def list_devices(
     glob = noise_ov.glob_of(rt)
     gglob = await grouping_glob(session)
     refs = await device_incidents.device_refs(session, [d.id for d in sliced])
+    infra = await infra_sources.device_extras(session, rt, [d.id for d in sliced])  # [infra-S1]
     return page(
-        [device_out(d, inv, rt.maintenance, glob, gglob, refs.get(d.id)) for d in sliced],
+        [
+            {
+                **device_out(d, inv, rt.maintenance, glob, gglob, refs.get(d.id)),
+                **infra.get(d.id, {}),
+            }
+            for d in sliced
+        ],
         total,
         pg.page,
         pg.page_size,
@@ -133,7 +141,7 @@ async def list_devices(
 
 async def _dout(rt: RT, session: DB, d: Device) -> dict:
     refs = await device_incidents.device_refs(session, [d.id])
-    return device_out(
+    out = device_out(
         d,
         await load_inventory(session),
         rt.maintenance,
@@ -141,6 +149,8 @@ async def _dout(rt: RT, session: DB, d: Device) -> dict:
         await grouping_glob(session),
         refs.get(d.id),
     )
+    # [infra-S1] `infra_source` / `infra_warnings`, present only when set (feature ON)
+    return {**out, **(await infra_sources.device_extras(session, rt, [d.id])).get(d.id, {})}
 
 
 @router.post("/api/devices", status_code=201)

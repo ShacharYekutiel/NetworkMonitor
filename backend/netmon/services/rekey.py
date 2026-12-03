@@ -32,7 +32,10 @@ SETTINGS_FIELDS: dict[str, list[tuple[str, bytes]]] = {
 
 
 # [infra-F0] node-table credential kinds -> their secret fields (netmon.infra.credentials)
-NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {"http_api": ("password", "token")}
+NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
+    "http_api": ("password", "token"),
+    "vsphere": ("password",),  # [infra-S1]
+}
 
 
 class RekeyError(RuntimeError):

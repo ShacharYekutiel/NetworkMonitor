@@ -309,8 +309,10 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
-    if kind != "http_api" and body.port is not None:  # [infra-F0] IT-X16
-        raise validation_error(["body", "port"], "port is only valid for http_api profiles")
+    if kind not in ("http_api", "vsphere") and body.port is not None:  # [infra-F0] IT-X16
+        raise validation_error(
+            ["body", "port"], "port is only valid for http_api and vsphere profiles"
+        )
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
     elif kind != "http_api" and body.path is not None:
@@ -332,6 +334,8 @@ async def _run_test(
                 else dict(stored or {})
             )
             out = await http_api_test(host, cr.session_secret(plain), body.path or "/", body.port)
+        elif kind == "vsphere":  # [infra-S1] S1-07 shell; the steps are S1-09's
+            out = await _vsphere_test(rt, host, stored, profile_id, body.port)
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -344,6 +348,45 @@ async def _run_test(
             audit.entity("connection_profile", entity_id, profile_name),
             {"target": [None, target], "ok": [None, ok]},
         )
+
+
+async def _vsphere_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S1] `vsphere` connection test (api.md § [infra-S1] Endpoints): the plaintext
+    credential (unsaved values or the profile's) and the port (the request's, else the
+    credential's, else 443) go to `netmon.infra.vsphere.conntest.run`; until that module exists
+    (or pyVmomi is not installed) the test fails at the `connect` step. Never stores anything."""
+    from netmon.infra import credentials as cr
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.vsphere_session_secret(plain)
+    if port is not None:
+        secret["port"] = port
+    try:
+        from netmon.infra.vsphere import conntest  # type: ignore[attr-defined]
+    except ImportError:
+        conntest = None
+    run = getattr(conntest, "run", None)
+    if run is None:
+        step = {
+            "step": "connect",
+            "ok": False,
+            "detail": "vSphere collector not installed",
+            "ms": 0,
+        }
+        raise ApiError(
+            502,
+            "vsphere_error",
+            "vSphere test failed at connect: vSphere collector not installed",
+            [{"step": "connect", "steps": [step], "certificate_sha256": None}],
+        )
+    result: dict[str, Any] = await run(rt, host, secret)
+    return result
 
 
 async def _snmp_test(rt: RT, host: str, stored: Any, profile_id: int | None) -> dict[str, Any]:

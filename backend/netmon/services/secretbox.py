@@ -52,7 +52,10 @@ CHANNEL_FIELDS: dict[str, tuple[str, ...]] = {
 }
 SEALED_SETTINGS = ("smtp", "trap_communities", "trap_v3_users")
 # [infra-F0] node-table credential kinds -> secret fields (encrypted only; netmon.infra.credentials)
-NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {"http_api": ("password", "token")}
+NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
+    "http_api": ("password", "token"),
+    "vsphere": ("password",),  # [infra-S1]
+}
 
 _KEY: str | None = None
 _PLAINTEXT_COPY = True
