@@ -31,6 +31,14 @@ notice. They are now settings with the same values as before (settings API; the 
 device has more rows than a limit, the event log says so once (which device, which table, which setting to raise).
 Applying a template also reports such tables in its result. Nothing changes for devices below the limits.
 
+### Topology map: opening the map no longer saves its layout
+
+Opening or viewing the topology map (also zooming, panning, a click and a reload) no longer saves the arrangement
+(`PUT /api/topology/layout`). Devices that have no saved position are still placed automatically, but only on the
+screen. The arrangement is saved only when an administrator changes it: dragging a device (which saves the picture it
+was dragged in, including the positions placed automatically), *Save layout*, *Arrange automatically* or *Reset*.
+Before, every administrator who opened a map with a new or unplaced device saved positions for everyone.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at
