@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from netmon.api.deps import DB, RT, Admin, Page
 from netmon.api.errors import validation_error
 from netmon.services import audit as audit_svc
+from netmon.services import settings as settings_svc
 from netmon.services.features import feature_disabled
 from netmon.services.serialize import page
 
@@ -30,7 +31,7 @@ def _filters(
 ) -> audit_svc.AuditFilter:
     if since is not None and until is not None and since > until:
         raise validation_error(["query", "since"], "must be before until")
-    return audit_svc.AuditFilter(
+    return audit_svc.AuditFilter(  # [ops] the export.audit_csv kind builds the same filter
         since=since,
         until=until,
         actor=actor or None,
@@ -52,29 +53,16 @@ async def list_audit(_: Admin, session: DB, pg: Page, flt: Filters) -> dict:
     return page(items, total, pg.page, pg.page_size)
 
 
-def _stamp(dt: datetime | None, fallback: str) -> str:
-    return dt.strftime("%Y%m%d") if dt is not None else fallback
-
-
 @router.get("/api/audit/export.csv")
 async def export_audit(_: Admin, rt: RT, session: DB, flt: Filters) -> StreamingResponse:
-    limit = audit_svc.EXPORT_MAX_ROWS
+    """The direct download: at most `audit_export_direct_max_rows` rows ([ops] setting, was
+    fixed 100 000), `X-Netmon-Truncated: true` above it. The `export.audit_csv` operation
+    writes every row to a file."""
+    limit = int(await settings_svc.get(session, "audit_export_direct_max_rows"))
     truncated = await audit_svc.count_matching(session, flt, limit + 1) > limit
     await session.close()
-    from netmon.services.serialize import now_utc
-
-    today = now_utc()
-    first = flt.since
-    if first is None:
-        from sqlalchemy import text
-
-        where, p = flt.where()
-        async with rt.sessionmaker() as s:
-            first = (await s.execute(text(f"SELECT min(time) FROM audit_log{where}"), p)).scalar()
-    name = (
-        f"netmon-audit-{_stamp(first, today.strftime('%Y%m%d'))}-{_stamp(flt.until or today, '')}"
-    )
-    headers = {"Content-Disposition": f'attachment; filename="{name}.csv"'}
+    name = await audit_svc.export_name(rt, flt)
+    headers = {"Content-Disposition": f'attachment; filename="{name}"'}
     if truncated:
         headers["X-Netmon-Truncated"] = "true"
     return StreamingResponse(

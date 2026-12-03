@@ -15,7 +15,7 @@ import httpx
 import pytest
 from sqlalchemy import text
 
-from netmon.assistant import tables, tools
+from netmon.assistant import tools
 from netmon.services import xlsx
 from tests.conftest import make_device, make_sensor, requires_db
 from tests.fixtures_3b_agent import ask, done_message
@@ -188,7 +188,12 @@ async def test_cap_is_applied_and_said(
 ):
     await seed_down(admin, rt, 3)
     msg = await table_answer(admin, asst)
-    monkeypatch.setattr(tables, "EXPORT_MAX_ROWS", 2)
+    from netmon.api import assistant_export as export_api
+
+    async def two(_session: Any) -> int:  # [ops] the setting's range starts at 100
+        return 2
+
+    monkeypatch.setattr(export_api, "direct_max_rows", two)
     r = await admin.get(f"/api/assistant/tables/{msg['id']}/1")
     assert r.status_code == 200 and r.headers["x-netmon-truncated"] == "true"
     data, about = sheets(r.content)

@@ -39,7 +39,7 @@ log = logging.getLogger("netmon.audit")
 
 MASK = "***"
 PURGE_BATCH = 50000
-EXPORT_MAX_ROWS = 100000
+EXPORT_MAX_ROWS = 100000  # code default of `audit_export_direct_max_rows` ([ops] setting)
 BOM = "\ufeff"  # UTF-8 BOM so Excel opens the CSV as UTF-8
 
 # Leaf names whose values are secrets wherever they appear (any nesting level).
@@ -457,17 +457,29 @@ def _csv_safe(v: Any) -> Any:
 
 
 async def export_rows(
-    rt: Runtime, flt: AuditFilter, limit: int = EXPORT_MAX_ROWS, chunk: int = 2000
+    rt: Runtime, flt: AuditFilter, limit: int | None = EXPORT_MAX_ROWS, chunk: int = 2000
 ) -> AsyncIterator[str]:
-    """CSV lines (header first), newest first, at most `limit` rows, streamed with a server
-    cursor (own session; the request's session is not held while the client reads)."""
+    """CSV lines (header first), newest first, at most `limit` rows (None: every row),
+    streamed with a server cursor (own session; the request's session is not held while the
+    client reads)."""
+    async for text_, _n in export_chunks(rt, flt, limit, chunk):
+        yield text_
+
+
+async def export_chunks(
+    rt: Runtime, flt: AuditFilter, limit: int | None = EXPORT_MAX_ROWS, chunk: int = 2000
+) -> AsyncIterator[tuple[str, int]]:
+    """[ops] `export_rows` with the number of rows of every chunk (the header chunk: 0). The
+    direct download and the `export.audit_csv` operation write the same bytes."""
     from netmon.services.serialize import iso
 
     where, p = flt.where()
-    yield BOM + csv_line(CSV_HEADER)
-    sql = text(f"SELECT {COLUMNS} FROM audit_log{where} ORDER BY time DESC, id DESC LIMIT :lim")
+    yield BOM + csv_line(CSV_HEADER), 0
+    lim = " LIMIT :lim" if limit is not None else ""
+    sql = text(f"SELECT {COLUMNS} FROM audit_log{where} ORDER BY time DESC, id DESC{lim}")
+    params = {**p, "lim": limit} if limit is not None else p
     async with rt.sessionmaker() as session:
-        result = await session.stream(sql, {**p, "lim": limit})
+        result = await session.stream(sql, params)
         async for part in result.partitions(chunk):
             lines = []
             for r in part:
@@ -489,7 +501,24 @@ async def export_rows(
                         ]
                     )
                 )
-            yield "".join(lines)
+            yield "".join(lines), len(lines)
+
+
+async def export_name(rt: Runtime, flt: AuditFilter) -> str:
+    """The download name `netmon-audit-<first day>-<last day>.csv` (direct and background)."""
+    from netmon.services.serialize import now_utc
+
+    def stamp(dt: datetime | None, fallback: str) -> str:
+        return dt.strftime("%Y%m%d") if dt is not None else fallback
+
+    today = now_utc()
+    first = flt.since
+    if first is None:
+        where, p = flt.where()
+        async with rt.sessionmaker() as s:
+            first = (await s.execute(text(f"SELECT min(time) FROM audit_log{where}"), p)).scalar()
+    first_s = stamp(first, today.strftime("%Y%m%d"))
+    return f"netmon-audit-{first_s}-{stamp(flt.until or today, '')}.csv"
 
 
 async def count_matching(session: AsyncSession, flt: AuditFilter, cap: int) -> int:

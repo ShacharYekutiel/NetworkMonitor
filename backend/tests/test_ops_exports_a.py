@@ -120,3 +120,179 @@ def test_store_modes_part_and_space(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     assert sorted(p.name for p in store.root.iterdir()) == ["7.csv"]
     u = store.usage()
     assert u["used_mb"] == 0 and u["max_total_mb"] == 5120
+
+
+# ---------------------------------------------------------------------------- with a database
+import asyncio  # noqa: E402
+import csv  # noqa: E402
+import uuid  # noqa: E402
+from typing import Any  # noqa: E402
+
+import httpx  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+
+from tests.conftest import requires_db  # noqa: E402
+from tests.test_ops_api import wait_state  # noqa: E402
+
+
+async def _start(c: httpx.AsyncClient, kind: str, **params: Any) -> httpx.Response:
+    return await c.post(
+        "/api/operations", json={"kind": kind, "request_id": str(uuid.uuid4()), "params": params}
+    )
+
+
+@requires_db
+async def test_audit_csv_background_is_complete(rt: Any, admin: httpx.AsyncClient) -> None:
+    r = await _start(admin, "export.audit_csv")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    assert (
+        await admin.put("/api/settings", json={"feature_audit_enabled": True})
+    ).status_code == 200
+    await admin.put("/api/settings", json={"audit_export_direct_max_rows": 1000})
+    rt.operations.flush_interval_s, rt.operations.frame_interval_s = 0.2, 0.05
+    try:
+        async with rt.sessionmaker() as s:
+            await s.execute(
+                text(
+                    "INSERT INTO audit_log (time, actor_type, actor_name, action, entity_name) "
+                    "SELECT now() - make_interval(secs => g), 'system', 'qa', 'qa.row', "
+                    "CASE WHEN g = 7 THEN '=cmd()' ELSE 'e' || g END "
+                    "FROM generate_series(1, 2500) g"
+                )
+            )
+            await s.commit()
+        est = await admin.post(
+            "/api/operations/estimate",
+            json={"kind": "export.audit_csv", "params": {"action": "qa.row"}},
+        )
+        assert est.json() == {"rows": 1001, "direct_max": 1000, "direct": False}
+        est = await admin.post(
+            "/api/operations/estimate",
+            json={"kind": "export.audit_csv", "params": {"action": "qa.row", "actor": "nobody"}},
+        )
+        assert est.json() == {"rows": 0, "direct_max": 1000, "direct": True}
+        direct = await admin.get("/api/audit/export.csv", params={"action": "qa.row"})
+        assert direct.headers["x-netmon-truncated"] == "true"
+        assert len(list(csv.reader(io.StringIO(direct.content.decode("utf-8-sig"))))) == 1001
+        r = await _start(admin, "export.audit_csv", action="qa.row")
+        assert r.status_code == 202, r.text
+        op = r.json()["operation"]
+        assert op["state"] in ("queued", "running") and op["params"] == {"action": "qa.row"}
+        assert op["file"]["state"] == "building" and op["file"]["name"].endswith(".csv")
+        op = await wait_state(admin, op["id"], "succeeded", "failed")
+        assert op["state"] == "succeeded", op
+        assert op["counters"] == {"rows": 2500} and op["progress"]["total"] == 2500
+        f = await admin.get(f"/api/operations/{op['id']}/file")
+        assert f.status_code == 200
+        rows = list(csv.reader(io.StringIO(f.content.decode("utf-8-sig"))))
+        assert len(rows) == 2501 and "'=cmd()" in [x[7] for x in rows]
+        # the same bytes as the direct download, only complete
+        assert f.content[: len(direct.content)] == direct.content
+        assert f.headers["content-disposition"] == direct.headers["content-disposition"]
+        r = await _start(
+            admin, "export.audit_csv", since="2026-12-02T00:00:00Z", until="2026-12-01T00:00:00Z"
+        )
+        assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == [
+            "body",
+            "params",
+            "since",
+        ]
+        r = await admin.post(f"/api/operations/{op['id']}/rerun")
+        assert r.status_code == 202
+        await wait_state(admin, r.json()["operation"]["id"], "succeeded")
+    finally:
+        await rt.drain()
+        await admin.put(
+            "/api/settings",
+            json={"feature_audit_enabled": False, "audit_export_direct_max_rows": 100000},
+        )
+        rt.operations.flush_interval_s, rt.operations.frame_interval_s = 2.0, 0.5
+
+
+@requires_db
+async def test_audit_csv_cancel_deletes_the_part(rt: Any, admin: httpx.AsyncClient) -> None:
+    await admin.put("/api/settings", json={"feature_audit_enabled": True})
+    for p in rt.operations.store.root.iterdir():  # ids restart with every test's TRUNCATE
+        p.unlink()
+    try:
+        async with rt.sessionmaker() as s:
+            await s.execute(
+                text(
+                    "INSERT INTO audit_log (actor_type, action) "
+                    "SELECT 'system', 'qa.row' FROM generate_series(1, 20000)"
+                )
+            )
+            await s.commit()
+        rt.operations.exports_concurrency = 1
+        gate = asyncio.Event()
+
+        async def hold(h: Any) -> None:
+            await gate.wait()
+
+        uid = (await admin.get("/api/auth/me")).json()["user"]["id"]
+        blocker = await rt.operations.start(user_id=uid, kind="export.ports_csv", queued=True)
+        await rt.operations.run(blocker, hold, slot="exports")
+        r = await _start(admin, "export.audit_csv", action="qa.row")
+        op_id = r.json()["operation"]["id"]
+        await asyncio.sleep(0.1)
+        assert (await admin.get(f"/api/operations/{op_id}")).json()["state"] == "queued"
+        r = await admin.post(f"/api/operations/{op_id}/cancel")
+        assert r.status_code == 202
+        op = await wait_state(admin, op_id, "cancelled")
+        assert op["file"] is None
+        gate.set()
+        await rt.drain()
+        assert not [p for p in rt.operations.store.root.iterdir() if p.name.startswith(f"{op_id}.")]
+    finally:
+        rt.operations.exports_concurrency = 2
+        await admin.put("/api/settings", json={"feature_audit_enabled": False})
+
+
+@requires_db
+async def test_assistant_table_background(rt: Any, admin: httpx.AsyncClient, asst: Any) -> None:
+    from tests.test_assistant_export import export_audits, seed_down, table_answer
+
+    await seed_down(admin, rt, 3)
+    msg = await table_answer(admin, asst)
+    est = await admin.post(
+        "/api/operations/estimate",
+        json={
+            "kind": "export.assistant_table",
+            "params": {"source": "shown", "message_id": msg["id"], "index": 0},
+        },
+    )
+    assert est.status_code == 200 and est.json()["rows"] == 1 and est.json()["direct"] is True
+    for fmt in ("csv", "xlsx"):
+        r = await _start(
+            admin, "export.assistant_table", source="data", message_id=msg["id"], seq=1, format=fmt
+        )
+        assert r.status_code == 202, r.text
+        op = r.json()["operation"]
+        assert op["params"] == {"source": "data", "format": fmt}
+        assert op["target"] == {"type": "message", "id": msg["id"], "name": None}
+        op = await wait_state(admin, op["id"], "succeeded", "failed")
+        assert op["state"] == "succeeded", op
+        assert op["counters"] == {"rows": 3, "capped": 0}
+        f = await admin.get(f"/api/operations/{op['id']}/file")
+        direct = await admin.get(f"/api/assistant/tables/{msg['id']}/1", params={"format": fmt})
+        if fmt == "csv":
+            data = f.content.decode("utf-8-sig")
+            assert "Hunter" not in data and "public0" not in data  # redacted as the direct file
+            assert (
+                data.split("\r\n\r\n")[0] == direct.content.decode("utf-8-sig").split("\r\n\r\n")[0]
+            )
+        else:
+            z, zd = (
+                zipfile.ZipFile(io.BytesIO(f.content)),
+                zipfile.ZipFile(io.BytesIO(direct.content)),
+            )
+            assert _sheet_data(z, 1) == _sheet_data(zd, 1)
+            assert re.findall(
+                r'<sheet name="([^"]+)"', z.read("xl/workbook.xml").decode()
+            ) == re.findall(r'<sheet name="([^"]+)"', zd.read("xl/workbook.xml").decode())
+    audits = [a for a in await export_audits(rt) if a["changes"].get("format")]
+    assert len(audits) == 4  # two background files (once each) + two direct downloads
+    r = await _start(admin, "export.assistant_table", source="data", message_id=987654, seq=1)
+    assert r.status_code == 404
+    r = await _start(admin, "export.assistant_table", source="data", message_id=msg["id"])
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"][:2] == ["body", "params"]

@@ -548,6 +548,17 @@ class StreamWorkbook:
         self.rows += n
         return n
 
+    def add_sheet(self, sheet: Sheet) -> None:
+        """A further, small sheet given in memory (e.g. "About"), after the streamed rows."""
+        if self._entry is None and not self.names:
+            self._open_sheet([])
+        self._close_sheet()
+        n = len(self.names) + 1
+        self.names.append(sheet_name(sheet.name, self._used))
+        xml, ref = _sheet_xml(sheet, False)
+        self._zip.writestr(f"xl/worksheets/sheet{n}.xml", xml)
+        self.filters.append(ref)
+
     def close(self) -> int:
         """Finish the file (an empty export still has one sheet with its header); returns the
         number of data rows."""
