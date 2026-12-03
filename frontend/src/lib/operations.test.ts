@@ -141,9 +141,11 @@ describe('[ops] kind registry mirror', () => {
       progress: { done: 3000, total: 10000, unit: 'sensors' },
     });
     expect(stoppedText(t, o)).toBe(
-      'Stopped by a server restart after 3,000 of 10,000 sensors; those stay done.',
+      'Done before it stopped: 3,000 of 10,000 sensors; those stay done.',
     );
-    expect(stoppedText(t, { ...o, error_code: 'shutdown' })).toMatch(/shut down after 3,000/);
+    expect(stoppedText(t, { ...o, error_code: 'shutdown' })).toMatch(
+      /shut down while it ran. Done before it stopped: 3,000/,
+    );
     expect(stoppedText(t, op(1, 'sensors.bulk_impact'))).toBeNull();
   });
 

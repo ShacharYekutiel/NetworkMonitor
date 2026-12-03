@@ -5833,12 +5833,12 @@
       "interrupted": "Stopped by a server restart"
     },
     "stopped": {
-      "cancelled": "Cancelled. What was already done stays done.",
-      "cancelledAfter": "Cancelled after {{what}}; those stay done.",
-      "restart": "Stopped by a server restart. What was already done stays done.",
-      "restartAfter": "Stopped by a server restart after {{what}}; those stay done.",
-      "shutdown": "Stopped because the server was shut down. What was already done stays done.",
-      "shutdownAfter": "Stopped because the server was shut down after {{what}}; those stay done."
+      "cancelled": "What was already done stays done.",
+      "cancelledAfter": "Done before it was cancelled: {{what}}; those stay done.",
+      "restart": "What was already done stays done.",
+      "restartAfter": "Done before it stopped: {{what}}; those stay done.",
+      "shutdown": "The server was shut down while it ran; what was already done stays done.",
+      "shutdownAfter": "The server was shut down while it ran. Done before it stopped: {{what}}; those stay done."
     },
     "finish": {
       "succeeded": "{{title}} finished",
