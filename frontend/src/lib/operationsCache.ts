@@ -153,6 +153,15 @@ function applyUpdate(qc: QueryClient, op: Operation, batch: Batch) {
   if (!before || before.state !== op.state || before.dismissed !== op.dismissed)
     batch.add(qkOps.historyAll);
   if (before && before.failures_stored !== op.failures_stored) batch.add(qkOps.failuresAll(op.id));
+  // per-item results (template.apply, discovery.import): refetched on a state change (finish
+  // included) and, while it runs, only when results_total moved (never on a plain progress frame);
+  // the batcher coalesces a burst of such frames into one refetch
+  if (
+    !before ||
+    before.state !== op.state ||
+    (before.results_total ?? 0) !== (op.results_total ?? 0)
+  )
+    batch.add(qkOps.resultsAll(op.id));
   if (finishedLive) finishListeners.forEach((l) => l(op));
 }
 

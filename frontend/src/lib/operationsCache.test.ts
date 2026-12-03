@@ -111,6 +111,33 @@ describe('[ops] operations cache', () => {
     expect(spy).toHaveBeenCalledWith(qkOps.historyAll);
   });
 
+  it('results: refetched on a state change and a results_total change, not on progress', () => {
+    const spy = vi.spyOn(batch, 'add');
+    const results = qkOps.resultsAll(5);
+    applyLiveMessage(qc, upd(op(5)), batch); // first frame seen
+    expect(spy).toHaveBeenCalledWith(results);
+    spy.mockClear();
+    applyLiveMessage(qc, upd(op(5, { progress: { done: 4, total: 10, unit: 'sensors' } })), batch);
+    expect(spy).not.toHaveBeenCalledWith(results);
+    applyLiveMessage(qc, upd(op(5, { results_total: 3, results_stored: 3 })), batch);
+    expect(spy).toHaveBeenCalledWith(results);
+    spy.mockClear();
+    applyLiveMessage(
+      qc,
+      upd(
+        op(5, {
+          results_total: 3,
+          results_stored: 3,
+          progress: { done: 6, total: 10, unit: 'sensors' },
+        }),
+      ),
+      batch,
+    );
+    expect(spy).not.toHaveBeenCalledWith(results);
+    applyLiveMessage(qc, upd(done(5, { results_total: 3, results_stored: 3 })), batch);
+    expect(spy).toHaveBeenCalledWith(results);
+  });
+
   it('a finish learned without ever seeing it run does not fire for an old operation', () => {
     applyLiveMessage(qc, upd(done(7)), batch);
     expect(finished).toEqual([]);
