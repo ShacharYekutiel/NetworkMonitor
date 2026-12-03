@@ -1157,7 +1157,12 @@ self-service support) is not stated. **After S1 decision 6:** limited support co
 (documentation only) is **not counted** (S1 decision 7, owner, 2026-12-03); if these dates are the end of
 limited support nothing changes below, if they are the end of self-service support the limited-support ends (earlier)
 apply and more releases are best effort — F0-14 settles it. So, provisionally, **9.14.1 onward** are treated as supported and older 9.x
-REST releases as best effort; **unverified at the vendor** (task F0-14, architecture § IT.4.3). Variants where endpoints or
+REST releases as best effort; **unverified at the vendor** (task F0-14, architecture § IT.4.3). **[S2, 2026-12-03]
+Superseded:** NetApp's own knowledge-base article "What are the ONTAP Software Version Support dates" (`kb.netapp.com`)
+was readable and lists, per release, the end of full, limited and self-service support; the endoflife.date dates are
+the end of **full** support. With limited support counted and self-service not (S1 decisions 6 / 7), **9.10.1 to
+9.19.1 are vendor-supported** on 2026-12-03 (9.10.1 until 2027-01-31; 9.12.1 until 2028-02-28), 9.9.1 and older best
+effort; the table and its source are in architecture § IT.7.7. Variants where endpoints or
 fields were added (version probe `GET /api/cluster` → `version`); older REST-capable releases (9.6 onward) best
 effort; pre-9.6 cannot be read by REST and is not covered. Predefined cluster roles include
 `admin`, `backup`, `readonly`, and predefined roles cannot be modified (**verified**: NetApp ONTAP REST API docs,
@@ -2233,7 +2238,7 @@ where a slice is tried on real equipment before it is declared done.
 | Equipment (owner, 2026-12) | Version | Slice | What is verified there | Notes |
 |---|---|---|---|---|
 | VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is past end of general support since 2025-10-02 but **vendor-supported until the end of technical guidance, 2027-04-02** (S1 decision 6, owner 2026-12-03; secondary source), so the real test target is a supported version until then; 8.x / 9.x are covered by vcsim only |
-| NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used. **[2.1]** 9.12.1 may already be past NetApp's limited support (secondary source: 2026-02-28; § 4.7.2), i.e. this test target too may be a best-effort version |
+| NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used. **[S2, 2026-12-03]** 9.12.1 is in NetApp's **limited** support until 2028-02-28 (vendor KB; full support ended 2026-02-28), so it is a **vendor-supported** test target under S1 decision 6; script: `docs/dev/infra-s2-stop.md` (S2-Q3) |
 | Windows servers | not yet known | S3 | GPO + read ACEs, each WMI class as non-admin, Kerberos | versions unknown; affects only the "verified" marks |
 | Windows Server Failover Clustering | not yet known | S4 | `root\MSCluster` with `Grant-ClusterAccess -ReadOnly` + namespace ACE, as non-admin | confirms the unverified rights claim of § 4.7.4 |
 | Microsoft SQL Server | **unconfirmed** (owner: "2025 if it exists"; 2025 exists, GA 2025-11-18, but the installed version is not confirmed) | S5 | least-privilege login, DMV variants for the detected version, AG / FCI if present | other versions via containers / lab |
@@ -2271,7 +2276,7 @@ code.
 | SQL Server 2025 GA 2025-11-18 | verified | Microsoft SQL Server blog, lifecycle page |
 | SQL DMV oldest versions, permission split in 2022, VIEW SERVER STATE implying VIEW DATABASE STATE, version 17 for 2025 | unverified (recollection) | CI containers per version + lab |
 | ONTAP predefined roles include `readonly`; predefined roles immutable; custom read-only REST role pattern | verified | NetApp ONTAP REST docs |
-| ONTAP REST from 9.6; Basic auth per request | 9.6: verified by the per-version doc sites; Basic auth: unverified | |
+| ONTAP REST from 9.6; Basic auth per request | 9.6: verified by the per-version doc sites; Basic auth: unverified | **[S2]** paging (`max_records`, `_links.next.href`, default 10 000 records, `return_timeout` 0–120 s, default 15 s) seen only in search-result extracts of NetApp's REST documentation (docs.netapp.com answers 403 here) — unverified in full; ONTAP mock + 9.12 stop (architecture § IT.7.13) |
 | vSphere `WaitForUpdatesEx` incremental sync; one waiter per PropertyCollector (govmomi) | verified | VMware programming guide, govmomi docs |
 | vCenter Read-only role privilege list; REST lacks perf / snapshots / hardware health | unverified | (the vSphere 7 date: see the lifecycle rows below) |
 | WinRM `Identify` unauthenticated; vSphere `vimServiceVersions.xml` unauthenticated | unverified | |
@@ -2280,7 +2285,7 @@ code.
 | **[2.1]** Exchange Server lifecycle: 2016 and 2019 extended end 2025-10-14; Subscription Edition in support since 2025-07-01 (Modern Lifecycle, no fixed end) | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/exchange-server-2016`, `…-2019`, `…/exchange-server-subscription-edition` |
 | **[2.1]** SharePoint Server lifecycle: 2016 and 2019 extended end 2026-07-14; Subscription Edition in support since 2021-11-02 | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/sharepoint-server-2016`, `…-2019`, `…/sharepoint-server-subscription-edition` |
 | **[2.1]** vSphere lifecycle: 7.0 end of general support 2025-10-02 (technical guidance to 2027-04-02 — **counted as vendor support, S1 decision 6, 2026-12-03**); 8.0 general to 2027-10-11 (technical-guidance end not known); 9.0 to 2027-09-17; 9.1 (released 2026-05-12) to 2028-08-12 | **unverified at the vendor** (Broadcom lifecycle page answered HTTP 403); secondary source only | endoflife.date `api/vcenter.json`, `api/esxi.json` (read 2026-12-02); vendor check is F0 task F0-14 |
-| **[2.1]** ONTAP release support windows (9.12.1 → 2026-02-28 … 9.19.1 → 2029-07-31; meaning of the end date not stated) | **unverified at the vendor** (NetApp support page is script-rendered, not readable); secondary source only | endoflife.date `api/netapp-ontap.json` (read 2026-12-02); vendor check is F0 task F0-14 |
+| **[2.1]** ONTAP release support windows (9.12.1 → 2026-02-28 … 9.19.1 → 2029-07-31; meaning of the end date not stated) | **[S2] verified at the vendor, 2026-12-03** (read through a page summariser; S2-08 re-reads it and F0-14 signs it off): the dates are the end of **full** support; limited and self-service ends per release are in the same table | NetApp KB *What are the ONTAP Software Version Support dates* (`kb.netapp.com/on-prem/ontap/Ontap_OS/OS-KBs/…`); policy terms: NetApp KB *What are the Software Version Support Definitions*; table copied into architecture § IT.7.7 |
 | Design target "≈ 20 000 sensors / ≈ 250 rows/s on one 8-vCPU server" | estimate, not measured | F0 load harness |
 | Library licences (pyVmomi Apache-2.0, pypsrp / pyspnego MIT, python-tds MIT, …) | unverified in this round (recollection, revision 1) | checked when pinned; list in architecture § IT.5 |
 | **[2.1]** Dashboard layout libraries: `react-grid-layout` 2.4.0 MIT (published 2026-12-01), `gridstack` 14.1.1 MIT (2026-11-17), `@dnd-kit/core` 6.3.1 / `@dnd-kit/sortable` 10.0.0 MIT (2024-12); no RTL or keyboard support found in the `react-grid-layout` / `gridstack` READMEs | **verified** (registry metadata and README text) 2026-12-02; `gridstack`'s `rtl` option **unverified** | `registry.npmjs.org/<package>`; not used (D19: own implementation) |

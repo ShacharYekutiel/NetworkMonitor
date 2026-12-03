@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6). Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -5338,3 +5338,416 @@ S1-03 → S1-05 → S1-06 → S1-10 → S1-14 → S1-Q1 → S1-Q2.
 the commit). B1 owns `api/infra_objects.py`; S1-13 adds one route to it (B1 informed). `infra/inventory/writer.py` is
 B2's; S1-11 adds one call into B1's pure module. `api/infra_vsphere.py` is shared by route group (privileges and
 hosts: B2; conditions and GET: B1; rules: B2) — each task appends its routes in its own block.
+
+### IT.7 [infra-S2] NetApp ONTAP
+
+Tag **[infra-S2]**. Design: infra-monitoring.md § 2.5, § 3.4–3.7, § 4.2–4.9, § 4.4 (`rest_get`), § 4.7 (NetApp row),
+§ 4.7.2, § 7.1, § 8, § 9.4, § 10.1 (row S2), § 11 / § 12 (NetApp rows), the decisions D1–D20 and the S1 decisions
+4, 6 and 7 (owner, 2026-12-03), which S2 applies unchanged to ONTAP. Data model: data-model.md § [infra-S2]; API:
+api.md § [infra-S2]. Work breakdown: `docs/dev/infra-s2-plan.md`; the product questions S2 leaves to the owner:
+`docs/dev/infra-pending-owner.md` (S2 is built behind the provisional defaults stated there; each is reversible
+without a migration).
+
+**Feature toggle:** the existing area toggle **`infra_storage`** (`feature_infra_storage_enabled`, OFF by default,
+also after an upgrade; F0 § 9.1). OFF = exactly today: no `storage_api` collection, no privilege check, no vendor
+event written; stored sets, sources and cursors are **kept** and shown stale where shown at all; every [infra-S2]
+endpoint answers `409 feature_disabled` (`details: [{"feature": "infra_storage"}]`); `netapp_ontap` is not listed,
+suggested or bindable (the F0 rule for a template whose `requires.feature` is OFF). A test proves it (S2-Q2,
+`test_infra_off.py` entries). S1 chose the same pattern with `infra_virtualization`.
+
+**What S2 reuses, and what it adds.** S2 is "one template plus one kind" on top of F0 / S1, as design § 4.1 intended.
+Nothing below is a parallel mechanism:
+
+| Machinery (where it was built) | S2 use |
+|---|---|
+| F0 collector interface, runtime, batch writer, back-off, collection-status sensor | unchanged; source `storage_api`, sensor type `storage_api` (both registered since F0) |
+| F0 `http_get` session pattern + `infra/kinds/tlspin.py` (verify / CA / **pin checked after the handshake, before any byte**) + `util.egress` guard, redirects off | `rest_get`'s session is the same construction (`tlspin.client(..., follow_redirects=False, trust_env=False)`); no new TLS code |
+| F0 `node_credentials` + connection-profile kinds (as `http_api`, S1 `vsphere`) | new node kind **`storage_api`**, same shape and TLS rules as `vsphere` (below) |
+| F0 schema-2 loader: variants by version, version probe, params, sets, rollups, views, dashboards | `netmon.templates.library/netapp/netapp_ontap.yaml`; three small additive loader keys (IT.7.7) |
+| S1 support phases (S1 decisions 6 / 7) and the daily support pass | ONTAP support phases per release; one additive phase name `full` (NetApp's own term), counted |
+| F0 instance sets + views engine + rollups (`infra_instances`) | the whole ONTAP inventory (IT.7.5) |
+| S1-15 forecast `forecast_days` (`infra/sets/forecast.py`) | `days_to_full` on aggregates and volumes — template only, no code |
+| S1 privilege check / block / accept / withdraw (`infra_vsphere_sources`, `inventory/sources.py`) | the decision logic moves into one pure shared module and gains an ONTAP reader (IT.7.6); S1 behaviour and tests unchanged |
+| S1 service-device model (`infra_kind = service`, warning marks `infra_warnings`) | the ONTAP cluster is a service device bound at its cluster-management address |
+| F0 `ResolvedQuery.cursor` / `QueryResult.cursor` (in the interface since F0, never stored) | stored now (`infra_query_cursors`), used by EMS; S3's `event_log` reuses it |
+
+Shared with the network line (each additive, named in its task, flagged in the commit for the network architect):
+
+| Shared piece | What S2 changes | Guard |
+|---|---|---|
+| `events_kind_check`, event list filters | append-only kind `infra_vendor_event` | QA OFF golden; event-list tests unchanged |
+| `services/conn_profiles.py` `NODE_KINDS` | one entry `storage_api` | profile tests unchanged |
+| `services/settings.py` | append-only keys (data-model § [infra-S2] Settings keys) | OFF golden `NEW_SETTINGS` |
+| `GET /api/tree` / `Device.infra_warnings` | the ONTAP cluster device can carry the S1 marks | network devices byte-identical (S1 test extended) |
+
+#### IT.7.1 Package layout
+
+```
+netmon/infra/kinds/rest_get.py      kind registry entry: field schema (pure), describe, grant_text, executor, RestSession
+netmon/infra/kinds/rest_login.py    login styles (S2: `basic` only) — the one place a new style is added later (§ 4.4.1)
+netmon/infra/rest/                  collector code (no database: tests/test_infra_import_rules.py covers it)
+  __init__.py
+  paging.py                         pure: next-link validation, page planning, row cap, cursor value
+  convert.py                        pure: field conversions (duration_s, pct_of, scale, present, join)
+  ontap_privileges.py               pure: account / role documents → PrivilegeReport (read set, excess list, digest)
+                                    + the call plan (which GETs the check sends)
+  conntest.py                       the `storage_api` connection test (steps connect, tls, auth, about, privileges)
+netmon/infra/privileges/state.py    pure, shared S1 / S2: block decision, subset rule, digest compare, warning marks
+netmon/infra/storage/               database side
+  sources.py                        `infra_storage_sources` rows, apply_report (via privileges/state.py), StorageSource out
+  bind.py                           the bind preview `storage` block and the apply body
+  events.py                         vendor events → `infra_vendor_event` rows (cap, summary, redaction)
+netmon/api/infra_storage.py, netmon/schemas/infra_storage.py
+netmon/templates/library/netapp/netapp_ontap.yaml
+tests/sim/ontap/                    the ONTAP REST mock server and recorded responses (IT.7.10)
+```
+
+No new Python package: httpx, the standard library and the F0 modules cover everything (design D2: agentless, free
+libraries only; NetApp's own `netapp-ontap` client library is **not** used — it would add a dependency for what is a
+handful of GETs, and it follows redirects and builds URLs itself, which the egress and redirect rules forbid).
+
+#### IT.7.2 Kind `rest_get` (R1, user-authorable; vendor-neutral)
+
+A GET of a vendor REST API on the **bound device's own host** (the template never names a host), with the login style
+of the device's `storage_api` credential. Typed fields only; our code builds the URL and the query string.
+
+| Field | Type | Rules |
+|---|---|---|
+| `path` | string | starts with `/`, ≤ 512, the `http_get` path grammar (segments may be `{param: key}`, percent-encoded as one segment); **path deny-list** below |
+| `query` | map name → value | ≤ 20; name `^[a-z_][a-z0-9_.]{0,63}$`; value: string ≤ 256, integer, boolean, list of strings (joined with the `list_separator`, default `\|` — ONTAP's OR), or `{param: key}`; the names the kind manages itself (`fields`, `max_records`, `return_records`, `return_timeout`, `order_by` and the paging / cursor parameter names of this query) → `query parameter X is set by the kind` |
+| `select` | list of field paths | 1–64, each `^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,7}$`; sent as `select_param` (default `fields`) joined with `,`; **no wildcards** (`*`, `**`: expensive on the target and they would read fields nobody reviewed); every path deny-checked |
+| `rows` | JSON pointer \| null | the list of records (ONTAP: `/records`); null = one row from the document |
+| `extract` | list | 1–32 `{field, json_pointer, convert?}` (no regex: REST answers are JSON); `convert` ∈ `duration_s` (ISO 8601 duration `P…T…` → seconds), `scale: <number>` (e.g. 0.001 for µs → ms), `present` (true when the pointer resolves to a non-null value), `join` (a list of scalars → `,`-joined ≤ 16 items, as S1), `first` (first element of a list), `pct_of: {whole: <pointer>}` (100 × value / whole, null when whole ≤ 0) |
+| `paging` | `none` \| `{style: next_link, link: <pointer>, page_size_param?: name}` | ONTAP: `{style: next_link, link: /_links/next/href, page_size_param: max_records}` |
+| `cursor` | `{param: name, field: <row field>, op: ">" , format: iso8601}` \| null | a "since" cursor (EMS): the request carries `param=<op><last value>`; the first collection (or a lost cursor) uses now − `infra_rest_cursor_lookback_s` |
+| `server_timeout_param` | name \| null | ONTAP: `return_timeout`; the value sent is `min(timeout_s, infra_rest_server_timeout_s)` |
+| `login` | `basic` | the login style (`rest_login.py`); S2 knows only `basic` (`unknown login style: X`) |
+| `expect_status` | list | default `[200]` |
+
+**Run time (normative).**
+- URL = `https://<device host>:<credential port, default 443><path>?<query>&<select_param>=<select>&<page size>`;
+  **HTTPS only** (no `scheme` field: Basic credentials are never sent in clear text). Egress guard on every connect
+  (`util.egress`, the checked address pinned), `follow_redirects=False` — a 3xx is `error` "HTTP 30x: redirect not
+  followed" (as `http_get`).
+- **TLS** exactly as S1 / `http_get` (`tlspin`): verify with the system store + `ca_pem`, or `verify_tls: false` only
+  with `pinned_sha256`; the pin is compared right after the handshake, **before any HTTP byte**, so a credential is
+  never sent to an unpinned server (test: the mock's request log stays empty on a wrong pin).
+- **Login `basic`:** HTTP Basic on every request of the session's keep-alive connection (httpx `BasicAuth`); no
+  session token, no login or logout call (nothing to leak or leave open on the target). `401` → `denied` +
+  `auth_failed` (F0 back-off: two failures pause the pair, so a changed password never locks the account); `403` →
+  `denied` with the query's grant text. Whether ONTAP accepts Basic on every release is **unverified** in the
+  register (design § 12); the mock and the 9.12 stop settle it.
+- **Paging (`next_link`):** page size = `infra_rest_page_size` (sent as `page_size_param`). The next link is followed
+  only when it is a **relative** reference whose path equals the request's path (`/api/storage/volumes?...`); any
+  scheme, host, `//`, different path or a link longer than 2 048 characters → `error` "next link leaves the queried
+  path" (the target cannot steer a request anywhere else). Pages stop at `infra_query_max_rows` rows → `truncated`
+  (the F0 rule: visible on the set, nothing marked missing). Each page is capped at `infra_response_max_bytes`
+  (`error` "response larger than N bytes" — never a silently short list). A page loop that repeats a link already
+  followed → `error` "paging loop".
+- **Empty or short pages are not proof of absence.** ONTAP may end a page early when `return_timeout` passes (a
+  NetApp knowledge-base issue reports a timed-out page with zero records and no next link — read 2026-12-03 from the
+  KB's public summary only). The F0 sync rule already treats "zero rows where rows were stored" as a collection
+  failure, never as "all missing"; in addition the executor marks the result `truncated` when the last page's
+  `num_records` is 0 but an earlier page of the same collection had records.
+- **Cursor:** the result's `cursor` = `{"value": <max field value of the rows>}`; the writer stores it (data-model
+  § `infra_query_cursors`) and the runtime puts it into the next `ResolvedQuery.cursor`. A failed or truncated
+  collection does not advance it (the same events are read again rather than lost).
+- **Deny-lists** (code, `netmon.infra.denylist.REST_PATHS` / `REST_FIELDS`, applied at load and again to the
+  returned records, case-insensitive): paths under `/api/security/`, `/api/private/` (the CLI pass-through) and any
+  path segment containing `password`, `secret`, `key-manager`, `key_manager`, `token` or `credential` (`path X is on the
+  deny-list`); field segments containing `password`, `passphrase`, `secret`, `token`, `private_key`, `community`,
+  `key` (allow-list: `key_id`) (`field X is on the deny-list`). At run time denied keys are dropped from every record
+  before extraction. The privilege check (IT.7.6) reads two `/api/security/` paths — that is **code**, not a template
+  query, and its answers are reduced to role names and privilege entries before they leave the collector.
+- Cells ≤ 1 KiB (F0); untrusted text is never rendered as HTML (F0 views rule).
+- `grant_text`: "Read-only access (role `readonly`, or a custom role with `readonly` access) to GET <path> for the
+  account of the device's storage API credential (storage_api)" (en / he).
+- `describe`: `REST GET /api/storage/volumes (name, state, space.size …; paged)`.
+
+`QueryKindInfo` lists `rest_get` with its field help (`installed: true` always: no package needed).
+
+#### IT.7.3 Credential kind `storage_api` and the session
+
+`{"auth": "basic", "username": str (1–256), "password": secret, "port": 1–65535 (default 443), "verify_tls": true,
+"ca_pem": str | null, "pinned_sha256": str | null}` — registered in `NODE_KINDS` exactly like `vsphere` (profiles,
+node credentials, inherit / manual / profile, sealing, write-only, rekey, "copy into manual", usage counts). `auth`
+has one value in S2; `token` (other vendors) is a later additive value. **Deviation from the F0 note** "S2's
+`rest_get` login style `basic` uses `http_api`": a separate kind keeps the storage account apart from any
+`http_api` credential the same device may use for web checks, carries the privilege report in its connection test,
+and matches design § 3.7's `storage_api`. No credential resolved → `error_step: auth`, `error_class:
+no_credentials` ("No storage API credentials"), no back-off.
+
+`RestSession` (in `rest_get.py`): one httpx client per (device, `storage_api`) from the F0 session pool,
+`infra_sessions_per_target` (default 1) concurrent requests per array — the array is never hammered; closed on
+unbind, credential change, feature OFF and shutdown. `prepare_job(queries, ctx)` (the S1 hook) runs the privilege
+check when due (IT.7.6) before the job's queries.
+
+#### IT.7.4 What is read from ONTAP (template `netapp_ontap`; every path and field **unverified per release** until S2-Q0 fixtures and the 9.12 stop)
+
+ONTAP REST exists from 9.6 (design § 4.7.2, verified by NetApp's per-version REST documentation sites). Paths and
+fields below are from the team's recollection of the ONTAP REST reference; docs.netapp.com answers HTTP 403 from this
+machine, so they are **unverified**; every one is exercised by S2-Q0's recorded responses and confirmed at the owner's
+stop (S2-Q3). Risky fields sit in **separate small queries**, so a field one release refuses makes only that query
+`not_present` ("not supported on this version", F0) and never breaks the main inventory.
+
+| Query id | Path (paged where a list) | `select` (headline) | Becomes |
+|---|---|---|---|
+| `about` | `/api/cluster` | `name`, `uuid`, `version.full`, `version.generation`, `version.major`, `version.minor` | version probe: `field: version_full`, `parse: {regex: …}` `NetApp Release (\d+\.\d+(?:\.\d+)?)` (gives `9.8`, `9.12.1`); facts `cluster_uuid`, `cluster_name` → `infra_storage_sources` |
+| `nodes` | `/api/cluster/nodes` | `name`, `uuid`, `state`, `model`, `serial_number`, `uptime`, `ha.enabled`, `ha.partners.name` (`join`), `ha.takeover.state`, `ha.giveback.state` | set `nodes`, a sensor per node |
+| `takeover_check` | `/api/cluster/nodes` | `name`, `ha.takeover_check.takeover_possible` (release of appearance unknown) | attributes of `nodes` via a view lookup; rollup `takeover_not_possible` |
+| `node_health` | `/api/cluster/nodes` | `name`, `controller.over_temperature`, `controller.failed_fan.count`, `controller.failed_power_supply.count` | rollups `nodes_hardware` (fans / PSUs / temperature) |
+| `aggregates` | `/api/storage/aggregates` | `name`, `uuid`, `state`, `node.name`, `space.block_storage.size`, `.used`, `.available` (+ `metric.*` in the `>=9.10.1` variant, decision 4 of the owner list) | set `aggregates`, a sensor per aggregate (state, `used_pct` 80 / 90 %, `free`, `days_to_full`) |
+| `volumes` | `/api/storage/volumes` | `name`, `uuid`, `svm.name`, `state`, `type`, `style`, `is_svm_root`, `space.size`, `space.used`, `space.available`, `aggregates.name` (`join`), `snapmirror.is_protected` (+ `metric.*` as aggregates) | set `volumes`: sensor per data volume by the auto-add rules (owner list decision 1), state, `used_pct` 85 / 95 %, `free`, `days_to_full`; attribute `used_pct` (`pct_of`) on **every** row so rollups cover volumes without a sensor |
+| `luns` | `/api/storage/luns` | `name`, `uuid`, `svm.name`, `location.volume.name`, `space.size`, `space.used`, `status.state`, `status.mapped`, `status.read_only`, `os_type`, `serial_number` | set `luns`: sensor per **mapped** LUN (state) |
+| `disks` | `/api/storage/disks` | `name`, `state`, `container_type`, `node.name`, `type`, `class`, `model`, `serial_number`, `shelf.uid`, `bay`, `usable_size` | set `disks` attributes-only; rollups `disks_broken` (down ≥ 1), `disks_spare` (warning at 0), `disks_reconstructing`, `disks_unassigned` |
+| `svms` | `/api/svm/svms` | `name`, `uuid`, `state`, `subtype` | set `svms` attributes-only; rollup `svms_not_running` (excluding `subtype = dp_destination`, stopped by design in SVM DR) |
+| `ports` | `/api/network/ethernet/ports` | `name`, `uuid`, `node.name`, `state`, `enabled`, `type`, `speed`, `mtu`, `broadcast_domain.name` (and `present` → `in_domain`) | set `ports` attributes-only; rollup `ports_down` (enabled, in a broadcast domain, state down) |
+| `lifs` | `/api/network/ip/interfaces` | `name`, `uuid`, `svm.name`, `state`, `enabled`, `ip.address`, `location.is_home`, `location.home_node.name`, `location.node.name`, `location.port.name` | set `lifs` attributes-only; rollups `lifs_down` (down ≥ 1), `lifs_not_home` (warning ≥ 1); `ip.address` an address column |
+| `snapmirror` | `/api/snapmirror/relationships` (query `list_destinations_only: true` — **unverified** name) | `uuid`, `source.path`, `destination.path`, `state`, `healthy`, `unhealthy_reason` (`first` → message), `lag_time` (`duration_s`), `transfer.state`, `policy.name`, `policy.type` | set `snapmirror`, a sensor per relationship (healthy, state, `lag_s` with thresholds from params `lag_warning_h` 24 / `lag_down_h` 48) |
+| `ems` | `/api/support/ems/events` (query `message.severity: [emergency, alert, error]`, cursor on `time`) | `index`, `time`, `node.name`, `message.name`, `message.severity`, `log_message` | sensor `ems` (counts per collection) + vendor events (IT.7.9) |
+| `cluster_perf` | `/api/cluster` (`>=9.10.1` variant only) | `metric.iops.total`, `metric.latency.total` (`scale: 0.001`, µs → ms, **unverified** unit), `metric.throughput.total`, `metric.status` | sensor `performance` (no thresholds by default; owner list decision 4) |
+
+Intervals: `about` 3600 s (the F0 probe also runs daily and after "not found" failures), `nodes` / `takeover_check` /
+`node_health` / `ems` / `cluster_perf` 60 s, `ports` / `lifs` 120 s, capacity and inventory sets 300 s. Every query has
+`timeout_s` 60; the job deadline bounds the whole job. Load on the array: with 5 000 volumes and the default page size
+(1 000), the volumes query is 5 GETs every 5 minutes.
+
+**Account scope.** A cluster-scoped account reads everything above. An **SVM-scoped** account (bound at an SVM
+management LIF) reads only SVM-level paths (volumes, LUNs, LIFs, SnapMirror of that SVM); cluster paths answer `403`
+or empty, so those queries are `denied` per query and the bind preview says "SVM account: nodes, aggregates, disks
+and ports are not visible" — a partial binding, never a failing one. `infra_storage_sources.account_scope` records it.
+
+#### IT.7.5 Inventory: instance sets carry the ONTAP inventory; `infra_objects` / `infra_relations` are not written in S2
+
+**Decision (architect, technical).** The ONTAP inventory is held in the **F0 instance sets** of the binding, not in
+S1's `infra_objects`:
+- instance sets already give everything the NetApp row of design § 4.7 asks for: stable keys, attributes refreshed at
+  every collection (one batched statement), per-instance sensors by auto-add rules with a cap, rollups over **all**
+  rows (also those without a sensor), views with server-side sort / filter / paging, `track: event`, and the D17 rule
+  "disappearance is shown and alerted per policy, never silently removed" (`missing_policy`) — which D17 names for
+  NetApp volumes explicitly;
+- `infra_objects` exists for **code-built** inventories (the vSphere mirror's `InventoryDelta`) whose objects are
+  promoted to devices and linked by relations (VMs, hosts). Nothing in ONTAP is promoted to a device in S2 (owner list
+  decision 6: nodes stay rows), so writing the same rows twice would only add a second store, a second retention and a
+  second change-event path for the same facts;
+- no new mechanism is needed: the template is data.
+
+**Mapping** (key = the ONTAP `uuid` where the object has one, else the name path; label = what an operator calls it):
+
+| ONTAP object | Set | key | label | Sensor per instance | Relations |
+|---|---|---|---|---|---|
+| node | `nodes` | `uuid` | `name` | yes (all) | none in S2 (with owner decision 6 = "devices": `member_of` node device → cluster device, the S1 shape) |
+| aggregate (local tier) | `aggregates` | `uuid` | `name` | yes (all) | — |
+| volume | `volumes` | `uuid` | `svm.name:name` | by rule (decision 1) | — |
+| LUN | `luns` | `uuid` | `name` (the path) | mapped LUNs | — |
+| disk | `disks` | `name` | `name` | no (rollups) | — |
+| SVM | `svms` | `uuid` | `name` | no (rollup) | — |
+| Ethernet port | `ports` | `uuid` | `node.name:name` | no (rollup) | — |
+| IP interface (LIF) | `lifs` | `uuid` | `svm.name:name` | no (rollups) | — |
+| SnapMirror relationship | `snapmirror` | `uuid` | `destination.path` | yes (all) | — |
+
+The relation design § 3.5 names for storage, `backed_by` (vSphere datastore → ONTAP volume / LUN), cannot be stored in
+`infra_relations` as contracted (`from_device_id` is a device; a datastore is an object) and is **not part of S2's
+acceptance**. Its later form is a view **lookup across bindings** (datastore `url` = NFS `<LIF address>:<junction
+path>` ↔ volume; VMFS LUN NAA id ↔ LUN `serial_number`), task S2-15 (stretch, after QA green), no table change.
+
+**Two additive loader keys for sets** (F0 file format, schema 2; IT.7.7): `purge_missing` (rows of a set **without a
+sensor** that have been missing longer than `infra_inventory_removed_retention_days` are deleted by the sync — the S1
+retention rule for removed VMs applied to sets that opt in; volumes, LUNs, LIFs and SnapMirror relationships churn,
+and F0's "missing rows are never deleted" would grow without bound there; rows with a sensor follow `missing_policy`
+and stay until the user decides) and the kind-level `pct_of` conversion that gives every volume row a `used_pct`.
+
+#### IT.7.6 Least-privilege check (S1 decision 4 applied to ONTAP) and the shared privilege state
+
+**Rule (the S1 decision, mirrored):** the connection test, the bind preview, the first connect of a session and then
+every `infra_storage_privilege_check_interval_s` read the account's role; an account that can **change** the system
+blocks collection (protection `infra_storage_block_excess_privileges`, ON) until an admin accepts the risk for that
+cluster ("I accept the risk", audited, a permanent warning mark on the cluster device, withdrawable); where the role
+cannot be read the behaviour is warning-only (`unknown`) and the owner is told.
+
+**The check (code, `infra/rest/ontap_privileges.py`; calls through the session, R1 GETs only):**
+1. `GET /api/security/accounts?name=<username>&fields=owner,role,applications,locked` — the record whose `owner` is
+   the cluster (cluster account) or the bound SVM (SVM account). `403` / not found → `unknown`, method `none`.
+2. Role names: the account's `role.name` and, where a release reports roles per application, every
+   `applications[].role` (both shapes accepted; **unverified** which releases use which).
+3. Predefined roles: **read set** `readonly`, `vsadmin-readonly`, `none` → nothing beyond read; every other
+   predefined role (`admin`, `backup`, `autosupport`, `vsadmin`, `vsadmin-volume`, `vsadmin-protocol`,
+   `vsadmin-backup`, `vsadmin-snaplock`, …) → one excess entry `role <name> (predefined)`. Predefined roles cannot be
+   modified (verified, design § 12), so the name is enough.
+4. A custom role: `GET /api/security/roles/<owner uuid>/<role>?fields=privileges` → every privilege whose `access` is
+   not `readonly` / `none` is an excess entry `role <name>: <path> <access>` (paths are REST paths or CLI command
+   directories; `query` restrictions are shown, not interpreted). `403` → `unknown`.
+5. `digest` = SHA-256 of the sorted entries (newline-joined), method `ontap_role`; `privileges_excess` as S1's shape
+   (`[{privilege: <entry>, entities: [<application names>], more: 0}]`).
+6. **Broad read** (owner list decision 5): with the predefined `readonly` role the account can also read the cluster's
+   security configuration (accounts, roles, certificates). That is not a change right and does **not** block; the
+   report carries `notes: ["broad_read"]` and the UI shows an information line with the custom-role recipe.
+7. Locked account, expired password: an `auth` failure, not a privilege state.
+
+**Shared state (`infra/privileges/state.py`, pure; S2-07).** The decision logic of S1's `inventory/sources.py`
+(`blocked` when `excess` and not accepted and the protection ON; subset keeps the acceptance with a recomputed digest;
+a new excess set blocks again; withdraw blocks at once; warning marks `excess_privileges` / `excess_privileges_accepted`
+/ `privileges_unknown`) moves into this module, parameterised by a small `PrivilegeSource` record (table name, source,
+protection key, audit prefix). S1 calls it unchanged in behaviour — S1's privilege tests (`test_infra_vsphere_privileges.py`)
+run unmodified as the refactor's proof. The runtime's "blocked → check-only job" branch (S1-09) is keyed by source:
+for `storage_api` a blocked job runs only the privilege GETs. Tree / device marks read both source tables (one `UNION
+ALL`, the S1 statement count kept).
+
+#### IT.7.7 Template `netapp_ontap` (`templates/library/netapp/netapp_ontap.yaml`)
+
+`schema: 2`, `vendor: netapp`, `requires: {source: storage_api, feature: infra_storage}`, `applies_to: {infra_kind:
+[service]}` (the cluster-management address; design § 4.2), `verified: false` (true only for what the 9.12 stop
+passes, and only for 9.12), `version_probe: {query: about, field: version_full, parse: {regex: 'NetApp Release
+(\d+\.\d+(?:\.\d+)?)'}}` (F0's one-group regex form; the `>=9.10.1` variant is listed before `>=9.6`, first match wins), `coverage_date: 2026-12-03`.
+
+**Support phases (product rule (b), S1 decisions 6 / 7).** Source: NetApp knowledge-base article "What are the ONTAP
+Software Version Support dates" (`kb.netapp.com`, read 2026-12-03 — the **vendor's** table of end of full / limited /
+self-service support; read through a page summariser, so S2-08 re-reads it and F0-14 signs it off). It agrees with the
+secondary source (endoflife.date, whose dates are the end of **full** support — so revision 2.1's question "which
+stage do these dates end?" is answered: full support). NetApp's policy as stated there: full support 3 years, then
+limited support, then self-service; limited support counts (S1 decision 6), self-service does not (S1 decision 7).
+New counted phase name **`full`** (NetApp's term; additive to the S1 list, counted — one constant line and one loader
+list entry, S2-03). `coverage_note`: "Dates from NetApp's support-dates knowledge-base article, read 2026-12-03;
+re-checked at every template version".
+
+| Range | full ends | limited ends (last counted) | self_service ends (not counted) | Status on 2026-12-03 |
+|---|---|---|---|---|
+| `>=9.19.1,<9.20` | 2029-07-31 | 2031-07-31 | 2034-07-31 | supported |
+| `>=9.18.1,<9.19` | 2029-01-31 | 2031-01-31 | 2034-01-31 | supported |
+| `>=9.17.1,<9.18` | 2028-09-30 | 2030-09-30 | 2033-09-30 | supported |
+| `>=9.16.1,<9.17` | 2028-02-26 | 2030-01-31 | 2033-01-31 | supported |
+| `>=9.15.1,<9.16` | 2027-07-31 | 2029-07-31 | 2032-07-31 | supported |
+| `>=9.14.1,<9.15` | 2027-01-31 | 2029-01-31 | 2032-01-31 | supported |
+| `>=9.13.1,<9.14` | 2026-06-30 | 2028-06-30 | 2031-06-30 | supported (limited) |
+| `>=9.12.1,<9.13` | 2026-02-28 | 2028-02-28 | 2031-02-28 | supported (limited) — the owner's test system |
+| `>=9.11.1,<9.12` | 2025-07-31 | 2027-07-31 | 2030-07-31 | supported (limited) |
+| `>=9.10.1,<9.11` | 2025-01-31 | 2027-01-31 | 2030-01-31 | supported (limited) **until 2027-01-31**, then best effort by date |
+| `>=9.9.1,<9.10` | 2024-06-30 | 2026-06-30 | 2029-06-30 | best effort (self-service only) |
+| `>=9.8,<9.9` | 2023-12-31 | 2025-12-31 | 2028-12-31 | best effort |
+| `>=9.7,<9.8`, `>=9.6,<9.7` | 2023-07-31 / 2022-06-30 | 2025-07-31 / 2024-06-30 | 2028-07-31 / 2027-06-30 | best effort |
+
+`best_effort_below: "9.6"` (below 9.6 there is no REST API: the connection test says "ONTAP REST is available from
+9.6; this system cannot be read with NetworkMonitor" — not covered, never a failure of other bindings). A release newer
+than 9.19.1 is `newer` (partial, F0). The table above replaces revision 2.1's provisional "9.14.1 onward"
+(infra-monitoring.md § 4.7.2 is updated): **9.10.1 to 9.19.1 are vendor-supported today.**
+
+**Variants.** Two families: `>=9.10.1` (every supported release; adds the `metric.*` fields) and `>=9.6` (best
+effort; the same paths without `metric.*`). `takeover_check` and `node_health` have one variant each and rely on the
+per-query `not_present` path. Each variant `verified: false`; S2-08's commit lists which fields it checked in which
+recorded release.
+
+**Sets, sensors, rollups (headline; thresholds per design § 4.7, all channel thresholds user-adjustable):**
+- `nodes` sensor: `state` (`up` → up; `down`, `taken_over` → down; `booting`, `waiting_for_giveback`, `degraded`,
+  `unknown` → warning; default warning), `takeover_state`, `giveback_state` value maps (failed → down), `uptime`
+  (no threshold); `availability: true` on the cluster-level `cluster` sensor (below).
+- `aggregates` sensor: `state` (online up; offline, failed → down; others warning), `used_pct` (`pct_used` over
+  `size` / `available`) 80 / 90, `free` bytes, `days_to_full` (`forecast_days`, total `size`, free `available`;
+  S1-15 contract unchanged), perf channels (decision 4).
+- `volumes` sensor: `state` (online up; offline down; restricted, mixed → warning), `used_pct` 85 / 95, `free`,
+  `days_to_full`; `auto_add`: `type equals rw` AND `is_svm_root equals false` (provisional default of decision 1);
+  `max: 500` (clamped to `infra_set_max_instances`; more volumes → rows without sensors, `capped` with one warning,
+  rollups still cover them); `missing_policy: warning` (provisional default of decision 2); `purge_missing: true`.
+- `luns` sensor: `state` (online up, offline down, `nvfail` / `space_error` → down, others warning); `auto_add`
+  `mapped equals true`; `missing_policy: warning`; `purge_missing: true`.
+- `snapmirror` sensor: `healthy` (false → down), `state` (`snapmirrored`, `in_sync` up; `broken_off`, `paused`,
+  `uninitialized` → warning), `lag_s` (params `lag_warning_h` 24, `lag_down_h` 48); `missing_policy: warning`;
+  `purge_missing: true`.
+- Scalar sensors: `cluster` (from `about`; reachable / version; `availability: true`), `ems` (IT.7.9), `performance`
+  (decision 4).
+- Rollups: `volumes_full` (count of rows with `used_pct` ≥ 85 warning / ≥ 95 down — covers volumes without a sensor),
+  `aggregates_full`, `takeover_not_possible`, `nodes_hardware`, `disks_broken`, `disks_spare`, `disks_reconstructing`,
+  `disks_unassigned`, `svms_not_running`, `ports_down`, `lifs_down`, `lifs_not_home`, `snapmirror_unhealthy`
+  (each status text lists ≤ 10 labels, F0).
+- Views: `nodes` (with `lookup` into `takeover_check`), `aggregates`, `volumes` (sorted by `used_pct` desc), `luns`,
+  `disks`, `svms`, `ports`, `lifs`, `snapmirror` (sorted by lag desc).
+
+**Loader additions (schema 2, additive; S2-03):** phase name `full` (counted); `instance_sets[].purge_missing: bool`
+(default false — every existing template's digest unchanged, F0 identity); the `rest_get` field schema; the query key
+`events` (IT.7.9). Nothing else in the format changes.
+
+#### IT.7.8 "NetApp cluster" dashboard (template `dashboards[]`, D1 definition; D16: copied, never live-linked)
+
+Variable `cluster` of type `binding` (`netapp_ontap`). Row 1: `value` widgets — nodes not up, takeover not possible,
+broken disks, SnapMirror unhealthy, EMS critical in the last collection. Row 2: `table` over `aggregates` (used %,
+days to full, cell status) and `table` over `volumes` (top by used %, status-sorted). Row 3: `table` over `snapmirror`
+(lag) and over `lifs` (not home first). Row 4 (decision 4): cluster IOPS / latency / throughput charts over the
+`performance` sensor. Phone order: values, aggregates, volumes, SnapMirror, LIFs. No `top_n` widget (selectors only,
+as S1 found). He / en titles.
+
+#### IT.7.9 EMS events: counted in a sensor, written as vendor events
+
+- Query `ems` (cursor on `time`, IT.7.2) returns only events newer than the stored cursor, filtered on the array by
+  severity. The sensor `ems` has channels `critical` (`count_where` severity in emergency / alert; down ≥ 1) and
+  `errors` (severity error; warning ≥ 1), counted over **this collection's** new events, and a status text with the
+  last ≤ 10 message names and nodes. Message names on the binding's `ems_exclude` param (default list: owner list
+  decision 3) are not counted (they duplicate NetworkMonitor's own sensors) but are still written as events.
+- Schema-2 query key **`events`** (additive, any row-returning kind; F0 loader, S2-03):
+  `{time: <row field>, level: <row field>, level_map: {<vendor value>: info | warning | critical}, name: <row field>,
+  text: <row field>, subject: <row field>?}`. The writer (`infra/storage/events.py`, S2-06) writes one
+  `infra_vendor_event` per new row: `device_id` = the cluster device, `message` = `EMS <level> <name> on <subject>:
+  <text>` (≤ 300 characters, control characters stripped, passed through the secret-pattern redaction before it is
+  stored), `new_status` from `level_map`, severity resolved by the existing [severity] rules. At most
+  `infra_vendor_events_max_per_poll` per collection; the rest is **counted** in one summary event ("EMS: 340 more
+  events in this collection, not stored individually — see the array's event log") — never a silent drop.
+- Duplicate safety: the cursor value is the newest `time` seen; the request uses `>` that value. Events with the same
+  second as the cursor that arrive later are missed — documented; ONTAP's per-node `index` would be exact but is per
+  node (open question IT.7.13-3).
+
+#### IT.7.10 Simulator strategy: an ONTAP REST mock (`tests/sim/ontap/`)
+
+No NetApp simulator can run here (ONTAP Simulate is a licensed VM image); design § 10.1 already chose "recorded ONTAP
+REST responses per version (9.8, 9.12, latest), static mock server". S2-Q0 builds it with the **standard library only**:
+- `server.py`: HTTPS on a free port with the test CA (`tests/sim` test certificates), Basic authentication against a
+  fixture user list, routes `GET` only (any other method → 405 and a log line), `fields` honoured (records reduced to
+  the requested fields; an unknown field → ONTAP-style `400` with an error body), `max_records` + `_links.next.href`
+  paging, the severity / `time` filters EMS needs, `return_timeout` quirk (a configurable empty last page), and a
+  request log the tests read (asserts "no request after a pin mismatch", "no write method ever").
+- `fixtures/<release>/` for **9.8**, **9.12.1** and **9.19.1** (the newest release in NetApp's table today): a small
+  cluster (2 nodes, 4 aggregates, 40 volumes, 10 LUNs, 24 disks, 3 SVMs, ports, LIFs, 3 SnapMirror relationships, EMS
+  events) and a scale profile generated by a script (`gen_scale.py`: 5 000 volumes, 2 000 LUNs) for statement-count and
+  paging tests. **The fixtures are authored from NetApp's REST reference as remembered and marked synthetic** in their
+  `README.md`; responses recorded on the owner's 9.12.1 at the stop (S2-Q3, sanitised by S2-Q4's capture tool) replace
+  the 9.12.1 set.
+- Profiles: accounts `ro` (role `readonly`), `custom_ro` (custom role, readonly privileges), `admin` (excess),
+  `custom_rw` (one `read_create_modify` path), `svm_ro` (SVM-scoped), `no_role_read` (`403` on `/api/security/*`).
+- Faults: redirect (`302` to another host), next link to another host / path, oversized page, slow page, 401, 503.
+
+#### IT.7.11 Screens (frontend)
+
+- **`storage_api` credential form** (profile and node credentials) + connection test with steps, certificate pin
+  offer (only with verify off) and the privilege report (reuses S1-F5's parts; `components/infra/credentials/*`).
+- **Bind dialog `storage` block** (extends F0-F1 / S1-F2): about (cluster name, version, support badge), account scope
+  (SVM account → the partial-data line), privilege report with the explicit "I accept the risk" step, broad-read
+  information line, per-set counts with the cap line for volumes.
+- **ONTAP cluster device card** (server layout, `infra_kind = service`): version and support phase, privilege state
+  with accept / withdraw, counts, links to the views; the S1 warning marks in header and tree.
+- Event list: the `infra_vendor_event` kind label and filter option (shared page: one option, one i18n key).
+- Settings: the S2 Protections and Limits rows. Templates page: phase label "full support" / "תמיכה מלאה".
+- Everything else (views tab, dashboards, set settings, forecast text) is generic F0 / D1 / S1 UI — no S2 work.
+
+#### IT.7.12 Dependencies
+
+None. httpx (present), the standard library; the mock server is standard library only.
+
+#### IT.7.13 Open technical questions (not product questions)
+
+1. **Basic authentication on every supported release** (design § 12 "unverified") — mock first, then the 9.12 stop;
+   if a release needs a session login, a login style `ontap_session` is added in `rest_login.py` (design § 4.4.1:
+   a new login style is code).
+2. **Whether a `readonly` account may read `/api/security/accounts` and `/api/security/roles` for itself** — if not,
+   the state is `unknown` (warning only), as S1 decided for the vSphere equivalent.
+3. **EMS cursor exactness** — `time` with `>` may miss same-second events; ONTAP's `index` is per node. If the stop
+   shows the filter `index=>N` works per node, the cursor becomes `{node: index}` (cursor is a JSON document already).
+4. **Field availability per release** — `ha.takeover_check.takeover_possible`, `controller.*`, `metric.*`,
+   `space.*` semantics (does `space.size` exclude the snapshot reserve?), the name `list_destinations_only`, volume
+   listing of FlexGroup constituents and node root volumes. Separate queries keep a refusal local; fixtures + stop.
+5. **Latency unit** of `metric.latency.*` (µs assumed) — fixture + stop.
+6. **ASA r2 / unified "storage units"** systems (newer platforms may expose block storage differently) and Cloud
+   Volumes ONTAP — read best effort with the same paths; whatever does not answer is `not_present`.
+
+#### IT.7.14 Work breakdown
+
+The task list with owners, files and done criteria is `docs/dev/infra-s2-plan.md` (S2-M, S2-01 … S2-15, S2-F1 … F4,
+S2-Q0 … Q4, S2-AR). The migration is **`0033_infra_netapp`** (provisional, after `0032_infra_vmware`; renumbered with
+the chain at the next main merge). "Done (every task)" of IT.4 and the S1 additions apply: feature `infra_storage` OFF
+→ nothing new happens; backend tests in both DB modes; nothing under `netmon/infra/rest/` imports the database layer.

@@ -8032,3 +8032,173 @@ tables `infra_objects`, `infra_relations`, `infra_vsphere_sources`, `infra_inven
 `infra_object_change`, follow windows (`infra_follow IS NOT NULL`); sets `dependency_mode = 'none'` where it is
 `infra` (no suppression — the safe reading; the downgrade note says so) and `state = 'failed'` where it is `blocked`;
 then drops the tables / columns and restores the four CHECKs to their `0031` lists.
+
+# **[infra-S2]** NetApp ONTAP (infrastructure line, slice S2)
+
+Design: infra-monitoring.md § 2.5, § 3.4–3.7, § 4.4 (`rest_get`), § 4.7 (NetApp row), § 4.7.2, § 7.1, § 8, § 9.4,
+§ 10.1 (S2), § 11 / § 12, with S1 decisions 4, 6 and 7 applied to ONTAP. API: [api.md § [infra-S2]](api.md#infra-s2-netapp-ontap).
+Architecture and work breakdown: architecture.md § IT.7, `docs/dev/infra-s2-plan.md`. Migration `0033_infra_netapp`
+(provisional, below). Builds on [infra-F0] and [infra-S1]; nothing of either changes meaning, except the two
+additive, opt-in keys named below (`purge_missing`, phase `full`). Product defaults that wait for the owner are
+listed in `docs/dev/infra-pending-owner.md` (each reversible, no migration).
+
+**OFF is today.** Everything here is gated by the existing toggle **`feature_infra_storage_enabled`** (OFF by
+default, also after an upgrade). With it OFF: no `storage_api` collection, no privilege check, no cursor advanced, no
+vendor event written, no instance row purged; stored rows are **kept**; every [infra-S2] endpoint answers `409
+feature_disabled` (`details: [{"feature": "infra_storage"}]`). Upgrading changes no existing row (new tables empty,
+widened CHECK accepts every old value). Test: S2-Q2 (`test_infra_off.py` entries).
+
+**Unverified vendor facts** are marked **unverified**; "on the mock" means checked against the team's ONTAP REST mock
+(`tests/sim/ontap/`, synthetic fixtures), which is evidence about the mock, **not** about ONTAP.
+
+## [infra-S2] Credential kind `storage_api` (node table; design § 3.7)
+
+Registered in `conn_profiles.NODE_KINDS` exactly like `vsphere` (profiles, node credentials, inherit / manual /
+profile, sealing with owner `node_credential:<id>` / `conn_profile:<id>`, write-only, rekey, "copy into manual",
+usage counts):
+
+`{"auth": "basic", "username": str (1–256), "password": secret, "port": 1–65535 (default 443), "verify_tls": true,
+"ca_pem": str | null, "pinned_sha256": str | null}` — **TLS exactly as `http_api` / `vsphere`** (`tlspin`
+semantics): `verify_tls` default **true** (system trust store + `ca_pem`); `verify_tls: false` only together with
+`pinned_sha256` (64 lowercase hex), else `422`; a pin with `verify_tls: true` is checked as well; the pin is checked
+after the handshake and **before any HTTP byte**, so the password is never sent to an unpinned server (test). `auth`
+has the single value `basic` in S2 (an unknown value → `422`). No credential resolved → `error_step: auth`,
+`error_class: no_credentials` ("No storage API credentials"), no back-off; `401` → `auth_failed` (F0 back-off). This
+kind replaces the F0 note that `rest_get` would use `http_api` (architecture § IT.7.3).
+
+## [infra-S2] `infra_storage_sources` (one per `netapp_ontap` binding)
+
+The privilege state of S1's `infra_vsphere_sources`, for storage sources, plus the cluster facts.
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| vendor | text | NOT NULL — `netapp` in S2 (no CHECK: later vendors add values in code) |
+| cluster_uuid | varchar(64) | NULL — `/api/cluster` `uuid` |
+| cluster_name | varchar(256) | NULL |
+| account_scope | text | NULL `CHECK (account_scope IN ('cluster','svm'))` — NULL until the first check |
+| account_svm | varchar(256) | NULL — the SVM of an SVM-scoped account |
+| privilege_state | text | NOT NULL DEFAULT 'not_checked' `CHECK (privilege_state IN ('not_checked','read_only','excess','unknown'))` |
+| privileges_excess | jsonb | NOT NULL DEFAULT '[]' — `[{"privilege": "<entry>", "entities": [<application names> ≤ 5], "more": n}]`, sorted; an entry is `role <name> (predefined)` or `role <name>: <path> <access>` (≤ 2 000 entries) |
+| privilege_notes | jsonb | NOT NULL DEFAULT '[]' — informational codes that never block: `broad_read` (the predefined `readonly` role also reads the security configuration; owner list decision 5) |
+| privileges_digest | char(64) | NULL — SHA-256 of the sorted entries, newline-joined |
+| privileges_checked_at | timestamptz | NULL |
+| privilege_method | text | NULL — `ontap_role` \| `none` (no CHECK, validated in code) |
+| risk_accepted_digest | char(64) | NULL |
+| risk_accepted_at | timestamptz | NULL |
+| risk_accepted_by | integer | NULL FK `users.id` ON DELETE SET NULL |
+
+Created with the binding (in the bind transaction, as S1's source row after the S1 QA defect), deleted with it.
+
+**Privilege check and the block — S1 decision 4 applied to ONTAP** (the rule's text and every state, transition,
+off-switch and warning mark exactly as § [infra-S1] `infra_vsphere_sources`, with these differences):
+- **Read set** (code constant): predefined roles `readonly`, `vsadmin-readonly`, `none`; in a custom role the accesses
+  `readonly` and `none`. Everything else is an excess entry. The check sends only GETs:
+  `/api/security/accounts?name=<user>&fields=owner,role,applications,locked` and, for a custom role,
+  `/api/security/roles/<owner uuid>/<role>?fields=privileges` (architecture § IT.7.6). Whether a read-only account may
+  read them for itself is **unverified**; a `403` gives `unknown` (warning only, method `none`).
+- When: connection test, bind preview, first connect of a session, then every
+  `infra_storage_privilege_check_interval_s`.
+- Off switch: **`infra_storage_block_excess_privileges`** (protection, default **true**); OFF → `excess` is
+  warning-only (still checked, marked, audited).
+- Collection state while blocked: `infra_collection_state.state = 'blocked'`, `error_class = 'excess_privileges'`
+  (both exist since S1); the status sensor `down` "Collection blocked: the ONTAP account can change the system (N
+  rights beyond read) — accept the risk or use a read-only account"; only the privilege GETs are sent.
+- Warning marks on the cluster device: the S1 values `excess_privileges`, `excess_privileges_accepted`,
+  `privileges_unknown` (`Device.infra_warnings`, tree); read from both source tables.
+
+## [infra-S2] `infra_query_cursors` (the F0 `cursor` of a query, stored)
+
+F0 put `cursor` into `ResolvedQuery` / `QueryResult` but stored it nowhere. S2 stores it; S3's `event_log` reuses it.
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | FK `template_bindings.id` ON DELETE CASCADE |
+| query_id | varchar(32) | NOT NULL |
+| cursor | jsonb | NOT NULL — the kind's cursor document (`rest_get`: `{"value": "<ISO time>"}`), ≤ 1 KiB (larger → not stored, the query reads from its look-back again and the status text says so) |
+| updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+PK `(binding_id, query_id)`. Written by the batch writer in the result's transaction (one batched upsert per batch);
+only an `ok` and not `truncated` result advances it. Read by the runtime when it builds a job. A binding upgrade that
+removes the query leaves the row until the binding is deleted (harmless; purged with it). Never in an API answer,
+frame or export.
+
+## [infra-S2] Schema-2 additions (additive; F0 file format)
+
+- **`rest_get`** kind fields (source `storage_api`, R1, user-authorable): `{path, query?, select, rows?, extract,
+  paging?, cursor?, server_timeout_param?, select_param?, list_separator?, login: "basic", expect_status?}` — exact
+  grammar and messages in architecture § IT.7.2 (`path X is on the deny-list`, `field X is on the deny-list`, `query
+  parameter X is set by the kind`, `unknown login style: X`, `invalid value: …`).
+- **`instance_sets[].purge_missing: bool`** (default false). True: a row **without a sensor** whose `missing_since`
+  is older than `infra_inventory_removed_retention_days` is deleted by the set's sync (one batched `DELETE`; counted
+  in `last_sync_result.purged`); rows with a sensor are never purged (they follow `missing_policy` until the user
+  decides). False (every existing template): F0's "missing rows are never deleted" unchanged. The key is present in
+  the normalised form only when true (existing digests unchanged).
+- **`queries[].events`** (any row-returning kind): `{time, level, level_map: {<vendor value>: "info" | "warning" |
+  "critical"}, name, text, subject?}` — each a row field of the query (`unknown field: X`); `level_map` 1–16 entries.
+  Effect: § Vendor events below.
+- **Support phase `full`** (S1 § Support phases, the phase list): NetApp's "full support"; **counted**
+  (`COUNTED_PHASES` gains it). Unknown phases still refused.
+
+## [infra-S2] Instance sets of `netapp_ontap` (what is stored where)
+
+The ONTAP inventory is held in the binding's F0 instance sets (`infra_instances`), **not** in `infra_objects`, and S2
+writes **no** `infra_relations` row (architecture § IT.7.5: nothing is promoted to a device; with owner list decision 6
+= "nodes become devices" the S1 `member_of` shape would be used). Sets, keys and attributes (each attribute a row
+field of the query; ≤ 16 per set, F0):
+
+| Set | key | label | attributes |
+|---|---|---|---|
+| `nodes` | `uuid` | `name` | `state`, `model`, `serial`, `uptime`, `ha_enabled`, `ha_partner`, `takeover_state`, `giveback_state` |
+| `aggregates` | `uuid` | `name` | `state`, `node`, `size`, `used`, `available`, `used_pct` |
+| `volumes` | `uuid` | `<svm>:<name>` | `svm`, `state`, `type`, `style`, `is_svm_root`, `size`, `used`, `available`, `used_pct`, `aggregates`, `protected` |
+| `luns` | `uuid` | `name` (path) | `svm`, `volume`, `size`, `used`, `state`, `mapped`, `read_only`, `os_type`, `serial` |
+| `disks` | `name` | `name` | `state`, `container_type`, `node`, `type`, `class`, `model`, `serial`, `shelf`, `bay`, `usable_size` |
+| `svms` | `uuid` | `name` | `state`, `subtype` |
+| `ports` | `uuid` | `<node>:<name>` | `node`, `state`, `enabled`, `type`, `speed`, `mtu`, `broadcast_domain`, `in_domain` |
+| `lifs` | `uuid` | `<svm>:<name>` | `svm`, `state`, `enabled`, `address` (address column), `is_home`, `home_node`, `node`, `port` |
+| `snapmirror` | `uuid` | `destination_path` | `source_path`, `state`, `healthy`, `unhealthy_reason`, `lag_s`, `transfer_state`, `policy`, `policy_type` |
+
+`serial` / `address` values are equipment facts, not secrets (shown to viewers like device addresses; address columns
+blanked on kiosks without `show_addresses`, F0). `track: event` on `nodes.state`, `aggregates.state`,
+`volumes.state`, `snapmirror.state`, `lifs.is_home` (debounced / collapsed, F0).
+
+## [infra-S2] Vendor events (`infra_vendor_event`)
+
+`events_kind_check` + **`infra_vendor_event`** (append-only). Written by the batch writer for each new row of a query
+with an `events` declaration (S2: `ems`): `device_id` = the binding's device, `sensor_id` = the query's events sensor
+(`ems`), `message` = `<vendor event prefix from the template, e.g. "EMS"> <level> <name> on <subject>: <text>`
+(≤ 300 characters, control characters stripped, secret patterns redacted — the same redaction the assistant
+context uses), `new_status` = `down` for `critical`, `warning` for `warning`, NULL for `info`; `severity` resolved by
+the existing [severity] rules. At most **`infra_vendor_events_max_per_poll`** per collection; the rest is counted in
+**one** summary event of the same kind ("EMS: N more events in this collection, not stored individually") — never a
+silent drop. Viewers see them like other events; retention = the event retention.
+
+## [infra-S2] Settings keys (`GET/PUT /api/settings`, admin; registered as F0 IT-X6)
+
+| Key | Default (range) | Where | Reason / meaning |
+|---|---|---|---|
+| `infra_storage_block_excess_privileges` | **true** | Protections | a storage account that can change the system collects nothing until an admin accepts the risk (S1 decision 4 applied to storage); OFF = warning only |
+| `infra_storage_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the storage account's role is re-checked |
+| `infra_rest_page_size` | 1000 (50–10 000) | Limits | records asked per page of a vendor REST list; smaller pages keep each answer below the response cap and the array responsive |
+| `infra_rest_server_timeout_s` | 15 (1–120) | Limits | time the array may spend on one page before it answers with what it has (ONTAP `return_timeout`); longer asks more of the array |
+| `infra_rest_cursor_lookback_s` | 900 (60–86 400) | Limits | how far back an event query reads at its first collection (or when its cursor was lost) |
+| `infra_vendor_events_max_per_poll` | 100 (0–10 000) | Limits | vendor events written to the event log per collection; more are counted in one summary event, never dropped silently; 0 = count only |
+
+Existing keys S2 uses unchanged: `infra_query_max_rows`, `infra_response_max_bytes`, `infra_set_max_instances`,
+`infra_view_max_rows`, `infra_inventory_removed_retention_days` (now also for `purge_missing` sets — its reason reads
+"how long an object deleted at the source stays visible as 'no longer exists'"), the forecast keys of [infra-S1],
+`infra_support_end_notice_days`.
+
+## [infra-S2] Migration (`0033_infra_netapp`, provisional)
+
+`revision = "0033"`, `down_revision = "0032"` (head on 2026-12-03: `0032_infra_vmware`; renumbered with the chain,
+§ [infra-F0] Migration numbering; tests use `revision_of("infra_netapp")`). Plain DDL, identical in both DB modes,
+idempotent: tables `infra_storage_sources`, `infra_query_cursors`; `events_kind_check` + `infra_vendor_event`. No
+sensor type (`storage_api` exists since F0), no node-credential DDL (`kind` is a pattern CHECK). Upgrade changes no
+existing row. ORM: both tables in `models/infra_netapp.py`.
+
+`downgrade()`: deletes `events` of kind `infra_vendor_event`, drops both tables, restores `events_kind_check` to its
+`0032` list. Credentials of kind `storage_api` (`node_credentials`, `connection_profiles`) are **kept**, exactly as
+`0032`'s downgrade keeps `vsphere` ones (no DDL names the kind; the code registry decides what is listed). Sensors of `netapp_ontap` bindings are
+ordinary F0 rows and stay (their type exists below).
