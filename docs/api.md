@@ -5825,9 +5825,11 @@ type InfraObject = {
   id: number; binding_id: number; source_device_id: number; source_name: string;
   type: "vm" | "host" | "cluster" | "datastore" | "datacenter" | "folder" | "resource_pool";
   ref: string; name: string;
-  attributes: Record<string, string | number | boolean | null>;   // data-model § attributes per type
+  attributes: Record<string, string | number | boolean | null | string[]>;   // data-model § attributes per type;
+                                             // `tags` is a string[] (reading S1-F1)
   host: { ref: string; name: string; device_id: number | null } | null;          // VMs: names joined at read time
   cluster: { ref: string; name: string } | null;
+  datastores: { ref: string; name: string }[];   // VMs / hosts: resolved server-side (same join as host / cluster); [] otherwise
   conditions: Record<string, { state: "warning" | "down"; since: string; detail: string; detail_l10n: L10n }>;
   status: "up" | "warning" | "down";         // worst condition state; "up" when none
   device: { id: number; name: string } | null;                      // promoted / host device
@@ -5891,8 +5893,9 @@ type RulePreview = { digest: string;          // the definition digest to send w
 - Query: `type` (default `vm`; `host`, `cluster`, `datastore`), `binding_id` or `source_device_id` (one vCenter; else
   every visible vCenter), `q` (case-insensitive substring of name, `ip`, `hostname`, `guest_os`), `power` (comma
   list), `host` (ref), `cluster` (ref), `folder` (path prefix), `tag` (exact name), `condition` (`any` or a condition
-  id), `status` (`up` \| `warning` \| `down`), `promoted` (`true` \| `false`), `include_removed` (default `false`;
-  `only` lists removed objects only), `sort` (`name` default, `power`, `host`, `cluster`, `guest_os`, `ip`, `cpu_mhz`,
+  id), `status` (`up` \| `warning` \| `down`), `promoted` (`true` \| `false`), `removed` (`hide` default \|
+  `include` \| `only` — renamed from `include_removed`, reading S1-F1: the same tri-state as the `infra.vms.view`
+  preference), `sort` (`name` default, `power`, `host`, `cluster`, `guest_os`, `ip`, `cpu_mhz`,
   `mem_mb_used`, `snapshot_oldest_age_d`, `snapshot_count`, `status`, `first_seen`, `deleted_at`), `dir`, `cursor`,
   `limit` (25–500, default 100), `facets` (`true` adds `facets`, counted under every filter except the facet's own).
 - Order: the sort field, then `lower(name)`, then id; keyset cursor; a cursor made for other filters / sort → the
@@ -5903,6 +5906,13 @@ type RulePreview = { digest: string;          // the definition digest to send w
 - Visibility: objects of bindings whose device the caller can see (F0 rule); `device` only when that device is
   visible. Kiosk screens are refused (as `GET /api/bindings`). `stale: true` while the source is not collecting.
 - Snapshot age and other derived values are computed at read time from stored times (current without writes).
+- **Typeahead for the host / cluster pickers** (reading S1-F1: no "list 500"): `GET /api/infra/objects?type=host|cluster
+  &binding_id=…&q=…&limit=…` — `q` matches the name case-insensitively, **prefix matches first**, then other
+  substring matches, each by `lower(name)`; `limit` for `type` `host` / `cluster` / `datastore` is 1 –
+  `infra_object_picker_max` (setting, default **50**, range 10–1000, reason: "a picker shows a short list to choose
+  from; typing narrows it — a long list would only slow the screen"); above it → `422`. Removed objects are excluded
+  unless `removed` says otherwise; `facets` is ignored. The answer is the ordinary `ObjectPage` (`next_cursor` may be
+  used, but pickers type instead of paging). The VM list's `limit` range (25–500) applies to `type=vm` only.
 
 ### [infra-S1] Errors
 

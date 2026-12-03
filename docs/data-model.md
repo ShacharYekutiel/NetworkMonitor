@@ -7434,12 +7434,12 @@ order and paging), `ix_infra_objects_removed (binding_id, type, deleted_at) WHER
 `ix_infra_objects_device (device_id) WHERE device_id IS NOT NULL`, `ix_infra_objects_uuid (binding_id, uuid)`.
 
 **Attributes per type** (code constant `netmon.infra.vsphere.attrs.ATTRIBUTES`; each value a string ≤ 256, number,
-boolean or null; morefs as their value; times ISO UTC). Property paths are the collector's; every path is
+boolean or null — except `tags` and `datastore_refs`, arrays of strings; morefs as their value; times ISO UTC). Property paths are the collector's; every path is
 **unverified** per version unless the variant marks say otherwise (§ Versions):
 
 | type | attributes (key ← vSphere property) |
 |---|---|
-| `vm` | `power` ← `runtime.powerState` (`on` / `off` / `suspended`); `host_ref` ← `runtime.host`; `cluster_ref` (derived: the host's cluster); `folder_path` (derived: the VM-folder chain below the datacenter, `/`-joined, ≤ 256); `resource_pool_ref` ← `resourcePool`; `guest_os` ← `config.guestFullName` (else `summary.guest.guestFullName`); `ip` ← `guest.ipAddress`; `ips` ← `guest.net[].ipAddress` (≤ 16, joined `,`); `hostname` ← `guest.hostName`; `tools` ← `guest.toolsRunningStatus` (`running` / `not_running` / `executing_scripts`); `tools_version_status` ← `guest.toolsVersionStatus2`; `heartbeat` ← `guestHeartbeatStatus` (`green` / `yellow` / `red` / `gray`); `cpu_mhz` ← `summary.quickStats.overallCpuUsage`; `cpu_count` ← `config.hardware.numCPU`; `mem_mb_used` ← `summary.quickStats.guestMemoryUsage`; `mem_mb` ← `config.hardware.memoryMB`; `snapshot_count`, `snapshot_oldest` (ISO), `snapshot_oldest_age_d` (derived at read time) ← `snapshot.rootSnapshotList` (walked, depth ≤ 32); `datastore_refs` ← `datastore` (≤ 16, joined `,`); `guest_disk_max_pct` (derived from `guest.disk[]` capacity / freeSpace; null without guest info); `template` ← `config.template` (templates are listed, never promoted by rules); `annotation` — **not read** (free text that may hold secrets); `tags` (≤ 32 names, from the tagging service, § Tags); `boot_time` ← `runtime.bootTime` |
+| `vm` | `power` ← `runtime.powerState` (`on` / `off` / `suspended`); `host_ref` ← `runtime.host`; `cluster_ref` (derived: the host's cluster); `folder_path` (derived: the VM-folder chain below the datacenter, `/`-joined, ≤ 256); `resource_pool_ref` ← `resourcePool`; `guest_os` ← `config.guestFullName` (else `summary.guest.guestFullName`); `ip` ← `guest.ipAddress`; `ips` ← `guest.net[].ipAddress` (≤ 16, joined `,`); `hostname` ← `guest.hostName`; `tools` ← `guest.toolsRunningStatus` (`running` / `not_running` / `executing_scripts`); `tools_version_status` ← `guest.toolsVersionStatus2`; `heartbeat` ← `guestHeartbeatStatus` (`green` / `yellow` / `red` / `gray`); `cpu_mhz` ← `summary.quickStats.overallCpuUsage`; `cpu_count` ← `config.hardware.numCPU`; `mem_mb_used` ← `summary.quickStats.guestMemoryUsage`; `mem_mb` ← `config.hardware.memoryMB`; `snapshot_count`, `snapshot_oldest` (ISO), `snapshot_oldest_age_d` (derived at read time) ← `snapshot.rootSnapshotList` (walked, depth ≤ 32); `datastore_refs` ← `datastore` (array of morefs, ≤ 16; internal: the API resolves it into `InfraObject.datastores` with names — reading S1-F1); `guest_disk_max_pct` (derived from `guest.disk[]` capacity / freeSpace; null without guest info); `template` ← `config.template` (templates are listed, never promoted by rules); `annotation` — **not read** (free text that may hold secrets); `tags` (an **array** of tag names, ≤ 32, each ≤ 128, no separator joining — reading S1-F1; from the tagging service, § Tags); `boot_time` ← `runtime.bootTime` |
 | `host` | `connection` ← `runtime.connectionState` (`connected` / `disconnected` / `not_responding`); `power` ← `runtime.powerState` (`on` / `off` / `standby` / `unknown`); `maintenance` ← `runtime.inMaintenanceMode` (bool); `overall` ← `overallStatus`; `cluster_ref`; `version` ← `summary.config.product.version`; `build` ← `summary.config.product.build`; `mgmt_ip` (first `config.network.vnic[].spec.ip.ipAddress` of a management vmknic, **unverified** how to tell management vmknics apart per version; fallback the name when it is an address); `cpu_mhz` ← `summary.quickStats.overallCpuUsage`; `mem_mb_used` ← `summary.quickStats.overallMemoryUsage`; `boot_time` ← `runtime.bootTime`; `vm_count` (derived) |
 | `cluster` | `ha` ← `configurationEx.dasConfig.enabled`; `drs` ← `configurationEx.drsConfig.enabled`; `admission_control` ← `configurationEx.dasConfig.admissionControlEnabled`; `hosts`, `effective_hosts` ← `summary.numHosts` / `numEffectiveHosts`; `overall` ← `overallStatus` |
 | `datastore` | `capacity`, `free` ← `summary.capacity` / `freeSpace` (bytes); `accessible` ← `summary.accessible`; `ds_type` ← `summary.type`; `url` ← `summary.url`; `overall` ← `overallStatus`; `maintenance` ← `summary.maintenanceMode` |
@@ -7817,6 +7817,7 @@ memory), which are **excluded by default** through an editable exclude list on t
 | `infra_vm_autopromote_cap` | 200 (0–100 000) | Limits | "a mistaken rule must not create thousands of devices" (D17) |
 | `infra_inventory_removed_retention_days` | 30 (1–3650) | Limits | how long an object deleted in vCenter stays visible as "no longer exists" |
 | `infra_object_change_debounce_s` | 60 (0–3600) | Limits | a change of an inventory object is recorded as an event only when it lasts this long |
+| `infra_object_picker_max` | 50 (10–1000) | Limits | rows a host / cluster picker returns per keystroke (typeahead); typing narrows the list, a long list would only slow the screen (reading S1-F1) |
 | `infra_maintenance_follow_horizon_s` | 3600 (600–86 400) | Limits | a host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter |
 
 `infra_inventory_change_retention_days` (design § 9.2) is **not** introduced: object changes are `infra_object_change`
@@ -7832,9 +7833,25 @@ F0 kind `infra_sync` also covers host additions / removals and promotion-rule ru
 
 - `table.infra-vms` — the VM list's column layout, in the existing `table.<id>` family (design § 6.2 named it
   `table.infra_vms`; the family pattern allows `-` only, so the id is `infra-vms`).
-- `infra.vms.view` — one-key family as `infra.server.tab`: `{"filters": {"source"?: int, "power"?: [..], "condition"?:
-  str, "promoted"?: bool, "include_removed"?: bool}, "sort"?: {"field": str, "dir": "asc"|"desc"}}`, ≤ 2 KiB; unknown
-  keys → `422`. Search text is **not** stored.
+- `infra.vms.view` — one-key family as `infra.server.tab` (**readings S1-F1, lead's rulings 2026-12-03**): every
+  filter of the VM list is saved **except the free-text search**:
+  ```
+  {"filters"?: {"source"?: int,                     // the vCenter **binding id** (binding_id of GET /api/infra/objects)
+                "power"?: ["on" | "off" | "suspended"],
+                "condition"?: "any" | "<condition id>",
+                "status"?: "up" | "warning" | "down",
+                "promoted"?: bool,
+                "removed"?: "hide" | "include" | "only",   // tri-state, same values as the API query `removed`
+                "host"?: "<host ref>", "cluster"?: "<cluster ref>",
+                "folder"?: "<path prefix ≤ 256>", "tag"?: "<tag name ≤ 128>"},
+   "sort"?: {"field": "<a sort field of the API>", "dir": "asc" | "desc"},
+   "hidden"?: ["<column id>", …]}                   // hidden columns: the `_table_view` pattern of notification_log.view
+  ```
+  Every key optional; ≤ 2 KiB; column ids validated as `_table_view`'s (`_COL_ID`, ≤ `MAX_COLUMNS`); an unknown key or a
+  value of the wrong type → `422`. `host` / `cluster` refs are stored with `source` (a ref is only meaningful within
+  one vCenter); a stored ref that no longer exists is ignored by the UI. Search text is **not** stored. Column
+  **order and widths** stay in `table.infra-vms`; `hidden` here is the chooser's visibility. Validator: task
+  **S1-07b** (B2).
 
 ## [infra-S1] Migration (`0032_infra_vmware`, provisional)
 
