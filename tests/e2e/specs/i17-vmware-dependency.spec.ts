@@ -42,14 +42,19 @@ let state: AccountState | null = null;
 const lab = { vc: 0, binding: 0, hostGroup: 0, vmGroup: 0, vms: [] as { id: number; device: number; name: string }[], host: { name: '', device: 0 } };
 
 function vim(action: string, ...args: string[]): void {
-  const r = spawnSync(PY, [join(VCSIM, 'vimctl.py'), JSON.stringify(ready), action, ...args, '--user', SIM_USER, '--password', SIM_PASSWORD], { encoding: 'utf8' });
+  // the password goes on stdin, never on a command line
+  const r = spawnSync(PY, [join(VCSIM, 'vimctl.py'), JSON.stringify(ready), action, ...args, '--user', SIM_USER, '--password-stdin'], {
+    encoding: 'utf8',
+    input: `${SIM_PASSWORD}\n`,
+  });
   expect(r.status, `vimctl ${action} ${args.join(' ')}: ${r.stdout} ${r.stderr}`).toBe(0);
 }
 
 async function startSim(): Promise<any> {
-  sim = spawn(PY, [join(VCSIM, 'vcsimctl.py'), 'run', '--version', '8.0.3', '--shim', 'read_only', '--username', SIM_USER, '--password', SIM_PASSWORD], {
-    stdio: ['ignore', 'pipe', 'pipe'],
+  sim = spawn(PY, [join(VCSIM, 'vcsimctl.py'), 'run', '--version', '8.0.3', '--shim', 'read_only', '--username', SIM_USER, '--password-stdin'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
+  sim.stdin!.end(`${SIM_PASSWORD}\n`);
   let err = '';
   sim.stderr!.on('data', (d) => (err += String(d)));
   return new Promise((resolve, reject) => {

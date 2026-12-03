@@ -9,14 +9,13 @@ and § IT.6.13 (row S1-Q0). Test tool only: CI and developer machines, never in 
 | `VERSION` | shell-sourceable pins: tag, commit, release asset + **SHA-256 (TODO DevOps)**, Go toolchain, module hashes |
 | `fetch.sh` | gets the binary: `VCSIM_BIN` / cache / release tarball (checksummed) / module-proxy build |
 | `run.sh` → `vcsimctl.py` | starts vcsim (+ shim) on a free port with a fresh test CA, prints `READY {json}`; `start` / `stop` |
-| `credentials.py` | the test-only simulator login (the one place it is defined) |
 | `privshim.py` | HTTPS reverse proxy in front of vcsim answering the privilege calls from a fixture; call log; control API |
 | `privileges/*.json`, `universe.txt` | shim profiles (read-only, excess, cannot read, …) and the privilege universe |
 | `models/base/` | vcsim's default vCenter model saved with `object.save` (host-independent tokens) |
 | `models/versions.json` | the per-version `about` / ESXi `product` strings (7.0.3, 8.0.3, 9.1.0, 9.2.0) |
 | `models/regen.sh`, `tools/savemodel/` | regenerate `models/base` (only when the pinned govmomi changes) |
 | `aboutpatch.py` | rewrites `AboutInfo` strings (models and shim) |
-| `smoke.py` | pyVmomi client (login from `credentials.py`, or `--user` / `--password`): login, `about`, one `WaitForUpdatesEx` round, optional power-off / privilege checks |
+| `smoke.py` | pyVmomi client (`--user`, the password on stdin with `--password-stdin`; without it a dummy password, for an `--any-login` vcsim): login, `about`, one `WaitForUpdatesEx` round, optional power-off / privilege checks |
 | `backend/tests/conftest_vcsim.py` | pytest fixtures `vcsim`, `vcsim_factory`, `vcsim_bin`, `vcsim_python`; marker `vcsim` |
 | `backend/tests/test_infra_vcsim_harness.py` | the harness's own tests |
 
@@ -66,7 +65,7 @@ binary (different toolchain / flags); `<cache>/bin/vcsim.origin` says which one 
 
 ```
 run.sh [run|start] [--version default|7.0.3|8.0.3|9.1.0|9.2.0] [--esx] [--shim PROFILE] [--about VERSION]
-       [--state-dir DIR] [--host 127.0.0.1] [--port N] [--any-login] [--username U --password P]
+       [--state-dir DIR] [--host 127.0.0.1] [--port N] [--any-login | --password-stdin [--username U]]
        [--vcsim-bin PATH] [--ready-timeout S] [-- <extra vcsim flags, e.g. -vm 800 -host 20>]
 run.sh stop --state-dir DIR
 ```
@@ -79,12 +78,14 @@ run.sh stop --state-dir DIR
 - TLS: a fresh **test CA** per start (EC P-256, 2 days): server certificate for `127.0.0.1`, `localhost`,
   `vcsim.netmon.test` and the listen host; vcsim gets `-tlscert` / `-tlskey`. Verify with `ca_file`, or pin
   `cert_sha256` (SHA-256 of the DER leaf).
-- Login: **test-only constants** `VCSIM_TEST_ONLY_USERNAME` / `VCSIM_TEST_ONLY_PASSWORD`, defined once in
-  `credentials.py` — import them from there (the pytest fixture exposes them as `vc.username` /
-  `vc.password`; a CI step that is not Python passes its own `--username` / `--password` and uses those).
-  vcsim then refuses any other pair with `InvalidLogin`; `--any-login` accepts any pair (vcsim's default).
-  The credentials are **never** written to the READY line, `ready.json`, the `env` file or a log (vcsim's own
-  `GOVC_URL` output goes to `/dev/null`); `--password` is never echoed.
+- Login: **no password is stored in the repository.** The caller generates one per run and pipes it in on stdin
+  (`--password-stdin`, one line); the user is `--username` (default `netmon-test`). The pytest fixture generates
+  it with `secrets.token_urlsafe` and exposes it as `vc.password` (with `vc.username`); the E2E helper
+  (`tests/e2e/lib/vcsim.ts`) does the same with its own random login. `vimctl.py` and `smoke.py` take the password
+  the same way (`--password-stdin`). vcsim then refuses any other pair with `InvalidLogin`; `--any-login`
+  accepts any pair (vcsim's default) and needs no password. The password is **never** written to the READY line,
+  `ready.json`, the `env` file or a log (vcsim's own `GOVC_URL` output goes to `/dev/null`). It does reach vcsim's
+  own command line (`-password`), which is how vcsim takes it.
 - Ready = `GET /sdk/vimServiceVersions.xml` answers with verification on (start to READY ≈ 0.4–0.7 s, also with
   a saved model or the shim; the contract's "< 5 s" is asserted by the harness test). Model size flags raise the wait to 600 s (`-vm 800 -host 20` ≈ 70 s: 1 600 VMs, 21 hosts — **800 VMs
   per resource pool**, the standalone host has its own pool; `-vm 800 -host 20 -standalone-host 0` = 800 VMs,
@@ -96,7 +97,7 @@ run.sh stop --state-dir DIR
 |---|---|
 | `url` | `https://host:port/sdk` — what the product connects to (the shim when there is one) |
 | `host`, `port`, `server_name` | listen address; `vcsim.netmon.test` is in the certificate (name-bound TLS tests) |
-| `login` | `test_only` (credentials.py), `custom` (the `--username` / `--password` you passed) or `any` |
+| `login` | `per_run` (the `--username` and the password piped in with `--password-stdin`) or `any` |
 | `ca_file`, `cert_sha256` | test CA (PEM) and the leaf's SHA-256 pin |
 | `version`, `model` | `about.version` the client sees; `generated` / `saved:<v>` / `esx` |
 | `vcsim_url`, `vcsim_port`, `vcsim_pid`, `vcsim_args` | vcsim itself (behind the shim when there is one) |
@@ -176,7 +177,7 @@ other control character (HTAB allowed); others are dropped (`safe_headers`), as 
 def test_x(vcsim_factory, vcsim_python):
     vc = vcsim_factory(version="8.0.3", shim="excess")      # or about="9.1.0", esx=True, args=["-vm", "50"]
     vc.url, vc.ca_file, vc.cert_sha256, vc.server_name   # READY fields as attributes
-    vc.username, vc.password                             # credentials.py (None with any_login)
+    vc.username, vc.password                             # this run's login (None with any_login)
     vc.shim_set_profile("read_only"); vc.shim_calls(); vc.shim_clear_calls(); vc.ssl_context()
 ```
 

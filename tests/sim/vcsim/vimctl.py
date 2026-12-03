@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """[infra-S1] QA — make the changes a vCenter user would make, on a running vcsim (needs pyVmomi).
 
-    vimctl.py READY_JSON ACTION NAME [TARGET] [--user U --password P]
+    vimctl.py READY_JSON ACTION NAME [TARGET] [--user U] --password-stdin
 
 ACTION: poweroff | poweron | destroy | maint-enter | maint-exit (NAME = host) | migrate (NAME = VM, TARGET = host)
 | list (prints {"vms": {name: {power, host}}, "hosts": {name: maintenance}}).
 Connects straight to vcsim (`vcsim_url` of the READY JSON, not the privilege shim), verifying with the
-test CA. Login: --user / --password, else the test-only constants of credentials.py. Prints one JSON
+test CA. Login: --user (default netmon-test) and the run's password on stdin. Prints one JSON
 line; exit 0 on success, 1 on a failed task.
 """
 
@@ -19,8 +19,6 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # noqa: E402
 
 
 def main() -> int:
@@ -29,9 +27,12 @@ def main() -> int:
     ap.add_argument("action", choices=["poweroff", "poweron", "destroy", "maint-enter", "maint-exit", "migrate", "list"])
     ap.add_argument("name", nargs="?")
     ap.add_argument("target", nargs="?")
-    ap.add_argument("--user", default=VCSIM_TEST_ONLY_USERNAME)
-    ap.add_argument("--password", default=VCSIM_TEST_ONLY_PASSWORD)
+    ap.add_argument("--user", default="netmon-test")
+    ap.add_argument("--password-stdin", action="store_true", help="read the password (one line) from stdin")
     a = ap.parse_args()
+    if not a.password_stdin:
+        ap.error("--password-stdin is required")
+    a.password = sys.stdin.readline().rstrip("\r\n")
     text = a.ready if a.ready.lstrip().startswith("{") else Path(a.ready).read_text(encoding="utf-8")
     ready = json.loads(text)
 

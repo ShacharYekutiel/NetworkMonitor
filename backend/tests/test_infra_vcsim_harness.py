@@ -10,6 +10,7 @@ skipped (with the reason) when neither has it.
 from __future__ import annotations
 
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -28,9 +29,15 @@ EXCESS = [
 ]
 
 
-def smoke(python: str, inst, *flags: str) -> dict:
+def smoke(python: str, inst, *flags: str, password: str | None = None) -> dict:
+    """smoke.py with the instance's login: user on argv, password on stdin (never argv)."""
+    pw = password if password is not None else inst.password
+    login = (
+        ["--user", inst.username, "--password-stdin"] if pw is not None and inst.username else []
+    )
     r = subprocess.run(
-        [python, str(VCSIM_DIR / "smoke.py"), json.dumps(inst.info), *flags],
+        [python, str(VCSIM_DIR / "smoke.py"), json.dumps(inst.info), *login, *flags],
+        input=(pw + "\n") if login else "",
         capture_output=True,
         text=True,
         timeout=120,
@@ -75,12 +82,13 @@ def test_shim_drops_headers_with_control_characters():
 
 
 def test_ready_line_and_files_never_carry_the_password():
-    """CodeQL (clear-text storage / logging): READY JSON, env and logs hold no credential."""
-    from tests.conftest_vcsim import VCSIM_TEST_ONLY_PASSWORD
-
-    src = (VCSIM_DIR / "vcsimctl.py").read_text()
-    assert VCSIM_TEST_ONLY_PASSWORD not in src  # one place only: credentials.py
-    assert '"password"' not in src and "VCSIM_PASSWORD" not in src
+    """CodeQL (clear-text storage / logging): no password in the repository, the READY JSON,
+    env or logs — the fixture generates one per run and pipes it in."""
+    assert not (VCSIM_DIR / "credentials.py").exists()
+    for name in ("vcsimctl.py", "vimctl.py", "smoke.py", "privshim.py"):
+        src = (VCSIM_DIR / name).read_text()
+        assert '"password"' not in src and "VCSIM_PASSWORD" not in src, name
+        assert not re.search(r"(?i)password\s*=\s*[\"'][^\"']", src), name
 
 
 def test_skip_reason_names_binary_and_fetch_sh():
@@ -158,22 +166,20 @@ def test_login_with_pin_and_wrong_pin_reaches_no_soap_body(vcsim_factory, vcsim_
 
 @pytest.mark.vcsim
 def test_no_credential_in_ready_env_or_logs(vcsim_factory):
-    from tests.conftest_vcsim import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME
-
     inst = vcsim_factory(shim="read_only")
-    assert inst.info["login"] == "test_only"
+    assert inst.info["login"] == "per_run"
     assert "password" not in inst.info and "username" not in inst.info
-    assert inst.username == VCSIM_TEST_ONLY_USERNAME
+    assert inst.username == "netmon-test" and len(inst.password or "") >= 20
     blobs = [json.dumps(inst.info)]
     for f in inst.state_dir.rglob("*"):
         if f.is_file() and f.suffix not in (".key",):
             blobs.append(f.read_text(errors="replace"))
-    assert not [b for b in blobs if VCSIM_TEST_ONLY_PASSWORD in b]
+    assert not [b for b in blobs if inst.password in b]
 
 
 @pytest.mark.vcsim
 def test_wrong_password_is_invalid_login(vcsim, vcsim_python):
-    out = smoke(vcsim_python, vcsim, "--password", "not-the-test-password")
+    out = smoke(vcsim_python, vcsim, password="not-the-run-password")
     assert out["ok"] is False and out["error_type"] == "vim.fault.InvalidLogin"
 
 

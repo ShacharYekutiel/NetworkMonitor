@@ -34,11 +34,13 @@ export const VCSIM_SKIP = 'vcsim binary not found: run tests/sim/vcsim/fetch.sh 
 export async function startVcsim(opts: { version?: string; shim?: string; about?: string; args?: string[] } = {}): Promise<Vcsim> {
   const user = `qa-${randomBytes(3).toString('hex')}`;
   const password = `qa-${randomBytes(9).toString('hex')}`;
-  const argv = [join(VCSIM_DIR, 'vcsimctl.py'), 'run', '--version', opts.version ?? '8.0.3', '--username', user, '--password', password];
+  // the password goes on stdin (--password-stdin), never on a command line
+  const argv = [join(VCSIM_DIR, 'vcsimctl.py'), 'run', '--version', opts.version ?? '8.0.3', '--username', user, '--password-stdin'];
   if (opts.shim) argv.push('--shim', opts.shim);
   if (opts.about) argv.push('--about', opts.about);
   if (opts.args?.length) argv.push('--', ...opts.args);
-  const proc = spawn(PY, argv, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(PY, argv, { stdio: ['pipe', 'pipe', 'pipe'] });
+  proc.stdin!.end(`${password}\n`);
   let err = '';
   proc.stderr!.on('data', (d) => (err += String(d)));
   const ready = await new Promise<any>((resolve, reject) => {
@@ -83,7 +85,10 @@ export const shimProfile = (v: Vcsim, profile: string) => shim(v, 'PUT', 'profil
 
 /** A vCenter user's change on vcsim (tests/sim/vcsim/vimctl.py). */
 export function vim(v: Vcsim, action: string, ...args: string[]): any {
-  const r = spawnSync(PY, [join(VCSIM_DIR, 'vimctl.py'), JSON.stringify(v.ready), action, ...args, '--user', v.user, '--password', v.password], { encoding: 'utf8' });
+  const r = spawnSync(PY, [join(VCSIM_DIR, 'vimctl.py'), JSON.stringify(v.ready), action, ...args, '--user', v.user, '--password-stdin'], {
+    encoding: 'utf8',
+    input: `${v.password}\n`,
+  });
   expect(r.status, `vimctl ${action} ${args.join(' ')}: ${r.stdout} ${r.stderr}`).toBe(0);
   return JSON.parse(r.stdout.trim().split('\n').pop()!);
 }

@@ -37,7 +37,6 @@ from sqlalchemy import text
 
 from netmon.runtime import Runtime
 from tests.conftest import default_group_id, make_device, requires_db
-from tests.conftest_vcsim import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME
 
 pytestmark = [requires_db, pytest.mark.vcsim]
 
@@ -115,8 +114,8 @@ def vim_si(vc: Any) -> Any:
     return SmartConnect(
         host=vc.host,
         port=int(vc.info["vcsim_port"]),
-        user=VCSIM_TEST_ONLY_USERNAME,
-        pwd=VCSIM_TEST_ONLY_PASSWORD,
+        user=vc.username,
+        pwd=vc.password,
         sslContext=ctx,
     )
 
@@ -638,9 +637,7 @@ async def test_part_b_poweroff_vmotion_maintenance_follow(
                 rt, "SELECT message FROM events WHERE kind = 'infra_object_change' ORDER BY id"
             )
         ]
-        assert any(
-            v1.name in m and f"powered off by {VCSIM_TEST_ONLY_USERNAME}" in m for m in msgs
-        ), msgs
+        assert any(v1.name in m and f"powered off by {vc.username}" in m for m in msgs), msgs
         # S1-11: powered off by a vCenter user → not an unexpected power-off
         b = lab["binding"]
         assert "power_off_unexpected" not in await vm_conditions(admin, b, v1.name)

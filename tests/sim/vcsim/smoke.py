@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """[infra-S1] S1-Q0 — pyVmomi smoke client for a running vcsim (needs an interpreter with pyVmomi).
 
-    smoke.py READY_JSON [--pin | --wrong-pin] [--poweroff] [--privileges] [--user U] [--password X]
+    smoke.py READY_JSON [--pin | --wrong-pin] [--poweroff] [--privileges] [--user U] [--password-stdin]
 
 READY_JSON is the state dir's ready.json (or the JSON of the READY line). Prints one JSON object on stdout:
 login / about / one WaitForUpdatesEx round (initial read, then — with --poweroff — one incremental round after a
@@ -21,8 +21,6 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # noqa: E402
 
 
 class PinnedContext(ssl.SSLContext):
@@ -50,9 +48,10 @@ def main() -> int:
     ap.add_argument("--wrong-pin", action="store_true")
     ap.add_argument("--poweroff", action="store_true")
     ap.add_argument("--privileges", action="store_true")
-    ap.add_argument("--user", default=None, help="default: credentials.py (needed for login 'custom')")
-    ap.add_argument("--password", default=None, help="default: credentials.py")
+    ap.add_argument("--user", default="netmon-test", help="the vcsimctl --username (default netmon-test)")
+    ap.add_argument("--password-stdin", action="store_true", help="read the password (one line) from stdin")
     a = ap.parse_args()
+    a.password = sys.stdin.readline().rstrip("\r\n") if a.password_stdin else "any-login"  # any-login: any pair
     text = a.ready
     if not text.lstrip().startswith("{"):
         with open(text, encoding="utf-8") as f:
@@ -74,8 +73,8 @@ def main() -> int:
     t0 = time.monotonic()
     try:
         si = SmartConnect(
-            user=a.user if a.user is not None else VCSIM_TEST_ONLY_USERNAME,
-            pwd=a.password if a.password is not None else VCSIM_TEST_ONLY_PASSWORD,
+            user=a.user,
+            pwd=a.password,
             sslContext=ctx,
             connectionPoolTimeout=-1,
             **kw,

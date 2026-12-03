@@ -33,8 +33,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import aboutpatch  # noqa: E402
 
-# Simulator login: TEST-ONLY constants in credentials.py (never written to ready.json / env / stdout)
-from credentials import VCSIM_TEST_ONLY_PASSWORD, VCSIM_TEST_ONLY_USERNAME  # noqa: E402
+# Simulator login: the user name defaults to DEFAULT_USERNAME; the password is the caller's per-run one, read from
+# stdin (--password-stdin). No password is stored in the repository or written to ready.json / env / stdout.
+DEFAULT_USERNAME = "netmon-test"
 SERVER_NAME = "vcsim.netmon.test"  # extra DNS name in the test certificate (name-bound TLS tests)
 BASE_MODEL = HERE / "models" / "base"
 READY_TIMEOUT_S = 30.0  # default; 600 s with model size flags (-vm 800 -host 20: ~60 s)
@@ -310,18 +311,16 @@ def cmd_run(a: argparse.Namespace) -> int:
             public_port = vport
         if a.any_login:
             login_kind = "any"
-        elif (a.username, a.password) == (VCSIM_TEST_ONLY_USERNAME, VCSIM_TEST_ONLY_PASSWORD):
-            login_kind = "test_only"
         else:
-            login_kind = "custom"
+            login_kind = "per_run"
         version = a.about or (a.version if a.version != "default" else "6.5.0")
         ready = {
             "url": f"https://{host}:{public_port}/sdk",
             "host": host,
             "port": public_port,
             "server_name": SERVER_NAME,
-            # "test_only": credentials.py; "custom": the --username / --password the caller passed;
-            # "any": vcsim accepts any pair. The values themselves are never written out.
+            # "per_run": the --username and the password the caller piped in (--password-stdin);
+            # "any": vcsim accepts any pair. The password is never written out.
             "login": login_kind,
             "ca_file": certs["ca_file"],
             "cert_sha256": certs["cert_sha256"],
@@ -396,9 +395,13 @@ def cmd_start(a: argparse.Namespace, raw: list[str]) -> int:
             [sys.executable, str(Path(__file__).resolve()), "run", *args],
             stdout=subprocess.DEVNULL,
             stderr=err,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.PIPE if a.password is not None else subprocess.DEVNULL,
             start_new_session=True,
         )
+        if a.password is not None:
+            assert proc.stdin is not None
+            proc.stdin.write((a.password + "\n").encode())
+            proc.stdin.close()
     (state / "runner.pid").write_text(str(proc.pid))
     deadline = time.monotonic() + a.ready_timeout * 2 + 10
     while time.monotonic() < deadline:
@@ -472,8 +475,12 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     ap.add_argument(
         "--port", type=int, default=0, help="public port (default: a free port in 20000-32000)"
     )
-    ap.add_argument("--username", default=VCSIM_TEST_ONLY_USERNAME, help="default: credentials.py")
-    ap.add_argument("--password", default=VCSIM_TEST_ONLY_PASSWORD, help="default: credentials.py; never echoed")
+    ap.add_argument("--username", default=DEFAULT_USERNAME, help=f"default: {DEFAULT_USERNAME}")
+    ap.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="read the login's password (one line, generated per run by the caller) from stdin; never echoed",
+    )
     ap.add_argument("--any-login", action="store_true", help="vcsim accepts any user / password")
     ap.add_argument(
         "--vcsim-bin",
@@ -497,6 +504,15 @@ def parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
 def main(argv: list[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
     a, raw_with_extra = parse(raw)
+    a.password = None
+    if a.command in ("run", "start") and not a.any_login:
+        if not a.password_stdin:
+            log("--password-stdin is required (pipe a per-run password in), or --any-login")
+            return 2
+        a.password = sys.stdin.readline().rstrip("\r\n")
+        if len(a.password) < 8:
+            log("the password from stdin must have at least 8 characters")
+            return 2
     try:
         if a.command == "run":
             return cmd_run(a)
