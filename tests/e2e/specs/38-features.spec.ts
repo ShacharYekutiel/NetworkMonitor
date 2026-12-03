@@ -22,6 +22,12 @@ const PHASE3B_FEATURES = [
 
 // [severity] alert severity (api.md "[severity] Alert severity"): switched on the Features tab
 const SEVERITY_FEATURES = ['alert_severity'];
+// [infra-F0] [dash-D1] [teams-T] the infrastructure line's toggles (api.md § [dash-D1] "Turning the toggles on",
+// data-model § [infra-F0] Settings keys): OFF on a fresh install; switched on the Features tab in their own section
+// "Infrastructure and dashboards" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
+const INFRA_FEATURES = [
+  'dashboards', 'user_teams', 'infra_servers', 'infra_virtualization', 'infra_storage', 'infra_hardware', 'infra_applications',
+];
 
 let admin: Api;
 let viewer: Api;
@@ -42,8 +48,12 @@ test('fresh install: every feature OFF in settings and /api/settings/public (als
   for (const f of FEATURES) expect.soft(s[`feature_${f}_enabled`], `settings feature_${f}_enabled`).toBe(false);
   const pub = await publicFeatures(admin);
   // [3] the 8 phase-3 toggles are listed too (api.md [3] Type changes); [3b] + the 11 assistant toggles
-  expect(Object.keys(pub).sort()).toEqual([...FEATURES, ...PHASE3_FEATURES, ...PHASE3B_FEATURES, ...SEVERITY_FEATURES].sort());
+  expect(Object.keys(pub).sort()).toEqual([...FEATURES, ...PHASE3_FEATURES, ...PHASE3B_FEATURES, ...SEVERITY_FEATURES, ...INFRA_FEATURES].sort());
   for (const f of SEVERITY_FEATURES) expect.soft((pub as Record<string, boolean>)[f], `public features.${f}`).toBe(false);
+  for (const f of INFRA_FEATURES) {
+    expect.soft((pub as Record<string, boolean>)[f], `public features.${f}`).toBe(false);
+    expect.soft(s[`feature_${f}_enabled`], `settings feature_${f}_enabled`).toBe(false);
+  }
   expect(FEATURES).toHaveLength(9);
   for (const gone of ['teams', 'api_tokens']) {
     expect.soft(pub, `public features has no ${gone}`).not.toHaveProperty(gone);
@@ -233,8 +243,14 @@ test('UI: each feature is switched in one place (own tab, else Features); overvi
   const own = ['lag', 'timeline', ...SEVERITY_FEATURES];
   for (const gone of ['teams', 'api_tokens']) await expect(page.locator(`[data-feature="${gone}"]`)).toHaveCount(0);
   const toggles = page.getByRole('switch').or(page.getByRole('checkbox'));
-  await expect(toggles).toHaveCount(own.length);
+  // + [infra] the infrastructure section's switches (one per INFRA_FEATURES toggle, all OFF)
+  await expect(toggles).toHaveCount(own.length + INFRA_FEATURES.length);
   for (const f of own) await expect(page.locator(`[data-feature="${f}"]`).getByRole('switch')).toBeVisible();
+  for (const f of INFRA_FEATURES) {
+    await expect(page.locator(`[data-feature="${f}"]`)).toHaveCount(1); // one place only
+    await expect(page.locator(`[data-feature="${f}"]`).getByRole('switch')).not.toBeChecked();
+    await expect(page.locator(`[data-feature-overview="${f}"]`)).toHaveCount(0);
+  }
   // ... plus a read-only overview of the others (7 of 2b-3 + all 8 of phase 3 + the 11 of 3b), each linking to its tab
   const overview = page.getByTestId('features-overview');
   await expect(overview.locator('[data-feature-overview]')).toHaveCount(
