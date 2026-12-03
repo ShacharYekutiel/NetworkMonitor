@@ -2,6 +2,14 @@
 
 Security changes of this release: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
 
+## Open screens during a large outage
+
+When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at
+that very moment (it showed *Offline*, reconnected and reloaded; the event log stayed out of date until the page
+was reloaded). This happened when more than about 500 sensors changed state at once. In 1.8.1 a screen holds
+through about 5 000 sensors changing at once. A later release replaces the fixed limit with a setting and keeps
+the screen connected at any size.
+
 ## Mellanox / NVIDIA Ethernet switches (device templates)
 
 Three new device templates cover the operating systems that run on Mellanox / NVIDIA Spectrum switches. The
