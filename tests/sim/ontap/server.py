@@ -40,7 +40,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from build_fixtures import ENDPOINTS, RELEASES, uid
+from build_fixtures import ENDPOINTS, RELEASES, leaf_paths, uid
 from profiles import PROFILES
 
 SERVER_NAME = "ontap.netmon.test"  # extra DNS name in the test certificate
@@ -209,6 +209,17 @@ class Store:
         self.users = {r["name"]: r for r in self.coll["/api/security/accounts"]}
         self.profile_of = {u: p for p, u in PROFILES.items()}
 
+    def overlay(self, endpoints: dict[str, Any]) -> None:
+        """A capture (`netmon infra-capture`) replaces the endpoints it holds; the release's
+        fixtures keep the rest (accounts and roles for the logins)."""
+        for path, doc in endpoints.items():
+            if path == "/api/cluster":
+                self.cluster = doc
+                self.fields[path] = leaf_paths(doc)
+            elif isinstance(doc, dict) and isinstance(doc.get("records"), list):
+                self.coll[path] = doc["records"]
+                self.fields[path] = set().union(*(leaf_paths(r) for r in doc["records"])) if doc["records"] else set()
+
     def record_log(self, **kw: Any) -> None:
         with self.lock:
             self.seq += 1
@@ -222,6 +233,10 @@ class Store:
                         f["times"] -= 1
                     return dict(f)
         return None
+
+
+def _no_line_breaks(text: str) -> str:
+    return str(text).replace("\r", "").replace("\n", "")
 
 
 # ------------------------------------------------------------------------------------------------ HTTP
@@ -242,7 +257,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/hal+json")
         self.send_header("Content-Length", str(len(data)))
         for k, v in (headers or {}).items():
-            self.send_header(k, v)
+            # no CR / LF from a request value (e.g. a redirect target) can reach the response head
+            self.send_header(_no_line_breaks(k), _no_line_breaks(v))
         self.end_headers()
         if self.command != "HEAD" and data:
             self.wfile.write(data)
@@ -324,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._doc("/api/security/roles", rec, params)
         base, key = path.rsplit("/", 1)
         if base in st.coll:
-            k = KEYS[base]
+            k = KEYS.get(base, "uuid")
             rec = next((r for r in self._visible(base, profile) if str(r.get(k)) == key), None)
             if rec is None:
                 self._send(404, err("entry doesn't exist", "4", k))
@@ -379,7 +395,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _collection(self, path: str, query: str, params: list[tuple[str, str]], profile: str) -> int:
         st = self.store
-        key = KEYS[path]
+        key = KEYS.get(path, "uuid")
         fields, bad = self._fields_param(path, params)
         if bad:
             self._send(400, err(f'The value "{bad}" is invalid for field "fields"', "262197", "fields"))
@@ -545,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
                 return 200, st.cluster
         if path not in st.coll:
             return 404, {"error": f"unknown collection {path}"}
-        k = KEYS[path]
+        k = KEYS.get(path, "uuid")
         with st.lock:
             coll = st.coll[path]
             if "add" in body:
@@ -596,6 +612,7 @@ class TLSServer(ThreadingHTTPServer):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--release", default="9.12.1", choices=RELEASES)
+    ap.add_argument("--capture", type=Path, default=None, help="serve a netmon infra-capture file over the release's fixtures")
     ap.add_argument("--scale", action="store_true", help="5 000 volumes / 2 000 LUNs (gen_scale.py) instead of the fixtures")
     ap.add_argument("--fixtures", type=Path, default=HERE / "fixtures", help="the fixtures root (release sub-directories)")
     ap.add_argument("--host", default="127.0.0.1")
@@ -626,6 +643,11 @@ def main() -> int:
     ctx.load_cert_chain(certs["cert_file"], certs["key_file"])
 
     Handler.store = Store(data_dir, a.release, password)
+    if a.capture:
+        cap = json.loads(a.capture.read_text(encoding="utf-8"))
+        if cap.get("format") != "netmon-capture/1":
+            ap.error(f"{a.capture}: not a netmon-capture/1 file")
+        Handler.store.overlay(cap["endpoints"])
     srv = TLSServer((a.host, a.port), ctx)
     port = srv.server_address[1]
     stop = threading.Event()

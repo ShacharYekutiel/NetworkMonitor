@@ -86,6 +86,7 @@ def _pinned_get(m: OntapMock, pin: str, path: str) -> int | None:
     """A minimal pinned client: verify off, compare the leaf certificate's SHA-256 right after
     the handshake, before any HTTP byte; send the request only on a match."""
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     with socket.create_connection((m.host, m.port), timeout=5) as raw, ctx.wrap_socket(raw) as s:
