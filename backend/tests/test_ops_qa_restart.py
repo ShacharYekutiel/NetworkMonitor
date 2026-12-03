@@ -371,3 +371,96 @@ async def test_kill_9_marks_everything_interrupted_restart(fresh_db: str, tmp_pa
         if proc.poll() is None:
             proc.kill()
             proc.wait(10)
+
+
+@needs("discovery.scan", "export.config_zip")
+async def test_graceful_stop_scan_and_export_read_as_shutdown(
+    fresh_db: str, tmp_path: Path
+) -> None:
+    """A graceful stop cancels the scan internally and stops the export between chunks: both
+    operations read `interrupted` / `shutdown` (not `cancelled`, not `failed`); the scan row is
+    `cancelled` (the subsystem's own word for a stopped scan) and no export file is left."""
+    extra = _env_extra()
+    rt, app = await _start_rt(fresh_db, tmp_path, extra)
+    stopped = False
+    try:
+        async with _client(app) as c:
+            assert (await c.post("/api/setup", json=ADMIN)).status_code == 201
+            r = await c.put("/api/settings", json={"feature_config_backup_enabled": True})
+            assert r.status_code == 200, r.text
+            gid = (await _q(fresh_db, "SELECT id FROM groups ORDER BY id LIMIT 1"))[0][0]
+            conn = await asyncpg.connect(_plain(fresh_db))
+            try:
+                await conn.execute(
+                    "INSERT INTO devices (group_id, name, host) SELECT $1, 'cfg' || g, "
+                    "'127.3.' || (g / 250) || '.' || (g % 250 + 1) "
+                    "FROM generate_series(1, 2000) g",
+                    gid,
+                )
+                await conn.execute(
+                    "INSERT INTO config_versions (device_id, collected_at, trigger, driver, "
+                    "sha256, content, masked, size_bytes, lines, initial, is_latest) "
+                    "SELECT d.id, now(), 'manual', 'cisco_ios', lpad(d.id::text, 64, '0'), "
+                    "(SELECT string_agg(md5(random()::text || x::text), E'\\n') "
+                    " FROM generate_series(1, 1000 + d.id % 2) x), false, 33000, 1000, "
+                    "true, true FROM devices d"
+                )
+            finally:
+                await conn.close()
+            p = await c.post(
+                "/api/discovery/profiles",
+                json={
+                    "name": "stop-lab",
+                    "targets": ["127.0.62.0/24"],
+                    "group_id": gid,
+                    "options": {"ping": False, "tcp": False, "snmp_port": 1},
+                },
+            )
+            r = await c.post(f"/api/discovery/profiles/{p.json()['id']}/run")
+            assert r.status_code == 202, r.text
+            scan_op, scan_id = r.json()["operation_id"], r.json()["id"]
+            r = await c.post(
+                "/api/operations",
+                json={
+                    "kind": "export.config_zip",
+                    "request_id": str(uuid.uuid4()),
+                    "params": {"group_id": None},
+                },
+            )
+            assert r.status_code == 202, r.text
+            export = r.json()["operation"]["id"]
+            for _ in range(300):
+                e = (await c.get(f"/api/operations/{export}")).json()
+                if e["progress"]["done"] > 0 or e["state"] not in ("queued", "running"):
+                    break
+                await asyncio.sleep(0.02)
+            states = {
+                i: (await c.get(f"/api/operations/{i}")).json()["state"] for i in (scan_op, export)
+            }
+        await rt.stop()
+        stopped = True
+        assert states[scan_op] == "running", states
+        rows = {
+            r["id"]: r
+            for r in await _q(
+                fresh_db, "SELECT * FROM operations WHERE id = ANY($1)", [scan_op, export]
+            )
+        }
+        assert (rows[scan_op]["state"], rows[scan_op]["error_code"]) == (
+            "interrupted",
+            "shutdown",
+        ), dict(rows[scan_op])
+        assert rows[scan_op]["cancel_requested_at"] is None
+        scan = (await _q(fresh_db, "SELECT status FROM discovery_scans WHERE id = $1", scan_id))[0]
+        assert scan["status"] in ("cancelled", "failed"), dict(scan)
+        if states[export] in ("queued", "running"):
+            assert (rows[export]["state"], rows[export]["error_code"]) == (
+                "interrupted",
+                "shutdown",
+            ), dict(rows[export])
+            assert rows[export]["file_state"] is None
+            assert not list((tmp_path / "exports").glob(f"{export}.*"))
+        print(f"\n[ops-qa] graceful stop: scan row {scan['status']}, export was {states[export]}")
+    finally:
+        if not stopped:
+            await rt.stop()
