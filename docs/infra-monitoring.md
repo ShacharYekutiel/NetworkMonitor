@@ -522,6 +522,14 @@ Table `infra_objects` (per vCenter / Hyper-V host / storage device): `source_dev
 8 KiB), `device_id` NULL (when promoted), `first_seen`, `last_seen`, `deleted_at`. 800 VMs = 800 small rows,
 refreshed incrementally, **no sensors** unless promoted. Rollup sensors and the VM list read from it.
 
+**ESXi hosts as devices — decision (owner, 2026-12-03, S1 decision 2):** when a vCenter is bound, every ESXi host
+it reports becomes a device (`infra_kind = hypervisor`, template `vmware_esxi_host`, `member_of` its cluster) **after
+a preview**: the user sees the hosts found, picks the target group and confirms. A host added to vCenter later is
+added automatically with one `infra_sync` event; a host removed from vCenter is marked "source object no longer
+exists" and is never deleted automatically (keep / pause / delete is the user's choice). A per-vCenter cap applies
+(setting, default 200, reason: "a mistaken binding must not create a flood of devices"). Rationale: VM ↔ host
+dependency (§ 7.3) and maintenance-mode follow need the host to be a device.
+
 **VMs as devices — decision (owner, 2026-12-02):**
 - **Inventory list + manual promote** per VM, and **promotion rules** (folder / tag / name pattern (RE2) / power
   state) that promote matching VMs into a chosen group with chosen templates and `dependency_mode = infra`. Rules are
