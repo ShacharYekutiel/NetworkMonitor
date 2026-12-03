@@ -8,11 +8,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import socket
 import ssl
 from collections.abc import AsyncIterator
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiosmtplib
 import httpx
@@ -908,7 +910,8 @@ async def test_failure_event_is_redacted_and_reads_as_failed(
     [ev] = await q(rt, "SELECT * FROM events WHERE kind = 'notification'")
     assert token not in ev["message"] and "/services/" not in ev["message"]
     assert ev["message"].startswith("Notification to slack-ish failed (not delivered): ")
-    assert "https://hooks.example.com/" in ev["message"] or "<secret removed>" in ev["message"]
+    hosts = {urlsplit(u).hostname for u in re.findall(r"https?://[^\s'\"]+", ev["message"])}
+    assert hosts == {"hooks.example.com"} or "<secret removed>" in ev["message"]
     r = await admin.get("/api/events", params={"kind": "notification"})
     assert token not in r.text
     # the discovery sender writes the same text
