@@ -598,10 +598,25 @@ class Runtime:
                     "AND :since < now() - make_interval(secs => sensors.interval_s * 3)"
                 ).bindparams(since=since)
             )
+        from netmon.services.sensors import lock_roots
+
         async with self.sessionmaker() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(Sensor.id).join(Device, Device.id == Sensor.device_id).where(*conds)
+                    )
+                ).scalars()
+            )
+            # [next] group -> device -> sensor (no deadlock with a device / group delete)
+            await lock_roots(session, ids)
             rows = (
                 await session.execute(
-                    select(Sensor, Device).join(Device, Device.id == Sensor.device_id).where(*conds)
+                    select(Sensor, Device)
+                    .join(Device, Device.id == Sensor.device_id)
+                    .where(Sensor.id.in_(ids), *conds)
+                    .order_by(Sensor.id)
+                    .with_for_update(of=Sensor)
                 )
             ).all()
             evs = []

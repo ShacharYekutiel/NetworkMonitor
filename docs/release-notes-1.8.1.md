@@ -22,6 +22,12 @@ starts at boot. Each was also guarded by a second check, so no wrong behaviour w
 looked fresh on a host that had been up for less than the cache lifetime. They now use a marker that is always
 older than any lifetime.
 
+### Deleting a device while it is being checked
+
+Deleting a device or a group at the moment one of its sensors changed status could fail with a database deadlock
+(the delete answered with an error, or the check result was lost). The check now takes its database locks in the
+same order as the delete, so both complete.
+
 ### Large devices: SNMP table limits are settings now
 
 Three limits on how many rows of an SNMP table are read were fixed numbers. Past them, data of very large devices
