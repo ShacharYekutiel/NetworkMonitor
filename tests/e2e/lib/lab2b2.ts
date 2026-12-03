@@ -97,7 +97,8 @@ export async function refreshPorts(api: Api, id: number, timeout = 100_000): Pro
   if (wait > 0) await new Promise((res) => setTimeout(res, Math.min(wait, 1100)));
   const r = await raw(api, 'POST', `/api/devices/${id}/ports/refresh`);
   expect(r.status, `refresh ${id}: ${r.text}`).toBe(202);
-  expect(r.body).toEqual({ device_id: id, queued: true });
+  // [ops] PortsRefreshResponse gained `operation_id` (docs/api.md § [ops] Kinds; null only when the record failed)
+  expect(r.body).toEqual({ device_id: id, queued: true, operation_id: expect.any(Number) });
   return waitRun(api, id, s0 ?? before.last_run_at, timeout);
 }
 export async function waitRun(api: Api, id: number, prevRunAt: string | null, timeout = 100_000): Promise<any> {
