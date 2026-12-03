@@ -420,6 +420,11 @@ test('7: test connection: SNMP (device, address, failure) and SSH (ok, wrong pas
     await dlg.getByText('An address', { exact: true }).click();
     await dlg.getByLabel('Address').last().fill(host);
   };
+  // [1.8.1] a typed address never gets the stored secret: the dialog asks for it (the simulator's community)
+  const enterCommunity = async () => {
+    await expect(dlg.getByTestId('profile-test-mode')).toContainText('never sent to a typed address');
+    await dlg.getByTestId('profile-test-secret-community').fill('public');
+  };
   // SNMP against the device
   await page.getByRole('button', { name: `Test ${P.v2c.name}` }).first().click();
   await expect(dlg).toContainText('Read-only');
@@ -429,17 +434,26 @@ test('7: test connection: SNMP (device, address, failure) and SSH (ok, wrong pas
   await expect(dlg.getByTestId('profile-test-result')).toContainText('1.3.6.1.4.1.8072.3.2.10');
   // against an address with an agent, then one without
   await toAddress(PROF_HOSTS[1]);
+  await enterCommunity();
   await run(200);
   await expect(dlg.getByTestId('profile-test-result')).toContainText(PROF_HOSTS[1]);
   await toAddress(PROF_HOSTS[3]);
+  await enterCommunity();
   await run(502);
-  await expect(dlg).toContainText('SNMP request failed');
+  // [1.7.0] a localized sentence for the known case (no answer), not the server's English text
+  await expect(dlg.getByRole('alert')).toContainText('SNMP test failed: no answer from the device before the timeout');
+  await expect(dlg.getByRole('alert')).not.toContainText('No SNMP response');
   await dlg.getByRole('button', { name: 'Close' }).last().click();
 
   // SSH against the device's host (comware sim): connect, host key, auth (no driver -> nothing else)
   await page.getByRole('button', { name: `Test ${P.ssh.name}` }).last().click();
   await expect(dlg).toContainText('no backup or other command is sent and no host key is pinned');
   await pickDevice(`${tag}-sw`);
+  // [1.8.1] the device does not use the SSH profile: the stored password is not sent; the dialog asks for it
+  await run(422);
+  await expect(dlg.getByTestId('profile-test-secret-required')).toContainText('This device does not use this profile');
+  await expect(dlg.getByTestId('profile-test-secret-password')).toHaveAttribute('aria-invalid', 'true');
+  await dlg.getByTestId('profile-test-secret-password').fill(SSH_PASS);
   await run(200);
   const result = dlg.getByTestId('profile-test-result');
   await expect(result).toContainText('ssh-ed25519 SHA256:');
@@ -453,11 +467,19 @@ test('7: test connection: SNMP (device, address, failure) and SSH (ok, wrong pas
   await page.getByTestId('profile-form-test').click();
   await toAddress(PROF_HOSTS[0]);
   await run(502);
-  await expect(dlg).toContainText('SSH test failed');
+  await expect(dlg.getByRole('alert')).toHaveText(
+    'SSH test failed: the device rejected the credentials. Check the user name and the password or private key.',
+  );
   await dlg.getByRole('button', { name: 'Close' }).last().click();
   await form.getByRole('button', { name: 'Cancel' }).click();
   // the stored password was not changed by the unsaved test
-  const ok = await admin.post(`/api/connection-profiles/${P.ssh.id}/test`, { host: PROF_HOSTS[0], driver: 'hpe_comware' });
+  // ([1.8.1] a typed host: the password is entered in the request; the stored one is not sent to it)
+  const unsent = await raw(admin, 'POST', `/api/connection-profiles/${P.ssh.id}/test`, { host: PROF_HOSTS[0], driver: 'hpe_comware' });
+  expect(unsent.status).toBe(422);
+  expect(unsent.body.error.code).toBe('secret_required');
+  const ok = await admin.post(`/api/connection-profiles/${P.ssh.id}/test`, {
+    host: PROF_HOSTS[0], driver: 'hpe_comware', credentials: { password: SSH_PASS },
+  });
   expect(ok.steps.map((s: any) => s.step)).toEqual(['connect', 'host_key', 'auth', 'prompt', 'setup']);
 
   // nothing pinned on the device, and only session commands (no backup command) reached the simulator
@@ -563,5 +585,77 @@ test('13: Hebrew RTL at 390 px: the profiles tab and the credential picker fit, 
     await shot(page, '96-13-mobile-picker-he');
   } finally {
     await setLang(admin, 'en');
+  }
+});
+
+/** [1.7.0] The dialog's Save is inside the viewport (the sticky action bar of the shared Modal). */
+async function expectSaveInView(page: Page, save: ReturnType<Page['getByRole']>, width: number, height: number) {
+  await expect(save).toBeVisible();
+  await expect(save).toBeInViewport({ ratio: 1 });
+  const box = (await save.boundingBox())!;
+  expect(box.y + box.height, 'Save below the fold').toBeLessThanOrEqual(height);
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
+}
+
+test('14: [1.7.0] long profile forms keep Save / Cancel in view (LTR + RTL, 1440 + 390 px); the failed test reads in Hebrew', async ({ browser }) => {
+  for (const lang of ['en', 'he'] as const) {
+    await setLang(admin, lang);
+    try {
+      for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+        const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2 });
+        const page = await ctx.newPage();
+        try {
+          await loginViaApi(page, undefined, '/settings?tab=connectionProfiles');
+          await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
+          const form = page.getByTestId('profile-form');
+          const saveName = lang === 'he' ? 'שמירה' : 'Save';
+          const cancelName = lang === 'he' ? 'ביטול' : 'Cancel';
+          const opener = page.getByRole('button', { name: lang === 'he' ? 'הוספת פרופיל' : 'Add profile' });
+          // the SSH form (the longest): Save visible as soon as the form opens, without scrolling
+          await opener.click();
+          await expect(form).toBeVisible();
+          await form.getByTestId('profile-kind').getByText('SSH', { exact: true }).click();
+          const save = form.getByRole('button', { name: saveName });
+          await expectSaveInView(page, save, width, height);
+          await expectSaveInView(page, form.getByRole('button', { name: cancelName }), width, height);
+          // the body scrolls under the bar; Save stays put at the end of the scroll too
+          await page.locator('[role=dialog] [data-modal-body]').evaluate((b) => b.scrollTo(0, b.scrollHeight));
+          await expectSaveInView(page, save, width, height);
+          if (lang === 'he') await shot(page, `r170-ssh-form-sticky-he-${width}`);
+          // Cancel closes and returns focus to the button that opened the form
+          await form.getByRole('button', { name: cancelName }).click();
+          await expect(form).toBeHidden();
+          await expect(opener).toBeFocused();
+          // the SNMP v2c form (shorter content): the bar simply ends the form, still in view
+          await opener.click();
+          await expectSaveInView(page, form.getByRole('button', { name: saveName }), width, height);
+          await form.getByRole('button', { name: cancelName }).click();
+          await expect(form).toBeHidden();
+
+          if (lang === 'he') {
+            // the localized failure of a connection test (no agent on the address: timeout)
+            const dlg = page.getByTestId('profile-test-dialog');
+            await page.getByRole('button', { name: `בדיקת ${P.v2c.name}` }).first().click();
+            await dlg.getByText('כתובת', { exact: true }).click();
+            await dlg.getByPlaceholder('10.0.0.5').fill(PROF_HOSTS[3]);
+            await dlg.getByTestId('profile-test-secret-community').fill('public'); // [1.8.1]
+            const res = page.waitForResponse((r) => /\/api\/connection-profiles\/\d+\/test$/.test(r.url()));
+            await dlg.getByRole('button', { name: 'הרצת בדיקה' }).click();
+            expect((await res).status()).toBe(502);
+            const alert = dlg.getByRole('alert');
+            await expect(alert).toContainText('בדיקת SNMP נכשלה: ההתקן לא ענה בזמן שהוקצב');
+            await expect(alert).not.toContainText('SNMP test failed');
+            await expect(alert).not.toContainText('No SNMP response');
+            await shot(page, `r170-test-failure-he-${width}`);
+            await dlg.getByRole('button', { name: 'סגירה' }).last().click();
+          }
+        } finally {
+          await ctx.close();
+        }
+      }
+    } finally {
+      await setLang(admin, 'en');
+    }
   }
 });

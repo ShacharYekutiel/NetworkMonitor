@@ -11,6 +11,11 @@ paths (every request, every HTTP check) never read the settings table:
   address in 5 minutes, across all user names (password spraying).
 * ``frame_ancestors`` (list of origins, default []): sites that may embed this application in
   a frame, in addition to the application itself (``'self'``).
+* [1.8.1] ``login_user_slowdown_after`` (int, default 5, 0 = off): failed password logins for
+  one user name (from any address) in 15 minutes after which further attempts for that name
+  are slowed down (answered one at a time, each after a growing delay of up to 10 s). Never a
+  lockout: the right password still signs in, and the answers do not tell an existing user
+  name from an unknown one.
 """
 
 from __future__ import annotations
@@ -37,6 +42,7 @@ DEFAULTS: dict[str, Any] = {
     "session_max_age_h": 168,
     "login_ip_max_failures": 20,
     "frame_ancestors": [],
+    "login_user_slowdown_after": 5,  # [1.8.1]
 }
 KEYS = tuple(DEFAULTS)
 SESSION_MAX_AGE_H_MAX = 720
@@ -54,6 +60,7 @@ class SecurityPolicy:
     session_max_age_s: int = 168 * 3600
     login_ip_max_failures: int = 20
     frame_ancestors: tuple[str, ...] = ()
+    login_user_slowdown_after: int = 5  # [1.8.1]
 
     def session_max_s(self, source: str | None) -> int:
         """Absolute session lifetime of a user of `source` (local | ldap | oidc)."""
@@ -83,6 +90,7 @@ def policy_from(values: dict[str, Any]) -> SecurityPolicy:
         session_max_age_s=max(1, min(SESSION_MAX_AGE_H_MAX, _int("session_max_age_h"))) * 3600,
         login_ip_max_failures=max(0, _int("login_ip_max_failures")),
         frame_ancestors=tuple(a for a in ancestors if isinstance(a, str) and valid_ancestor(a)),
+        login_user_slowdown_after=max(0, _int("login_user_slowdown_after")),
     )
 
 
@@ -263,10 +271,35 @@ def is_revoked(rt: Any, sid: str) -> bool:
 
 
 # ---------------------------------------------------------------- startup report
+async def _integration_hosts(session: Any) -> list[tuple[str, str]]:
+    """[1.8.1] (label, host) of the configured SMTP server, Active Directory servers and SIEM
+    forwarding targets (no secret in the label)."""
+    from netmon.auth import ldap_pure
+    from netmon.services import settings as settings_svc
+
+    out: list[tuple[str, str]] = []
+    smtp = await settings_svc.get(session, "smtp")
+    if isinstance(smtp, dict) and smtp.get("host"):
+        out.append(("SMTP server", str(smtp["host"])))
+    ldap = await settings_svc.get(session, "ldap")
+    if isinstance(ldap, dict):
+        for server in ldap.get("servers") or []:
+            try:
+                host, _port = ldap_pure.parse_server(str(server), ldap.get("security") or "ldaps")
+            except ValueError:
+                continue
+            out.append((f"Active Directory server '{host}'", host))
+    for t in await settings_svc.get(session, "siem_targets") or []:
+        if isinstance(t, dict) and t.get("host"):
+            out.append((f"SIEM target '{t.get('name') or t['host']}'", str(t["host"])))
+    return out
+
+
 async def warn_blocked_targets(rt: Runtime) -> list[str]:
-    """Existing HTTP sensors / webhook / Teams channels whose target the egress filter now
-    refuses: one WARNING at startup (and a `system` event) naming them. They keep existing
-    and fail with a clear status message until the target or the setting changes."""
+    """Existing HTTP sensors / webhook / Teams channels (and [1.8.1] the SMTP server, AD servers
+    and SIEM targets) whose target the egress filter now refuses: one WARNING at startup (and
+    a `system` event) naming them. They keep existing and fail with a clear status message
+    until the target or the setting changes."""
     from netmon.util import egress
 
     found: list[str] = []
@@ -301,6 +334,7 @@ async def warn_blocked_targets(rt: Runtime) -> list[str]:
             ).all()
         ]
         channels = [c for c in channels if c.url]
+        hosts = await _integration_hosts(session)  # [1.8.1] SMTP, AD servers, SIEM targets
     from netmon.poller.checks.http import host_for_url
 
     sem = asyncio.Semaphore(10)
@@ -325,6 +359,18 @@ async def warn_blocked_targets(rt: Runtime) -> list[str]:
     for c, hit in zip(channels, channel_hits, strict=True):
         if hit:
             found.append(f"{c.type} channel #{c.id} '{c.name}'")
+
+    async def host_blocked(host: str) -> bool:
+        async with sem:
+            try:
+                return bool(await asyncio.wait_for(egress.host_block_reason(host), 5.0))
+            except TimeoutError:
+                return False
+
+    host_hits = await asyncio.gather(*(host_blocked(h) for _, h in hosts))
+    for (label, _h), hit in zip(hosts, host_hits, strict=True):
+        if hit:
+            found.append(label)
     if found:
         log.warning(
             "%d monitoring / notification target(s) are blocked by the egress filter "

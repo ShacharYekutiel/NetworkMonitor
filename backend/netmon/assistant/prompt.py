@@ -16,7 +16,7 @@ from typing import Any
 
 from netmon.assistant.lang import answer_instruction, detect_language  # noqa: F401 (re-export)
 
-PROMPT_VERSION = "3b.4"
+PROMPT_VERSION = "3b.5"
 
 ROLE = (
     "You are the NetworkMonitor assistant for the administrators of one organisation's network. "
@@ -65,6 +65,17 @@ STATUSES = (
     "and unknown are separate states. Asked how many are in fault or down, answer with the down "
     "count (list_problems `counts.down_count`); mention warnings separately and never add them "
     "to the fault count."
+)
+# [1.8.0] tables as files (Excel / CSV): purpose `ask` only (the web chat shows the download
+# controls; Telegram and the feature purposes have none)
+TABLES = (
+    "Files: a tool result with rows carries a `table_ref` (for example table/12/3). When your "
+    "answer shows rows of such a result as a Markdown table, write a line with only "
+    "`[Download](nm:<table_ref>)` directly under that table, with the table_ref of the result "
+    "the rows came from; the user then downloads the full result (not only the rows you show) "
+    "as Excel or CSV. When the user asks for a file, a spreadsheet, Excel or CSV, in any "
+    "language, call export_table with the table_ref of the matching result instead of writing "
+    "the data again. Never write file contents yourself."
 )
 SECRETS = "Configurations are masked. Never try to reconstruct or guess secrets."
 NO_TOOLS_FINAL = (
@@ -155,6 +166,8 @@ def system_prompt(purpose: str, ctx: PromptCtx) -> str:
     if full:
         lines.append(STATUSES)
         lines.append(LIMITS)
+    if purpose == "ask":
+        lines.append(TABLES)
     lines.append(SECRETS)
     if not full:
         lines.append(time_line(ctx.now, ctx.timezone))

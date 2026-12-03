@@ -43,6 +43,7 @@ import {
   Loading,
   Ltr,
   Modal,
+  ModalActions,
   Select,
   Table,
   td,
@@ -225,12 +226,12 @@ export function AddSensorModal({
               className="space-y-3"
             >
               <ErrorBox error={create.error} />
-              <div className="flex justify-end gap-2">
+              <ModalActions>
                 <Button onClick={close}>{t('common.cancel')}</Button>
                 <Button type="submit" variant="primary" busy={create.isPending}>
                   {t('sensors.create')}
                 </Button>
-              </div>
+              </ModalActions>
             </form>
           ) : type === 'snmp_interface' ? (
             <InterfacePicker device={device} interval={intervalVal} onDone={close} />
@@ -254,7 +255,7 @@ export function AddSensorModal({
               />
               {testResult && <CheckResultView result={testResult} />}
               <ErrorBox error={test.error ?? create.error} />
-              <div className="flex justify-end gap-2">
+              <ModalActions>
                 <Button onClick={close}>{t('common.cancel')}</Button>
                 <Button
                   busy={test.isPending}
@@ -268,7 +269,7 @@ export function AddSensorModal({
                 <Button type="submit" variant="primary" busy={create.isPending}>
                   {t('sensors.create')}
                 </Button>
-              </div>
+              </ModalActions>
             </form>
           )}
         </div>
@@ -602,12 +603,12 @@ export function EditSensorModal({
             />
           )}
           <ErrorBox error={m.error} />
-          <div className="flex justify-end gap-2">
+          <ModalActions>
             <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button type="submit" variant="primary" busy={m.isPending}>
               {t('common.save')}
             </Button>
-          </div>
+          </ModalActions>
         </form>
       )}
     </Modal>

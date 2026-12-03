@@ -534,6 +534,31 @@ class DigestService:
         results = []
         targets = [f"email:{e}" for e in emails] + [f"channel:{c}" for c in chan_ids]
         from netmon.alerts.email import send_email
+        from netmon.services import notification_log as nlog_svc
+
+        entries: list[nlog_svc.Entry] = []  # [notif-log] channel targets only
+
+        async def to_channel(ch: Any, cfg: dict[str, Any]) -> None:
+            if ch.type == "email":
+                await send_email(smtp, list(cfg.get("to") or []), subject, plain, html_doc)
+            elif ch.type == "teams":
+                from netmon.alerts import teams
+
+                await teams.send_teams(
+                    cfg,
+                    _teams_card(subject, short, label if markdown else None, link, lang),
+                )
+            elif ch.type == "telegram":
+                from netmon.alerts.telegram import send_telegram
+
+                txt = (
+                    f"{subject}\n\n{_plain_md(short)}"
+                    + (f"\n\n{label}" if markdown else "")
+                    + (f"\n{link}" if link else "")
+                )
+                await send_telegram(cfg, txt[:4000], None)
+            else:
+                raise RuntimeError(f"Channel type {ch.type} cannot receive digests")
 
         for t in targets:
             err = None
@@ -541,37 +566,45 @@ class DigestService:
                 if t.startswith("email:"):
                     await send_email(smtp, [t.split(":", 1)[1]], subject, plain, html_doc)
                 else:
-                    ch = chans.get(int(t.split(":", 1)[1]))
+                    cid = int(t.split(":", 1)[1])
+                    ch = chans.get(cid)
                     if ch is None or not ch.enabled:
+                        entries.append(
+                            nlog_svc.Entry(
+                                time=rt.clock.now(),
+                                outcome="skipped",
+                                stage="digest",
+                                reason="channel_deleted" if ch is None else "channel_disabled",
+                                channel_id=cid,
+                                channel_name=ch.name if ch is not None else None,
+                                channel_type=ch.type if ch is not None else None,
+                            )
+                        )
                         raise RuntimeError("The notification channel is missing or disabled")
                     from netmon.services import secretbox
 
                     cfg = secretbox.open_channel(ch.type, ch.id, common.jsonb(ch.config))
-                    if ch.type == "email":
-                        await send_email(smtp, list(cfg.get("to") or []), subject, plain, html_doc)
-                    elif ch.type == "teams":
-                        from netmon.alerts import teams
-
-                        await teams.send_teams(
-                            cfg,
-                            _teams_card(subject, short, label if markdown else None, link, lang),
+                    started = rt.clock.now()
+                    att = await nlog_svc.attempt(to_channel, ch, cfg)
+                    entries.append(
+                        nlog_svc.Entry(
+                            time=started,
+                            stage="digest",
+                            channel_id=int(ch.id),
+                            channel_name=ch.name,
+                            channel_type=ch.type,
+                            **att.fields(nlog_svc.channel_secrets(cfg, smtp)),
+                            detail={"subject": subject[:200]},
                         )
-                    elif ch.type == "telegram":
-                        from netmon.alerts.telegram import send_telegram
-
-                        txt = (
-                            f"{subject}\n\n{_plain_md(short)}"
-                            + (f"\n\n{label}" if markdown else "")
-                            + (f"\n{link}" if link else "")
-                        )
-                        await send_telegram(cfg, txt[:4000], None)
-                    else:
-                        raise RuntimeError(f"Channel type {ch.type} cannot receive digests")
+                    )
+                    if att.exc is not None:
+                        raise att.exc
             except Exception as exc:  # noqa: BLE001
                 err = (str(exc) or type(exc).__name__)[:300]
             results.append(
                 {"target": t, "ok": err is None, "error": err, "at": iso(rt.clock.now())}
             )
+        await nlog_svc.log_entries(rt, entries)
         return results
 
 

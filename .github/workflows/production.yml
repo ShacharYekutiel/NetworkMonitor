@@ -193,16 +193,27 @@ jobs:
           app="$(sed -n 's/^NETMON_IMAGE=//p' deploy/production/release.env)"
           echo "NETMON_IMAGE=$app" >>"$GITHUB_ENV"
           echo "app $app; db $OLD_DB_IMAGE -> $NEW_DB_IMAGE"
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker pull -q "$app"
+          # The registry sometimes drops a connection (EOF) at the login or in a layer download;
+          # a repeated pull resumes with the layers it already has.
+          for attempt in 1 2 3 4 5; do
+            if echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin \
+              && docker pull -q "$app"; then
+              break
+            fi
+            [ "$attempt" = 5 ] && exit 1
+            echo "registry login or pull failed (attempt $attempt), retrying"; sleep $((attempt * 15))
+          done
 
       - name: Pinned app on the old db image (setup + health)
         run: |
           NETMON_DB_IMAGE="$OLD_DB_IMAGE" $COMPOSE up -d --no-build
           for _ in $(seq 90); do curl -fsS http://localhost:8080/api/health >/dev/null 2>&1 && break; sleep 2; done
-          curl -fsS -c cookies.txt -X POST -H 'Content-Type: application/json' \
-            -d '{"username":"admin","password":"ci-Secret-123","email":null,"language":"en"}' \
-            http://localhost:8080/api/setup >/dev/null
+          # [1.8.1] with the setup token protection ON (from 1.8.1 on the pinned image has it):
+          # token read from /data/setup-token; an older pinned image reports no token and is
+          # set up without one. Either way the second setup must be refused.
+          # shellcheck disable=SC2086 # $COMPOSE is a command line (word splitting wanted)
+          .github/scripts/setup-admin.sh http://localhost:8080 cookies.txt -- \
+            $COMPOSE exec -T netmon cat /data/setup-token
           curl -fsS -b cookies.txt http://localhost:8080/api/health/details | tee h.json; echo
           python3 -c 'import json; h = json.load(open("h.json")); assert h["timescale"] is True, h'
           $COMPOSE exec -T db psql -XAt -U netmon -d netmon -c "SELECT 'extension ' || extversion FROM pg_extension WHERE extname = 'timescaledb'"

@@ -142,6 +142,10 @@ def subject(payload: dict[str, Any], lang: str) -> str:
         from netmon.alerts import existing_templates
 
         return existing_templates.subject(payload, lang)
+    if payload.get("event") == "config_backup.run_report":  # [backup-report]
+        from netmon.alerts import backup_report
+
+        return backup_report.subject(payload, lang)
     if payload.get("event") == "test":
         return LABELS[lang]["test_subject"]
     if payload.get("event") == "discovery.new_hosts":
@@ -250,6 +254,10 @@ def text_body(payload: dict[str, Any], lang: str) -> str:
         from netmon.alerts import existing_templates
 
         return existing_templates.text_body(payload, lang)
+    if payload.get("event") == "config_backup.run_report":  # [backup-report]
+        from netmon.alerts import backup_report
+
+        return backup_report.text_body(payload, lang)
     if payload.get("event") == "discovery.new_hosts":
         lines = host_lines(payload, lang)
         if payload.get("url"):
@@ -276,6 +284,10 @@ def html_body(payload: dict[str, Any], lang: str) -> str:
         from netmon.alerts import existing_templates
 
         return existing_templates.html_body(payload, lang)
+    if payload.get("event") == "config_backup.run_report":  # [backup-report]
+        from netmon.alerts import backup_report
+
+        return backup_report.html_body(payload, lang)
     direction = "rtl" if lang == "he" else "ltr"
     intro = ""
     if payload.get("event") == "test":
@@ -333,6 +345,10 @@ def telegram_text(payload: dict[str, Any], lang: str, parse_mode: str | None) ->
         from netmon.alerts import existing_templates
 
         return existing_templates.telegram_text(payload, lang, parse_mode)
+    if payload.get("event") == "config_backup.run_report":  # [backup-report]
+        from netmon.alerts import backup_report
+
+        return backup_report.telegram_text(payload, lang, parse_mode)
     subj = subject(payload, lang)
     if parse_mode != "HTML":
         return truncate_telegram(f"{subj}\n\n" + text_body(payload, lang).rstrip("\n"))

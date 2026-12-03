@@ -1,0 +1,9 @@
+hostname "sw1"
+snmp-server community "XSECRETXc1" operator
+snmp-server host 10.0.0.9 community "XSECRETXc2" trap-level all
+radius-server host 10.0.0.20 key "XSECRETX r1"
+password manager user-name "admin" sha1 "XSECRETXp1"
+snmpv3 user "u" auth sha "XSECRETXa1" priv aes "XSECRETXp2"
+ntp authentication key-id 1 authentication-mode md5 key-value XSECRETXn1
+vlan 10
+   name "users"

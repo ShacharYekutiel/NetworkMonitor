@@ -674,6 +674,8 @@ export type Settings3 = {
   config_backup_min_versions: number;
   config_backup_retention_days: number;
   config_backup_fail_threshold: number;
+  /** [backup-report] one message per channel for the failures of one backup run (default on) */
+  config_backup_run_report: boolean;
   config_change_alert: boolean;
   config_change_clear_min: number;
   flow_max_records_per_s: number;

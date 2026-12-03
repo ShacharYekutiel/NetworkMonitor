@@ -1,0 +1,32 @@
+id: mellanox_onyx
+name: 'Mellanox / NVIDIA Onyx (MLNX-OS)'
+version: 2
+confidence: unverified
+priority: 150
+match:
+  templates: ['mellanox_onyx']
+  sys_object_id: ['1.3.6.1.4.1.33049.1.1.1.']
+mode: shell
+# "switch-1 [standalone: master] >" (Onyx / MLNX-OS with the cluster tag) or the plain
+# "switch >" / "switch #" of the Onyx manual.
+prompt: '^\S{1,64} \[[^\[\]\r\n]{1,64}\] ?[#>] ?$|^[\w.\-]{1,64} ?[#>] ?$'
+pre_prompt: []
+enable:
+  when: '>\s*$'
+  command: 'enable'
+  password_prompt: '[Pp]assword:\s*$'
+session_setup: ['no cli session paging enable']
+commands:
+  - command: 'show running-config'
+error_patterns: ['^%\s']
+ignore_lines: ['^#+ ?Generated at ']
+secrets:
+  - '^\s*snmp-server community (\S+)'
+  - '^\s*username \S+ password(?: \d+)? (\S+)'
+  - '(?:^|[^\w-])password(?: \d+)? (\S+)'
+  - '(?:^|[^\w-])key(?: \d+)? (\S+)'
+  - '\b(?:auth|priv)\s+(?:md5|sha\S*|des|3des|aes\S*)\s+(\S+)'
+  # [1.8.1] (unverified) v1/v2c trap hosts, NTP keys
+  - '^\s*snmp-server host \S+ (?:informs|traps)(?: port \d+)?(?: version (?:1|2c))? (\S+)'
+  - '\bauthentication-key \d+ \S+ (\S+)'
+notes: 'Not verified on real equipment. Read-only: enable, a session-only paging command and show running-config. Needs an account allowed to enter enable mode.'

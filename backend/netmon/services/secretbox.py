@@ -9,13 +9,13 @@ Stored form: next to a secret field `f` of a JSON object, `f_enc` =
 (`netmon/secret/<owner>/<field>`, owner e.g. `device:12`, `channel:3`, `settings:smtp`), so a
 ciphertext copied to another row or field does not decrypt.
 
-Transition (one release): 1.4.1 must keep working on a database 1.4.2 has written, because
-the automatic GitOps rollback starts the previous image on the migrated database. So by
-default 1.4.2 keeps the plaintext field **in place and in sync** next to the encrypted copy
-("plaintext copy" mode). The plaintext is removed:
-  - by the next release's migration (after 1.4.2 is known good), or
-  - earlier, on purpose: `netmon secrets remove-plaintext` (reversible with
-    `netmon secrets restore-plaintext`, which a rollback to 1.4.1 then needs).
+Transition: 1.4.1 must keep working on a database 1.4.2 has written, because the automatic
+GitOps rollback starts the previous image on the migrated database. So 1.4.2 - 1.8.0 kept the
+plaintext field **in place and in sync** next to the encrypted copy ("plaintext copy" mode).
+[1.8.1] Migration 0028 removes the plaintext copies (every release since 1.4.2 reads the
+encrypted copy) and new writes are encrypted only; `netmon secrets restore-plaintext` brings
+the copies back on purpose (a rollback to 1.4.1 needs that), `remove-plaintext` removes them
+again.
 Without the plaintext copy, non-object values (trap community list, scan credential
 snapshot) are stored as `{"_sealed": <ciphertext>}`.
 
@@ -53,7 +53,7 @@ CHANNEL_FIELDS: dict[str, tuple[str, ...]] = {
 SEALED_SETTINGS = ("smtp", "trap_communities", "trap_v3_users")
 
 _KEY: str | None = None
-_PLAINTEXT_COPY = True
+_PLAINTEXT_COPY = False  # [1.8.1] encrypted only (migration 0028); the runtime sets the mode
 _warned: set[str] = set()
 
 
@@ -133,6 +133,31 @@ def open_with(key: str | None, obj: Any, fields: Iterable[str], owner: str) -> t
             out[f] = None
             unreadable = True
     return out, unreadable
+
+
+def keep_unreadable(
+    new: Any, old: Any, fields: Iterable[str], owner: str, given: Callable[[str], Any]
+) -> Any:
+    """[1.7.0] `new` (a sealed object about to be stored over `old`) keeps every encrypted secret
+    of `old` that cannot be decrypted with the current key and that the request did not set
+    (`given(field)` is None): opening it gave None, and storing that would silently drop the
+    secret (an undecryptable community would become the "public" default). Only a value the
+    user enters (or an explicit "" clear) replaces it."""
+    if not isinstance(new, dict) or not isinstance(old, dict):
+        return new
+    out = dict(new)
+    for f in fields:
+        enc = old.get(f + ENC)
+        if not enc or f in old or given(f) is not None:
+            continue
+        if not _empty(out.get(f)) or out.get(f + ENC):
+            continue
+        try:
+            _dec(_KEY, enc, owner, f)
+        except crypto.DecryptError:
+            out[f + ENC] = enc
+            out.pop(f, None)
+    return out
 
 
 def seal_with(key: str, obj: Any, fields: Iterable[str], owner: str, keep_plaintext: bool) -> Any:

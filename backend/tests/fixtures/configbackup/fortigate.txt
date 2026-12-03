@@ -1,0 +1,62 @@
+#config-version=FGT60F-7.2.8-FW-build1639-240313:opmode=0:vdom=0:user=netmon-backup
+config system global
+    set hostname "fgt1"
+end
+config system admin
+    edit "admin"
+        set password ENC SH2XSECRETXa1
+    next
+end
+config system snmp community
+    edit 1
+        set name "XSECRETXc1"
+        config hosts
+            edit 1
+                set ip 10.0.0.9 255.255.255.255
+            next
+        end
+    next
+    edit 2
+        set name "XSECRETX\"c2"
+    next
+end
+config system snmp user
+    edit "monitor"
+        set auth-pwd ENC XSECRETXa2
+        set priv-pwd ENC XSECRETXp2
+    next
+end
+config vpn certificate local
+    edit "srv"
+        set password ENC XSECRETXk1
+        set comments "line one
+config system snmp community
+end"
+        set private-key "-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIIFHDBOBgkqhkiG9w0BBQ0wQTApXSECRETXpem1
+XSECRETXpem2abcdef0123456789==
+-----END ENCRYPTED PRIVATE KEY-----"
+        set certificate "-----BEGIN CERTIFICATE-----
+MIICcertificatebodyisnotsecret
+-----END CERTIFICATE-----"
+    next
+end
+config firewall ssh local-key
+    edit "k1"
+        set password ENC XSECRETXk2
+        set private-key "-----BEGIN OPENSSH PRIVATE KEY-----
+XSECRETXssh1
+-----END OPENSSH PRIVATE KEY-----"
+        set public-key "ssh-ed25519 AAAApublic"
+    next
+end
+config vpn ipsec phase1-interface
+    edit "to-branch"
+        set psksecret ENC XSECRETXpsk
+    next
+end
+config user local
+    edit "end"
+        set name "plain-not-secret"
+    next
+end

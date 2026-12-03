@@ -4,6 +4,7 @@ each on its own loopback address), import with templates, profiles, scheduler, r
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import socket
 import threading
@@ -293,7 +294,11 @@ async def test_scan_import_end_to_end(rt, admin: httpx.AsyncClient, lab: Lab) ->
                 text("SELECT credentials FROM discovery_scans WHERE id = :id"), {"id": scan["id"]}
             )
         ).scalar_one()
-    assert creds[1]["community"] == "printers"
+    from netmon.services import secretbox
+
+    # [1.8.1] encrypted only (no plaintext copy)
+    assert secretbox.open_scan_credentials(scan["id"], creds)[1]["community"] == "printers"
+    assert "printers" not in str(creds)
     r = await admin.get("/api/discovery/scans")
     assert "printers" not in r.text and r.json()["items"][0]["id"] == scan["id"]
 
@@ -384,7 +389,8 @@ async def test_scan_import_end_to_end(rt, admin: httpx.AsyncClient, lab: Lab) ->
         )[0]["community"]
         == "printers"
     )
-    assert pcreds["community"] == "printers" and pcreds["port"] == SNMP_PORT
+    assert "community" not in pcreds  # [1.8.1] encrypted only
+    assert pcreds["port"] == SNMP_PORT
     pr = await sensors_of(pdev)
     assert {
         "Ping",
@@ -549,25 +555,53 @@ async def test_cancel_and_loop_responsive(rt, admin: httpx.AsyncClient, monkeypa
     callback longer than 0.1 s of CPU); it is reported, and bounded only far above that noise.
     QA 1.8.0 root cause of the old flakiness: pysnmp built its MIB compiler (0.25-0.4 s of CPU)
     in the loop on the first query of each engine; netmon.poller.snmp_client._build_engine now
-    attaches it in the worker thread."""
+    attaches it in the worker thread.
+
+    The interpreter's garbage collector is not code of the scan: a full collection runs in
+    whichever thread allocates when the threshold trips, and its cost follows the heap of the
+    whole test process (measured: 0.15 s at 350k objects, 0.5-0.65 s late in the full suite,
+    reported at an arbitrary task step). CPU time the collector spends on the loop thread
+    inside a callback is therefore measured (gc.callbacks) and taken off that callback."""
     gid = await default_group_id(admin)
     loop_thread = threading.get_ident()
     worst: list[tuple[float, str]] = [(0.0, "")]
     measuring = [False]
     orig_run = asyncio.events.Handle._run
+    gc_cpu = [0.0]  # collector CPU on the loop thread, total
+    gc_started: list[float | None] = [None]
+
+    def on_gc(phase: str, info: dict[str, Any]) -> None:
+        if threading.get_ident() != loop_thread:
+            return
+        if phase == "start":
+            gc_started[0] = time.thread_time()
+        elif gc_started[0] is not None:
+            gc_cpu[0] += time.thread_time() - gc_started[0]
+            gc_started[0] = None
 
     def timed_run(self: asyncio.Handle) -> None:
         if not measuring[0] or threading.get_ident() != loop_thread:
             return orig_run(self)
         t0 = time.thread_time()
+        g0 = gc_cpu[0]
         try:
             return orig_run(self)
         finally:
-            cpu = time.thread_time() - t0
+            cpu = time.thread_time() - t0 - (gc_cpu[0] - g0)
             if cpu > worst[0][0]:
                 worst[0] = (cpu, _callback_site(self))
 
     monkeypatch.setattr(asyncio.events.Handle, "_run", timed_run)
+    gc.callbacks.append(on_gc)
+    try:
+        await _cancel_and_loop_responsive(rt, admin, gid, measuring, worst)
+    finally:
+        gc.callbacks.remove(on_gc)
+
+
+async def _cancel_and_loop_responsive(  # type: ignore[no-untyped-def]
+    rt, admin: httpx.AsyncClient, gid: int, measuring: list[bool], worst: list[tuple[float, str]]
+) -> None:
     # one-time costs of the process, not of a scan: importing pysnmp's high-level API (~0.2 s,
     # in production done by the first SNMP sensor poll long before) and the first request to a
     # route, which builds FastAPI's route state (pydantic adapters, signatures:
@@ -782,8 +816,12 @@ async def test_profiles_crud(rt, admin: httpx.AsyncClient) -> None:  # type: ign
             )
         ).scalar_one()
     assert stored["extra_communities_enc"] and stored["extra_v3_enc"]  # [1.4.2] copies
-    assert stored["extra_communities"] == ["monitor"]
-    assert stored["extra_v3"][0]["v3_priv_key"] == "privpass1"
+    assert "extra_communities" not in stored  # [1.8.1] encrypted only
+    from netmon.services import secretbox
+
+    plain = secretbox.open_profile_options(p["id"], stored)
+    assert plain["extra_communities"] == ["monitor"]
+    assert plain["extra_v3"][0]["v3_priv_key"] == "privpass1"
     r = await admin.patch(
         f"/api/discovery/profiles/{p['id']}",
         json={"options": {"extra_communities": [], "extra_v3": None}, "schedule_enabled": True},

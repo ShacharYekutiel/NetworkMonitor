@@ -316,7 +316,7 @@ async def test_summary_failed_channel_and_nothing_to_send(
         ("tg", False),
     ]
     [failed] = await events(rt, "notification")
-    assert failed["message"] == "tg: boom"
+    assert failed["message"] == "Notification to tg failed (not delivered): boom"
     [sent] = await events(rt, "notification_sent")
     assert sent["message"].endswith("to mail; requested by admin")
 
@@ -759,7 +759,7 @@ async def test_viewer_forbidden(
 
 # ------------------------------------------------------------------ templates
 def _payload(lang_devices: int = 2) -> dict[str, Any]:
-    spec = ep.Spec(id=4, name="All", sensor_id=None, on_statuses=["down", "warning"])
+    spec = ep.Spec(id=4, name="All", on_statuses=["down", "warning"])
     from types import SimpleNamespace
 
     ex = []

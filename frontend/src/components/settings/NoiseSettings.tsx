@@ -3,7 +3,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { IMPORTANT_CRITERIA, type ImportantCriterion, type Settings } from '../../api/types';
+import {
+  IMPORTANT_CRITERIA,
+  type ImportantCriterion,
+  type Settings,
+  type SettingsInput,
+} from '../../api/types';
+import { AUTO_SENSOR_KEY } from '../../lib/portSensor';
 import { cardAnchor } from '../../lib/settingsIndex';
 import {
   holdSeconds,
@@ -194,15 +200,23 @@ export function patternError(p: string): boolean {
   }
 }
 
+/** [1.8.1] `important_port_auto_sensor` (ON by default; a server without the key: not shown) */
+function autoSensorOf(s: Settings): boolean | undefined {
+  const v = (s as Settings & { [AUTO_SENSOR_KEY]?: boolean })[AUTO_SENSOR_KEY];
+  return typeof v === 'boolean' ? v : undefined;
+}
+
 export function ImportantPortsCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const [crit, setCrit] = useState<ImportantCriterion[]>(
     settings.important_port_criteria ?? ['uplink', 'lag', 'trunk', 'irf'],
   );
   const [pattern, setPattern] = useState(settings.important_port_description_pattern ?? '');
+  const [autoSensor, setAutoSensor] = useState(autoSensorOf(settings));
   useEffect(() => {
     setCrit(settings.important_port_criteria ?? ['uplink', 'lag', 'trunk', 'irf']);
     setPattern(settings.important_port_description_pattern ?? '');
+    setAutoSensor(autoSensorOf(settings));
   }, [settings]);
   const save = useSaveSettings();
   const bad = patternError(pattern);
@@ -219,7 +233,8 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
             save.mutate({
               important_port_criteria: crit,
               important_port_description_pattern: pattern.trim(),
-            });
+              ...(autoSensor === undefined ? {} : { [AUTO_SENSOR_KEY]: autoSensor }),
+            } as SettingsInput);
         }}
       >
         <p className="text-xs text-ink-muted">{t('importantPorts.intro')}</p>
@@ -263,6 +278,20 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
           />
         </Field>
         <p className="text-xs text-ink-muted">{t('importantPorts.marksHint')}</p>
+        {autoSensor !== undefined && (
+          <div
+            className="space-y-0.5"
+            data-testid="important-auto-sensor"
+            data-anchor="important-auto-sensor"
+          >
+            <Checkbox
+              label={t('importantPorts.autoSensor')}
+              checked={autoSensor}
+              onChange={setAutoSensor}
+            />
+            <p className="ms-6 text-xs text-ink-muted">{t('importantPorts.autoSensorHint')}</p>
+          </div>
+        )}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button type="submit" variant="primary" busy={save.isPending} disabled={bad}>

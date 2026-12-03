@@ -1,10 +1,15 @@
 """[4] P4-1 — shared AWS connections (PR 4-0a; architecture § 15.1.4, data-model § [4] "AWS
 connections (migration P4-1)"). Release 1.9.0.
 
-Revision 0025, after release 1.8.0's 0024 (existing problems): `revision` / `down_revision` below
-are the ONLY place the number is written (tests find this migration by `PLACEHOLDER = "P4-1"`).
+Revision 0033 is PROVISIONAL: the final number is assigned when release 1.9.0 is merged into
+`main`. It follows release 1.8.1's head 0030 (`down_revision`); 0031 / 0032 are held
+provisionally by other lines (infra 0031-0032, ops 0031), so whichever line merges first keeps
+the next free number and the others are renumbered then. `revision` / `down_revision` below are
+the ONLY place the number is written (tests find this migration by `PLACEHOLDER = "P4-1"`).
 Numbering history: `0012` on the phase-4 branch, `0013` after release 1.4.2 took `0012`, `0025`
-when the PR was ported onto the 1.8.0 release chain (1.4.2 -> 1.8.0 used 0013-0024).
+when the PR was ported onto the 1.8.0 release chain (1.4.2 -> 1.8.0 used 0013-0024), `0033`
+when rel-1.9.0 merged release 1.8.1 (0025-0030: rule scope, notification log, backup run
+report, 1.8.1 security, config mask revision, dropped sources).
 
 upgrade (plain SQL, idempotent):
 1. `aws_connections` + the partial unique index `aws_connections_one_default`;
@@ -20,8 +25,8 @@ connection other than the `aad_scope = 'assistant'` row exists or the assistant 
 connection or a hop, unless NETMON_FORCE_DOWNGRADE=1 (the legacy keys then hold the last
 mirrored state).
 
-Revision ID: 0025
-Revises: 0024 (existing problems, release 1.8.0)
+Revision ID: 0033 (provisional, assigned at merge)
+Revises: 0030 (dropped unknown senders, release 1.8.1)
 Create Date: 2026-11-13
 """
 
@@ -31,8 +36,8 @@ import os
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0025"
-down_revision = "0024"
+revision = "0033"
+down_revision = "0030"
 branch_labels = None
 depends_on = None
 
@@ -181,7 +186,7 @@ def downgrade() -> None:
         if others or moved:
             raise RuntimeError(
                 "P4-1 downgrade refused: other AWS connections exist or the assistant uses "
-                "another connection / a role hop (the 1.8.0 settings would be stale). Move the "
+                "another connection / a role hop (the 1.8.1 settings would be stale). Move the "
                 "assistant back to the 'Default' connection with direct access and delete the "
                 "other connections, or set NETMON_FORCE_DOWNGRADE=1."
             )

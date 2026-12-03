@@ -57,6 +57,8 @@ TABLES = (
     "alert_state, alert_rule_channels, alert_rules, notification_channels, events, "
     "device_incident_members, device_incidents, "  # [grouping]
     "alert_rule_existing_actions, "  # [existing]
+    "notification_log, "  # [notif-log]
+    "config_backup_runs, "  # [backup-report]
     "measurements, sensor_channels, sensors, devices, groups, users, settings, "
     "maintenance_windows, topology_links, topology_neighbors, topology_layout, "
     "topology_refreshes, dns_cache, "
@@ -64,6 +66,7 @@ TABLES = (
     "audit_log, api_tokens, "
     # [2b-3] ingestion (event_rules is re-seeded with the built-in rules in `clean`)
     "traps, syslog_messages, syslog_filters, event_conditions, event_rules, "
+    "ingest_dropped_sources, "  # [1.8.1]
     # [3] flow collector (hourly fallback tables / continuous aggregates are not truncated
     # here: flow tests clean them themselves)
     "flow_exporters, flow_if_1m, flow_app_1m, flow_host_1m, flow_conv_1m, "
@@ -80,7 +83,7 @@ TABLES = (
     "user_sessions, "  # [premium] signed-in browsers (migration 0014)
     # [profiles] connection profiles (assignments also cascade with groups / devices)
     "connection_profile_assignments, connection_profiles, "
-    "aws_connections"  # [4] shared AWS connections (migration 0025)
+    "aws_connections"  # [4] shared AWS connections (migration P4-1, provisional 0033)
 )
 
 
@@ -134,6 +137,9 @@ def make_settings(db_url: str, data_dir: Path, **extra: Any) -> Any:
         "DATABASE_URL": db_url,
         "NETMON_DATA_DIR": str(data_dir),
         "NETMON_FRONTEND_DIST": str(data_dir / "no-dist"),
+        # [1.8.1] the suite creates its admin with POST /api/setup in every test: no setup
+        # token (tests/test_181_setup_token.py covers the token with it ON)
+        "NETMON_SETUP_TOKEN_REQUIRED": "0",
         **extra,
     }
     s = load_settings(**overrides)
@@ -152,30 +158,74 @@ def free_port(kind: int) -> int:
         s.close()
 
 
-def ingest_ports() -> dict[str, str]:
-    """[2b-3] trap / syslog listeners on free loopback ports (UDP and TCP free for syslog)."""
+def _ephemeral_range() -> tuple[int, int]:
+    """The kernel's ephemeral port range (Linux); the IANA range elsewhere."""
+    try:
+        with open("/proc/sys/net/ipv4/ip_local_port_range") as f:
+            lo, hi = (int(x) for x in f.read().split())
+        return lo, hi
+    except (OSError, ValueError):
+        return 49152, 65535
+
+
+def listener_port(*kinds: int) -> int:
+    """A port free on 127.0.0.1 for every socket kind in `kinds`, chosen OUTSIDE the ephemeral
+    range. The suite leaves client UDP sockets bound to 0.0.0.0:<ephemeral> open (SNMP / DNS
+    clients); while a receiver is stopped between tests such a socket can take its port, and
+    every later bind of the receiver then fails with "Address already in use" for the rest of
+    the session (seen in CI: syslog_udp in state error). Ports below the ephemeral range are
+    never handed out by the kernel for an unbound socket."""
+    import random
     import socket
 
-    for _ in range(50):
-        sp = free_port(socket.SOCK_DGRAM)
-        t = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            t.bind(("127.0.0.1", sp))
-        except OSError:
-            continue
-        finally:
-            t.close()
-        return {
-            "NETMON_TRAP_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_SYSLOG_PORT": str(sp),
-            "NETMON_INGEST_HOST": "127.0.0.1",
-            # [3] flow sockets on free loopback ports
-            "NETMON_NETFLOW_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_IPFIX_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_SFLOW_PORT": str(free_port(socket.SOCK_DGRAM)),
-            "NETMON_FLOW_HOST": "127.0.0.1",
-        }
-    raise RuntimeError("no free port")
+    lo, hi = _ephemeral_range()
+    candidates = (
+        range(20000, lo) if lo > 20500 else [p for p in range(10000, 32768) if not lo <= p <= hi]
+    )
+    rnd = random.SystemRandom()
+    for _ in range(200):
+        port = rnd.choice(candidates)
+        ok = True
+        for kind in kinds:
+            s = socket.socket(socket.AF_INET, kind)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                ok = False
+            finally:
+                s.close()
+            if not ok:
+                break
+        if ok:
+            return port
+    return free_port(kinds[0])
+
+
+def ingest_ports() -> dict[str, str]:
+    """[2b-3] trap / syslog listeners on free loopback ports (UDP and TCP free for syslog), all
+    outside the ephemeral range (`listener_port`)."""
+    import socket
+
+    udp, tcp = socket.SOCK_DGRAM, socket.SOCK_STREAM
+    ports: set[int] = set()
+
+    def pick(*kinds: int) -> str:
+        while True:
+            p = listener_port(*kinds)
+            if p not in ports:
+                ports.add(p)
+                return str(p)
+
+    return {
+        "NETMON_SYSLOG_PORT": pick(udp, tcp),
+        "NETMON_TRAP_PORT": pick(udp),
+        "NETMON_INGEST_HOST": "127.0.0.1",
+        # [3] flow sockets on free loopback ports
+        "NETMON_NETFLOW_PORT": pick(udp),
+        "NETMON_IPFIX_PORT": pick(udp),
+        "NETMON_SFLOW_PORT": pick(udp),
+        "NETMON_FLOW_HOST": "127.0.0.1",
+    }
 
 
 @pytest.fixture(scope="session")
@@ -241,6 +291,7 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     if rt.alerts is not None:
         rt.alerts.sender = __import__("netmon.alerts.engine", fromlist=["x"]).send_to_channel
         rt.alerts._sent.clear()  # noqa: SLF001
+        rt.alerts._log_buf.clear()  # noqa: SLF001 - [notif-log]
     rt.cascade.invalidate()
     if getattr(rt, "event_noise", None) is not None:  # [if-noise] defaults (both ON)
         rt.event_noise.reset()

@@ -54,6 +54,9 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "alert_hold_events_enabled": True,
 }
 LIMITS = {"min_sensors": (2, 50), "window_s": (0, 300), "join_max_age_h": (0, 720)}
+# sensor types never held, collected, joined or counted by per-device grouping (1.8.0, owner
+# decision): a backup failure is sent at once or in its backup run's report
+UNGROUPED_TYPES = ("config_backup",)
 AUDIT_NAMES = dict(COLUMNS)  # audit diff keys = the column names (api.md § Audit actions)
 
 

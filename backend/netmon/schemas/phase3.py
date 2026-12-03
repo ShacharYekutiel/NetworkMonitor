@@ -53,6 +53,7 @@ class ConfigBackupSettingsMixin(BaseModel):
     config_backup_min_versions: int | None = Field(default=None, ge=1, le=100)
     config_backup_retention_days: int | None = Field(default=None, ge=7, le=3650)
     config_backup_fail_threshold: int | None = Field(default=None, ge=1, le=10)
+    config_backup_run_report: bool | None = None  # [backup-report] one message per run
     config_change_alert: bool | None = None
     config_change_clear_min: int | None = Field(default=None, ge=5, le=10080)
 

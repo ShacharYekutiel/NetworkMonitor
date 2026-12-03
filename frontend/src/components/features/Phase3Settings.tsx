@@ -58,7 +58,7 @@ function SettingsForm({
   extraValid?: boolean;
   extraInput?: () => SettingsInput;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const s = settings as unknown as Partial<Settings3>;
   const init = () => ({
     n: Object.fromEntries(nums.map((f) => [f.key, String(s[f.key] ?? '')])) as Record<
@@ -138,12 +138,19 @@ function SettingsForm({
         {bools.length > 0 && (
           <div className="flex flex-col gap-1.5">
             {bools.map((k) => (
-              <Checkbox
-                key={k}
-                label={t(`${prefix}.${k}`)}
-                checked={!!form.b[k]}
-                onChange={(v) => setForm((x) => ({ ...x, b: { ...x.b, [k]: v } }))}
-              />
+              <div key={k} data-anchor={`setting-${k}`}>
+                <Checkbox
+                  label={t(`${prefix}.${k}`)}
+                  checked={!!form.b[k]}
+                  onChange={(v) => setForm((x) => ({ ...x, b: { ...x.b, [k]: v } }))}
+                />
+                {/* [1.8.0] an optional explanation under the switch (`<key>Hint`) */}
+                {i18n.exists(`${prefix}.${k}Hint`) && (
+                  <p className="m-0 ms-7 mt-0.5 text-xs text-ink-muted" data-testid={`hint-${k}`}>
+                    {t(`${prefix}.${k}Hint`)}
+                  </p>
+                )}
+              </div>
             ))}
           </div>
         )}
@@ -185,7 +192,7 @@ export function BackupSettingsTab({ settings }: { settings: Settings }) {
           { key: 'config_backup_fail_threshold', min: 1, max: 10 },
           { key: 'config_change_clear_min', min: 5, max: 10080 },
         ]}
-        bools={['config_backup_mask_secrets', 'config_change_alert']}
+        bools={['config_backup_run_report', 'config_backup_mask_secrets', 'config_change_alert']}
       />
     </FeatureTab>
   );

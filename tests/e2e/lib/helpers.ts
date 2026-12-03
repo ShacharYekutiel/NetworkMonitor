@@ -1,4 +1,5 @@
-import { expect, request as pwRequest, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, request as pwRequest, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { randomInt } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -13,8 +14,10 @@ export const VIEWER = { username: 'viewer1', password: 'Viewer-pass-1' };
 /** Minimum allowed by the API (data-model: 10 <= interval_s). */
 export const MIN_INTERVAL = 10;
 
+/** A unique name for a test object. node:crypto, not Math.random: some names end up next to
+ * credentials (CodeQL "insecure randomness"). */
 export function uid(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`;
+  return `${prefix}-${Date.now().toString(36)}${randomInt(1000)}`;
 }
 
 export class Api {
@@ -64,9 +67,12 @@ export async function apiAs(user = ADMIN): Promise<Api> {
 export async function ensureSetup(api: Api): Promise<void> {
   const s = await api.get<{ setup_required: boolean }>('/api/setup/status');
   if (s.setup_required) {
-    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en' });
+    await api.post('/api/setup', { ...ADMIN, email: null, language: 'en', setup_token: SETUP_TOKEN });
   }
 }
+
+/** [1.8.1] the one-time setup token of this run (run.sh presets NETMON_SETUP_TOKEN to it). */
+export const SETUP_TOKEN = process.env.E2E_SETUP_TOKEN ?? null;
 
 // ---------------------------------------------------------------- [prefs] account preferences
 /**
@@ -284,4 +290,19 @@ export function checkboxByText(scope: ReturnType<Page['locator']>, text: string 
     .last()
     .locator('input[type=checkbox]')
     .last();
+}
+
+// ---------------------------------------------------------------- [scope] alert-rule form (1.8.0)
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * Rule dialog (English UI): "Applies to" → "Selected sensors" with one specific sensor, found with the
+ * searchable sensors picker ("device / sensor"). Replaces the 1.7.0 single select.
+ */
+export async function pickRuleSensor(dlg: Locator, deviceName: string, sensorName: string): Promise<void> {
+  await dlg.getByRole('radio', { name: 'Selected sensors', exact: true }).check();
+  const box = dlg.getByRole('combobox', { name: 'Specific sensors', exact: true });
+  await box.fill(`${deviceName} ${sensorName}`);
+  await dlg.getByRole('option', { name: new RegExp(`^${reEsc(deviceName)} / ${reEsc(sensorName)}( |$)`) }).click();
+  await box.press('Escape');
+  await expect(dlg.getByTestId('scope-sensors-chip')).toHaveText(`${deviceName} / ${sensorName}`);
 }

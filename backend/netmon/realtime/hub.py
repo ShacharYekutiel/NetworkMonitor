@@ -14,6 +14,13 @@ from netmon.services.serialize import iso, now_utc
 
 log = logging.getLogger("netmon.realtime")
 
+# [1.8.1] Frames one socket may have waiting. A socket whose queue is full is closed (the client
+# reconnects and refetches). Frames sent within one event-loop tick cannot drain, so the bound is
+# also the largest burst a screen survives: a device going down with dependent sensors sends two
+# frames per sensor at once. 1 000 (up to 1.8.0) closed every screen at 501 dependent sensors;
+# 10 000 holds 5 000. Memory stays bounded: a frame is a few hundred bytes.
+QUEUE_MAX_FRAMES = 10_000
+
 
 def make_message(type_: str, data: dict[str, Any]) -> str:
     return json.dumps({"type": type_, "ts": iso(now_utc()), "data": data}, ensure_ascii=False)
@@ -31,7 +38,7 @@ class _Client:
         self.user_id = user_id
         self.sid = sid  # [1.4.1] session id of the cookie the socket was opened with
         self.is_admin = is_admin
-        self.queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1000)
+        self.queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=QUEUE_MAX_FRAMES)
         self.task: asyncio.Task[None] | None = None
         self.topics: set[str] = set()  # [2b-3] live views (syslog, trap); per socket
 

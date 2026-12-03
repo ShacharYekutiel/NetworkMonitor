@@ -206,7 +206,7 @@ async def test_backup_versions_diff_search_export(
     lst = (await viewer.get("/api/config-backups")).json()
     assert lst["total"] == 1 and lst["items"][0]["versions"] == 2
     rs = (await viewer.get("/api/config-backups/status")).json()
-    assert rs["eligible_devices"] == 1 and len(rs["drivers"]) == 7 and rs["driver_errors"] == []
+    assert rs["eligible_devices"] == 1 and len(rs["drivers"]) == 10 and rs["driver_errors"] == []
     assert rs["next_schedule_at"] is not None
     actions = [
         a["action"] for a in (await admin.get("/api/audit", params={"limit": 200})).json()["items"]
@@ -266,7 +266,10 @@ async def test_host_key_change_and_failures(
     assert (await status(admin, did))["last_result"] == "unchanged"
     assert (await admin.delete(f"/api/devices/{did}/config/host-key")).status_code == 204
     assert (await status(admin, did))["host_key"] is None
-    # consecutive failures -> backup_failed condition (threshold 2), removed by a success
+    # consecutive failures -> backup_failed condition (threshold set to 2; the 1.8.0 default
+    # is 1, see test_backup_run_report), removed by a success
+    r = await admin.put("/api/settings", json={"config_backup_fail_threshold": 2})
+    assert r.status_code == 200
     await admin.patch(f"/api/devices/{did}", json={"ssh_credentials": {"password": "bad"}})
     await rt.configbackup.attempt(did, "manual")
     assert (await sensor(admin, did))["status"] == "up"

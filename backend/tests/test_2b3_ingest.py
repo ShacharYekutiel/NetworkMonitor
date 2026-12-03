@@ -33,7 +33,12 @@ IFINDEX = "1.3.6.1.2.1.2.2.1.1"
 
 
 async def features(c: httpx.AsyncClient, **kw: bool) -> dict[str, Any]:
-    r = await c.put("/api/settings", json={f"feature_{k}_enabled": v for k, v in kw.items()})
+    body: dict[str, Any] = {f"feature_{k}_enabled": v for k, v in kw.items()}
+    if kw.get("syslog") or kw.get("traps"):
+        # [1.8.1] a new installation drops unknown sources; these tests send from addresses
+        # that are not a device and expect them stored, like an upgraded installation
+        body["ingest_unknown_sources"] = "store"
+    r = await c.put("/api/settings", json=body)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -117,7 +122,8 @@ async def test_settings_keys(rt: Runtime, admin: httpx.AsyncClient) -> None:
     s = (await admin.get("/api/settings")).json()
     assert s["trap_retention_days"] == 30 and s["syslog_retention_days"] == 30
     assert s["trap_community_check"] == "any" and s["trap_communities"] is None
-    assert s["trap_communities_count"] == 0 and s["ingest_unknown_sources"] == "store"
+    # [1.8.1] a new installation drops unknown sources (an upgrade keeps "store": 0028)
+    assert s["trap_communities_count"] == 0 and s["ingest_unknown_sources"] == "drop"
     assert (s["flap_threshold"], s["flap_window_min"], s["flap_quiet_min"]) == (5, 10, 15)
     assert s["event_linkdown_scope"] == "important" and s["siem_targets"] == []
     for bad in (

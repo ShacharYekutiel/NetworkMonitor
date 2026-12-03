@@ -12,9 +12,10 @@ import { setUnauthorizedHandler, isApiError } from '../api/client';
 import { endpoints } from '../api/endpoints';
 import type { Language, User } from '../api/types';
 import { setLanguage, storedLanguage } from '../i18n';
+import { clearSignedInCache } from '../lib/prefs';
 import { writeSkip } from '../lib/sso';
 import { PrefsProvider } from './prefs';
-import { ThemeAccountSync } from './theme';
+import { ThemeAccountSync, useResetTheme } from './theme';
 
 export type BootState = 'loading' | 'setup' | 'anonymous' | 'authenticated' | 'error';
 
@@ -27,9 +28,14 @@ type AuthCtx = {
   signedIn: (user: User) => void;
   setUser: (user: User) => void;
   /** [1.4.1] `everywhere`: also end the user's sessions in other browsers */
-  logout: (everywhere?: boolean) => Promise<void>;
+  logout: (everywhere?: boolean, revokeApiTokens?: boolean) => Promise<void>;
   /** Session expired or was revoked. */
   expire: () => void;
+  /**
+   * [1.7.0] Signed out by the user (logout): the login page must not send the next account
+   * back to the page the previous one was on (it may not even have access to it).
+   */
+  loggedOut: boolean;
   setupRequired: () => void;
   retry: () => void;
 };
@@ -42,6 +48,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<User | null>(null);
   const [bootError, setBootError] = useState<unknown>(null);
   const [bootKey, setBootKey] = useState(0);
+  const [loggedOut, setLoggedOut] = useState(false);
+  const resetTheme = useResetTheme();
 
   useEffect(() => {
     let cancelled = false;
@@ -81,10 +89,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [bootKey]);
 
   const expire = useCallback(() => {
+    // [1.7.0] what this browser cached for the account (the theme paint hint) goes with it
+    clearSignedInCache();
+    // the previous account's theme goes in the same update as the account (no render shows it)
+    resetTheme();
     setUserState(null);
     qc.clear();
     setState((s) => (s === 'setup' ? s : 'anonymous'));
-  }, [qc]);
+  }, [qc, resetTheme]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => expire());
@@ -102,20 +114,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signedIn = useCallback((u: User) => {
+    setLoggedOut(false);
     setUserState(u);
     setLanguage(u.language);
     setState('authenticated');
   }, []);
 
   const logout = useCallback(
-    async (everywhere = false) => {
+    async (everywhere = false, revokeApiTokens = true) => {
       // [3] the login page must not sign in again automatically (Kerberos) after a logout
       writeSkip(typeof sessionStorage === 'undefined' ? null : sessionStorage, true);
       try {
-        await endpoints.logout(everywhere);
+        await endpoints.logout(everywhere, revokeApiTokens);
       } catch {
         /* ignore */
       }
+      setLoggedOut(true);
       expire();
     },
     [expire],
@@ -132,13 +146,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser: keepPrefs,
       logout,
       expire,
+      loggedOut,
       setupRequired: () => setState('setup'),
       retry: () => {
         setState('loading');
         setBootKey((k) => k + 1);
       },
     }),
-    [state, user, bootError, signedIn, keepPrefs, logout, expire],
+    [state, user, bootError, signedIn, keepPrefs, logout, expire, loggedOut],
   );
   return (
     <Ctx.Provider value={value}>

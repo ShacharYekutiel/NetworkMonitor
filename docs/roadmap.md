@@ -234,10 +234,34 @@ Admin only; secrets encrypted as today and write-only; viewers see profile names
 feature toggle; the upgrade changes nothing (migration `0019`, directly after 1.5.x's `0018`). Contract, work split, edge
 cases and open questions: [connection-profiles.md](connection-profiles.md).
 
+## Release plan (as of 2026-11-29)
+Released: 1.5.1, 1.6.0 (connection profiles), 1.7.0 (interface-noise controls, account-stored preferences).
+The versions **after 1.12.0 are proposed, pending the owner's choice of order** between the ten network features and
+the rest of phase 4 (see *Network features after 1.12.0*); the table shows Option 1 (recommended). "Item N" below
+refers to the numbered list of the Phase 4 section, which reaches `main` with release 1.9.0 (branch `rel-1.9.0`).
+
+| Version | Content | Status |
+|---|---|---|
+| 1.8.0 | Per-device alert grouping, pending notifications, "send now for existing problems" (docs/alert-grouping.md, docs/alert-existing-problems.md on `rel-1.8.0`) | built; owner test round next |
+| 1.8.1 | Security hardening from the 1.7.0 white-box review (plaintext secret copies, write-only secrets and test targets, API token revocation, setup token / host allow-list, request-body limit, ingest defaults; low findings) | proposed, pending owner decision |
+| 1.9.0 | Phase 4, 4-0a: shared AWS connections with one role hop (item 16) | built (`rel-1.9.0`, on top of 1.8.1; migration provisional `0033`); owner acceptance on real AWS |
+| 1.10.0 | 4d AWS cloud view: inventory, state sensors, cloud topology (item 17) | proposed |
+| 1.11.0 | 4d VPC Flow Logs, flow/AWS-change alert rules, cloud assistant tools (item 17) | proposed |
+| **1.12.0** | **Path trace + STP visibility** (below; STP can ship first as its own part) | proposed (design ready) |
+| 1.12.x | line quality: jitter / min / max on the ping sensor (network plan J, server side) | proposed, pending order |
+| 1.13.0 | link checks (A), VLAN map (F), IP/MAC history (B) | proposed, pending order |
+| 1.14.0 | routing neighbours (E), subnet usage (G), availability reports for sites / links / lines (I), device-side line probes (J) | proposed, pending order |
+| 1.15.0 | hardware & software inventory (H) + optics DOM + PoE per port (moved from 4c, item 18) | proposed, pending order |
+| 1.16.0 | firewall monitoring (K) + wireless (L) | proposed, pending order |
+| 1.17.0 | 4c certificates, S3 backups (item 18) | proposed, pending order |
+| 1.18.0 | 4a high availability (item 19) | proposed, pending order |
+| 1.19.0 | 4c configuration compliance and traffic capture (item 20) | proposed, pending order |
+
 ## Phase 4 (contract branch `phase4-contract`; PRs branch off `main` after 1.4.1)
 Contract (revision 3, 2026-11-13): architecture.md § 15, data-model.md § Phase 4 (migrations `P4-1`–`P4-10`:
-ordered placeholders, the real numbers are assigned at merge time; P4-1 shipped as `0025` in release 1.9.0,
-after the 1.5.0–1.8.0 chain's `0013`–`0024`), api.md § Phase 4. Owner summary (Hebrew): docs/phase4-summary.he.md.
+ordered placeholders, the real numbers are assigned at merge time; P4-1 ships in release 1.9.0 as
+**provisional** `0033`, after 1.8.1's `0028`–`0030` and the provisional `0031`/`0032` of the other lines; the final
+number is assigned when 1.9.0 is merged into `main`), api.md § Phase 4. Owner summary (Hebrew): docs/phase4-summary.he.md.
 
 **Owner rules:** every feature behind its own toggle, **OFF by default**; nothing mandatory (a single server with
 everything OFF behaves as 1.4.x); configure-first features (AWS cloud, flow logs, HA, S3 backups, capture) show the
@@ -315,6 +339,123 @@ test after S3-text flow logs and the map; D3 Snappy Firehose objects out of scop
 approved; D5 4-0a starts now; D6 HA after certificates / optics / S3 backups. Owner test stops: after 4-0a, after
 the map (PR 6), after 4d, after S3 backups, after HA, after capture.
 
+## Release 1.12.0: path trace and STP visibility (proposed; design for review)
+"Path check" / "בדיקת מסלול", toggle `path_trace`, OFF by default. Design: [path-trace.md](path-trace.md); owner
+summary (Hebrew): [path-trace-summary.he.md](path-trace-summary.he.md). One screen with both:
+1. **Computed path** from collected data: locate the source (IP, name, MAC, device, port, Find result) → access
+   switch and port (ARP / FDB) → Layer 2 to the gateway by following the gateway's MAC through the FDBs (VLAN, LAG,
+   STP) → Layer 3 hop by hop (longest-prefix match, VRF, ECMP branches, default route) → leaving the managed network
+   (unmanaged next hop, internet, AWS after 1.10.0). Return path traced separately (asymmetry through a firewall is
+   flagged). Per hop: in/out port, VLAN, link and sensor state, confidence and data age, drawn on the topology map.
+   Firewalls: routing only in v1 (policy and NAT not evaluated; vendor "packet tracer" functions as a later option).
+2. **Live check** (admins by default, second switch `path_trace_live_enabled`): read-only `ping` / traceroute /
+   one-prefix route lookup over SSH from the source's gateway (source = its address in the source's VLAN), any hop,
+   every hop, or the server; separate per-driver probe allow-list with typed arguments (Comware and Aruba CX first,
+   firewall vendors as data files); compared with the computed path (first divergence, where it stops).
+- New data (SNMP, scheduled, only while the toggle is ON): interface addresses, routing tables (capped, 20 000
+  routes per device/VRF; larger tables and VRFs by on-demand SSH lookups), VRRP, STP port state, ARP from L3 switches
+  and ARP per VRF.
+- **Vendor-neutral (product for many organisations).** Standard MIBs first; probe drivers selectable per device with
+  auto-detection.
+  - Switches / routers, first slice: Cisco IOS / IOS-XE / NX-OS, HPE Comware, Aruba CX, Juniper Junos, Arista EOS.
+  - Switches / routers, follow-up: ArubaOS-Switch, Huawei VRP, MikroTik, FortiSwitch.
+  - Firewalls, first slice: Check Point (+ ClusterXL), FortiGate, Palo Alto, Cisco ASA.
+  - Firewalls, follow-up: FTD, pfSense / OPNsense, Sophos.
+  - Firewall clusters / HA are one hop with active/standby members.
+  - Sized for small (≤ 50 devices) to large (≤ 5 000) installations.
+- Slices PT-0 … PT-9; real-network test stops after the computed path (T1), the live check (T2) and through a
+  firewall cluster (T3), on the first verification network (path-trace.md § 11). The other drivers are verified with
+  simulators and vendor images. Product decisions: path-trace.md § 9.
+- **STP visibility — a separate part, can ship first** (toggle `stp`, OFF by default). Design:
+  [stp.md](stp.md); owner summary (Hebrew): [stp-summary.he.md](stp-summary.he.md). One STP collector shared with
+  path trace. It covers:
+  - root bridge per tree with an expected root (and backup);
+  - port role and state in the ports table, the port card and a device tab;
+  - the tree on the map (forwarding vs blocked, root, cost and root port);
+  - topology-change counters and history;
+  - protections (edge, BPDU / root / loop guard, err-disabled ports);
+  - inconsistencies;
+  - five separately switchable alerts: root changed, root not the expected one, TC burst, port to blocking
+    (off by default), BPDU guard;
+  - flavours: STP, RSTP, MSTP (per instance, region, VLAN map), PVST+ / Rapid-PVST / Comware PVST, with
+    auto-detection and a manual choice per group/device;
+  - collection by SNMP (BRIDGE-MIB, RSTP-MIB, IEEE 802.1 MSTP MIBs, hh3c / Aruba CX MIBs) with a read-only SSH
+    fallback (`display stp …` / `show spanning-tree …`).
+  - Vendor coverage, first slice: Cisco, Comware, Aruba CX, Junos, Arista; follow-up: ArubaOS-Switch, Huawei, MikroTik,
+    FortiSwitch.
+  - Slices STP-0 … STP-5; real-network test stop T-STP (stp.md § 13).
+
+## Network features after 1.12.0 (proposed, pending owner's choice of order)
+The owner chose ten more network features and wants the network part finished before anything else (such as server
+or infrastructure monitoring). Plan with one brief per feature, dependencies and two orderings:
+[network-features-plan.md](network-features-plan.md); owner summary (Hebrew):
+[network-features-plan-summary.he.md](network-features-plan-summary.he.md). Each feature has its own toggle, OFF by
+default, except the improvements of existing screens (I availability reports in `reports`, J server-side ping
+channels).
+
+| | Feature | Toggle | Effort |
+|---|---|---|---|
+| A | Link mismatch detection (duplex, speed, MTU, native/allowed VLANs, LAG/LACP) | `link_checks` | M |
+| B | IP and MAC history (where and when, first seen, moves) | `mac_history` | M |
+| E | Routing neighbours (OSPF, BGP) with alerts | `routing_neighbors` | M |
+| F | VLAN map (VLAN × switch, one-sided, unused) | `vlan_map` | M |
+| G | Subnet usage (from ARP and interface addresses; DHCP only from network devices) | `subnet_usage` | S after path trace |
+| H | Hardware & software inventory (serials, models, versions, export; vulnerability matching optional) | `hw_inventory` | M |
+| I | Availability reports per device, site, link, ISP line; maintenance counting options | (reports) | M |
+| J | Line quality: latency, jitter, loss from the server; device NQA / IP SLA results read by SNMP | `line_quality` (device side) | M |
+| K | Firewall monitoring: HA, VPN tunnels, sessions, load — first slice Check Point, FortiGate, Palo Alto, Cisco ASA / FTD; then pfSense / OPNsense, Sophos | `firewall_monitoring` | L |
+| L | Wireless: APs, controllers, clients, busy channels — first slice Cisco WLC / 9800, Aruba controller + Instant, UniFi; then Meraki, Aruba Central, Ruckus, FortiAP, MikroTik, Extreme | `wireless` | L |
+
+**Option 1 (recommended): network features before the rest of phase 4:**
+- 1.12.x J (server side);
+- 1.13.0 A + F + B;
+- 1.14.0 E + G + I + J (device side);
+- 1.15.0 H + optics DOM + PoE per port;
+- 1.16.0 K + L;
+- then certificates + S3 backups, HA, compliance + capture.
+
+**Option 2: interleaved:**
+- 1.13.0 A + F + B;
+- 1.14.0 4c (certificates, optics, PoE, S3) + H;
+- 1.15.0 E + G + I + J;
+- 1.16.0 HA;
+- 1.17.0 K + L;
+- 1.18.0 compliance + capture.
+
+All ten are vendor-neutral (standards first, then drivers for the commonly deployed vendors; vendor coverage and sizing
+in network-features-plan.md). Not planned (not chosen by the owner): capacity forecast, port error ranking.
+
+## Architecture direction: process roles from one image (owner decision 2026-11-29)
+Asked whether to move to microservices and micro-frontends; decided **not to**. Reasons: the product is installed
+by the customer (one container + a database, one command), a split into many services moves the operating cost to
+every installation including small organisations; microservices and micro-frontends mainly solve an organisational
+problem (many teams releasing independently) that does not exist here; the migration would deliver no user-visible
+capability while the roadmap above is full.
+
+What is planned instead, designed together with high availability (phase 4a) and released with it:
+- **One code base, one image, several process roles.** The same image starts as `all` (today's behaviour and the
+  default; a small organisation changes nothing) or as one role: web/API, poller, ingest (syslog / traps), flows,
+  background jobs (reports, config backup, discovery, topology). Each role can be scaled separately by running more
+  containers of it. No message broker is required for the default single-container install.
+- **Clear module boundaries inside the code** (enforced by import rules in CI), so a later split of a module into its
+  own service stays possible if a real need appears.
+- **Measured first:** the design starts from measurements of the real bottlenecks (poller, ingest, database) at
+  small / medium / large sizes, not from the split.
+- The frontend stays one application with one design system.
+
+Revisit full microservices only with data: a customer whose size cannot be served by scaled roles, or several
+development teams that need independent releases. Remote probes for isolated sites remain a separate deferred item
+(phase 4b).
+
+## Designs for later (not scheduled, not part of the release plan)
+- **Scoped permissions** (docs/scoped-permissions.md, Hebrew summary docs/scoped-permissions-summary.he.md): teams
+  (directory groups or local), default roles (Viewer, Operator, Editor, Scope administrator) plus custom roles from a
+  permission catalogue, assigned on the whole system, a group subtree or one device; visibility outside the scope
+  selectable (hidden / read-only); system-wide settings stay with system administrators. Design only; 13 owner
+  decisions open; position in the release order not decided.
+- **Infrastructure monitoring** (docs/infra-monitoring.md, Hebrew summary docs/infra-monitoring-summary.he.md):
+  servers, virtualization, storage, server hardware, services and applications. Owner decision: after the network
+  part is finished; not scheduled.
 ## Parked by the owner (★, come back later)
 - ★ **User → location** ("where is user X connected?") for the assistant and Find. Sources discussed: Check Point
   Identity Awareness (recommended if present), 802.1X/RADIUS accounting, DC logon events (4624), manual import.

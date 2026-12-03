@@ -1077,7 +1077,10 @@ export function ScanPage() {
           </>
         )}
         {all.length > 0 && (
-          <div className="sticky bottom-0 flex flex-wrap items-end gap-3 border-t border-line bg-surface px-5 py-4">
+          <div
+            data-fab-avoid
+            className="sticky bottom-0 flex flex-wrap items-end gap-3 border-t border-line bg-surface px-5 py-4"
+          >
             {chosen.length > 0 && (
               <InheritSummary
                 chosen={chosen}

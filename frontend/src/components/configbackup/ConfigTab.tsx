@@ -26,6 +26,8 @@ import { DiffExplain } from '../assistant/DiffExplain';
 import { Pagination } from '../Pagination';
 import { ColumnsMenu, DataTable, labelOf, useDataTable, type DataColumn } from '../kitTable';
 import { useToast } from '../toast';
+import { useFailThreshold } from '../alerts/RuleTypeHints';
+import { backupFailuresText } from '../../lib/typeStatuses';
 import {
   Button,
   buttonClass,
@@ -503,6 +505,7 @@ function HostKeyCard({ device, s }: { device: Device; s: BackupStatus }) {
 /** [3] Device page tab "Configuration": status, host key, versions, viewer and diff. */
 export function ConfigTab({ device }: { device: Device }) {
   const { t } = useTranslation();
+  const failThreshold = useFailThreshold(); // [1.8.0] "1 failed attempt; an alert is raised after 2"
   const { isAdmin } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
@@ -683,8 +686,8 @@ export function ConfigTab({ device }: { device: Device }) {
                 ]}
               />
               {s.consecutive_failures > 0 && (
-                <p className="text-xs text-status-down">
-                  {t('configBackup.failures', { n: s.consecutive_failures })}
+                <p className="text-xs text-status-down" data-testid="backup-failures">
+                  {backupFailuresText(t, s.consecutive_failures, failThreshold)}
                 </p>
               )}
               {(s.last_error || s.last_message) && (

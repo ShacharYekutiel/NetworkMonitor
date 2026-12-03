@@ -40,9 +40,11 @@ import {
   td,
   th,
   Value,
+  buttonClass,
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { AckAction, AckBadge, AckDetails } from '../components/Acknowledge';
+import { SendLogLink } from '../components/notificationLog/SendLogLink';
 import { StatusMessage } from '../components/Dependency';
 import { NoiseOverrideCard, SensorNoiseModal } from '../components/noise/NoiseOverride';
 import { MaintenanceBadge } from '../components/Maintenance';
@@ -216,6 +218,7 @@ export function SensorPage() {
           isAdmin && (
             <>
               <AckAction sensor={s} size="md" />
+              <SendLogLink sensor={s.id} name={s.name} className={buttonClass()} />
               {!passive && (
                 <Button
                   variant="primary"

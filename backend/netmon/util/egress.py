@@ -1,7 +1,12 @@
 """[1.4.1] SSRF egress filter for server-side requests to admin-supplied URLs.
 
 Used by the webhook channel, the Teams channel and the HTTP sensor (every place where the
-server fetches a URL an administrator typed in). The policy is `netmon.util.netguard`:
+server fetches a URL an administrator typed in); [1.8.1] also by every other connection to an
+address an administrator (or the operator's environment) supplies: the SMTP server, the
+Active Directory (LDAP) servers, the SIEM / syslog / trap forwarding targets and the Telegram
+Bot API base. Monitoring checks of devices (ping, SNMP, TCP port, SSH config backup) are not
+filtered: monitoring the local network is what the product is for. The policy is
+`netmon.util.netguard`:
 
 * always blocked: link-local (incl. the ``169.254.169.254`` cloud-metadata address and IPv6
   ``fe80::/10``), the metadata host aliases, the unspecified address, multicast;
@@ -74,9 +79,7 @@ def _is_loopback(host: str, addrs: list[str]) -> bool:
             ip = ipaddress.ip_address(a)
         except ValueError:
             continue
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        if ip.is_loopback:
+        if netguard.is_loopback_address(ip):
             return True
     return False
 
@@ -144,6 +147,45 @@ async def checked_addresses(
     if not addrs and must_resolve:
         raise httpx.ConnectError(f"could not resolve {h}")
     return addrs
+
+
+def checked_addresses_sync(host: str, port: int) -> list[str]:
+    """`checked_addresses` for code that runs in a worker thread (the LDAP client): resolves
+    with the blocking resolver. Raises `EgressBlocked` / `httpx.ConnectError`."""
+    h = check_names(host)
+    lit = _literal(h)
+    if lit is not None:
+        return [lit]
+    try:
+        infos = socket.getaddrinfo(h, port, type=socket.SOCK_STREAM)
+    except (OSError, UnicodeError) as exc:
+        raise httpx.ConnectError(f"could not resolve {h}: {exc}") from exc
+    addrs: list[str] = []
+    for info in infos:
+        a = str(info[4][0])
+        if a not in addrs:
+            addrs.append(a)
+    allow = loopback_allowed()
+    for a in addrs:
+        if netguard.blocked_endpoint_host(a.split("%", 1)[0], allow_loopback=allow):
+            raise EgressBlocked(blocked_text(h, addrs))
+    if not addrs:
+        raise httpx.ConnectError(f"could not resolve {h}")
+    return addrs
+
+
+async def host_block_reason(host: str | None, port: int = 0) -> str | None:
+    """Save-time / report check of an admin-supplied host name (SMTP, LDAP, SIEM target): the
+    message when it is blocked *now*, else None (an unresolvable name is not an error here)."""
+    if not host or not isinstance(host, str):
+        return None
+    try:
+        await checked_addresses(host, port, must_resolve=False, timeout=5.0)
+    except EgressBlocked as exc:
+        return str(exc)
+    except httpx.HTTPError:
+        return None
+    return None
 
 
 async def url_block_reason(url: str | None) -> str | None:
@@ -242,6 +284,35 @@ def guard_client(client: httpx.AsyncClient) -> httpx.AsyncClient:
 def guarded_client(**kwargs: Any) -> httpx.AsyncClient:
     """`httpx.AsyncClient(**kwargs)` behind the egress filter."""
     return guard_client(httpx.AsyncClient(**kwargs))
+
+
+async def connect_checked_socket(host: str, port: int, *, timeout: float = 20.0) -> socket.socket:
+    """[1.8.1] A connected, non-blocking TCP socket to a checked address of `host` (for
+    clients that accept a ready socket, e.g. aiosmtplib). Raises `EgressBlocked`, `OSError` or
+    `TimeoutError`."""
+    addrs = await checked_addresses(host, port, timeout=timeout)
+    loop = asyncio.get_running_loop()
+    last: OSError | None = None
+    for addr in addrs[:MAX_ADDRESSES]:
+        family = socket.AF_INET6 if ":" in addr else socket.AF_INET
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.setblocking(False)
+        try:
+            await asyncio.wait_for(loop.sock_connect(sock, (addr, port)), timeout)
+            return sock
+        except TimeoutError:
+            sock.close()
+            raise
+        except OSError as exc:
+            sock.close()
+            last = exc
+    raise last or OSError(f"could not connect to {host}")
+
+
+async def checked_datagram_target(host: str, port: int) -> tuple[str, int]:
+    """[1.8.1] (checked address, port) for a UDP sender: resolve once, check, send there."""
+    addrs = await checked_addresses(host, port, timeout=10.0)
+    return addrs[0].split("%", 1)[0], port
 
 
 async def open_checked_connection(

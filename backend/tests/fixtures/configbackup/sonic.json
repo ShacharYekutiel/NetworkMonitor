@@ -1,0 +1,60 @@
+{
+    "DEVICE_METADATA": {
+        "localhost": {
+            "hostname": "sonic-1",
+            "hwsku": "ACS-MSN2700"
+        }
+    },
+    "LDAP": {
+        "global": {
+            "bind_dn": "cn=netmon",
+            "bind_password": "XSECRETXl1"
+        }
+    },
+    "MACSEC_PROFILE": {
+        "p1": {
+            "cipher_suite": "GCM-AES-128",
+            "fallback_cak": "XSECRETXm2",
+            "primary_cak": "XSECRETXm1",
+            "primary_ckn": "6162636465666768"
+        }
+    },
+    "NTP_KEY": {
+        "1": {
+            "trusted": "yes",
+            "type": "md5",
+            "value": "XSECRETXn1"
+        }
+    },
+    "SNMP": {
+        "LOCATION": {
+            "Location": "lab rack 3"
+        }
+    },
+    "SNMP_COMMUNITY": {
+        "XSECRETXc1": {
+            "TYPE": "RO"
+        },
+        "XSECRETXc2": {
+            "TYPE": "RW"
+        }
+    },
+    "SNMP_USER": {
+        "mon": {
+            "SNMP_USER_AUTH_PASSWORD": "XSECRETXa1",
+            "SNMP_USER_ENCRYPTION_PASSWORD": "XSECRETXp1",
+            "SNMP_USER_TYPE": "Priv"
+        }
+    },
+    "TACPLUS": {
+        "global": {
+            "passkey": "XSECRETXt1"
+        }
+    },
+    "BGP_NEIGHBOR": {
+        "10.0.0.1": {
+            "asn": "65200",
+            "auth_password": "XSECRETXb1"
+        }
+    }
+}

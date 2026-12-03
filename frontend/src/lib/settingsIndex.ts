@@ -4,7 +4,7 @@
 // so a result can be scrolled to without rendering hidden tabs.
 import type { FeatureName, Features } from '../api/types';
 import { AI_FEATURES, FEATURE_NAMES } from '../api/types';
-import { featureTab, type SettingsTab } from './features';
+import { featureTab, type MovedSettingsTab, type SettingsTab } from './features';
 
 export type SettingsFieldDef = {
   labelKey: string;
@@ -20,7 +20,8 @@ export type SettingsFieldDef = {
 export type SettingsCardDef = {
   /** `data-anchor="settings-<id>"` on the card. */
   id: string;
-  tab: SettingsTab;
+  /** a Settings tab, or a setting that moved to another page */
+  tab: SettingsTab | MovedSettingsTab;
   titleKey: string;
   hintKey?: string;
   /** The card is rendered only while one of these features is on. */
@@ -79,10 +80,11 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       },
     ],
   },
-  // [grouping] Settings → Alerts → Alert grouping (core, always rendered)
+  // [grouping] Notifications → Grouping → Alert grouping (core, always rendered; moved from
+  // Settings → Alerts in 1.8.0: the search opens the notifications page)
   {
     id: 'alertGrouping',
-    tab: 'alerts',
+    tab: 'notificationsGrouping',
     titleKey: 'groupingSettings.title',
     hintKey: 'groupingSettings.intro',
     terms: ['grouping', 'group alerts', 'incident', 'window', 'held', 'pending', 'device down'],
@@ -127,6 +129,13 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         hintKey: 'importantPorts.hint.critical_sensor',
       },
       { labelKey: 'importantPorts.pattern', hintKey: 'importantPorts.patternHint' },
+      {
+        // [1.8.1] an interface sensor when a port becomes important
+        labelKey: 'importantPorts.autoSensor',
+        hintKey: 'importantPorts.autoSensorHint',
+        terms: ['sensor', 'interface sensor', 'automatic', 'auto sensor'],
+        anchor: 'important-auto-sensor',
+      },
     ],
   },
   {
@@ -186,9 +195,41 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
         anchor: 'security-login-ip-cap',
       },
       {
+        labelKey: 'settings.security.loginUserSlowdown',
+        hintKey: 'settings.security.loginUserSlowdownHint',
+        terms: [
+          'throttle',
+          'slow down',
+          'slowdown',
+          'user name',
+          'brute force',
+          'lockout',
+          'failed login',
+        ],
+        anchor: 'security-login-user-slowdown',
+      },
+      {
         labelKey: 'settings.security.allowLoopback',
         hintKey: 'settings.security.allowLoopbackHint',
-        terms: ['loopback', 'localhost', '127.0.0.1', 'ssrf', 'webhook', 'http'],
+        // [1.8.1] the targets it now covers, and the notice of an automatic enable by the upgrade
+        extraKeys: ['settings.security.loopbackAutoHint'],
+        terms: [
+          'loopback',
+          'localhost',
+          '127.0.0.1',
+          'ssrf',
+          'webhook',
+          'http',
+          'smtp',
+          'mail',
+          'active directory',
+          'ldap',
+          'siem',
+          'telegram',
+          'egress',
+          'upgrade',
+          'שדרוג',
+        ],
         anchor: 'security-allow-loopback',
       },
       {
@@ -217,6 +258,14 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
           'ingestSettings.unknownHint.store',
           'ingestSettings.unknownHint.drop',
         ],
+        terms: ['unknown sources', 'unknown senders', 'drop', 'store'],
+      },
+      {
+        // [1.8.1] dropped senders listed under Unknown sources (bounded)
+        labelKey: 'ingestSettings.droppedMax',
+        hintKey: 'ingestSettings.droppedMaxHint',
+        terms: ['dropped', 'unknown senders', 'spoofed'],
+        anchor: 'ingest-dropped-max',
       },
       {
         labelKey: 'ingestSettings.communityCheck',
@@ -412,6 +461,11 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       { labelKey: 'settings3.config_backup_min_versions' },
       { labelKey: 'settings3.config_backup_retention_days' },
       { labelKey: 'settings3.config_backup_fail_threshold' },
+      {
+        labelKey: 'settings3.config_backup_run_report',
+        hintKey: 'settings3.config_backup_run_reportHint',
+        terms: ['report', 'run', 'summary'],
+      },
       { labelKey: 'settings3.config_change_clear_min' },
       { labelKey: 'settings3.config_backup_mask_secrets' },
       { labelKey: 'settings3.config_change_alert' },
@@ -865,7 +919,7 @@ export function toggleCardTitleKey(name: FeatureName): string {
 
 export type SettingsEntry = {
   id: string;
-  tab: SettingsTab;
+  tab: SettingsTab | MovedSettingsTab;
   cardTitleKey: string;
   labelKey: string;
   hintKey?: string;

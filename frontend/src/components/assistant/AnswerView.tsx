@@ -1,4 +1,5 @@
-import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
@@ -44,6 +45,7 @@ import { isSeverity } from '../../lib/severity';
 import { useToast } from '../toast';
 import { Button, buttonClass, cx, Spinner, Textarea } from '../ui';
 import { useAssistantErrorText } from './common';
+import { TableDownload, type TableSource } from './TableDownload';
 
 /** Safe Markdown of an AI text; internal links navigate inside the SPA. */
 export function Markdown({
@@ -51,17 +53,37 @@ export function Markdown({
   allowedRefs,
   sources,
   className,
+  exportMessageId,
 }: {
   text: string;
   allowedRefs?: ReadonlySet<string> | null;
   sources?: AssistantSource[];
   className?: string;
+  /** [1.8.0] stored answer id: Markdown tables get an "as shown" download */
+  exportMessageId?: number | null;
 }) {
   const navigate = useNavigate();
   const html = useMemo(
-    () => renderAnswer(text, { allowedRefs, sources }),
-    [text, allowedRefs, sources],
+    () => renderAnswer(text, { allowedRefs, sources, exportMessageId }),
+    [text, allowedRefs, sources, exportMessageId],
   );
+  // [1.8.0] download slots in the rendered HTML (data-nm-export) get a React control (portal)
+  const box = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState<{ node: HTMLElement; source: TableSource }[]>([]);
+  useLayoutEffect(() => {
+    const nodes = Array.from(box.current?.querySelectorAll<HTMLElement>('[data-nm-export]') ?? []);
+    const next: { node: HTMLElement; source: TableSource }[] = [];
+    for (const node of nodes) {
+      if (node.dataset.nmExport === 'data' && node.dataset.ref)
+        next.push({ node, source: { kind: 'data', ref: node.dataset.ref } });
+      else if (node.dataset.nmExport === 'shown' && exportMessageId != null)
+        next.push({
+          node,
+          source: { kind: 'shown', messageId: exportMessageId, index: Number(node.dataset.index) },
+        });
+    }
+    setSlots(next);
+  }, [html, exportMessageId]);
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const a = (e.target as HTMLElement).closest('a[data-nm]');
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
@@ -72,12 +94,42 @@ export function Markdown({
     }
   };
   return (
-    <div
-      className={cx('nm-md text-sm leading-relaxed', className)}
-      onClick={onClick}
-      // rendered by markdown-it with HTML disabled, no images, nm: links only (lib/markdown.ts)
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={box}
+        className={cx('nm-md text-sm leading-relaxed', className)}
+        onClick={onClick}
+        // rendered by markdown-it with HTML disabled, no images, nm: links only (lib/markdown.ts)
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {slots.map((s, i) =>
+        createPortal(<TableDownload source={s.source} />, s.node, `${i}:${html.length}`),
+      )}
+    </>
+  );
+}
+
+/** [1.8.0] "Give me this in Excel": the export_table steps of an answer as download cards. */
+function ExportCards({ steps }: { steps: AssistantStep[] }) {
+  const cards = steps.filter(
+    (s) =>
+      s.tool === 'export_table' &&
+      s.state === 'done' &&
+      s.ok &&
+      typeof s.args?.table_ref === 'string',
+  );
+  if (!cards.length) return null;
+  return (
+    <div className="grid justify-items-start gap-2" data-testid="export-cards">
+      {cards.map((s) => (
+        <TableDownload
+          key={s.call_id}
+          card
+          source={{ kind: 'data', ref: String(s.args.table_ref) }}
+          defaultFormat={s.args.format === 'csv' ? 'csv' : 'xlsx'}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -416,6 +468,7 @@ export function AnswerBlock({
           text={text}
           allowedRefs={allowed}
           sources={final?.sources}
+          exportMessageId={final && final.id > 0 ? final.id : null}
           className="!text-[length:inherit] !leading-[inherit]"
         />
       ) : (
@@ -472,6 +525,7 @@ export function AnswerBlock({
           </Banner>
         </div>
       )}
+      <ExportCards steps={steps} />
       {final && <Sources sources={final.sources} />}
       <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-ink-subtle">
         {isRunning && onStop && (

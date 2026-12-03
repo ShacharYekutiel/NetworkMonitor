@@ -5,6 +5,7 @@ import { ensurePortLab, type PortLab } from '../lib/lab2b2';
 import {
   OID, SRC, deviceByHost, featureOn, linkVarbinds, marker, sendTrap, shot2b3, tOr, trapPage, waitItems, waitReceivers,
 } from '../lib/lab2b3';
+import { storeUnknownSources } from '../lib/lab2b3';
 
 // [2b-3] 40 — SNMP traps (architecture.md §12.2.3, data-model § OID name table, api.md [2b-3] Traps):
 // v1 / v2c / v2c inform / v3 (device credentials, settings trap user, two engine IDs for one user, wrong key,
@@ -20,8 +21,11 @@ const TRAP_USER = { username: 'netmon-trap', security_level: 'authPriv', auth_pr
 
 const vb = (t: any, oidPrefix: string) => t.varbinds.find((v: any) => v.oid === oidPrefix || v.oid.startsWith(`${oidPrefix}.`));
 
+let restoreUnknown: (() => Promise<void>) | null = null;
+
 test.beforeAll(async () => {
   admin = await apiAs();
+  restoreUnknown = await storeUnknownSources(admin); // [1.8.1] traps from 127.0.0.99 are stored without a device
   lab = await ensurePortLab(admin);
   await featureOn(admin, 'traps');
   await waitReceivers(admin, ['trap'], 'listening');
@@ -33,6 +37,10 @@ test.beforeAll(async () => {
         v3_auth_protocol: V3.auth, v3_auth_key: V3.authKey, v3_priv_protocol: V3.priv, v3_priv_key: V3.privKey },
     });
   }
+});
+
+test.afterAll(async () => {
+  if (restoreUnknown) await restoreUnknown();
 });
 
 test('v2c linkDown from 127.0.0.81 -> attributed, names, display enums, summary with port name', async () => {

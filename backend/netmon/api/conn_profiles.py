@@ -25,7 +25,7 @@ from netmon.schemas import (
     ProfileTestIn,
     ProfileTestNewIn,
 )
-from netmon.services import audit, conn_profiles
+from netmon.services import audit, conn_profiles, secretbox
 from netmon.services.serialize import page
 
 router = APIRouter(dependencies=[Depends(require_admin)])
@@ -191,8 +191,22 @@ async def patch_profile(
         pending = sp.prepare(incoming, p.data, p.id, rt.secret_key, ("body", "credentials"))
         new = sp.store(pending, p.id)
         if p.kind == "snmp":
+            # [1.7.0] a secret that cannot be decrypted stays until the user enters one
+            new = secretbox.keep_unreadable(
+                new,
+                p.data,
+                secretbox.SNMP_FIELDS,
+                secretbox.conn_profile_owner(p.id),
+                lambda f: getattr(incoming, f, None),
+            )
             old_plain = sp.audit_view(p.data, p.id)
-            if pending != old_plain:  # unchanged values re-sent by a form: no rewrite
+            # an unreadable secret reads as None, so an explicit "" clear of it changes no
+            # plain value: it still has to reach the stored data
+            cleared = any(
+                (p.data or {}).get(f + secretbox.ENC) and not new.get(f + secretbox.ENC)
+                for f in secretbox.SNMP_FIELDS
+            )
+            if pending != old_plain or cleared:  # unchanged values re-sent: no rewrite
                 p.data = new
         elif new != p.data:
             p.data = new
@@ -401,6 +415,32 @@ async def _ssh_test(
     }
 
 
+async def _check_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
+    """[1.8.1] A saved profile's stored secret goes only to a device that uses the profile:
+    its effective credentials for the kind resolve to it (assigned directly, or inherited
+    through its groups). Testing against a typed host, or a device outside the profile's
+    use, needs every secret the test would send entered again in `credentials`: `422
+    secret_required`, details name the fields. Nothing is sent before this check."""
+    missing = conn_profiles.stored_secrets_used(p.kind, p.data, p.id, body.credentials)
+    if not missing:
+        return
+    if body.device_id is not None and body.host is None:
+        d = await session.get(Device, body.device_id)
+        if d is None:
+            raise not_found("Device")
+        if await conn_profiles.device_may_use(session, p.kind, d, p.id):
+            return
+        why = "the device does not use this profile"
+    else:
+        why = "the target is not a device that uses this profile"
+    raise ApiError(
+        422,
+        "secret_required",
+        f"Enter the secret again to test the profile against this target ({why})",
+        [{"loc": ["body", "credentials", f], "msg": "required for this target"} for f in missing],
+    )
+
+
 @router.post("/api/connection-profiles/test")
 async def test_new_profile(
     body: ProfileTestNewIn, _: Admin, rt: RT, session: DB, ctx: Audit
@@ -420,6 +460,7 @@ async def test_profile(
 ) -> dict[str, Any]:
     p = await _get(session, profile_id)
     sp = conn_profiles.KINDS[p.kind]
+    await _check_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
     if body.credentials is not None:  # unsaved edits merged over the stored profile

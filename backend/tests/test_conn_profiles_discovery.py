@@ -5,6 +5,7 @@ command, no host key stored, result recording, import (save_ssh)."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import secrets
 import socket
@@ -31,6 +32,10 @@ SSH_PW = f"pw-{MARK}"
 
 
 def _free(ip: str) -> bool:
+    """Whether `ip`:PORT is free for the lab simulator. Loopback addresses only (127.0.0.0/8):
+    the test never binds a reachable interface."""
+    if not ipaddress.ip_address(ip).is_loopback:
+        raise ValueError(f"_free: {ip} is not a loopback address")
     for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
         s = socket.socket(socket.AF_INET, kind)
         try:
@@ -40,6 +45,12 @@ def _free(ip: str) -> bool:
         finally:
             s.close()
     return True
+
+
+def test_free_refuses_non_loopback() -> None:
+    for ip in ("0.0.0.0", "10.0.0.1", "192.168.1.1"):
+        with pytest.raises(ValueError, match="not a loopback"):
+            _free(ip)
 
 
 @pytest.fixture(scope="module")

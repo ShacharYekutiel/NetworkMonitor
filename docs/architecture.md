@@ -1947,9 +1947,9 @@ Feature `config_backup`.
 #### 13.2.1 Scope and decisions
 - **SSH only.** Telnet is **not supported** (credentials in clear text on the wire; every device in the
   owner's estate speaks SSH). A device without SSH fails with `connect_refused` and the UI says so.
-- **Read-only:** a driver may contain only backup commands (show/display/export) and `session_setup` commands
+- **Read-only:** a driver may contain only backup commands (show/display/export, [1.8.1] the exact `nv config show`) and `session_setup` commands
   that change the **session** only (`screen-length disable`, `no page`, `terminal length 0`, `terminal width
-  0`, `set clienv rows 0`). Driver validation (pure `validate_driver`, unit-tested) rejects any command whose
+  0`, `set clienv rows 0`, [1.8.1] Onyx `no cli session paging enable`). Driver validation (pure `validate_driver`, unit-tested) rejects any command whose
   first word is `save`, `write`, `commit`, `configure`, `config`, `conf`, `copy`, `delete`, `erase`, `reload`,
   `reboot`, `reset`, `system-view`, `undo`, `set` (except the allow-listed `set clienv rows 0`), `add`,
   `remove`, `/system`, and anything containing `;`, `|`, `&&` or a newline. Users cannot write commands in
@@ -1957,12 +1957,13 @@ Feature `config_backup`.
 - **No restore**, no push, no "golden config" remediation.
 
 #### 13.2.2 Drivers (data-driven, like the 2b-2 template library)
-One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 7 shipped drivers:
+One YAML file per driver under `backend/netmon/configbackup/drivers/` (format, keys and the 10 shipped drivers:
 data-model § [3] Config backup drivers). A driver declares: match (template ids, sysObjectID prefixes),
 connection mode (`shell` = PTY interactive, or `exec` = one SSH exec channel per command), prompt regex,
 optional `enable` step, pre-prompt handling (`Press any key to continue`), session setup commands, the backup
 commands (optionally with an exec `fallback`), error patterns, `ignore_lines` (volatile lines such as
-timestamps), `secrets` (regexes whose group 1 is replaced by `<secret removed>`), legacy algorithm needs,
+timestamps), `secrets` (per-line regexes whose capture groups are replaced by `<secret removed>`), **[1.8.1]**
+context-aware masking rules as data (`blocks`, `multiline_secrets`, `structure`: § 13.2.5), legacy algorithm needs,
 timeouts, `confidence` (`verified` only after a test on real equipment).
 
 | Driver id | Devices | Mode | Command(s) | Confidence |
@@ -2043,9 +2044,28 @@ data-model). No driver → state `no_driver` (shown, not an error).
   the command echo (first line equal to the command) and the trailing prompt line; drop lines matching the
   driver's `ignore_lines` (e.g. Cisco `! Last configuration change at …`, MikroTik `# 2026-11-08 02:47:03 by
   RouterOS 7.16`); strip trailing whitespace; collapse more than 2 trailing blank lines; one final newline; when
-  `config_backup_mask_secrets` (default **true**) replace the group-1 captures of the driver's `secrets` with
+  `config_backup_mask_secrets` (default **true**) mask the driver's secrets with the fixed placeholder
   `<secret removed>`. Consequence (shown in the UI): a change of only a masked secret is not detected. With
   more than one backup command the outputs are joined with a header line `# ==== <command> ====`.
+- **[1.8.1] Masking engine** (`netmon.configbackup.masking`, pure, one engine, vendors are data): per-line
+  `secrets`; `blocks` (a rule that applies only inside a named block: FortiOS `config … / end` nesting,
+  RouterOS `/export` sections; lines inside a quoted string that spans lines are never structure);
+  `multiline_secrets` (start marker to end marker masked as one token; PEM `PRIVATE KEY` blocks for every driver);
+  `structure` (indented JSON / YAML: the keys directly below a parent key are secrets, e.g. SONiC
+  `SNMP_COMMUNITY`, NVUE `readonly-community`; values of named keys). **Fail closed**: compact one-line JSON,
+  inline YAML maps, an `end` without a block, a block / string / multi-line value that never closes and mixed
+  tab / space indentation inside a secret region mask more (to the end of the line, the region, or the output)
+  and add a fixed note; the status `last_message` then says the output was only partially understood (no
+  content). Deterministic (fixed placeholder) and idempotent (masked text masks to itself). New rule types run
+  on RE2 (`util.saferegex`, linear time); per-line rules use RE2 where they compile there.
+- **[1.8.1] Re-masking stored versions** (`netmon.configbackup.remask`): `config_versions.mask_rev` (migration
+  0029) holds the masking revision a row was written with (`masking.MASK_REV`). After start-up a background task
+  (whatever the feature says) rewrites every `masked` row below the revision through the current rules: content,
+  sha256, size, lines change; id, timestamps, order, added / removed stay; one row per transaction, resumable,
+  idempotent. A background task, not a data migration: a large history must not hold up the start-up. The
+  runner re-masks a device's latest row before comparing (`ensure_latest`), so the first backup after the upgrade
+  is `unchanged` for an unchanged device. Unmasked rows (`masked = false`) and rows of an unknown driver are left
+  as they are. When rows changed: one system event and one audit record `config.remask` with the counts.
 - **Store on change only:** `sha256(normalized)` equal to the latest version's → no new row, `last_unchanged_at`
   updated (result `unchanged`). Otherwise a new `config_versions` row (text content — PostgreSQL TOAST
   compresses it; `is_latest` moved in the same transaction; `lines`, `added`, `removed` vs the previous
@@ -2082,7 +2102,7 @@ data-model). No driver → state `no_driver` (shown, not an error).
 - New passive event sensor type **`config_backup`** ("Configuration backup"), auto-created for eligible
   devices while the feature is ON (opt-out as in 2b-3: deleting it adds `config_backup` to
   `event_sensor_optout`). Conditions (2b-3 `event_conditions`, new sources):
-  - `backup_failed` (warning) after `config_backup_fail_threshold` consecutive failed attempts (default 2),
+  - `backup_failed` (warning) after `config_backup_fail_threshold` consecutive failed attempts (default 1 since 1.8.0, was 2),
     removed by the next success;
   - `host_key` (down) on a host-key change, removed by accept/reset;
   - `config_changed` (warning) on a stored change **only when `config_change_alert` is true** (default
@@ -4226,7 +4246,9 @@ endpoints, errors, WS). Sections are marked **[4]**; the owner's sub-phase lette
 VPC Flow Logs (moved to the **start** of phase 4 by the owner), **4a** high availability, **4b** isolated zones
 (deferred), **4c** monitoring depth. Everything is additive to release 1.4.x (`main`: 1.4.0, migration head
 `0010_phase3b`; release 1.4.1 adds `0011` (`revoked_sessions`), release 1.4.2 adds `0012` (secrets at rest); the
-release chain 1.5.0–1.8.0 adds `0013`–`0024`, so P4-1 ships as `0025` in **release 1.9.0**, § 15.1.17). Owner summary in Hebrew: [phase4-summary.he.md](phase4-summary.he.md).
+release chain 1.5.0–1.8.1 adds `0013`–`0030`, so P4-1 ships in **release 1.9.0** as the **provisional** `0033`
+(after 1.8.1's `0030` and the provisional `0031` / `0032` of the other lines; the final number is assigned when 1.9.0
+is merged into `main`), § 15.1.17). Owner summary in Hebrew: [phase4-summary.he.md](phase4-summary.he.md).
 
 **Contract revision 3 (2026-11-13).** The owner decided on revision 2: (1) the rule "always offer every option" is
 narrowed to *what AWS or the vendor offers an ordinary customer*; the exotic cases of revision 2 move to *Later / on
@@ -4607,7 +4629,7 @@ unhealthy; the database is **not** restored. Two rules make the assistant surviv
   rolled back by containers alone. Fix: when the current database revision is not in the image's script directory,
   log a warning, skip the upgrade and start (phase-4 migrations are additive). This must ship in the release that
   phase 4 rolls back to (1.4.2, or a 1.4.3) — decision for the coordinator (§ 15.16). *Done since 1.4.1
-  (`netmon.db.migrate.newer_database_revision`); 1.9.0 rolls back to 1.8.0, which has it.*
+  (`netmon.db.migrate.newer_database_revision`); 1.9.0 rolls back to 1.8.1, which has it.*
 - **R2 (4-0a):** the legacy keys stay in the `assistant` row and are mirrored while the assistant uses "Default"
   directly (§ 15.1.4), so a 1.4.x image finds current settings. After the assistant moved to a hop, a 1.4.x image
   finds the last mirrored state — the old Bedrock-account Roles Anywhere setup — which works until step 7 below.
@@ -4809,12 +4831,14 @@ reachable (`assistant-net.sh check` from PR 4-0b, or the `identity` step).
 Found while implementing against the real 1.4.1 code; the sections above stay the design, these
 points are what the code does where the text was silent, ambiguous or not implementable:
 
-1. **Migration id.** P4-1 is `backend/netmon/migrations/versions/0025_phase4_aws_connections.py`
-   (`revision = "0025"`, `down_revision = "0024"` in release 1.9.0 — the only place the number is written; the
+1. **Migration id.** P4-1 is `backend/netmon/migrations/versions/0033_phase4_aws_connections.py`
+   (`revision = "0033"`, `down_revision = "0030"` in release 1.9.0 — the only place the number is written; the
    module declares `PLACEHOLDER = "P4-1"` and the tests find it by that, and read the head from
    the script directory). It was `0012` on this branch until release 1.4.2 took `0012` (secrets
-   at rest); renumbered to `0013` when `main` (1.4.2) was merged in, and to `0025` when ported onto the
-   1.8.0 release chain (release 1.9.0, § 15.1.17).
+   at rest); renumbered to `0013` when `main` (1.4.2) was merged in, to `0025` when ported onto the
+   1.8.0 release chain, and to the **provisional** `0033` when release 1.8.1 (`0025`–`0030`) was merged into
+   `rel-1.9.0` (§ 15.1.17). `0031` / `0032` are held provisionally by other lines; the final number is assigned
+   at merge time.
 2. **Who uses a connection** (`used_by`, delete `409`, `test_required`): the assistant counts as
    a consumer of the connection it names, or of the default when `connection_id` is null **and**
    the assistant is ON or has a model configured. Otherwise a fresh install that never set up the
@@ -4887,28 +4911,35 @@ points are what the code does where the text was silent, ambiguous or not implem
     `ra_key_enc`, `ra_csr_key_enc`; AAD `<aad_scope>.<field>`) in the same transaction as
     everything else; a value stored verbatim in two places (the "Default" connection and its
     legacy mirror in `assistant`) gets the same new ciphertext, so the mirror stays verbatim.
-    The table is skipped on a database without it (`0012`–`0024`). The 1.4.2 startup synchronisation and the
+    The table is skipped on a database without it (`0012`–`0030`). The 1.4.2 startup synchronisation and the
     `netmon secrets` commands run at `0012` **or any later revision this release knows**
     (`netmon.db.migrate.revision_reaches`, the 1.8.0 helper; the branch's own `revision_at_or_after` was not
     ported), not only at `0012`; an unmigrated / older
     database or one migrated by a newer release is still left alone (the CLI says which).
     The connection secrets were never plaintext, so `transform_all` / `remove-plaintext` do not
-    touch them.
+    touch them. [1.8.1] Migration `0028` removes the plaintext copies of the other secrets (encrypted only); at
+    the 1.9.0 head the startup synchronisation therefore keeps them encrypted only and `netmon secrets status`
+    says "removed".
 
-#### 15.1.17 Release 1.9.0: PR 4-0a on the 1.8.0 release chain
+#### 15.1.17 Release 1.9.0: PR 4-0a on the 1.8.1 release chain
 <a id="spec-4-0a-190"></a>
 
 PR 4-0a was built on 1.4.x (old UI, migration `0013`). It ships as **release 1.9.0** on top of 1.8.0, ported per
 area (not merged): the backend files the chain had not touched were taken as they are, the others merged
-three-way; the frontend was rebuilt on the 1.5.0 design system. What differs from §§ 15.1.1–15.1.16:
+three-way; the frontend was rebuilt on the 1.5.0 design system. Release 1.8.1 (`rel-1.8.1`: 1.8.0's `0025`–`0027`
+plus the security hardening `0028`–`0030`) was then **merged** into `rel-1.9.0`, so 1.9.0 = 1.8.1 + PR 4-0a and the
+upgrade is from 1.8.1. What differs from §§ 15.1.1–15.1.16:
 
-1. **Migration `0025_phase4_aws_connections`** (`down_revision = "0024"`). Upgrade semantics unchanged. The
+1. **Migration `0033_phase4_aws_connections`** (`down_revision = "0030"`; the number is **provisional** — `0031` /
+   `0032` are held provisionally by other lines and the final number is assigned when 1.9.0 is merged into `main`).
+   Upgrade semantics unchanged. The
    1.4.2 storage of the assistant secrets is still the 3b one (`assistant.<field>` AADs, `services/crypto.py`), so
-   the ciphertexts are still copied verbatim; `netmon secrets rekey` covers `aws_connections.settings`
-   (`netmon.services.rekey`, test `test_p4_aws_rekey.py`). The legacy keys the mirror keeps are those 1.8.0 reads,
-   so the container rollback target is **1.8.0** (it has the 1.4.1 "newer database" guard). Downgrade (`netmon migrate
-   --to 0024`) gives back the 1.8.0 schema exactly (checked by comparing the schema dumps in TimescaleDB and plain
-   mode) and a working 1.8.0 assistant.
+   the ciphertexts are still copied verbatim (1.8.1's `0028` removed only the plaintext copies; the encrypted
+   values P4-1 copies are untouched); `netmon secrets rekey` covers `aws_connections.settings`
+   (`netmon.services.rekey`, test `test_p4_aws_rekey.py`). The legacy keys the mirror keeps are those 1.8.1 reads
+   (1.8.1 did not change the assistant's settings), so the container rollback target is **1.8.1** (it has the 1.4.1
+   "newer database" guard). Downgrade (`netmon migrate --to 0030`) gives back the 1.8.1 schema exactly (checked by
+   comparing the schema dumps in TimescaleDB and plain mode) and a working 1.8.1 assistant.
 2. **Revision gate.** 1.8.0 already has `netmon.db.migrate.revision_reaches` (same meaning as the branch's
    `revision_at_or_after`); the branch's helper, its `AT_REST_REVISION` constant and its CLI texts were not
    ported. The branch's tests of the gate run against `revision_reaches` (`test_p4_revision_gate.py`).
@@ -4925,6 +4956,24 @@ three-way; the frontend was rebuilt on the 1.5.0 design system. What differs fro
    account" and its extra admin at the end. Spec 63 and `lib/lab3b.ts` as on the branch.
 5. **Test PKI names.** The branch's neutral names (`QA Example Issuing CA`, CN `netmonitor.example.net`) replace
    the chain's (`QA Example-PKI-SERV-CA`, `netmonitor-bedrock.example.net`) in the simulators and their tests.
+6. **1.8.1 security rules on the 4-0a paths** (checked when 1.8.1 was merged in). *Egress filter:* every AWS
+   request (STS, Roles Anywhere, Bedrock, the Knowledge Base) is made by a client of `netmon.aws.transport.make_client`,
+   which is behind `netmon.util.egress.guard_client` (pinned direct connections, checked proxy mounts), and the
+   save-time checks use `netmon.util.netguard`; both pick up 1.8.1's wider rules (`0.0.0.0/8`, `fd00:ec2::254`, the
+   IPv6 forms of a blocked IPv4 address) without a change. Only `metadata_client()` (the default chain's fixed IMDS /
+   ECS addresses, link-local by design) stays outside the filter, as before. *Secrets:* the connection secrets are
+   write-only (`*_set`), never logged, audited only as `*_set`; the `aws.connection` WebSocket event carries no secret.
+   *Stored secret and destination* (1.8.1: a connection test sends a stored secret only to the target that uses it,
+   `422 secret_required`): connection profiles are not used by 4-0a, so the profile rule has no 4-0a path. **Open
+   (owner decision):** `POST /api/aws/connections/test` with `connection_id` plus changed `endpoint_overrides`, and the
+   assistant's Test with a changed Bedrock endpoint, sign with the stored keys toward the typed endpoint (SigV4 sends
+   no secret key, but it sends the session token of temporary keys, and a signed request can be replayed for a few
+   minutes). 1.8.1 did not apply its rule to the assistant's Test, so 1.9.0 keeps that behaviour; requiring the secret
+   again (as LDAP does) would make a Roles Anywhere connection untestable before saving (its private key cannot be
+   typed) while an ON assistant needs a passing Test to save — a design choice, not a merge fix.
+   The webhook-URL rule does not touch these paths (no channel configuration is read or returned).
+7. **Spec numbers.** 1.8.1 also has a spec `110-rule-scope.spec.ts`; both 110 specs run in the last E2E shard
+   (`110-aws-…` first, it cleans up after itself), as the two 106 specs do.
 
 ### 15.2 AWS cloud view and VPC Flow Logs (4d — first in phase 4) [4]
 

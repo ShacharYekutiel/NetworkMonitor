@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { ChevronIcon, XIcon } from './icons';
 import { CHECKBOX } from './kit';
 import { errorMessage, type ErrorContext } from '../lib/errors';
@@ -80,7 +81,7 @@ export function buttonClass(variant: Variant = 'secondary', size: 'sm' | 'md' = 
  * is found on grey pages; focus draws a 2px ink ring. Disabled fields are flat and dim.
  */
 const inputBase =
-  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
+  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--status-down)] disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
 
 /** Full width unless the caller sets a width (`w-44` would otherwise lose to `w-full`). */
 function fieldClass(className: string | undefined, extra?: string): string {
@@ -259,10 +260,13 @@ export function ErrorBox({
   error,
   className,
   context,
+  format,
 }: {
   error: unknown;
   className?: string;
   context?: ErrorContext;
+  /** [1.7.0] a custom translation of the error (e.g. `connTestErrorMessage`) */
+  format?: (t: TFunction, error: unknown) => string;
 }) {
   const { t } = useTranslation();
   if (!error) return null;
@@ -271,7 +275,7 @@ export function ErrorBox({
       role="alert"
       className={cx('rounded-lg bg-status-down-soft px-4 py-3 text-[14.5px] text-ink', className)}
     >
-      {errorMessage(t, error, context)}
+      {format ? format(t, error) : errorMessage(t, error, context)}
     </div>
   );
 }
@@ -429,12 +433,15 @@ export function Modal({
           sheet
             ? 'flex h-full max-w-[min(440px,94vw)] flex-col motion-safe:animate-[nm-panel-in_.5s_cubic-bezier(.32,.72,0,1)]'
             : cx(
+                // [1.7.0] never taller than the viewport (below the 8vh top gap and the 24px
+                // bottom padding): the body scrolls, header and footer stay visible
+                'flex max-h-[calc(100dvh-8vh-1.5rem)] flex-col',
                 'motion-safe:animate-[nm-pop-in_.45s_cubic-bezier(.32,.72,0,1)]',
                 wide ? 'max-w-[760px]' : 'max-w-[560px]',
               ),
         )}
       >
-        <header className="flex items-center justify-between gap-3 px-[26px] pb-2 pt-6">
+        <header className="flex shrink-0 items-center justify-between gap-3 px-[26px] pb-2 pt-6">
           <h3
             id={titleId}
             className="min-w-0 text-2xl font-semibold leading-tight tracking-[-0.02em]"
@@ -450,24 +457,49 @@ export function Modal({
             <XIcon size={16} />
           </button>
         </header>
-        <div
-          data-modal-body
-          className={cx(
-            'overflow-y-auto px-[26px] pb-4 pt-2',
-            sheet ? 'min-h-0 flex-1' : 'max-h-[70vh]',
-          )}
-        >
+        <div data-modal-body className="min-h-0 flex-1 overflow-y-auto px-[26px] pb-4 pt-2">
           {children}
         </div>
         {footer && (
           // actions at the bottom start, primary first (prototype .mfoot)
-          <footer className="flex flex-row-reverse flex-wrap justify-end gap-2.5 px-[26px] pb-[22px] pt-1">
+          <footer
+            data-modal-footer
+            className="flex shrink-0 flex-row-reverse flex-wrap justify-end gap-2.5 px-[26px] pb-[22px] pt-1"
+          >
             {footer}
           </footer>
         )}
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * [1.7.0] The action row (Save / Cancel …) of a form inside a `Modal` body: the last child of the
+ * form, it sticks to the bottom of the scrolling body, so the actions stay visible on long forms
+ * (submit and Enter keep working, as the row stays inside the <form>). With short content it
+ * simply ends the form. The padding mirrors the body's, so the bar covers the scrolled content.
+ */
+export function ModalActions({
+  children,
+  className = 'flex justify-end gap-2',
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-modal-actions
+      className={cx(
+        // -bottom-4: the sticky edge is the body's padding edge; without it 16px of the scrolled
+        // content showed below the bar
+        'sticky -bottom-4 z-[1] -mx-[26px] -mb-4 border-t border-line bg-surface px-[26px] pb-4 pt-3',
+        className,
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -480,10 +512,13 @@ export function ConfirmDialog({
   onClose,
   busy,
   error,
+  extra,
 }: {
   open: boolean;
   title: ReactNode;
   message: ReactNode;
+  /** controls below the message (e.g. an option for the action) */
+  extra?: ReactNode;
   confirmLabel?: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
@@ -506,6 +541,7 @@ export function ConfirmDialog({
       }
     >
       <p className="text-sm">{message}</p>
+      {extra && <div className="mt-3">{extra}</div>}
       {!!error && <ErrorBox className="mt-3" error={error} />}
     </Modal>
   );
@@ -883,7 +919,10 @@ export function ListRow({
   testId,
   rowProps,
   lead,
+  wrap,
 }: {
+  /** the title and subtitle wrap onto more lines instead of an ellipsis (a sentence, not a name) */
+  wrap?: boolean;
   /** extra attributes / handlers of the row (e.g. the group / device context menu) */
   rowProps?: React.HTMLAttributes<HTMLLIElement>;
   /** [tree-move] a control before the row's link (a selection checkbox), outside the link */
@@ -913,8 +952,14 @@ export function ListRow({
         )
       )}
       <span className="grid min-w-0 flex-1">
-        <b className="truncate text-[15.5px] font-medium">{title}</b>
-        {subtitle && <span className="truncate text-[13.5px] text-ink-muted">{subtitle}</span>}
+        <b className={cx('text-[15.5px] font-medium', wrap ? 'break-words' : 'truncate')}>
+          {title}
+        </b>
+        {subtitle && (
+          <span className={cx('text-[13.5px] text-ink-muted', wrap ? 'break-words' : 'truncate')}>
+            {subtitle}
+          </span>
+        )}
       </span>
       {value !== undefined && value !== null && (
         <span className="num shrink-0 text-sm font-medium text-ink-muted [unicode-bidi:plaintext]">

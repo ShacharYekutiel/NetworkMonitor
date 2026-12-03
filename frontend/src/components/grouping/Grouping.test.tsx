@@ -4,7 +4,7 @@
 // sentence, the settings card and the live cache.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import i18n from '../../i18n';
 import type {
   DeviceIncident,
@@ -145,7 +145,7 @@ describe('[grouping] device / group card', () => {
     const card = screen.getByTestId('grouping-card');
     expect(card.getAttribute('data-collapsed')).toBe('true');
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'Alerts of this device are grouped · inherited from group “⁨Lab⁩” and Settings › Alerts',
+      'Alerts of this device are grouped · inherited from group “⁨Lab⁩” and Notifications › Grouping',
     );
     expect(screen.queryByTestId('grouping-card-min_sensors')).toBeNull();
     expect(screen.getByTestId('grouping-card-edit')).toBeTruthy();
@@ -188,7 +188,7 @@ describe('[grouping] device / group card', () => {
       </Wrap>,
     );
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'Not grouped: one message per sensor · inherited from Settings › Alerts',
+      'Not grouped: one message per sensor · inherited from Notifications › Grouping',
     );
     expect(screen.queryByTestId('grouping-card-edit')).toBeNull(); // viewer
     unmount();
@@ -201,7 +201,7 @@ describe('[grouping] device / group card', () => {
       </Wrap>,
     );
     expect(screen.getByTestId('grouping-card-summary').textContent).toBe(
-      'התראות ההתקן מקובצות · בירושה מהקבוצה „⁨Lab⁩” והגדרות › התראות',
+      'התראות ההתקן מקובצות · בירושה מהקבוצה „⁨Lab⁩” והתראות › קיבוץ',
     );
     expect(screen.getByTestId('grouping-card-expand').textContent).toBe('הצגת כל האפשרויות');
   });
@@ -818,6 +818,52 @@ describe('[grouping] live updates', () => {
       ['sensors'],
     ])
       expect(keys).toContain(JSON.stringify(k));
+    batch.dispose();
+  });
+
+  it('a sensors request answered before the hold began does not leave the line hidden (E2E 106 #34)', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const batch = new InvalidationBatcher(qc, 0);
+    const s = mkSensor(9, 'TCP', { status: 'down', device_id: 3 });
+    const page = (pn: PendingNotification | null) => ({
+      items: [{ ...s, pending_notification: pn }],
+      total: 1,
+      page: 1,
+      page_size: 1000,
+    });
+    // the server: no hold until it is committed (then the WS message follows)
+    let committed = false;
+    let releaseStale: () => void = () => {};
+    let call = 0;
+    const key = qk.sensors({ device_id: 3 });
+    const obs = new QueryObserver(qc, {
+      queryKey: key,
+      queryFn: async () => {
+        call += 1;
+        if (call === 2) {
+          // the refetch started by the failure, read before the commit, answered late
+          await new Promise<void>((r) => (releaseStale = r));
+          return page(null);
+        }
+        return page(committed ? PN : null);
+      },
+    });
+    const unsub = obs.subscribe(() => {});
+    await vi.waitFor(() => expect(obs.getCurrentResult().data).toBeDefined());
+    void qc.invalidateQueries({ queryKey: key }); // in flight, sees no hold
+    await vi.waitFor(() => expect(call).toBe(2));
+    committed = true;
+    applyLiveMessage(
+      qc,
+      { type: 'sensor.pending', ts: T0, data: { id: 9, device_id: 3, pending_notification: PN } },
+      batch,
+    );
+    releaseStale();
+    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() =>
+      expect(qc.getQueryData<{ items: Sensor[] }>(key)?.items[0].pending_notification).toEqual(PN),
+    );
+    unsub();
     batch.dispose();
   });
 });

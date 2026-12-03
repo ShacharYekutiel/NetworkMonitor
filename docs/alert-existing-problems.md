@@ -38,7 +38,9 @@ down for a day and no message was sent, because the default rule was created aft
 
 **D1 — "Already in a problem state this rule covers" = exactly what the engine would match.** A sensor S is
 *covered now* by rule R when R's matching for a `status_change` of S to its **current** status succeeds, i.e. the
-`apply_event` query: `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR R.sensor_id = S.id`, and,
+`apply_event` query: `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR R.sensor_id = S.id`
+(**[scope]** since migration `0025`: R's scope matches S — api.md § [scope]; a scope change of an enabled rule offers
+the same preview and choice, see api.md "[scope] Existing problems on a scope change"), and,
 while `alert_severity` is ON, `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity ∈ R.severities`
 (the sensor's current problem severity is what a status change to that status would carry). The rule's own
 `enabled` is ignored (the preview of a disabled rule answers "if it were enabled now"). Sensors of a disabled

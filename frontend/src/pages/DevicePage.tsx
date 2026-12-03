@@ -52,7 +52,8 @@ import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
 import { PortIcon } from '../components/icons';
-import { cx } from '../components/ui';
+import { buttonClass, cx } from '../components/ui';
+import { SendLogLink } from '../components/notificationLog/SendLogLink';
 import { useSensorTypes } from '../hooks/queries';
 import { useFeature, useFeatures } from '../hooks/features';
 import { ClockIcon, LogsIcon } from '../components/icons';
@@ -163,6 +164,7 @@ export function DeviceSensorsCard({
         <div
           className="sticky bottom-[18px] z-20 mt-3.5 flex flex-wrap items-center gap-2.5 rounded-full bg-accent py-2.5 pe-2.5 ps-[18px] text-accent-on shadow-[0_14px_40px_rgba(0,0,0,0.2)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]"
           data-testid="sensor-bulk-bar"
+          data-fab-avoid
           role="region"
           aria-label={t('impact.bulkBar')}
         >
@@ -409,6 +411,7 @@ export function DevicePage() {
                 <FingerprintIcon size={14} /> {t('identify.action')}
               </Button>
               <AddMaintenanceButton defaults={{ scope: 'device', device_id: d.id, name: d.name }} />
+              <SendLogLink device={d.id} name={d.name} className={buttonClass()} />
               <Button busy={toggle.isPending} onClick={() => toggle.mutate(!d.enabled)}>
                 {d.enabled ? (
                   <PauseIcon size={14} />

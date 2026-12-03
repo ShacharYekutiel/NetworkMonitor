@@ -263,10 +263,20 @@ export function applyLiveMessage(
       qc.setQueryData(qk3.deviceConfig(device_id), status);
       batch.add(['config-backups']);
       batch.add(qk3.backupRunner);
+      // [1.7.0] a finished attempt may have stored a version: the device's FIRST version (result
+      // "ok", shown as "Changed") comes without `config_backup.changed` (api.md: non-initial
+      // only), so the versions list, the diffs against the latest and the search refresh here
+      if (!status.running) {
+        batch.add(['config-versions', device_id]);
+        batch.add(['config-diff', device_id]);
+        batch.add(['config-backups-search']);
+      }
       break;
     }
     case 'config_backup.changed':
       batch.add(['config-versions', msg.data.device_id]);
+      batch.add(['config-diff', msg.data.device_id]);
+      batch.add(['config-backups-search']);
       batch.add(qk3.deviceConfig(msg.data.device_id));
       batch.add(['timeline', msg.data.device_id]);
       break;
@@ -418,6 +428,13 @@ export function applyLiveMessage(
       applyPendingToCache(qc, msg.data.id, msg.data.pending_notification);
       // the sensor page's per-rule list is not in the message
       batch.add(qk.sensor(msg.data.id));
+      // A list request already in flight (the failure that started the hold also refetches the
+      // sensors: severity, device incident) may have been answered before the hold's commit and
+      // would overwrite the patch above with "no hold" for the whole delay: refetch the places
+      // that show the line once more (invalidation cancels such a request and asks again).
+      batch.add(['sensors']);
+      batch.add(qk.dashboard);
+      batch.add(qk.tree);
       break;
     }
     // [grouping] a device incident opened / changed / closed: lists, detail, the device (banner),
@@ -570,9 +587,14 @@ export function applyAckToDashboard(
   const problems = d.problem_sensors.filter((x) => x.id !== sensorId);
   const acked = d.acknowledged_sensors.filter((x) => x.id !== sensorId);
   const wasAcked = d.acknowledged_sensors.some((x) => x.id === sensorId);
+  const wasProblem = problems.length !== d.problem_sensors.length;
+  // [1.8.1] the exact count (the list holds 20 at most) follows the move
+  const count = (delta: number) =>
+    d.problem_count === undefined ? {} : { problem_count: Math.max(0, d.problem_count + delta) };
   if (ack) {
     return {
       ...d,
+      ...count(wasProblem ? -1 : 0),
       problem_sensors: problems,
       acknowledged_sensors: [...acked, next],
       acknowledged_count: d.acknowledged_count + (wasAcked ? 0 : 1),
@@ -581,6 +603,7 @@ export function applyAckToDashboard(
   const stillProblem = next.status === 'down' || next.status === 'warning';
   return {
     ...d,
+    ...count((stillProblem ? 1 : 0) - (wasProblem ? 1 : 0)),
     problem_sensors: stillProblem ? [...problems, next] : problems,
     acknowledged_sensors: acked,
     acknowledged_count: Math.max(0, d.acknowledged_count - (wasAcked ? 1 : 0)),

@@ -15,6 +15,7 @@ from netmon import __version__
 from netmon.poller.types import CheckContext, CheckResult
 from netmon.tlsutil import httpx_verify
 from netmon.util.egress import EgressBlocked, guarded_client, open_checked_connection
+from netmon.util.urlredact import redact_text
 
 
 def host_for_url(host: str) -> str:
@@ -130,6 +131,17 @@ def _stream_cert_days(resp: httpx.Response) -> float | None:
 
 
 async def run(ctx: CheckContext) -> CheckResult:
+    """[1.8.1] The status message never carries the URL's secret parts (user info, tokens):
+    it becomes the sensor's status and the event text everyone can read."""
+    try:
+        res = await _run(ctx)
+    except httpx.InvalidURL as exc:
+        res = CheckResult(False, f"Invalid URL: {exc}"[:300])
+    res.message = redact_text(res.message)
+    return res
+
+
+async def _run(ctx: CheckContext) -> CheckResult:
     cfg = ctx.config
     url = str(cfg["url"]).replace("{host}", host_for_url(ctx.host))
     timeout = float(cfg.get("timeout_s", 10))

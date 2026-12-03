@@ -156,9 +156,12 @@ async def test_alert_rules_api_and_firing(
     )
     assert r.status_code == 201, r.text
     hook = r.json()
-    assert hook["config"] == {
-        "url": receiver.url,
+    assert hook["config"] == {  # [1.8.1] the URL is write-only
+        "url": None,
+        "url_set": True,
+        "url_host": "127.0.0.1",
         "headers": {},
+        "headers_set": False,
         "verify_tls": True,
         "timeout_s": 10,
     }
@@ -218,6 +221,15 @@ async def test_alert_rules_api_and_firing(
         "name": "All down",
         "sensor_id": None,
         "sensor_name": None,
+        "scope": {  # [scope]
+            "mode": "all",
+            "sensor_ids": [],
+            "sensor_types": [],
+            "group_ids": [],
+            "device_ids": [],
+        },
+        "scope_empty": False,
+        "matched_sensor_count": 2,
         "on_statuses": ["down", "up"],
         "delay_s": 0,
         "enabled": True,
@@ -318,7 +330,9 @@ async def test_alert_rules_api_and_firing(
     receiver.status = 500
     await run(other["id"], DOWN)
     events = (await admin.get("/api/events", params={"kind": "notification"})).json()["items"]
-    assert len(events) == 1 and events[0]["message"].startswith("Ops hook:")
+    assert len(events) == 1 and events[0]["message"].startswith(
+        "Notification to Ops hook failed (not delivered): "
+    )
     receiver.status = 200
     r = await admin.post(
         "/api/notification-channels",

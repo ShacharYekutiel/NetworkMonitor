@@ -1,6 +1,6 @@
 id: fortigate
 name: 'Fortinet FortiGate (FortiOS)'
-version: 1
+version: 2
 confidence: unverified
 priority: 400
 match:
@@ -16,4 +16,20 @@ ignore_lines:
   - '^#buildno='
 secrets:
   - '\bset [\w-]+ ENC (\S+)'
-notes: 'No VDOM support in phase 3.'
+# [1.8.1] context: "config <path>" ... "end" blocks; the SNMP community is the "name" of the
+# entries of "config system snmp community" (CLI reference: "set name {string}", "Community
+# name"). Quoted strings may span lines (certificates): never read as structure.
+blocks:
+  style: nested
+  open: '^\s*config\s+(\S.*?)\s*$'
+  close: '^\s*end\s*$'
+  quote: '"'
+  rules:
+    - inside: ['system snmp community']
+      pattern: '^\s*set name (?:"((?:[^"\\]|\\.)*)"?|([^\s"]\S*))\s*$'
+# [1.8.1] private keys (certificate local, firewall ssh local-key, ...: type "user", PEM) are
+# printed as a quoted value over several lines: masked from the opening to the closing quote
+multiline_secrets:
+  - start: '^\s*set [\w-]*private-key "()'
+    end: '(?:^|[^\\])(")'
+notes: 'No VDOM support in phase 3. 1.8.1: SNMP community names and private keys are masked too.'

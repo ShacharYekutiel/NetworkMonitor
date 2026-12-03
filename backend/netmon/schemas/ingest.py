@@ -77,6 +77,7 @@ class IngestSettingsMixin(BaseModel):
     trap_communities: list[str] | None = Field(default=None, max_length=32)
     trap_v3_users: list[TrapV3UserIn] | None = Field(default=None, max_length=32)
     ingest_unknown_sources: Literal["store", "drop"] | None = None
+    ingest_dropped_sources_max: int | None = Field(default=None, ge=0, le=10000)  # [1.8.1]
     ingest_ignored_sources: list[str] | None = Field(default=None, max_length=256)
     trap_collapse_enabled: bool | None = None
     trap_collapse_oids: list[str] | None = Field(default=None, max_length=64)

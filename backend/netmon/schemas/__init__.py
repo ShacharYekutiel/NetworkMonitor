@@ -78,6 +78,8 @@ class SetupIn(_In):
     language: Language = "en"
     # [2b-1] the browser zone; an invalid value is ignored by the setup endpoint (logged)
     timezone: str | None = Field(default=None, max_length=128)
+    # [1.8.1] the one-time setup token (server log / data-dir file `setup-token`)
+    setup_token: str | None = Field(default=None, max_length=256)
 
     _u = field_validator("username")(lambda cls, v: _username(v))
     _e = field_validator("email")(lambda cls, v: _email(v))
@@ -107,14 +109,18 @@ class MePatch(_In):
 
 
 class LogoutIn(_In):
-    """[1.4.1] `everywhere`: end every session of the user, not only this one."""
+    """[1.4.1] `everywhere`: end every session of the user, not only this one. [1.8.1]
+    `revoke_api_tokens` (with `everywhere`, default true): also revoke the user's API tokens."""
 
     everywhere: bool = False
+    revoke_api_tokens: bool = True
 
 
 class ChangePasswordIn(_In):
     current_password: str = Field(max_length=128)
     new_password: str = Field(min_length=8, max_length=128)
+    # [1.8.1] a new password also revokes the user's API tokens (false keeps them)
+    revoke_api_tokens: bool = True
 
 
 class UserCreate(_In):
@@ -134,6 +140,8 @@ class UserPatch(_In):
     language: Language | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+    # [1.8.1] with `password`: also revoke the user's API tokens (false keeps them)
+    revoke_api_tokens: bool = True
 
     _e = field_validator("email")(lambda cls, v: _email(v))
 
@@ -441,15 +449,26 @@ class EmailConfig(BaseModel):
 
 
 class WebhookConfig(BaseModel):
+    """[1.8.1] `url` and the header values are write-only secrets (webhook URLs commonly embed
+    a token): None = keep on PATCH; in `headers` a null value keeps that header's stored value
+    and an omitted header is removed. Responses carry `url: null`, `url_set`, `url_host` and
+    the header names with null values (`headers_set`)."""
+
     model_config = ConfigDict(extra="forbid")
-    url: str = Field(max_length=2048)
-    headers: dict[str, str] = Field(default_factory=dict)
+    url: str | None = Field(default=None, max_length=2048)
+    headers: dict[str, str | None] | None = Field(default=None, max_length=50)
     verify_tls: bool = True
     timeout_s: int = Field(default=10, ge=1, le=60)
+    # response-only keys a client may echo back; ignored
+    url_set: bool | None = None
+    url_host: str | None = None
+    headers_set: bool | None = None
 
     @field_validator("url")
     @classmethod
-    def _url(cls, v: str) -> str:
+    def _url(cls, v: str | None) -> str | None:
+        if v is None or v == "":
+            return v
         return validate_http_url(v)
 
 
@@ -510,9 +529,27 @@ class TeamsConfig(BaseModel):
         return v
 
 
+class RuleScopeIn(_In):
+    """[scope] api.md `RuleScope` (missing lists = [])."""
+
+    mode: Literal["all", "selected"]
+    sensor_ids: list[int] = Field(default_factory=list, max_length=10000)
+    sensor_types: list[str] = Field(default_factory=list, max_length=50)
+    group_ids: list[int] = Field(default_factory=list, max_length=1000)
+    device_ids: list[int] = Field(default_factory=list, max_length=10000)
+
+
+class ScopePreviewIn(_In):
+    """[scope] `POST /api/alert-rules/scope-preview`."""
+
+    scope: RuleScopeIn
+    limit: int = Field(default=50, ge=1, le=200)
+
+
 class AlertRuleCreate(_In):
     name: str = Field(min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] None = from `sensor_id`
     on_statuses: list[Literal["down", "warning", "up"]] = Field(min_length=1)
     delay_s: int = Field(default=0, ge=0, le=86400)
     enabled: bool = True
@@ -527,7 +564,8 @@ class AlertRuleCreate(_In):
 
 class AlertRulePatch(_In):
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    sensor_id: int | None = None
+    sensor_id: int | None = None  # legacy; `scope` wins ([scope])
+    scope: RuleScopeIn | None = None  # [scope] replaces the whole scope; null -> 422
     on_statuses: list[Literal["down", "warning", "up"]] | None = Field(default=None, min_length=1)
     delay_s: int | None = Field(default=None, ge=0, le=86400)
     enabled: bool | None = None
@@ -546,6 +584,8 @@ class ExistingProblemsDraft(_In):
 
     name: str | None = None
     sensor_id: int | None = None
+    scope: RuleScopeIn | None = None  # [scope] as in a create; wins over `sensor_id`
+    rule_id: int | None = None  # [scope] the stored rule being edited (its live rows count)
     on_statuses: list[Literal["down", "warning", "up"]] = Field(default_factory=list)
     channel_ids: list[int] = Field(default_factory=list, max_length=100)
     escalation_after_s: int | None = Field(default=None, ge=60, le=604800)
@@ -702,6 +742,9 @@ class SettingsPut(
     ldap: LdapSettingsIn | None = None
     audit_retention_days: int | None = Field(default=None, ge=30, le=3650)
     feature_alert_severity_enabled: bool | None = None  # [severity]
+    # [notif-log] notification send log
+    notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
+    notification_log_unmatched: bool | None = None
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

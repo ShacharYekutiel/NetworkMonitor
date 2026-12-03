@@ -6,7 +6,16 @@ import type { Role } from '../api/types';
 import { CheckIcon, CopyIcon, KeyIcon, PlusIcon } from '../components/icons';
 import { Banner } from '../components/kit';
 import { TokensTable } from '../components/TokensTable';
-import { Button, ErrorBox, Field, Input, Modal, PageHeader, Select } from '../components/ui';
+import {
+  Button,
+  ErrorBox,
+  Field,
+  Input,
+  Modal,
+  ModalActions,
+  PageHeader,
+  Select,
+} from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import { expiresDaysOk, tokenNameOk, tokenRoles } from '../lib/tokens';
 
@@ -146,12 +155,12 @@ function CreateTokenModal({ open, onClose }: { open: boolean; onClose: () => voi
             </Field>
           </div>
           <ErrorBox error={m.error} />
-          <div className="flex justify-end gap-2">
+          <ModalActions>
             <Button onClick={close}>{t('common.cancel')}</Button>
             <Button type="submit" variant="primary" busy={m.isPending} disabled={!ok}>
               {t('tokens.create')}
             </Button>
-          </div>
+          </ModalActions>
         </form>
       )}
     </Modal>
@@ -167,6 +176,19 @@ export function TokensPage() {
       <PageHeader
         title={t('tokens.title')}
         subtitle={t('tokens.intro')}
+        meta={
+          // [1.8.1] Swagger UI needs a login: this page is only reached signed in, so the link
+          // opens with the session of this browser
+          <a
+            href="/api/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-accent-ink hover:underline"
+            data-testid="api-docs-link"
+          >
+            {t('tokens.apiDocs')}
+          </a>
+        }
         actions={
           <Button variant="primary" onClick={() => setCreating(true)}>
             <PlusIcon size={14} /> {t('tokens.create')}

@@ -20,6 +20,7 @@ import {
 } from '../../lib/logs';
 import { DetailRows, Drawer } from '../Drawer';
 import { RefreshIcon } from '../icons';
+import { DroppedSendersNotice } from '../features/IngestStatus';
 import { Button, Card, cx, Empty, ErrorBox, Loading, TAG, TAG_TONE } from '../ui';
 import {
   facilityLabel,
@@ -305,7 +306,11 @@ export function SyslogView({ deviceId }: { deviceId?: number }) {
             }}
           />
           {!feed.isLoading && !feed.items.length ? (
-            <Empty>{t('logs.empty')}</Empty>
+            <Empty>
+              {t('logs.empty')}
+              {/* [1.8.1] nothing here may be because the senders are not devices yet */}
+              <DroppedSendersNotice className="mt-2" />
+            </Empty>
           ) : (
             <LogTable head={[t('logs.col.severity'), t('logs.col.message'), t('logs.col.time')]}>
               {feed.items.map(withRepeats).map((m) => (

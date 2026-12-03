@@ -69,7 +69,9 @@ MEMBER_COLUMNS = (
 # the columns of an alert_state row as the engine plans it (claim and incident rows)
 ROW_SELECT = """
     SELECT s.*, r.name AS rule_name, r.enabled AS rule_enabled,
-           r.on_statuses, r.sensor_id AS rule_sensor_id, r.delay_s,
+           r.on_statuses, r.delay_s,
+           (r.scope_mode = 'all') AS rule_all,
+           (r.scope_mode = 'all' OR alert_rule_covers(r.id, s.sensor_id)) AS rule_covers,
            r.escalation_after_s, r.escalation_channel_ids, r.repeat_every_s,
            r.grouping_mode,
            COALESCE((SELECT array_agg(rc.channel_id ORDER BY rc.channel_id)
@@ -88,14 +90,16 @@ ROW_SELECT = """
 
 
 # the order in which the engine claims due rows; also the send order of rows of one pass
-# (docs/data-model.md "[grouping] Send order")
-CLAIM_ORDER = "r.sensor_id NULLS LAST, s.rule_id, s.sensor_id"
+# (docs/data-model.md "[grouping] Send order"): rules with a chosen scope (`selected`) before rules
+# for all sensors, so the more specific rule wins the per-channel dedupe; then rule id, sensor id
+CLAIM_ORDER = "(r.scope_mode = 'all'), s.rule_id, s.sensor_id"
 
 
 def claim_key(r: Any) -> tuple[int, int, int]:
-    """CLAIM_ORDER in Python (global rules first, then rule id, then sensor id)."""
+    """CLAIM_ORDER in Python (rows released by an incident): `selected` rules first (False < True
+    as in SQL), then rule id, then sensor id."""
     return (
-        0 if getattr(r, "rule_sensor_id", None) is None else 1,
+        1 if getattr(r, "rule_all", True) else 0,
         int(r.rule_id),
         int(r.sensor_id),
     )
@@ -109,7 +113,7 @@ def active(r: Any) -> bool:
     """The rule is enabled and matches the sensor, whose status is a problem it notifies."""
     return (
         bool(r.rule_enabled)
-        and r.rule_sensor_id in (None, r.sensor_id)
+        and bool(r.rule_covers)  # [scope]
         and r.sensor_status in PROBLEM
         and r.sensor_status in list(r.on_statuses or [])
     )
@@ -270,6 +274,47 @@ class GroupCtx:
         # incident channels of members of incidents that are no longer loaded (closed), for
         # claimed recovery rows that still point at them: (incident id, sensor id) -> channels
         self._closed_member_channels: dict[tuple[int, int], list[int]] = {}
+        self.nlog: Any = None  # [notif-log] the pass's `notification_log.Batch` (engine)
+
+    def skip(
+        self,
+        r: Any,
+        reason: str,
+        incident_id: int | None,
+        channel: int | None = None,
+        stage: str = "problem",
+        **detail: Any,
+    ) -> None:
+        """[notif-log] a decision of the incident planner not to send r's notification."""
+        if self.nlog is None:
+            return
+        from netmon.services import notification_log as nl
+
+        d = {k: v for k, v in detail.items() if v is not None}
+        if incident_id is not None:
+            d.setdefault("incident_id", int(incident_id))
+        self.nlog.add(
+            time=self.now,
+            outcome="skipped",
+            stage=stage,
+            reason=reason,
+            channel_id=channel,
+            **nl.row_ref(r, bool(self.cfg.get("_severity_on"))),
+            incident_id=int(incident_id) if incident_id is not None else None,
+            detail=d or None,
+        )
+
+    def skip_invalid(self, r: Any, incident_id: int | None, **detail: Any) -> None:
+        """r is no longer sendable (`valid` false): its reason."""
+        from netmon.services import notification_log as nl
+
+        if not active(r):
+            reason = nl.inactive_reason(r)
+        elif r.ack_at is not None:
+            reason = "acknowledged"
+        else:
+            reason = "flapping"
+        self.skip(r, reason, incident_id, **detail)
 
     # ---------------------------------------------------------------- loading
     async def load(self, device_ids: set[int]) -> None:
@@ -638,6 +683,13 @@ class GroupCtx:
             **hold,
         )
         if int(inc.window_s) > 0 and getattr(r, "_hold_prev", None) != "grouping_window":
+            self.skip(  # [notif-log] the end is logged by the decision (grouped / released)
+                r,
+                "held_by_grouping",
+                int(inc.id),
+                until=iso(inc.decide_at),
+                window_s=int(inc.window_s),
+            )
             self.holds.add(
                 **self._hold_args(r),
                 reason="grouping_window",
@@ -695,7 +747,11 @@ class GroupCtx:
             m.incident_channel_ids = sorted({*m.incident_channel_ids, *covered})
             if "up" in list(r.on_statuses or []):
                 m.recovery_channel_ids = sorted({*m.recovery_channel_ids, *covered})
+        for c in covered:  # [notif-log]
+            self.skip(r, "joined_incident", int(inc.id), c)
         if inc.ack_at is not None:  # covered by the incident acknowledgement
+            for c in other:
+                self.skip(r, "acknowledged", int(inc.id), c)
             other = []
             upd["escalation_due_at"] = None
             upd["next_reminder_at"] = None
@@ -756,6 +812,13 @@ class GroupCtx:
                     maintenance_suppressed=True,
                     **holds.start(prev, "maintenance", self.now, None),
                 )
+                self.skip(
+                    r,
+                    "maintenance",
+                    int(inc.id),
+                    window=w[1] if w else None,
+                    until=iso(w[2]) if w else None,
+                )
                 if prev != "maintenance":
                     self.holds.add(
                         **self._hold_args(r),
@@ -772,6 +835,8 @@ class GroupCtx:
             await self.release(inc, "grouping_off")
             return
         for r in held:  # G2.3 re-validate
+            if not self.valid(r):
+                self.skip_invalid(r, int(inc.id))
             if not active(r):
                 if not list(r.notified_channel_ids or []):
                     await self.session.execute(
@@ -831,6 +896,7 @@ class GroupCtx:
                     r.incident_hold = False
                     r.incident_id = None
                     r.due_at = self.now
+                    r._released = (int(inc.id), reason)  # [notif-log] detail of its send
                     self.extra.append(
                         (
                             r,
@@ -842,6 +908,11 @@ class GroupCtx:
                         )
                     )
                 else:
+                    if r.status in PROBLEM:  # [notif-log]
+                        if self.in_maint(int(r.device_id)):
+                            self.skip(r, "maintenance", int(inc.id))
+                        elif not self.valid(r):
+                            self.skip_invalid(r, int(inc.id))
                     await self.set_row(r, incident_hold=False, incident_id=None, **holds.clear())
                     self.holds.touch(int(r.sensor_id), int(r.device_id))
             else:
@@ -934,6 +1005,12 @@ class GroupCtx:
                 state_after="notified",
             )
         for r in held:
+            rc = [int(c) for c in (r.rule_channels or [])]
+            if not rc:  # [notif-log]
+                self.skip(r, "rule_has_no_channels", int(inc.id))
+            for c in rc:
+                if c not in self.channels:
+                    self.skip(r, "channel_disabled", int(inc.id), c)
             await self.set_row(
                 r,
                 incident_hold=False,

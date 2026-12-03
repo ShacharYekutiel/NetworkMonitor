@@ -32,11 +32,18 @@ are in [§ Per-device alert grouping](#grouping-per-device-alert-grouping-releas
 Sections marked **[existing]** (existing problems when an alert rule is created or enabled, release 1.8.0) are in
 [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable-release-180), migration
 `0024`.
+Sections marked **[scope]** (multi-sensor alert rule scope, release 1.8.0: all sensors, or chosen sensors / sensor
+types / groups / devices) are in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope-release-180), migration
+`0025`.
+Sections marked **[notif-log]** (the notification send log, release 1.8.0) are in
+[§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
+Sections marked **[backup-report]** (one report per configuration backup run, release 1.8.0) are in
+[§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
 
 Sections marked **[4]** (shared AWS connections, AWS cloud inventory, VPC Flow Logs and cloud alerts, high
 availability, optics/PoE, certificates, compliance, S3 backups, traffic capture) are in
-[§ Phase 4](#4-phase-4-additions), migrations `P4-1`–`P4-10` (placeholders, numbered at merge time; P4-1 shipped
-as `0025` in release 1.9.0).
+[§ Phase 4](#4-phase-4-additions), migrations `P4-1`–`P4-10` (placeholders, numbered at merge time; P4-1 ships
+in release 1.9.0 as the **provisional** `0033`, after 1.8.1's `0030`; the final number is assigned at merge).
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -241,7 +248,7 @@ Indexes: `(time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`.
 |---|---|---|
 | id | integer | PK |
 | name | varchar(128) | NOT NULL |
-| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. |
+| sensor_id | integer | **NULL = global rule** (all sensors). FK `sensors.id` ON DELETE CASCADE. **[scope] Dropped in `0025`**: replaced by `scope_mode` and `alert_rule_sensors` (see [§ [scope]](#scope-multi-sensor-rule-scope-release-180)). |
 | on_statuses | text[] | NOT NULL, non-empty, subset of {`down`,`warning`,`up`} |
 | delay_s | integer | NOT NULL DEFAULT 0, CHECK `0 <= delay_s <= 86400` |
 | enabled | boolean | NOT NULL DEFAULT true |
@@ -2043,7 +2050,8 @@ decimal strings.
 - **Built-in library:** `backend/netmon/templates/library/<vendor>/<id>.yaml` (package data;
   `pyproject.toml` `package-data` gains `templates/library/*/*.yaml` and `data/*.gz`).
   Vendor folders: `generic`, `ubiquiti`, `opnsense`, `hpe`, `aruba`, `checkpoint`, `fortinet`, `cisco`,
-  `paloalto`, `mikrotik`, `apc`, `dell`.
+  `paloalto`, `mikrotik`, `apc`, `dell`, **[1.8.1]** `mellanox` (`mellanox_onyx`, `nvidia_cumulus`, `sonic`; not
+  verified on equipment, sources and certainty per OID in `backend/tests/fixtures/mellanox/README.md`).
 - **User directory:** `${NETMON_DATA_DIR}/templates/` (created empty at startup if missing), read recursively,
   files `*.yaml`, `*.yml`, `*.json` (case-insensitive extension), max 200 files, each ≤ 256 KiB.
 - A **user template replaces the built-in template with the same id** entirely (`source: "user"`,
@@ -2256,6 +2264,22 @@ Confidence values for the converted vendor rows are the ones in the 2b-1 tables 
   Version 8.10.0.6` → access_point; `ArubaOS (MODEL: Aruba7010-US), Version 8.7.1.0` → access_point;
   `ArubaOS (MODEL: S2500-24P), Version 7.4` → switch. Class detection (§ Devices: inventory flags) uses the
   same rule.
+
+### [1.8.1] Mellanox / NVIDIA switches
+- **Vendor table additions:** `33049` → `mellanox` / `switch`, `40310` → `nvidia` / `switch` (Cumulus Linux's
+  default sysObjectID).
+- **New rule 9b** (after 9a, before rule 10; reported as rule 10, confidence high): sysDescr
+  `(?i)SONiC Software Version|\bSONiC\.\d` → `switch` / `sonic`; sysDescr `(?i)Cumulus Linux|\bSMP
+  Cumulus\b|-cl-\d+-(amd64|arm64|armhf)\b|\+cl\d+\.\d` → `switch` / `nvidia`. Both OSes may answer the Net-SNMP
+  Linux sysObjectID (`1.3.6.1.4.1.8072.3.2.10`), which rule 11 would class as `server`.
+- **Rule 10 exception for enterprise 33049:** only sysObjectIDs under `1.3.6.1.4.1.33049.1.1.1.` (MELLANOX-PRODUCTS-MIB
+  switchXFamily: every Ethernet and InfiniBand switch model) or a sysDescr matching `(?i)\bOnyx\b|MLNX-?OS|,SWv\d`
+  take rule 10. Other 33049 devices (UFM `.1.1.2`, NEO `.1.1.3` appliances) skip rule 10 and fall through to
+  rules 11/12 (class unchanged, vendor `mellanox`).
+- No model extraction (the model patterns read fingerprints only); the Onyx model is the last arc of the
+  sysObjectID, the SONiC model the `HwSku` in sysDescr.
+- Regression: `backend/tests/test_classification_golden.py` (559 inputs classified before this change: no class
+  or rule changes).
 
 ## [2b-2] New vendor templates
 
@@ -3087,15 +3111,20 @@ regexes with single quotes, quote OIDs).
 | `commands` | `[{command, fallback?}]` | backup commands (1–4) |
 | `error_patterns` | regex[] | output lines that mean failure |
 | `ignore_lines` | regex[] | removed before hashing (`^`-anchored, applied per line) |
-| `secrets` | regex[] | per line; every match (`finditer`: a line may hold several secrets, e.g. SNMPv3 auth + priv keys) of every regex is taken on the **original** line and the union of all group-1 spans is replaced by `<secret removed>` (order-independent; a rule never matches inside an inserted mask). A rule must capture the secret, never a keyword: use a negative look-ahead where a keyword can follow (Comware `cipher authentication-mode …`) and no `^` anchor on rules that must hit several secrets on one line |
+| `secrets` | regex[] | per line; every match (`finditer`: a line may hold several secrets, e.g. SNMPv3 auth + priv keys) of every regex is taken on the **original** line and the union of the spans of **every participating capture group** (**[1.8.1]**; before: group 1 only) is replaced by `<secret removed>` (order-independent; a capture that touches an existing placeholder takes the whole placeholder, so masked text masks to itself). A rule must capture the secret, never a keyword: use a negative look-ahead where a keyword can follow (Comware `cipher authentication-mode …`) and no `^` anchor on rules that must hit several secrets on one line. Run on RE2 (linear time) when the pattern compiles there, else Python `re` (bounded look-around only) |
+| `blocks` | object \| null | **[1.8.1]** block-scoped line rules: `{style: nested \| section (default nested), open: regex (group 1 = block name), close: regex (nested only), quote: '"' \| "'" \| null, rules: [{inside: [name, …], pattern: regex}]}` (1-32 rules). `nested`: `open` pushes the name (white space collapsed), `close` pops; `section`: every `open` line replaces the current section (RouterOS `/export` headers, also the terse form with the command on the header line). A rule applies to the lines whose innermost blocks equal `inside`. With `quote`, lines inside a quoted string that spans lines are not structure, and a string opened inside a masked value is masked up to its closing quote. Fail closed: a `close` without a block masks every block rule's matches on every following line (note "a block end without a matching block start"); a block or string still open at the end is noted. Regexes must be RE2 |
+| `multiline_secrets` | `[{start, end}]` \| null | **[1.8.1]** ≤ 16. A value from `start` (the secret begins where its group 1 begins; the group may be empty) to the first `end` match (the secret ends where `end`'s group 1, or the match, begins), searched on the same line first: masked as **one** `<secret removed>` token (the lines between collapse). Never terminated: masked to the end of the output (note). Built in for every driver: `-----BEGIN … PRIVATE KEY…-----` to `-----END … PRIVATE KEY…-----`. RE2 |
+| `structure` | object \| null | **[1.8.1]** indented JSON / YAML (not with `blocks`): `{keys_under: [name, …], values_of: [{keys: [name, …], under?: [name, …]}]}`. The **keys** directly below a `keys_under` key are secrets (inside the quotes when quoted; also the redis-dump form `NAME\|<key>`); a scalar value there (`readonly-community: x`) is masked; a list item directly below is masked. The scalar **values** of `values_of` keys (anywhere, or only below an `under` ancestor) are masked; a block scalar (`\|`, `>`) or a nested value masks every deeper line. Fail closed: a secret parent inside compact / flow content (`{"SNMP_COMMUNITY": {…}}` on one line, `readonly-community: {public: …}`) masks the rest of the line (note); value keys in flow content are masked whatever their parent; mixed tab / space indentation below a secret parent masks the whole line (note) |
 | `strip_ansi` | bool | default true |
 | `legacy_algorithms` | bool | default false |
 | `timeouts` | `{prompt_s, command_s}` | defaults 30, 90 |
 | `notes` | str | |
 
 **Allow-list of `session_setup` commands** (exact, case-insensitive): `screen-length disable`, `no page`, `terminal
-length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`. **Backup commands** must start with
-`display `, `show `, `/export` or `clish -c "show ` and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
+length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`, **[1.8.1]** `no cli session paging enable`
+(Onyx; the manual: "Configures CLI options for this session only"). **Backup commands** must start with
+`display `, `show `, `/export` or `clish -c "show `, or be **exactly** one of **[1.8.1]** `nv config show` (Cumulus
+Linux NVUE, owner decision; exact string, no arguments: every other `nv …` command is rejected), and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
 newline. Forbidden first words for any command (defence in depth): `save`, `write`, `commit`, `configure`,
 `config`, `conf`, `copy`, `delete`, `erase`, `reload`, `reboot`, `reset`, `system-view`, `undo`, `set`, `add`,
 `remove`, `/system`. Violations → the driver is rejected.
@@ -3124,19 +3153,41 @@ secrets:
   - '^\s*snmp-agent community (?:(?:read|write)\s+)?(?:simple\s+|cipher\s+)?(\S+)'
   - '\b(?:authentication-mode|privacy-mode)\s+\S+\s+(?!cipher\b|simple\b)(\S+)'
   - '\b(?:key|password)\s+(?:\S+\s+)?(?:simple|cipher)\s+(\S+)'
+  - '\bsecurityname (\S+)'  # [1.8.1] v1/v2c trap targets: the security name is the community
 notes: 'IRF: one config for the stack. Verify on FF 5945.'
 ```
 
-The other six drivers (values; full files ship in the repo):
+The other drivers (values; full files ship in the repo):
 
 | id | match | prompt | setup | commands | ignore_lines | secrets (group 1 masked) |
 |---|---|---|---|---|---|---|
-| `hpe_arubaos_switch` | templates `hpe_arubaos_switch`; sysObjectID `1.3.6.1.4.1.11.2.3.7.11.` (after Comware by priority 110: Comware matches by template first) | `'^[\w.\-]{1,64}(\([\w\-]+\))?# ?$'` | `no page` | `show running-config` | `'^Running configuration:$'` | `'^\s*password (?:manager\|operator\|port-access) .*?(?:sha1\|sha256\|plaintext) "?((?<=")[^"]+\|[^"\s]+)'`, `'\bpassword\b.*?\b(?:sha1\|sha256\|plaintext) "?((?<=")[^"]+\|[^"\s]+)'`, `'^\s*snmp-server community "([^"]+)"'`, `'\bkey "?((?<=")[^"]+\|[^"\s]+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+"?((?<=")[^"]+\|[^"\s]+)'` ; `pre_prompt` "Press any key to continue" → `\n` |
-| `aruba_cx` | templates `aruba_cx`; sysObjectID `1.3.6.1.4.1.47196.` | `'^[\w.\-]{1,64}# ?$'` | `no page` | `show running-config` | `'^Current configuration:$'` | `'\bciphertext (\S+)'`, `'\bplaintext (\S+)'`, `'^\s*snmp-server community (\S+)'` |
-| `checkpoint_gaia` | templates `checkpoint_gaia`; sysObjectID `1.3.6.1.4.1.2620.` | — (exec) | — | `show configuration` (fallback `clish -c "show configuration"`) | `'^# Exported by \S+ on '`, `'^# Configuration of \S+$'` (keeps hostname stable) | `'password-hash (\S+)'`, `'^set snmp community (\S+)'`, `'^set expert-password-hash (\S+)'`, `'\b(?:auth\|privacy)-pass-(?:phrase\|hash) (\S+)'`, `'(?<![\w-])secret (\S+)'`, `'^(?:add\|set) aaa tacacs-servers .*?\bkey (\S+)'` |
-| `cisco_ios` | templates `cisco_ios`; sysObjectID `1.3.6.1.4.1.9.1.` | `'^[\w.\-:/]{1,64}[>#] ?$'`; enable when `'>\s*$'` | `terminal length 0`, `terminal width 0` | `show running-config` | `'^! (Last configuration change\|NVRAM config last updated) at'`, `'^Building configuration'`, `'^Current configuration : \d+ bytes'`, `'^ntp clock-period'` | `'^\s*enable (?:secret\|password)(?: \d)? (\S+)'`, `'^\s*username \S+ .*?(?:secret\|password)(?: \d)? (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host \S+ (?:informs \|traps )?(?:version (?:1\|2c\|3 \S+) )?(\S+)'`, `'\bpre-shared-key(?: (?:local\|remote))?(?: \d)? (\S+)'`, `'\bkey(?:-string)?(?: \d+)?(?: md5)?(?: \d)? (\S+)'`, `'(?<![\w-])password(?: \d)? (\S+)'`, `'\bauth (?:md5\|sha\S*) (\S+)'`, `'\bpriv (?:des\S*\|3des\|aes(?: \d+)?) (\S+)'` |
-| `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). Not maskable per line: `config system snmp community` → `set name "<community>"` (context needed) |
-| `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|private-key\|auth-key\|psk)=("[^"]*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports) |
+| `hpe_arubaos_switch` | templates `hpe_arubaos_switch`; sysObjectID `1.3.6.1.4.1.11.2.3.7.11.` (after Comware by priority 110: Comware matches by template first) | `'^[\w.\-]{1,64}(\([\w\-]+\))?# ?$'` | `no page` | `show running-config` | `'^Running configuration:$'` | `'^\s*password (?:manager\|operator\|port-access) .*?(?:sha1\|sha256\|plaintext) (?:"([^"]+)\|([^"\s]+))'`, `'\bpassword\b.*?\b(?:sha1\|sha256\|plaintext) (?:"([^"]+)\|([^"\s]+))'`, `'^\s*snmp-server community "([^"]+)"'`, `'^\s*snmp-server host \S+ community (?:"([^"]+)\|([^"\s]+))'`, `'\bkey-value (?:"([^"]+)\|([^"\s]+))'`, `'\bkey (?:"([^"]+)\|([^"\s]+))'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(?:"([^"]+)\|([^"\s]+))'` ; `pre_prompt` "Press any key to continue" → `\n` |
+| `aruba_cx` | templates `aruba_cx`; sysObjectID `1.3.6.1.4.1.47196.` | `'^[\w.\-]{1,64}# ?$'` | `no page` | `show running-config` | `'^Current configuration:$'` | `'\bciphertext (\S+)'`, `'\bplaintext (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host .*?\bcommunity (?:(?:ciphertext\|plaintext) )?(\S+)'` |
+| `checkpoint_gaia` | templates `checkpoint_gaia`; sysObjectID `1.3.6.1.4.1.2620.` | — (exec) | — | `show configuration` (fallback `clish -c "show configuration"`) | `'^# Exported by \S+ on '`, `'^# Configuration of \S+$'` (keeps hostname stable) | `'password-hash (\S+)'`, `'^(?:add\|set) snmp community (\S+)'`, `'^(?:add\|set) snmp traps receiver .*?\bcommunity (\S+)'`, `'(?:^\|[^\w-])password (\S+)'`, `'^set expert-password-hash (\S+)'`, `'\b(?:auth\|privacy)-pass-(?:phrase\|hash) (\S+)'`, `'(?:^\|[^\w-])secret (\S+)'`, `'^(?:add\|set) aaa tacacs-servers .*?\bkey (\S+)'` |
+| `cisco_ios` | templates `cisco_ios`; sysObjectID `1.3.6.1.4.1.9.1.` | `'^[\w.\-:/]{1,64}[>#] ?$'`; enable when `'>\s*$'` | `terminal length 0`, `terminal width 0` | `show running-config` | `'^! (Last configuration change\|NVRAM config last updated) at'`, `'^Building configuration'`, `'^Current configuration : \d+ bytes'`, `'^ntp clock-period'` | `'^\s*enable (?:secret\|password)(?: (?:level\|<secret removed>) \d+)?(?: \d)? (\S+)'`, `'^\s*username \S+ .*?(?:secret\|password)(?: \d)? (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host \S+ (?:informs \|traps )?(?:version (?:1\|2c\|3 \S+) )?(\S+)'`, `'\bpre-shared-key(?: (?:local\|remote))?(?: \d)? (\S+)'`, `'\bkey(?:-string)?(?: \d+)?(?: md5)?(?: \d)? (\S+)'`, `'(?:^\|[^\w-])password(?: \d)? (\S+)'`, `'\bauth (?:md5\|sha\S*) (\S+)'`, `'\bpriv (?:des\S*\|3des\|aes(?: \d+)?) (\S+)'`, `'^\s*standby(?: \d+)? authentication (?!md5\b)(?:text )?(\S+)'`, `'^\s*vrrp \d+ authentication (?!md5\b)(?:text )?(\S+)'`, `'^\s*ip nhrp authentication (\S+)'`, `'\bwpa-psk (?:ascii\|hex)(?: \d)? (\S+)'` |
+| `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). **[1.8.1]** `blocks` (nested, `config …` / `end`, quote `"`): inside `system snmp community`, `set name "<community>"`; `multiline_secrets`: `set …private-key "` to the closing quote |
+| `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|preshared-key\|private-key\|auth-key\|md5-key\|psk\|trap-community)=(<secret removed>\S*\|"(?:[^"\\]\|\\.)*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports). **[1.8.1]** `blocks` (section, `/<path>` headers, quote `"`): inside `snmp community`, `name=<community>` |
+| **[1.8.1]** `mellanox_onyx` (unverified) | templates `mellanox_onyx`; sysObjectID `1.3.6.1.4.1.33049.1.1.1.` | `'^\S{1,64} \[[^\[\]\r\n]{1,64}\] ?[#>] ?$\|^[\w.\-]{1,64} ?[#>] ?$'`; enable when `'>\s*$'` | `no cli session paging enable` | `show running-config` | `'^#+ ?Generated at '` | `'^\s*snmp-server community (\S+)'`, `'^\s*username \S+ password(?: \d+)? (\S+)'`, `'(?:^\|[^\w-])password(?: \d+)? (\S+)'`, `'(?:^\|[^\w-])key(?: \d+)? (\S+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(\S+)'`, `'^\s*snmp-server host \S+ (?:informs\|traps)(?: port \d+)?(?: version (?:1\|2c))? (\S+)'`, `'\bauthentication-key \d+ \S+ (\S+)'` |
+| **[1.8.1]** `sonic` (unverified) | templates `sonic` | — (exec) | — | `show runningconfiguration all` | — | `'"(?i:[a-z0-9_]*(?:passkey\|password\|passwd\|secret\|_cak\|psk\|private_key\|token))"\s*:\s*"((?:[^"\\]\|\\.)*)"'`; `structure`: keys under `SNMP_COMMUNITY`, `value` under `NTP_KEY` |
+| **[1.8.1]** `nvidia_cumulus` (unverified) | templates `nvidia_cumulus` | — (exec) | — | `nv config show` | — | `structure`: keys under `readonly-community`, `readonly-community-v6`, `community-password`, `auth-md5`, `auth-sha`, `encrypt-aes`, `encrypt-des`; values of `password`, `hashed-password`, `secret`, `key`, `md5-key`, `auth-key`, `passphrase`, `pre-shared-key`, `psk`, `private-key`, `token`, `api-key`, `community` (and the key parents above when scalar), `value` under `key` / `authentication-key` / `keys` |
+
+**[1.8.1] Masking audit** (what each shipped driver masks; certainty: (b) vendor documentation, URL in
+`backend/tests/fixtures/configbackup/README.md` / `fixtures/mellanox/README.md`; (c) memory or inference,
+unverified). Every driver also masks PEM `PRIVATE KEY` blocks (built in). Synthetic fixtures per driver:
+`backend/tests/fixtures/configbackup/` (`tests/test_181_masking.py`).
+
+| Driver | Masked | Not masked / open | Certainty |
+|---|---|---|---|
+| `cisco_ios` | enable secret / password (also `level N`), username secret / password, SNMP community (`snmp-server community`, `snmp-server host … <community>`), SNMPv3 auth / priv keys, `key` / `key-string` (TACACS+, RADIUS, key chains, ISAKMP, NTP keys, OSPF MD5), pre-shared keys, `password` (BGP neighbors, lines, PPP), **[1.8.1]** HSRP / VRRP text authentication, NHRP authentication, WPA PSK | NX-OS forms (`priv 0x…` without algorithm; NX-OS is not matched by this driver); IPsec manual keys (`set session-key …`), OSPFv3 IPsec keys; over-masking of the keyword after `key` (`key chain <name>`) kept as before | (c) |
+| `aruba_cx` | every `ciphertext` / `plaintext` value (users, SNMPv3, RADIUS / TACACS+, BGP, OSPF, NTP), `snmp-server community`, **[1.8.1]** trap receiver `community` | — known | verified driver; 1.8.1 addition (c) |
+| `hpe_arubaos_switch` | manager / operator passwords, `snmp-server community`, `key "…"`, SNMPv3 auth / priv, **[1.8.1]** trap receiver community, NTP `key-value` | — known | (c) |
+| `hpe_comware` | `cipher` / `hash` values (communities, local users, RADIUS / HWTACACS keys, NTP, OSPF, IKE, Wi-Fi PSK), `simple` values after key / password, SNMPv3 keys, **[1.8.1]** `securityname` of trap targets (the v1/v2c community) | — known | verified driver; 1.8.1 addition (c) |
+| `checkpoint_gaia` | password hashes, expert password hash, SNMPv3 pass phrases, `secret` (RADIUS, OSPF / BGP auth), TACACS+ key, **[1.8.1]** `add snmp community`, trap receiver community, `password` values | BGP MD5 written as `md5-secret` (if that form exists) | (c) |
+| `fortigate` | every `ENC` value (admin / user passwords, PSKs, SNMPv3 keys, RADIUS / LDAP, Wi-Fi, HA, BGP / OSPF keys, API keys), **[1.8.1]** SNMP community `set name` inside `config system snmp community` (b), every `set …private-key "…"` multi-line value (b: type "user", PEM) | non-ENC secrets in automation webhook headers / URLs, IPsec manual-key `authkey` / `enckey` (format unknown); the quoted multi-line print form of `show full-configuration` (c) | (b) / (c) |
+| `mikrotik_routeros` | `…password=`, `secret=`, `passphrase=`, `pre-shared-key=`, `private-key=`, `auth-key=`, `psk=`, **[1.8.1]** `preshared-key=` (WireGuard peers), `…md5-key=` (BGP), `trap-community=`, `/snmp community` `name=`; quoted values with escaped quotes whole | RouterOS 7 hides most secrets unless `show-sensitive`; other key names unknown | (c) |
+| `mellanox_onyx` | SNMP community, usernames' passwords, `password`, `key`, SNMPv3 auth / priv, **[1.8.1]** trap host community, NTP `authentication-key` | — known | (b) for community / username [X1]; rest (c) |
+| `sonic` | values of `*passkey*`, `*password*` (SNMP_USER, LDAP bind, BGP `auth_password`, TACACS+ / RADIUS `passkey`), `*secret*`, `*_cak` (MACsec), keys under `SNMP_COMMUNITY`, `value` under `NTP_KEY` | the exact print form of `show runningconfiguration all` (indented JSON assumed; compact JSON fails closed) | (b) table / field names (sonic-buildimage YANG models and sample config_db); output shape (c) |
+| `nvidia_cumulus` | keys under the NVUE identifier-secrets (`readonly-community[-v6]`, `community-password`, `auth-md5`, `auth-sha`, `encrypt-aes`, `encrypt-des`), values of password / secret / key names | whether `nv config show` nests exactly like this (both a key and a scalar shape are masked); NTP key and other secret names | (b) command shapes (NVUE reference); YAML shape (c) |
 
 **`match_driver` vectors** (drivers above): device with template `hpe_comware` → `hpe_comware`; template
 `hpe_arubaos_switch` → `hpe_arubaos_switch`; no template, sysObjectID `1.3.6.1.4.1.25506.11.1.240` →
@@ -3202,6 +3253,7 @@ the fingerprint shown in the UI as a guard: request carries `fingerprint`, must 
 | removed | integer | NOT NULL DEFAULT 0 |
 | initial | boolean | NOT NULL — first version of the device (or first after all versions were deleted) |
 | is_latest | boolean | NOT NULL |
+| mask_rev | smallint | NOT NULL DEFAULT 0 — **[1.8.1]** (migration 0029) the masking revision (`netmon.configbackup.masking.MASK_REV`, 1 in 1.8.1) the content was written or re-masked with; `masked` rows below the current revision are re-masked after start-up (`netmon.configbackup.remask`: content, sha256, size_bytes, lines rewritten; id, collected_at, order, added / removed kept). Every masking change of a shipped driver bumps `MASK_REV` |
 
 Indexes: `ix_config_versions_device (device_id, collected_at DESC)`, unique partial `ux_config_versions_latest
 (device_id) WHERE is_latest`; trigram (bootstrap, `rt.trgm_enabled`) `ix_config_versions_trgm USING gin (content
@@ -3594,7 +3646,8 @@ length ≠ 41 → `invalid`.
 | `config_backup_max_versions` | int | 100 | 2–1000 |
 | `config_backup_min_versions` | int | 10 | 1–100, ≤ max |
 | `config_backup_retention_days` | int | 365 | 7–3650 |
-| `config_backup_fail_threshold` | int | 2 | 1–10 |
+| `config_backup_fail_threshold` | int | 1 (**1.8.0**; was 2 — an install that never saved it follows the new default) | 1–10 |
+| `config_backup_run_report` | bool | true | **[backup-report]** one report per backup run (false: one message per device, as 1.7.0) |
 | `config_change_alert` | bool | false | condition `config_changed` on changes |
 | `config_change_clear_min` | int | 60 | 5–10080 |
 | `flow_max_records_per_s` | int | 10000 | 1000–50000 |
@@ -4745,6 +4798,8 @@ One row per (node, kind) in mode `profile`.
 - `UNIQUE (group_id, kind)` (`ux_cpa_group`) and `UNIQUE (device_id, kind)` (`ux_cpa_device`): one reference per
   node and kind (NULLs are distinct, so the two constraints do not collide).
 - Deleting a group or device deletes its rows (cascade, also for whole subtrees).
+- **[1.7.0]** A group / device update that changes only its reference or mode (rows here, the node row itself
+  unchanged) still sets the node's `updated_at`; a request that changes nothing does not.
 
 **Dormant manual data** (owner decision Q2, changed after the first contract): choosing a profile on a node in
 mode `manual` **keeps** its `<kind>_credentials` unchanged (dormant, still encrypted as before, covered by
@@ -5765,8 +5820,10 @@ the window ends → rows re-armed → I opens, held for W (`notification_held`, 
 ## [grouping] Send order
 
 Messages of one alert-loop pass to the **same channel** are sent one after the other (the next starts when the
-previous one returned), in this order: the claimed due rows in the claim order (rows of global rules first, then
-by rule id, then sensor id: `ORDER BY r.sensor_id NULLS LAST, s.rule_id, s.sensor_id`), then the rows released by
+previous one returned), in this order: the claimed due rows in the claim order (rows of rules with a chosen
+scope first — 1.7.0: sensor-specific rules — then rules for all sensors, then by rule id, then sensor id:
+`ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id`; 1.7.0: `r.sensor_id NULLS LAST`, the same order; so the
+more specific rule wins the per-channel dedupe, on the ungrouped path and for rows released by an incident alike), then the rows released by
 an incident decision of the pass (incidents by id, their rows in the same claim order), then the incident messages
 (incidents by id, in planning order: decision, update, recovery evaluation; escalations / reminders with the row
 that triggered them). Different channels are sent concurrently (at most 16 at a time); the relative order of
@@ -5774,6 +5831,17 @@ messages to different channels is not defined. Every query whose result decides 
 (never the physical row order). Passes themselves follow each other in time.
 
 ## [grouping] Composition with existing behaviour
+
+**`config_backup` sensors are never grouped** (owner decision, 1.8.0; `alert_grouping.UNGROUPED_TYPES`). Their rows
+skip G1 (no `grouping_window` hold, never collected into or joined to a device incident, never an incident member, so
+they never count toward `min_sensors`), G3 / G4 (incident escalation / reminder) and G5 (incident recovery
+channels), in `wait` and `immediate` mode and whatever the device / group grouping overrides say. A backup failure is
+sent at once outside a backup run and in the run report inside one ([backup-report]); the rule's delay,
+acknowledge, maintenance, port flapping, the cross-rule dedupe and the `backup_run` hold apply as for any row. The
+send log therefore never shows `held_by_grouping` for them, and `PendingNotification.next` is never
+`grouping_window` / `join_incident` for them. Only `config_backup` (not trap / syslog / port_flap / new_mac). They
+still count in the incident's descriptive device numbers (`device_sensor_count`, the "every sensor down" wording
+test of `kind`).
 
 | Existing behaviour | With grouping |
 |---|---|
@@ -5839,7 +5907,7 @@ Decisions D1–D10, behaviour and texts: [alert-existing-problems.md](alert-exis
 
 | Term | Meaning |
 |---|---|
-| **covered now** by rule R | sensor S whose current status a `status_change` to that status would match R with (the `apply_event` query): `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR = S.id`, and while `alert_severity` is ON `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity = ANY(R.severities)`. `R.enabled` is ignored (preview of a disabled rule = "if enabled now"). |
+| **covered now** by rule R | sensor S whose current status a `status_change` to that status would match R with (the `apply_event` query): `S.status ∈ R.on_statuses ∩ {down, warning}`, `R.sensor_id IS NULL OR = S.id` (**[scope]**: R's scope matches S, `alert_rule_covers(R, S)`), and while `alert_severity` is ON `cardinality(R.severities) = 0 OR S.severity IS NULL OR S.severity = ANY(R.severities)`. `R.enabled` is ignored (preview of a disabled rule = "if enabled now"). |
 | **live row** | an `alert_state` row (R, S) with status down / warning and any of: `cardinality(notified_channel_ids) > 0`, `primary_sent_at`, `due_at`, `incident_hold`, `maintenance_suppressed`, `flap_suppressed`, `sending_since` younger than 600 s. The engine already handles S for R. |
 | **existing problem** of R | a sensor covered now by R without a live row of R (no row, a `suspended` / `up` row being replaced, or a *dead* problem row: never notified, nothing pending). |
 
@@ -5903,6 +5971,438 @@ File `backend/netmon/migrations/versions/0024_rule_existing_problems.py`, `revis
 EXISTS alert_rule_existing_actions` with its index. `downgrade()`: `DROP TABLE IF EXISTS`. Plain DDL, identical in
 TimescaleDB and plain PostgreSQL mode, no settings rows, no change to `events_kind_check` (the rows use the existing
 kinds `notification_sent`, `notification`, `system`).
+
+# **[scope]** Multi-sensor rule scope (release 1.8.0)
+
+API: [api.md § [scope]](api.md#scope-multi-sensor-rule-scope). A rule applies to all sensors (`all`) or to a chosen
+set (`selected`): specific sensors, plus an optional filter by sensor type, group (any depth below it) and device.
+
+## [scope] Tables (migration `0025`)
+
+`alert_rules` gains:
+
+| Column | Type | Constraints |
+|---|---|---|
+| scope_mode | text | NOT NULL DEFAULT `'all'`, CHECK `IN ('all','selected')` |
+| scope_sensor_types | text[] | NOT NULL DEFAULT `'{}'`; sensor `type` values (validated by the API against the sensor types) |
+
+`alert_rules.sensor_id` is **dropped**. Three reference tables (each PK `(rule_id, <ref>)`, an index on `<ref>`):
+
+| Table | Columns |
+|---|---|
+| `alert_rule_sensors` | rule_id integer FK `alert_rules.id` ON DELETE CASCADE; sensor_id integer FK `sensors.id` ON DELETE CASCADE |
+| `alert_rule_groups` | rule_id …; group_id integer FK `groups.id` ON DELETE CASCADE |
+| `alert_rule_devices` | rule_id …; device_id integer FK `devices.id` ON DELETE CASCADE |
+
+A row in these tables is ignored while `scope_mode = 'all'` (the API never writes one then).
+
+**Deletions.** Deleting a sensor / device / group removes only its reference rows (the cascade of a group or device
+delete removes the rows of everything below it too). `scope_mode` never changes, so a `selected` rule is never
+widened; when its last reference goes it matches nothing and the API reads `scope_empty: true`. The rule itself is
+kept (1.7.0 deleted a sensor-specific rule with its sensor). The rule's `alert_state` rows of a deleted sensor
+cascade as before.
+
+## [scope] Matching
+
+Sensor S (type T, device D in group G) matches rule R when `R.scope_mode = 'all'`, or
+
+    S ∈ R.sensors
+    OR ( (R.scope_sensor_types ≠ {} OR R.groups ≠ ∅ OR R.devices ≠ ∅)
+         AND (R.scope_sensor_types = {} OR T ∈ R.scope_sensor_types)
+         AND ( (R.groups = ∅ AND R.devices = ∅) OR D ∈ R.devices OR (G or an ancestor of G) ∈ R.groups ) )
+
+A `selected` scope with nothing in it matches nothing. Evaluated live (moves, new sensors and devices follow).
+
+Two implementations of this one rule, kept equal by tests (`tests/test_rule_scope.py`):
+
+- **`alert_rule_covers(rule_id integer, sensor_id integer) RETURNS boolean`** (SQL, `STABLE`, migration `0025`) with
+  `alert_rule_group_chain(group_id integer) RETURNS integer[]` (the group and its ancestors, one recursive walk). It
+  replaces `R.sensor_id IS NULL OR R.sensor_id = S.id` everywhere the engine matches: the `status_change` rule query
+  of `apply_event`, the "still active" check of due rows (claim, incidents, maintenance end, flapping end), the
+  dependency-delay query. Callers write `(r.scope_mode = 'all' OR alert_rule_covers(r.id, s))` so a global rule
+  costs nothing; for a `selected` rule it is a few index lookups plus one ancestry walk (only when the rule has
+  groups). There is no in-memory tree cache in the engine; grouping and maintenance resolve ancestry per query too.
+- **`rule_scope.matches_cte`** (`backend/netmon/services/rule_scope.py`): set-based, all sensors of one or many
+  stored scopes or of an unsaved draft (group descendants expanded once, then devices, then sensors). Used for
+  `matched_sensor_count`, `POST /api/alert-rules/scope-preview`, existing problems (`candidates`, D1) and
+  `GET /api/sensors?alert_rule_id=`.
+
+`matched_sensor_count` counts every matching sensor (also paused / disabled ones).
+
+## [scope] Composition
+
+| Feature | With a scope |
+|---|---|
+| Rule fields (statuses, delay, severities, escalation, reminders, ai_note, channels) | unchanged, per (rule, sensor) row as for a global rule |
+| Per-device grouping | a `selected` rule matching several sensors of a device takes part exactly like a global rule (rows per sensor, incidents per device) |
+| Scope change of an existing rule | rows of sensors that leave the scope are no longer "active": a never-notified row is dropped when due, no escalation / reminder follows, a notified problem still gets its recovery (as in 1.7.0 when `sensor_id` was changed); a sensor that newly enters the scope is notified on its next status change, or via the existing-problems action ([existing], api.md § [scope]) |
+| Existing problems | "covered now" uses the scope; the draft preview accepts `scope` and `rule_id` (the edited rule's live rows count as `already_handled`) |
+| Claim / send order | `ORDER BY (r.scope_mode = 'all'), s.rule_id, s.sensor_id` (identical to 1.7.0's `r.sensor_id NULLS LAST`); rows released by a device incident use the same order (`claim_key`): a `selected` rule wins the per-channel dedupe over a rule for all sensors |
+| Audit | `alert_rule.create/update/delete` carry `scope` instead of `sensor_id` |
+
+## [scope] Migration (`0025`)
+
+File `backend/netmon/migrations/versions/0025_rule_scope.py`, `revision = "0025"`, `down_revision = "0024"`. Plain
+DDL, identical in TimescaleDB and plain PostgreSQL mode, idempotent, no settings rows.
+
+- `upgrade()`: the two columns (+ CHECK), the three tables with indexes; then — only while `alert_rules.sensor_id`
+  exists — every rule with `sensor_id` N gets `scope_mode = 'selected'` and the row `(rule, N)` in
+  `alert_rule_sensors`, rules with NULL stay `all`; `sensor_id` is dropped; the two functions are created. No
+  behaviour change.
+- `downgrade()`: `sensor_id` is added back; a rule whose scope is exactly one sensor gets that `sensor_id`; every
+  other `selected` rule (several sensors, types, groups, devices, or nothing left) **cannot be represented** and is
+  **disabled**, its name truncated to 102 characters and suffixed ` [scope lost in downgrade]` — never widened to
+  all sensors (an older release reads `sensor_id` NULL as global). `all` rules are unchanged. Then the functions,
+  tables and columns are dropped.
+
+---
+
+# [notif-log] Notification send log (release 1.8.0)
+
+API: [api.md § [notif-log]](api.md#notif-log-notification-send-log). Code: `netmon/services/notification_log.py`
+(entries, redaction, error classes, batch insert), the decision points in `netmon/alerts/engine.py` and
+`netmon/alerts/incidents.py`, the other senders listed below.
+
+## [notif-log] `notification_log` (migration `0026`)
+
+A **plain table in both modes** (like its neighbours `events` and `audit_log`; not a hypertable). No foreign keys:
+ids and names are snapshots, so a row survives the deletion of its channel / rule / sensor / device.
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| time | timestamptz NOT NULL | decision / attempt start (engine clock) |
+| outcome | text NOT NULL | CHECK `IN ('sent','failed','skipped')` |
+| stage | text NOT NULL | api.md `NotificationLogStage` |
+| reason | text NULL | CHECK: set exactly when `outcome = 'skipped'` |
+| channel_id, channel_name, channel_type | integer / text / text NULL | snapshot |
+| rule_id, rule_name | integer / text NULL | snapshot |
+| sensor_id, sensor_name | integer / text NULL | snapshot |
+| device_id, device_name | integer / text NULL | snapshot |
+| old_status, new_status, severity | text NULL | the status change the message is about (severity: null while the feature is OFF) |
+| duration_ms | integer NULL | sent / failed |
+| transport_status | text NULL | `HTTP 204`, `ok`, `250`, `HTTP 500`, `550` … |
+| error_class, error | text NULL | failed: class and redacted text (≤ 300 chars) |
+| attempt | smallint NOT NULL DEFAULT 1 | the engine does not retry a failed send: always 1 |
+| will_retry | boolean NOT NULL DEFAULT false | always false today |
+| incident_id | bigint NULL | [grouping] device incident |
+| event_id | bigint NULL | the status-change event of an engine row |
+| detail | jsonb NULL | api.md table of keys |
+
+Indexes: `(time DESC, id DESC)`; `(channel_id, time DESC)` plus two partial ones for `outcome = 'sent'` / `'failed'`
+(channel last send / last error); `(rule_id, time DESC)`, `(sensor_id, time DESC)`, `(device_id, time DESC)`,
+`(incident_id)` where not null.
+
+Settings keys (code defaults, no rows): `notification_log_retention_days` (1–365, default 30) and
+`notification_log_unmatched` (default true). Retention: the daily retention job (`services/retention.py`) deletes rows
+older than the period in batches of 20 000. Downgrade drops the table and the two settings rows.
+
+## [notif-log] What is stored, what is not
+
+Stored: outcome, stage, reason, the snapshots above, statuses, duration, the target's answer (status code / SMTP
+reply code / Telegram `ok`), an error class and a short redacted error text, the email subject (`detail.subject`).
+**Never stored**: webhook / Teams URLs, bot tokens, header values, SMTP password, message bodies, recipients.
+`redact()`: the channel's own secret values (URL, bot token, header values, SMTP password) → `<secret removed>`; every
+`scheme://…` → `scheme://host/…` (userinfo, path and query dropped); the assistant's generic secret patterns
+(`netmon.assistant.redact.redact_secrets`); control characters removed; cut to 300 characters. The `502` message of
+the channel test is the same redacted text. The `notification` event written on a failed attempt (kind unchanged,
+readable by viewers) uses the same redaction and reads `Notification to <channel> failed (not delivered): <error>`
+(**changed** in 1.8.0; 1.7.0 wrote `<channel>: <raw error>`, which could contain the webhook URL with its token).
+
+The senders note the target's answer through a context variable (`note_transport`) so no sender's return value
+changed: webhook / Teams `HTTP <code>`, Telegram `ok` or `HTTP <code>`, email `250` after the message was accepted;
+an SMTP error's reply code comes from the exception.
+
+## [notif-log] Decision points (every branch where a notification is not sent)
+
+Status-change path (`apply_event`, rows **buffered** in the engine and written with its next pass):
+
+| Branch | Logged as |
+|---|---|
+| change into down / warning, no rule covers the sensor at all (`notification_log_unmatched`) | `no_matching_rule` (stage problem; only when the old status was not a problem) |
+| a covering rule is disabled | `rule_disabled` per rule |
+| the status is not in a covering rule's `on_statuses` | `status_not_in_rule` per rule (also down → warning for a rule on `down` only) |
+| [severity] the rule's severities exclude the event's | `severity_filtered` per rule |
+| recovery to up from down / warning, no row and no covering rule (`notification_log_unmatched`) | `no_matching_rule` (stage recovery) |
+| recovery of a row whose problem was never sent: still inside the rule delay (or the parent re-check hold) | `delay_not_elapsed_then_recovered` (stage recovery) |
+| … held for a collecting device incident | `held_by_grouping`, `detail.ended = "recovered_before_decision"` |
+| … skipped earlier for another reason | `problem_not_notified` |
+| recovery of a sent problem, rule disabled or `up` not in `on_statuses` (row deleted) | `rule_disabled` / `status_not_in_rule` (stage recovery) |
+| the sensor becomes `unreachable` (parent down): a pending, never-sent problem row | `dependency_parent_down` |
+| acknowledge (sensor, device incident, chat): a problem whose notification was not sent yet (delay running or held) is cancelled | `acknowledged` per rule (written in the acknowledge transaction) |
+| … no row, a covering enabled rule notifies `down` | `dependency_parent_down` per rule |
+
+Due-time path (`_claim` / `_plan`, written in the claim transaction):
+
+| Branch | Logged as |
+|---|---|
+| problem due, rule no longer active (`_active`) | `rule_disabled` / `not_in_rule_scope` / `status_not_in_rule` |
+| problem due, acknowledged | `acknowledged` |
+| problem due, device in maintenance | `maintenance` (`detail.window`, `until`) |
+| problem due, port flapping hold-down | `flapping` |
+| problem due, the rule has no channel | `rule_has_no_channels` |
+| escalation due: maintenance / flapping / acknowledged / inactive | `maintenance` / `flapping` / `acknowledged` / inactive reason (stage escalation) |
+| reminder due: maintenance / flapping (rescheduled) | `maintenance` / `flapping` (stage reminder) |
+| reminder due: acknowledged / inactive (reminders stop) | `acknowledged` / inactive reason (stage reminder) |
+| recovery of a member: a channel the incident's recovery covers (G5) | `covered_by_incident` per channel |
+| G1 hold for the decision (W > 0, once per hold) | `held_by_grouping` (`detail.incident_id`, `until`, `window_s`) |
+| G1 join: channel the incident already told | `joined_incident` per channel |
+| G1 join on an acknowledged incident: the other channels | `acknowledged` per channel |
+| G2.1 decision in maintenance: held rows | `maintenance` |
+| G2.3 held row no longer valid (inactive / acknowledged / flapping) | its reason |
+| G2.5 / G2.2 release: valid rows | sent individually; their `problem` rows carry `detail.released_from_incident` / `release_reason` |
+| G2.5 / G2.2 release: rows not sendable (maintenance / invalid) | `maintenance` / its reason |
+| G2.6 grouped message: a held row's rule channel that is disabled | `channel_disabled` per channel; rule without channels: `rule_has_no_channels` |
+
+Send phase (`_send_all`, written with the results):
+
+| Branch | Logged as |
+|---|---|
+| the channel is disabled / deleted (rows' rule or escalation channels) | `channel_disabled` / `channel_deleted` per channel |
+| another rule already told this channel about this problem (persisted `alert_state`) | `dedupe_same_channel` (`detail.other_rule_id`, `other_rule_name`) |
+| two rules of the same pass, same sensor, stage and channel | `dedupe_same_channel` for the second |
+| the same message key was already attempted by this process (`_sent`) | `already_attempted` (`detail.previous_ok`) |
+| every attempt | `sent` / `failed` with the transport fields |
+
+Other senders (written by the sender in its own transaction, or with its events):
+
+| Sender | Stage | Rows |
+|---|---|---|
+| channel test button | `test` | one sent / failed |
+| [existing] "send one summary" | `existing_problems` | one per rule channel: sent / failed / `channel_disabled` / `channel_deleted` (the "notify as new" option goes through the engine: `problem` rows) |
+| [2a] discovery new hosts | `discovery` | per profile channel |
+| [3] report delivery | `report` | per `channel:` target (direct `email:` addresses are not channels and are not logged) |
+| [3b] syslog digest | `digest` | per `channel:` target (direct addresses not logged) |
+| [3b] AI note follow-up | `ai_note` | per note target |
+
+**Not logged** (no message was due, so there is no decision to explain): rows waiting for their delay, the parent
+re-check or the maintenance tracker's first evaluation (the hold is visible as `PendingNotification` /
+`notification_held`); a row whose recovery is pending when the sensor fails again (the new problem replaces it); an
+incident summary that is not needed because every member was announced individually (T6); the G6 update and the
+incident recovery when no channel / condition applies; the chat-acknowledge replies (not notifications); the
+`[if-noise]` debounce / flapping collapse of the event log (it never changes alert timing, api.md [if-noise]).
+There is no "edge port muted" decision in the code: port importance decides whether a trap / link-down **event
+sensor** changes status at all, before the engine.
+
+## [notif-log] Volume
+
+- `sent` / `failed`: one row per message and channel (always).
+- `skipped`: only where a rule or channel was a candidate (one row per (rule, sensor) decision, or per channel for
+  channel-level reasons); `no_matching_rule` only without any covering rule, only for changes into down / warning
+  and back to up, only while `notification_log_unmatched` is true.
+- Batching: the status-change path appends to an in-memory buffer (`AlertEngine._log_buf`) after its commit; the
+  next pass that claims rows writes the buffer and its own decisions with **one**
+  `INSERT … SELECT FROM ROWS FROM (jsonb_to_recordset(...)) WITH ORDINALITY` in the claim transaction; a pass that
+  claims nothing writes the buffer only once it is 1 s old (`LOG_FLUSH_S`) or holds 500 rows (`LOG_FLUSH_N`; the
+  loop wakes within 1 s while rows are buffered; `idle()` and shutdown write it at once); the send phase's rows are
+  one more statement in the results transaction. A mass outage of N sensors therefore adds one insert per
+  pass, not N round trips. The covering-rules query replaces the former matching query for problem changes (same
+  matching, done in Python); recoveries without a row and changes to `unreachable` without a row run it once (only
+  then). A crash loses at most the buffered rows since the last pass; a failed log write is logged and never fails a
+  send (savepoint).
+- WebSocket: one admin-only `notification_log.created` per written batch.
+
+---
+
+# [backup-report] One report per configuration backup run (release 1.8.0)
+
+API: [api.md § [backup-report]](api.md#backup-report-one-report-per-configuration-backup-run). Code:
+`netmon/configbackup/runner.py` (runs), `netmon/alerts/engine.py` (hold, release, aggregation),
+`netmon/alerts/backup_report.py` (payload and texts).
+
+## [backup-report] What a run is
+
+- **Scheduled run:** the devices queued by one `schedule_pass` (the daily pass, staggered over
+  `config_backup_window_min`). The run is over when every one of them had its **first** attempt (trigger `schedule`);
+  the 15-minute automatic retries (`retry`) are not part of it: a retry that fails later changes nothing (the device
+  is already in the report and in a problem), a retry that succeeds is a recovery (sent at once, or in the report of
+  the run the device is in at that time).
+- **Manual run:** `POST /api/config-backups/run` over **two or more** devices (also the "back up all / a group"
+  actions, which call it with a list). A single-device "run now" (`POST /api/devices/{id}/config/backup`) and the
+  syslog / trap triggered backups are not runs: their failure is sent at once with its reason, as before.
+- A device is in at most one open run; one already in an open run is not added to a newer one.
+- **Deadline (the cap):** `run_deadline` = the later of the last device's due time and `ceil(n / concurrency) ×
+  config_backup_timeout_s` after the start, **plus one `config_backup_timeout_s` and 300 s**. At the deadline the run
+  ends whatever is still pending (logged as a warning), so one stuck device never holds the report longer.
+- A run of fewer than two devices, or with `config_backup_run_report` false, or without the alert engine, is not
+  opened (devices report one by one).
+
+## [backup-report] `config_backup_runs` and `alert_state.backup_run_id` (migration `0027`)
+
+| Column | Type | Notes |
+|---|---|---|
+| id | bigserial PK | |
+| kind | text NOT NULL | `schedule` \| `manual` |
+| started_at, deadline | timestamptz NOT NULL | |
+| device_count | integer NOT NULL DEFAULT 0 | devices in the run |
+| attempted, failed | integer NOT NULL DEFAULT 0 | written when the run ends |
+| ended_at | timestamptz NULL | set when it ends (all attempted, deadline, or a restart) |
+
+`alert_state.backup_run_id` bigint NULL, FK `config_backup_runs.id` ON DELETE SET NULL. `hold_reason` (alert_state and
+events) gains `backup_run`. Plain tables in both modes. Ended runs are deleted by the retention job after
+`event_retention_days` (a row still pointing at one gets `backup_run_id` NULL). Downgrade: held rows lose the hold (their `due_at`, the
+deadline, stays: they are sent one by one), the column, the table and the hold reason go.
+
+## [backup-report] Engine
+
+The report goes **through the alert rules**: the runner records each attempt exactly as before (status row and the
+`backup_failed` / `host_key` condition of the device's passive `config_backup` sensor, threshold
+`config_backup_fail_threshold`), the sensor's status change reaches the engine, and `apply_event` creates / updates
+the per-(rule, sensor) `alert_state` rows of the matching rules as always (enabled, scope, `on_statuses`, severity).
+What changes while the sensor's device is in an open run:
+
+1. **Hold.** A new problem row (or the `up` of a notified row, when the rule notifies `up`) gets
+   `hold_reason = 'backup_run'`, `backup_run_id`, `hold_since` = the change, `due_at` = `hold_until` = the run's
+   deadline + 60 s (`RUN_HOLD_SLACK_S`: the runner ends the run at the deadline and releases the rows with its final
+   counts first; escalation timers are moved to at least that time). A change within the problem keeps the hold.
+   A never-notified held problem that recovers before the run ends is dropped (nothing sent, send log
+   `problem_not_notified`) — a failure fixed by a retry inside the run is never announced.
+2. **Release** (`AlertEngine.release_backup_run`, when the run ends): after the pending status changes are applied,
+   every held row of the run becomes due at `GREATEST(now, latest hold_since of its rule + the rule's delay_s)` —
+   so all rows of one rule fall due together, in one pass (a rule's delay still applies, measured from the last
+   failure of the run).
+3. **Pass.** The rows are planned exactly as individual rows: acknowledged, maintenance, port flapping, inactive
+   rule, disabled / deleted channel and the cross-rule "same event, same channel → once" dedupe (the specific rule
+   wins, claim order) are decided per row and per channel as for any notification. Rows of a run **bypass per-device
+   grouping (G1)**: a held device incident never collects, joins or duplicates them; the backup failure is reported
+   only in the run report (other sensors of the device group as usual).
+4. **Aggregation** (`_send_all`): the problem (or recovery) sends of rows of one run are grouped by (run, rule,
+   stage, channel). A group of **two or more** devices becomes **one** message (`event: "config_backup.run_report"`,
+   stage `backup_run_report` / `backup_run_recovery`) listing only that group's devices; a group of one is the normal
+   single-device message. The message's result is applied to every member row, so `notified_channel_ids`,
+   `primary_sent_at`, reminders, escalation, recovery and "existing problems" continue exactly as if each row had sent
+   its own message, and nothing is sent twice. `backup_run_id` is cleared when the send is planned.
+5. **Restart.** Held rows are persisted with `due_at` = the deadline. At the next start the runner ends every run of
+   the previous process (`ended_at`) and releases it at once, so the report is sent once with what was recorded; if
+   the runner does not start (feature off), the rows fall due at the deadline and are aggregated by `backup_run_id`
+   in that pass. A report interrupted while being sent is re-armed like any row (at-least-once; then per row).
+6. A report with more than `BATCH` (500) due rows in one pass is split over passes (one message per pass and
+   channel).
+
+Not aggregated: escalations and reminders of the rows (individual, as before), AI notes (`after_alert_sends` sees no
+receipt of a combined message), the chat-acknowledge button (a report has no single sensor).
+
+## [backup-report] Send log
+
+One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report` / `backup_run_recovery`,
+`detail`: `run_id`, `device_count`, `attempted`, `device_ids` and `sensor_ids` (≤ 50), `reasons` (code → count).
+Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
+`detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
+the log.
+
+## [1.8.1] Security hardening: settings and migration `0028`
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | `netmon.services.security`; failed password logins per user name (any address) in 15 min before attempts for it are slowed down (one at a time, 1 s doubling to 10 s); `0` = off. In memory (one process), like the other login throttles. |
+| `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing). With `drop` the senders (not the messages) are recorded in `ingest_dropped_sources` (migration 0030) |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | cap of `ingest_dropped_sources` rows and of the in-memory pending set (least recently seen evicted first); `0` = record none. Reason: the receive path is reachable by any UDP sender with any source address |
+| `egress_allow_loopback` | bool | `false` | unchanged default; now also covers SMTP, AD, SIEM targets and the Telegram API base |
+| `secrets_plaintext_removed` | bool | `true` after 0028 | `true` = every secret is stored encrypted only (the default from 1.8.1); `false` only after `netmon secrets restore-plaintext` |
+| `egress_allow_loopback_auto` | object \| null | `null` | read-only; `{"at": ISO UTC, "targets": [{"kind": "smtp"\|"ldap"\|"siem", "host": "host:port"}]}` written by 0028 when it turns `egress_allow_loopback` on (user info stripped, no secrets); set to `null` by `PUT /api/settings` whenever `egress_allow_loopback` is saved |
+
+### Process settings (environment / `netmon.env`)
+| Variable | Default | Notes |
+|---|---|---|
+| `NETMON_MAX_BODY_BYTES` | `2097152` | request body limit in bytes, `0` = none (`netmon.util.bodylimit`) |
+| `NETMON_SETUP_TOKEN_REQUIRED` | `true` | the first-admin setup needs the one-time setup token (`netmon.services.setup_token`) |
+| `NETMON_SETUP_TOKEN` | unset | presets the setup token (automated installations); not printed, not written |
+
+### Files
+`${NETMON_DATA_DIR}/setup-token`: the one-time setup token (one line, owner-only permissions; on Windows the same
+ACL as `secret.key`). Exists only while no user exists and the token is required; deleted by the setup (and at a
+start that finds users).
+
+### Secrets at rest — **changed**
+From 1.8.1 every secret listed in [1.4.2] Secrets at rest is stored **encrypted only** (`<field>_enc`, or
+`{"_sealed": …}` for the non-object values); the plaintext copy that 1.4.2 – 1.8.0 kept for a rollback to 1.4.1 is
+gone. `netmon secrets restore-plaintext` brings the copies back on purpose (required before a rollback to 1.4.1 only),
+`netmon secrets remove-plaintext` removes them again; the server re-synchronises the stored form at every start
+(`secrets_plaintext_removed`). Webhook channels: `url` and `headers` (as before, encrypted) are now also write-only
+in the API.
+
+### Migration `0028`
+File `backend/netmon/migrations/versions/0028_security_181.py`, `revision = "0028"`, `down_revision = "0027"`. No
+schema change; plain SQL / Python on `settings` and the secret columns, the same in both database modes. Idempotent.
+
+`upgrade()`:
+1. An **existing installation** (`users` has a row): `ingest_unknown_sources = "store"` inserted when the row is
+   missing (an explicit value is kept); when the SMTP server, an AD server (`ldap.servers`) or a SIEM target
+   (`siem_targets[].host`) is on this server (`localhost`, a loopback literal, or a name that resolves to loopback
+   within 3 s) and `egress_allow_loopback` is not already true, it is set to `true`, the targets are logged and
+   `egress_allow_loopback_auto` is written (one `{kind, host:port}` per target, with the upgrade time).
+   A new installation gets no rows (the code defaults apply).
+2. `secretbox.transform_all(keep_plaintext=False)`: every plaintext copy removed (needs `secret.key` only when a row
+   holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.
+
+`downgrade()`: nothing (1.8.0 reads the encrypted copies and honours the rows as written).
+
+## [1.8.1] Dropped unknown senders: table `ingest_dropped_sources` (migration `0030`)
+
+With `ingest_unknown_sources = "drop"` a syslog message or trap from an address that is not a device is not stored
+(counted as `unknown_source`), but its **sender** is recorded so the Unknown sources list can show it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `source_ip` | inet PK | the packet's source address (one row per address: the dimension of the Unknown sources list) |
+| `first_seen` | timestamptz NOT NULL | first dropped message (receive time) |
+| `last_seen` | timestamptz NOT NULL | newest dropped message; index `ingest_dropped_sources_last_seen` |
+| `syslog_count` | bigint NOT NULL DEFAULT 0 | dropped syslog messages |
+| `trap_count` | bigint NOT NULL DEFAULT 0 | dropped traps |
+
+Nothing of the content is kept (no payload, community, user name, hostname). Plain table in both database modes.
+
+Rules (`netmon.ingest.dropped`):
+- **Write path.** The receive path only updates an in-memory set (no I/O); every 10 s (and when the ingest stops)
+  all pending senders are written in one upsert (`first_seen` = least, `last_seen` = greatest, counts added), then
+  the table is trimmed to `ingest_dropped_sources_max` rows (oldest `last_seen` removed first). The in-memory set has
+  the same cap (least recently seen evicted). Counts noted since the last flush are lost on a crash (not on a stop).
+- **Noise.** Only messages that decoded as a valid syslog message / trap reach this step (after the ignore list, the
+  rate limits and the trap community check); unspecified, multicast and reserved / broadcast source addresses are
+  not recorded.
+- **Expiry.** The daily retention deletes rows whose `last_seen` is older than the longer of `trap_retention_days`
+  and `syslog_retention_days` (also in Timescale mode).
+- **Resolved.** When an address becomes a device source (assigned on the Unknown sources page, a device's host or
+  additional source address), its row is deleted (at the source-map rebuild and by the assign call) and the next
+  messages are stored for the device.
+- **Policy switch.** `drop` → `store` keeps the rows (listed until they expire, next to the stored messages);
+  `store` → `drop` deletes no stored message. With `store` (an upgraded installation) nothing is written here.
+
+Migration `0030` (`backend/netmon/migrations/versions/0030_dropped_sources.py`, `down_revision = "0029"`):
+`CREATE TABLE IF NOT EXISTS` + index, idempotent; `downgrade()` drops the table.
+
+## [1.8.1] Important port: automatic interface sensor
+
+No schema change, no migration (the setting's code default applies to new and upgraded installations alike).
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` | `netmon.ports.mark_sensor`; the manual importance mark (`port_importance_overrides`) creates / deletes the port's `snmp_interface` sensor; `false` = the 1.8.0 behaviour |
+
+### Rules (`netmon.ports.mark_sensor`)
+- **Port's sensors**: `sensors` rows of the device with `type = 'snmp_interface'` and `config.if_index` = the port's
+  ifIndex (identity as in template apply).
+- **Mark `true`**: no such sensor → one new row: `impact = 'critical'`, `name` = `switch_ports.name` (else `descr`,
+  else `Interface <n>`), `config = {if_index, if_name}`, channels from `build_channels` with the template entry's
+  overrides, `interval_s` = the entry's or `default_interval_s`, `enabled = true`, `status = 'unknown'` (`'paused'`
+  for a disabled device), `sort_order` = max + 1, `origin = 'template:<id>'` (the device's template) or `'auto'`
+  (generic SNMP fallback). Existing sensors: `impact` set to `critical` where it was not.
+- **Device's template**: over `sensors.origin LIKE 'template:%'` of the device by descending `id`, the first template
+  that exists in the library and has an `snmp_interfaces` entry; none → `generic_snmp`.
+- **Mark removed** (`true` → `false`; `true` → `null` unless the criteria without `marked` make the port important):
+  the port's sensors deleted through `api.sensors.delete_rows` / `after_delete` (the manual delete path: audit,
+  passive opt-out, what the database does on any sensor delete (rule-scope references dropped, the rule kept),
+  incident membership, scheduler, measurements,
+  WebSocket).
+- **Template apply** (`remove_unselected_interfaces`): sensors whose ifIndex has `port_importance_overrides.important =
+  true` are skipped while the setting is ON (`kept_important` in the result).
+- **Locking**: the mark runs under `templates.apply.device_lock(device_id)` (the per-device lock of template apply /
+  discovery import); impact changes and deletes lock the sensor rows in ascending id (`FOR UPDATE`), as the bulk
+  sensor endpoints do.
+- **Audit `reason`**: `port_marked_important` (`sensor.create`, `sensor.update`), `port_mark_removed`
+  (`sensor.delete`).
 
 # **[4]** Phase 4 additions
 
@@ -6640,7 +7140,7 @@ placeholders is fixed; the numbers are not.
 
 | ID | PR | `upgrade()` | `downgrade()` |
 |---|---|---|---|
-| P4-1 | 4-0a AWS connections (release 1.9.0: `0025_phase4_aws_connections.py`, `revision = "0025"`, `down_revision = "0024"`, `PLACEHOLDER = "P4-1"`; it was `0013` on branch `phase4-0a`) | `aws_connections` + index `aws_connections_one_default`; when the `assistant` row holds any authentication value: insert "Default" (`is_default`, `aad_scope = 'assistant'`, auth keys and ciphertexts copied verbatim, `region` = `ra_region` or `region`, `ra_endpoint_url` → override `(rolesanywhere, region)`) and set `assistant.connection_id` / `access`; otherwise no row. The legacy `assistant` auth keys are **not** removed (exact steps: architecture § 15.1.4) | drop the keys `connection_id` / `access` from `assistant`, drop the table (the legacy keys are still there, so the previous release — 1.8.0 — works); refused when a connection other than the `aad_scope = 'assistant'` row exists or the assistant uses a hop, unless `NETMON_FORCE_DOWNGRADE=1` |
+| P4-1 | 4-0a AWS connections (release 1.9.0: `0033_phase4_aws_connections.py`, `revision = "0033"`, `down_revision = "0030"` (release 1.8.1's head), `PLACEHOLDER = "P4-1"`; **provisional number** — `0031` / `0032` are held provisionally by other lines and the final number is assigned when 1.9.0 is merged into `main`; it was `0013` on branch `phase4-0a` and `0025` on the 1.8.0 chain) | `aws_connections` + index `aws_connections_one_default`; when the `assistant` row holds any authentication value: insert "Default" (`is_default`, `aad_scope = 'assistant'`, auth keys and ciphertexts copied verbatim, `region` = `ra_region` or `region`, `ra_endpoint_url` → override `(rolesanywhere, region)`) and set `assistant.connection_id` / `access`; otherwise no row. The legacy `assistant` auth keys are **not** removed (exact steps: architecture § 15.1.4) | drop the keys `connection_id` / `access` from `assistant`, drop the table (the legacy keys are still there, so the previous release — 1.8.1 — works); refused when a connection other than the `aad_scope = 'assistant'` row exists or the assistant uses a hop, unless `NETMON_FORCE_DOWNGRADE=1` |
 | P4-2 | 4d-1a inventory | `aws_accounts`, `aws_resources`, `aws_resource_changes`, `aws_ip_index`; `sensors_type_check` + `aws_dx_connection`, `aws_dx_vif`, `aws_vpn_connection`, `aws_tgw_attachment` | reverse (delete those sensors first) |
 | P4-3 | 4d-2a flow logs | `aws_flowlog_sources`, `aws_flowlog_objects`, `aws_if_index`, `aws_flow_paths`, `aws_flow_rejects`, `aws_flow_edges`, `aws_tgw_drops`; `flow_exporters` changes | delete non-device exporters (cascade their aggregates), restore `address NOT NULL UNIQUE` and the protocols CHECK, drop columns and tables |
 | P4-4 | 4d-3a alerts | `event_rules_kind_check`; `sensors_type_check` + `flow_alert`, `aws_change`; `flow_rule_state`; built-in rules (disabled) | delete rules and sensors of the new kinds, reverse |

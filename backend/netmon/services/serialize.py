@@ -74,13 +74,16 @@ def snmp_out(
         return bool(creds.get(name) or creds.get(name + secretbox.ENC))
 
     unreadable = bool(kind) and secretbox.snmp_unreadable(creds, kind or "", row_id)
+    version = creds.get("version", "v2c")
     return {
-        "version": creds.get("version", "v2c"),
+        "version": version,
         "port": creds.get("port", 161),
         "timeout_s": creds.get("timeout_s", 2),
         "retries": creds.get("retries", 1),
         "community": None,
-        "community_set": is_set("community") and not unreadable,
+        # [1.7.0] v3 has no community: a value stored by older versions (the "public"
+        # default) is dormant and never reported as set.
+        "community_set": version != "v3" and is_set("community") and not unreadable,
         "v3_username": creds.get("v3_username"),
         "v3_security_level": creds.get("v3_security_level"),
         "v3_auth_protocol": creds.get("v3_auth_protocol"),
@@ -332,10 +335,16 @@ MASK = "********"
 
 def public_config(type_: str, config: dict[str, Any], reveal_secrets: bool) -> dict[str, Any]:
     """Sensor config as shown to a user. HTTP header values (tokens, basic auth) are masked for
-    non-admins; the header names stay visible."""
+    non-admins; the header names stay visible. [1.8.1] So are the secret parts of the URL
+    (user info, token-like query values: `netmon.util.urlredact`)."""
     out = dict(config)
-    if not reveal_secrets and type_ == "http" and isinstance(out.get("headers"), dict):
-        out["headers"] = {k: MASK for k in out["headers"]}
+    if not reveal_secrets and type_ == "http":
+        if isinstance(out.get("headers"), dict):
+            out["headers"] = {k: MASK for k in out["headers"]}
+        if isinstance(out.get("url"), str):
+            from netmon.util.urlredact import redact_url
+
+            out["url"] = redact_url(out["url"])
     return out
 
 
@@ -455,6 +464,20 @@ def public_channel_config(type_: str, config: dict[str, Any]) -> dict[str, Any]:
         from netmon.alerts.teams import config_out
 
         return config_out(config)
+    if type_ == "webhook":  # [1.8.1] the URL and the header values are write-only
+        from netmon.alerts.teams import url_host
+
+        url = config.get("url")
+        headers = config.get("headers") or {}
+        return {
+            "url": None,
+            "url_set": bool(url),
+            "url_host": url_host(url),
+            "headers": dict.fromkeys(headers),
+            "headers_set": bool(headers),
+            "verify_tls": bool(config.get("verify_tls", True)),
+            "timeout_s": int(config.get("timeout_s") or 10),
+        }
     return dict(config)
 
 

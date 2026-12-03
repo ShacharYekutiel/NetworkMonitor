@@ -1,6 +1,13 @@
 // [3b] Rule drafts (architecture § 14.8.6): the draft only PREFILLS the normal form; every value is
 // type-checked here and the admin saves through the normal API. Pure.
-import type { AlertRule, EventRule, EventRuleInput } from '../api/types';
+import type {
+  AlertRule,
+  AlertRuleScope,
+  EventRule,
+  EventRuleInput,
+  SensorType,
+} from '../api/types';
+import { SENSOR_TYPES } from '../api/types';
 import type { AlertRuleInput } from '../api/endpoints';
 import { ruleToForm, type RuleForm } from './eventRules';
 
@@ -9,11 +16,33 @@ const isIntOrNull = (v: unknown): v is number | null => v === null || isInt(v);
 const isIntList = (v: unknown): v is number[] => Array.isArray(v) && v.every(isInt);
 const RULE_STATUSES = ['down', 'warning', 'up'] as const;
 
+/** [1.8.0] A draft's scope, when it is a well-formed one (unknown types and bad ids dropped). */
+function draftScope(v: unknown): AlertRuleScope | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (o.mode !== 'all' && o.mode !== 'selected') return null;
+  const ints = (x: unknown) => (Array.isArray(x) ? x.filter(isInt) : []);
+  const types = Array.isArray(o.sensor_types)
+    ? o.sensor_types.filter((x): x is SensorType =>
+        (SENSOR_TYPES as readonly unknown[]).includes(x),
+      )
+    : [];
+  return {
+    mode: o.mode,
+    sensor_ids: ints(o.sensor_ids),
+    sensor_types: types,
+    group_ids: ints(o.group_ids),
+    device_ids: ints(o.device_ids),
+  };
+}
+
 /** Alert-rule draft → the writable fields the alert-rule form understands (unknown keys dropped). */
 export function alertDraftToForm(d: Record<string, unknown>): AlertRuleInput {
   const out: AlertRuleInput = {};
   if (typeof d.name === 'string') out.name = d.name.slice(0, 128);
   if ('sensor_id' in d && isIntOrNull(d.sensor_id)) out.sensor_id = d.sensor_id;
+  const scope = draftScope(d.scope);
+  if (scope) out.scope = scope;
   if (Array.isArray(d.on_statuses))
     out.on_statuses = d.on_statuses.filter((s): s is AlertRule['on_statuses'][number] =>
       (RULE_STATUSES as readonly unknown[]).includes(s),

@@ -142,7 +142,7 @@ export function GroupingOverrideFields({
 
 /**
  * Where the values of a device that overrides nothing come from: the groups in key order without
- * repeats, then Settings ("inherited from group “Lab” and Settings › Alerts").
+ * repeats, then the global setting ("inherited from group “Lab” and Notifications › Grouping").
  */
 export function groupingInheritedFrom(t: TFunction, eff: EffectiveAlertGrouping): string {
   const seen = new Set<string>();

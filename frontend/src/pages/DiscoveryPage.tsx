@@ -31,6 +31,7 @@ import {
   Input,
   Loading,
   Modal,
+  ModalActions,
   Notice,
   PageHeader,
   Select,
@@ -535,12 +536,12 @@ export function ProfileModal({
           </div>
         </fieldset>
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );

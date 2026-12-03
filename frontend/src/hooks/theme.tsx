@@ -3,21 +3,24 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { asEnum } from '../lib/prefs';
+import { asEnum, LEGACY_THEME_KEY, THEME_HINT_KEY } from '../lib/prefs';
 import { useAccountPref, usePrefsSignedIn } from './prefs';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
 /**
  * [prefs] The theme follows the account (`theme` preference). This browser keeps the last
- * known value only as a render hint, so the first paint (and the login page, before there is an
- * account) has the right colours; the account value wins once signed in.
+ * known value only as a render hint (THEME_HINT_KEY), so the first paint has the right colours;
+ * the account value wins once signed in. [1.7.0] The hint is never adopted into an account (only
+ * the pre-upgrade value under THEME_KEY is, once per browser) and is removed at logout.
  */
-export const THEME_KEY = 'netmon.theme';
+export const THEME_KEY = LEGACY_THEME_KEY;
+export { THEME_HINT_KEY };
 export const THEME_CHOICES = ['system', 'light', 'dark'] as const;
 const asTheme = asEnum<ThemeChoice>(THEME_CHOICES);
 
@@ -28,10 +31,22 @@ type ThemeCtx = {
   /** @internal ThemeAccountSync: apply the account value / route changes to the account */
   bind?: (persist: ((c: ThemeChoice) => void) | null) => void;
   apply?: (c: ThemeChoice) => void;
+  /** @internal signed out: show this theme without remembering it */
+  show?: (c: ThemeChoice) => void;
 };
 const Ctx = createContext<ThemeCtx | null>(null);
 
+/** The paint hint (the last theme shown in this browser while signed in). */
 export function readThemeHint(): ThemeChoice | undefined {
+  try {
+    return asTheme(localStorage.getItem(THEME_HINT_KEY));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The theme a release before account preferences stored (adoption only). */
+export function readLegacyTheme(): ThemeChoice | undefined {
   try {
     return asTheme(localStorage.getItem(THEME_KEY));
   } catch {
@@ -41,7 +56,7 @@ export function readThemeHint(): ThemeChoice | undefined {
 
 function writeThemeHint(c: ThemeChoice): void {
   try {
-    localStorage.setItem(THEME_KEY, c);
+    localStorage.setItem(THEME_HINT_KEY, c);
   } catch {
     /* ignore */
   }
@@ -54,7 +69,9 @@ function systemDark(): boolean {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [choice, setChoiceState] = useState<ThemeChoice>(() => readThemeHint() ?? 'system');
+  const [choice, setChoiceState] = useState<ThemeChoice>(
+    () => readThemeHint() ?? readLegacyTheme() ?? 'system',
+  );
   const [sys, setSys] = useState<boolean>(systemDark);
   const persist = useRef<((c: ThemeChoice) => void) | null>(null);
 
@@ -67,7 +84,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const dark = choice === 'dark' || (choice === 'system' && sys);
-  useEffect(() => {
+  // before paint: a frame with the previous theme's class must never show (e.g. after sign-out)
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
   }, [dark]);
 
@@ -87,6 +105,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         persist.current = p;
       },
       apply,
+      show: setChoiceState,
     }),
     [choice, dark, apply],
   );
@@ -101,10 +120,11 @@ export function ThemeAccountSync() {
   const theme = useContext(Ctx);
   const [acct, setAcct] = useAccountPref<ThemeChoice>('theme', 'system', {
     normalize: asTheme,
-    legacy: { read: readThemeHint, write: writeThemeHint },
+    legacy: { read: readLegacyTheme },
   });
   const bind = theme?.bind;
   const apply = theme?.apply;
+  const show = theme?.show;
   useEffect(() => {
     bind?.(setAcct);
     return () => bind?.(null);
@@ -114,7 +134,27 @@ export function ThemeAccountSync() {
   useEffect(() => {
     if (signedIn) apply?.(acct);
   }, [apply, acct, signedIn]);
+  // [1.7.0] signed out after a session (logout, expiry): the login page shows the system theme,
+  // not the previous account's (the browser's cached copy is cleared by the auth provider)
+  const wasSignedIn = useRef(false);
+  useEffect(() => {
+    if (signedIn) wasSignedIn.current = true;
+    else if (wasSignedIn.current) {
+      wasSignedIn.current = false;
+      show?.('system');
+    }
+  }, [signedIn, show]);
   return null;
+}
+
+/**
+ * [1.7.0] For the auth provider: back to the system theme, called in the same state update as
+ * the sign-out, so no render after it (the login page) shows the previous account's theme.
+ * A no-op outside the ThemeProvider.
+ */
+export function useResetTheme(): () => void {
+  const show = useContext(Ctx)?.show;
+  return useCallback(() => show?.('system'), [show]);
 }
 
 export function useTheme(): ThemeCtx {

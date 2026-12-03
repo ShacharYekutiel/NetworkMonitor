@@ -142,7 +142,7 @@ def test_prompt_counts_get_no_citation() -> None:
     fact, also numbers without a ref."""
     from netmon.assistant import prompt
 
-    assert prompt.PROMPT_VERSION == "3b.4"
+    assert prompt.PROMPT_VERSION == "3b.5"  # [1.8.0] TABLES (purpose ask)
     assert "never link to a field name or a tool name" in prompt.CITATIONS
     assert "`counts`) get no link" in prompt.CITATIONS
     assert "Cite every fact" not in prompt.CITATIONS
@@ -320,9 +320,9 @@ def test_converse_request_shape() -> None:
 
 
 # --------------------------------------------------------------------------- tool registry
-def test_the_25_tools_and_schemas() -> None:
+def test_the_26_tools_and_schemas() -> None:
     names = [t.name for t in tools.all_tools()]
-    assert names == list(tools.ORDER) and len(names) == 25
+    assert names == list(tools.ORDER) and len(names) == 26  # [1.8.0] + export_table
     write_words = ("update", "delete", "create", "set_", "ack", "send", "run_", "exec", "sql")
     for t in tools.all_tools():
         assert not any(w in t.name for w in write_words), t.name
@@ -348,7 +348,7 @@ def test_gates() -> None:
     assert "search_syslog" not in names and "search_traps" not in names
     assert "config_diff" not in names and "list_notification_channels" not in names
     assert "search_knowledge" not in names and "get_timeline" not in names
-    assert "list_problems" in names and len(names) == 13
+    assert "list_problems" in names and "export_table" in names and len(names) == 14
     g = _gate(syslog=True, traps=True, flows=True, timeline=True, new_device_alerts=True)
     names = {t.name for t in tools.available(g)}
     assert {"search_syslog", "syslog_stats", "search_traps", "flow_top", "get_timeline"} <= names

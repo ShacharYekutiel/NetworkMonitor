@@ -4,13 +4,15 @@ GETs read the last snapshot only (no SNMP)."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Query, Response
 from sqlalchemy import text
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, not_found
 from netmon.models import Device, Sensor
-from netmon.ports import read
+from netmon.ports import mark_sensor, read
 from netmon.ports.eligibility import load_flags
 from netmon.ports.importance import device_importance
 from netmon.ports.scheduler import RefreshRunningError
@@ -22,6 +24,8 @@ from netmon.schemas.ports import (
     Port,
     PortDetail,
     PortImportanceIn,
+    PortImportanceOut,
+    PortSensorEffect,
     PortsRefreshResponse,
 )
 from netmon.services import audit
@@ -103,14 +107,23 @@ async def device_ports(
             "Invalid kind",
             [{"loc": ["query", "kind"], "msg": f"must be one of {list(KINDS)}"}],
         )
-    ctx, rows, ports = await _port_rows(rt, session, device_id, kind)
-    flags = ctx.flags[device_id]
-    interval = int(await settings_svc.get(session, "port_inventory_min"))
+    # The run state and the status row are read BEFORE the ports and MACs. Each statement
+    # sees the latest commit (READ COMMITTED) and a run writes ports, MACs and its status in
+    # one transaction, then clears `running` only after it returned: read in this order,
+    # the status is never newer than the ports in the same response. Read the other way
+    # round, a run that committed between the two reads produced "not running, last_run_at
+    # = the new run" next to the previous run's MACs, and a client that waits for a newer
+    # last_run_at (an API client polling after POST .../ports/refresh, the E2E suite) took
+    # that stale snapshot as the new run's result.
+    running = _running(rt, device_id)
     status_row = (
         await session.execute(
             text("SELECT * FROM port_inventory_status WHERE device_id = :d"), {"d": device_id}
         )
     ).first()
+    ctx, rows, ports = await _port_rows(rt, session, device_id, kind)
+    flags = ctx.flags[device_id]
+    interval = int(await settings_svc.get(session, "port_inventory_min"))
     ports = [read.strip_private(p) for p in ports]
     arp_sources = sum(1 for f in ctx.flags.values() if f.arp)
     return {
@@ -123,7 +136,7 @@ async def device_ports(
         "status": read.status_out(
             status_row,
             flags,
-            _running(rt, device_id),
+            running,
             rt.clock.now(),
             interval,
             arp_sources,
@@ -394,26 +407,19 @@ async def mac_search(
     return await search_mac(session, q, ip, lag_on=rt.features.enabled("lag"))
 
 
-@router.put("/api/devices/{device_id}/ports/{if_index}/importance", response_model=Port)
-async def put_port_importance(
-    device_id: int,
-    if_index: int,
-    body: PortImportanceIn,
-    user: Admin,
-    rt: RT,
-    session: DB,
-    ctx: Audit,
-) -> dict:
-    """[if-noise] The user's explicit importance of a port: `true` always important, `false`
-    never important (also not for link-down / flapping alerts), `null` back to the criteria
-    (settings `important_port_criteria`). Stored in `port_importance_overrides`; never sent to
-    the device. Returns the port as `GET /api/devices/{id}/ports` lists it."""
+async def _importance_target(
+    session: DB, device_id: int, if_index: int
+) -> tuple[Device, Any, bool | None]:
+    """(device, switch_ports row, current override) or 404."""
     d = await session.get(Device, device_id)
     if d is None:
         raise not_found("Device")
     port = (
         await session.execute(
-            text("SELECT name FROM switch_ports WHERE device_id = :d AND if_index = :i"),
+            text(
+                "SELECT if_index, name, descr FROM switch_ports "
+                "WHERE device_id = :d AND if_index = :i"
+            ),
             {"d": device_id, "i": if_index},
         )
     ).first()
@@ -428,36 +434,87 @@ async def put_port_importance(
             {"d": device_id, "i": if_index},
         )
     ).scalar()
-    if body.important is None:
-        await session.execute(
-            text("DELETE FROM port_importance_overrides WHERE device_id = :d AND if_index = :i"),
-            {"d": device_id, "i": if_index},
-        )
-    else:
-        await session.execute(
-            text(
-                "INSERT INTO port_importance_overrides (device_id, if_index, important, "
-                "updated_at, updated_by) VALUES (:d, :i, :v, now(), :u) "
-                "ON CONFLICT (device_id, if_index) DO UPDATE SET important = EXCLUDED.important, "
-                "updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by"
-            ),
-            {"d": device_id, "i": if_index, "v": body.important, "u": user.id},
-        )
-    if old != body.important:
-        await audit.record(
-            session,
-            ctx,
-            "switch_port.update",
-            audit.entity("switch_port", if_index, f"{d.name} {port.name}", device_id=device_id),
-            {"importance_override": [old, body.important]},
-        )
-    await session.commit()
+    return d, port, old
+
+
+@router.post(
+    "/api/devices/{device_id}/ports/{if_index}/importance/preview",
+    response_model=PortSensorEffect,
+)
+async def preview_port_importance(
+    device_id: int, if_index: int, body: PortImportanceIn, _: Admin, session: DB
+) -> dict:
+    """[1.8.1] What `PUT …/importance` with this body would do to the port's interface sensor
+    (`dry_run: true`, nothing written): the confirmation dialog is built from it."""
+    _, port, old = await _importance_target(session, device_id, if_index)
+    eff = await mark_sensor.plan(session, device_id, port, old, body.important, dry_run=True)
+    return eff.out()
+
+
+@router.put(
+    "/api/devices/{device_id}/ports/{if_index}/importance", response_model=PortImportanceOut
+)
+async def put_port_importance(
+    device_id: int,
+    if_index: int,
+    body: PortImportanceIn,
+    user: Admin,
+    rt: RT,
+    session: DB,
+    ctx: Audit,
+) -> dict:
+    """[if-noise] The user's explicit importance of a port: `true` always important, `false`
+    never important (also not for link-down / flapping alerts), `null` back to the criteria
+    (settings `important_port_criteria`). Stored in `port_importance_overrides`; never sent to
+    the device. Returns the port as `GET /api/devices/{id}/ports` lists it.
+    [1.8.1] With `important_port_auto_sensor` ON the port's interface sensor follows the mark
+    (netmon.ports.mark_sensor); `sensor_effect` says what happened."""
+    from netmon.templates.apply import device_lock
+
+    async with device_lock(device_id):  # no duplicate with a concurrent apply / mark
+        d, port, old = await _importance_target(session, device_id, if_index)
+        eff = await mark_sensor.plan(session, device_id, port, old, body.important, dry_run=False)
+        if body.important is None:
+            await session.execute(
+                text(
+                    "DELETE FROM port_importance_overrides WHERE device_id = :d AND if_index = :i"
+                ),
+                {"d": device_id, "i": if_index},
+            )
+        else:
+            await session.execute(
+                text(
+                    "INSERT INTO port_importance_overrides (device_id, if_index, important, "
+                    "updated_at, updated_by) VALUES (:d, :i, :v, now(), :u) "
+                    "ON CONFLICT (device_id, if_index) DO UPDATE SET "
+                    "important = EXCLUDED.important, updated_at = EXCLUDED.updated_at, "
+                    "updated_by = EXCLUDED.updated_by"
+                ),
+                {"d": device_id, "i": if_index, "v": body.important, "u": user.id},
+            )
+        after = await mark_sensor.apply(session, ctx, d, eff)
+        if old != body.important:
+            changes: dict[str, Any] = {"importance_override": [old, body.important]}
+            if eff.sensor_created is not None:
+                changes["sensor_created"] = [None, eff.sensor_created["sensor_id"]]
+            if eff.sensor_deleted:
+                changes["sensors_deleted"] = [[x["sensor_id"] for x in eff.sensor_deleted], None]
+            await audit.record(
+                session,
+                ctx,
+                "switch_port.update",
+                audit.entity("switch_port", if_index, f"{d.name} {port.name}", device_id=device_id),
+                changes,
+            )
+        await session.commit()
+    await after(rt)
     ingest = getattr(rt, "ingest", None)
     if ingest is not None:
         ingest.ports.pop(device_id, None)  # the cached link-down port set
     _, _, ports = await _port_rows(rt, session, device_id)
     out = next(p for p in ports if p["if_index"] == if_index)
-    if old != body.important:
+    changed = eff.sensor_created or eff.impact_raised or eff.sensor_deleted
+    if old != body.important or changed:
         rt.hub.broadcast(
             "ports.updated",
             {
@@ -467,4 +524,4 @@ async def put_port_importance(
                 "arp_source": False,
             },
         )
-    return read.strip_private(out)
+    return {**read.strip_private(out), "sensor_effect": eff.out()}

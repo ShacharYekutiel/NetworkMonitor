@@ -703,7 +703,8 @@ async def test_migration_0019_connection_profiles(mode: str, rt) -> None:  # typ
         try:
             assert await conn.fetchval("SELECT version_num FROM alembic_version") == HEAD
             after = await snapshot()
-            assert after == before  # no data changed: every effective credential identical
+            # [1.8.1] 0028 drops the plaintext copies: compare what every node resolves to
+            assert [r[:2] for r in after] == [r[:2] for r in before]
             assert effective(after, d1) == effective(before, d1)
             assert effective(after, d1)["community"] == "gc"
             assert effective(after, d2)["community"] == "own"
@@ -818,14 +819,18 @@ async def test_migration_0019_connection_profiles(mode: str, rt) -> None:  # typ
         await engine.dispose()
 
 
+# [4] the release 1.9.0 rolls back to (1.8.1); its revisions end here
+PREVIOUS_RELEASE_HEAD = "0030"
+
+
 @requires_db
-async def test_180_script_directory_starts_on_phase4_head(  # type: ignore[no-untyped-def]
+async def test_181_script_directory_starts_on_phase4_head(  # type: ignore[no-untyped-def]
     tmp_path, caplog, monkeypatch
 ) -> None:
-    """[4] Container rollback to 1.8.0 (architecture § 15.1.9, rule R1): the database is at the
-    1.9.0 head (0025, AWS connections), the image only knows the scripts up to 1.8.0's 0024.
-    Simulated with a copy of the migration scripts without every revision after 0024: it must
-    start without migrating."""
+    """[4] Container rollback to 1.8.1 (architecture § 15.1.9, rule R1): the database is at the
+    1.9.0 head (provisional 0033, AWS connections), the image only knows the scripts up to
+    1.8.1's 0030. Simulated with a copy of the migration scripts without every revision after
+    0030: it must start without migrating."""
     import logging
     import shutil
     from pathlib import Path
@@ -836,20 +841,20 @@ async def test_180_script_directory_starts_on_phase4_head(  # type: ignore[no-un
     from netmon.db import migrate
 
     real = ScriptDirectory.from_config(migrate._alembic_config())  # noqa: SLF001
-    known_180 = {r.revision for r in real.iterate_revisions("0024", "base")}
-    later = [r for r in real.walk_revisions() if r.revision not in known_180]
-    assert later, "1.9.0 adds revisions after 0024"
+    known_181 = {r.revision for r in real.iterate_revisions(PREVIOUS_RELEASE_HEAD, "base")}
+    later = [r for r in real.walk_revisions() if r.revision not in known_181]
+    assert later, "1.9.0 adds revisions after 1.8.1's head"
     scripts = tmp_path / "migrations"
     shutil.copytree(str(real.dir), scripts, ignore=shutil.ignore_patterns("__pycache__"))
     for r in later:
         (scripts / "versions" / Path(r.path).name).unlink()
 
-    def config_180() -> Config:
+    def config_181() -> Config:
         cfg = Config()
         cfg.set_main_option("script_location", str(scripts))
         return cfg
 
-    name = f"netmon_test_{secrets.token_hex(4)}_rb180"
+    name = f"netmon_test_{secrets.token_hex(4)}_rb181"
     admin = await asyncpg.connect(_plain(TEST_DATABASE_URL))
     try:
         await admin.execute(f'CREATE DATABASE "{name}"')
@@ -860,8 +865,8 @@ async def test_180_script_directory_starts_on_phase4_head(  # type: ignore[no-un
                 assert (
                     await conn.execute(text("SELECT version_num FROM alembic_version"))
                 ).scalar_one() == HEAD
-            monkeypatch.setattr(migrate, "_alembic_config", config_180)
-            assert ScriptDirectory.from_config(config_180()).get_current_head() == "0024"
+            monkeypatch.setattr(migrate, "_alembic_config", config_181)
+            assert ScriptDirectory.from_config(config_181()).get_current_head() == PREVIOUS_RELEASE_HEAD
             with caplog.at_level(logging.WARNING, logger="netmon.db.migrate"):
                 await run_migrations(engine)  # must not raise
             assert HEAD in caplog.text and "newer release" in caplog.text

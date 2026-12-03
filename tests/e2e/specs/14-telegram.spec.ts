@@ -45,7 +45,7 @@ test.afterAll(async () => {
 test('create a Telegram channel in the UI and send a test message', async ({ page }) => {
   recordApiResponses(page);
   await clearTelegram();
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(chName);
@@ -56,6 +56,10 @@ test('create a Telegram channel in the UI and send a test message', async ({ pag
   await dlg.getByLabel(/^Chat ID/i).fill(TG_CHAT_OK);
   await expect(dlg.getByText(/-100… for groups\/channels/).first()).toBeVisible();
   await expect(dlg.getByLabel(/^Message format/).locator('option:checked')).toHaveText('Formatted (HTML)');
+  // [default-rule] with no alert rule at all the dialog offers a default rule (spec 90); creating it over sensors
+  // that already fail opens the existing-problems dialog (spec 109). This spec is about the channel only.
+  const defaultRule = dlg.getByRole('checkbox', { name: 'Create a default alert rule' });
+  if (await defaultRule.count()) await defaultRule.uncheck();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
 
@@ -79,7 +83,7 @@ test('create a Telegram channel in the UI and send a test message', async ({ pag
 
 test('editing keeps the stored token (write-only field)', async ({ page }) => {
   recordApiResponses(page);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   const row = card(page, 'Notification channels').getByTestId('channel-row').filter({ hasText: chName });
   await row.getByRole('button', { name: 'Edit' }).click();
   const dlg = page.getByRole('dialog');
@@ -103,13 +107,16 @@ test('editing keeps the stored token (write-only field)', async ({ page }) => {
 
 test('wrong token -> test shows the Telegram error (502 telegram_error)', async ({ page }) => {
   recordApiResponses(page);
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=channels');
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(badName);
   await dlg.getByLabel('Type').selectOption('telegram');
   await dlg.getByLabel(/^Bot token/).fill(TG_BAD_TOKEN);
   await dlg.getByLabel(/^Chat ID/i).fill(TG_CHAT_OK);
+  // Same as above: no default rule, so the existing-problems dialog (spec 109) does not open here.
+  const defaultRule = dlg.getByRole('checkbox', { name: 'Create a default alert rule' });
+  if (await defaultRule.count()) await defaultRule.uncheck();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
   const row = card(page, 'Notification channels').getByTestId('channel-row').filter({ hasText: badName });

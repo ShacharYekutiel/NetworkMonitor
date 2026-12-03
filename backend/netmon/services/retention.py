@@ -71,6 +71,14 @@ async def run_once(rt: Runtime) -> dict[str, int]:
                 {"d": int(cfg["event_retention_days"])},
             )
         ).rowcount or 0
+        # [backup-report] ended backup runs after the same period (rows keep no reference)
+        await session.execute(
+            text(
+                "DELETE FROM config_backup_runs WHERE ended_at IS NOT NULL "
+                "AND ended_at < now() - make_interval(days => :d)"
+            ),
+            {"d": int(cfg["event_retention_days"])},
+        )
         # [existing] the record of "existing problems" actions after the same period
         await session.execute(
             text(
@@ -86,6 +94,15 @@ async def run_once(rt: Runtime) -> dict[str, int]:
     out.update(await _run_2b3_auth(rt))
     out.update(await _run_2b3_ingest(rt, cfg))
     out.update(await _run_3_config_newdev(rt))
+    # [notif-log] the notification send log (`notification_log_retention_days`, 1-365)
+    try:
+        from netmon.services import notification_log
+
+        out["notification_log"] = await notification_log.purge_old(
+            rt, int(cfg.get("notification_log_retention_days") or 30)
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("Notification log retention failed")
     # [3] flow rollup (fallback mode) and retention, whether or not `flows` is ON
     from netmon.flows import settings as flow_settings
     from netmon.flows import storage as flow_storage
@@ -130,6 +147,15 @@ async def delete_old_ingest(rt: Runtime, table: str, days: int, batch: int = BAT
 
 async def _run_2b3_ingest(rt: Runtime, cfg: dict) -> dict[str, int]:
     out = {"traps": 0, "syslog": 0}
+    # [1.8.1] dropped unknown senders: kept as long as the longer of the two message retentions
+    # (a plain table in both modes, so also when Timescale policies drop the message chunks)
+    try:
+        from netmon.ingest.dropped import delete_old as delete_old_dropped
+
+        days = max(int(cfg["trap_retention_days"]), int(cfg["syslog_retention_days"]))
+        out["dropped_senders"] = await delete_old_dropped(rt, days)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Dropped-sender retention failed: %s", exc)
     if rt.timescale_enabled and getattr(rt, "ingest_retention_policy_ok", False):
         return out  # Timescale retention policies drop old chunks
     try:

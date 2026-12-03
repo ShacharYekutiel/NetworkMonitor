@@ -28,6 +28,13 @@ Items marked **[grouping]** (release 1.8.0: per-device alert grouping, device in
 grouping mode, incident notifications, pending-notification visibility) are specified in [§ Per-device alert grouping](#grouping-per-device-alert-grouping).
 Items marked **[existing]** (release 1.8.0: existing problems when an alert rule is created or enabled — preview, summary,
 notify as new) are specified in [§ Existing problems on rule create / enable](#existing-existing-problems-on-rule-create--enable).
+Items marked **[scope]** (release 1.8.0: a rule's scope — all sensors, or chosen sensors / sensor types / groups /
+devices; scope preview) are specified in [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
+Items marked **[notif-log]** (release 1.8.0: the notification send log — every delivery attempt and every decision
+not to send, per channel; summary; channel last send / last error) are specified in
+[§ Notification send log](#notif-log-notification-send-log).
+Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
+backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
 
 Items marked **[4]** are specified in [§ Phase 4](#4-phase-4-contract).
 
@@ -120,7 +127,8 @@ included).
   - any other string → replace it.
 - The `*_set` keys are ignored on input.
 - A new credentials object (create, or switching from inherit) without `community` gets the default
-  `"public"`.
+  `"public"` — **[1.7.0]** for v1/v2c only: a v3 object has no community and always reports
+  `community_set: false` (a `"public"` stored by older versions is ignored).
 - **HTTP sensor headers:** `config.headers` of `http` sensors is returned with real values to admins only.
   Viewers get the header names with every value replaced by `"********"`.
 
@@ -473,6 +481,10 @@ Create request:
   "problem_sensors": [ /* Sensor × up to 20, status down then warning, longest-in-state first */ ] }
 ```
 
+**[1.8.1]** `problem_count` (integer, additive): the exact number of sensors in `down` or `warning` that are not
+acknowledged — the same filter as `problem_sensors` (from [2b-1] on: not acknowledged), without its limit of 20; any
+size. Use it for headline counts ("155 need attention"); `problem_sensors` itself is unchanged (at most 20).
+
 ### Notification channels (admin)
 
 | Method & path | Request | Response |
@@ -532,6 +544,9 @@ The `AlertRule` shape:
 ```
 
 `channel_ids` must be non-empty, and each id must exist (otherwise `422`).
+
+**[scope]** `sensor_id` is kept for compatibility; a rule's coverage is its `scope` (all sensors, or chosen sensors /
+types / groups / devices), see [§ Multi-sensor rule scope](#scope-multi-sensor-rule-scope).
 
 ### Settings
 
@@ -1678,15 +1693,27 @@ type IngestStatus = { receivers: ReceiverStatus[]; counters_since: string;
   tcp_connections: number; nat_suspected: boolean; nat_address: string | null;
   v3_failures: { time: string; source_ip: string; engine_id: string; username: string; reason: string }[];   // admins only, else []
   forwarders: ForwarderStatus[];                            // admins only, else []
-  trgm: boolean; timescale: boolean };
-type UnknownSource = { source_ip: string; syslog_count: number; trap_count: number; last_seen: string;
-  last_hostname: string; ignored: boolean };
+  trgm: boolean; timescale: boolean;
+  // [1.8.1] the unknown-source policy and the senders whose messages it drops (any viewer).
+  // dropped_senders / _24h: rows of the dropped-sender list (all / last_seen within 24 h), as of the
+  // last flush (<= 10 s old); pending: senders noted in memory since then; evicted: senders pushed out
+  // of the in-memory set by the cap before a flush (since start). The number of dropped messages is
+  // counters.{trap,syslog}.dropped.unknown_source.
+  unknown_sources: { policy: "store" | "drop"; dropped_senders: number; dropped_senders_24h: number;
+    pending: number; max_senders: number; evicted: number } };
+type UnknownSource = { source_ip: string;
+  syslog_count: number; trap_count: number;        // STORED messages without a device in the window
+  first_seen: string; last_seen: string;           // over stored and dropped messages ([1.8.1] first_seen)
+  last_hostname: string;                           // from the newest stored syslog message; "" when none
+  ignored: boolean;
+  // [1.8.1] policy "drop": messages of this sender were dropped (sender recorded, content never kept)
+  dropped: boolean; dropped_syslog_count: number; dropped_trap_count: number };
 ```
 | Method & path | Role | Request | Response |
 |---|---|---|---|
 | `GET /api/ingest/status` | viewer | — | `IngestStatus` |
-| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc) |
-| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. |
+| `GET /api/ingest/unknown-sources` | viewer | Query `days` (1–30, default 7) | `{"items": UnknownSource[]}` (≤ 200, by `last_seen` desc; one item per address). **[1.8.1]** Also lists senders whose messages were dropped by `ingest_unknown_sources = "drop"` (`dropped: true`, `dropped_*_count`, `first_seen` / `last_seen`; `syslog_count` / `trap_count` 0 and `last_hostname` "" unless messages of it were also stored). An address that is a device source is not listed. |
+| `POST /api/ingest/unknown-sources/assign` | admin | `{"source_ip": "10.0.0.12", "device_id": 3}` | `200 {"device_id": 3, "source_addresses": ["10.0.0.12"], "reassigning": true}`; `422` invalid IP / already a source of this device; `404` device. Audited `ingest.assign_source`; `config.changed` device. **[1.8.1]** Works the same for a dropped sender: its dropped-sender entry is removed and its next messages are stored for the device (dropped messages cannot be recovered). |
 | `POST /api/ingest/forwarders/test` | admin | `{"target_id": "a1b2c3"}` or `{"target": SiemTarget}` (unsaved) | `200 {"ok": true, "message": "sent"}`; `502 forward_error` |
 
 "Ignore source" is `PUT /api/settings {"ingest_ignored_sources": [...]}` (the UI appends).
@@ -2185,7 +2212,7 @@ problem/escalation/reminder). **Email:** a button-styled link "Acknowledge" with
 link is admin-only) and `new_mac` (from `new_device` events). Available when the respective features have data.
 
 ### [3] Audit actions (feature `audit`)
-`config.view`, `config.export`, `config.backup_all`, `config.host_key_accept`, `config.host_key_reset`,
+`config.view`, `config.export`, `config.backup_all`, `config.remask` [1.8.1], `config.host_key_accept`, `config.host_key_reset`,
 `device.update` covers `ssh_credentials` (secrets as `***`), `flows.exporter_update`, `newdev.acknowledge`,
 `newdev.forget`, `newdev.restart_learning`, `newdev.allowlist_create|delete`, `sso.keytab_upload`,
 `sso.keytab_delete`, `sso.settings_update`, `report.create|update|delete|run|resend`,
@@ -2440,6 +2467,41 @@ have `"additionalProperties": false`; times are ISO-8601 strings; `since`/`until
 | `config_search` | `{text: string 2–100}` (literal) | 20 devices × 5 lines | `device_ref, device_name, version_ref, lines[] {line, text (masked, untrusted)}` |
 | `list_notification_channels` | `{}` | 100 | `id, name, type, enabled` (rule drafts only) |
 | `search_knowledge` | `{query: string 3–300}` | `results` ≤ 10, 1500 chars each | `ref ("kb/<n>"), title, source_url, score, text (untrusted)` |
+| `export_table` [1.8.0] | `{table_ref: "table/<message>/<seq>", format?: "xlsx"\|"csv" ("xlsx")}` | — | `status: "download_ready", file_ref, format, source_tool` (purpose `ask` only; see *[1.8.0] Assistant table export*) |
+
+### [1.8.0] Assistant table export (Excel / CSV)
+Every table in a chat answer can be downloaded as **Excel (.xlsx)** or **CSV** (the user chooses). No new feature
+flag (part of `assistant`), no migration.
+
+- **Data tables.** For purpose `ask`, a successful tool result whose `data` holds a list of objects (the largest
+  one) gets `"table_ref": "table/<message_id>/<seq>"` in its envelope (a known ref of the conversation). The system
+  prompt asks the model to write `[Download](nm:<table_ref>)` under a Markdown table built from that result, or to
+  call `export_table` when the user asks for a file; the web chat turns the link (and each `export_table` step)
+  into a download control. `table/…` links have no SPA route and are not listed in `sources`.
+- **Tables as shown.** A Markdown table of the answer with no data link directly under it gets a control
+  labelled "as shown in the chat"; the file holds those cells (plain numbers become numbers) and says so.
+
+| Endpoint | Query | Response |
+|---|---|---|
+| `GET /api/assistant/tables/{message_id}/{seq}` | `format=xlsx\|csv` (default `xlsx`) | `200` file, `Content-Disposition: attachment; filename="netmon-<tool>-<YYYYMMDD-HHMM>.<ext>"`, `Cache-Control: no-store`, `X-Netmon-Truncated: true` when capped |
+| `GET /api/assistant/messages/{message_id}/tables/{index}` | `format=xlsx\|csv`; `index` = 0-based Markdown table of the answer, document order | `200` file `netmon-chat-table-<YYYYMMDD-HHMM>.<ext>` |
+
+Access as the chat: admin role, interactive session (API tokens `403`), `assistant` ON (`409 feature_disabled`),
+owner of the conversation only (any other message, tool call or index → `404 not_found`). A data table is rebuilt
+from the system's data, never from the model's text: the tool runs again with its stored arguments (IP placeholders
+translated with the conversation's map) at the tool call's `started_at` (time windows are the answer's; current
+states are read at download time), with its `limit` raised to the export cap **5,000 rows**, read-only, 30 s
+(`504 export_timeout`); the result passes the assistant redaction (secrets always, control characters removed;
+addresses are real, as the chat shows them). Its tool gate must still be open (`409 feature_disabled`,
+`details: [{tool, reason}]`); arguments that no longer validate → `409 export_unavailable`.
+
+File: `.xlsx` with sheet *Data* (bold frozen header with a filter, column widths, numbers / booleans / ISO times as
+real values, times in the system time zone, text starting with `= + - @`, tab or CR stored as text with
+`quotePrefix`) and sheet *About* (report, question with secrets redacted, source, answer time, generated at with
+zone, generated by, row count, "capped at N" when capped, time zone, a data note); both sheets right-to-left and in
+Hebrew when the user's language is `he`. `.csv`: UTF-8 with BOM, the same formula guard as the audit CSV
+(`'` prefix), then an empty line and the *About* rows as `# key, value`. Audited `assistant.export`
+(`message_id, source: "data"|"shown", seq | index, tool, format, rows, capped`; no arguments, no cell data).
 
 ### [3b] Converse request (what the server sends; for the mock and reviewers)
 ```json
@@ -2574,7 +2636,7 @@ Refusals (en/he): not linked, not admin, group chat, feature off, cap reached (w
 
 ### [3b] Audit actions (feature `audit`, required by `assistant`)
 `assistant.question`, `assistant.tool_call`, `assistant.answer`, `assistant.cancel`, `assistant.feedback`,
-`assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
+`assistant.export` [1.8.0], `assistant.conversation_delete`, `assistant.test`, `assistant.kb_test`, `assistant.settings_update`,
 `assistant.cert_upload`, `assistant.cert_delete`, `assistant.csr_create`, `assistant.csr_delete`,
 `assistant.explain_alert`, `assistant.diff_explain`,
 `assistant.rule_draft`, `assistant.template_walk`, `assistant.template_draft`, `assistant.incident_summary`
@@ -3528,7 +3590,7 @@ type ProfileTestResult =
 | `K_profile_id: <id>` (no `K_credentials`) | `profile` → that profile (must exist: `422 validation_error`; must be of kind K: `422 profile_kind_mismatch`). The node's manual data, if any, is **kept dormant** (`K_has_saved_manual: true`); nothing of it is used while the reference exists |
 | `K_profile_id: <id>` and `K_credentials: null` | `profile` as above, and the node's manual / dormant data is **discarded** |
 | `K_profile_id: <id>` and a non-null `K_credentials` | `422 validation_error` (contradiction) |
-| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new SNMP object without `community` gets `"public"`; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
+| `K_credentials: {…}` (no `K_profile_id`, or `K_profile_id: null`) | `manual`. From `manual`: merged over the stored manual data, **exactly as before**. From `profile` or `inherit`: a new object (a new v1/v2c SNMP object without `community` gets `"public"`, a v3 one none; secrets not sent are not taken from dormant data). The reference and any dormant data are replaced |
 | `K_credentials: null` (no `K_profile_id`, or `K_profile_id: null`) | `inherit`, **exactly as before**: the reference is removed **and** dormant manual data is discarded (the UI confirms when `K_has_saved_manual`) |
 | `K_profile_id: null` only | from `profile` with dormant data → `manual` with that data restored ("switch back to the saved manual settings"); from `profile` without dormant data → `inherit`; from `manual` or `inherit` → unchanged (never deletes manual data) |
 
@@ -3834,6 +3896,8 @@ it is the caller's own account, as for `language`. Only the caller's own prefere
 | `tree.expanded` | object `{"g<group id>" \| "d<device id>": boolean}`, ≤ 500 entries | groups open, devices closed | inventory tree: opened / closed nodes |
 | `ports.columns` | `{"shown": [col], "known": [col]}`, ≤ 40 ids each | the built-in columns | port list: shown columns; `known` = the columns that existed when saved (a newer default column is shown once) |
 | `assistant.chat_model` | string, model id (`[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}`) | the main model | assistant chat model; one that is no longer allowed falls back to the main model |
+| `notifications.tab` | `"channels"` \| `"rules"` \| `"grouping"` \| `"log"` | `"channels"` | notifications page: the last chosen tab |
+| `notification_log.view` | `{"hidden"?: [col] (≤ 40), "sort"?: {"col": col, "dir": "asc" \| "desc"}}` | every column shown, newest first | **[notif-log]** notification send log: hidden columns and sort |
 | `table.<table id>` | `{"order"?: [col], "widths"?: {col: integer 24–4000}}`, ≤ 40 ids each; table id `[a-z][a-z0-9-]{0,47}`; ≤ 30 such keys | the table's default | column order and widths of one data table (`sensors`, `events`, `ports`, `config-versions`, `syslog-filters`, …) |
 
 `col` = a column id `[A-Za-z][A-Za-z0-9_.-]{0,47}`.
@@ -3949,7 +4013,11 @@ type DeviceIncidentMember = {
   acknowledged: boolean; acked_via_incident: boolean;
   severity: Severity | null };
 
-type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping";
+type HoldReason = "rule_delay" | "dependency" | "grouping_window" | "maintenance" | "flapping"
+  | "backup_run";  // [backup-report] held for its configuration backup run's report (until = the run's deadline,
+                   // until_exact false; next "send")
+// [grouping] a `config_backup` sensor is never held by per-device grouping (no "grouping_window" hold, never
+// "join_incident", never an incident member): sent at once, or in its backup run's report ([backup-report])
 type PendingNotification = {
   reason: HoldReason;
   since: string;                                          // when this hold began
@@ -4314,6 +4382,634 @@ link. Unknown id → empty page.
 | 409 | `flood_confirmation_required` | `notify` over the threshold without `confirm_flood` |
 | 409 | `preview_changed` | the estimate exceeds `expected_messages` |
 | 422 | `too_many_problems` | `notify` with more than 10 000 existing problems |
+
+## [scope] Multi-sensor rule scope
+
+Release 1.8.0. Tables and matching SQL: [data-model.md § [scope]](data-model.md#scope-multi-sensor-rule-scope-release-180).
+A rule applies to **all sensors** or to a **chosen set**: specific sensors, and/or a filter by sensor type, group
+(any depth below it) and device. Every endpoint below is **admin** only, like rule editing (`403 forbidden` for
+viewers; API tokens follow the 2b-3 rules).
+
+### [scope] Types
+
+```ts
+type RuleScopeMode = "all" | "selected";
+
+interface RuleScope {
+  mode: RuleScopeMode;
+  sensor_ids: number[];      // specific sensors
+  sensor_types: SensorType[]; // the `type` values of the sensors API (GET /api/sensor-types)
+  group_ids: number[];       // a group covers every device below it, at any depth
+  device_ids: number[];      // a device covers all its sensors
+}
+
+// AlertRule: additive fields (read)
+interface AlertRule {
+  // ... existing fields ...
+  scope: RuleScope;              // always present; lists sorted ascending (types alphabetically)
+  scope_empty: boolean;          // mode "selected" and every list empty: the rule matches nothing
+                                 // (its sensors / devices / groups were deleted). The UI warns.
+  matched_sensor_count: number;  // sensors the scope matches now (every sensor, also paused / disabled ones)
+  sensor_id: number | null;      // legacy: N when the scope is exactly {selected, sensor_ids [N]}, else null
+  sensor_name: string | null;    // legacy: the name of that sensor, else null
+}
+
+interface ScopePreviewSensor {
+  sensor_id: number; sensor_name: string; sensor_type: SensorType; status: Status;
+  device_id: number; device_name: string; group_id: number; group_name: string;
+}
+
+interface ScopePreview {
+  matched_sensor_count: number;
+  scope_empty: boolean;
+  sensors: ScopePreviewSensor[];   // the first `limit` matches: device name, sensor name, sensor id
+  truncated: boolean;              // matched_sensor_count > sensors.length
+}
+```
+
+**Matching.** `mode: "all"`: every sensor (the 1.7.0 global rule). `mode: "selected"`: a sensor matches when
+
+- it is in `sensor_ids`, **or**
+- at least one of `sensor_types` / `group_ids` / `device_ids` is non-empty, and
+  (`sensor_types` empty or the sensor's type is listed) **and**
+  (`group_ids` and `device_ids` both empty, or the sensor's device is in `device_ids`, or the device's group or any of
+  its ancestors is in `group_ids`).
+
+So "all `config_backup` sensors" = `{selected, sensor_types: ["config_backup"]}`, "everything in group 3" =
+`{selected, group_ids: [3]}`, "backup sensors in group 3" = both lists, "these 12 sensors" = `sensor_ids`, and mixes
+work (the explicit sensors are added to what the filter matches). A `selected` scope with every list empty matches
+**nothing** — never everything. Membership is evaluated live: a sensor created in a covered group or device, or a
+device moved into a covered group, is covered from then on; one moved out is no longer covered.
+
+The scope decides which sensors a rule applies to; every other rule field (statuses, delay, severities, escalation,
+reminders, grouping mode, channels) is unchanged and applies per sensor, as for a global rule. A rule matching several
+sensors of one device takes part in per-device alert grouping exactly like a global rule.
+
+### [scope] Writing a scope
+
+`POST /api/alert-rules` and `PATCH /api/alert-rules/{id}` accept `scope: RuleScope` (missing lists = `[]`;
+duplicates removed). `PATCH` with `scope` replaces the whole scope.
+
+| Input | Meaning |
+|---|---|
+| `scope` given | it wins; a `sensor_id` in the same body is ignored |
+| no `scope`, `sensor_id: N` | `{selected, sensor_ids: [N]}` (1.7.0 clients) |
+| no `scope`, `sensor_id: null` or absent (create) | `{all}` |
+| PATCH without `scope` and without `sensor_id` | scope unchanged |
+
+Validation (`422 validation_error`, `loc` as shown):
+
+- `mode: "all"` with any non-empty list → `["body","scope"]` "mode all takes no sensors, types, groups or devices"
+  (rejected, not ignored).
+- `mode: "selected"` with every list empty → `["body","scope"]` "select at least one sensor, sensor type, group or
+  device" (create and PATCH; a scope that *became* empty through deletions is kept, see below).
+- unknown ids → `["body","scope","sensor_ids" | "group_ids" | "device_ids"]` "unknown sensor id(s): [7, 9]";
+  unknown type → `["body","scope","sensor_types"]` "unknown sensor type(s): [...]".
+- `PATCH` with `"scope": null` → `["body","scope"]`.
+- Size limits: `sensor_ids` ≤ 10 000, `device_ids` ≤ 10 000, `group_ids` ≤ 1 000, `sensor_types` ≤ 50 (`422`).
+- `sensor_id: N` of an unknown sensor (legacy input) → `["body","sensor_id"]` "sensor does not exist" (as before).
+
+### [scope] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `GET /api/alert-rules` | admin | query `sensor_id`: `global` = rules with `mode: "all"`; an integer N = the `selected` rules whose scope matches sensor N now (by id, type, device or group; **changed**: 1.7.0 matched only `sensor_id == N`) | Page of `AlertRule` |
+| `POST /api/alert-rules/scope-preview` | admin | `{"scope": RuleScope, "limit": 50}` (`limit` 1-200, default 50) | `200 ScopePreview`. Same validation as a rule write, except that an empty `selected` scope is allowed here (`matched_sensor_count: 0`, `scope_empty: true`), so the form can preview while the user edits |
+
+Example:
+
+```json
+POST /api/alert-rules
+{ "name": "Backup failed", "on_statuses": ["down","up"], "delay_s": 0, "channel_ids": [1],
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] } }
+→ 201
+{ "id": 9, "name": "Backup failed", "sensor_id": null, "sensor_name": null,
+  "scope": { "mode": "selected", "sensor_ids": [], "sensor_types": ["config_backup"],
+             "group_ids": [3], "device_ids": [] },
+  "scope_empty": false, "matched_sensor_count": 12, "on_statuses": ["down","up"], "...": "..." }
+
+POST /api/alert-rules/scope-preview
+{ "scope": { "mode": "selected", "sensor_types": ["config_backup"], "group_ids": [3] } }
+→ 200
+{ "matched_sensor_count": 12, "scope_empty": false, "truncated": false,
+  "sensors": [ { "sensor_id": 41, "sensor_name": "Config backup", "sensor_type": "config_backup",
+                 "status": "up", "device_id": 5, "device_name": "access-sw-1", "group_id": 3,
+                 "group_name": "Branch A" } ] }
+```
+
+### [scope] Deletions
+
+When a sensor, device or group named in a scope is deleted, the reference is removed (the rule's other references
+stay). A rule is **never** widened by a deletion: a `selected` rule whose every reference is gone is kept, matches
+nothing and reads `scope_empty: true` (it is not deleted). **Changed:** in 1.7.0 deleting the one sensor of a
+single-sensor rule deleted the rule. Deleting a sensor that a rule matches through a type / group / device filter
+changes nothing on the rule.
+
+### [scope] Existing problems ([existing]) on a scope change
+
+- `POST /api/alert-rules/existing-problems/preview` accepts `scope` (and the legacy `sensor_id`, same rules as a
+  rule write; an empty `selected` scope previews 0) and an optional `rule_id`: the stored rule being edited. With
+  `rule_id`, the rule's live `alert_state` rows count as `already_handled` (exactly as for the stored rule), so the
+  preview of an **edit** shows only sensors the rule does not already handle — in practice the sensors the new scope
+  newly covers. `rule_id` of an unknown rule → `404`.
+- The edit form of an **enabled** rule whose scope (or legacy `sensor_id`) changes behaves like the create form: it
+  previews with `rule_id` + the new scope before saving, and after the `PATCH` the chosen action is executed with
+  `POST /api/alert-rules/{id}/existing-problems` (which uses the stored, new scope). Sensors the rule already
+  notified keep their state (no second message); sensors that leave the scope are no longer notified (their
+  never-notified rows are dropped by the engine, no escalation or reminder follows; a problem already notified still
+  gets its recovery message — exactly as in 1.7.0 when a rule's `sensor_id` was changed).
+- `GET /api/alert-rules/{id}/existing-problems` and `GET /api/sensors?alert_rule_id=` use the rule's scope.
+
+### [scope] Audit, WebSocket, assistant
+
+- Audit (feature `audit`): `alert_rule.create|update|delete` carry the scope in place of `sensor_id`, flattened
+  like every nested audit value: `scope.mode`, `scope.sensor_ids`, `scope.sensor_types`, `scope.group_ids`,
+  `scope.device_ids` (e.g. `{"scope.sensor_ids": [[4], []], "scope.device_ids": [[], [2]]}`); a PATCH that leaves
+  the scope as it was records nothing for it. A reference removed by a deletion of a sensor / device / group is not audited on the rule (the
+  deletion itself is audited).
+- WebSocket: unchanged (`config.changed` with `entity: "alert_rule"` on writes).
+- Assistant: the rule draft (`propose_alert_rule`) accepts `scope` with the same validation.
+
+## [notif-log] Notification send log
+
+Release 1.8.0. Table, volume rules and decision points:
+[data-model.md § [notif-log]](data-model.md#notif-log-notification-send-log-release-180).
+One row per **delivery attempt** to one channel (`sent` / `failed`) and per **decision not to send** (`skipped`), so
+"the system sent it and it did not arrive" can be told apart from "the system did not send at all". The existing
+`notification_sent` / `notification` events are unchanged (the device timeline and the incident detail use them).
+
+**Permissions.** Every endpoint below is **admin** only, exactly like the notification channels page
+(`GET /api/notification-channels` is admin): a viewer gets `403 forbidden` (the UI hides the section on 403). API
+tokens follow the 2b-3 rules (an admin token may read it). No feature toggle: the log is always on.
+
+### [notif-log] Types
+
+```ts
+type NotificationLogOutcome = "sent" | "failed" | "skipped";
+
+type NotificationLogStage =
+  // individual sensor notifications of the alert engine
+  | "problem" | "recovery" | "escalation" | "reminder"
+  // [grouping] device incident messages (one per channel)
+  | "incident_problem" | "incident_summary" | "incident_escalation" | "incident_reminder"
+  | "incident_update" | "incident_partial_recovery" | "incident_recovery"
+  // other senders that go through notification channels
+  | "test"               // POST /api/notification-channels/{id}/test
+  | "existing_problems"  // [existing] the "send one summary" action
+  | "discovery"          // [2a] new hosts found by a discovery profile
+  | "report"             // [3] a report delivered to a channel target
+  | "digest"             // [3b] the daily syslog digest to a channel target
+  | "ai_note"            // [3b] the AI note follow-up to an alert message
+  // [backup-report] one message per (rule, channel) for a configuration backup run
+  | "backup_run_report" | "backup_run_recovery";
+
+type NotificationLogReason =   // skipped rows only (null on sent / failed)
+  | "no_matching_rule"         // no alert rule covers the sensor at all (see "Volume")
+  | "rule_disabled"            // a rule covers the sensor but is disabled
+  | "status_not_in_rule"       // the rule does not notify this status (on_statuses), also when the status changed
+                               // to one the rule does not notify before the send was due
+  | "severity_filtered"        // [severity] the rule's `severities` exclude the event's severity
+  | "not_in_rule_scope"        // [scope] the rule no longer covers the sensor when the send was due
+  | "rule_has_no_channels"     // the rule matched but has no channel for this stage
+  | "acknowledged"             // the problem (or the device incident) was acknowledged
+  | "maintenance"              // the device is in a maintenance window (re-sent once after it, "after maintenance")
+  | "flapping"                 // [2b-3] port flapping hold-down (re-sent once when it settles)
+  | "dependency_parent_down"   // [2b-1] the parent device is down: the sensor became `unreachable`, its problem is
+                               // never sent
+  | "held_by_grouping"         // [grouping] held for the device incident's decision (detail: incident_id, until);
+                               // the end is a later row: incident_* sent rows (grouped) or problem rows with
+                               // detail.released_from_incident (released), or a skipped row with its reason
+  | "joined_incident"          // [grouping] the device incident already told this channel: no separate message
+  | "covered_by_incident"      // [grouping] the individual recovery is not sent to this channel: the incident's
+                               // recovery message covers it
+  | "dedupe_same_channel"      // another rule already sent this problem to this channel (detail: other_rule_id,
+                               // other_rule_name)
+  | "already_attempted"        // this exact message was already attempted on this channel by this process
+                               // (detail.previous_ok); never sent twice
+  | "delay_not_elapsed_then_recovered"  // the sensor recovered before the rule's delay was over: neither the
+                               // problem nor the recovery is sent
+  | "problem_not_notified"     // a recovery that is not sent because its problem was never sent (it was skipped
+                               // for one of the reasons above)
+  | "channel_disabled"         // the channel is disabled
+  | "channel_deleted"          // the channel no longer exists (e.g. an escalation / report / digest target)
+  | "in_backup_run_report";    // [backup-report] folded into its backup run's report (detail.run_id, detail.report:
+                               // the report's stage); the report is the backup_run_* row of the same rule and channel
+
+type NotificationLogErrorClass =  // failed rows only (null otherwise)
+  | "timeout"             // no answer in time (HTTP or SMTP)
+  | "dns"                 // the host name does not resolve
+  | "tls"                 // TLS handshake / certificate error
+  | "connection_refused"  // the target refused the connection (ECONNREFUSED only)
+  | "unreachable"         // no route to the host / the network is unreachable (EHOSTUNREACH, ENETUNREACH,
+                          // EHOSTDOWN); asyncio's "Connect call failed" text alone decides nothing, its errno does
+  | "connection"          // any other network error (reset, proxy, ...)
+  | "http_4xx"            // the target answered 4xx (except 401 / 403 / 429)
+  | "http_5xx"            // the target answered 5xx
+  | "rate_limited"        // HTTP 429 / Telegram "Too Many Requests"
+  | "auth"                // HTTP 401 / 403, Telegram "Unauthorized", SMTP authentication failed (535 …)
+  | "smtp_rejected"       // the mail server refused the sender, a recipient or the message
+  | "egress_blocked"      // [1.4.1] the egress filter blocked the target address
+  | "not_configured"      // SMTP server / from address / bot token / Teams URL missing
+  | "invalid_config"      // e.g. an invalid webhook URL
+  | "other";
+
+interface NotificationLogRef { id: number | null; name: string }          // name: snapshot at the time
+interface NotificationLogChannel { id: number | null; name: string; type: "email" | "webhook" | "telegram" | "teams" }
+
+interface NotificationLogEntry {
+  id: number;
+  time: string;                       // ISO; the decision / attempt time (engine clock)
+  outcome: NotificationLogOutcome;
+  stage: NotificationLogStage;
+  reason: NotificationLogReason | null;
+  channel: NotificationLogChannel | null;   // null: a decision that is not about one channel (e.g. no rule)
+  rule: NotificationLogRef | null;          // null: incident messages (detail.rules), test, report, ...
+  sensor: NotificationLogRef | null;
+  device: NotificationLogRef | null;
+  old_status: Status | null;
+  new_status: Status | null;
+  severity: Severity | null;          // [severity] null while the feature is OFF
+  duration_ms: number | null;         // sent / failed: how long the attempt took
+  transport_status: string | null;    // sent / failed when the target answered: "HTTP 204", "HTTP 500" (webhook,
+                                      // Teams), "ok" / "HTTP 401" (Telegram), "250" / "550" (SMTP reply code)
+  error_class: NotificationLogErrorClass | null;
+  error: string | null;               // failed: short, redacted error text (≤ 300 chars)
+  attempt: number;                    // 1 (the engine does not retry a failed send today)
+  will_retry: boolean;                // false today (reserved for retries)
+  incident_id: number | null;         // [grouping] the device incident, when one is involved
+  detail: Record<string, unknown> | null;
+}
+```
+
+**Snapshots.** `channel`, `rule`, `sensor` and `device` names (and the channel type) are copied into the row when
+it is written, so a row keeps them after the channel / rule / sensor / device is deleted or renamed. On read, the
+`id` of a reference that **no longer exists** is returned as `null` (the name stays); the filters below still
+match the stored id.
+
+**`detail`** (all keys optional; unknown keys may be added later, the UI ignores them):
+
+| Key | On |
+|---|---|
+| `after_maintenance`, `after_flapping` (bool) | `problem`: the problem re-sent after a maintenance window / flapping |
+| `reminder` (int) | `reminder`: its number |
+| `incident_id`, `until` (ISO), `window_s` | `held_by_grouping` |
+| `released_from_incident` (int), `release_reason` | a `problem` row of a held sensor released by its incident (`below_threshold`, `grouping_off`) |
+| `sensor_count`, `sensor_ids` (≤ 50), `rules` (`[{id, name}]`, ≤ 20) | `incident_*` rows |
+| `other_rule_id`, `other_rule_name` | `dedupe_same_channel` |
+| `window`, `until` | `maintenance` (window name and end, when known) |
+| `rule_statuses` / `rule_severities` | `status_not_in_rule` / `severity_filtered` |
+| `parent` | `dependency_parent_down` (the parent device's name, when known) |
+| `previous_ok` | `already_attempted` |
+| `subject` | email sends: the subject line (no body is ever stored) |
+| `report_id`, `report_name`, `run_id` | `report` |
+| `request_id`, `sensor_count`, `device_count` | `existing_problems` |
+| `scan_id`, `host_count` | `discovery` |
+| `event_id` | engine rows: the status-change event the decision is about |
+
+**Never stored:** webhook / Teams URLs, bot tokens, header values, SMTP passwords, message bodies. Error texts are
+redacted before they are stored: every URL is reduced to `scheme://host/…` (the path and query, which often carry a
+token, are dropped), the channel's own secrets (URL, bot token, header values, SMTP password) are replaced by
+`<secret removed>`, and the generic secret patterns of the assistant redaction (`key=…`, `token …`, PEM, long
+base64) are applied; the text is cut to 300 characters.
+
+### [notif-log] Endpoints (admin)
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/notification-log` | query below | Page of `NotificationLogEntry`, newest first (`time` desc, `id` desc) |
+| `GET /api/notification-log/summary` | `hours` 1–720 (default 24) | `NotificationLogSummary` |
+
+`GET /api/notification-log` query parameters (all optional, combined with AND):
+
+| Param | Meaning |
+|---|---|
+| `outcome` | csv of `sent`, `failed`, `skipped` |
+| `stage` | csv of `NotificationLogStage` |
+| `reason` | csv of `NotificationLogReason` |
+| `channel_id`, `rule_id`, `device_id`, `sensor_id`, `incident_id` | integer: rows with that stored id |
+| `from`, `to` | ISO timestamps: `time >= from`, `time < to` |
+| `q` | text (≤ 200 chars), case-insensitive substring of the channel, rule, sensor or device name, or of the error |
+| `page`, `page_size` | standard pagination (page_size 1–1000, default 100) |
+
+An unknown `outcome` / `stage` / `reason` value, a non-integer id, an invalid timestamp or `from` > `to` →
+`422 validation_error` (`loc` `["query", <param>]`).
+
+```ts
+interface NotificationLogSummary {
+  hours: number;
+  since: string;                                  // now - hours
+  counts: { sent: number; failed: number; skipped: number };
+  skipped_by_reason: Partial<Record<NotificationLogReason, number>>;
+  channels: {                                     // every existing channel (also with 0 rows), plus deleted
+                                                  // channels that have rows in the period; sorted by name
+    channel: NotificationLogChannel;
+    sent: number; failed: number; skipped: number;
+    last_sent_at: string | null;                  // in the period
+    last_failure: { time: string; error_class: NotificationLogErrorClass | null; error: string | null } | null;
+  }[];
+}
+```
+
+### [notif-log] Notification channels: last send / last error
+
+`NotificationChannel` (every endpoint that returns one) gains, computed from the log (so within its retention):
+
+```ts
+interface NotificationChannel { /* ... existing fields ... */
+  last_sent_at: string | null;     // the latest `sent` row of the channel (a successful test counts)
+  last_failed_at: string | null;   // the latest `failed` row
+  last_error: string | null;       // that row's redacted error text
+}
+```
+
+`POST /api/notification-channels/{id}/test` writes a row with stage `test` (`sent`, or `failed` with the error class);
+the response is unchanged (the `502` error message is the same redacted text as the row's `error`).
+
+### [notif-log] Settings keys (`GET/PUT /api/settings`, admin)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `notification_log_retention_days` | int 1–365 | 30 | rows older than this are deleted by the daily retention job |
+| `notification_log_unmatched` | bool | true | write `no_matching_rule` rows (see "Volume"); false = never |
+
+### [notif-log] Volume
+
+- `sent` / `failed`: always, one row per message and channel.
+- `skipped`: only where a rule or a channel was a candidate: one row per (rule, sensor) decision — or per (rule,
+  sensor, channel) for channel-level reasons — at the point where the engine decides (data-model lists them).
+- `no_matching_rule`: only when **no** rule covers the sensor at all (a rule that covers it but does not match
+  writes its own reason instead), only for a change **into** `down` / `warning` and for the change back to `up` from
+  `down` / `warning`, and only while `notification_log_unmatched` is true. No channel, no rule.
+- Rows of the status-change path (`no_matching_rule`, `rule_disabled`, `status_not_in_rule`, `severity_filtered`,
+  `dependency_parent_down`, `delay_not_elapsed_then_recovered`, `problem_not_notified`) are collected in memory and
+  written in **one** statement with the engine's next pass that writes rows of its own, else at the latest 1 s
+  after the first of them (or once 500 are collected): a burst of N status changes writes one insert, not N.
+  Rows of a pass are written in that pass's transactions. A process crash can lose at most the rows collected in
+  that last second (never a send decision); a failed log write never fails a send.
+
+### [notif-log] WebSocket
+
+| type | data | Who |
+|---|---|---|
+| `notification_log.created` | `{"count": 3, "outcomes": {"sent": 1, "failed": 1, "skipped": 1}, "channel_ids": [1, 4], "latest": ISO}` | **admins only**; after rows were written (one message per write batch). The open log / summary / channel list refetch |
+
+### [notif-log] Audit
+
+Reading the log is not audited. The settings keys are audited as `settings.update`.
+
+## [backup-report] One report per configuration backup run
+
+Release 1.8.0. Data model and engine rules:
+[data-model.md § [backup-report]](data-model.md#backup-report-one-report-per-configuration-backup-run-release-180).
+
+### [backup-report] Settings keys (`GET/PUT /api/settings`, admin; next to the other `config_backup_*` keys)
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `config_backup_fail_threshold` | int 1–10 | **1** (**changed**, was 2) | consecutive failed attempts before the `backup_failed` condition (and its alert). An upgraded install that never saved the key now alerts on the first failure |
+| `config_backup_run_report` | bool | **true** | the failures (and later the recoveries) of one backup run are sent as **one message per rule and channel** when the run ends; false = one message per device as in 1.7.0. A change applies to runs that start afterwards |
+
+### [backup-report] Behaviour
+
+- A **run** is a scheduled backup pass, or `POST /api/config-backups/run` with two or more devices (response
+  unchanged). A single-device backup (`POST /api/devices/{id}/config/backup`) and the syslog / trap triggered
+  backups are sent at once, as before.
+- When the run ends (every device had its first attempt, or its deadline: data-model "Deadline"), each rule that
+  matches the failed devices' `config_backup` sensors sends, per channel, **one** message listing only its devices,
+  grouped by reason. A rule / channel with **one** failed device in the run sends the normal single-device message.
+  Everything the rules decide still applies per device (enabled, scope, statuses, severities, delay, acknowledge,
+  maintenance, flapping, disabled channels, the cross-rule dedupe where the specific rule wins). Recoveries in a later
+  run: one "backup is OK again on N devices" message per rule and channel.
+- While a run is open the failed devices' sensors show `pending_notification.reason = "backup_run"`.
+
+### [backup-report] Message (webhook body; the input of the email / Telegram / Teams texts)
+
+```json
+{ "event": "config_backup.run_report", "stage": "backup_run_report",
+  "time": "2026-12-01T03:05:00Z", "old_status": null, "new_status": "warning",
+  "message": "Configuration backup failed on 7 of 120 devices",
+  "rule": { "id": 3, "name": "Backups" }, "sensor": null, "device": null, "group": null,
+  "event_id": null, "problem_since": null, "after_maintenance": false, "after_flapping": false, "ack_url": null,
+  "url": "https://nm.example/config-backups?result=failed",
+  "run": { "id": 41, "kind": "schedule", "started_at": "...", "ended_at": "...", "attempted": 120, "failed": 7 },
+  "count": 7,
+  "reasons": [ { "code": "auth_failed", "text": "Authentication failed", "count": 4,
+                 "devices": [ { "id": 11, "name": "SW-A1" } ] } ],
+  "devices": [ { "id": 11, "name": "SW-A1", "sensor_id": 90, "status": "warning", "reason": "auth_failed",
+                 "message": "Authentication failed for user backup" } ],
+  "devices_truncated": 0 }
+```
+
+- `stage`: `backup_run_report` (failures) or `backup_run_recovery` (`new_status` "up", `reasons` [], every device
+  `status` "up", `reason` null, `url` without the filter).
+- `new_status`: `down` when a listed device is down (host key changed), else `warning`. `severity` (the worst listed
+  one) is present only while the feature `alert_severity` is ON, as in every payload.
+- `reasons`: sorted by count (desc), then code; `devices` ≤ 200 per reason; the top-level `devices` ≤ 200 sorted by
+  name, `devices_truncated` = the rest.
+- Reason codes and texts (en; he in the UI and messages): `auth_failed` "Authentication failed", `connect_timeout`
+  "No answer from the device", `connect_refused` "Connection refused", `host_key_changed` "Host key changed",
+  `prompt_timeout` "The device stopped answering during the backup", `command_error` "The device rejected a backup
+  command", `too_large` "The configuration is too large", `no_credentials` "No SSH credentials", `no_driver` "No
+  backup driver for this device type", `internal` "Internal error", `cancelled` "Cancelled", anything else `other`
+  "Other error".
+- `url`: the Configuration backups page (`/config-backups?result=failed` for failures); null without
+  `public_base_url`.
+
+**Texts.** Email subject `[NetworkMonitor] BACKUP FAILED: 7 of 120 devices (rule "Backups")` / `[NetworkMonitor]
+BACKUP OK AGAIN: 5 devices (rule "Backups")`; the body (text and HTML) is the headline, one line per reason
+`Authentication failed (4): SW-A1, SW-A2, SW-B7, SW-C3` (≤ 20 names, then "and N more"), the rule, the run and the
+link. Telegram: the same with ≤ 15 names per reason, cut to 4096 characters. Teams: a card with one fact per reason
+(≤ 15 reasons, ≤ 20 names each) and the link, kept under the 24 KB card limit. Language: `default_language` (en / he),
+as every alert message.
+
+## [1.8.1] Release 1.8.1 contract (security hardening)
+
+Additive unless marked **changed**. Every protection is on by default and has an off switch (a setting, a request
+field, or — where a setting cannot work because nobody is logged in yet — an environment variable). Behaviour
+changes and what to check after upgrading: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+### [1.8.1] Errors
+| Status | `code` | When |
+|---|---|---|
+| 400 | `invalid_value` | a request value the database cannot hold (a NUL character in a text, a number out of range, …), and any NUL character (`%00`) in the URL path or query. Before 1.8.1: `500` |
+| 403 | `setup_token_invalid` | `POST /api/setup` without the right one-time setup token; `details: [{loc: ["body","setup_token"]}]` |
+| 413 | `payload_too_large` | request body above the size limit (`NETMON_MAX_BODY_BYTES`, default 2 MiB); answered before authentication, the body is not read |
+| 422 | `secret_required` | a connection test would send a stored secret to a target that does not use it; `details[].loc` names each secret to enter (`["body","credentials","community"]`, `["body","ldap","bind_password"]`, …) |
+
+### [1.8.1] Order of checks — **changed**
+- Authentication comes before the feature state: an endpoint of a feature that is OFF answers an anonymous caller
+  `401 unauthenticated` (was `409 feature_disabled`); a signed-in caller still gets `409 feature_disabled`. Public
+  endpoints (login, setup, health, `GET /api/settings/public`, the SSO sign-in flows, the kiosk view) are unchanged.
+- `GET /api/docs` (Swagger UI) and `GET /api/openapi.json` need a login (any role): `401` otherwise. ReDoc is not
+  served (`404`).
+- No `server` response header. WebSocket frames from the browser are limited to 64 KiB.
+
+### [1.8.1] Request body size
+Every request with a body larger than `NETMON_MAX_BODY_BYTES` (bytes; default `2097152`; `0` = no limit) is answered
+`413 payload_too_large`. A declared `Content-Length` above the limit is refused before the body is read; a chunked
+body is refused as soon as the limit is crossed. An invalid `Content-Length` → `400 bad_request`. No endpoint needs
+more (the keytab and certificate uploads keep their own 64 KiB limits).
+
+### [1.8.1] Setup — **changed**
+`GET /api/setup/status` → `{ "setup_required": boolean, "setup_token_required": boolean }`.
+
+`POST /api/setup` gains `setup_token: string | null` (≤ 256). While `setup_token_required` is true the token must
+match the one-time setup token: the server creates it at startup while no user exists, prints it once in the server
+log and stores it in the file `setup-token` in the data directory (owner-only); it is deleted after the setup.
+Missing / wrong → `403 setup_token_invalid` (10 wrong tokens per 5 minutes per address → `429 rate_limited`).
+Off switch for automated installations: `NETMON_SETUP_TOKEN_REQUIRED=0`; `NETMON_SETUP_TOKEN=<value>` presets a
+known token instead (then it is not printed or written). Order: `409 setup_already_done` first, then the token.
+
+### [1.8.1] Auth — **changed**
+- `POST /api/auth/change-password` gains `revoke_api_tokens: boolean` (default **true**): the new password also
+  revokes every active API token of the user. Audit: one `api_token.revoke` row per token with
+  `changes.reason = [null, "password_change"]`; the `user.update` row carries `api_tokens_revoked: [null, n]`.
+- `POST /api/auth/logout` with `{ "everywhere": true }` gains `revoke_api_tokens` (default **true**, reason
+  `logout_everywhere`; the `auth.logout` row carries `api_tokens_revoked`). A plain logout (this browser) never
+  touches API tokens.
+- `PATCH /api/users/{id}` with `password` (admin reset) gains `revoke_api_tokens` (default **true**, reason
+  `password_reset`).
+- `POST /api/auth/login`: per user name, across all addresses: after `login_user_slowdown_after` failed password
+  logins for that name in 15 minutes, attempts for it are answered one at a time, each after a delay that doubles
+  from 1 s to 10 s. Never a lockout: the right password still signs in, and the answers are identical for an existing
+  and an unknown user name. More than 20 waiting attempts for one name → `429 rate_limited` at once (the same body as
+  the other throttles). A successful login clears the name's counter.
+
+### [1.8.1] Settings
+`GET /api/settings` returns, `PUT /api/settings` accepts (admin):
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | failed logins per user name (any address) in 15 min before the slowdown; `0` = off |
+| `ingest_unknown_sources` | `"store"` \| `"drop"` | **changed**: `"drop"` for a new installation | syslog / traps from an address that is not a device. An upgraded installation keeps `"store"` (migration 0028). With `"drop"` the messages are not stored, but each sender is recorded (address, first / last seen, number of dropped syslog messages and traps; never the content) and listed by `GET /api/ingest/unknown-sources` with `dropped: true`, so it can be assigned to a device; `GET /api/ingest/status` → `unknown_sources` counts them. Switching to `"store"` keeps the recorded senders listed (until they expire) and stores the next messages; switching to `"drop"` deletes nothing. |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | **[1.8.1]** at most this many dropped senders are recorded (anyone can send UDP from any spoofed address, so the list is bounded); the least recently seen is removed first; `0` = record none. Entries expire after the longer of `trap_retention_days` / `syslog_retention_days` without a message, and when the address becomes a device source. |
+| `egress_allow_loopback` | bool | `false` | now also covers the SMTP server, Active Directory servers, SIEM targets and the Telegram API base (an upgrade whose SMTP / AD / SIEM target is on this server turns it on: migration 0028) |
+| `egress_allow_loopback_auto` | `{ "at": string; "targets": { "kind": "smtp" \| "ldap" \| "siem"; "host": string }[] } \| null` | `null` | **read-only** (ignored on PUT; admin-only like every key here): written by migration 0028 in the same step that turns `egress_allow_loopback` on — `at` = the upgrade time (ISO, UTC), one entry per target found on this server, `host` = `host:port` as configured (`[v6]:port`; user info stripped, never a secret). `null` on a new installation and on an upgrade that did not need it; cleared to `null` whenever an admin saves `egress_allow_loopback` (either value). The Security card shows the notice while it is set and the setting is on |
+
+### [1.8.1] Egress filter — **changed**
+The filter of [1.4.1] now also applies to the SMTP server, the Active Directory servers, the SIEM / syslog / trap
+forwarding targets and the Telegram Bot API base: the name is resolved once, every address is checked and the
+connection goes to the checked address (TLS still verifies the configured name). Additionally blocked everywhere:
+`0.0.0.0/8`, `fd00:ec2::254`, and IPv6 forms of a blocked IPv4 address (`::ffff:a.b.c.d`, NAT64 `64:ff9b::/96` and
+`64:ff9b:1::/48`, 6to4 `2002::/16`, Teredo, `::a.b.c.d`). Private ranges stay allowed; monitoring checks of devices
+are not filtered. Failures: SMTP `502 smtp_error`, SIEM test `502 forward_error`, AD test a server row with the
+message, Telegram `502 telegram_error`, each with the `Blocked target: …` text; the send log classifies them as
+`egress_blocked`.
+
+### [1.8.1] Connection tests with stored secrets — **changed**
+- `POST /api/connection-profiles/{id}/test` (every kind): the profile's stored secrets are used only when the target is
+  a `device_id` whose device uses the profile for that kind: its effective credentials resolve to this profile, assigned
+  to the device itself or inherited through its groups. A device whose own manual credentials or own other profile (or
+  a lower group's manual credentials or other profile) take precedence does not use it, even when a higher group
+  references the profile (fixed in 1.8.1: before, any reference in the chain qualified). For a typed `host`, or a
+  device that does not use the profile, every secret the test would send (SNMP v1/v2c `community`; v3 `v3_auth_key` /
+  `v3_priv_key`; SSH `password`, `private_key`, `passphrase`, `enable_password` that are set) must be entered in
+  `credentials` in the same request, else `422 secret_required`. Nothing is sent before this check.
+  `POST /api/connection-profiles/test` (unsaved profile) is unchanged: it never uses a stored secret.
+- `POST /api/ldap/test` and `/api/ldap/test-user`: a test whose `ldap` object changes `servers`, `domain`, `security`
+  or `tls_verify` must carry `bind_password`, else `422 secret_required` (`loc: ["body","ldap","bind_password"]`).
+
+### [1.8.1] Webhook channel secrets — **changed**
+`config.url` and the values of `config.headers` are write-only, like the Teams URL. Responses:
+
+```ts
+type WebhookConfigOut = {
+  url: null; url_set: boolean; url_host: string | null;   // host only
+  headers: Record<string, null>; headers_set: boolean;    // header names, never values
+  verify_tls: boolean; timeout_s: number;
+};
+```
+Requests: `url` omitted / null keeps the stored URL (required when creating); `headers` omitted / null keeps all; a
+`headers` object replaces the set of headers, where a `null` value keeps that header's stored value (a new header
+needs a value: `422`). `url_set`, `url_host`, `headers_set` are ignored on input.
+
+### [1.8.1] HTTP sensor URL — **changed**
+For a non-admin (viewer, or a viewer-role API token) every sensor `config.url` of an `http` sensor is returned with
+its secret parts replaced by `***`: the user info (`https://***@host/…`) and the value of any query / fragment
+parameter whose name looks like a credential (token, key, secret, pass, auth, sig, session, code, …) or whose value
+looks like one (16+ token characters). Admins see the full URL. Status messages and event texts of HTTP checks never
+contain these parts (for anyone).
+
+### [1.8.1] Unchanged on purpose
+CSRF checks for mutating requests without an `Origin` header (decided: no change).
+
+## [1.8.1] Important port: automatic interface sensor
+
+Fix of 1.7.0 behaviour (owner report): marking a port important did not create its interface sensor (a template
+re-apply was needed). Additive; one setting switches it off (then everything below is as in 1.8.0).
+Implementation: `netmon.ports.mark_sensor`.
+
+### [1.8.1] Settings
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` (also after an upgrade) | the manual mark of a port manages the port's `snmp_interface` sensor (below); `false` = 1.8.0 |
+
+### [1.8.1] What the mark does (switch ON)
+Only the **manual** mark acts (`PUT …/importance`); a port important by the criteria alone gets no sensor.
+
+| Change of `importance_override` | Port's interface sensor(s) |
+|---|---|
+| any → `true` (also `true` again) | none: **created**, impact `critical`; one or more: kept (never a second one), impact raised to `critical` |
+| `true` → `false` | **deleted** (every `snmp_interface` sensor of that ifIndex, also one a template created) |
+| `true` → `null` (auto) | kept when the criteria make the port important without the mark (counted criteria or `description`), else **deleted** |
+| any other (`null` ↔ `false`) | nothing |
+
+- **The created sensor** is the one the device's template defines for interfaces, as a template apply makes it:
+  type `snmp_interface`, `config {if_index, if_name}`, the entry's channel overrides, interval (the entry's or
+  `default_interval_s`), name = the port name (`switch_ports.name`, else `descr`, else `Interface <n>`), status
+  `unknown` (`paused` on a paused device), `origin` `template:<id>`. *The device's template* = the template of the
+  device's most recently created sensor with `origin` `template:<id>` that still exists and has an
+  `snmp_interfaces` entry. No such template: the `generic_snmp` interface entry, `origin` `auto`. The entry's type /
+  name filters, `oper_up_only` and `max` do not apply (the user chose the port explicitly).
+- **No SNMP is needed**: the sensor is built from the stored port inventory row. A device that is unreachable at the
+  moment still gets the sensor; it reports what it reports (down / error) like any new sensor. A port that is no
+  longer in the inventory cannot be marked (`404`, unchanged).
+- **First status and alerts** follow the rules for every new sensor (as a template apply): `unknown` until the first
+  poll; a port that is down then changes `unknown → down` and alert rules treat it as any such change (per-device
+  grouping, maintenance, dependencies and acknowledgements apply as usual).
+- **Deletion** uses the manual sensor-delete path (`DELETE /api/sensors/{id}`): history deleted, `sensor.delete`
+  audit row, the sensor dropped from its incident, WebSocket `config.changed`; an alert rule that named the sensor
+  (scope `selected`) stays and, emptied, matches nothing.
+- Serialized per device with template applies and discovery imports (no duplicate under concurrent calls).
+- Audit (when the audit feature is ON), actor = the admin who changed the mark: `sensor.create` /
+  `sensor.update` (`changes.impact`) / `sensor.delete` with `reason` **`port_marked_important`** (create, raise) or
+  **`port_mark_removed`** (delete); the `switch_port.update` row also carries `sensor_created: [null, id]` /
+  `sensors_deleted: [[ids], null]`.
+- Nothing is ever sent to the device; maintenance windows, dependencies, grouping and config-backup sensors are not
+  touched.
+
+### [1.8.1] `PUT /api/devices/{id}/ports/{if_index}/importance` — **changed** (additive)
+Request unchanged. Response: the `Port` as before plus `sensor_effect: PortSensorEffect`:
+```ts
+type PortSensorRef = { sensor_id: number; name: string };
+type PortSensorEffect = {
+  auto_sensor: boolean;            // the setting; false -> every field below empty / null
+  dry_run: boolean;                // true only from /preview
+  sensor_created: { sensor_id: number | null;   // null in a preview
+                    name: string; impact: "critical"; template_id: string;
+                    device_template: boolean } | null;   // false = generic SNMP interface sensor
+  impact_raised: (PortSensorRef & { old_impact: "warning" | "none" })[];
+  sensor_deleted: PortSensorRef[];
+  sensor_kept: PortSensorRef[];    // existing sensors that stay as they are
+};
+```
+The `Port`'s `sensor_id` / `sensor_status` already reflect the change. WebSocket `ports.updated` is also sent when
+only the sensor changed; `config.changed` for the sensor (`created` / `deleted`) or the device (impact raised).
+
+### [1.8.1] `POST /api/devices/{id}/ports/{if_index}/importance/preview` — new
+Admin. Body as the PUT (`{"important": true | false | null}`). Returns the `PortSensorEffect` the PUT would produce
+now (`dry_run: true`); nothing is written. `404` unknown device / port, `422` invalid body, `403` viewer. The Ports tab
+builds its confirmation from it ("the sensor *X* and its history will be deleted").
+
+### [1.8.1] Apply template — **changed** (additive)
+With `remove_unselected_interfaces`, an interface sensor of a port the user marked important is **not** removed (switch
+ON); the result gains `kept_important: {sensor_id, name}[]`. A re-apply never duplicates the mark's sensor (same
+identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
+
+### [1.8.1] Not done
+- No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
+  return one combined preview.
 
 ## [4] Phase 4 contract
 

@@ -108,6 +108,34 @@ export function copyableMarkdown(
   });
 }
 
+// --- [1.8.0] tables as files (Excel / CSV) -------------------------------------
+
+export type ExportFormat = 'xlsx' | 'csv';
+export const EXPORT_FORMATS: readonly ExportFormat[] = ['xlsx', 'csv'];
+const TABLE_REF = /^table\/(\d{1,19})\/(\d{1,10})$/;
+
+/** `table/<message>/<seq>`: a tool result's rows, downloadable as a file (no SPA route). */
+export function isTableRef(ref: string): boolean {
+  return TABLE_REF.test(ref);
+}
+
+/** The file of a data table, built by the server from the system's data. */
+export function tableExportHref(ref: string, format: ExportFormat): string | null {
+  const m = TABLE_REF.exec(ref);
+  return m ? `/api/assistant/tables/${m[1]}/${m[2]}?format=${format}` : null;
+}
+
+/** The file of the `index`-th Markdown table of an answer, as shown in the chat. */
+export function shownTableHref(messageId: number, index: number, format: ExportFormat): string {
+  return `/api/assistant/messages/${messageId}/tables/${index}?format=${format}`;
+}
+
+/** `attachment; filename="x.xlsx"` → `x.xlsx` (fallback when absent). */
+export function dispositionFilename(header: string | null, fallback: string): string {
+  const m = /filename="?([^";]+)"?/i.exec(header ?? '');
+  return m ? m[1] : fallback;
+}
+
 // --- SSE events → live answer -------------------------------------------------
 
 const EVENTS = new Set(['start', 'step', 'delta', 'round_end', 'notice', 'done', 'error']);

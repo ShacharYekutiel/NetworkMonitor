@@ -6,7 +6,7 @@ import type { Features } from '../api/types';
 import { FEATURE_NAMES } from '../api/types';
 import en from '../i18n/locales/en.json';
 import he from '../i18n/locales/he.json';
-import { SETTINGS_TABS } from './features';
+import { MOVED_SETTINGS, SETTINGS_TABS } from './features';
 import {
   buildDocs,
   entryAvailable,
@@ -50,7 +50,11 @@ describe('[1.3.1] settings search index', () => {
 
   it('every tab of the index is a Settings tab, and every Settings tab is indexed', () => {
     const tabs = new Set(settingsEntries().map((e) => e.tab));
-    for (const tab of tabs) expect(SETTINGS_TABS as readonly string[]).toContain(tab);
+    // [1.8.0] or a setting that moved to another page (alert grouping → notifications)
+    for (const tab of tabs)
+      expect([...SETTINGS_TABS, ...Object.keys(MOVED_SETTINGS)] as readonly string[]).toContain(
+        tab,
+      );
     for (const tab of SETTINGS_TABS) expect(tabs.has(tab), tab).toBe(true);
   });
 
@@ -71,6 +75,26 @@ describe('[1.3.1] settings search index', () => {
     expect(new Set(ids).size).toBe(ids.length);
     const eids = settingsEntries().map((e) => e.id);
     expect(new Set(eids).size).toBe(eids.length);
+  });
+
+  it('[1.8.1] the new settings are searchable in he and en', () => {
+    const enDocs = buildDocs(settingsEntries(), tEn);
+    const heDocs = buildDocs(settingsEntries(), tHe, tEn);
+    const labels = (docs: typeof enDocs, q: string) =>
+      searchSettings(docs, q).map((d) => d.entry.labelKey);
+    const cases: [string, string, string][] = [
+      // [query en, query he, label key]
+      ['slow down logins', 'האטת התחברות', 'settings.security.loginUserSlowdown'],
+      ['dropped senders', 'שולחים שנזרקו', 'ingestSettings.droppedMax'],
+      ['interface sensor', 'חיישן', 'importantPorts.autoSensor'],
+      ['active directory', 'loopback', 'settings.security.allowLoopback'],
+      ['upgrade', 'שדרוג', 'settings.security.allowLoopback'],
+    ];
+    for (const [qEn, qHe, key] of cases) {
+      expect(labels(enDocs, qEn), qEn).toContain(key);
+      expect(labels(heDocs, qHe), qHe).toContain(key);
+    }
+    expect(labels(heDocs, 'unknown senders')).toContain('ingestSettings.unknownPolicy');
   });
 
   it('"trunk", "link" and "קישור" find the trunk / link-scope settings of Traps & syslog', () => {

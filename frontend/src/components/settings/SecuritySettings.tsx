@@ -7,7 +7,7 @@ import { cardAnchor } from '../../lib/settingsIndex';
 import { parseFrameAncestors, securitySettingsErrors } from '../../lib/security';
 import { useSaveSettings } from '../features/common';
 import { ShieldCheckIcon } from '../icons';
-import { Button, Card, ErrorBox, Field, Input, Switch, Textarea } from '../ui';
+import { Button, Card, ErrorBox, Field, Input, Notice, Switch, Textarea } from '../ui';
 
 export function SecurityCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -15,6 +15,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
     loopback: settings.egress_allow_loopback ?? false,
     maxAge: String(settings.session_max_age_h ?? 168),
     ipCap: String(settings.login_ip_max_failures ?? 20),
+    userSlow: String(settings.login_user_slowdown_after ?? 5),
     ancestors: (settings.frame_ancestors ?? []).join('\n'),
   });
   const [form, setForm] = useState(init);
@@ -22,7 +23,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
   useEffect(() => setForm(init()), [settings]);
   const save = useSaveSettings();
   const err = securitySettingsErrors(form);
-  const invalid = err.maxAge || err.ipCap || err.ancestors;
+  const invalid = err.maxAge || err.ipCap || err.userSlow || err.ancestors;
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
@@ -30,6 +31,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
       egress_allow_loopback: form.loopback,
       session_max_age_h: Number(form.maxAge),
       login_ip_max_failures: Number(form.ipCap),
+      login_user_slowdown_after: Number(form.userSlow),
       frame_ancestors: parseFrameAncestors(form.ancestors).origins,
     });
   };
@@ -86,7 +88,45 @@ export function SecurityCard({ settings }: { settings: Settings }) {
               data-anchor="security-login-ip-cap"
             />
           </Field>
+          {/* [1.8.1] per user name, any address: slows down, never locks the account */}
+          <Field
+            label={t('settings.security.loginUserSlowdown')}
+            hint={hint(
+              err.userSlow,
+              t('settings.security.loginUserSlowdownHint'),
+              'settings.security.loginUserSlowdownErr',
+            )}
+          >
+            <Input
+              type="number"
+              min={0}
+              max={1000}
+              value={form.userSlow}
+              onChange={(e) => setForm((x) => ({ ...x, userSlow: e.target.value }))}
+              dir="ltr"
+              aria-invalid={err.userSlow}
+              data-anchor="security-login-user-slowdown"
+              data-testid="security-login-user-slowdown"
+            />
+          </Field>
         </div>
+        {settings.egress_allow_loopback_auto && settings.egress_allow_loopback && (
+          // [1.8.1] the upgrade turned the switch on: say why, what it also allows, and that it can go off
+          <div data-testid="loopback-auto-notice">
+            <Notice tone="warning" className="text-sm">
+              <p className="m-0 font-medium">
+                {t('settings.security.loopbackAutoTitle', {
+                  targets: settings.egress_allow_loopback_auto.targets
+                    .map((x) =>
+                      t(`settings.security.loopbackAutoTarget.${x.kind}`, { host: x.host }),
+                    )
+                    .join(', '),
+                })}
+              </p>
+              <p className="m-0 mt-1 text-ink-muted">{t('settings.security.loopbackAutoHint')}</p>
+            </Notice>
+          </div>
+        )}
         {/* prototype .swrow: the text and its hint, the switch at the end */}
         <div className="flex items-start gap-3.5 rounded-lg" data-anchor="security-allow-loopback">
           <span className="grid flex-1 gap-0.5">

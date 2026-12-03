@@ -559,16 +559,25 @@ Contract: [api.md § Alert severity](api.md#severity-alert-severity).
 
 ## [1.9.0] Upgrade and rollback (read before deploying)
 
-1.9.0 = 1.8.0 (section below) + **shared AWS connections** (phase 4, PR 4-0a): the AWS authentication of the
+1.9.0 = 1.8.1 (section below) + **shared AWS connections** (phase 4, PR 4-0a): the AWS authentication of the
 assistant moves to *Settings → AWS*, where any number of connections can be kept (one is the default), and the
 assistant can reach Bedrock through **one role hop** (`sts:AssumeRole` into another account, e.g. Roles Anywhere in
 a network account → the Bedrock account). Design: [architecture.md § 15.1](architecture.md#spec-4-0a) (release notes
 § 15.1.17); tables: data-model.md § [4] "AWS connections"; API: api.md § [4] "Shared AWS connections". The upgrade
-is from **1.8.0** (`alembic_version` `0024`); an older install goes straight to 1.9.0, which runs the earlier
-migrations first. No new feature toggle, no new container, port or host change.
+is from **1.8.1** (`alembic_version` `0030`); an older install (1.8.0 at `0024`–`0027`, or earlier) goes straight to
+1.9.0, which runs the earlier migrations first — including 1.8.1's `0028`–`0030`, so read the
+[1.8.1 section](#181-upgrade-and-rollback-security-hardening) too (setup token, egress filter, unknown senders). No new
+feature toggle, no new container, port or host change.
+
+**Migration number (provisional).** The AWS connections migration is `0033_phase4_aws_connections` in this build. The
+number is **provisional**: `0031` / `0032` are held by other lines that are not merged yet, and the final number is
+assigned when 1.9.0 is merged into `main`. Where this section says `0033`, read the number of the
+`*_phase4_aws_connections.py` file in the image you deploy (`ls backend/netmon/migrations/versions` in the release, or
+`alembic_version` after the upgrade).
 
 **What changes on upgrade.** Nothing to do before deploying. The gitops deploy takes its
-`pre-deploy-<rev>-<ts>.dump` first, as always. At the first start 1.9.0 runs migration `0025_phase4_aws_connections`:
+`pre-deploy-<rev>-<ts>.dump` first, as always. At the first start 1.9.0 runs migration `0033_phase4_aws_connections`
+(provisional number, see above):
 
 - it creates the table `aws_connections`; when the assistant settings hold any AWS authentication (Roles Anywhere
   ARNs or certificate, a pending CSR, an access key, or the default chain), it adds the connection **"Default"**
@@ -595,49 +604,55 @@ secrets too.
 
 Network: nothing new while the assistant uses a connection directly. A role hop needs `sts.<region>.amazonaws.com`
 (through the proxy, or an interface VPC endpoint entered as endpoint override `(sts, <region>)` of the connection).
+Every AWS request (Bedrock, STS, Roles Anywhere) goes through the egress filter of 1.4.1 / 1.8.1 at connection
+time, as the SMTP / AD / SIEM / Telegram targets of 1.8.1 do: interface VPC endpoints on private addresses keep
+working; link-local / cloud-metadata targets are refused (loopback is not an allowed endpoint outside the test lab).
+In 1.8.x the assistant's Bedrock endpoint was checked only when it was saved and tested.
 
-**Verify** after the deploy: `sudo ./ops/status.sh` (1.9.0, healthy; `alembic_version` `0025`); *Settings → AWS*
+**Verify** after the deploy: `sudo ./ops/status.sh` (1.9.0, healthy; `alembic_version` `0033` — the provisional number, see above); *Settings → AWS*
 lists "Default" (Default tag, used by the assistant); its *Test* is green (`identity` may warn `sts_unreachable` when
 STS is not reachable — harmless while nothing uses a hop); the assistant answers a question.
 
-**Rollback to 1.8.0.** Revert only `release.env` as for the earlier releases. 1.8.0 starts on the migrated database
-without migrating (one WARNING "The database is at migration 0025, which this version does not know … Starting
-without migrating") and reads the assistant's **old authentication keys**:
+**Rollback to 1.8.1.** Revert only `release.env` as for the earlier releases. 1.8.1 starts on the migrated database
+without migrating (one WARNING "The database is at migration 0033, which this version does not know … Starting
+without migrating") and reads the assistant's **old authentication keys** (1.8.1 reads them exactly as 1.8.0 did):
 
 - while the assistant uses **"Default" directly**, every change made in 1.9.0 to "Default" (keys, certificate, CSR,
   proxy, Roles Anywhere endpoint, region) was written to those keys in the same transaction (the legacy mirror), so
-  1.8.0's assistant works with the current setup;
-- once the assistant was moved to **another connection or to a role hop**, the mirror stops and 1.8.0 finds the
+  1.8.1's assistant works with the current setup;
+- once the assistant was moved to **another connection or to a role hop**, the mirror stops and 1.8.1 finds the
   **last mirrored state** — the old setup (e.g. Roles Anywhere in the Bedrock account), which works only as long as
   those AWS resources still exist (do not remove the old trust anchor / profile / role while a rollback may be
-  needed — architecture § 15.1.9, step 7). The other connections are invisible to 1.8.0;
+  needed — architecture § 15.1.9, step 7). The other connections are invisible to 1.8.1;
 - alerts, polling and everything else are not affected by any of this.
 
-As with every rollback onto a newer schema, 1.8.0 skips its start-up secrets synchronisation ([1.4.2]) while the
-database is at `0025`, and `netmon secrets` of 1.8.0 refuses ("this version does not know" the revision). Deploying
-1.9.0 again later continues on the same data.
+As with every rollback onto a newer schema, 1.8.1 skips its start-up secrets synchronisation ([1.4.2]) while the
+database is at `0033`, and `netmon secrets` of 1.8.1 refuses ("this version does not know" the revision). Nothing of
+1.8.1's own state is touched by 1.9.0 (its secrets stay encrypted only, its settings rows keep their values), so the
+1.8.1 behaviour after the rollback is the one described in its section below. Deploying 1.9.0 again later continues
+on the same data.
 
 Removing the 1.9.0 schema is optional and only possible **with the 1.9.0 image**, app stopped, **before** the revert:
 ```bash
 cd /opt/netmon/deploy/production
 sudo systemctl stop netmon-gitops.timer
 sudo docker compose --env-file release.env stop netmon
-sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0024
+sudo docker compose --env-file release.env run --rm --no-deps netmon migrate --to 0030
 # merge the revert of "Deploy v1.9.0 to production", then:
-sudo systemctl start netmon-gitops.timer                    # deploys 1.8.0
+sudo systemctl start netmon-gitops.timer                    # deploys 1.8.1
 ```
-`--to 0024` removes `connection_id` / `access` from the assistant settings and drops `aws_connections`; the old keys
-(the mirror) stay, so 1.8.0's assistant works as described above and the schema is exactly the 1.8.0 schema. It is
+`--to 0030` removes `connection_id` / `access` from the assistant settings and drops `aws_connections`; the old keys
+(the mirror) stay, so 1.8.1's assistant works as described above and the schema is exactly the 1.8.1 schema. It is
 **refused** while a connection other than the migrated "Default" exists or the assistant uses another connection or a
 hop ("P4-1 downgrade refused …"): move the assistant back to "Default" / *Use the connection directly* and delete the
 other connections first, or set `NETMON_FORCE_DOWNGRADE=1` (`-e NETMON_FORCE_DOWNGRADE=1` on the `run`) to drop them
-anyway — the assistant then has the last mirrored setup. Going further back is the 1.8.0 rollback below, done with the
-1.9.0 image (`--to 0022` passes through `0024`). To go back to the pre-upgrade data instead, restore the
+anyway — the assistant then has the last mirrored setup. Going further back is the 1.8.1 / 1.8.0 rollback below, done
+with the 1.9.0 image (`--to 0024` passes through `0030`). To go back to the pre-upgrade data instead, restore the
 `pre-deploy-<rev>-<ts>.dump` with `ops/restore.sh`.
 
 **Owner acceptance on real AWS** (cannot be verified in CI or the E2E lab, which use the STS / Roles Anywhere /
 Bedrock mocks; full text: architecture § 15.1.12). Layout: Roles Anywhere in the network account → `sts:AssumeRole`
-into the Bedrock account, reached from the 1.8.0 layout (Roles Anywhere in the Bedrock account) without downtime.
+into the Bedrock account, reached from the 1.8.x layout (Roles Anywhere in the Bedrock account) without downtime.
 
 | # | Check | Pass when |
 |---|---|---|
@@ -649,7 +664,42 @@ into the Bedrock account, reached from the 1.8.0 layout (Roles Anywhere in the B
 | A6 | Negative (restore after each): remove `sts:SetSourceIdentity` from the Bedrock role trust policy; a wrong ExternalId; remove `sts:AssumeRole` from the base role's permissions | the Test fails at `hop` each time, with the hints `set_source_identity`; `external_id` / `trust_policy`; `caller_policy` and the concrete ARNs |
 | A7 | Record the working policies | the Bedrock role trust policy has **no** `sts:TagSession` and the hop works; `aws:SourceIdentity` equals `CN=<certificate CN>` |
 | A8 | *Set as default* "Network account"; after some days delete "Default" | the assistant is unaffected |
-| A9 | (optional, after A8, before removing the old AWS resources) container rollback drill to 1.8.0 on a test machine with a copy of the database | 1.8.0 starts and its assistant answers with the old Bedrock-account setup |
+| A9 | (optional, after A8, before removing the old AWS resources) container rollback drill to 1.8.1 on a test machine with a copy of the database | 1.8.1 starts and its assistant answers with the old Bedrock-account setup |
+
+## [1.8.1] Upgrade and rollback (security hardening)
+
+Full list of behaviour changes, defaults and off switches: [release-notes-1.8.1-security.md](release-notes-1.8.1-security.md).
+
+- **Migration `0028`** (no schema change, seconds): an existing installation keeps storing syslog / traps from unknown
+  sources; *Allow targets on this server (loopback)* is turned on when the SMTP server, an AD server or a SIEM target
+  is on this server (logged); the plaintext copies of encrypted secrets are removed.
+- **Deploy.** As usual (the pre-deploy dump is taken because the app image changes). No new environment variable is
+  needed in `compose.yaml`: the defaults apply (`NETMON_MAX_BODY_BYTES` 2 MiB; the setup token only matters before the
+  first administrator exists: [First administrator](#first-administrator-setup-token-181)).
+- **Verify.** `sudo ./ops/status.sh` (1.8.1, healthy); in `docker compose logs netmon` no "blocked by the egress
+  filter" warning, or only for targets you expect; *Send test email*, the AD test and the SIEM test once.
+- **Rollback to 1.8.0: fully reversible** by reverting `release.env` only. 1.8.0 starts on the 0028 database without
+  migrating and reads the encrypted secrets and the settings rows as 1.8.1 left them (stored unknown-source policy,
+  loopback setting). A rollback further back than 1.4.2 needs `netmon secrets restore-plaintext` first.
+
+### First administrator (setup token) [1.8.1]
+
+An existing server is not affected (its administrator exists; no token is created). On a **new** server the setup page at `https://<fqdn>/` asks for a one-time setup token until the first
+administrator exists. The app creates it at startup, prints it once in its log and stores it in `/data/setup-token`
+in the `netmon-data` volume (owner-only, deleted after the setup). `bootstrap.sh` prints these commands at the end:
+
+```bash
+cd /opt/netmon/deploy/production
+sudo docker compose --env-file release.env exec netmon cat /data/setup-token
+# or: the log line "Initial setup is waiting for its first administrator"
+sudo docker compose --env-file release.env logs netmon | grep 'setup token'
+```
+
+Automated (unattended) server builds preset it instead: `NETMON_SETUP_TOKEN=<value>` (letters, digits and
+`. _ ~ + / = -`, at most 256 characters, e.g. from `openssl rand -hex 24`) in `/etc/netmon-gitops/app.env` before the
+first deploy (`bootstrap.sh` keeps an existing `app.env`); a preset token is neither printed nor written to the file.
+The script that creates the administrator sends it as `setup_token` in `POST /api/setup` (api.md § [1.8.1]). Remove
+the line once the administrator exists. `NETMON_SETUP_TOKEN_REQUIRED=0` turns the protection off (not recommended).
 
 ## [1.8.0] Upgrade and rollback (read before deploying)
 
@@ -692,6 +742,18 @@ defaults:
 - "Same event, same channel → once" across rules (a global and a sensor rule on one channel) is now decided from the
   stored alert state, so it also holds when the second rule's message falls due after a restart (1.7.0 could send it
   twice then).
+- **Configuration backup: alert on the first failure.** `config_backup_fail_threshold` now defaults to **1** (was 2).
+  An upgraded install that never saved the setting now raises the `backup_failed` condition (and alerts) on the
+  first failed attempt; an install that saved a value keeps it. Settings → Configuration backup.
+- **Configuration backup: one report per run** (`config_backup_run_report`, ON by default, also after an upgrade).
+  The failures of a scheduled backup pass (or of a manual run over several devices) are announced in one message per
+  rule and channel ("Configuration backup failed on 7 of 120 devices", grouped by reason) when the run ends, instead
+  of one message per device; the recoveries of a later run likewise ("backup is OK again on N devices"). A run's
+  report waits at most until the later of its last device's due time and the queue time, plus one backup timeout
+  and 5 minutes. Turn the setting off for the 1.7.0 behaviour (one message per device). Migration `0027` (table
+  `config_backup_runs`, `alert_state.backup_run_id`); its downgrade sends held notifications one by one.
+- **Notification send log** (migration `0026`): every delivery attempt and every decision not to send is logged
+  (Notifications → Send log, admins); kept 30 days (`notification_log_retention_days`).
 
 Nothing in 1.8.0 talks to a monitored device. The UI preferences of 1.7.0 stay in the account; 1.8.0 adds none (its
 new tables remember column order and widths in the account like every other table).
@@ -913,7 +975,9 @@ afterwards in a separate one-line PR ("The database image change after 1.5.1" be
   `Runtime.start`). The running app does the same after a database restart: the lock watchdog
   (`Runtime.check_lock`, every 30 s) re-acquires the single-instance lock on the restarted server and then runs the
   same check, so a recreated `db` container on a newer image needs no app restart. With the unchanged image there is
-  nothing to update.
+  nothing to update. Another client (psql, a backup) connected during the few seconds of that update can get
+  `FATAL: extension "timescaledb" version mismatch` once and should simply reconnect; the app itself discards its
+  pooled connections around the update and checks each one before use (`pool_pre_ping`).
 - **Fixed ops scripts**, installed on the server by this deploy (`install_ops` in `ops/sync.sh` runs after the deploy
   is healthy; the timer runs the installed copies):
   - `ops/sync.sh` refuses a `deploy/production` change whose db image cannot load the extension version in the

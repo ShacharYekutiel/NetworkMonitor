@@ -19,7 +19,14 @@ export const PREF_KEYS = [
   'ports.columns',
   'assistant.chat_model',
 ] as const;
-export type PrefKey = (typeof PREF_KEYS)[number] | `table.${string}`;
+/** [1.8.0] Keys born in the account (no value was ever kept in the browser, nothing to adopt). */
+export const ACCOUNT_ONLY_PREF_KEYS = [
+  'notification_log.view',
+  'notifications.tab',
+  'report.button', // [1.8.1] the floating report button is shown (true)
+] as const;
+export type PrefKey =
+  (typeof PREF_KEYS)[number] | (typeof ACCOUNT_ONLY_PREF_KEYS)[number] | `table.${string}`;
 
 export const tablePrefKey = (tableId: string): PrefKey => `table.${tableId}`;
 
@@ -67,6 +74,134 @@ export function markAdopted(
   } catch {
     return false;
   }
+}
+
+// --- [1.7.0] one adoption per browser ----------------------------------------------------------
+//
+// The values a browser stored before account preferences existed ("legacy" keys) belong to whoever
+// used that browser then. They are offered to ONE account only: the first that signs in after the
+// upgrade ("owner", remembered under ADOPTION_OWNER_KEY). Each key is removed from the browser once
+// the owner's account has a value for it (adopted, or already set). No other account ever reads
+// them, and no value cached while signed in (the theme paint hint) is a legacy key.
+
+/** The account that adopts this browser's legacy values: `{"user": <id>}`. */
+export const ADOPTION_OWNER_KEY = 'netmon.prefs.adoption';
+const ADOPTED_PREFIX = 'netmon.prefs.adopted.';
+
+type ListStore = Store & { readonly length?: number; key?: (i: number) => string | null };
+
+/**
+ * The adoption owner of this browser, or null when no account signed in since the upgrade.
+ * Browsers of release 1.6.0 kept a per-user marker (`netmon.prefs.adopted.<id>`) instead: the
+ * adoption already happened there, so the (lowest) user with a marker is the owner.
+ */
+export function adoptionOwner(storage: ListStore | null = safeLocalStorage()): number | null {
+  if (!storage) return null;
+  try {
+    const v: unknown = JSON.parse(storage.getItem(ADOPTION_OWNER_KEY) ?? 'null');
+    const id = (v as { user?: unknown } | null)?.user;
+    if (Number.isInteger(id)) return id as number;
+    const ids: number[] = [];
+    for (let i = 0; i < (storage.length ?? 0); i++) {
+      const k = storage.key?.(i);
+      if (k?.startsWith(ADOPTED_PREFIX)) {
+        const n = Number(k.slice(ADOPTED_PREFIX.length));
+        if (Number.isInteger(n) && n > 0) ids.push(n);
+      }
+    }
+    if (!ids.length) return null;
+    const owner = Math.min(...ids);
+    storage.setItem(ADOPTION_OWNER_KEY, JSON.stringify({ user: owner }));
+    return owner;
+  } catch {
+    return null;
+  }
+}
+
+/** May `userId` read this browser's legacy values (owner, or nobody claimed them yet)? */
+export function mayAdopt(userId: number, storage: ListStore | null = safeLocalStorage()): boolean {
+  const owner = adoptionOwner(storage);
+  return owner === null || owner === userId;
+}
+
+/**
+ * Claims the legacy values for `userId` when nobody did yet. True when `userId` is the owner.
+ * Without storage nothing can be remembered, so nothing is adopted.
+ */
+export function claimAdoption(
+  userId: number,
+  storage: ListStore | null = safeLocalStorage(),
+): boolean {
+  if (!storage) return false;
+  const owner = adoptionOwner(storage);
+  if (owner !== null) return owner === userId;
+  try {
+    storage.setItem(ADOPTION_OWNER_KEY, JSON.stringify({ user: userId }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The theme as releases before account preferences stored it (a legacy key). */
+export const LEGACY_THEME_KEY = 'netmon.theme';
+/**
+ * [1.7.0] The last theme shown, kept only to paint the first frame (index.html) before
+ * /api/auth/me answers. Never adopted into an account; removed at logout.
+ */
+export const THEME_HINT_KEY = 'netmon.theme.hint';
+
+/** The localStorage keys that held `key` before account preferences (removed once adopted). */
+export function legacyStorageKeys(key: string, userId: number): string[] {
+  if (key.startsWith('table.')) return [`netmon.${key}`];
+  if (key.startsWith('topology.')) return [`netmon.${key}`];
+  switch (key) {
+    case 'theme':
+      return [LEGACY_THEME_KEY];
+    case 'logs.live':
+      return ['netmon.logs.live'];
+    case 'sensor.history_range':
+      return ['netmon.historyRange'];
+    case 'menu.pinned':
+      return ['netmon.menu.pinned'];
+    case 'menu.tab':
+      return ['netmon.menu.tab'];
+    case 'tree.expanded':
+      return ['netmon.treeExpanded'];
+    case 'ports.columns':
+      return ['netmon.ports.columns', 'netmon.ports.columns.known'];
+    case 'assistant.chat_model':
+      return [`nm.assistant.chatModel.${userId}`];
+    default:
+      return [];
+  }
+}
+
+export function removeLegacy(
+  key: string,
+  userId: number,
+  storage: Store | null = safeLocalStorage(),
+) {
+  for (const k of legacyStorageKeys(key, userId))
+    try {
+      storage?.removeItem(k);
+    } catch {
+      /* storage blocked */
+    }
+}
+
+/**
+ * [1.7.0] Signed out (logout or an expired session): the values this browser cached for the
+ * account that was signed in go, so the login page (and the next account) start from the
+ * system defaults. Today that is the theme: the paint hint and its legacy key.
+ */
+export function clearSignedInCache(storage: Store | null = safeLocalStorage()) {
+  for (const k of [THEME_HINT_KEY, LEGACY_THEME_KEY])
+    try {
+      storage?.removeItem(k);
+    } catch {
+      /* storage blocked */
+    }
 }
 
 /** A JSON value from localStorage (undefined when absent or malformed). */

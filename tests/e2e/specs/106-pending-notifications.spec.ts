@@ -161,7 +161,7 @@ test('36 events page: "Held notifications" lists only notification_held; the hol
 
 test('37+38 "Record held notifications" off: no held events, the indicator still shows; send times identical on / off', async ({ page }) => {
   test.setTimeout(150_000);
-  await loginViaApi(page, undefined, '/settings?tab=alerts');
+  await loginViaApi(page, undefined, '/notifications?tab=grouping');
   const card = page.getByTestId('alert-grouping-settings');
   await card.getByTestId('alert-hold-events').getByRole('checkbox').uncheck();
   await card.getByTestId('alert-grouping-save').click();

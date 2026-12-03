@@ -1,7 +1,16 @@
 // [prefs] pure helpers: adoption marker, value normalizers, table / port-column values.
 import { describe, expect, it } from 'vitest';
 import {
+  ADOPTION_OWNER_KEY,
   adoptedKey,
+  adoptionOwner,
+  claimAdoption,
+  clearSignedInCache,
+  legacyStorageKeys,
+  mayAdopt,
+  PREF_KEYS,
+  removeLegacy,
+  THEME_HINT_KEY,
   asEnum,
   asId,
   asModelId,
@@ -98,5 +107,63 @@ describe('[prefs] normalizers', () => {
     s.setItem(COLUMNS_KEY, JSON.stringify(['status', 'vlan']));
     s.setItem(COLUMNS_KNOWN_KEY, JSON.stringify(PORT_COLUMNS));
     expect(legacyPortColumns(s)).toEqual({ shown: ['status', 'vlan'], known: PORT_COLUMNS });
+  });
+});
+
+describe('[1.7.0] one adoption per browser', () => {
+  function listStore(init: Record<string, string> = {}) {
+    const m = new Map(Object.entries(init));
+    return {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+      get length() {
+        return m.size;
+      },
+      key: (i: number) => [...m.keys()][i] ?? null,
+      has: (k: string) => m.has(k),
+    };
+  }
+
+  it('the first account claims; nobody else may adopt', () => {
+    const s = listStore();
+    expect(adoptionOwner(s)).toBeNull();
+    expect(mayAdopt(5, s)).toBe(true);
+    expect(claimAdoption(5, s)).toBe(true);
+    expect(claimAdoption(5, s)).toBe(true);
+    expect(claimAdoption(6, s)).toBe(false);
+    expect(mayAdopt(6, s)).toBe(false);
+    expect(s.getItem(ADOPTION_OWNER_KEY)).toBe('{"user":5}');
+    expect(claimAdoption(5, null)).toBe(false);
+  });
+
+  it('a 1.6.0 browser (per-user markers): the lowest marked user is the owner', () => {
+    const s = listStore({ [adoptedKey(9)]: '[]', [adoptedKey(4)]: '["theme"]', other: 'x' });
+    expect(adoptionOwner(s)).toBe(4);
+    expect(mayAdopt(9, s)).toBe(false);
+    expect(s.getItem(ADOPTION_OWNER_KEY)).toBe('{"user":4}');
+  });
+
+  it('legacy keys of every preference, removed after the adoption', () => {
+    expect(legacyStorageKeys('theme', 1)).toEqual(['netmon.theme']);
+    expect(legacyStorageKeys('table.ports', 1)).toEqual(['netmon.table.ports']);
+    expect(legacyStorageKeys('topology.stale', 1)).toEqual(['netmon.topology.stale']);
+    expect(legacyStorageKeys('ports.columns', 1)).toEqual([
+      'netmon.ports.columns',
+      'netmon.ports.columns.known',
+    ]);
+    expect(legacyStorageKeys('assistant.chat_model', 3)).toEqual(['nm.assistant.chatModel.3']);
+    for (const k of PREF_KEYS) expect(legacyStorageKeys(k, 1).length, k).toBeGreaterThan(0);
+    const s = listStore({ 'netmon.ports.columns': '[]', 'netmon.ports.columns.known': '[]' });
+    removeLegacy('ports.columns', 1, s);
+    expect(s.length).toBe(0);
+  });
+
+  it('signed out: the theme hint and the legacy theme are cleared', () => {
+    const s = listStore({ [THEME_HINT_KEY]: 'light', 'netmon.theme': 'dark', keep: '1' });
+    clearSignedInCache(s);
+    expect(s.has(THEME_HINT_KEY)).toBe(false);
+    expect(s.has('netmon.theme')).toBe(false);
+    expect(s.has('keep')).toBe(true);
   });
 });

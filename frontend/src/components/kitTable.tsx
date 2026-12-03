@@ -197,6 +197,7 @@ export function ColumnHeader({
   label,
   children,
   className,
+  ariaSort,
 }: {
   layout: ColumnLayout;
   col: ColumnSpec;
@@ -204,6 +205,7 @@ export function ColumnHeader({
   label: string;
   children?: ReactNode;
   className?: string;
+  ariaSort?: 'ascending' | 'descending' | 'none';
 }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLTableCellElement>(null);
@@ -320,6 +322,7 @@ export function ColumnHeader({
       scope="col"
       // the visible name only (not the resize handle's label)
       aria-label={label}
+      aria-sort={ariaSort}
       data-col={col.id}
       data-col-movable={movable || undefined}
       data-drop={dropHere}
@@ -495,6 +498,10 @@ export type DataColumn<R> = ColumnSpec & {
   dir?: 'auto' | 'ltr' | 'rtl';
   /** numbers: header and cells at the end edge */
   numeric?: boolean;
+  /** header content in place of the label (e.g. a sort button; the label stays its name) */
+  head?: ReactNode;
+  /** a sortable column: its current order (`aria-sort` of the header) */
+  sort?: 'ascending' | 'descending' | 'none';
 };
 
 const DT_TH =
@@ -673,7 +680,10 @@ function DataTableBody<R>({
                 col={c}
                 label={c.label}
                 className={cx(DT_TH, c.numeric && 'text-end')}
-              />
+                ariaSort={c.sort}
+              >
+                {c.head}
+              </ColumnHeader>
             ),
           )}
         </tr>

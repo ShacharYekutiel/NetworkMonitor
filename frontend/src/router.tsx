@@ -1,8 +1,8 @@
-import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import { Layout } from './components/Layout';
-import { Button, ErrorBox, Loading } from './components/ui';
+import { Button, ErrorBox, Loading, buttonClass } from './components/ui';
 import { useAuth } from './hooks/auth';
 import { AccountPage } from './pages/AccountPage';
 import { DashboardPage } from './pages/Dashboard';
@@ -37,10 +37,22 @@ import { DigestPage } from './pages/DigestPage';
 import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
 import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
 
+/** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
+function Forbidden() {
+  const { t } = useTranslation();
+  return (
+    <div className="grid justify-items-start gap-4" data-testid="forbidden">
+      <ErrorBox error={new Error(t('errors.forbidden'))} />
+      <Link to="/" className={buttonClass('primary')} data-testid="forbidden-home">
+        {t('errors.backToDashboard')}
+      </Link>
+    </div>
+  );
+}
+
 function AdminOnly({ children }: { children: ReactNode }) {
   const { isAdmin } = useAuth();
-  const { t } = useTranslation();
-  if (!isAdmin) return <ErrorBox error={new Error(t('errors.forbidden'))} />;
+  if (!isAdmin) return <Forbidden />;
   return <>{children}</>;
 }
 
@@ -50,7 +62,7 @@ function NotFound() {
 }
 
 export function AppRoutes() {
-  const { state, bootError, retry } = useAuth();
+  const { state, bootError, retry, loggedOut } = useAuth();
   const location = useLocation();
   const { t } = useTranslation();
 
@@ -81,7 +93,13 @@ export function AppRoutes() {
         <Route
           path="*"
           element={
-            <Navigate to="/login" replace state={{ from: location.pathname + location.search }} />
+            // [1.7.0] after a logout the next account starts on the dashboard, not on the page
+            // the previous one was on; an expired session returns to where it was
+            <Navigate
+              to="/login"
+              replace
+              state={loggedOut ? null : { from: location.pathname + location.search }}
+            />
           }
         />
       </Routes>

@@ -801,17 +801,50 @@ class ScanRunner:
         self, channel_ids: list[int], payload: dict[str, Any], cfg: dict[str, Any]
     ) -> None:
         from netmon.alerts.engine import send_to_channel
+        from netmon.services import notification_log as nlog_svc
 
         async with self.rt.sessionmaker() as session:
-            channels = (
+            all_channels = (
                 await session.execute(
                     text(
-                        "SELECT id, name, type, config FROM notification_channels "
-                        "WHERE id = ANY(:ids) AND enabled ORDER BY id"
+                        "SELECT id, name, type, config, enabled FROM notification_channels "
+                        "WHERE id = ANY(:ids) ORDER BY id"
                     ),
                     {"ids": channel_ids},
                 )
             ).all()
+        channels = [c for c in all_channels if c.enabled]
+        hosts = payload.get("hosts") or []
+        detail = {"scan_id": payload.get("scan_id"), "host_count": len(hosts)}
+        now = self.rt.clock.now()
+        # [notif-log] one row per target channel
+        entries = [
+            nlog_svc.Entry(
+                time=now,
+                outcome="skipped",
+                stage="discovery",
+                reason="channel_disabled",
+                channel_id=int(c.id),
+                channel_name=c.name,
+                channel_type=c.type,
+                detail=detail,
+            )
+            for c in all_channels
+            if not c.enabled
+        ]
+        known = {int(c.id) for c in all_channels}
+        entries += [
+            nlog_svc.Entry(
+                time=now,
+                outcome="skipped",
+                stage="discovery",
+                reason="channel_deleted",
+                channel_id=int(cid),
+                detail=detail,
+            )
+            for cid in sorted(set(channel_ids))
+            if int(cid) not in known
+        ]
         sender = self.rt.alerts.sender if self.rt.alerts is not None else send_to_channel
         for ch in channels:
             channel = {
@@ -820,11 +853,31 @@ class ScanRunner:
                 "type": ch.type,
                 "config": secretbox.open_channel(ch.type, ch.id, ch.config),  # [1.4.2]
             }
-            try:
-                await sender(channel, payload, cfg["smtp"], cfg["default_language"])
-            except Exception as exc:  # noqa: BLE001
+            started = self.rt.clock.now()
+            att = await nlog_svc.attempt(
+                sender, channel, payload, cfg["smtp"], cfg["default_language"]
+            )
+            entries.append(
+                nlog_svc.Entry(
+                    time=started,
+                    stage="discovery",
+                    **nlog_svc.channel_ref(channel),
+                    **att.fields(nlog_svc.channel_secrets(channel["config"], cfg["smtp"])),
+                    detail=detail,
+                )
+            )
+            if not att.ok:
+                exc = att.exc
                 log.warning("Discovery notification via %s failed: %s", ch.name, exc)
-                await events_svc.write_notification_event(self.rt, f"{ch.name}: {exc}"[:1000])
+                await events_svc.write_notification_event(
+                    self.rt,
+                    nlog_svc.failure_event_text(
+                        ch.name,
+                        str(exc) or type(exc).__name__,
+                        nlog_svc.channel_secrets(channel["config"], cfg["smtp"]),
+                    ),
+                )
+        await nlog_svc.log_entries(self.rt, entries)
 
     async def _write_discovery_event(self, message: str) -> int | None:
         try:

@@ -5,12 +5,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router';
 import type { ReactNode } from 'react';
+import type { User } from '../api/types';
 import i18n from '../i18n';
 import { ToastProvider } from '../components/toast';
-import { adoptedKey, asBool, readJson, writeJson } from '../lib/prefs';
+import { ADOPTION_OWNER_KEY, adoptedKey, asBool, readJson, writeJson } from '../lib/prefs';
 import { AuthProvider, useAuth } from './auth';
 import { useAccountPref, useLogsLive } from './prefs';
-import { THEME_KEY, ThemeProvider, useTheme } from './theme';
+import { THEME_HINT_KEY, THEME_KEY, ThemeProvider, useTheme } from './theme';
 
 type Call = { method: string; body: unknown };
 
@@ -46,6 +47,7 @@ function stub() {
           headers: { 'Content-Type': 'application/json' },
         });
       if (url.startsWith('/api/setup/status')) return json(200, { setup_required: false });
+      if (url.startsWith('/api/auth/logout')) return new Response(null, { status: 204 });
       if (url.startsWith('/api/auth/me')) {
         calls.push({ method, body });
         if (method === 'PATCH') {
@@ -156,8 +158,9 @@ describe('[prefs] useAccountPref', () => {
     expect(text('stale')).toBe('false');
     expect(text('live')).toBe('true');
     await waitFor(() => expect(text('theme')).toBe('dark'));
-    // the theme is kept as this browser's render hint
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
+    // the theme is kept as this browser's render hint ([1.7.0] its own key, not the legacy one)
+    expect(localStorage.getItem(THEME_HINT_KEY)).toBe('dark');
+    expect(localStorage.getItem(THEME_KEY)).toBeNull();
   });
 
   it('updates at once and coalesces quick changes into one PATCH', async () => {
@@ -226,6 +229,10 @@ describe('[prefs] useAccountPref', () => {
     expect(patches()).toHaveLength(1);
     const marked = JSON.parse(localStorage.getItem(adoptedKey(7)) ?? '[]') as string[];
     expect(marked).toEqual(expect.arrayContaining(['topology.stale', 'logs.live', 'theme']));
+    // [1.7.0] adopted: the old browser values are gone, this browser's adoption belongs to user 7
+    expect(localStorage.getItem('netmon.topology.stale')).toBeNull();
+    expect(localStorage.getItem('netmon.logs.live')).toBeNull();
+    expect(readJson(ADOPTION_OWNER_KEY)).toEqual({ user: 7 });
     view.unmount();
 
     // the account loses the key (e.g. reset elsewhere): the browser value is not read again
@@ -313,13 +320,104 @@ describe('[prefs] useAccountPref', () => {
     expect(JSON.parse(localStorage.getItem(adoptedKey(7)) ?? '[]')).toContain('topology.stale');
   });
 
-  it('adoption is per account: another user of this browser adopts its own copy', async () => {
+  it('[1.7.0] adoption happens once per browser: another user never inherits the old values', async () => {
     localStorage.setItem('netmon.topology.traffic', 'true');
-    localStorage.setItem(adoptedKey(7), JSON.stringify(['topology.traffic']));
+    // a 1.6.0 browser: user 7 already went through the adoption (per-user marker only)
+    localStorage.setItem(adoptedKey(7), JSON.stringify(['topology.stale']));
     userId = 8;
     await mount();
-    expect(text('traffic')).toBe('true');
-    await waitFor(() => expect(account).toEqual({ 'topology.traffic': true }));
+    expect(text('traffic')).toBe('false');
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches()).toEqual([]);
+    expect(account).toEqual({});
+    expect(readJson(ADOPTION_OWNER_KEY)).toEqual({ user: 7 });
+  });
+
+  it('[1.7.0] the first account after the upgrade claims the old values; the next one gets none', async () => {
+    localStorage.setItem('netmon.topology.traffic', 'true');
+    localStorage.setItem(THEME_KEY, 'dark');
+    account = { 'topology.traffic': false }; // user 7 has its own value: nothing to adopt there
+    const view = await mount();
+    expect(text('traffic')).toBe('false');
+    await waitFor(() => expect(account.theme).toBe('dark'));
+    expect(localStorage.getItem('netmon.topology.traffic')).toBeNull(); // removed all the same
+    view.unmount();
+    userId = 8;
+    account = {};
+    calls = [];
+    localStorage.setItem('netmon.topology.traffic', 'true'); // even if it came back somehow
+    await mount();
+    expect(text('traffic')).toBe('false');
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches()).toEqual([]);
+  });
+
+  it("[1.7.0] owner defect: the previous user's theme never reaches a new account (logout, login)", async () => {
+    account = { theme: 'light' };
+    function Switch() {
+      const { logout, signedIn, user } = useAuth();
+      return (
+        <>
+          <span data-testid="who">{user ? user.id : 'none'}</span>
+          <button onClick={() => void logout()}>logout</button>
+          <button
+            onClick={() => {
+              userId = 8;
+              account = {};
+              signedIn(me().user as User);
+            }}
+          >
+            login8
+          </button>
+        </>
+      );
+    }
+    // every render of the pair (account, theme shown): checked as a whole, not at one moment
+    const seen: string[] = [];
+    function Record() {
+      const { user } = useAuth();
+      const { choice } = useTheme();
+      seen.push(`${user ? user.id : 'none'}:${choice}`);
+      return null;
+    }
+    render(
+      wrap(
+        <>
+          <Probe />
+          <Switch />
+          <Record />
+        </>,
+      ),
+    );
+    await waitFor(() => expect(text('theme')).toBe('light'));
+    expect(localStorage.getItem(THEME_HINT_KEY)).toBe('light'); // the paint hint
+    fireEvent.click(screen.getByText('logout'));
+    await waitFor(() => expect(text('who')).toBe('none'));
+    // signed out: the cache is gone and the login page shows the system theme - from the very
+    // first render without the account on (never 'none:light', not even for one render)
+    expect(localStorage.getItem(THEME_HINT_KEY)).toBeNull();
+    expect(localStorage.getItem(THEME_KEY)).toBeNull();
+    expect(text('theme')).toBe('system');
+    const after = seen.slice(seen.indexOf('7:light'));
+    const signedOut = after.filter((x) => x.startsWith('none:'));
+    expect(signedOut.length).toBeGreaterThan(0);
+    expect(signedOut.filter((x) => x !== 'none:system')).toEqual([]);
+    calls = [];
+    fireEvent.click(screen.getByText('login8'));
+    await waitFor(() => expect(text('who')).toBe('8'));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches()).toEqual([]);
+    expect(account).toEqual({});
+    expect(text('theme')).toBe('system');
+  });
+
+  it('[1.7.0] the paint hint alone (no legacy value) is never adopted, even by the owner', async () => {
+    localStorage.setItem(THEME_HINT_KEY, 'dark');
+    await mount();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(patches()).toEqual([]);
+    expect(account).toEqual({});
+    expect(text('theme')).toBe('system');
   });
 
   it('adopts the theme hint into an account without a theme; the account theme wins', async () => {
@@ -331,12 +429,13 @@ describe('[prefs] useAccountPref', () => {
     expect(text('theme')).toBe('dark');
     await waitFor(() => expect(account.theme).toBe('dark'));
     view.unmount();
+    expect(localStorage.getItem(THEME_KEY)).toBeNull(); // adopted: the legacy key is gone
     // another browser: its hint says light, the account says dark
     localStorage.clear();
-    localStorage.setItem(THEME_KEY, 'light');
+    localStorage.setItem(THEME_HINT_KEY, 'light');
     await mount();
     await waitFor(() => expect(text('theme')).toBe('dark'));
-    expect(localStorage.getItem(THEME_KEY)).toBe('dark');
+    expect(localStorage.getItem(THEME_HINT_KEY)).toBe('dark');
   });
 
   it('converges with another browser when the window regains focus', async () => {

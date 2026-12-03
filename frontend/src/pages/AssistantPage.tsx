@@ -278,6 +278,7 @@ export function AssistantPage() {
         write: (v) => {
           if (v) rememberChatModel(user?.id, v);
         },
+        perUser: true, // the old choice was kept per user already
       },
     },
   );
@@ -471,7 +472,10 @@ export function AssistantPage() {
             />
             <div ref={bottom} />
           </div>
-          <div className="sticky bottom-[18px] grid w-full max-w-[820px] gap-2.5 justify-self-center">
+          <div
+            data-fab-avoid
+            className="sticky bottom-[18px] grid w-full max-w-[820px] gap-2.5 justify-self-center"
+          >
             {capped && (
               <Banner
                 tone="warn"

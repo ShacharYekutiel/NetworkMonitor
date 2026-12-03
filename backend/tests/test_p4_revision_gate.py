@@ -1,7 +1,12 @@
 """[4] The 1.4.2 code that needs the secrets-at-rest form (startup synchronisation, `netmon
 secrets ...`, which also re-keys `aws_connections`) runs at revision 0012 **and every later
-revision of this release** (1.9.0's head is 0025), and stays off on an unmigrated / older
-database or one migrated by a newer release (`netmon.db.migrate.revision_reaches`, 1.8.0)."""
+revision of this release** (1.9.0's head is the provisional 0033, after 1.8.1's 0030), and stays
+off on an unmigrated / older database or one migrated by a newer release
+(`netmon.db.migrate.revision_reaches`, 1.8.0).
+
+[1.8.1] The synchronisation brings the secrets to the encrypted-only form (no plaintext copy)
+unless `netmon secrets restore-plaintext` asked for the copies; migration 0028 removed them and
+set `secrets_plaintext_removed`, so `netmon secrets status` says "removed" at the head."""
 
 from __future__ import annotations
 
@@ -15,6 +20,7 @@ import pytest
 
 from netmon.db.migrate import db_revision, migration_head, revision_reaches, run_migrations
 from netmon.runtime import Runtime
+from netmon.services import crypto, secretbox
 from tests.conftest import requires_db
 
 AT_REST_REVISION = "0012"  # [1.4.2] first revision with the encrypted secret copies
@@ -86,7 +92,10 @@ async def test_startup_sync_runs_at_0012_and_head(target: str, fresh_db: Any) ->
     assert "community_enc" not in await _creds(url, did)
     await _sync(engine, key)
     creds = await _creds(url, did)
-    assert creds["community"] == COMMUNITY and creds["community_enc"].startswith("v1:")
+    # [1.8.1] encrypted only: the plaintext written the 1.4.1 way is replaced by its copy
+    assert "community" not in creds and creds["community_enc"].startswith("v1:")
+    aad = secretbox.aad(f"device:{did}", "community")
+    assert json.loads(crypto.decrypt(key, creds["community_enc"], aad)) == COMMUNITY
 
 
 @requires_db
@@ -112,15 +121,19 @@ async def _cli(url: str, tmp_path: Any, monkeypatch: Any, key: str) -> int:
 
 
 @requires_db
-@pytest.mark.parametrize("target", ["0012", "head"])
+@pytest.mark.parametrize(
+    ("target", "state"),
+    [("0012", "Plaintext copies: kept"), ("head", "Plaintext copies: removed")],
+)
 async def test_secrets_cli_works_at_0012_and_head(
-    target: str, fresh_db: Any, tmp_path: Any, monkeypatch: Any, capsys: Any
+    target: str, state: str, fresh_db: Any, tmp_path: Any, monkeypatch: Any, capsys: Any
 ) -> None:
+    """At 0012 nothing has recorded the form yet; at the head, 1.8.1's 0028 removed the copies."""
     url, engine = fresh_db
     key = secrets.token_urlsafe(64)
     await run_migrations(engine, secret_key=key, target=None if target == "head" else target)
     assert await _cli(url, tmp_path, monkeypatch, key) == 0
-    assert "Plaintext copies: kept" in capsys.readouterr().out
+    assert state in capsys.readouterr().out
 
 
 @requires_db

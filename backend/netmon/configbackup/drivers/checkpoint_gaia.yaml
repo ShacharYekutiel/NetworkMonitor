@@ -1,6 +1,6 @@
 id: checkpoint_gaia
 name: 'Check Point Gaia'
-version: 1
+version: 2
 confidence: unverified
 priority: 200
 match:
@@ -17,9 +17,11 @@ ignore_lines:
   - '^# Configuration of \S+$'
 secrets:
   - 'password-hash (\S+)'
-  - '^set snmp community (\S+)'
+  - '^(?:add|set) snmp community (\S+)'
+  - '^(?:add|set) snmp traps receiver .*?\bcommunity (\S+)'
+  - '(?:^|[^\w-])password (\S+)'
   - '^set expert-password-hash (\S+)'
   - '\b(?:auth|privacy)-pass-(?:phrase|hash) (\S+)'
-  - '(?<![\w-])secret (\S+)'
+  - '(?:^|[^\w-])secret (\S+)'
   - '^(?:add|set) aaa tacacs-servers .*?\bkey (\S+)'
 notes: 'The fallback covers accounts whose login shell is bash.'

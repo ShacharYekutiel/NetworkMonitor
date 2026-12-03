@@ -11,6 +11,7 @@ import type { RuleDraft } from '../api/types';
 import { endpoints, qk, type AlertRuleInput, type ChannelInput } from '../api/endpoints';
 import type {
   AlertRule,
+  AlertRuleScope,
   EmailChannelConfig,
   NotificationChannel,
   NotificationType,
@@ -37,6 +38,20 @@ import { formatDuration, formatDurationCol } from '../lib/format';
 import { RuleGroupingField } from '../components/grouping/RuleGrouping';
 import type { GroupingMode } from '../api/types';
 import { useToast } from '../components/toast';
+import { useNavigate, useSearchParams } from 'react-router';
+import { TabBar } from '../components/TabBar';
+import { RuleTypeHints } from '../components/alerts/RuleTypeHints';
+import { AlertGroupingCard } from '../components/settings/AlertGroupingSettings';
+import { useAccountPref } from '../hooks/prefs';
+import {
+  isNotificationTab,
+  NOTIFICATION_TABS,
+  notificationTab,
+  type NotificationTab,
+} from '../lib/notificationLog';
+import { SendLogSection } from '../components/notificationLog/SendLog';
+import { ChannelLastResult } from '../components/notificationLog/SendLogLink';
+import { logLink } from '../lib/notificationLog';
 import {
   Button,
   Card,
@@ -49,8 +64,8 @@ import {
   GroupTitle,
   Input,
   Loading,
-  Ltr,
   Modal,
+  ModalActions,
   Notice,
   PageHeader,
   Select,
@@ -58,12 +73,25 @@ import {
   Textarea,
 } from '../components/ui';
 import { errorMessage } from '../lib/errors';
-import { headersToText, textToHeaders } from '../lib/sensorConfig';
+import { storedHeadersText, webhookHeadersInput, webhookUrlError } from '../lib/webhook';
 import { isTelegramChatId, isTelegramToken } from '../lib/telegram';
 import { ChatAckFields } from '../components/chatack/ChannelAckFields';
 import type { TeamsChannelConfig, TeamsChannelConfigInput } from '../api/types';
 import { isLegacyTeamsHost, teamsUrlError, urlHost } from '../lib/teams';
 import { defaultRuleInput, noActiveRule, offerDefaultRuleWithChannel } from '../lib/defaultRule';
+import {
+  RuleScopeField,
+  RuleScopeSummary,
+  useScopeData,
+  useScopePreview,
+} from '../components/alerts/RuleScope';
+import {
+  ALL_SCOPE,
+  countMatches,
+  scopeFromRule,
+  scopeHasNoChoice,
+  scopeToInput,
+} from '../lib/ruleScope';
 import {
   ExistingProblemsDialog,
   ExistingProblemsField,
@@ -74,7 +102,8 @@ function channelTarget(c: NotificationChannel): string {
   if (c.type === 'email') return (c.config as EmailChannelConfig).to?.join(', ') ?? '';
   if (c.type === 'telegram') return (c.config as TelegramChannelConfig).chat_id ?? '';
   if (c.type === 'teams') return (c.config as TeamsChannelConfig).url_host ?? '';
-  return (c.config as WebhookChannelConfig).url ?? '';
+  // [1.8.1] the webhook URL is write-only: only its host is shown
+  return (c.config as WebhookChannelConfig).url_host ?? '';
 }
 
 /** LTR isolate for tokens (@BotFather, /newbot, -100…) inside translated sentences. */
@@ -166,8 +195,8 @@ function ChannelModal({
     const ec = channel?.type === 'email' ? (channel.config as EmailChannelConfig) : null;
     const wc = channel?.type === 'webhook' ? (channel.config as WebhookChannelConfig) : null;
     setTo(ec?.to.join('\n') ?? '');
-    setUrl(wc?.url ?? '');
-    setHeaders(headersToText(wc?.headers ?? {}));
+    setUrl('');
+    setHeaders(storedHeadersText(wc?.headers));
     setVerifyTls(wc?.verify_tls ?? true);
     setTimeoutS(String(wc?.timeout_s ?? 10));
     const tc = channel?.type === 'telegram' ? (channel.config as TelegramChannelConfig) : null;
@@ -216,6 +245,13 @@ function ChannelModal({
   const teamsErr = type === 'teams' ? teamsUrlError(teamsUrl, !teamsCfg?.url_set) : null;
   const teamsLegacy = teamsUrl.trim() ? isLegacyTeamsHost(urlHost(teamsUrl)) : !!teamsCfg?.legacy;
 
+  // [1.8.1] webhook: the URL and header values are write-only too
+  const webhookCfg = channel?.type === 'webhook' ? (channel.config as WebhookChannelConfig) : null;
+  const webhookUrlErr = type === 'webhook' ? webhookUrlError(url, !webhookCfg?.url_set) : null;
+  const webhookHeaders =
+    type === 'webhook' ? webhookHeadersInput(headers, webhookCfg?.headers) : null;
+  const webhookHeadersErr = !!webhookHeaders?.missing.length;
+
   const test = useMutation({
     mutationFn: () => endpoints.testChannel(channel!.id),
     onSuccess: setTestResult,
@@ -258,7 +294,7 @@ function ChannelModal({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (tokenErr || chatErr || teamsErr) return;
+    if (tokenErr || chatErr || teamsErr || webhookUrlErr || webhookHeadersErr) return;
     const telegram: TelegramChannelConfigInput = {
       chat_id: chatId.trim(),
       parse_mode: parseMode || null,
@@ -286,8 +322,9 @@ function ChannelModal({
                 ai_note_email: aiNoteEmail,
               }
             : {
-                url: url.trim(),
-                headers: textToHeaders(headers),
+                // empty keeps the stored URL (edit); a header with an empty value keeps its value
+                ...(url.trim() ? { url: url.trim() } : {}),
+                headers: webhookHeaders?.headers ?? {},
                 verify_tls: verifyTls,
                 timeout_s: Number(timeout) || 10,
               };
@@ -435,22 +472,60 @@ function ChannelModal({
           </Field>
         ) : (
           <>
-            <Field label={t('channels.url')} required>
+            <Field
+              label={t('channels.url')}
+              required={!webhookCfg?.url_set}
+              hint={
+                touched && webhookUrlErr ? (
+                  <span className="text-status-down">{t(webhookUrlErr)}</span>
+                ) : webhookCfg?.url_set ? (
+                  <span data-testid="webhook-url-stored">
+                    {t('webhook.storedHint', { host: webhookCfg.url_host ?? '' })}
+                  </span>
+                ) : (
+                  t('webhook.urlHint')
+                )
+              }
+            >
               <Input
-                type="url"
+                type="password"
+                autoComplete="new-password"
                 value={url}
+                placeholder={
+                  webhookCfg?.url_set ? t('secret.stored') : 'https://hooks.example.net/…'
+                }
                 onChange={(e) => setUrl(e.target.value)}
                 dir="ltr"
-                required
+                aria-invalid={touched && !!webhookUrlErr}
+                data-testid="webhook-url"
               />
             </Field>
-            <Field label={t('channels.headers')} hint={t('sensors.headersHint')}>
+            <Field
+              label={t('channels.headers')}
+              hint={
+                webhookHeadersErr ? (
+                  <span className="text-status-down">
+                    {t('webhook.headerNeedsValue', {
+                      names: webhookHeaders!.missing.join(', '),
+                    })}
+                  </span>
+                ) : webhookCfg?.headers_set ? (
+                  t('webhook.headersStoredHint')
+                ) : (
+                  t('sensors.headersHint')
+                )
+              }
+            >
               <Textarea
                 rows={3}
                 value={headers}
                 onChange={(e) => setHeaders(e.target.value)}
                 dir="ltr"
                 className="font-mono"
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={webhookHeadersErr}
+                data-testid="webhook-headers"
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
@@ -520,7 +595,7 @@ function ChannelModal({
             {testResult.ok ? t('channels.testSent') : testResult.message}
           </Notice>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
+        <ModalActions className="flex flex-wrap justify-end gap-2">
           {channel && (
             <Button
               className="me-auto"
@@ -535,7 +610,7 @@ function ChannelModal({
           <Button type="submit" variant="primary" busy={m.isPending}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
     </Modal>
   );
@@ -549,6 +624,7 @@ function RuleModal({
   rule,
   channels,
   onCreated,
+  onScopeChanged,
 }: {
   open: boolean;
   onClose: () => void;
@@ -556,17 +632,20 @@ function RuleModal({
   channels: NotificationChannel[];
   /** [existing] a new rule was saved with the user's choice about existing problems */
   onCreated?: (rule: AlertRule, choice: ExistingChoice) => void;
+  /** [scope] an enabled rule's scope was changed and the user chose an action for the sensors it
+   * newly covers that already fail */
+  onScopeChanged?: (rule: AlertRule, choice: ExistingChoice) => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const sensors = useQuery({
-    queryKey: qk.sensors({}),
-    queryFn: () => endpoints.sensors(),
-    enabled: open,
-  });
   const [name, setName] = useState('');
-  const [sensorId, setSensorId] = useState<number | null>(null);
+  // [1.8.0] the rule's sensors: all, or a chosen set (types, groups, devices, specific sensors)
+  const [scope, setScope] = useState<AlertRuleScope>(ALL_SCOPE);
+  const scopePreview = useScopePreview(scope, open);
+  const scopeData = useScopeData();
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
+  const [showNoChoice, setShowNoChoice] = useState(false);
   const [statuses, setStatuses] = useState<AlertRule['on_statuses']>(['down', 'up']);
   const [delay, setDelay] = useState('0');
   const [enabled, setEnabled] = useState(true);
@@ -588,7 +667,8 @@ function RuleModal({
     const f = alertDraftToForm(d.draft ?? {});
     setDraft(d);
     if (f.name !== undefined) setName(f.name);
-    if (f.sensor_id !== undefined) setSensorId(f.sensor_id);
+    if (f.scope) setScope(scopeFromRule({ sensor_id: null, scope: f.scope }));
+    else if (f.sensor_id !== undefined) setScope(scopeFromRule({ sensor_id: f.sensor_id }));
     if (f.on_statuses?.length) setStatuses(f.on_statuses);
     if (f.delay_s !== undefined) setDelay(String(f.delay_s));
     if (f.enabled !== undefined) setEnabled(f.enabled);
@@ -612,7 +692,9 @@ function RuleModal({
     setEsc(ef);
     setEscOpen(ef.escalate || ef.remind);
     setName(rule?.name ?? '');
-    setSensorId(rule?.sensor_id ?? null);
+    setScope(rule ? scopeFromRule(rule) : ALL_SCOPE);
+    setConfirmEmpty(false);
+    setShowNoChoice(false);
     setStatuses(rule?.on_statuses ?? ['down', 'up']);
     setDelay(String(rule?.delay_s ?? 0));
     setEnabled(rule?.enabled ?? true);
@@ -632,6 +714,8 @@ function RuleModal({
       toast.push('success', t('common.saved'));
       onClose();
       if (!rule && saved.enabled) onCreated?.(saved, existingChoice);
+      else if (rule && scopeChanged && saved.enabled && existingChoice !== 'none')
+        onScopeChanged?.(saved, existingChoice);
     },
   });
 
@@ -640,12 +724,20 @@ function RuleModal({
   const escErrors = escResult.errors;
   const valid =
     name.trim() && statuses.length > 0 && channelIds.length > 0 && !Object.keys(escErrors).length;
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!valid) return;
+  const scopeInput = scopeToInput(scope);
+  const scopeChanged =
+    !!rule && JSON.stringify(scopeInput) !== JSON.stringify(scopeToInput(scopeFromRule(rule)));
+  // the server refuses a selected scope with nothing chosen
+  const noChoice = scopeHasNoChoice(scope);
+  // [1.8.0] a chosen set that matches nothing is saved only after a confirmation (the server's
+  // count when it answered for this scope, else the same rule on the tree)
+  const matchesNothing =
+    scope.mode === 'selected' &&
+    (scopePreview.currentCount ?? countMatches(scope, scopeData.sensors)) === 0;
+  const save = () =>
     m.mutate({
       name: name.trim(),
-      sensor_id: sensorId,
+      scope: scopeInput,
       on_statuses: statuses,
       delay_s: delayS,
       enabled,
@@ -655,12 +747,20 @@ function RuleModal({
       ...(severityOn ? { severities } : {}),
       grouping_mode: groupingMode,
     });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    if (noChoice) return setShowNoChoice(true);
+    if (matchesNothing) setConfirmEmpty(true);
+    else save();
   };
-  // [existing] the draft the preview evaluates (only for a new, enabled rule)
-  const existingDraft: AlertRuleInput | null =
-    !rule && open && enabled
+  // [existing] the draft the preview evaluates: a new, enabled rule, or ([scope]) an enabled rule
+  // whose scope changes (with rule_id: only the sensors it does not handle yet)
+  const existingDraft: (AlertRuleInput & { rule_id?: number }) | null =
+    open && enabled && (!rule || (rule.enabled && scopeChanged))
       ? {
-          sensor_id: sensorId,
+          ...(rule ? { rule_id: rule.id } : {}),
+          scope: scopeInput,
           on_statuses: statuses,
           channel_ids: channelIds,
           ...escResult.body,
@@ -685,19 +785,7 @@ function RuleModal({
             autoFocus
           />
         </Field>
-        <Field label={t('rules.scope')}>
-          <Select
-            value={sensorId === null ? '' : String(sensorId)}
-            onChange={(e) => setSensorId(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">{t('rules.global')}</option>
-            {sensors.data?.items.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.device_name} / {s.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        <RuleScopeField value={scope} onChange={setScope} preview={scopePreview} />
         <FieldGroup label={t('rules.onStatuses')} hint={t('rules.onStatusesHint')}>
           <div className="flex gap-4">
             {RULE_STATUSES.map((s) => (
@@ -710,6 +798,16 @@ function RuleModal({
             ))}
           </div>
         </FieldGroup>
+        {/* [1.8.0] a chosen type whose problems use a status this rule does not notify */}
+        <RuleTypeHints
+          scope={scope}
+          statuses={statuses}
+          onAddStatus={(st) =>
+            setStatuses((x) =>
+              x.includes(st as never) ? x : [...x, st as AlertRule['on_statuses'][number]],
+            )
+          }
+        />
         {severityOn && (
           <FieldGroup label={t('severity.rule.label')} hint={t('severity.rule.hint')}>
             <SeverityChips
@@ -885,7 +983,7 @@ function RuleModal({
           </div>
         )}
         <Checkbox label={t('common.enabled')} checked={enabled} onChange={setEnabled} />
-        {!rule && (
+        {existingDraft && (
           <ExistingProblemsField
             draft={existingDraft}
             value={existingChoice}
@@ -893,13 +991,44 @@ function RuleModal({
           />
         )}
         <ErrorBox error={m.error} />
-        <div className="flex justify-end gap-2">
+        <ModalActions className="flex flex-wrap items-center justify-end gap-2">
+          {showNoChoice && noChoice && (
+            <p
+              role="alert"
+              className="m-0 me-auto basis-full text-[13px] text-status-down sm:basis-auto"
+              data-testid="scope-no-choice"
+            >
+              {t('ruleScope.noChoice')}
+            </p>
+          )}
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={m.isPending} disabled={!valid}>
             {t('common.save')}
           </Button>
-        </div>
+        </ModalActions>
       </form>
+      <Modal
+        open={confirmEmpty}
+        onClose={() => setConfirmEmpty(false)}
+        title={t('ruleScope.confirmTitle')}
+        testId="scope-confirm"
+        footer={
+          <>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setConfirmEmpty(false);
+                save();
+              }}
+            >
+              {t('ruleScope.confirmSave')}
+            </Button>
+            <Button onClick={() => setConfirmEmpty(false)}>{t('ruleScope.confirmBack')}</Button>
+          </>
+        }
+      >
+        <p className="m-0 text-sm">{t('ruleScope.confirmText')}</p>
+      </Modal>
     </Modal>
   );
 }
@@ -956,6 +1085,10 @@ function RuleFlowCard({ rule, chName }: { rule: AlertRule; chName: (id: number) 
       bodyClassName="px-[22px] pb-3 pt-1"
     >
       <div data-testid="rule-flow">
+        <p className="m-0 pb-2 text-sm" data-testid="rule-flow-scope">
+          <span className="text-ink-muted">{t('rules.scope')}: </span>
+          <RuleScopeSummary rule={rule} />
+        </p>
         <Timeline label={t('notifications.flowTitle', { name: rule.name })}>
           <TimelineEntry
             time={formatDurationCol(0)}
@@ -1015,10 +1148,31 @@ export function NotificationsPage() {
   const [chDel, setChDel] = useState<NotificationChannel | null>(null);
   const [ruleDel, setRuleDel] = useState<AlertRule | null>(null);
   const [selId, setSelId] = useState<number | null>(null);
+  const navigate = useNavigate();
+  // [1.8.0] tabs: the URL (?tab=) wins (links, back button), else the account's last choice
+  const [params, setParams] = useSearchParams();
+  const [tabPref, setTabPref] = useAccountPref<NotificationTab>('notifications.tab', 'channels', {
+    normalize: (v) => (isNotificationTab(v) ? v : undefined),
+  });
+  const tab = notificationTab(params, tabPref);
+  const openTab = (k: NotificationTab) => {
+    if (k === tab) return;
+    const next = new URLSearchParams(params);
+    next.set('tab', k);
+    setParams(next); // a history entry: Back returns to the previous tab
+    setTabPref(k);
+  };
+  const settings = useQuery({
+    queryKey: qk.settings,
+    queryFn: endpoints.settings,
+    enabled: tab === 'grouping',
+  });
+  // [notif-log] "show its log": the log tab, filtered to that channel / rule
+  const showLog = (by: { channel?: number; rule?: number }) => void navigate(logLink(by));
   // [existing] the dialog about sensors already in a problem (after create / before enable)
   const [existing, setExisting] = useState<{
     rule: AlertRule;
-    mode: 'created' | 'enable';
+    mode: 'created' | 'enable' | 'updated';
     choice: ExistingChoice;
   } | null>(null);
   const existingCount = async (r: AlertRule): Promise<number> =>
@@ -1109,240 +1263,313 @@ export function NotificationsPage() {
         title={t('notifications.title')}
         subtitle={t('notifications.subtitle')}
         actions={
-          <>
-            <Button variant="primary" onClick={() => setChEdit('new')}>
-              <PlusIcon size={14} /> {t('channels.add')}
-            </Button>
-            <Button onClick={() => setRuleEdit('new')}>
-              <PlusIcon size={14} /> {t('rules.add')}
-            </Button>
-          </>
+          (tab === 'channels' || tab === 'rules') && (
+            <>
+              <Button
+                variant={tab === 'channels' ? 'primary' : 'secondary'}
+                onClick={() => setChEdit('new')}
+              >
+                <PlusIcon size={14} /> {t('channels.add')}
+              </Button>
+              <Button
+                variant={tab === 'rules' ? 'primary' : 'secondary'}
+                onClick={() => setRuleEdit('new')}
+              >
+                <PlusIcon size={14} /> {t('rules.add')}
+              </Button>
+            </>
+          )
         }
       />
-      {noActiveRule(channels.data?.items, rules.data?.items) && (
-        <Notice tone="warning" className="mb-6">
-          <div
-            role="status"
-            data-testid="no-active-rule"
-            className="flex flex-wrap items-center gap-3"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="m-0 font-semibold">{t('rules.defaultRule.bannerTitle')}</p>
-              <p className="m-0 mt-0.5 text-[13px] text-ink-muted">
-                {ruleItems.some((r) => r.enabled) && (
-                  <>{t('rules.defaultRule.bannerChannelsOff')} </>
-                )}
-                {enabledChannels.length ? (
-                  <Trans
-                    i18nKey="rules.defaultRule.bannerHint"
-                    components={{
-                      list: (
-                        <span>
-                          {enabledChannels.map((c, i) => (
-                            <span key={c.id}>
-                              {i > 0 && ', '}
-                              <bdi>{c.name}</bdi>
+      <div className="mb-6 max-w-full overflow-x-auto">
+        <TabBar
+          tabs={[...NOTIFICATION_TABS]}
+          value={tab}
+          onChange={openTab}
+          label={t('notifications.tabs')}
+          render={(k) => t(`notifications.tab.${k}`)}
+          idPrefix="nt"
+          testId="notifications-tabs"
+        />
+      </div>
+      <div
+        role="tabpanel"
+        id="nt-panel"
+        aria-labelledby={`nt-tab-${tab}`}
+        data-testid={`notifications-panel-${tab}`}
+      >
+        {(tab === 'channels' || tab === 'rules') &&
+          noActiveRule(channels.data?.items, rules.data?.items) && (
+            <Notice tone="warning" className="mb-6">
+              <div
+                role="status"
+                data-testid="no-active-rule"
+                className="flex flex-wrap items-center gap-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="m-0 font-semibold">{t('rules.defaultRule.bannerTitle')}</p>
+                  <p className="m-0 mt-0.5 text-[13px] text-ink-muted">
+                    {ruleItems.some((r) => r.enabled) && (
+                      <>{t('rules.defaultRule.bannerChannelsOff')} </>
+                    )}
+                    {enabledChannels.length ? (
+                      <Trans
+                        i18nKey="rules.defaultRule.bannerHint"
+                        components={{
+                          list: (
+                            <span>
+                              {enabledChannels.map((c, i) => (
+                                <span key={c.id}>
+                                  {i > 0 && ', '}
+                                  <bdi>{c.name}</bdi>
+                                </span>
+                              ))}
                             </span>
-                          ))}
-                        </span>
-                      ),
-                    }}
-                  />
-                ) : (
-                  t('rules.defaultRule.bannerNoChannel')
-                )}
-              </p>
-            </div>
-            {enabledChannels.length > 0 && (
-              <Button
-                variant="primary"
-                busy={makeDefaultRule.isPending}
-                onClick={() => makeDefaultRule.mutate()}
-              >
-                <PlusIcon size={14} /> {t('rules.defaultRule.bannerButton')}
-              </Button>
-            )}
-          </div>
-        </Notice>
-      )}
-      {/* prototype .two.even: channels | rules + the flow of one rule */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-        <section aria-labelledby="nt-channels" data-testid="channels">
-          <GroupTitle id="nt-channels">{t('channels.title')}</GroupTitle>
-          {channels.isLoading && <Loading />}
-          <ErrorBox error={channels.error} className="mb-3" />
-          {channels.data && !channels.data.items.length && (
-            <div className="rounded-xl bg-surface shadow-card">
-              <EmptyState
-                icon={BellIcon}
-                title={t('channels.none')}
-                actions={
-                  <Button variant="primary" onClick={() => setChEdit('new')}>
-                    <PlusIcon size={14} /> {t('channels.addFirst')}
-                  </Button>
-                }
-              >
-                {t('channels.noneHint')}
-              </EmptyState>
-            </div>
-          )}
-          {channels.data && channels.data.items.length > 0 && (
-            <GroupList label={t('channels.title')}>
-              {channels.data.items.map((c) => {
-                const Icon = CHANNEL_ICON[c.type] ?? BellIcon;
-                const legacy = c.type === 'teams' && (c.config as TeamsChannelConfig).legacy;
-                return (
-                  <ActionRow
-                    key={c.id}
-                    testId="channel-row"
-                    wrap
-                    dim={!c.enabled}
-                    icon={<Icon size={17} />}
-                    onClick={() => setChEdit(c)}
-                    title={<bdi dir="auto">{c.name}</bdi>}
-                    subtitle={
-                      <>
-                        {t(`channels.${c.type}`)}
-                        {channelTarget(c) && (
-                          <>
-                            {' · '}
-                            <Ltr>{channelTarget(c)}</Ltr>
-                          </>
-                        )}
-                        {legacy && (
-                          <span className="ms-1 text-status-warning" title={t('teams.legacy')}>
-                            ({t('teams.legacyShort')})
-                          </span>
-                        )}
-                      </>
-                    }
-                    end={
-                      <>
-                        <Button
-                          size="sm"
-                          busy={test.isPending && test.variables?.id === c.id}
-                          onClick={() => test.mutate(c)}
-                        >
-                          {t('channels.test')}
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('common.edit')}
-                          onClick={() => setChEdit(c)}
-                        >
-                          <EditIcon size={14} />
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          aria-label={t('common.delete')}
-                          onClick={() => setChDel(c)}
-                        >
-                          <TrashIcon size={14} />
-                        </Button>
-                        <Switch
-                          checked={c.enabled}
-                          onChange={() => toggleCh.mutate(c)}
-                          disabled={toggleCh.isPending && toggleCh.variables?.id === c.id}
-                          label={t('channels.enabledLabel', { name: c.name })}
-                          className="ms-1"
-                        />
-                      </>
-                    }
-                  />
-                );
-              })}
-            </GroupList>
-          )}
-        </section>
-
-        <section aria-labelledby="nt-rules" data-testid="rules">
-          <GroupTitle id="nt-rules">{t('rules.title')}</GroupTitle>
-          {rules.isLoading && <Loading />}
-          <ErrorBox error={rules.error} className="mb-3" />
-          {rules.data && !ruleItems.length && (
-            <div className="rounded-xl bg-surface shadow-card">
-              <EmptyState
-                icon={EscalateIcon}
-                title={t('rules.none')}
-                actions={
-                  channels.data?.items.length ? (
-                    <Button variant="primary" onClick={() => setRuleEdit('new')}>
-                      <PlusIcon size={14} /> {t('rules.addFirst')}
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {channels.data?.items.length ? t('rules.noneHint') : t('rules.noChannels')}
-              </EmptyState>
-            </div>
-          )}
-          {ruleItems.length > 0 && (
-            <GroupList label={t('rules.title')}>
-              {ruleItems.map((r) => (
-                <ActionRow
-                  key={r.id}
-                  testId="rule-row"
-                  wrap
-                  dim={!r.enabled}
-                  selected={shown?.id === r.id}
-                  icon={
-                    r.escalation_after_s != null || r.repeat_every_s != null ? (
-                      <EscalateIcon
-                        size={17}
-                        aria-hidden={false}
-                        aria-label={t('escalation.title')}
+                          ),
+                        }}
                       />
                     ) : (
-                      <BellIcon size={17} />
-                    )
-                  }
-                  onClick={() => setSelId(r.id)}
-                  title={
-                    <>
-                      <bdi dir="auto">{r.name}</bdi>
-                      <span className="ms-2 text-[13px] font-normal text-ink-muted">
-                        {r.sensor_id === null
-                          ? t('rules.global')
-                          : (r.sensor_name ?? `#${r.sensor_id}`)}
-                      </span>
-                    </>
-                  }
-                  subtitle={ruleSummary(t, r, chName, severityOn)}
-                  end={
-                    <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t('common.edit')}
-                        onClick={() => setRuleEdit(r)}
-                      >
-                        <EditIcon size={14} />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={t('common.delete')}
-                        onClick={() => setRuleDel(r)}
-                      >
-                        <TrashIcon size={14} />
-                      </Button>
-                      <Switch
-                        checked={r.enabled}
-                        onChange={() => toggleRule.mutate(r)}
-                        disabled={toggleRule.isPending && toggleRule.variables?.id === r.id}
-                        label={t('rules.enabledLabel', { name: r.name })}
-                        className="ms-1"
-                      />
-                    </>
-                  }
-                />
-              ))}
-            </GroupList>
+                      t('rules.defaultRule.bannerNoChannel')
+                    )}
+                  </p>
+                </div>
+                {enabledChannels.length > 0 && (
+                  <Button
+                    variant="primary"
+                    busy={makeDefaultRule.isPending}
+                    onClick={() => makeDefaultRule.mutate()}
+                  >
+                    <PlusIcon size={14} /> {t('rules.defaultRule.bannerButton')}
+                  </Button>
+                )}
+              </div>
+            </Notice>
           )}
-          {shown && <RuleFlowCard rule={shown} chName={chName} />}
-        </section>
+        {tab === 'channels' && (
+          <section aria-labelledby="nt-channels" data-testid="channels" className="max-w-4xl">
+            <GroupTitle id="nt-channels">{t('channels.title')}</GroupTitle>
+            {channels.isLoading && <Loading />}
+            <ErrorBox error={channels.error} className="mb-3" />
+            {channels.data && !channels.data.items.length && (
+              <div className="rounded-xl bg-surface shadow-card">
+                <EmptyState
+                  icon={BellIcon}
+                  title={t('channels.none')}
+                  actions={
+                    <Button variant="primary" onClick={() => setChEdit('new')}>
+                      <PlusIcon size={14} /> {t('channels.addFirst')}
+                    </Button>
+                  }
+                >
+                  {t('channels.noneHint')}
+                </EmptyState>
+              </div>
+            )}
+            {channels.data && channels.data.items.length > 0 && (
+              <GroupList label={t('channels.title')}>
+                {channels.data.items.map((c) => {
+                  const Icon = CHANNEL_ICON[c.type] ?? BellIcon;
+                  const legacy = c.type === 'teams' && (c.config as TeamsChannelConfig).legacy;
+                  return (
+                    <ActionRow
+                      key={c.id}
+                      testId="channel-row"
+                      wrap
+                      dim={!c.enabled}
+                      icon={<Icon size={17} />}
+                      onClick={() => setChEdit(c)}
+                      title={<bdi dir="auto">{c.name}</bdi>}
+                      subtitle={
+                        <>
+                          {t(`channels.${c.type}`)}
+                          {channelTarget(c) && (
+                            <>
+                              {' · '}
+                              {/* [1.8.1] a long host without spaces: cut with the full text as title */}
+                              <bdi
+                                dir="ltr"
+                                title={channelTarget(c)}
+                                className="inline-block max-w-full truncate align-bottom"
+                                data-testid="channel-target"
+                              >
+                                {channelTarget(c)}
+                              </bdi>
+                            </>
+                          )}
+                          {legacy && (
+                            <span className="ms-1 text-status-warning" title={t('teams.legacy')}>
+                              ({t('teams.legacyShort')})
+                            </span>
+                          )}
+                          <ChannelLastResult channel={c} />
+                        </>
+                      }
+                      end={
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('sendLog.showLogOf', { name: c.name })}
+                            title={t('sendLog.showLogOf', { name: c.name })}
+                            onClick={() => showLog({ channel: c.id })}
+                            data-testid="channel-show-log"
+                          >
+                            {t('sendLog.showLog')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            busy={test.isPending && test.variables?.id === c.id}
+                            onClick={() => test.mutate(c)}
+                          >
+                            {t('channels.test')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.edit')}
+                            onClick={() => setChEdit(c)}
+                          >
+                            <EditIcon size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.delete')}
+                            onClick={() => setChDel(c)}
+                          >
+                            <TrashIcon size={14} />
+                          </Button>
+                          <Switch
+                            checked={c.enabled}
+                            onChange={() => toggleCh.mutate(c)}
+                            disabled={toggleCh.isPending && toggleCh.variables?.id === c.id}
+                            label={t('channels.enabledLabel', { name: c.name })}
+                            className="ms-1"
+                          />
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </GroupList>
+            )}
+          </section>
+        )}
+
+        {/* rules | the flow of the chosen rule */}
+        {tab === 'rules' && (
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+            <section aria-labelledby="nt-rules" data-testid="rules">
+              <GroupTitle id="nt-rules">{t('rules.title')}</GroupTitle>
+              {rules.isLoading && <Loading />}
+              <ErrorBox error={rules.error} className="mb-3" />
+              {rules.data && !ruleItems.length && (
+                <div className="rounded-xl bg-surface shadow-card">
+                  <EmptyState
+                    icon={EscalateIcon}
+                    title={t('rules.none')}
+                    actions={
+                      channels.data?.items.length ? (
+                        <Button variant="primary" onClick={() => setRuleEdit('new')}>
+                          <PlusIcon size={14} /> {t('rules.addFirst')}
+                        </Button>
+                      ) : undefined
+                    }
+                  >
+                    {channels.data?.items.length ? t('rules.noneHint') : t('rules.noChannels')}
+                  </EmptyState>
+                </div>
+              )}
+              {ruleItems.length > 0 && (
+                <GroupList label={t('rules.title')}>
+                  {ruleItems.map((r) => (
+                    <ActionRow
+                      key={r.id}
+                      testId="rule-row"
+                      wrap
+                      dim={!r.enabled}
+                      selected={shown?.id === r.id}
+                      icon={
+                        r.escalation_after_s != null || r.repeat_every_s != null ? (
+                          <EscalateIcon
+                            size={17}
+                            aria-hidden={false}
+                            aria-label={t('escalation.title')}
+                          />
+                        ) : (
+                          <BellIcon size={17} />
+                        )
+                      }
+                      onClick={() => setSelId(r.id)}
+                      title={<bdi dir="auto">{r.name}</bdi>}
+                      subtitle={
+                        <>
+                          {/* [1.8.0] the scope on its own line, so it is never cut off */}
+                          <span className="block text-ink">
+                            <RuleScopeSummary rule={r} />
+                          </span>
+                          <span className="block">{ruleSummary(t, r, chName, severityOn)}</span>
+                        </>
+                      }
+                      end={
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('sendLog.showLogOf', { name: r.name })}
+                            title={t('sendLog.showLogOf', { name: r.name })}
+                            onClick={() => showLog({ rule: r.id })}
+                            data-testid="rule-show-log"
+                          >
+                            {t('sendLog.showLog')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.edit')}
+                            onClick={() => setRuleEdit(r)}
+                          >
+                            <EditIcon size={14} />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            aria-label={t('common.delete')}
+                            onClick={() => setRuleDel(r)}
+                          >
+                            <TrashIcon size={14} />
+                          </Button>
+                          <Switch
+                            checked={r.enabled}
+                            onChange={() => toggleRule.mutate(r)}
+                            disabled={toggleRule.isPending && toggleRule.variables?.id === r.id}
+                            label={t('rules.enabledLabel', { name: r.name })}
+                            className="ms-1"
+                          />
+                        </>
+                      }
+                    />
+                  ))}
+                </GroupList>
+              )}
+            </section>
+            {shown && <RuleFlowCard rule={shown} chName={chName} />}
+          </div>
+        )}
+
+        {/* [grouping] the global alert grouping settings (moved here from Settings → Alerts) */}
+        {tab === 'grouping' && (
+          <div className="max-w-4xl" data-testid="grouping-tab">
+            {settings.isLoading && <Loading />}
+            <ErrorBox error={settings.error} />
+            {settings.data && <AlertGroupingCard settings={settings.data} />}
+          </div>
+        )}
+
+        {/* [notif-log] what was sent, what failed and what was not sent (and why) */}
+        {tab === 'log' && (
+          <SendLogSection channels={channels.data?.items ?? []} rules={ruleItems} />
+        )}
       </div>
 
       <ChannelModal
@@ -1360,6 +1587,7 @@ export function NotificationsPage() {
         onCreated={(r, choice) =>
           choice !== 'none' && setExisting({ rule: r, mode: 'created', choice })
         }
+        onScopeChanged={(r, choice) => setExisting({ rule: r, mode: 'updated', choice })}
       />
       {existing && (
         <ExistingProblemsDialog

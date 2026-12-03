@@ -276,6 +276,35 @@ describe('snmp community (write-only)', () => {
       '',
     );
   });
+
+  it('[1.7.0] an unreadable stored community is never replaced unless the user enters one', () => {
+    const stored = snmpFormFrom({
+      version: 'v2c',
+      port: 161,
+      timeout_s: 2,
+      retries: 1,
+      community: null,
+      community_set: false, // what the server reports when it cannot decrypt it
+      v3_username: null,
+      v3_security_level: null,
+      v3_auth_protocol: null,
+      v3_auth_key: null,
+      v3_auth_key_set: false,
+      v3_priv_protocol: null,
+      v3_priv_key: null,
+      v3_priv_key_set: false,
+      credentials_unreadable: true,
+    });
+    expect(stored.unreadable).toBe(true);
+    // untouched, or only the port changed: no community in the request (the server keeps it)
+    expect('community' in snmpFormToInput(stored)!).toBe(false);
+    expect('community' in snmpFormToInput({ ...stored, port: '1161' })!).toBe(false);
+    // typed: replaced; cleared: ""
+    expect(snmpFormToInput({ ...stored, community: 'fresh' })!.community).toBe('fresh');
+    expect(snmpFormToInput({ ...stored, community_clear: true })!.community).toBe('');
+    // a readable object without a community still gets the default
+    expect(snmpFormToInput({ ...stored, unreadable: false })!.community).toBe('public');
+  });
 });
 
 describe('durations', () => {

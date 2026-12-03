@@ -214,7 +214,7 @@ async def test_reload_survives_deep_files(rt, admin: httpx.AsyncClient) -> None:
         r = await admin.post("/api/device-templates/reload")
         assert r.status_code == 200
         assert [e["file"] for e in r.json()["errors"]] == ["deep.json"]
-        assert r.json()["builtin_count"] == 19
+        assert r.json()["builtin_count"] == 22
     finally:
         (udir / "deep.json").unlink()
         await registry.reload(rt, broadcast=False)

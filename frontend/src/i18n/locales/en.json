@@ -52,6 +52,17 @@
   "prefs": {
     "saveFailed": "Could not save your view settings to your account; the previous setting is back."
   },
+  "report": {
+    "button": "Report a bug or request a feature",
+    "menu": "Report",
+    "bug": "Report a bug",
+    "feature": "Request a feature",
+    "opensGithub": "Opens GitHub in a new tab",
+    "privacy": "The report is public. Don't paste passwords, IP addresses or other details of your network.",
+    "hide": "Hide this button",
+    "hideHint": "You can bring it back in My account",
+    "hidden": "The report button is hidden. You can bring it back in My account."
+  },
   "live": {
     "open": "Live",
     "connecting": "Connecting…",
@@ -152,7 +163,9 @@
     "welcome": "Welcome to",
     "titleAdmin": "Create the administrator",
     "steps": "Setup steps",
-    "title": "Welcome to NetworkMonitor"
+    "title": "Welcome to NetworkMonitor",
+    "token": "Setup token",
+    "tokenHint": "Proves that you have access to the server. It was printed once in the server log (docker logs, journalctl -u netmon or the Windows service log) and is also in the file setup-token in the data folder. If the installation preset it with NETMON_SETUP_TOKEN, use that value (nothing is printed then)."
   },
   "dashboard": {
     "title": "Dashboard",
@@ -409,7 +422,14 @@
     "tlRemind": "Reminder until acknowledged",
     "tlRecovery": "Recovery",
     "tlRecoveryHint": "“Up” is sent to the same channels",
-    "noEscalation": "No escalation or reminder in this rule."
+    "noEscalation": "No escalation or reminder in this rule.",
+    "tab": {
+      "channels": "Channels",
+      "rules": "Rules",
+      "grouping": "Grouping",
+      "log": "Send log"
+    },
+    "tabs": "Notification sections"
   },
   "channels": {
     "title": "Notification channels",
@@ -509,10 +529,20 @@
       "loginIpCapHint": "After this many failed password logins from one address, across all user names, new logins from it wait until the 5 minutes pass. Signed-in users are not affected. 0 = off (default 20).",
       "loginIpCapErr": "Enter 0–10000.",
       "allowLoopback": "Allow monitoring and notification targets on this server (loopback)",
-      "allowLoopbackHint": "Off: HTTP sensors, webhooks and Teams channels cannot reach 127.0.0.1 / localhost. Turn on only to monitor a service on the NetworkMonitor server itself. Link-local and cloud metadata addresses are always blocked; private network addresses are always allowed.",
+      "allowLoopbackHint": "Off: HTTP sensors, webhooks and Teams channels, the mail (SMTP) server, Active Directory servers, SIEM forwarding targets and the Telegram API cannot reach 127.0.0.1 / localhost. Turn on only when one of them runs on the NetworkMonitor server itself. Link-local and cloud metadata addresses are always blocked; private network addresses are always allowed.",
       "frameAncestors": "Sites that may embed NetworkMonitor in a frame",
       "frameAncestorsHint": "One origin per line, for example https://wall.example.com. Empty = only NetworkMonitor itself (recommended). Needed only when a wall screen page embeds the NOC view.",
-      "frameAncestorsErr": "Each line must be an origin such as https://wall.example.com (scheme and host, optional port), at most 20."
+      "frameAncestorsErr": "Each line must be an origin such as https://wall.example.com (scheme and host, optional port), at most 20.",
+      "loginUserSlowdown": "Slow down logins for a user name after N failed attempts",
+      "loginUserSlowdownHint": "Slow down logins for a user name after N failed attempts (0 = off). Counts failures for one user name from any address in 15 minutes; further attempts then wait their turn, 1 to 10 seconds each. It only slows down and never locks an account: the right password still signs in. Default 5.",
+      "loginUserSlowdownErr": "Enter 0–1000.",
+      "loopbackAutoTitle": "Turned on by the upgrade to 1.8.1, because {{targets}} is on this server.",
+      "loopbackAutoHint": "While it is on, webhooks, Teams channels and HTTP sensors can also reach this server's own addresses. If you do not need that, move the target off this server and turn the switch off; it is your choice.",
+      "loopbackAutoTarget": {
+        "smtp": "the mail server ({{host}})",
+        "ldap": "the Active Directory server ({{host}})",
+        "siem": "the SIEM target ({{host}})"
+      }
     },
     "timezone": "Time zone",
     "timezoneHint": "Used for weekly maintenance windows and the times in notifications.",
@@ -549,8 +579,8 @@
       "noc": "NOC screens",
       "chatAck": "Chat acknowledge",
       "assistant": "Assistant (AI)",
-      "alerts": "Alerts",
       "connectionProfiles": "Connection profiles",
+      "notificationsGrouping": "Notifications › Grouping",
       "aws": "AWS"
     }
   },
@@ -597,7 +627,7 @@
     "activeTokens_other": "{{count}} active tokens",
     "myTokens": "My API tokens",
     "logoutHere": "Sign out",
-    "logoutEverywhereConfirm": "Every session of yours ends, including this one. You will sign in again on each device. API tokens keep working.",
+    "logoutEverywhereConfirm": "Every session of yours ends, including this one. You will sign in again on each device.",
     "logoutEverywhereGo": "Sign out of everything",
     "sessionsDirectoryHint": "Directory and Microsoft sign-ins end after 12 hours at the latest.",
     "sessionEnded": "That browser is signed out.",
@@ -608,7 +638,9 @@
     "signOutSession": "Sign out {{name}}",
     "sessionsAll_one": "Show all {{count}}",
     "sessionsAll_other": "Show all {{count}}",
-    "sessionsFewer": "Show fewer"
+    "sessionsFewer": "Show fewer",
+    "reportButton": "Show the report button",
+    "reportButtonHint": "A small button in the corner of the screen for reporting a bug or requesting a feature on GitHub."
   },
   "validation": {
     "required": "Required.",
@@ -641,6 +673,7 @@
     "unauthenticated": "Your session has expired. Please sign in again.",
     "invalid_credentials": "Wrong username or password.",
     "forbidden": "You do not have permission for this action.",
+    "backToDashboard": "Back to the dashboard",
     "setup_required": "Setup has not been completed yet.",
     "not_found": "Not found.",
     "conflict": "That name already exists.",
@@ -736,6 +769,10 @@
     "profile_in_use_counts": "This connection profile is in use ({{groups}} groups, {{devices}} devices, {{discovery}} discovery profiles) and cannot be deleted.",
     "profile_kind_mismatch": "The connection profile is of the wrong kind.",
     "profile_kind_mismatch_named": "Choose a {{expected}} connection profile.",
+    "payload_too_large": "The request is too large for the server (limit 2 MiB by default).",
+    "invalid_value": "A value cannot be stored (for example a hidden control character or a number out of range). Check what you entered.",
+    "setup_token_invalid": "The setup token is missing or wrong. Copy it from the server log or from the file setup-token in the data folder.",
+    "secret_required": "Enter the secret again to test against this target.",
     "aws_assume_role_denied": "AWS STS refused to assume the role.",
     "aws_assume_role_invalid": "AWS STS rejected the role request (role ARN, session duration or STS region).",
     "aws_connection_unconfigured": "The AWS connection is missing or incomplete.",
@@ -965,6 +1002,7 @@
     "silent": "Silent (no notification sound)"
   },
   "templates": {
+    "choosePlaceholder": "Choose a template…",
     "title": "Device templates",
     "subtitle": "Built-in sets of sensors. Applying a template adds only what is missing.",
     "none": "No templates.",
@@ -1690,7 +1728,8 @@
       "ifIndex": "ifIndex",
       "kind": "Kind",
       "connIp": "Connected IP",
-      "connName": "Name / neighbor"
+      "connName": "Name / neighbor",
+      "important": "Important"
     },
     "filter": "Filter ports",
     "filterPlaceholder": "Filter: port, alias, MAC, IP, hostname, vendor, neighbour…",
@@ -1818,12 +1857,14 @@
       "all": "All",
       "up": "Connected",
       "problem": "Problems",
-      "free": "Free"
+      "free": "Free",
+      "important": "Important"
     },
     "lagState": {
       "down": "LAG down",
       "degraded": "LAG degraded"
-    }
+    },
+    "importantWhy": "Important because"
   },
   "health": {
     "cpu": "CPU",
@@ -2190,7 +2231,19 @@
     "ignore": "Ignore",
     "ignored": "Source added to the ignore list.",
     "ignoredBadge": "ignored",
-    "viewerHint": "Only administrators can assign or ignore sources."
+    "viewerHint": "Only administrators can assign or ignore sources.",
+    "dropIntroTitle": "Messages from addresses that are not a device are dropped.",
+    "dropIntro": "Each sender is still listed here with the number of messages dropped, without their content. Add the device, or assign the address to an existing one, and its next messages are stored. Or switch the setting to Store in Settings › Traps & syslog. Messages already dropped cannot be recovered.",
+    "dropIntroSettings": "Open the setting",
+    "firstSeen": "First seen",
+    "droppedBadge": "Dropped",
+    "droppedHint": "Messages from this address were dropped: it is not a device. Only the sender is recorded.",
+    "droppedCount_one": "{{count}} dropped",
+    "droppedCount_other": "{{count}} dropped",
+    "droppedTip_one": "{{count}} message dropped, not stored",
+    "droppedTip_other": "{{count}} messages dropped, not stored",
+    "storedTip_one": "{{count}} message stored",
+    "storedTip_other": "{{count}} messages stored"
   },
   "eventRules": {
     "add": "Add rule",
@@ -2388,7 +2441,10 @@
       "off": "Receivers off"
     },
     "deduplicated": "Folded into repeats",
-    "pruned": "Pruned (keep newest)"
+    "pruned": "Pruned (keep newest)",
+    "droppedSenders_one": "{{count}} unknown sender is being dropped (last 24 h).",
+    "droppedSenders_other": "{{count}} unknown senders are being dropped (last 24 h).",
+    "droppedSendersLink": "See them under Unknown sources"
   },
   "ingestSettings": {
     "title": "Traps & syslog",
@@ -2401,8 +2457,8 @@
       "drop": "Drop"
     },
     "unknownHint": {
-      "store": "Stored without a device; assign them later.",
-      "drop": "Records from unknown senders are dropped (counted)."
+      "store": "Stored without a device; assign them later. New installations start with Drop; an upgraded installation keeps Store.",
+      "drop": "Messages from addresses that are not a device are dropped and cannot be recovered. The senders are still listed under Logs and traps › Unknown sources (with how many messages were dropped), so you can assign each one to a device. The default for new installations."
     },
     "trapAuth": "Trap authentication",
     "communityCheck": "Community check",
@@ -2451,7 +2507,10 @@
       "minTagged": "Trunk = port with at least N tagged VLANs",
       "minTaggedHint": "Access ports with a voice VLAN carry one tagged VLAN; keep N at 2 or more so IP-phone ports are not treated as trunks.",
       "minTaggedErr": "Enter a whole number from 1 to 100."
-    }
+    },
+    "droppedMax": "Dropped senders to list (at most)",
+    "droppedMaxHint": "0 = do not list. Anyone can send syslog or traps from a made-up address, so the list is bounded; when it is full, the sender seen least recently makes room. Default 1000.",
+    "droppedMaxErr": "Enter 0–10000."
   },
   "siem": {
     "title": "SIEM forwarding",
@@ -2576,7 +2635,9 @@
       "tooManyServers": "At most 8 servers.",
       "dn": "Not a valid DN (CN=…,DC=…).",
       "timeout": "1–30 seconds."
-    }
+    },
+    "secretRequired": "The servers, domain or connection security differ from the saved ones, so the saved service account password is not sent. Enter the service account password again above, then run the test.",
+    "bindPasswordForTest": "Enter the password again to test these servers (nothing is saved until you save)."
   },
   "audit": {
     "title": "Audit log",
@@ -2757,7 +2818,8 @@
     "noneHint": "Create a token for a script that reads or changes NetworkMonitor.",
     "noneAllHint": "No user has created an API token yet.",
     "showOnceTitle": "Shown only once",
-    "yourToken": "Your token"
+    "yourToken": "Your token",
+    "apiDocs": "API reference (Swagger)"
   },
   "teams": {
     "help": "In Teams: channel → Workflows → \"Post to a channel when a webhook request is received\", then paste the URL here.",
@@ -2807,7 +2869,9 @@
     "report_retention_days": "Keep report runs for (days)",
     "chatAckTitle": "Acknowledge from chat",
     "chat_ack_ttl_h": "Acknowledge links valid for (hours)",
-    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)"
+    "telegram_poll_timeout_s": "Telegram long-poll timeout (s)",
+    "config_backup_run_report": "One report per backup run",
+    "config_backup_run_reportHint": "On: when several devices fail in the same scheduled or bulk run, each channel gets one message with how many devices failed and why, per device. Off: one message per device. A single failure outside a run is always sent at once."
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -2831,7 +2895,6 @@
     "nextDue": "Next run",
     "versions": "Versions",
     "mode": "Backup",
-    "failures": "{{n}} failed attempts in a row",
     "versionList": "Versions",
     "noVersions": "No versions stored yet.",
     "collectedAt": "Collected",
@@ -2899,7 +2962,12 @@
     "kept": "Kept",
     "versionsN_one": "1 version",
     "versionsN_other": "{{count}} versions",
-    "devices": "Devices"
+    "devices": "Devices",
+    "failures_one": "{{count}} failed attempt in a row",
+    "failures_other": "{{count}} failed attempts in a row",
+    "failedAttempts_one": "{{count}} failed attempt",
+    "failedAttempts_other": "{{count}} failed attempts",
+    "alertAfter": "an alert is raised after {{n}} in a row"
   },
   "driver": {
     "label": "Driver",
@@ -3722,7 +3790,30 @@
       "key_file_mode": "The private key file on the host is readable by other users.",
       "temporary_credentials": "Temporary credentials (session token) expire after a few hours — fine for a trial; for the server use an IAM user key, Roles Anywhere or the default chain."
     },
+    "export": {
+      "group": "Download table",
+      "format": "File format",
+      "fmt": {
+        "xlsx": "Excel (.xlsx)",
+        "csv": "CSV"
+      },
+      "download": "Download",
+      "fullData": "Full data from the system",
+      "asShown": "As shown in the chat",
+      "cardTitle": "Your file is ready",
+      "capped": "The file was capped at 5,000 rows. Narrow the question to get the rest.",
+      "failed": "The file could not be created. {{message}}",
+      "error": {
+        "feature_disabled": "The data behind this table is turned off.",
+        "not_found": "This table is no longer available.",
+        "export_timeout": "Building the file took too long. Try a narrower question.",
+        "export_unavailable": "This table can no longer be rebuilt."
+      },
+      "dataNote": "The file holds the full data behind this answer, read again from the system, so it can have more rows than the table above (up to 5,000).",
+      "shownNote": "The file holds exactly the cells shown in the chat."
+    },
     "tool": {
+      "export_table": "Preparing the file…",
       "generic": "Running {{tool}}…",
       "search_devices": "Searching devices…",
       "get_device": "Reading the device…",
@@ -4492,6 +4583,8 @@
     "allGood": "All good",
     "subline": "{{sensors}} on {{devices}}",
     "restOk": "everything else is up",
+    "problemsShown": "Showing {{shown}} of {{total}}",
+    "problemsMore": "The rest are in the <tree>device tree</tree> and on the <events>Events page</events>.",
     "site": "Site",
     "allSites": "All sites",
     "network": "Network",
@@ -4914,7 +5007,9 @@
     "pattern": "Port description pattern",
     "patternHint": "Ports whose description (ifAlias) matches this regular expression are important, e.g. uplink|server. Not case-sensitive; empty = off.",
     "patternErr": "Not a supported regular expression (no backreferences or lookaround), at most 200 characters.",
-    "marksHint": "A single port can be marked important or not important in its port card (the device's Ports tab)."
+    "marksHint": "A single port can be marked important or not important in its port card (the device's Ports tab).",
+    "autoSensor": "Create and remove the interface sensor with the mark",
+    "autoSensorHint": "When a port is marked important in its port card, its interface sensor is created at once (as the device's template defines it) with impact critical. Removing the mark deletes that sensor and its history, after you confirm. Ports that are important by the settings alone are not affected. Off: marking only changes the alerts, as in 1.8.0."
   },
   "applyFilter": {
     "title": "Filter ports",
@@ -4953,6 +5048,21 @@
     "hint": "Important ports get link-down and flapping alerts under “Important ports only” and are selected by default when a template is applied. Nothing is changed on the device.",
     "saved": "Port importance saved"
   },
+  "portSensor": {
+    "created": "Sensor created for {{port}}",
+    "createdLine": "Interface sensor:",
+    "raised": "The sensor of {{port}} now has critical impact",
+    "deleted": "The sensor of {{port}} was deleted",
+    "deletedMany": "{{n}} sensors of {{port}} were deleted",
+    "confirmTitle": "Delete the port's sensor?",
+    "confirmTitleMany": "Delete the port's sensors?",
+    "confirmOne": "This deletes the sensor “{{name}}” of port {{port}} together with all its history. This cannot be undone.",
+    "confirmMany": "This deletes {{n}} sensors of port {{port}} together with all their history. This cannot be undone.",
+    "confirmAuto": "By the settings, this port is not important without the mark.",
+    "confirmButton": "Delete sensor and save",
+    "confirmButtonMany": "Delete sensors and save",
+    "open": "Open sensor"
+  },
   "grouping": {
     "dur": {
       "s_one": "{{count}} s",
@@ -4971,7 +5081,8 @@
       "dependency": "waiting for the parent device",
       "grouping_window": "collecting other failing sensors of this device",
       "maintenance": "maintenance window",
-      "flapping": "port flapping"
+      "flapping": "port flapping",
+      "backup_run": "waiting for the backup run to finish"
     },
     "in": "will be sent in {{duration}}",
     "inclWindow": "(including a {{w}} s collection window)",
@@ -4993,7 +5104,8 @@
       "grouping_window": "Notification held: collecting other failing sensors of this device (incident #{{id}}), due {{time}}",
       "maintenance": "Notification held: device in maintenance, until {{time}}",
       "maintenance_open": "Notification held: device in maintenance, until the window ends",
-      "flapping": "Notification held: port flapping; sent when it stops"
+      "flapping": "Notification held: port flapping; sent when it stops",
+      "backup_run": "Notification held: waiting for the backup run to finish (one report per run), due {{time}}"
     },
     "list": {
       "title": "Held notifications",
@@ -5045,8 +5157,8 @@
   "groupingOv": {
     "title": "Alert grouping",
     "intro": {
-      "device": "Applies to this device. “Inherit” follows the group, its parent groups, then Settings › Alerts.",
-      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Settings › Alerts."
+      "device": "Applies to this device. “Inherit” follows the group, its parent groups, then Notifications › Grouping.",
+      "group": "Applies to the devices and subgroups below that inherit. “Inherit” follows the parent groups, then Notifications › Grouping."
     },
     "key": {
       "grouping": "Group alerts per device",
@@ -5077,7 +5189,7 @@
     "hours_other": "{{count}} hours",
     "windowCost": "The first message about this device waits {{w}} after the rule's delay, also for a single failing sensor.",
     "cardTitle": "Alert grouping",
-    "cardHint": "Tagged values come from this item or a group; the others from Settings › Alerts › Alert grouping.",
+    "cardHint": "Tagged values come from this item or a group; the others from Notifications › Grouping.",
     "status": {
       "on": "Alerts of this device are grouped",
       "off": "Not grouped: one message per sensor",
@@ -5087,7 +5199,7 @@
     },
     "summary": {
       "inherited": "inherited from {{sources}}",
-      "settings": "Settings › Alerts",
+      "settings": "Notifications › Grouping",
       "group": "group “{{name}}”",
       "device": "device “{{name}}”",
       "show": "Show all options",
@@ -5102,7 +5214,7 @@
     "immediate": "First alert: after the delay ({{delay}}) as before; sensors failing within the next {{window}} follow in one summary",
     "noWindow": "Collection window 0: messages after the delay ({{delay}}); only sensors failing at the same moment are grouped",
     "mayDiffer": "With the global collection window; devices and groups may set their own, and devices with fewer than {{n}} sensors are not grouped.",
-    "globalOff": "Alert grouping is off in Settings › Alerts: only devices and groups set to On are grouped.",
+    "globalOff": "Alert grouping is off (Notifications › Grouping): only devices and groups set to On are grouped.",
     "summary": "grouping: {{mode}}"
   },
   "di": {
@@ -5277,7 +5389,8 @@
     "clearFilter": "Show all problems",
     "escalation": "If not acknowledged within {{duration}}: {{messages}}",
     "escalationMessages_one": "{{count}} escalation message",
-    "escalationMessages_other": "up to {{count}} escalation messages"
+    "escalationMessages_other": "up to {{count}} escalation messages",
+    "updatedTitle": "Rule “{{name}}” saved"
   },
   "credMode": {
     "label": "Credentials",
@@ -5321,6 +5434,24 @@
     "copyConfirmAction": "Copy and replace",
     "copyDone": "Copied from profile {{profile}}",
     "newNodeCopyHint": "Copy into manual is available after the first save."
+  },
+  "connTest": {
+    "snmp": {
+      "timeout": "SNMP test failed: no answer from the device before the timeout. Check that the device is reachable, that SNMP is enabled on it, and the port, version and community (a v1/v2c agent does not answer a wrong community).",
+      "auth": "SNMP test failed: the device rejected the credentials. Check the v3 user name, security level, protocols and keys.",
+      "unreachable": "SNMP test failed: the device cannot be reached (no route to it, the connection was refused, or the name does not resolve)."
+    },
+    "ssh": {
+      "timeout": "SSH test failed: no answer from the device before the timeout. Check the address, the port and any firewall on the way.",
+      "login_timeout": "SSH test failed: the device answered, but the login did not complete in time.",
+      "unreachable": "SSH test failed: the connection was refused or the device cannot be reached. Check the address and the port, and that SSH is enabled on the device.",
+      "auth": "SSH test failed: the device rejected the credentials. Check the user name and the password or private key.",
+      "enable": "SSH test failed: the login succeeded, but the enable password was rejected.",
+      "private_key": "SSH test failed: the private key cannot be read (wrong format or passphrase).",
+      "host_key": "SSH test failed: the device's host key differs from the pinned key. Check and accept the new key on the device page if the change is expected.",
+      "no_credentials": "SSH test failed: the saved credentials cannot be decrypted (the server's secret key changed). Enter them again.",
+      "prompt_timeout": "SSH test failed: the login succeeded, but the device did not show a command prompt in time."
+    }
   },
   "profiles": {
     "title": "Connection profiles",
@@ -5395,7 +5526,266 @@
     "moreActions": "Actions for {{name}}",
     "edit": "Edit {{name}}",
     "delete": "Delete {{name}}",
-    "testOne": "Test {{name}}"
+    "testOne": "Test {{name}}",
+    "modeDevice": "A device that uses this profile (itself or through its group) is tested with the stored secret. Any other device needs the secret entered again for this test.",
+    "modeHost": "The stored secret is never sent to a typed address: enter it below for this test.",
+    "secretForTest": "Secret for this test",
+    "secretNotSaved": "Used for this test only; nothing is saved.",
+    "secretMissing": "Required for this target.",
+    "secretRequiredDevice": "This device does not use this profile, so the stored secret is not sent to it. Enter the secret below for this test, or choose a device that uses the profile.",
+    "secretRequiredHost": "The stored secret is not sent to a typed address. Enter the highlighted secret for this test.",
+    "secretField": {
+      "community": "Community",
+      "v3_auth_key": "Authentication key (SNMPv3)",
+      "v3_priv_key": "Privacy key (SNMPv3)",
+      "password": "Password",
+      "private_key": "Private key",
+      "passphrase": "Private key passphrase",
+      "enable_password": "Enable password"
+    }
+  },
+  "ruleScope": {
+    "modeAll": "All sensors",
+    "modeAllHint": "Every sensor, including ones added later.",
+    "modeSelected": "Selected sensors",
+    "modeSelectedHint": "Choose by type, group, device or specific sensors.",
+    "explain": "Sensor types narrow the chosen groups and devices: a sensor counts when it is of a chosen type and inside a chosen group or on a chosen device. With no group or device chosen, the types apply everywhere. Specific sensors are always included.",
+    "types": "Sensor types",
+    "typesHint": "Only the types that exist on your network are listed, with how many sensors each has.",
+    "groups": "Groups",
+    "groupsHint": "A group includes every group and device below it.",
+    "groupCovered": "(included)",
+    "searchGroups": "Search groups",
+    "devices": "Devices",
+    "searchDevices": "Search devices by name or address",
+    "specificSensors": "Specific sensors",
+    "specificHint": "Always included, whatever else is chosen.",
+    "searchSensors": "Search by device or sensor name",
+    "remove": "Remove {{name}}",
+    "clear": "Clear all",
+    "showAllChosen": "Show all {{count}}",
+    "showFewer": "Show fewer",
+    "noMatch": "Nothing matches the search.",
+    "nothingToPick": "Nothing to choose from yet.",
+    "showingOf": "Showing {{shown}} of {{count}}. Type to narrow the list.",
+    "appliesTo_one": "Applies to 1 sensor",
+    "appliesTo_other": "Applies to {{count}} sensors",
+    "showList": "Show sensors",
+    "hideList": "Hide sensors",
+    "previewList": "Sensors this rule applies to",
+    "andMore_one": "and 1 more",
+    "andMore_other": "and {{count}} more",
+    "emptyTitle": "This selection matches no sensors",
+    "emptyHint": "The rule will not send anything until a sensor matches. Add a type, group, device or sensor, or check that the chosen types exist in the chosen groups and devices.",
+    "confirmTitle": "Save a rule that matches no sensors?",
+    "confirmText": "No sensor matches this selection right now, so the rule will not send any notification. It starts working as soon as a matching sensor exists.",
+    "confirmSave": "Save anyway",
+    "confirmBack": "Back to the rule",
+    "matchesNothing": "Matches no sensors",
+    "count_one": "1 sensor",
+    "count_other": "{{count}} sensors",
+    "summary": {
+      "all": "All sensors",
+      "nothing": "No sensors chosen",
+      "types": "{{types}} sensors",
+      "typesIn": "{{types}} sensors in {{where}}",
+      "allIn": "All sensors in {{where}}",
+      "specific_one": "1 specific sensor",
+      "specific_other": "{{count}} specific sensors",
+      "plus": "{{filter}}, plus {{specific}}",
+      "moreTypes_one": "1 more type",
+      "moreTypes_other": "{{count}} more types",
+      "or": " or ",
+      "more_one": "1 more",
+      "more_other": "{{count}} more"
+    },
+    "noChoice": "Choose at least one sensor type, group, device or sensor, or switch to All sensors."
+  },
+  "sendLog": {
+    "title": "Send log",
+    "intro": "Every notification the system tried to send, and every time it decided not to send. Sent: the channel accepted the message; if it did not arrive, check the receiving side (spam folder, chat, mailbox). Failed: the system tried, and the channel refused or did not answer. Not sent: the system decided not to send, and says why.",
+    "outcome": {
+      "sent": "Sent",
+      "failed": "Failed",
+      "skipped": "Not sent"
+    },
+    "col": {
+      "time": "Time",
+      "outcome": "Result",
+      "channel": "Channel",
+      "rule": "Rule",
+      "target": "Device / sensor",
+      "what": "What",
+      "details": "Details",
+      "actions": "Actions"
+    },
+    "details": "Details",
+    "openDetails": "Show the details of the entry at {{time}}",
+    "sortBy": "Sort by {{name}}",
+    "removeFilter": "Remove this filter",
+    "filter": {
+      "outcome": "Result",
+      "range": "Time range",
+      "search": "Search",
+      "searchHint": "Channel, rule, device, sensor or error text",
+      "from": "From",
+      "to": "To",
+      "device": "Device: {{name}}",
+      "sensor": "Sensor: {{name}}"
+    },
+    "range": {
+      "1h": "Last hour",
+      "24h": "Last 24 hours",
+      "7d": "Last 7 days",
+      "custom": "Custom"
+    },
+    "total_one": "{{count}} entry",
+    "total_other": "{{count}} entries",
+    "fresh_one": "{{count}} new entry: show",
+    "fresh_other": "{{count}} new entries: show",
+    "emptyAll": "Nothing was sent or decided yet",
+    "emptyAllHint": "Entries appear here as soon as an alert rule fires or a channel is tested.",
+    "emptyFilter": "No entries for this filter",
+    "emptyFilterHint": "Nothing matches the filters in the chosen time range ({{range}}).",
+    "whatChange": "{{stage}}: {{from}} → {{to}}",
+    "whatTo": "{{stage}}: {{to}}",
+    "seconds": "{{n}} s",
+    "ms": "{{n}} ms",
+    "delivered": "Accepted by the channel",
+    "failedUnknown": "Failed",
+    "noReason": "Not sent",
+    "severity": "Severity",
+    "reasonLabel": "Why it was not sent",
+    "errorClassLabel": "What went wrong",
+    "errorLabel": "Error message",
+    "transport": "Answer from the target",
+    "duration": "Took",
+    "attempt": "Attempt",
+    "willRetry": "Will retry",
+    "incident": "Device incident",
+    "more": "More details",
+    "stage": {
+      "problem": "Problem",
+      "recovery": "Recovery",
+      "escalation": "Escalation",
+      "reminder": "Reminder",
+      "incident_problem": "Grouped device message",
+      "incident_summary": "Grouped device summary",
+      "incident_escalation": "Grouped device escalation",
+      "incident_reminder": "Grouped device reminder",
+      "incident_update": "Grouped device update",
+      "incident_partial_recovery": "Grouped device partial recovery",
+      "incident_recovery": "Grouped device recovery",
+      "test": "Test",
+      "existing_problems": "Summary of existing problems",
+      "discovery": "Discovery: new hosts",
+      "report": "Report",
+      "digest": "Daily syslog digest",
+      "ai_note": "AI note",
+      "backup_run_report": "Backup run report",
+      "backup_run_recovery": "Backup run recovery"
+    },
+    "reason": {
+      "no_matching_rule": "No alert rule covers this sensor",
+      "rule_disabled": "The rule is disabled",
+      "status_not_in_rule": "The rule does not notify this status",
+      "severity_filtered": "The rule does not notify this severity",
+      "not_in_rule_scope": "The sensor is no longer covered by the rule",
+      "rule_has_no_channels": "The rule has no channel for this step",
+      "acknowledged": "The problem was acknowledged",
+      "maintenance": "The device is in a maintenance window",
+      "flapping": "Held while the port is flapping",
+      "dependency_parent_down": "The parent device is down, so this sensor is unreachable",
+      "held_by_grouping": "Held while the device's alerts are grouped",
+      "joined_incident": "Already included in the device's grouped message",
+      "covered_by_incident": "The device's grouped recovery message covers it",
+      "dedupe_same_channel": "Another rule already sent this problem to this channel",
+      "already_attempted": "This message was already attempted on this channel",
+      "delay_not_elapsed_then_recovered": "It recovered before the rule's delay was over",
+      "problem_not_notified": "The problem itself was not sent, so neither is its recovery",
+      "channel_disabled": "The channel is disabled",
+      "channel_deleted": "The channel no longer exists",
+      "in_backup_run_report": "Included in its backup run's report"
+    },
+    "errorClass": {
+      "timeout": "No answer in time",
+      "dns": "The host name was not found",
+      "tls": "Secure connection (TLS) failed",
+      "connection_refused": "The target refused the connection",
+      "connection": "Network error",
+      "http_4xx": "The target rejected the request",
+      "http_5xx": "Error on the target's server",
+      "rate_limited": "Too many messages (rate limited)",
+      "auth": "Not authorized: check the token or password",
+      "smtp_rejected": "The mail server refused the message",
+      "egress_blocked": "Blocked by the outgoing address filter",
+      "not_configured": "Not configured: server, address or token missing",
+      "invalid_config": "Invalid channel settings",
+      "other": "Other error",
+      "unreachable": "The target cannot be reached (no route to the host or network)"
+    },
+    "lastSent": "Last sent {{time}}",
+    "lastFailed": "Last send failed {{time}}",
+    "showLog": "Log",
+    "showLogOf": "Show the send log of {{name}}",
+    "link": "Send log",
+    "linkTitle": "Notifications sent and not sent for {{name}}",
+    "run": {
+      "devices": "Devices in this report",
+      "devicesValue": "{{count}} of {{attempted}} in the run",
+      "reasons": "Why they failed",
+      "runId": "Backup run",
+      "reason": {
+        "auth_failed": "Authentication failed",
+        "connect_timeout": "No answer from the device",
+        "connect_refused": "Connection refused",
+        "host_key_changed": "Host key changed",
+        "prompt_timeout": "The device stopped answering during the backup",
+        "command_error": "The device rejected a backup command",
+        "too_large": "The configuration is too large",
+        "no_credentials": "No SSH credentials",
+        "no_driver": "No backup driver for this device type",
+        "internal": "Internal error",
+        "cancelled": "Cancelled",
+        "other": "Other error"
+      },
+      "more": "and {{n}} more"
+    }
+  },
+  "ruleTypeHint": {
+    "backup_one": "Configuration backup changes to Warning on the first failed attempt (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backup_other": "Configuration backup changes to Warning only after {{count}} failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupNoN": "Configuration backup changes to Warning only after several failed attempts in a row (and on a configuration change), and to Down when the device's SSH host key changes.",
+    "backupWhere": "Where the number of attempts is set",
+    "missed": {
+      "config_backup": {
+        "warning": "Failed backups and configuration changes put this sensor in Warning.",
+        "down": "An SSH host-key change puts this sensor in Down."
+      }
+    },
+    "missedGeneric": "{{type}} problems put the sensor in {{status}}.",
+    "notNotified": "This rule does not notify on {{status}}.",
+    "add": "Also notify on {{status}}",
+    "backupRunReport": "Failures of the same backup run arrive as one report."
+  },
+  "revokeTokens": {
+    "label": "Also revoke API tokens",
+    "why": "Recommended: an API token keeps working without the password, so a token made by someone who knew the old password would stay valid. Uncheck to keep scripts and integrations running.",
+    "none": "No active API tokens right now.",
+    "count_one": "{{count}} active API token will be revoked.",
+    "count_other": "{{count}} active API tokens will be revoked.",
+    "revoked_one": "{{count}} API token was revoked.",
+    "revoked_other": "{{count}} API tokens were revoked.",
+    "countKept_one": "{{count}} active API token stays valid.",
+    "countKept_other": "{{count}} active API tokens stay valid."
+  },
+  "webhook": {
+    "storedHint": "Saved (hidden) · host {{host}}. Leave empty to keep it; enter a new URL to replace it.",
+    "urlHint": "The full URL, including any token. After saving it is never shown again (only its host).",
+    "urlInvalid": "Enter a URL that starts with http:// or https://.",
+    "urlLong": "The URL is too long (at most 2048 characters).",
+    "headersStoredHint": "One \"Name: value\" per line. The saved values are hidden: a header with an empty value keeps its saved value, a new value replaces it, and a removed line deletes the header.",
+    "headerNeedsValue": "A new header needs a value: {{names}}."
   },
   "aws": {
     "tabIntro": "Shared AWS connections: the identity NetworkMonitor uses to call AWS. The assistant (and later AWS features) chooses a connection and, optionally, one role to assume from it.",

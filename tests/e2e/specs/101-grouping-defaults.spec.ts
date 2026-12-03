@@ -58,12 +58,12 @@ test.afterAll(async () => {
   await suiteTeardown(s);
 });
 
-test('1 default on: Settings › Alerts › Alert grouping shows on, N 3, W 30, A 24, Wait, held events on', async ({ page }) => {
+test('1 default on: Notifications › Grouping › Alert grouping shows on, N 3, W 30, A 24, Wait, held events on', async ({ page }) => {
   expect(initial).toMatchObject({
     alert_grouping_enabled: true, alert_grouping_min_sensors: 3, alert_grouping_window_s: 30,
     alert_grouping_join_max_age_h: 24, alert_grouping_mode: 'wait', alert_hold_events_enabled: true,
   });
-  await loginViaApi(page, undefined, '/settings?tab=alerts');
+  await loginViaApi(page, undefined, '/notifications?tab=grouping');
   const card = page.getByTestId('alert-grouping-settings');
   await expect(card).toBeVisible();
   await expect(card.getByTestId('alert-grouping-enabled').getByRole('checkbox')).toBeChecked();
@@ -179,7 +179,7 @@ test('5 small device unaffected: 2 sensors < N -> two individual webhooks withou
 });
 
 test('6 global off (Settings UI): individual webhooks at once, no incident key, no 30 s wait', async ({ page }) => {
-  await loginViaApi(page, undefined, '/settings?tab=alerts');
+  await loginViaApi(page, undefined, '/notifications?tab=grouping');
   const card = page.getByTestId('alert-grouping-settings');
   await card.getByTestId('alert-grouping-enabled').getByRole('checkbox').uncheck();
   await card.getByTestId('alert-grouping-save').click();
@@ -211,7 +211,7 @@ test('7 device off (device form): individual webhooks at once', async ({ page })
   // every option one click away; the open / closed state is not stored (a reload starts collapsed again)
   const card = page.getByTestId('grouping-card');
   await expect(card).toHaveAttribute('data-collapsed', 'true');
-  await expect(page.getByTestId('grouping-card-summary')).toHaveText(/^Alerts of this device are grouped · inherited from .*Settings › Alerts$/);
+  await expect(page.getByTestId('grouping-card-summary')).toHaveText(/^Alerts of this device are grouped · inherited from .*Notifications › Grouping$/);
   await expect(card.getByTestId('grouping-card-min_sensors')).toHaveCount(0);
   await page.getByTestId('grouping-card-expand').click();
   await expect(page.getByTestId('grouping-card-expand')).toHaveAttribute('aria-expanded', 'true');
@@ -357,7 +357,7 @@ test('11 Immediate rule: first sensor individually at once, then one incident_su
 test('12 rule delay before the window: message at delay + W; rule form "after 90 s (delay 60 s + window 30 s)"', async ({ page }) => {
   test.setTimeout(150_000);
   // the form sentence with the global window (30 s) and a 60 s delay
-  await loginViaApi(page, undefined, '/notifications');
+  await loginViaApi(page, undefined, '/notifications?tab=rules');
   await page.getByRole('button', { name: 'Add rule' }).first().click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel('Delay (s)').fill('60');
