@@ -3,18 +3,24 @@
 One flow on the real collector, writer, API and database (both DB modes), vcsim 8.0.3 saved model
 behind the privilege shim (tests/sim/vcsim; a read-only account unless a step says otherwise):
 
-part A  bind a vCenter (dry run, then for real) → the first collection: privilege check
-        `read_only`, inventory → host preview / confirm → host devices with via-bindings →
+part A  bind a vCenter (dry run with the `vsphere` block: about, privileges, host preview,
+        condition counts, inventory; then for real with one condition switched off) → the first
+        collection: privilege check `read_only`, inventory, condition sensors (counts = the
+        preview's) → host preview / confirm → host devices with via-bindings →
         GET /api/infra/objects (VM list, facets, typeahead) → promote (dry run, then for real):
         devices with `dependency_mode = infra`, `runs_on` the host device.
-part B  changes on vcsim: power-off by a user (classified `user`), vMotion (`runs_on` follows),
-        host maintenance mode (one follow window covering the host and its VMs; ends on exit) →
-        privilege block (shim `excess`) / accept / withdraw / back to read-only.
+part A2 the S1-14 apply body: an over-privileged account, a stale digest → 409 and nothing
+        created; the preview's digest + a host choice (one host skipped) + a condition off →
+        bound, accepted, the host devices created after the first inventory write, audited;
+        GET /api/infra/vsphere[/{id}].
+part B  changes on vcsim: power-off by a user (classified `user`, not an unexpected power-off;
+        with `alert_every_power_off` a down state on the condition sensor; switched off → paused,
+        cleared), vMotion (`runs_on` follows), host maintenance mode (one follow window covering
+        the host and its VMs; ends on exit) → privilege block (shim `excess`) / accept /
+        withdraw / back to read-only.
 
-Pending (B1's current work, marked with pytest.skip / annotations so they show up in -rs):
-S1-11 inventory conditions (power-off / snapshot condition sensors), S1-14 the bind preview's
-`vsphere` block and the GET /api/infra/vsphere sources. Statement counts are recorded in part A
-(`STATEMENTS`) for the report, not asserted.
+The standalone ESXi bind (`vcsim -esx`, `hosts: null`) is covered by
+tests/test_infra_vsphere_bind.py::test_standalone_esxi.
 """
 
 from __future__ import annotations
@@ -168,10 +174,33 @@ async def bind_vcenter(
     return {"device": int(d["id"])}
 
 
-def _pending(what: str) -> None:
-    import warnings
+CONDITIONS = [
+    "power_off_unexpected",
+    "snapshot_age",
+    "tools_not_running",
+    "heartbeat_lost",
+    "guest_disk_full",
+]  # the API's order (data-model CHECK order)
 
-    warnings.warn(f"S1-Q1 step pending: {what}", stacklevel=2)
+
+async def cond_sensors(rt: Runtime, binding: int) -> dict[str, dict[str, Any]]:
+    """The binding's condition sensors by condition: status, message, enabled, channel values."""
+    rows = await q(
+        rt,
+        "SELECT s.id, s.config->>'condition' AS c, s.status, s.status_message, s.enabled, "
+        "(SELECT jsonb_object_agg(ch.key, ch.last_value) FROM sensor_channels ch "
+        "WHERE ch.sensor_id = s.id) AS ch FROM sensors s WHERE s.config->>'binding_id' = :b "
+        "AND s.config->>'query' = 'inventory.condition'",
+        b=str(binding),
+    )
+    return {r.c: dict(r._mapping) for r in rows}  # noqa: SLF001
+
+
+async def vm_conditions(admin: httpx.AsyncClient, binding: int, name: str) -> dict[str, str]:
+    r = await admin.get("/api/infra/objects", params={"binding_id": binding, "q": name})
+    assert r.status_code == 200, r.text
+    item = next(o for o in r.json()["items"] if o["name"] == name)
+    return {k: v["state"] for k, v in (item["conditions"] or {}).items()}
 
 
 # ------------------------------------------------------------------ part A
@@ -193,20 +222,45 @@ async def test_part_a_bind_inventory_hosts_list_promote(
     assert all(x["status"] == "ok" for x in p["queries"]), [
         (x["id"], x["status"], x.get("message")) for x in p["queries"]
     ]
-    if "vsphere" not in p:
-        _pending("S1-14 bind preview `vsphere` block (privileges, host preview, condition counts)")
-    assert (
-        await scalar(rt, "SELECT count(*) FROM template_bindings WHERE device_id = :d", d=dev) == 0
-    )
+    # the S1-14 `vsphere` block: about, privileges, host preview (object_id 0: nothing stored),
+    # every condition with what it would flag now, inventory counts
+    vs = p["vsphere"]
+    assert vs["about"]["api_type"] == "VirtualCenter" and vs["about"]["version"] == "8.0.3", vs
+    assert vs["privileges"]["state"] == "read_only" and not vs["privileges"]["blocking"]
+    assert vs["privileges"]["digest"] is None and vs["privileges"]["excess"] == []
+    assert len(vs["hosts"]["items"]) == 4 and all(
+        h["object_id"] == 0 for h in vs["hosts"]["items"]
+    ), vs["hosts"]
+    assert vs["inventory"]["vm"] == 4 and vs["inventory"]["host"] == 4, vs["inventory"]
+    assert [c["condition"] for c in vs["conditions"]] == CONDITIONS, vs["conditions"]
+    assert all(c["enabled"] for c in vs["conditions"])
+    preview_counts = {c["condition"]: c["objects"] for c in vs["conditions"]}
+    for t in ("template_bindings", "infra_vsphere_sources", "infra_objects"):
+        sql = f"SELECT count(*) FROM {t}"
+        assert await scalar(rt, sql) == 0, f"the dry run stored rows in {t}"
 
-    # 2. bind for real; the shim's call log shows the dry run logged out (vCenter session limits)
+    # 2. bind for real with guest_disk_full switched off; the shim's call log shows the dry run
+    # logged out (vCenter session limits)
     r = await admin.post(
-        f"/api/devices/{dev}/bindings", json={"template_id": "vmware_vcenter", "dry_run": False}
+        f"/api/devices/{dev}/bindings",
+        json={
+            "template_id": "vmware_vcenter",
+            "dry_run": False,
+            "vsphere": {"conditions": {"guest_disk_full": False}},
+        },
     )
     assert r.status_code == 201, r.text
     binding = int(r.json()["id"])
     calls = [c["method"] for c in vc.shim_calls()]
     assert calls.count("Login") == calls.count("Logout"), calls
+    # the source row and the condition rows exist with the binding (before any collection)
+    r = await admin.get(f"/api/infra/vsphere/{binding}")
+    assert r.status_code == 200, r.text
+    assert r.json()["collection"] is None and r.json()["stale"] is True, r.json()
+    r = await admin.get(f"/api/infra/vsphere/{binding}/conditions")
+    assert {c["condition"]: c["enabled"] for c in r.json()["items"]} == {
+        c: c != "guest_disk_full" for c in CONDITIONS
+    }
 
     # 3. first collection: privilege check (read-only via the shim) → collects the inventory
     coll = Lab(rt)
@@ -262,6 +316,29 @@ async def test_part_a_bind_inventory_hosts_list_promote(
             n: v.attributes.get("power") for n, v in vms.items()
         }
         assert all(v.attributes.get("host_ref") for v in vms.values())
+
+        # 3b. conditions (S1-11): what each flags after the first inventory = the preview's
+        # counts; one sensor per condition on the vCenter device, the switched-off one paused
+        r = await admin.get(f"/api/infra/vsphere/{binding}/conditions")
+        assert r.status_code == 200, r.text
+        info = {c["condition"]: c for c in r.json()["items"]}
+        for c in CONDITIONS:
+            if c != "guest_disk_full":
+                assert info[c]["objects"] == preview_counts[c], (c, info[c], preview_counts[c])
+        assert info["guest_disk_full"]["objects"] == {"down": 0, "warning": 0}
+        # "one sensor per enabled condition": the one switched off at bind has none (yet)
+        sens = await cond_sensors(rt, binding)
+        assert set(sens) == set(CONDITIONS) - {"guest_disk_full"}, sens
+        assert info["guest_disk_full"]["sensor_id"] is None, info["guest_disk_full"]
+        for c in CONDITIONS[:4]:
+            want = info[c]["objects"]
+            st = sens[c]
+            assert st["enabled"] and st["status"] in ("up", "warning", "down"), (c, st)
+            assert st["ch"] == {
+                "down_count": float(want["down"]),
+                "warning_count": float(want["warning"]),
+            }, (c, st)
+        assert info["power_off_unexpected"]["objects"] == {"down": 0, "warning": 0}
 
         # 4. hosts: preview (nothing created) → confirm into a group → one device + via-binding each
         r = await admin.get(f"/api/infra/vsphere/{binding}/hosts/preview")
@@ -344,6 +421,101 @@ async def test_part_a_bind_inventory_hosts_list_promote(
             "/api/infra/objects", params={"binding_id": binding, "promoted": "true"}
         )
         assert r.json()["total"] == 2
+    finally:
+        await coll.end()
+
+
+# ------------------------------------------------------------------ part A2 (S1-14 apply body)
+async def test_part_a2_bind_with_acceptance_hosts_and_conditions(
+    rt: Runtime, virt: httpx.AsyncClient, vcsim_factory: Callable[..., Any]
+) -> None:
+    admin = virt
+    vc = vcsim_factory(version="8.0.3", shim="excess")
+    dev = (await bind_vcenter(rt, admin, vc))["device"]
+    url = f"/api/devices/{dev}/bindings"
+    r = await admin.post(url, json={"template_id": "vmware_vcenter", "dry_run": True})
+    assert r.status_code == 200, r.text
+    vs = r.json()["vsphere"]
+    assert vs["privileges"]["state"] == "excess" and vs["privileges"]["digest"], vs["privileges"]
+    digest = vs["privileges"]["digest"]
+    hosts = {h["name"]: h for h in vs["hosts"]["items"]}
+    assert set(hosts) == {"DC0_H0", "DC0_C0_H0", "DC0_C0_H1", "DC0_C0_H2"}, hosts
+    gid = await default_group_id(admin)
+    hg = (await admin.post("/api/groups", json={"name": "ESXi a2", "parent_id": gid})).json()["id"]
+    body = {
+        "template_id": "vmware_vcenter",
+        "dry_run": False,
+        "vsphere": {
+            "conditions": {"snapshot_age": False},
+            "hosts": {"group_id": hg, "overrides": {hosts["DC0_H0"]["ref"]: "skip"}},
+        },
+    }
+
+    # a digest that is not today's → 409 with the current one, nothing created
+    r = await admin.post(
+        url, json={**body, "vsphere": {**body["vsphere"], "accept_risk_digest": "0" * 64}}
+    )
+    assert r.status_code == 409 and r.json()["error"]["code"] == "privileges_changed", r.text
+    assert r.json()["error"]["details"] == [{"digest": digest}], r.json()["error"]
+    for t in ("template_bindings", "infra_vsphere_sources", "infra_inventory_conditions"):
+        assert await scalar(rt, f"SELECT count(*) FROM {t}") == 0, t
+
+    # the preview's digest: bound, accepted, the host choice stored until the first inventory
+    r = await admin.post(
+        url, json={**body, "vsphere": {**body["vsphere"], "accept_risk_digest": digest}}
+    )
+    assert r.status_code == 201, r.text
+    binding = int(r.json()["id"])
+    src = (await admin.get(f"/api/infra/vsphere/{binding}")).json()
+    assert src["risk"]["accepted"] and src["risk"]["current"], src["risk"]
+    assert not src["privileges"]["blocking"] and not src["hosts"]["confirmed"], src
+    assert await scalar(
+        rt,
+        "SELECT pending_hosts IS NOT NULL FROM infra_vsphere_sources WHERE binding_id = :b",
+        b=binding,
+    )
+    coll = Lab(rt)
+    await coll.start()
+    try:
+        await coll.cycle(3)
+        src = (await admin.get(f"/api/infra/vsphere/{binding}")).json()
+        assert src["collection"]["state"] == "ok", src["collection"]
+        assert src["hosts"]["confirmed"] and src["hosts"]["group_id"] == hg, src["hosts"]
+        assert src["hosts"]["devices"] == 3 and src["counts"]["vm"] == 4, src
+        assert await scalar(
+            rt,
+            "SELECT pending_hosts IS NULL FROM infra_vsphere_sources WHERE binding_id = :b",
+            b=binding,
+        )
+        made = {
+            r.name: r
+            for r in await q(
+                rt,
+                "SELECT o.name, o.device_id, d.group_id FROM infra_objects o LEFT JOIN devices d "
+                "ON d.id = o.device_id WHERE o.binding_id = :b AND o.type = 'host'",
+                b=binding,
+            )
+        }
+        assert made["DC0_H0"].device_id is None, made
+        assert all(made[n].group_id == hg for n in made if n != "DC0_H0"), made
+        r = await admin.get(f"/api/infra/vsphere/{binding}/conditions")
+        en = {c["condition"]: c["enabled"] for c in r.json()["items"]}
+        assert en == {c: c != "snapshot_age" for c in CONDITIONS}, en
+        r = await admin.get("/api/infra/vsphere")
+        assert [s["binding_id"] for s in r.json()["items"]] == [binding], r.json()
+        audit = [
+            r.action
+            for r in await q(
+                rt,
+                "SELECT action FROM audit_log WHERE action IN ('binding.create', "
+                "'infra_vsphere.risk_accept', 'infra_vsphere.hosts_confirm') ORDER BY id",
+            )
+        ]
+        assert sorted(audit) == [
+            "binding.create",
+            "infra_vsphere.hosts_confirm",
+            "infra_vsphere.risk_accept",
+        ], audit
     finally:
         await coll.end()
 
@@ -469,10 +641,51 @@ async def test_part_b_poweroff_vmotion_maintenance_follow(
         assert any(
             v1.name in m and f"powered off by {VCSIM_TEST_ONLY_USERNAME}" in m for m in msgs
         ), msgs
-        _pending(
-            "S1-11 condition sensor `power_off_unexpected` (expected: not flagged, powered off "
-            "by a user)"
+        # S1-11: powered off by a vCenter user → not an unexpected power-off
+        b = lab["binding"]
+        assert "power_off_unexpected" not in await vm_conditions(admin, b, v1.name)
+        po = (await cond_sensors(rt, b))["power_off_unexpected"]
+        assert po["ch"]["down_count"] == 0.0, po
+        # "alert on every power-off": the next power-off is down, the sensor names the VM
+        url = f"/api/infra/vsphere/{b}/conditions/power_off_unexpected"
+        r = await admin.put(url, json={"params": {"alert_every_power_off": True}})
+        assert r.status_code == 200, r.text
+
+        def power(on: bool) -> None:
+            vm = vim_obj(si, "vm", v1.name)
+            wait_task(vm.PowerOnVM_Task() if on else vm.PowerOffVM_Task())
+
+        await asyncio.to_thread(power, True)
+        await coll.cycle()
+        await asyncio.to_thread(power, False)
+        await coll.cycle()
+        assert (await vm_conditions(admin, b, v1.name)).get("power_off_unexpected") == "down"
+        po = (await cond_sensors(rt, b))["power_off_unexpected"]
+        assert po["status"] == "down" and po["status_message"] == f"1 VM: {v1.name}", po
+        assert po["ch"]["down_count"] == 1.0, po
+        # switched off: paused, the VM's state cleared (no recovery for a paused sensor)
+        r = await admin.put(url, json={"enabled": False})
+        assert r.status_code == 200, r.text
+        assert r.json()["objects"] == {"down": 0, "warning": 0}
+        po = (await cond_sensors(rt, b))["power_off_unexpected"]
+        assert po["status"] == "paused" and not po["enabled"], po
+        assert "power_off_unexpected" not in await vm_conditions(admin, b, v1.name)
+        # params validation; an unknown condition
+        r = await admin.put(
+            f"/api/infra/vsphere/{b}/conditions/snapshot_age",
+            json={"params": {"warning_days": 10, "down_days": 5}},
         )
+        assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == [
+            "body",
+            "params",
+            "down_days",
+        ], r.text
+        r = await admin.put(f"/api/infra/vsphere/{b}/conditions/nope", json={})
+        assert r.status_code == 404, r.text
+        r = await admin.put(url, json={"enabled": True, "params": {"alert_every_power_off": False}})
+        assert r.status_code == 200, r.text
+        await asyncio.to_thread(power, True)
+        await coll.cycle()
 
         # 2. vMotion: v2 moves to another cluster host → runs_on follows without user action
         old_host = v2.host_ref
