@@ -28,10 +28,10 @@ from typing import Any
 
 from netmon.infra import denylist
 from netmon.infra.collector.interface import (
-    DeviceRef,
     ExecCtx,
     QueryResult,
     ResolvedQuery,
+    clip_cell,
 )
 from netmon.infra.kinds.base import (
     FIELD_NAME_RE,
@@ -376,34 +376,37 @@ def installed() -> bool:
 
 
 # ------------------------------------------------------------------ session and executor
-class VsphereKindSession:
-    """S1-01 placeholder of the `vsphere` source session: `open()` applies the lazy-import rule
-    (`NotInstalled` → the job fails `connect` / `not_installed`). The real session (connect,
-    TLS, login, thread pool, the mirror) replaces it in S1-02 / S1-03."""
+def session_factory() -> Any:
+    """`KindSpec.session_factory`: the vSphere session (its `open()` applies the lazy-import
+    rule: `NotInstalled` → the job fails `connect` / `not_installed`)."""
+    from netmon.infra.vsphere.session import VsphereSession
 
-    def __init__(self) -> None:
-        self.device: DeviceRef | None = None
-
-    async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
-        client.import_pyvmomi()
-        self.device = device
-
-    async def close(self) -> None:
-        self.device = None
+    return VsphereSession()
 
 
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    """`about` reads the facts of the session's login (no further call). `objects` /
+    `alarms` (the mirror, S1-03 / S1-04) and `perf` (S1-04) are not built yet."""
     started = time.perf_counter()
+
+    def result(status: str, **kw: Any) -> QueryResult:
+        return QueryResult(
+            q.query_id,
+            q.binding_id,
+            status,  # type: ignore[arg-type]
+            duration_ms=int((time.perf_counter() - started) * 1000),
+            **kw,
+        )
+
     try:
         client.import_pyvmomi()
     except client.NotInstalled as exc:
-        msg = str(exc)
-    else:
-        msg = "vSphere collection is not available in this build yet"
-    return QueryResult(
-        q.query_id,
-        q.binding_id,
-        "error",
-        message=msg,
-        duration_ms=int((time.perf_counter() - started) * 1000),
-    )
+        return result("error", message=str(exc))
+    mode = q.fields.get("mode")
+    if mode == "about":
+        about = getattr(session, "about", None)
+        if not about:
+            return result("error", message="vSphere session not open")
+        row = {k: clip_cell(about.get(k), ctx.cell_max_chars) for k in ABOUT_ROW_FIELDS}
+        return result("ok", rows=[row])
+    return result("error", message=f"vSphere {mode} queries are not available in this build yet")

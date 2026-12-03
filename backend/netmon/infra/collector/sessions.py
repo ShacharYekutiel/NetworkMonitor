@@ -180,7 +180,13 @@ class SessionPool:
                     "failed", [], error=CollectError("connect", "timeout", "connect timed out")
                 )
             except CollectFailure as exc:  # [infra-S1] a stated step / class (not_installed, …)
-                return done("failed", [], error=exc.collect_error())
+                # a login refused at open (vSphere `InvalidLogin`) counts for the back-off
+                return done(
+                    "failed",
+                    [],
+                    error=exc.collect_error(),
+                    auth_failed=exc.error_class == "auth_failed",
+                )
             except Exception as exc:  # noqa: BLE001
                 return done(
                     "failed",

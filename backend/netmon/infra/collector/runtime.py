@@ -358,6 +358,7 @@ class InfraCollector:
         if new["infra_collect_concurrency"] != old["infra_collect_concurrency"]:
             self._sem = asyncio.Semaphore(int(new["infra_collect_concurrency"]))
         self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
+        await self._vsphere_threads()
         # a new queue size needs an empty queue: until then the old size stays and the change
         # is applied at a later reload (every RELOAD_S)
         if (
@@ -369,6 +370,22 @@ class InfraCollector:
             self.writer = self._make_writer()
             if running:
                 self.writer.start()
+
+    async def _vsphere_threads(self) -> None:
+        """[infra-S1] S1-02: the vSphere thread pool follows `infra_collect_threads_vsphere`
+        (automatic when unset; running calls finish on the old pool)."""
+        from netmon.infra.vsphere.session import THREADS
+        from netmon.services import settings as settings_svc
+
+        try:
+            async with self.rt.sessionmaker() as session:
+                n = await settings_svc.get(session, "infra_collect_threads_vsphere")
+        except Exception:  # noqa: BLE001 - the pool keeps its size
+            log.warning(
+                "Cannot read infra_collect_threads_vsphere; the vSphere pool keeps its size"
+            )
+            return
+        THREADS.resize(n)
 
     async def settings_changed(self) -> None:
         """IT-X6: `PUT /api/settings` changed an infra setting: apply it now (no restart)."""

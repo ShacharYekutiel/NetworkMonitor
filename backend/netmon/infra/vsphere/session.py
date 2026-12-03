@@ -1,0 +1,249 @@
+"""[infra-S1] `VsphereSession` — one SOAP session per vCenter (architecture § IT.6.3).
+
+- **Connect:** `util.egress.checked_addresses(host, port)` resolves and checks the configured
+  name; the SOAP connection goes to the first allowed address (the next on a connect error)
+  with `tls.NameBoundContext` (SNI and hostname check on the configured name, the pin checked
+  after the handshake, before the first request). No credential leaves before that.
+- **Login** with the credential's `username` / `password`; `vim.fault.InvalidLogin` → the job
+  fails `auth` / `auth_failed` (counts for the F0 back-off). A call answered
+  `NotAuthenticated` → one silent re-login, the call retried once. **Logout** on close.
+- **Threads:** every pyVmomi call runs in the vSphere thread pool (`THREADS`,
+  `infra_collect_threads_vsphere`, resizable; running calls finish on the old pool) under the
+  session's locks: an asyncio lock orders the calls and a thread lock makes sure two calls of
+  one session never overlap, even when a caller gave up waiting (pyVmomi's stub is not shared
+  between concurrent calls). Each call has its timeout as the socket timeout.
+
+No fork, no process pool (Windows Proactor loop compatible). Collector code: no database,
+no runtime; pyVmomi only through `client`."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import ssl
+import threading
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, TypeVar
+
+import httpx
+
+from netmon.infra.collector.interface import CollectFailure, DeviceRef
+from netmon.infra.vsphere import client, tls
+from netmon.util import egress
+
+T = TypeVar("T")
+
+DEFAULT_PORT = 443
+CONNECT_TIMEOUT_S = 30.0  # connect + version discovery + login, per attempt
+LOGOUT_TIMEOUT_S = 10.0
+MAX_ADDRESSES = egress.MAX_ADDRESSES
+THREAD_PREFIX = "netmon-vsphere"
+
+
+def _default_threads() -> int:
+    return min(8, max(2, os.cpu_count() or 2))  # the setting's automatic value
+
+
+class ThreadPool:
+    """The vSphere thread pool (design § 2.4). `resize(n)` swaps in a new executor; calls
+    already running finish on the old one, which is then shut down."""
+
+    def __init__(self, workers: int | None = None) -> None:
+        self.workers = max(1, int(workers or _default_threads()))
+        self._executor: ThreadPoolExecutor | None = None
+        self._lock = threading.Lock()
+
+    def executor(self) -> ThreadPoolExecutor:
+        with self._lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self.workers, thread_name_prefix=THREAD_PREFIX
+                )
+            return self._executor
+
+    def resize(self, workers: int | None) -> bool:
+        n = max(1, int(workers or _default_threads()))
+        with self._lock:
+            if n == self.workers:
+                return False
+            old, self._executor = self._executor, None
+            self.workers = n
+        if old is not None:
+            old.shutdown(wait=False)  # running calls finish; nothing new is queued there
+        return True
+
+    def shutdown(self) -> None:
+        with self._lock:
+            old, self._executor = self._executor, None
+        if old is not None:
+            old.shutdown(wait=False)
+
+
+THREADS = ThreadPool()
+
+
+def _failure(exc: BaseException, pv: Any | None = None) -> CollectFailure:
+    """A connect / login error as the job's step and class (data-model error classes)."""
+    if isinstance(exc, CollectFailure):
+        return exc
+    if isinstance(exc, tls.PinMismatch):
+        return CollectFailure(tls.PIN_MISMATCH, step="tls", cls="tls")
+    if isinstance(exc, egress.EgressBlocked):
+        return CollectFailure(str(exc), step="connect", cls="refused")
+    if isinstance(exc, httpx.ConnectTimeout | TimeoutError):
+        return CollectFailure("connect timed out", step="connect", cls="timeout")
+    if isinstance(exc, httpx.ConnectError):
+        return CollectFailure(str(exc), step="resolve", cls="refused")
+    if pv is not None and client.is_fault(pv, exc, "InvalidLogin"):
+        return CollectFailure("vSphere authentication failed", step="auth", cls="auth_failed")
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return CollectFailure(
+            f"certificate verify failed: {exc.verify_message}", step="tls", cls="tls"
+        )
+    if isinstance(exc, ssl.SSLError):
+        return CollectFailure(f"TLS failed: {exc}", step="tls", cls="tls")
+    if isinstance(exc, ConnectionRefusedError):
+        return CollectFailure("connection refused", step="connect", cls="refused")
+    if isinstance(exc, OSError):
+        return CollectFailure(f"{type(exc).__name__}: {exc}", step="connect", cls="refused")
+    msg = getattr(exc, "msg", None) or str(exc) or type(exc).__name__
+    return CollectFailure(f"{type(exc).__name__}: {msg}", step="connect", cls="protocol")
+
+
+class VsphereSession:
+    """`SourceSession` of the `vsphere` source (one per vCenter / standalone ESXi)."""
+
+    def __init__(self, threads: ThreadPool | None = None) -> None:
+        self.threads = threads or THREADS
+        self.device: DeviceRef | None = None
+        self.address: str | None = None  # the checked address connected to
+        self.port = DEFAULT_PORT
+        self.about: dict[str, str | None] | None = None
+        self.certificate_sha256: str | None = None
+        self.auth_failed = False
+        self.calls = 0  # remote calls made through `call` (tests / statement counters)
+        self.relogins = 0
+        self._si: Any = None
+        self._content: Any = None
+        self._pv: Any = None
+        self._user = ""
+        self._password = ""
+        self._alock = asyncio.Lock()
+        self._tlock = threading.Lock()
+
+    @property
+    def content(self) -> Any:
+        return self._content
+
+    @property
+    def is_open(self) -> bool:
+        return self._content is not None
+
+    async def _run(self, fn: Callable[..., T], *args: Any) -> T:
+        loop = asyncio.get_running_loop()
+
+        def locked() -> T:
+            with self._tlock:  # never two calls of one session at once
+                return fn(*args)
+
+        return await loop.run_in_executor(self.threads.executor(), locked)
+
+    # ---------------------------------------------------------------- open / close
+    async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
+        self._pv = client.import_pyvmomi()
+        s = dict(secret or {})
+        if not s.get("username"):
+            raise CollectFailure("No vSphere credentials", step="auth", cls="no_credentials")
+        self.device = device
+        self.port = int(s.get("port") or DEFAULT_PORT)
+        self._user, self._password = str(s["username"]), str(s.get("password") or "")
+        self.auth_failed = False
+        try:
+            addrs = await egress.checked_addresses(
+                device.host, self.port, timeout=CONNECT_TIMEOUT_S
+            )
+        except Exception as exc:  # noqa: BLE001 - blocked / unresolvable: refused before connect
+            raise _failure(exc) from None
+        ctx = tls.context_for(s, device.host)
+        last: CollectFailure | None = None
+        for addr in addrs[:MAX_ADDRESSES]:
+            try:
+                si, content = await asyncio.wait_for(
+                    self._run(client.connect, addr, self.port, ctx, CONNECT_TIMEOUT_S),
+                    CONNECT_TIMEOUT_S * 2,
+                )
+            except Exception as exc:  # noqa: BLE001 - classified below
+                self.certificate_sha256 = ctx.last_sha256
+                last = _failure(exc, self._pv)
+                if last.step == "connect" and last.error_class in ("refused", "timeout"):
+                    continue  # the next checked address
+                raise last from None
+            self.certificate_sha256 = ctx.last_sha256
+            self.address = addr
+            self._si, self._content = si, content
+            break
+        else:
+            raise last or CollectFailure(f"could not connect to {device.host}", cls="refused")
+        try:
+            await self._run(client.login, self._content, self._user, self._password)
+        except Exception as exc:  # noqa: BLE001
+            f = _failure(exc, self._pv)
+            if f.error_class == "auth_failed":
+                self.auth_failed = True
+            await self._drop()
+            raise f from None
+        self.about = await self._run(client.about, self._content)
+
+    async def _drop(self) -> None:
+        si = self._si
+        self._si = self._content = None
+        if si is not None:
+            try:
+                await self._run(client.drop_connections, si)
+            except Exception:  # noqa: BLE001, S110 - closing never fails
+                pass
+
+    async def close(self) -> None:
+        """Logout (vCenter session limits), then drop the connections. Never raises."""
+        content = self._content
+        if content is not None:
+            try:
+                async with self._alock:
+                    await asyncio.wait_for(
+                        self._run(self._timed, client.logout, LOGOUT_TIMEOUT_S, content),
+                        LOGOUT_TIMEOUT_S * 2,
+                    )
+            except Exception:  # noqa: BLE001, S110 - a failed logout expires on the server
+                pass
+        await self._drop()
+
+    # ---------------------------------------------------------------- calls
+    def _timed(self, fn: Callable[..., T], timeout: float, *args: Any) -> T:
+        client.set_timeout(self._si, timeout)
+        return fn(*args)
+
+    async def call(self, fn: Callable[..., T], *args: Any, timeout: float = 30.0) -> T:
+        """Run `fn(content, *args)` (a pyVmomi call) in the pool under the session's locks,
+        with `timeout` as the socket timeout; one silent re-login on `NotAuthenticated`."""
+        if self._content is None:
+            raise CollectFailure("vSphere session not open", step="connect", cls="internal")
+        async with self._alock:
+            self.calls += 1
+            try:
+                return await self._run(self._timed, fn, timeout, self._content, *args)
+            except Exception as exc:
+                if not client.is_fault(self._pv, exc, "NotAuthenticated"):
+                    raise
+            self.relogins += 1
+            try:
+                await self._run(
+                    self._timed, client.login, timeout, self._content, self._user, self._password
+                )
+            except Exception as exc:  # noqa: BLE001
+                f = _failure(exc, self._pv)
+                if f.error_class == "auth_failed":
+                    self.auth_failed = True
+                raise f from None
+            self.calls += 1
+            return await self._run(self._timed, fn, timeout, self._content, *args)
