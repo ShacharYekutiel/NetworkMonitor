@@ -199,3 +199,69 @@ export const vsphereApi = {
   object: (id: number) => api.get<InfraObject>(`/infra/objects/${id}`),
   promote: (body: PromoteRequest) => api.post<PromoteResult>('/infra/objects/promote', body),
 };
+
+// ---------------------------------------------------------------------------------------------
+// S1-F5: the `vsphere` credential kind (data-model § [infra-S1] Credential kind `vsphere`) and its
+// connection test (api.md § [infra-S1] Endpoints, `POST /api/connection-profiles[/{id}]/test`)
+// ---------------------------------------------------------------------------------------------
+
+/** The stored form as the API returns it: the password is always null, `password_set` says one is stored. */
+export type VsphereCredentials = {
+  username: string | null;
+  password: null;
+  password_set: boolean;
+  port: number;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+  credentials_unreadable?: boolean;
+};
+/** Request form: the password omitted / null keeps the stored one, "" clears it, a string replaces it. */
+export type VsphereCredentialsInput = {
+  username: string;
+  password?: string | null;
+  port?: number;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+};
+
+export type VsphereTestStep = {
+  step: 'connect' | 'tls' | 'auth' | 'about' | 'privileges' | string;
+  ok: boolean;
+  detail: string;
+  ms: number;
+};
+export type VsphereTestInput = ({ device_id: number } | { host: string }) & { port?: number };
+export type VsphereAbout = {
+  api_type: string;
+  version: string;
+  build: string;
+  product: string;
+};
+export type VsphereTestResult = {
+  ok: true;
+  kind: 'vsphere';
+  host: string;
+  port: number;
+  ms: number;
+  steps: VsphereTestStep[];
+  about: VsphereAbout | null;
+  privileges: PrivilegeReport;
+  certificate_sha256: string | null;
+};
+/** `details[0]` of a `502 vsphere_error`. */
+export type VsphereTestFailure = {
+  step?: string;
+  steps?: VsphereTestStep[];
+  certificate_sha256?: string | null;
+};
+
+export const vsphereCredApi = {
+  /** a saved profile (unsaved edits merged over it, nothing stored) */
+  testProfile: (id: number, body: VsphereTestInput & { credentials?: VsphereCredentialsInput }) =>
+    api.post<VsphereTestResult>(`/connection-profiles/${id}/test`, body),
+  /** credentials not saved anywhere */
+  testCredentials: (body: VsphereTestInput & { credentials: VsphereCredentialsInput }) =>
+    api.post<VsphereTestResult>('/connection-profiles/test', { kind: 'vsphere', ...body }),
+};

@@ -9,7 +9,18 @@ import type { HttpApiCredentials, HttpApiCredentialsInput, ProfileKind } from '.
 import type { ConnectionProfile, CredentialKind, Page } from '../../../api/types';
 import { CREDENTIAL_KINDS } from '../../../api/types';
 import { useAuth } from '../../../hooks/auth';
-import { useInfraAreasOn } from '../../../hooks/infraFeatures';
+import { useInfraAreasOn, useInfraFeature } from '../../../hooks/infraFeatures';
+import type { VsphereCredentials, VsphereCredentialsInput } from '../../../api/infraVsphere';
+import { useInfraT } from '../../../i18n/infra';
+import { VsphereFields } from './VsphereFields';
+import { VsphereTestDialog } from './VsphereTestDialog';
+import {
+  storedPasswordUnused,
+  vsphereFormErrors,
+  vsphereFormFrom,
+  vsphereFormToInput,
+  type VsphereForm,
+} from './vsphereForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -35,10 +46,42 @@ export function useHttpApiProfiles(enabled: boolean) {
   });
 }
 
-/** The kinds a new profile can have: `http_api` only while an infra area is ON. */
+/** [infra-S1] Admin-only list of the `vsphere` profiles. */
+export function useVsphereProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'vsphere' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<VsphereProfile>>('/connection-profiles', { kind: 'vsphere', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+
+export type VsphereProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'vsphere';
+  credentials: VsphereCredentials;
+};
+
+/** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
+export function isInfraProfileKind(kind: string): kind is 'http_api' | 'vsphere' {
+  return kind === 'http_api' || kind === 'vsphere';
+}
+export function isInfraProfile(p: { kind: string } | null | undefined): boolean {
+  return !!p && isInfraProfileKind(p.kind);
+}
+
+/**
+ * The kinds a new profile can have: `http_api` only while an infra area is ON, [infra-S1] `vsphere`
+ * only while `infra_virtualization` is ON.
+ */
 export function useProfileKinds(): ProfileKind[] {
   const on = useInfraAreasOn();
-  return on ? [...CREDENTIAL_KINDS, 'http_api'] : CREDENTIAL_KINDS;
+  const vs = useInfraFeature('infra_virtualization').on;
+  const out: ProfileKind[] = [...CREDENTIAL_KINDS];
+  if (on) out.push('http_api');
+  if (vs) out.push('vsphere');
+  return out;
 }
 
 /**
@@ -94,4 +137,92 @@ export function useHttpApiProfileForm(
     startTest: () => setTesting(true),
     testDialog,
   };
+}
+
+/** [infra-S1] The `vsphere` part of the profile form (same shape as `useHttpApiProfileForm`). */
+export function useVsphereProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const stored = profile?.kind === 'vsphere' ? (profile.credentials as VsphereCredentials) : null;
+  const [form, setForm] = useState<VsphereForm>(vsphereFormFrom(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm(vsphereFormFrom(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = vsphereFormErrors(form, stored);
+  const input = (): VsphereCredentialsInput => vsphereFormToInput(form);
+  const fields: ReactNode = (
+    <VsphereFields
+      value={form}
+      onChange={(f) => {
+        setForm(f);
+        setTouched(true);
+      }}
+      existing={stored}
+    />
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <VsphereTestDialog
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? input() : undefined}
+        storedSecretsUnused={!!stored && touched && storedPasswordUnused(form, stored)}
+        verifyTls={form.verify_tls}
+        onPin={(sha) => {
+          setForm((f) => ({ ...f, pinned_sha256: sha }));
+          setTouched(true);
+        }}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
+/**
+ * The profile form part of a node-table kind: `http_api` or [infra-S1] `vsphere` (both hooks run,
+ * the kind picks one), with the legend of its fieldset.
+ */
+export function useInfraProfileForm(
+  kind: ProfileKind,
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const ti = useInfraT();
+  const http = useHttpApiProfileForm(profile, open);
+  const vs = useVsphereProfileForm(profile, open);
+  const part = kind === 'vsphere' ? vs : http;
+  return {
+    ...part,
+    input: part.input as () => unknown,
+    title: ti(kind === 'vsphere' ? 's1.cred.title' : 'f0.cred.title'),
+  };
+}
+
+/** The test dialog of a saved node-table profile from the profiles list. */
+export function InfraProfileTestDialog({
+  profile,
+  onClose,
+}: {
+  profile: { id: number; kind: string; name: string };
+  onClose: () => void;
+}) {
+  return profile.kind === 'vsphere' ? (
+    <VsphereTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : (
+    <HttpApiTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  );
 }

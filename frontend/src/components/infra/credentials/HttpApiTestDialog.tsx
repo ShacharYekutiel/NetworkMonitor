@@ -19,10 +19,16 @@ import { testTarget } from '../../profiles/ProfileTestDialog';
 import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { failureOf, parsePort, portRefused } from './httpApiForm';
 
-export function TestSteps({ steps }: { steps: HttpTestStep[] }) {
+export function TestSteps({
+  steps,
+  testId = 'http-test-steps',
+}: {
+  steps: HttpTestStep[];
+  testId?: string;
+}) {
   const ti = useInfraT();
   return (
-    <ol className="m-0 grid list-none gap-1.5 p-0" data-testid="http-test-steps">
+    <ol className="m-0 grid list-none gap-1.5 p-0" data-testid={testId}>
       {steps.map((s, i) => (
         <li
           key={`${s.step}-${i}`}
@@ -53,18 +59,20 @@ export function TestSteps({ steps }: { steps: HttpTestStep[] }) {
   );
 }
 
-function PinOffer({
+export function PinOffer({
   sha,
   onPin,
   pinned,
+  testIdPrefix = 'http-test',
 }: {
   sha: string;
   onPin?: (sha: string) => void;
   pinned: boolean;
+  testIdPrefix?: string;
 }) {
   const ti = useInfraT();
   return (
-    <div className="grid gap-1.5 rounded-lg bg-chip px-3 py-2" data-testid="http-test-cert">
+    <div className="grid gap-1.5 rounded-lg bg-chip px-3 py-2" data-testid={`${testIdPrefix}-cert`}>
       <span className="text-xs text-ink-muted">{ti('f0.test.fingerprint')}</span>
       <code dir="ltr" className="break-all text-[12px]">
         {sha}
@@ -75,7 +83,7 @@ function PinOffer({
             size="sm"
             onClick={() => onPin(sha)}
             disabled={pinned}
-            data-testid="http-test-pin"
+            data-testid={`${testIdPrefix}-pin`}
           >
             {ti('f0.test.pin')}
           </Button>

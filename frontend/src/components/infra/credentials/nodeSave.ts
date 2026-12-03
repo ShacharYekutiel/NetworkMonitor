@@ -24,7 +24,7 @@ export function isNodeSavedCredsError(e: unknown): e is NodeSavedCredsError<unkn
   return e instanceof NodeSavedCredsError;
 }
 
-/** "The device was saved. Its HTTPS API credentials were not saved: <reason>" (group variant). */
+/** "The device was saved. Its infrastructure credentials … were not saved: <reason>" (group variant). */
 export function nodeSaveErrorText(
   t: TFunction,
   ti: InfraT,

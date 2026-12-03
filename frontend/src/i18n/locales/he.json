@@ -5484,7 +5484,8 @@
     "kind": {
       "snmp": "SNMP",
       "ssh": "SSH",
-      "http_api": "API ב-HTTPS"
+      "http_api": "API ב-HTTPS",
+      "vsphere": "vSphere"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

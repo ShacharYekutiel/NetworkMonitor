@@ -147,7 +147,7 @@ describe('[infra-F0] IT-X19 node saved, credential not saved', () => {
     await waitFor(() => expect(saveBtn().disabled).toBe(false));
     fireEvent.click(saveBtn());
     const alert = await screen.findByText(
-      'The device was saved. Its HTTPS API credentials were not saved: Something went wrong on the server.',
+      'The device was saved. Its infrastructure credentials (HTTPS API, vSphere) were not saved: Something went wrong on the server.',
     );
     expect(alert.getAttribute('role')).toBe('alert');
     expect(count(calls, 'POST', '/api/devices')).toBe(1);
@@ -200,7 +200,7 @@ describe('[infra-F0] IT-X19 node saved, credential not saved', () => {
     await waitFor(() => expect(saveBtn().disabled).toBe(false));
     fireEvent.click(saveBtn());
     await screen.findByText(
-      'The group was saved. Its HTTPS API credentials were not saved: Something went wrong on the server.',
+      'The group was saved. Its infrastructure credentials (HTTPS API, vSphere) were not saved: Something went wrong on the server.',
     );
     fireEvent.click(saveBtn());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -225,7 +225,7 @@ describe('[infra-F0] IT-X19 node saved, credential not saved', () => {
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     expect((await screen.findByRole('alert')).textContent).toMatch(
-      /^הקבוצה נשמרה\. פרטי ההתחברות שלה ל-API ב-HTTPS לא נשמרו: /,
+      /^הקבוצה נשמרה\. פרטי ההתחברות שלה לניטור תשתיות \(API ב-HTTPS,‏ vSphere\) לא נשמרו: /,
     );
   });
 

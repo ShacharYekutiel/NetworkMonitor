@@ -816,8 +816,8 @@
     },
     "cred": {
       "nodeSavedCredsFailed": {
-        "device": "The device was saved. Its HTTPS API credentials were not saved: {{reason}}",
-        "group": "The group was saved. Its HTTPS API credentials were not saved: {{reason}}"
+        "device": "The device was saved. Its infrastructure credentials (HTTPS API, vSphere) were not saved: {{reason}}",
+        "group": "The group was saved. Its infrastructure credentials (HTTPS API, vSphere) were not saved: {{reason}}"
       },
       "title": "HTTPS API credentials",
       "kindName": "HTTPS API",
@@ -870,7 +870,9 @@
         "tls": "Certificate (TLS)",
         "auth": "Sign-in",
         "query": "Request",
-        "parse": "Reading the answer"
+        "parse": "Reading the answer",
+        "about": "Version",
+        "privileges": "Privileges"
       },
       "fingerprint": "Server certificate fingerprint (SHA-256)",
       "pin": "Pin this certificate",
@@ -1106,6 +1108,45 @@
       "close": "Close"
     },
     "sortBy": "Sort by {{name}}",
-    "selMixed": "Choose virtual machines of one vCenter per promotion."
+    "selMixed": "Choose virtual machines of one vCenter per promotion.",
+    "cred": {
+      "title": "vSphere credentials",
+      "kindName": "vSphere",
+      "intro": "Used to read the inventory and performance of a vCenter or a standalone ESXi host. Use an account with the Read-only role: anything more is reported, and collection waits until an administrator accepts it.",
+      "username": "User name",
+      "port": "Port",
+      "portHint": "Empty = 443.",
+      "originNone": "None: no vSphere credentials, collection reports “No vSphere credentials”",
+      "err": {
+        "username": "Enter a user name (up to 256 characters).",
+        "password": "Enter the password.",
+        "port": "A port from 1 to 65535."
+      }
+    },
+    "test": {
+      "title": "Test vSphere connection: {{name}}",
+      "titleUnsaved": "Test vSphere connection",
+      "hint": "Signs in once, reads the version and the account's privileges, then signs out. Nothing is stored or changed.",
+      "portHint": "Empty = the credential's port (443 when none).",
+      "about": "{{product}} {{version}} (build {{build}})",
+      "selfSigned": "The server certificate is not trusted. For a self-signed certificate, pin it and turn off “Check the server certificate” in the form: only the pinned certificate is then accepted."
+    },
+    "priv": {
+      "title": "Account privileges",
+      "state": {
+        "not_checked": "Not checked yet",
+        "read_only": "Read-only",
+        "excess": "More than read rights",
+        "unknown": "Could not be read"
+      },
+      "blocking": "Collection is blocked until an administrator accepts the risk.",
+      "warnOnly": "The account can change things in vSphere. NetworkMonitor never does; the warning stays until the account is read-only.",
+      "unknownHint": "The privileges could not be read with this account or version. Collection continues; check the role in vSphere.",
+      "excessList": "Privileges beyond read",
+      "entities": "on {{list}}",
+      "more_one": "and {{count}} more",
+      "more_other": "and {{count}} more",
+      "checked": "Checked {{time}}"
+    }
   }
 }

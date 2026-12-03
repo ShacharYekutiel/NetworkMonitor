@@ -100,14 +100,14 @@ export type NodeChoice = {
  * The PUT body of the [profiles] mode table (`profile_id` / `credentials`), or null = nothing to send.
  * `manualTouched`: the manual fields were edited (from mode manual, unchanged fields send nothing).
  */
-export function nodePutBody(a: {
+export function nodePutBody<M = HttpApiCredentialsInput>(a: {
   initialMode: CredentialMode;
   initialProfileId: number | null;
   savedManual: boolean;
   choice: NodeChoice;
   manualTouched: boolean;
-  manual: HttpApiCredentialsInput;
-}): NodeCredentialPut | null {
+  manual: M;
+}): NodeCredentialPut<M> | null {
   const c = a.choice;
   switch (c.mode) {
     case 'inherit':

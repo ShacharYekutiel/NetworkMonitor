@@ -5378,7 +5378,8 @@
     "kind": {
       "snmp": "SNMP",
       "ssh": "SSH",
-      "http_api": "HTTPS API"
+      "http_api": "HTTPS API",
+      "vsphere": "vSphere"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

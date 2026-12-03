@@ -16,8 +16,11 @@ import { ProfileForm } from './ProfileForm';
 import { ProfileTestDialog } from './ProfileTestDialog';
 import { ProfileUsageDialog } from './ProfileUsageDialog';
 // [infra-F0] F0-F3: the `http_api` kind (filter offered while an infra area is ON; profiles always listed)
-import { HttpApiTestDialog } from '../infra/credentials/HttpApiTestDialog';
-import { isHttpApiProfile, useProfileKinds } from '../infra/credentials/profiles';
+import {
+  InfraProfileTestDialog,
+  isInfraProfile,
+  useProfileKinds,
+} from '../infra/credentials/profiles';
 
 type KindFilter = 'all' | ProfileKind;
 
@@ -273,15 +276,10 @@ export function ConnectionProfilesTab() {
         profile={editing && editing !== 'new' ? editing : undefined}
         defaultKind={kind === 'all' ? 'snmp' : kind}
       />
-      {testing && isHttpApiProfile(testing) && (
-        <HttpApiTestDialog
-          open
-          onClose={() => setTesting(null)}
-          name={testing.name}
-          profileId={testing.id}
-        />
+      {testing && isInfraProfile(testing) && (
+        <InfraProfileTestDialog profile={testing} onClose={() => setTesting(null)} />
       )}
-      {testing && !isHttpApiProfile(testing) && (
+      {testing && !isInfraProfile(testing) && (
         <ProfileTestDialog
           open
           onClose={() => setTesting(null)}

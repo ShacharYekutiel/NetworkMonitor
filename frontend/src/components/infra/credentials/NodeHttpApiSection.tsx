@@ -4,7 +4,7 @@
 // so with every area OFF the form behaves exactly as before.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qkp } from '../../../api/profiles';
 import {
@@ -34,6 +34,7 @@ import {
   type NodeChoice,
 } from './httpApiForm';
 import { useHttpApiProfiles } from './profiles';
+import { useVsphereNodeField } from './NodeVsphereSection';
 
 export const HTTP_API = 'http_api';
 
@@ -60,7 +61,34 @@ function choiceFrom(s: NodeCredentialState | undefined): NodeChoice {
   return { mode: s?.mode ?? 'inherit', profileId: s?.profile_id ?? null, restore: true };
 }
 
+/**
+ * The infrastructure credential sections of the group / device form: `http_api` (while an infra area
+ * is ON) and [infra-S1] `vsphere` (while `infra_virtualization` is ON), saved one after the other.
+ */
 export function useHttpApiNodeField(
+  type: NodeType,
+  node: { id: number; name: string } | undefined,
+  open: boolean,
+): { node: ReactNode; valid: boolean; save: (id: number) => Promise<void> } {
+  const http = useHttpApiOnlyField(type, node, open);
+  const vs = useVsphereNodeField(type, node, open);
+  return {
+    node:
+      http.node || vs.node ? (
+        <>
+          {http.node}
+          {vs.node}
+        </>
+      ) : null,
+    valid: http.valid && vs.valid,
+    save: async (id) => {
+      await http.save(id);
+      await vs.save(id);
+    },
+  };
+}
+
+function useHttpApiOnlyField(
   type: NodeType,
   node: { id: number; name: string } | undefined,
   open: boolean,
@@ -105,6 +133,7 @@ export function useHttpApiNodeField(
     ((choice.mode !== 'profile' || choice.profileId !== null) && errs.length === 0);
 
   const qc = useQueryClient();
+  const profiles = useHttpApiProfiles(shown && open);
   const save = async (id: number) => {
     if (!shown || !supported) return;
     const body = nodePutBody({
@@ -132,59 +161,117 @@ export function useHttpApiNodeField(
   ) : node && q.error ? (
     <ErrorBox error={q.error} />
   ) : !supported ? null : (
-    <HttpApiSection
+    <NodeCredSection
+      kind={HTTP_API}
+      prefix="http"
+      texts={{ title: 'f0.cred.title', intro: 'f0.cred.intro', kindName: 'f0.cred.kindName' }}
+      profiles={profiles}
       type={type}
       node={node}
       state={state}
       choice={choice}
       setChoice={setChoice}
-      form={form}
-      setForm={(f) => {
-        setForm(f);
-        setTouched(true);
-      }}
-      existing={existing}
       manualActive={manualActive}
       onCopied={(s) => {
-        qc.setQueryData(qkF0.nodeCreds(type, node!.id), { items: [s] });
+        qc.setQueryData(
+          qkF0.nodeCreds(type, node!.id),
+          (old: { items: NodeCredentialState[] } | undefined) => ({
+            items: [...(old?.items ?? []).filter((x) => x.kind !== HTTP_API), s],
+          }),
+        );
       }}
+      fields={
+        <HttpApiFields
+          value={form}
+          onChange={(f) => {
+            setForm(f);
+            setTouched(true);
+          }}
+          existing={existing}
+        />
+      }
+      testDialog={(onClose) => (
+        <HttpApiTestDialog
+          open
+          onClose={onClose}
+          name={node?.name ?? ''}
+          profileId={choice.mode === 'profile' ? (choice.profileId ?? undefined) : undefined}
+          credentials={choice.mode === 'manual' ? httpFormToInput(form) : undefined}
+          deviceId={type === 'devices' ? node?.id : undefined}
+          storedSecretsUnused={
+            choice.mode === 'manual' &&
+            ((form.auth === 'basic' &&
+              !!existing?.password_set &&
+              !form.password &&
+              !form.passwordClear) ||
+              (form.auth === 'bearer' && !!existing?.token_set && !form.token && !form.tokenClear))
+          }
+          onPin={
+            choice.mode === 'manual'
+              ? (sha) => {
+                  setForm({ ...form, pinned_sha256: sha });
+                  setTouched(true);
+                }
+              : undefined
+          }
+        />
+      )}
     />
   );
   return { node: element, valid, save };
 }
 
-function HttpApiSection({
+/** A profile of the kind as the profile picker lists it. */
+export type NodeProfileItem = {
+  id: number;
+  name: string;
+  credentials: { credentials_unreadable?: boolean };
+};
+
+/**
+ * The credential section of one node-table kind (`http_api`, [infra-S1] `vsphere`) in the group /
+ * device form: mode inherit / profile / manual, copy from a profile, the manual fields and the test.
+ */
+export function NodeCredSection({
+  kind,
+  prefix,
+  texts,
+  profiles,
   type,
   node,
   state,
   choice,
   setChoice,
-  form,
-  setForm,
-  existing,
   manualActive,
   onCopied,
+  fields,
+  testDialog,
 }: {
+  kind: string;
+  /** test id prefix (`http`, `vsphere`) */
+  prefix: string;
+  /** infra i18n keys */
+  texts: { title: string; intro: string; kindName: string };
+  profiles: UseQueryResult<{ items: NodeProfileItem[] }>;
   type: NodeType;
   node: { id: number; name: string } | undefined;
   state: NodeCredentialState | undefined;
   choice: NodeChoice;
   setChoice: (c: NodeChoice) => void;
-  form: HttpApiForm;
-  setForm: (f: HttpApiForm) => void;
-  existing: HttpApiCredentials | null;
   manualActive: boolean;
   onCopied: (s: NodeCredentialState) => void;
+  /** the manual fields */
+  fields: ReactNode;
+  testDialog: (onClose: () => void) => ReactNode;
 }) {
   const { t } = useTranslation();
   const ti = useInfraT();
   const toast = useToast();
   const origin = useHttpOriginText();
   const forGroup = type === 'groups';
-  const kindName = ti('f0.cred.kindName');
+  const kindName = ti(texts.kindName);
   const initialMode: CredentialMode = state?.mode ?? 'inherit';
   const savedManual = !!state?.has_saved_manual;
-  const profiles = useHttpApiProfiles(true);
   const list = useMemo(() => profiles.data?.items ?? [], [profiles.data]);
   const selected = list.find((p) => p.id === choice.profileId);
   const [confirmInherit, setConfirmInherit] = useState(false);
@@ -195,7 +282,7 @@ function HttpApiSection({
       f0Api.copyNodeCredential(
         type,
         node!.id,
-        HTTP_API,
+        kind,
         choice.profileId !== null ? { profile_id: choice.profileId } : {},
       ),
     onSuccess: (s) => {
@@ -214,21 +301,21 @@ function HttpApiSection({
   return (
     <fieldset
       className="min-w-0 rounded-lg border border-line px-4 py-3.5"
-      data-testid="http-api-section"
+      data-testid={prefix === 'http' ? 'http-api-section' : `${prefix}-section`}
     >
-      <legend className="px-1 text-xs font-semibold text-ink-muted">{ti('f0.cred.title')}</legend>
+      <legend className="px-1 text-xs font-semibold text-ink-muted">{ti(texts.title)}</legend>
       <div className="space-y-3">
-        <p className="m-0 text-xs text-ink-muted">{ti('f0.cred.intro')}</p>
+        <p className="m-0 text-xs text-ink-muted">{ti(texts.intro)}</p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <ModeRadios
             label={label}
             value={choice.mode}
             onChange={pick}
             options={CREDENTIAL_MODES.map((m) => ({ value: m, label: t(`credMode.${m}`) }))}
-            testId="http-mode"
+            testId={`${prefix}-mode`}
           />
           {state && (
-            <span className="min-w-0 text-xs text-ink-muted" data-testid="http-origin">
+            <span className="min-w-0 text-xs text-ink-muted" data-testid={`${prefix}-origin`}>
               {t('credMode.inEffect')}: <bdi>{origin(state.effective)}</bdi>
             </span>
           )}
@@ -260,7 +347,7 @@ function HttpApiSection({
                   })
                 }
                 aria-invalid={choice.profileId === null}
-                data-testid="http-profile"
+                data-testid={`${prefix}-profile`}
               >
                 <option value="">{t('credMode.chooseProfile')}</option>
                 {choice.profileId !== null && !selected && (
@@ -306,7 +393,7 @@ function HttpApiSection({
                       ? setConfirmCopy(true)
                       : copy.mutate()
                   }
-                  data-testid="http-copy"
+                  data-testid={`${prefix}-copy`}
                 >
                   {t('credMode.copy')}
                 </Button>
@@ -329,12 +416,12 @@ function HttpApiSection({
                   { value: 'restore', label: t('credMode.restoreSaved') },
                   { value: 'new', label: t('credMode.enterNew') },
                 ]}
-                testId="http-restore"
+                testId={`${prefix}-restore`}
                 wrap
               />
             )}
             {manualActive ? (
-              <HttpApiFields value={form} onChange={setForm} existing={existing} />
+              fields
             ) : (
               <p className="m-0 text-xs text-ink-muted">{t('credMode.restoreHint')}</p>
             )}
@@ -344,34 +431,14 @@ function HttpApiSection({
           ? manualActive
           : choice.mode === 'profile' && choice.profileId !== null) && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => setTesting(true)} data-testid="http-test">
+            <Button size="sm" onClick={() => setTesting(true)} data-testid={`${prefix}-test`}>
               {t('profiles.test')}
             </Button>
             <span className="text-xs text-ink-muted">{t('profiles.testUnsavedHint')}</span>
           </div>
         )}
       </div>
-      {testing && (
-        <HttpApiTestDialog
-          open
-          onClose={() => setTesting(false)}
-          name={node?.name ?? ''}
-          profileId={choice.mode === 'profile' ? (choice.profileId ?? undefined) : undefined}
-          credentials={choice.mode === 'manual' ? httpFormToInput(form) : undefined}
-          deviceId={type === 'devices' ? node?.id : undefined}
-          storedSecretsUnused={
-            choice.mode === 'manual' &&
-            ((form.auth === 'basic' &&
-              !!existing?.password_set &&
-              !form.password &&
-              !form.passwordClear) ||
-              (form.auth === 'bearer' && !!existing?.token_set && !form.token && !form.tokenClear))
-          }
-          onPin={
-            choice.mode === 'manual' ? (sha) => setForm({ ...form, pinned_sha256: sha }) : undefined
-          }
-        />
-      )}
+      {testing && testDialog(() => setTesting(false))}
       <ConfirmDialog
         open={confirmInherit}
         title={t('credMode.inheritConfirmTitle')}

@@ -12,7 +12,6 @@ import {
 } from '../../api/profiles';
 import type { ConnectionProfile, CredentialKind } from '../../api/types';
 import type { ProfileKind } from '../../api/infra';
-import { useInfraT } from '../../i18n/infra';
 import { sshFormErrors, sshFormFrom, sshFormToInput, type SshForm } from '../../lib/configBackup';
 import { snmpFormFrom, snmpFormToInput, type SnmpFormState } from '../../lib/snmp';
 import { ModeRadios } from '../CredentialModePicker';
@@ -31,8 +30,12 @@ import {
   Textarea,
 } from '../ui';
 import { ProfileTestDialog } from './ProfileTestDialog';
-// [infra-F0] F0-F3: the `http_api` kind (offered while an infra area is ON)
-import { useHttpApiProfileForm, useProfileKinds } from '../infra/credentials/profiles';
+// [infra-F0] F0-F3: the `http_api` kind (offered while an infra area is ON); [infra-S1] `vsphere`
+import {
+  isInfraProfileKind,
+  useInfraProfileForm,
+  useProfileKinds,
+} from '../infra/credentials/profiles';
 
 /** The request value of the credential form of a kind. */
 export function profileCredentials(
@@ -58,7 +61,6 @@ export function ProfileForm({
   defaultKind?: ProfileKind;
 }) {
   const { t } = useTranslation();
-  const ti = useInfraT();
   const qc = useQueryClient();
   const toast = useToast();
   const [kind, setKind] = useState<ProfileKind>(defaultKind);
@@ -68,9 +70,9 @@ export function ProfileForm({
   const [ssh, setSsh] = useState<SshForm>(sshFormFrom(null));
   const [touched, setTouched] = useState(false);
   const [testing, setTesting] = useState(false);
-  const http = useHttpApiProfileForm(profile, open); // [infra-F0]
+  const http = useInfraProfileForm(kind, profile, open); // [infra-F0] [infra-S1]
   const kinds = useProfileKinds();
-  const isHttp = kind === 'http_api';
+  const isHttp = isInfraProfileKind(kind);
 
   useEffect(() => {
     if (!open) return;
@@ -197,7 +199,7 @@ export function ProfileForm({
         </div>
         <fieldset className="min-w-0 rounded-lg border border-line px-4 py-3.5">
           <legend className="px-1 text-xs font-semibold text-ink-muted">
-            {isHttp ? ti('f0.cred.title') : t(kind === 'snmp' ? 'snmp.title' : 'ssh.title')}
+            {isHttp ? http.title : t(kind === 'snmp' ? 'snmp.title' : 'ssh.title')}
           </legend>
           {isHttp ? (
             http.fields

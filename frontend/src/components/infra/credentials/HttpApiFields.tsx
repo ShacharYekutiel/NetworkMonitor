@@ -10,7 +10,7 @@ import { Checkbox, FieldGroup, Input, Notice, Textarea } from '../../ui';
 import { httpFormErrors, type HttpApiForm } from './httpApiForm';
 
 /** A write-only secret: never pre-filled; "saved (hidden)" when one is stored; clear sends "". */
-function Secret({
+export function Secret({
   label,
   value,
   isSet,
@@ -161,11 +161,47 @@ export function HttpApiFields({
           />
         </div>
       )}
+      <TlsFields
+        value={value}
+        onChange={(p) => onChange({ ...value, ...p })}
+        pinErr={pinErr}
+        caErr={errs.includes('caFormat')}
+        testIdPrefix="http"
+      />
+    </div>
+  );
+}
+
+type Tls = { verify_tls: boolean; ca_pem: string; pinned_sha256: string };
+
+/** Certificate checks of a node-table kind (`http_api`, [infra-S1] `vsphere`: the same TLS rules). */
+export function TlsFields({
+  value,
+  onChange,
+  pinErr,
+  caErr,
+  testIdPrefix,
+}: {
+  value: Tls;
+  onChange: (p: Partial<Tls>) => void;
+  pinErr: 'pinRequired' | 'pinFormat' | null;
+  caErr: boolean;
+  testIdPrefix: string;
+}) {
+  const ti = useInfraT();
+  const id = useId();
+  const err = (k: string) => (
+    <span id={`${id}-${k}`} className="mt-1 block text-xs text-status-down">
+      {ti(`f0.cred.err.${k}`)}
+    </span>
+  );
+  return (
+    <>
       <div className="grid gap-2 sm:col-span-2">
         <Checkbox
           label={ti('f0.cred.verifyTls')}
           checked={value.verify_tls}
-          onChange={(v) => set('verify_tls', v)}
+          onChange={(v) => onChange({ verify_tls: v })}
         />
         {!value.verify_tls && (
           <Notice tone="warning" className="text-[13px]">
@@ -180,7 +216,7 @@ export function HttpApiFields({
         </span>
         <Input
           value={value.pinned_sha256}
-          onChange={(e) => set('pinned_sha256', e.target.value)}
+          onChange={(e) => onChange({ pinned_sha256: e.target.value })}
           dir="ltr"
           maxLength={100}
           className="font-mono text-[13px]"
@@ -188,7 +224,7 @@ export function HttpApiFields({
           autoComplete="off"
           aria-invalid={!!pinErr}
           aria-describedby={pinErr ? `${id}-${pinErr}` : `${id}-pinHint`}
-          data-testid="http-pin"
+          data-testid={`${testIdPrefix}-pin`}
         />
         {pinErr ? (
           err(pinErr)
@@ -203,21 +239,21 @@ export function HttpApiFields({
         <Textarea
           rows={3}
           value={value.ca_pem}
-          onChange={(e) => set('ca_pem', e.target.value)}
+          onChange={(e) => onChange({ ca_pem: e.target.value })}
           dir="ltr"
           spellCheck={false}
           className="font-mono text-[12px]"
           placeholder="-----BEGIN CERTIFICATE-----"
-          aria-invalid={errs.includes('caFormat')}
-          aria-describedby={errs.includes('caFormat') ? `${id}-caFormat` : undefined}
+          aria-invalid={caErr}
+          aria-describedby={caErr ? `${id}-caFormat` : undefined}
           maxLength={65536}
         />
-        {errs.includes('caFormat') ? (
+        {caErr ? (
           err('caFormat')
         ) : (
           <span className="mt-1.5 block text-xs text-ink-subtle">{ti('f0.cred.caHint')}</span>
         )}
       </label>
-    </div>
+    </>
   );
 }

@@ -351,8 +351,9 @@ export type UnbindChoice = 'keep' | 'pause' | 'delete';
 // (api.md § [infra-F0] Types / Endpoints; data-model § [infra-F0] `node_credentials`)
 // ---------------------------------------------------------------------------------------------
 
-/** Profile kinds: the [profiles] kinds plus the node-table kind `http_api` (shown while infra is ON). */
-export type ProfileKind = CredentialKind | 'http_api';
+/** Profile kinds: the [profiles] kinds plus the node-table kinds `http_api` (shown while infra is ON)
+ * and [infra-S1] `vsphere` (shown while `infra_virtualization` is ON). */
+export type ProfileKind = CredentialKind | 'http_api' | 'vsphere';
 export type HttpApiAuth = 'none' | 'basic' | 'bearer';
 /** The stored form as the API returns it: secrets are always null, `*_set` says one is stored. */
 export type HttpApiCredentials = {
@@ -387,9 +388,9 @@ export type NodeCredentialState = {
   effective: CredentialOrigin;
 };
 /** PUT body ([profiles] mode table with `K_profile_id` → `profile_id`, `K_credentials` → `credentials`). */
-export type NodeCredentialPut = {
+export type NodeCredentialPut<C = HttpApiCredentialsInput> = {
   profile_id?: number | null;
-  credentials?: HttpApiCredentialsInput | null;
+  credentials?: C | null;
 };
 export type NodeType = 'groups' | 'devices';
 
@@ -442,7 +443,12 @@ export const qkF0 = {
 export const f0Api = {
   nodeCredentials: (t: NodeType, id: number) =>
     api.get<{ items: NodeCredentialState[] }>(`/${t}/${id}/node-credentials`),
-  putNodeCredential: (t: NodeType, id: number, kind: string, body: NodeCredentialPut) =>
+  putNodeCredential: <C = HttpApiCredentialsInput>(
+    t: NodeType,
+    id: number,
+    kind: string,
+    body: NodeCredentialPut<C>,
+  ) =>
     api.put<NodeCredentialState>(`/${t}/${id}/node-credentials/${encodeURIComponent(kind)}`, body),
   copyNodeCredential: (t: NodeType, id: number, kind: string, body: { profile_id?: number }) =>
     api.post<NodeCredentialState>(
