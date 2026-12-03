@@ -339,6 +339,10 @@ class ExecCtx:
     vsphere_perf_batch: int = 250
     vsphere_poweroff_lookback_s: float = 600.0
     vsphere_tags_interval_s: float = 600.0
+    # [infra-S2] vendor REST limits (data-model § [infra-S2] Settings keys)
+    rest_page_size: int = 1000  # infra_rest_page_size
+    rest_server_timeout_s: float = 15.0  # infra_rest_server_timeout_s
+    rest_cursor_lookback_s: float = 900.0  # infra_rest_cursor_lookback_s
 
 
 class SourceSession(Protocol):

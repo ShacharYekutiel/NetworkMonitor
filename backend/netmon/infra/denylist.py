@@ -58,13 +58,39 @@ _VSPHERE_DENIED = tuple(p.casefold() for p in VSPHERE_PROPERTIES)
 _VSPHERE_ALLOWED = frozenset(s.casefold() for s in VSPHERE_ALLOWED_SEGMENTS)
 _VSPHERE_KEY_AFTER = frozenset(s.casefold() for s in VSPHERE_ALLOWED_KEY_AFTER)
 
+# ------------------------------------------------------------------ vendor REST (rest_get)
+# [infra-S2] architecture § IT.7.2: applied at load (path, select, extract pointers) and again
+# to every returned record (denied keys dropped before extraction). Case-insensitive.
+REST_PATHS = ("/api/security", "/api/private")  # the path and everything below it
+REST_PATH_DENIED_SUBSTRINGS = (
+    "password",
+    "secret",
+    "key-manager",
+    "key_manager",
+    "token",
+    "credential",
+)  # in any path segment
+REST_FIELDS_DENIED_SUBSTRINGS = (
+    "password",
+    "passphrase",
+    "secret",
+    "token",
+    "private_key",
+    "community",
+    "key",
+)  # in any field segment
+REST_FIELDS_ALLOWED_SEGMENTS = ("key_id",)
+_REST_PATHS = tuple(p.casefold() for p in REST_PATHS)
+_REST_FIELDS_ALLOWED = frozenset(s.casefold() for s in REST_FIELDS_ALLOWED_SEGMENTS)
+
 # families a kind declares in its registry entry (`deny_checks`)
 WMI = "wmi_properties"
 LDAP = "ldap_attributes"
 HTTP_HEADERS = "http_headers"
 SQL = "sql_statement"
 VSPHERE = "vsphere_properties"  # [infra-S1]
-FAMILIES = (WMI, LDAP, HTTP_HEADERS, SQL, VSPHERE)
+REST = "rest_paths_fields"  # [infra-S2]
+FAMILIES = (WMI, LDAP, HTTP_HEADERS, SQL, VSPHERE, REST)
 
 
 def wmi_property_denied(name: str) -> bool:
@@ -121,6 +147,52 @@ def vsphere_filter_properties(props: Mapping[str, Any]) -> dict[str, Any]:
     an attribute. A `vsphere` row's own keys are template field names, not property paths,
     so `filter_row` does not apply to that family."""
     return {k: v for k, v in props.items() if not vsphere_property_denied(k)}
+
+
+def rest_path_denied(path: str) -> bool:
+    """[infra-S2] A REST path is denied when it is, or lies below, `/api/security` or
+    `/api/private`, or when a segment contains `password`, `secret`, `key-manager`,
+    `key_manager`, `token` or `credential` (query string ignored; percent-encoded segments
+    decoded first)."""
+    from urllib.parse import unquote
+
+    p = unquote(path.split("?", 1)[0]).casefold().rstrip("/")
+    if any(p == d or p.startswith(d + "/") for d in _REST_PATHS):
+        return True
+    return any(any(s in seg for s in REST_PATH_DENIED_SUBSTRINGS) for seg in p.split("/"))
+
+
+def rest_field_segment_denied(segment: str) -> bool:
+    seg = segment.casefold()
+    if seg in _REST_FIELDS_ALLOWED:
+        return False
+    return any(s in seg for s in REST_FIELDS_DENIED_SUBSTRINGS)
+
+
+def rest_field_denied(path: str) -> bool:
+    """[infra-S2] A field path (`space.size`, `/records/0/name` as pointer segments) is denied
+    when one of its segments contains `password`, `passphrase`, `secret`, `token`,
+    `private_key`, `community` or `key` (except the allow-listed `key_id`)."""
+    segs = [x for x in path.replace("/", ".").split(".") if x]
+    return any(rest_field_segment_denied(x) for x in segs)
+
+
+def rest_path_message(path: str) -> str:
+    return f"path {path} is on the deny-list"
+
+
+def rest_field_message(path: str) -> str:
+    return f"field {path} is on the deny-list"
+
+
+def rest_strip(doc: Any) -> Any:
+    """[infra-S2] Run-time defence in depth: `doc` with every deny-listed key dropped, at any
+    depth (before rows are found and fields extracted)."""
+    if isinstance(doc, dict):
+        return {k: rest_strip(v) for k, v in doc.items() if not rest_field_segment_denied(str(k))}
+    if isinstance(doc, list):
+        return [rest_strip(v) for v in doc]
+    return doc
 
 
 def wmi_message(name: str) -> str:

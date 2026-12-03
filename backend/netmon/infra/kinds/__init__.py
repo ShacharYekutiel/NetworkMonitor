@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from netmon.infra import denylist
-from netmon.infra.kinds import http_get, synthetic, vsphere
+from netmon.infra.kinds import http_get, rest_get, synthetic, vsphere
 from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
 
 FILE_SOURCES = ("shipped", "user", "community")
@@ -75,6 +75,20 @@ REGISTRY: dict[str, KindSpec] = {
         grant_text=vsphere.grant_text,
         installed=vsphere.installed,
         field_info=vsphere.FIELD_INFO,
+    ),
+    # [infra-S2] architecture § IT.7.2 (no package needed: httpx and the F0 TLS code)
+    "rest_get": KindSpec(
+        kind="rest_get",
+        source="storage_api",
+        safety_class="R1",
+        user_authorable="yes",
+        field_schema=rest_get.validate_fields,
+        deny_checks=(denylist.REST,),
+        executor=rest_get.execute,
+        session_factory=rest_get.RestSession,
+        describe=rest_get.describe,
+        grant_text=rest_get.grant_text,
+        field_info=rest_get.FIELD_INFO,
     ),
 }
 
