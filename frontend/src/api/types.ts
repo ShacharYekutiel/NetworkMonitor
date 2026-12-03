@@ -573,7 +573,8 @@ export type EventKind =
   | 'new_device'
   | 'sensor_flapping' // [if-noise] one row per flapping episode of a polled sensor
   | 'alert_grouped' // [grouping] absorbed into a device incident (no separate message)
-  | 'notification_held'; // [grouping] a problem notification is held (why, until when)
+  | 'notification_held' // [grouping] a problem notification is held (why, until when)
+  | 'infra_vendor_event'; // [infra-S2] an event read from a storage array (EMS); offered as a filter only while `infra_storage` is ON
 export const EVENT_KINDS: EventKind[] = [
   'status_change',
   'notification',

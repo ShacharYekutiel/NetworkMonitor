@@ -73,12 +73,55 @@ export const S1_LIMITS: Limit[] = [
   { key: 'infra_maintenance_follow_horizon_s', def: 3600, min: 600, max: 86_400, unit: 's', since: 'S1' },
 ];
 
-/** LIMITS (+ [infra-S1]) plus any automatic key the server lists that this build does not know. */
+/**
+ * [infra-S1] keys the storage line uses as well (data-model § [infra-S2] Settings keys "Existing keys
+ * S2 uses unchanged"): shown while `infra_virtualization` or `infra_storage` is ON. The forecast keys
+ * (data-model § [infra-S1] Settings keys) feed `days_to_full` of both lines.
+ */
+export const S1_SHARED_LIMITS: Limit[] = [
+  { key: 'infra_forecast_window_days', def: 14, min: 7, max: 30, since: 'S1' },
+  { key: 'infra_forecast_min_days', def: 3, min: 2, max: 30, since: 'S1' },
+  { key: 'infra_forecast_min_r2_pct', def: 50, min: 0, max: 100, since: 'S1' },
+  { key: 'infra_forecast_max_days', def: 3650, min: 30, max: 36_500, since: 'S1' },
+];
+const SHARED_KEYS = new Set([
+  'infra_inventory_removed_retention_days',
+  'infra_support_end_notice_days',
+  ...S1_SHARED_LIMITS.map((l) => l.key),
+]);
+
+/** [infra-S2] data-model § [infra-S2] Settings keys (each shown only when the server has it). */
+export const S2_LIMITS: Limit[] = [
+  { key: 'infra_storage_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S2' },
+  { key: 'infra_rest_page_size', def: 1000, min: 50, max: 10_000, since: 'S2' },
+  { key: 'infra_rest_server_timeout_s', def: 15, min: 1, max: 120, unit: 's', since: 'S2' },
+  { key: 'infra_rest_cursor_lookback_s', def: 900, min: 60, max: 86_400, unit: 's', since: 'S2' },
+  { key: 'infra_vendor_events_max_per_poll', def: 100, min: 0, max: 10_000, since: 'S2' },
+];
+
+const KNOWN: Limit[] = [...LIMITS, ...S1_LIMITS, ...S1_SHARED_LIMITS, ...S2_LIMITS];
+
+/** LIMITS (+ [infra-S1], [infra-S2]) plus any automatic key the server lists that this build does not know. */
 export function limitsOf(auto: Automatic | null): Limit[] {
   const extra = Object.keys(auto ?? {})
-    .filter((k) => ![...LIMITS, ...S1_LIMITS].some((l) => l.key === k))
+    .filter((k) => !KNOWN.some((l) => l.key === k))
     .map((key) => ({ key, def: null, min: null, max: null }));
-  return [...LIMITS, ...S1_LIMITS, ...extra];
+  return [...KNOWN, ...extra];
+}
+
+/**
+ * Whether a row of a later slice is offered: the server has the key, and its area is ON —
+ * [infra-S1] vSphere rows with `infra_virtualization`, the shared rows with it or `infra_storage`,
+ * [infra-S2] rows with `infra_storage` (their defaults are protective, so nothing needs setting
+ * before the toggle is turned on).
+ */
+export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
+  if (l.since && !(l.key in s)) return false;
+  const virt = s.feature_infra_virtualization_enabled === true;
+  const storage = s.feature_infra_storage_enabled === true;
+  if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key));
+  if (l.since === 'S2') return storage;
+  return true;
 }
 
 const fmt = (n: number, lang: string) => new Intl.NumberFormat(lang).format(n);
@@ -113,12 +156,8 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   const s = settings as unknown as Record<string, unknown>;
   const auto = automaticOf(settings);
   // a key added later is offered only by a server that has it (an older one would refuse it)
-  // [infra-S1] the vSphere rows follow `infra_virtualization` (their defaults are protective, so
-  // nothing needs setting before the toggle is turned on)
-  const virt = s.feature_infra_virtualization_enabled === true;
-  const limits = limitsOf(auto).filter(
-    (l) => (!l.since || l.key in s) && (l.since !== 'S1' || virt),
-  );
+  // [infra-S1] / [infra-S2] the rows of a slice follow its area toggle (`limitShown`)
+  const limits = limitsOf(auto).filter((l) => limitShown(l, s));
   const initial = useMemo(
     () =>
       Object.fromEntries(

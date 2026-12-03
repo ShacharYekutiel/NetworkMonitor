@@ -908,7 +908,8 @@
       "infra_auth_backoff_enabled": "Pause after failed logins",
       "infra_unknown_on_collection_failure": "“Unknown” when collection fails",
       "infra_maintenance_follows_host": "Follow host maintenance mode",
-      "infra_vsphere_block_excess_privileges": "Block over-privileged vCenter accounts"
+      "infra_vsphere_block_excess_privileges": "Block over-privileged vCenter accounts",
+      "infra_storage_block_excess_privileges": "Block storage accounts that can change the system"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
@@ -916,7 +917,8 @@
       "infra_auth_backoff_enabled": "After a login to a device fails, wait longer and longer before trying again, so monitoring never locks out an account.",
       "infra_unknown_on_collection_failure": "When collecting from a device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of “down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one grouped message.",
       "infra_maintenance_follows_host": "An ESXi host in maintenance mode opens a maintenance window for the host and its VMs, so they do not alert.",
-      "infra_vsphere_block_excess_privileges": "An account with more than read rights collects nothing until an administrator accepts the risk. Off: a warning only."
+      "infra_vsphere_block_excess_privileges": "An account with more than read rights collects nothing until an administrator accepts the risk. Off: a warning only.",
+      "infra_storage_block_excess_privileges": "A storage account that can change the system (for example an ONTAP admin) collects nothing until an administrator accepts the risk. Off: a warning only. The account's role is still checked and marked."
     }
   },
   "limits": {
@@ -973,7 +975,16 @@
       "infra_object_change_debounce_s": "Object change debounce",
       "infra_support_end_notice_days": "Support-end notice (days)",
       "infra_object_picker_max": "Picker rows",
-      "infra_maintenance_follow_horizon_s": "Host maintenance follow horizon"
+      "infra_maintenance_follow_horizon_s": "Host maintenance follow horizon",
+      "infra_forecast_window_days": "Forecast trend window (days)",
+      "infra_forecast_min_days": "Days of data before a forecast",
+      "infra_forecast_min_r2_pct": "Forecast fit required (R², %)",
+      "infra_forecast_max_days": "Longest forecast shown (days)",
+      "infra_storage_privilege_check_interval_s": "Storage role re-check interval",
+      "infra_rest_page_size": "Records per REST page",
+      "infra_rest_server_timeout_s": "Time the array may take per page",
+      "infra_rest_cursor_lookback_s": "Event look-back at first read",
+      "infra_vendor_events_max_per_poll": "Vendor events per collection"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1007,11 +1018,20 @@
       "infra_vsphere_poweroff_lookback_s": "How far back tasks and events are searched to explain a power-off.",
       "infra_vsphere_host_device_cap": "A mistaken binding must not create a flood of devices.",
       "infra_vm_autopromote_cap": "A mistaken rule must not create thousands of devices.",
-      "infra_inventory_removed_retention_days": "How long an object deleted in vCenter stays visible as “no longer exists”.",
+      "infra_inventory_removed_retention_days": "How long an object deleted at the source stays visible as “no longer exists”.",
       "infra_object_change_debounce_s": "A change of an inventory object is recorded as an event only when it lasts this long.",
       "infra_support_end_notice_days": "Time to plan an upgrade before a version leaves vendor support; 0 = no notice.",
       "infra_object_picker_max": "Rows a host or cluster picker shows per keystroke; typing narrows the list, a long list would only slow the screen.",
-      "infra_maintenance_follow_horizon_s": "A host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter."
+      "infra_maintenance_follow_horizon_s": "A host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter.",
+      "infra_forecast_window_days": "Days of daily maxima the “days to full” trend is fitted on; shorter reacts faster, longer is steadier.",
+      "infra_forecast_min_days": "Days of data before a forecast is given; fewer points make a straight line meaningless.",
+      "infra_forecast_min_r2_pct": "How well usage must follow a straight line before a forecast is trusted; below it the channel reads “too irregular” instead of a misleading date.",
+      "infra_forecast_max_days": "A slower trend is shown as this value, since beyond it the trend says nothing useful.",
+      "infra_storage_privilege_check_interval_s": "How often the storage account's role is checked again.",
+      "infra_rest_page_size": "Records asked per page of a vendor REST list; smaller pages keep each answer below the response limit and the array responsive.",
+      "infra_rest_server_timeout_s": "How long the array may spend on one page before it answers with what it has; longer asks more of the array.",
+      "infra_rest_cursor_lookback_s": "How far back an event query reads at its first collection, or when its position was lost.",
+      "infra_vendor_events_max_per_poll": "Vendor events written to the event log per collection; more are counted in one summary event, never dropped silently. 0 = count only."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -1406,7 +1426,8 @@
         "technical_guidance": "technical guidance",
         "limited": "limited support",
         "self_service": "self-service support",
-        "paid_esu": "paid extended security updates"
+        "paid_esu": "paid extended security updates",
+        "full": "full support"
       },
       "supportedUntil": "vendor-supported — {{phase}} until {{date}}",
       "supportedOpen": "vendor-supported — {{phase}}, no end date announced",

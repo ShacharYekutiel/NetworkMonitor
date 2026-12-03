@@ -937,7 +937,8 @@
       "infra_auth_backoff_enabled": "השהיה אחרי כישלון התחברות",
       "infra_unknown_on_collection_failure": "„לא ידוע” כשהאיסוף נכשל",
       "infra_maintenance_follows_host": "מעקב אחרי מצב תחזוקה של שרת מארח",
-      "infra_vsphere_block_excess_privileges": "חסימת חשבונות vCenter עם הרשאות יתר"
+      "infra_vsphere_block_excess_privileges": "חסימת חשבונות vCenter עם הרשאות יתר",
+      "infra_storage_block_excess_privileges": "חסימת חשבונות אחסון שיכולים לשנות את המערכת"
     },
     "desc": {
       "infra_user_sql_allowed": "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד.",
@@ -945,7 +946,8 @@
       "infra_auth_backoff_enabled": "אחרי כישלון התחברות להתקן, הניסיון הבא מתעכב יותר ויותר, כדי שהניטור לעולם לא ינעל חשבון.",
       "infra_unknown_on_collection_failure": "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים) במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת.",
       "infra_maintenance_follows_host": "שרת ESXi במצב תחזוקה פותח חלון תחזוקה לשרת ולמכונות הווירטואליות שלו, כך שהם לא מתריעים.",
-      "infra_vsphere_block_excess_privileges": "חשבון עם יותר מהרשאות קריאה לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד."
+      "infra_vsphere_block_excess_privileges": "חשבון עם יותר מהרשאות קריאה לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד.",
+      "infra_storage_block_excess_privileges": "חשבון אחסון שיכול לשנות את המערכת (למשל admin ב-ONTAP) לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד. תפקיד החשבון עדיין נבדק ומסומן."
     }
   },
   "limits": {
@@ -1002,7 +1004,16 @@
       "infra_object_change_debounce_s": "השהיית שינוי אובייקט",
       "infra_support_end_notice_days": "הודעה לפני סוף תמיכה (ימים)",
       "infra_object_picker_max": "שורות בבורר",
-      "infra_maintenance_follow_horizon_s": "אופק מעקב תחזוקת שרת מארח"
+      "infra_maintenance_follow_horizon_s": "אופק מעקב תחזוקת שרת מארח",
+      "infra_forecast_window_days": "חלון מגמת התחזית (ימים)",
+      "infra_forecast_min_days": "ימי נתונים לפני תחזית",
+      "infra_forecast_min_r2_pct": "התאמה נדרשת לתחזית (R², %)",
+      "infra_forecast_max_days": "התחזית הארוכה ביותר שמוצגת (ימים)",
+      "infra_storage_privilege_check_interval_s": "מרווח בדיקה חוזרת של תפקיד האחסון",
+      "infra_rest_page_size": "רשומות לעמוד REST",
+      "infra_rest_server_timeout_s": "זמן שמערך האחסון רשאי לקחת לעמוד",
+      "infra_rest_cursor_lookback_s": "טווח קריאה לאחור של אירועים בקריאה ראשונה",
+      "infra_vendor_events_max_per_poll": "אירועי יצרן לכל איסוף"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1036,11 +1047,20 @@
       "infra_vsphere_poweroff_lookback_s": "כמה רחוק לאחור מחפשים משימות ואירועים כדי להסביר כיבוי.",
       "infra_vsphere_host_device_cap": "שיוך שגוי לא אמור ליצור הצפה של התקנים.",
       "infra_vm_autopromote_cap": "כלל שגוי לא אמור ליצור אלפי התקנים.",
-      "infra_inventory_removed_retention_days": "כמה זמן אובייקט שנמחק ב-vCenter נשאר גלוי כ„כבר לא קיים”.",
+      "infra_inventory_removed_retention_days": "כמה זמן אובייקט שנמחק במקור נשאר גלוי כ„כבר לא קיים”.",
       "infra_object_change_debounce_s": "שינוי של אובייקט במלאי נרשם כאירוע רק כשהוא נמשך זמן זה.",
       "infra_support_end_notice_days": "זמן לתכנן שדרוג לפני שגרסה יוצאת מתמיכת היצרן; 0 = בלי הודעה.",
       "infra_object_picker_max": "שורות שבורר שרת מארח או אשכול מציג בכל הקשה; ההקלדה מצמצמת את הרשימה, רשימה ארוכה רק מאטה את המסך.",
-      "infra_maintenance_follow_horizon_s": "חלון תחזוקה של שרת מארח מסתיים מעצמו זמן זה אחרי ש-NetworkMonitor שמע לאחרונה מ-vCenter."
+      "infra_maintenance_follow_horizon_s": "חלון תחזוקה של שרת מארח מסתיים מעצמו זמן זה אחרי ש-NetworkMonitor שמע לאחרונה מ-vCenter.",
+      "infra_forecast_window_days": "ימים של מקסימום יומי שעליהם מותאמת המגמה של „ימים עד מלא”; קצר מגיב מהר יותר, ארוך יציב יותר.",
+      "infra_forecast_min_days": "ימי נתונים לפני שניתנת תחזית; עם פחות נקודות קו ישר חסר משמעות.",
+      "infra_forecast_min_r2_pct": "עד כמה השימוש חייב לעקוב אחרי קו ישר לפני שסומכים על תחזית; מתחת לזה הערוץ מציג „לא סדיר מדי” במקום תאריך מטעה.",
+      "infra_forecast_max_days": "מגמה איטית יותר מוצגת כערך הזה, כי מעבר לו המגמה לא אומרת דבר שימושי.",
+      "infra_storage_privilege_check_interval_s": "באיזו תדירות תפקיד חשבון האחסון נבדק שוב.",
+      "infra_rest_page_size": "רשומות שמבקשים בכל עמוד של רשימת REST של היצרן; עמודים קטנים שומרים כל תשובה מתחת למגבלת התשובה ואת המערך זמין.",
+      "infra_rest_server_timeout_s": "כמה זמן המערך רשאי להשקיע בעמוד אחד לפני שהוא עונה במה שיש לו; זמן ארוך יותר דורש יותר מהמערך.",
+      "infra_rest_cursor_lookback_s": "כמה רחוק לאחור שאילתת אירועים קוראת באיסוף הראשון שלה, או כשהמיקום שלה אבד.",
+      "infra_vendor_events_max_per_poll": "אירועי יצרן שנכתבים ליומן האירועים בכל איסוף; עודפים נספרים באירוע סיכום אחד, אף פעם לא נזרקים בשקט. 0 = ספירה בלבד."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -1440,7 +1460,8 @@
         "technical_guidance": "הנחיה טכנית",
         "limited": "תמיכה מוגבלת",
         "self_service": "תמיכה בשירות עצמי",
-        "paid_esu": "עדכוני אבטחה מורחבים בתשלום"
+        "paid_esu": "עדכוני אבטחה מורחבים בתשלום",
+        "full": "תמיכה מלאה"
       },
       "supportedUntil": "בתמיכת היצרן — {{phase}} עד {{date}}",
       "supportedOpen": "בתמיכת היצרן — {{phase}}, לא הוכרז מועד סיום",

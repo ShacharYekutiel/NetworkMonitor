@@ -385,7 +385,8 @@
     "new_device": "New device",
     "sensor_flapping": "Sensor flapping",
     "alert_grouped": "Grouped alert",
-    "notification_held": "Notification held"
+    "notification_held": "Notification held",
+    "infra_vendor_event": "Vendor event"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",

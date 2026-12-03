@@ -31,6 +31,7 @@ import { ChevronIcon, WrenchIcon } from '../components/icons';
 import { FilterChips, SeverityTag, Timeline, TimelineEntry } from '../components/kit';
 import { SeverityChips, SeverityMappingInfo } from '../components/severity/Severity';
 import { useFeature } from '../hooks/features';
+import { useInfraFeature } from '../hooks/infraFeatures';
 import { parseSeverities, severityCsv } from '../lib/severity';
 import { TabBar } from '../components/TabBar';
 import {
@@ -283,6 +284,9 @@ export function EventsPage() {
   const [more, setMore] = useState(() => MORE.some((k) => !!params.get(k)));
   // [severity] filter (?severity=critical,major) and order (?sort=severity), only while ON
   const severityOn = useFeature('alert_severity');
+  // [infra-S2] vendor events (ONTAP EMS) as a filter option only while storage monitoring is ON
+  const vendorEventsOn = useInfraFeature('infra_storage').on;
+  const kinds: EventKind[] = vendorEventsOn ? [...EVENT_KINDS, 'infra_vendor_event'] : EVENT_KINDS;
   const sevFilter = severityOn ? parseSeverities(params.get('severity')) : [];
   const sort = severityOn && params.get('sort') === 'severity' ? 'severity' : 'time';
 
@@ -347,7 +351,7 @@ export function EventsPage() {
             onChange={(v) => set('kind', v)}
             options={[
               { value: '' as const, label: t('common.all') },
-              ...EVENT_KINDS.map((k) => ({
+              ...kinds.map((k) => ({
                 value: k,
                 label: t(`events.kindChip.${k}`, { defaultValue: t(`eventKind.${k}`) }),
               })),

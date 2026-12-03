@@ -20,9 +20,12 @@ export const S1_PROTECTIONS = [
   { key: 'infra_maintenance_follows_host', def: true },
   { key: 'infra_vsphere_block_excess_privileges', def: true },
 ] as const;
+/** [infra-S2] shown only when the server's settings have the key (data-model § [infra-S2] Settings keys) */
+export const S2_PROTECTIONS = [{ key: 'infra_storage_block_excess_privileges', def: true }] as const;
 export type ProtectionKey =
   | (typeof PROTECTIONS)[number]['key']
-  | (typeof S1_PROTECTIONS)[number]['key'];
+  | (typeof S1_PROTECTIONS)[number]['key']
+  | (typeof S2_PROTECTIONS)[number]['key'];
 
 /** The stored values; an absent key (an older server) reads as its default. */
 export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]['key'], boolean> {
@@ -34,12 +37,18 @@ export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]
 
 /**
  * The rows shown: F0's, then the [infra-S1] ones the server has — only while `infra_virtualization`
- * is ON (their defaults are protective, so nothing needs setting before the toggle is turned on).
+ * is ON —, then the [infra-S2] ones — only while `infra_storage` is ON (their defaults are
+ * protective, so nothing needs setting before the toggle is turned on).
  */
 function shownProtections(s: object): { key: ProtectionKey; on: boolean }[] {
   const r = s as Record<string, unknown>;
   const virt = r.feature_infra_virtualization_enabled === true;
-  return [...PROTECTIONS, ...S1_PROTECTIONS.filter((p) => virt && p.key in r)].map((p) => ({
+  const storage = r.feature_infra_storage_enabled === true;
+  return [
+    ...PROTECTIONS,
+    ...S1_PROTECTIONS.filter((p) => virt && p.key in r),
+    ...S2_PROTECTIONS.filter((p) => storage && p.key in r),
+  ].map((p) => ({
     key: p.key,
     on: typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def,
   }));
