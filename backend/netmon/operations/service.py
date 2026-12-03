@@ -56,6 +56,7 @@ EXPORTS_CONCURRENCY = 2
 PURGE_BATCH = 5000
 _WARN_EVERY_S = 60.0
 _FINISH_ATTEMPTS = 3
+STOP_WRITE_TIMEOUT_S = 10.0  # one batched write at shutdown (systemd stops after 90 s)
 ROLE_TTL_S = 1.0  # owners' roles used by frames are re-read at most this often (one query)
 
 
@@ -172,6 +173,7 @@ class Handle:
         self._cancel_fns: list[Callable[[], Awaitable[None] | None]] = []
         self._cancel_blocked = False
         self._finished = id is None
+        self.gone = False  # the row was deleted (its owner deleted): every method is a no-op
         self.last_frame = 0.0
         self.extra: dict[str, Any] = {}
 
@@ -196,7 +198,11 @@ class Handle:
         if self.id is None:
             return False
         svc = self._svc
-        return self.cancel_requested_at is not None or bool(svc is not None and svc.stopping)
+        return (
+            self.cancel_requested_at is not None
+            or self.gone
+            or bool(svc is not None and svc.stopping)
+        )
 
     def can_cancel(self) -> bool:
         """The kind can be cancelled and this handle can act on a request right now."""
@@ -371,7 +377,8 @@ class Handle:
         if self.id is None:
             return
         if self._finished:
-            log.warning("operation %s finished twice (ignored)", self.id)
+            if not self.gone:
+                log.warning("operation %s finished twice (ignored)", self.id)
             return
         assert self._svc is not None
         try:
@@ -633,14 +640,13 @@ _INSERT_SQL = text(
     """
 )
 
-_FLUSH_SQL = text(
-    """
-    UPDATE operations AS o SET
+_FLUSH_SET = """
         progress_done = v.done, progress_total = v.total, counters = v.counters::jsonb,
         failures_total = v.ft, failures_stored = v.fs, state = v.state,
         started_at = v.started, target_type = v.tt, target_id = v.tid, target_name = v.tn,
         result_type = v.rt, result_id = v.rsid, result_key = v.rk, updated_at = v.upd,
-        results_total = v.rtot, results_stored = v.rst
+        results_total = v.rtot, results_stored = v.rst"""
+_FLUSH_FROM = """
     FROM unnest(CAST(:ids AS bigint[]), CAST(:done AS bigint[]), CAST(:total AS bigint[]),
                 CAST(:counters AS text[]), CAST(:ft AS bigint[]), CAST(:fs AS integer[]),
                 CAST(:state AS text[]), CAST(:started AS timestamptz[]), CAST(:tt AS text[]),
@@ -650,16 +656,28 @@ _FLUSH_SQL = text(
          AS v(id, done, total, counters, ft, fs, state, started, tt, tid, tn, rt, rsid, rk, upd,
               rtot, rst)
     WHERE o.id = v.id AND o.finished_at IS NULL
-    """
+    RETURNING o.id
+"""
+_FLUSH_SQL = text("UPDATE operations AS o SET" + _FLUSH_SET + _FLUSH_FROM)
+# graceful stop: every remaining operation in one statement (interrupted / shutdown)
+_STOP_SQL = text(
+    "UPDATE operations AS o SET"
+    + _FLUSH_SET
+    + """, error_code = 'shutdown', error = NULL, finished_at = v.upd,
+        file_state = CASE WHEN o.file_state = 'building' THEN NULL ELSE o.file_state END,
+        file_size = CASE WHEN o.file_state = 'building' THEN NULL ELSE o.file_size END"""
+    + _FLUSH_FROM
 )
 
 _FAILURES_SQL = text(
     """
     INSERT INTO operation_failures (operation_id, seq, item_type, item_id, item_name, code,
         message)
-    SELECT * FROM unnest(CAST(:op AS bigint[]), CAST(:seq AS integer[]),
+    SELECT v.op, v.seq, v.it, v.iid, v.nm, v.cd, v.msg
+    FROM unnest(CAST(:op AS bigint[]), CAST(:seq AS integer[]),
         CAST(:it AS text[]), CAST(:iid AS bigint[]), CAST(:nm AS text[]), CAST(:cd AS text[]),
-        CAST(:msg AS text[]))
+        CAST(:msg AS text[])) AS v(op, seq, it, iid, nm, cd, msg)
+    WHERE EXISTS (SELECT 1 FROM operations o WHERE o.id = v.op)
     ON CONFLICT DO NOTHING
     """
 )
@@ -672,6 +690,7 @@ _RESULTS_SQL = text(
     FROM unnest(CAST(:op AS bigint[]), CAST(:seq AS integer[]), CAST(:oc AS text[]),
         CAST(:it AS text[]), CAST(:iid AS bigint[]), CAST(:nm AS text[]), CAST(:cd AS text[]),
         CAST(:msg AS text[]), CAST(:dt AS text[])) AS v(op, seq, oc, it, iid, nm, cd, msg, dt)
+    WHERE EXISTS (SELECT 1 FROM operations o WHERE o.id = v.op)
     ON CONFLICT DO NOTHING
     """
 )
@@ -687,6 +706,7 @@ _FINISH_SQL = text(
         started_at = COALESCE(started_at, :started), finished_at = :fin, updated_at = :fin,
         file_state = :fst, file_size = :fsz, file_expires_at = :fexp
     WHERE id = :id AND finished_at IS NULL
+    RETURNING id
     """
 )
 
@@ -1114,33 +1134,88 @@ class OperationsService:
             if n:
                 results.extend(h._pending_results[:n])  # noqa: SLF001
                 taken_r.append((h, n))
+        # the finishes whose write failed earlier: each in its own transaction, so one bad
+        # row can never block the batch (or the other retries)
+        for h in retry:
+            try:
+                async with self.rt.sessionmaker() as session:
+                    found = await self._write_finish(session, h)
+                    await session.commit()
+            except Exception as exc:  # noqa: BLE001 - kept, retried next interval
+                self._warn("finish", exc)
+                self._unfinished.append(h)
+                continue
+            h._pending.clear()  # noqa: SLF001
+            h._pending_results.clear()  # noqa: SLF001
+            if not found:
+                log.info("operation %s: its row is gone; the late finish is dropped", h.id)
+        if not batch:
+            return
         try:
             async with self.rt.sessionmaker() as session:
-                if fails:
+                if fails:  # rows of operations deleted meanwhile are skipped (no FK error)
                     await session.execute(_FAILURES_SQL, _failure_params(fails))
                 if results:
                     await session.execute(_RESULTS_SQL, _result_params(results))
-                if batch:
-                    await session.execute(_FLUSH_SQL, self._flush_params(batch))
-                    self.stats["updates"] += 1
-                for h in retry:
-                    await self._write_finish(session, h)
+                written = {
+                    r[0] for r in await session.execute(_FLUSH_SQL, self._flush_params(batch))
+                }
+                self.stats["updates"] += 1
                 await session.commit()
         except Exception as exc:  # noqa: BLE001 - values kept, retried next interval
             self._warn("flush", exc)
             for h in batch:
                 if not h.finished:
                     self._dirty.add(h)
-            self._unfinished = retry + self._unfinished
             return
         self.stats["flushes"] += 1
         for h, n in taken:
             del h._pending[:n]  # noqa: SLF001
         for h, n in taken_r:
             del h._pending_results[:n]  # noqa: SLF001
-        for h in retry:
+        gone = [h for h in batch if h.id not in written and not h.finished]
+        if gone:
+            await self._mark_gone(gone)
+
+    async def _mark_gone(self, handles: list[Handle]) -> None:
+        """Rows deleted under live handles (the owner was deleted; their rows cascade): the
+        handles stop (background kinds see `cancel_requested`), later calls are no-ops."""
+        ids = [h.id for h in handles]
+        async with self.rt.sessionmaker() as session:
+            still = {
+                r[0]
+                for r in await session.execute(
+                    text("SELECT id FROM operations WHERE id = ANY(:i)"), {"i": ids}
+                )
+            }
+        for h in handles:
+            if h.id in still or h.finished:
+                continue  # finished meanwhile (its own write): not gone
+            log.info("operation %s: its row was deleted; the operation record stops", h.id)
+            h.gone = True
+            h._finished = True  # noqa: SLF001
             h._pending.clear()  # noqa: SLF001
             h._pending_results.clear()  # noqa: SLF001
+            h._cancel_fns.clear()  # noqa: SLF001
+            self._live.pop(h.id, None)  # type: ignore[arg-type]
+            self._dirty.discard(h)
+            self._frames.discard(h)
+        await self._notify_exports()
+
+    def user_deleted(self, user_id: int) -> None:
+        """The user was deleted (rows cascaded): their live handles stop at once."""
+        for h in list(self._live.values()):
+            if h.user_id == user_id:
+                h.gone = True
+                h._finished = True  # noqa: SLF001
+                h._pending.clear()  # noqa: SLF001
+                h._pending_results.clear()  # noqa: SLF001
+                h._cancel_fns.clear()  # noqa: SLF001
+                self._live.pop(h.id, None)  # type: ignore[arg-type]
+                self._dirty.discard(h)
+                self._frames.discard(h)
+        self._roles.pop(user_id, None)
+        self.rt.spawn(self._notify_exports())
 
     @staticmethod
     def _flush_params(batch: list[Handle]) -> dict[str, list[Any]]:
@@ -1190,14 +1265,15 @@ class OperationsService:
             cols["rst"].append(h.results_stored)
         return cols
 
-    async def _write_finish(self, session: Any, h: Handle) -> None:
+    async def _write_finish(self, session: Any, h: Handle) -> bool:
+        """The final values of `h` (+ pending failures / results). False: the row is gone."""
         if h._pending:  # noqa: SLF001
             await session.execute(_FAILURES_SQL, _failure_params(h._pending))  # noqa: SLF001
         if h._pending_results:  # noqa: SLF001
             await session.execute(_RESULTS_SQL, _result_params(h._pending_results))  # noqa: SLF001
         tt, tid, tn = _target_tuple(h.target)
         rt_, rid, rk = _result_tuple(h.result)
-        await session.execute(
+        res = await session.execute(
             _FINISH_SQL,
             {
                 "id": h.id,
@@ -1224,6 +1300,7 @@ class OperationsService:
                 "fexp": h.file_expires_at,
             },
         )
+        return res.first() is not None
 
     # ------------------------------------------------------------------ finish
     async def _finish(
@@ -1235,6 +1312,50 @@ class OperationsService:
         counters: Mapping[str, int] | None,
         result: ResultRef | None,
     ) -> None:
+        self._prepare_finish(h, state, error_code, error, counters, result)
+        if h.result is not None and h.result.type in _RESULT_TABLES | {"digest": ""}:
+            try:
+                async with self.rt.sessionmaker() as session:
+                    ref = _result_tuple(h.result)
+                    h.result_available = (await result_availability(session, [ref]))[ref]
+            except Exception:  # noqa: BLE001 - the frame says "available" then
+                h.result_available = True
+        written = False
+        for attempt in range(_FINISH_ATTEMPTS):
+            try:
+                async with self._lock:  # per attempt: never held across the sleeps
+                    async with self.rt.sessionmaker() as session:
+                        found = await self._write_finish(session, h)
+                        await session.commit()
+                h._pending.clear()  # noqa: SLF001
+                h._pending_results.clear()  # noqa: SLF001
+                written = True
+                if not found:
+                    log.info("operation %s: its row is gone; the finish is dropped", h.id)
+                    h.gone = True
+                    return
+                break
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._warn("finish", exc)
+                if self.stopping or attempt == _FINISH_ATTEMPTS - 1:
+                    break  # stopping: no waiting; the flush (or the next start) retries
+                await asyncio.sleep(0.5 * (attempt + 1))
+        if not written:
+            self._unfinished.append(h)
+        await self._announce_finish(h)
+
+    def _prepare_finish(
+        self,
+        h: Handle,
+        state: str,
+        error_code: str | None,
+        error: str | None,
+        counters: Mapping[str, int] | None,
+        result: ResultRef | None,
+    ) -> None:
+        """The in-memory part of a finish: final values, the handle leaves the live set."""
         if state not in TERMINAL:
             log.warning("operation %s: unknown final state %r stored as failed", h.id, state)
             state, error_code = "failed", error_code or "internal"
@@ -1264,32 +1385,8 @@ class OperationsService:
         self._live.pop(h.id, None)  # type: ignore[arg-type]
         self._dirty.discard(h)
         self._frames.discard(h)
-        if h.result is not None and h.result.type in _RESULT_TABLES | {"digest": ""}:
-            try:
-                async with self.rt.sessionmaker() as session:
-                    ref = _result_tuple(h.result)
-                    h.result_available = (await result_availability(session, [ref]))[ref]
-            except Exception:  # noqa: BLE001 - the frame says "available" then
-                h.result_available = True
-        written = False
-        async with self._lock:
-            for attempt in range(_FINISH_ATTEMPTS):
-                try:
-                    async with self.rt.sessionmaker() as session:
-                        await self._write_finish(session, h)
-                        await session.commit()
-                    h._pending.clear()  # noqa: SLF001
-                    h._pending_results.clear()  # noqa: SLF001
-                    written = True
-                    break
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    self._warn("finish", exc)
-                    if attempt < _FINISH_ATTEMPTS - 1:
-                        await asyncio.sleep(0.5 * (attempt + 1))
-            if not written:
-                self._unfinished.append(h)
+
+    async def _announce_finish(self, h: Handle) -> None:
         now = time.monotonic()
         if now - self._roles_at >= ROLE_TTL_S:  # at most one role query per interval
             await self._refresh_roles(now, force=True, extra=h.user_id)
@@ -1297,8 +1394,8 @@ class OperationsService:
             "operation %s %s %s%s",
             h.id,
             h.kind.name if h.kind else "?",
-            state,
-            f" ({error_code})" if error_code else "",
+            h.state,
+            f" ({h.error_code})" if h.error_code else "",
         )
         self._send_now(h)
         self._schedule_summary(h.user_id)
@@ -1319,41 +1416,49 @@ class OperationsService:
 
     # ------------------------------------------------------------------ loop
     async def _loop(self) -> None:
-        while True:
-            now = time.monotonic()
-            await self._refresh_roles(now)
-            waits = [
-                w
-                for w in (
-                    self._send_due_frames(now),
-                    await self._send_due_summaries(now),
-                    (
-                        max(0.0, self._next_flush - now)
-                        if (self._dirty or self._unfinished)
-                        else None
-                    ),
-                )
-                if w is not None
-            ]
-            if self._closing:
-                return
-            timeout = min(waits) if waits else None
+        """Never dies on an error: one failed iteration is logged (at most once a minute) and
+        the next one runs after a short pause."""
+        while not self._closing:
             try:
-                if timeout is None or timeout > 0:
-                    await asyncio.wait_for(self._wake.wait(), timeout)
-            except TimeoutError:
-                pass
-            self._wake.clear()
-            now = time.monotonic()
-            if self._urgent or ((self._dirty or self._unfinished) and now >= self._next_flush):
-                self._urgent = False
-                try:
-                    await self.flush()
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    self._warn("flush", exc)
-                self._next_flush = time.monotonic() + self.flush_interval_s
+                await self._iteration()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._warn("loop", exc)
+                self.stats["loop_errors"] = self.stats.get("loop_errors", 0) + 1
+                await asyncio.sleep(min(1.0, self.frame_interval_s))
+
+    async def _iteration(self) -> None:
+        now = time.monotonic()
+        await self._refresh_roles(now)
+        waits = [
+            w
+            for w in (
+                self._send_due_frames(now),
+                await self._send_due_summaries(now),
+                (max(0.0, self._next_flush - now) if (self._dirty or self._unfinished) else None),
+            )
+            if w is not None
+        ]
+        if self._closing:
+            return
+        timeout = min(waits) if waits else None
+        try:
+            if timeout is None or timeout > 0:
+                await asyncio.wait_for(self._wake.wait(), timeout)
+        except TimeoutError:
+            pass
+        self._wake.clear()
+        now = time.monotonic()
+        if self._urgent or ((self._dirty or self._unfinished) and now >= self._next_flush):
+            self._urgent = False
+            try:
+                await self.flush()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._warn("flush", exc)
+            self._next_flush = time.monotonic() + self.flush_interval_s
 
     def _start_loop(self) -> None:
         if self._task is None or self._task.done():
@@ -1422,10 +1527,9 @@ class OperationsService:
             for t in pending:
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await t
-        for h in list(self._live.values()):
-            await h.finish("interrupted", error_code="shutdown")
+        await self._stop_all()
         with contextlib.suppress(Exception):
-            await self.flush()
+            await asyncio.wait_for(self.flush(), STOP_WRITE_TIMEOUT_S)
         self._closing = True
         self._wake.set()
         if self._task is not None:
@@ -1437,6 +1541,45 @@ class OperationsService:
                     await self._task
             self._task = None
         # pending summaries are moot: the sockets close next
+
+    async def _stop_all(self) -> None:
+        """Every operation still live → interrupted / shutdown in ONE statement (one attempt,
+        bounded by `STOP_WRITE_TIMEOUT_S`), then their frames. A row not written is turned
+        `interrupted` / `restart` by the next start's sweep."""
+        handles = [h for h in self._live.values() if not h.finished]
+        if not handles:
+            return
+        for h in handles:
+            self._prepare_finish(h, "interrupted", "shutdown", None, None, None)
+        fails = [r for h in handles for r in h._pending]  # noqa: SLF001
+        results = [r for h in handles for r in h._pending_results]  # noqa: SLF001
+        params = self._flush_params(handles)
+        params["upd"] = [h.finished_at for h in handles]
+
+        async def write() -> None:
+            async with self.rt.sessionmaker() as session:
+                if fails:
+                    await session.execute(_FAILURES_SQL, _failure_params(fails))
+                if results:
+                    await session.execute(_RESULTS_SQL, _result_params(results))
+                await session.execute(_STOP_SQL, params)
+                await session.commit()
+
+        try:
+            await asyncio.wait_for(write(), STOP_WRITE_TIMEOUT_S)
+        except Exception as exc:  # noqa: BLE001 - the next start's sweep marks them
+            log.warning(
+                "Cannot record %d interrupted operation(s) at shutdown (%s); the next start "
+                "marks them",
+                len(handles),
+                type(exc).__name__,
+            )
+        for h in handles:
+            h._pending.clear()  # noqa: SLF001
+            h._pending_results.clear()  # noqa: SLF001
+            with contextlib.suppress(Exception):
+                self._send_now(h)
+        log.info("%d operation(s) interrupted by the shutdown", len(handles))
 
     # ------------------------------------------------------------------ retention
     async def purge(self) -> dict[str, int]:
@@ -1479,9 +1622,64 @@ class OperationsService:
         for r in rows:
             if r.file_path:
                 await asyncio.to_thread(self.store.delete, r.file_path)
+        removed = 0
         try:
+            removed = await self._mark_missing_files()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Checking the export files failed: %s", exc)
+        try:
+            started = time.time()  # a .part created after this is never an orphan
             keep = await self._kept_files()
-            orphans = await asyncio.to_thread(self.store.sweep, keep, parts=False)
+            keep |= {h.file_rel for h in self._live.values() if h.file_rel}
+            orphans = await asyncio.to_thread(
+                self.store.sweep, keep, parts=False, newer_than=started
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("Export orphan cleanup failed: %s", exc)
-        return {"deleted": deleted, "files_expired": expired, "files_orphaned": orphans}
+        return {
+            "deleted": deleted,
+            "files_expired": expired,
+            "files_orphaned": orphans,
+            "files_removed": removed,
+        }
+
+    async def _mark_missing_files(self) -> int:
+        """`ready` rows whose file is not on disk any more (a restored database, a file deleted
+        by hand) → `file_state = 'removed'`: no Download is offered for them."""
+        async with self.rt.sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    text("SELECT id, file_path FROM operations WHERE file_state = 'ready'")
+                )
+            ).all()
+
+        def missing() -> list[int]:
+            out = []
+            for r in rows:
+                try:
+                    if not self.store.path(r.file_path).is_file():
+                        out.append(int(r.id))
+                except (ValueError, TypeError):
+                    out.append(int(r.id))
+            return out
+
+        ids = await asyncio.to_thread(missing)
+        if ids:
+            await self.mark_removed(ids)
+        return len(ids)
+
+    async def mark_removed(self, ids: list[int]) -> list[int]:
+        """`file_state` ready → removed for `ids`; returns the ids changed."""
+        async with self.rt.sessionmaker() as session:
+            done = [
+                r[0]
+                for r in await session.execute(
+                    text(
+                        "UPDATE operations SET file_state = 'removed' "
+                        "WHERE id = ANY(:i) AND file_state = 'ready' RETURNING id"
+                    ),
+                    {"i": ids},
+                )
+            ]
+            await session.commit()
+        return done

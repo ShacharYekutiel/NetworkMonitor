@@ -30,6 +30,7 @@ from netmon.services.status import load_inventory
 log = logging.getLogger("netmon.runtime")
 
 ADVISORY_LOCK_ID = 727001
+OPERATIONS_STOP_TIMEOUT_S = 30.0  # [ops]
 
 
 def raise_nofile_limit(target: int = 65536) -> tuple[int, int] | None:
@@ -434,8 +435,10 @@ class Runtime:
         if self.event_noise is not None:
             await self.event_noise.stop()
         if self.operations is not None:  # [ops] before the sockets close: last frames
-            with contextlib.suppress(Exception):
-                await self.operations.stop()
+            try:  # bounded: well under systemd's 90 s stop timeout even with the DB down
+                await asyncio.wait_for(self.operations.stop(), OPERATIONS_STOP_TIMEOUT_S)
+            except Exception as exc:  # noqa: BLE001 - the next start's sweep marks the rest
+                log.warning("Stopping the operations service failed: %s", type(exc).__name__)
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:

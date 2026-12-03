@@ -763,5 +763,7 @@ async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit)
     await session.delete(user)
     await session.commit()
     await rt.hub.close_user(user_id, 4401)
-    operations_role_changed(rt, user_id)
+    ops = getattr(rt, "operations", None)
+    if ops is not None:  # [ops] their rows cascaded: the live handles stop
+        ops.user_deleted(user_id)
     return Response(status_code=204)

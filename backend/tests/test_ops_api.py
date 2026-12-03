@@ -351,9 +351,6 @@ async def test_export_file_download(
     path = rt.operations.store.root / f"{op['id']}.csv"
     assert path.stat().st_mode & 0o777 == 0o600
     assert (await admin.get(f"/api/operations/{op['id']}/file")).status_code == 404  # not the owner
-    path.unlink()
-    r = await viewer.get(f"/api/operations/{op['id']}/file")
-    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
     async with rt.sessionmaker() as s:
         await s.execute(
             text("UPDATE operations SET file_expires_at = now() - interval '1 s' WHERE id = :i"),
@@ -363,6 +360,28 @@ async def test_export_file_download(
     r = await viewer.get(f"/api/operations/{op['id']}/file")
     assert r.status_code == 410 and r.json()["error"]["code"] == "export_expired"
     assert (await viewer.get(f"/api/operations/{op['id']}")).json()["file"]["state"] == "expired"
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE operations SET file_expires_at = now() + interval '1 h' WHERE id = :i"),
+            {"i": op["id"]},
+        )
+        await s.commit()
+    # a missing file (restored database, deleted by hand): 410, the row says `removed` (no
+    # Download any more) and the owner's panels get the frame at once (review R8)
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    rt.hub.listeners.append(q)
+    path.unlink()
+    r = await viewer.get(f"/api/operations/{op['id']}/file")
+    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
+    after = (await viewer.get(f"/api/operations/{op['id']}")).json()["file"]
+    assert after["state"] == "removed" and after["size"] is None and after["expires_at"] is None
+    frames = []
+    while not q.empty():
+        frames.append(q.get_nowait())
+    upd = [m for m in frames if m["type"] == "operation.update"]
+    assert upd and upd[-1]["data"]["operation"]["file"]["state"] == "removed"
+    r = await viewer.get(f"/api/operations/{op['id']}/file")
+    assert r.status_code == 410 and r.json()["error"]["code"] == "export_missing"
     # disk limits at start
     store = rt.operations.store
     saved = (store.max_total_mb, store.min_free_mb)

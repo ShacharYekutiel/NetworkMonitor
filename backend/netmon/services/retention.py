@@ -122,6 +122,7 @@ async def run_once(rt: Runtime) -> dict[str, int]:
             out["operations"] = purged["deleted"]
             out["operation_files_expired"] = purged["files_expired"]
             out["operation_files_orphaned"] = purged["files_orphaned"]
+            out["operation_files_removed"] = purged["files_removed"]
         except Exception:  # noqa: BLE001
             log.exception("Operations retention failed")
     # [3b] assistant usage counters: kept 730 days (data-model `assistant_usage`)
