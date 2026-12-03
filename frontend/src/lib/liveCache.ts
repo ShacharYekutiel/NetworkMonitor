@@ -25,6 +25,7 @@ import {
   clearBuffered,
   mergeResult,
 } from './discovery';
+import { applyOperationMessage } from './operationsCache';
 import { patchTreeDevice, patchTreeGroup, patchTreeSensor, patchTreeDeviceFlags } from './tree';
 
 /** Collects invalidations and flushes them in one batch, so bursts of WS messages stay cheap. */
@@ -551,6 +552,13 @@ export function applyLiveMessage(
       batch.add(qk.discoveryProfiles);
       break;
     }
+    // [ops] My operations: the logic lives in lib/operationsCache.ts
+    case 'operation.update':
+    case 'operations.summary':
+    case 'operation.removed':
+    case 'operations.seen':
+      applyOperationMessage(qc, msg, batch);
+      break;
     default:
       break;
   }

@@ -24,6 +24,11 @@ export const ACCOUNT_ONLY_PREF_KEYS = [
   'notification_log.view',
   'notifications.tab',
   'report.button', // [1.8.1] the floating report button is shown (true)
+  // [ops] My operations (api.md § [ops] Account preferences)
+  'operations.toast', // "all" | "failures" | "off" (default "all")
+  'operations.toast_own_screen', // also toast on the operation's own screen (default false)
+  'exports.mode', // "direct" | "background": the export buttons' preselected choice
+  'operations.scheduled', // [ops-sched] also record and show scheduled runs I configured
 ] as const;
 export type PrefKey =
   (typeof PREF_KEYS)[number] | (typeof ACCOUNT_ONLY_PREF_KEYS)[number] | `table.${string}`;

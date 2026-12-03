@@ -8,6 +8,7 @@ import { legacyMenuTab, legacyPinned, writeMenuTab, writePinned, type MenuTab } 
 import { asBool, asEnum } from '../lib/prefs';
 import { GlobalMaintenanceBanner } from './Maintenance';
 import { MenuPanel } from './shell/MenuPanel';
+import { OperationToasts } from './operations/OperationToasts';
 import { ReportButton } from './shell/ReportButton';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
@@ -174,6 +175,8 @@ export function Layout() {
           <TopBar menuId={MENU_ID} menuOpen={open || pinned} onMenu={onMenu} />
           {/* [1.8.1] report a bug / request a feature (under the menu sheet, drawers, toasts) */}
           <ReportButton />
+          {/* [ops] completion toasts of my operations (renders nothing itself) */}
+          <OperationToasts />
           {!pinned && (
             <>
               <div

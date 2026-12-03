@@ -533,3 +533,13 @@ export const EyeOffIcon = (p: P) => (
     <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0112 6c5 0 8.5 4.5 9 6-.3.8-1.2 2.3-2.6 3.6M6.4 7.6C4.5 8.9 3.3 10.8 3 12c.5 1.5 4 6 9 6 1.6 0 3-.4 4.2-1.1M9.9 9.9a3 3 0 004.2 4.2" />
   </Svg>
 );
+/**
+ * [ops] "My operations" (architecture § 18.8; not a bell): three horizontal bars of decreasing
+ * length, a small filled dot at the end of the top bar. Mirrored in RTL by the caller if needed.
+ */
+export const ActivityIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M4 6.5h11M4 12h9M4 17.5h6" />
+    <circle cx="19" cy="6.5" r="1.9" fill="currentColor" stroke="none" />
+  </Svg>
+);

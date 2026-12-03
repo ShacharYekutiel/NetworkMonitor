@@ -1,5 +1,6 @@
 // Hand-written mirror of docs/api.md. Field names are exact.
 import type { NotificationLogCreated } from './notificationLog';
+import type { Operation, OperationSummary } from './operations';
 import type { Severity, SeverityCounts } from './severity';
 import type {
   BackupMode,
@@ -1336,6 +1337,19 @@ export type WsMessage =
       type: 'sensor.pending';
       ts: string;
       data: { id: number; device_id: number; pending_notification: PendingNotification | null };
+    }
+  // [ops] My operations: sent only to the owner's sockets (api.md § [ops] WebSocket)
+  | { type: 'operation.update'; ts: string; data: { id: number; operation: Operation } }
+  | { type: 'operations.summary'; ts: string; data: { user_id: number; summary: OperationSummary } }
+  | {
+      type: 'operation.removed';
+      ts: string;
+      data: { ids: number[] | null; finished_before: string | null };
+    }
+  | {
+      type: 'operations.seen';
+      ts: string;
+      data: { ids: number[] | null; finished_before: string | null };
     };
 
 // ---------------------------------------------------------------------------

@@ -31,6 +31,7 @@ import { parseUserAgent, userAgentLabel } from '../lib/userAgent';
 import { useAuth } from '../hooks/auth';
 import { useTheme, type ThemeChoice } from '../hooks/theme';
 import { ChatAccountsCard } from '../components/chatack/ChatAccounts';
+import { OperationsPrefsCard } from '../components/operations/OperationsPrefs';
 import { useReportButtonPref } from '../components/shell/ReportButton';
 import { RevokeTokensCheckbox, activeTokenCount } from '../components/RevokeTokens';
 
@@ -325,6 +326,8 @@ export function AccountPage() {
               <Preferences />
             </div>
           </Card>
+          {/* [ops] My operations: toasts, own screen, exports */}
+          <OperationsPrefsCard />
           <Card title={t('account.profile')}>
             <form
               onSubmit={(e) => {
