@@ -292,6 +292,15 @@ async def after_bind(
 
     if not applies(b.template_id):
         return
+    # the source row is created with the binding (data-model § `infra_vsphere_sources`), so
+    # every route keyed by it answers before the first collection
+    await session.execute(
+        text(
+            "INSERT INTO infra_vsphere_sources (binding_id) VALUES (:b) "
+            "ON CONFLICT (binding_id) DO NOTHING"
+        ),
+        {"b": b.id},
+    )
     await ic.ensure(
         session, b.id, device, b.template_id, enabled=(vs.conditions if vs else None), lang=lang
     )

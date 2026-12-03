@@ -263,6 +263,9 @@ async def test_standalone_esxi(
     )
     assert r.status_code == 201, r.text
     bid = r.json()["id"]
+    # the source row is created with the binding (not by the first collection)
+    src = await _q(rt, "SELECT binding_id FROM infra_vsphere_sources WHERE binding_id = :b", b=bid)
+    assert src == [{"binding_id": bid}]
     n = await _q(
         rt, "SELECT count(*) AS n FROM infra_inventory_conditions WHERE binding_id = :b", b=bid
     )
