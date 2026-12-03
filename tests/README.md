@@ -27,6 +27,8 @@ tests/
     ├── telegram_mock.py      Telegram Bot API mock
     ├── tcp_listener.py       raw TCP accept-and-close listener (printer port 9100)
     ├── http_target.py        HTTP target whose health can be toggled (--host/--port)
+    ├── vcsim/                [infra-S1] vSphere simulator harness: pinned vcsim (fetch.sh), run.sh, per-version
+    │                         models, privilege shim, pytest fixtures (see vcsim/README.md)
     └── webhook_receiver.py   records every POST as a JSON line
 ```
 

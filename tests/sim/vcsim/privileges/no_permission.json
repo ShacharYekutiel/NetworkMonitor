@@ -1,0 +1,6 @@
+{
+  "description": "Privileges cannot be read, second flavour: both methods answer a NoPermission fault (a version where a Read-only session may not ask for itself; unverified which versions do). Expected product state: unknown.",
+  "privilege_list": "universe.txt",
+  "granted": {"*": ["System.Anonymous", "System.Read", "System.View"]},
+  "methods": {"HasPrivilegeOnEntities": "no_permission", "FetchUserPrivilegeOnEntities": "no_permission"}
+}

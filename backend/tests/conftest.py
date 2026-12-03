@@ -31,6 +31,7 @@ pytest_plugins = [
     "tests.fixtures_2b3_auth",
     "tests.fixtures_3b_agent",  # [3b] agent / mock
     "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
+    "tests.conftest_vcsim",  # [infra-S1] vcsim + privilege shim fixtures (tests/sim/vcsim)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)

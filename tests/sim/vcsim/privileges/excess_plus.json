@@ -1,0 +1,9 @@
+{
+  "description": "excess.json plus Datastore.Delete on every entity: a different (larger) excess set, so the digest changes and an earlier acceptance no longer applies.",
+  "privilege_list": "universe.txt",
+  "granted": {
+    "*": ["System.Anonymous", "System.Read", "System.View", "VirtualMachine.Interact.PowerOff", "VirtualMachine.Interact.PowerOn", "Host.Config.Maintenance", "Datastore.Delete"],
+    "group-d1": ["Authorization.ModifyPermissions"]
+  },
+  "methods": {"HasPrivilegeOnEntities": "answer", "FetchUserPrivilegeOnEntities": "answer"}
+}
