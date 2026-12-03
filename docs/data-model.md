@@ -7469,7 +7469,9 @@ writes one `infra_object_change` event (kind below) — debounced: written only 
 `infra_object_change_debounce_s` (setting, default **60**) later, and collapsed like `track: event` (more than 3
 changes of one object in 1 h → one opening "changing often" event and one closing summary, the IT-X15 texts with
 the object name as label). Events carry `device_id` = the vCenter device (and the object's own device when promoted,
-in `details.object_device_id`) and `details: {"object_id", "ref", "type", "field", "from", "to"}`.
+in `details.object_device_id`) and `details: {"object_id", "ref", "type", "field", "from", "to"}`. **Lead ruling
+(S1-08, 2026-12-03): `details` is future** — the shared `events` table gets no new column now; the information is in
+the message (`netmon.infra.inventory.changes.Change.details()` builds the object, ready for a later column).
 
 ## [infra-S1] `infra_relations` (design § 3.5)
 
@@ -7538,7 +7540,11 @@ window an admin created:
   the host leaves it."
 - **Coverage:** a window with `infra_follow = 'host'` covers its device **and every device whose current `runs_on`
   relation points to that device** (the VMs on the host; `MaintenanceTracker` reads the relations in the same
-  evaluation — one query). Non-follow windows: unchanged.
+  evaluation — one query). Non-follow windows: unchanged. **Reports (lead ruling on S1-08):** availability reports
+  read device-scoped `maintenance` started / ended events, so the tracker writes those events for each device covered
+  **only through `runs_on`** when that coverage starts or ends (enter, leave, vMotion to another host, window end) —
+  the VM's report rows count the host's maintenance as maintenance, not downtime; bounded by the VMs on the hosts in
+  maintenance.
 - **End:** `ends_at` is kept at `now + infra_maintenance_follow_horizon_s` (setting, default **3600**, reason: "if
   NetworkMonitor stops hearing from vCenter, suppression ends on its own instead of lasting forever"), extended by the
   inventory writer at most every horizon / 4; when the host leaves maintenance mode, the host device is deleted, the

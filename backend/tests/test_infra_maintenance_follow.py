@@ -257,3 +257,59 @@ async def test_horizon_expiry_and_switches(
     facts = follow.HostFacts(lab["obj"], None, "esx1", True, None, None)
     async with rt.sessionmaker() as s:
         assert not await follow.sync_host(s, facts, clock.now(), HORIZON, True)
+
+
+async def test_vm_report_rows_show_the_host_maintenance(
+    rt: Runtime, virt: httpx.AsyncClient, clock: FakeClock
+) -> None:
+    """Lead ruling on S1-08 (3): a VM covered through `runs_on` gets device-scoped
+    `maintenance` started / ended events, so its availability report counts the host's
+    maintenance as maintenance (not downtime); a vMotion away ends it for the VM."""
+    from netmon.models import Device
+    from netmon.reports import data as rdata
+
+    admin = virt
+    lab = await _lab(rt, admin)
+    t0 = clock.now()
+    assert await _sync(rt, lab, t0, True)
+    clock.advance(600)
+    await rt.maintenance.evaluate()
+    # vMotion away after 10 min: the VM's coverage ends, the host's goes on
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("DELETE FROM infra_relations WHERE from_device_id = :v"), {"v": lab["vm"]}
+        )
+        await s.commit()
+    await rt.maintenance.evaluate()
+    async with rt.sessionmaker() as s:
+        msgs = [
+            (r.device_id, r.message)
+            for r in await s.execute(
+                text("SELECT device_id, message FROM events WHERE kind = 'maintenance' ORDER BY id")
+            )
+        ]
+        vm_dev, other = await s.get(Device, lab["vm"]), await s.get(Device, lab["other"])
+        ivs = await rdata._maintenance_by_device(  # noqa: SLF001
+            s, [vm_dev, other], t0 - timedelta(hours=1), t0 + timedelta(hours=1)
+        )
+    name = 'Maintenance "Host maintenance mode: esx1"'
+    assert (lab["vm"], f"{name} started") in msgs and (lab["vm"], f"{name} ended") in msgs
+    [(start, end)] = [(iv[0], iv[1]) for iv in ivs[lab["vm"]]]
+    assert start == t0 and end == t0 + timedelta(seconds=600)
+    assert lab["other"] not in ivs
+    # leaving: no second "ended" for the VM (already ended), the host's window ends
+    clock.advance(60)
+    assert await _sync(rt, lab, clock.now(), False)
+    clock.advance(1)
+    await rt.maintenance.evaluate()
+    async with rt.sessionmaker() as s:
+        n = (
+            await s.execute(
+                text(
+                    "SELECT count(*) FROM events WHERE kind = 'maintenance' AND device_id = :v "
+                    "AND message LIKE '%ended'"
+                ),
+                {"v": lab["vm"]},
+            )
+        ).scalar_one()
+    assert n == 1
