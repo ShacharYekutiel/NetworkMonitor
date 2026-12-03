@@ -2,3 +2,11 @@ NetworkMonitor backend - third-party data
 
 netmon/data/oui.tsv.gz: OUI data (c) IEEE Registration Authority, from the public MA-L listing
 (https://standards-oui.ieee.org/oui/oui.csv), retrieved 2026-11-05 with scripts/update_oui.py.
+
+NetworkMonitor backend - third-party software (selected; every dependency is declared in pyproject.toml)
+
+pyvmomi (https://pypi.org/project/pyvmomi/), the VMware vSphere API Python bindings:
+Copyright (c) 2005-2026 Broadcom. All Rights Reserved. Licensed under the Apache License,
+Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0); the full text ships with the
+package (pyvmomi-<version>.dist-info/licenses/LICENSE.txt). Used unmodified as a library
+(vSphere monitoring, [infra-S1]). The package ships no NOTICE file.

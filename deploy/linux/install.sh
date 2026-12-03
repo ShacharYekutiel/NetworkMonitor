@@ -661,6 +661,10 @@ fi
 # Same version on re-run: force the app itself to be replaced (dependencies stay).
 "${VENV}/bin/python" -m pip install -q --no-deps --force-reinstall "$PKG"
 [ -x "${VENV}/bin/netmon" ] || die "The netmon console script was not installed."
+# [infra-S1] pyvmomi (vSphere SOAP API) is a main dependency; the collector imports it lazily,
+# so check it here rather than when VMware monitoring is first turned on.
+"${VENV}/bin/python" -c 'import pyVmomi' >/dev/null 2>&1 \
+  || die "pyvmomi (VMware vSphere support) was not installed into ${VENV}."
 
 # Make sure the SPA sits next to the installed package (NETMON_FRONTEND_DIST default),
 # even if the package data configuration did not pick it up.

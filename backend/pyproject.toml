@@ -44,6 +44,8 @@ dependencies = [
     # config-backup-search patterns; removes the ReDoS class on the unauthenticated ingest
     # path. Ships manylinux wheels that bundle libre2, so no apt packages are needed.
     "google-re2>=1.1.20251105",
+    # [infra-S1] vSphere SOAP API (Apache-2.0); imported lazily by netmon.infra.vsphere.client only
+    "pyvmomi>=9.1.2.0",
 ]
 
 [project.optional-dependencies]

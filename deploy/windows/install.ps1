@@ -607,6 +607,10 @@ try {
     Invoke-Native $venvPython @('-m', 'pip', 'install', '-q', '--no-deps', '--force-reinstall', $pkg)
     $netmonExe = Join-Path $VenvDir 'Scripts\netmon.exe'
     if (-not (Test-Path $netmonExe)) { throw "netmon.exe was not installed ($netmonExe)." }
+    # [infra-S1] pyvmomi (vSphere SOAP API) is a main dependency; the collector imports it
+    # lazily, so check it here rather than when VMware monitoring is first turned on.
+    try { Invoke-Native $venvPython @('-c', 'import pyVmomi') }
+    catch { throw "pyvmomi (VMware vSphere support) was not installed into ${VenvDir}: $_" }
 
     # The SPA must sit next to the installed package (NETMON_FRONTEND_DIST default).
     $pkgDir = (& $venvPython -c 'import netmon, pathlib; print(pathlib.Path(netmon.__file__).resolve().parent)' | Out-String).Trim()
