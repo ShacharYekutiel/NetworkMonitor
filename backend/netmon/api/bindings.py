@@ -92,6 +92,7 @@ async def _preview(
         lang=lang,
         set_max_instances=cap,
         collection_status_sensor=bool(new_sources),
+        support=await _support_ctx(session, session.info.get("rt")),  # [infra-S1] S1-17
     )
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
@@ -478,9 +479,25 @@ _LIST_SELECT = """
 SELECT b.id, b.device_id, d.name AS device_name, d.host AS device_host, b.template_id,
        b.template_version, b.instance_key, b.state, b.version_status,
        b.resolved -> 'template' -> 'name' AS template_name,
-       b.resolved #>> '{template,requires,feature}' AS feature, lower(d.name) AS sort_name
+       b.resolved #>> '{template,requires,feature}' AS feature, lower(d.name) AS sort_name,
+       b.detected_version, b.resolved -> 'template' -> 'version_probe' AS version_probe,
+       b.resolved -> 'template' -> 'supported_versions' AS supported_versions,
+       b.resolved -> 'template' -> 'best_effort_below' AS best_effort_below,
+       b.resolved -> 'source_template' -> 'support_phases' AS support_phases
 FROM template_bindings b JOIN devices d ON d.id = b.device_id
 """
+
+
+async def _support_ctx(session: Any, rt: Any) -> Any:
+    """[infra-S1] S1-17: today in the installation's time zone and the notice setting."""
+    from datetime import UTC, datetime
+
+    from netmon.infra.bindings import version as ver
+
+    now = rt.clock.now() if rt is not None else datetime.now(UTC)
+    return await ver.support_ctx(session, now)
+
+
 _SUBTREE = """
 WITH RECURSIVE sub(id) AS (
     SELECT id FROM groups WHERE id = :group_id
@@ -642,6 +659,25 @@ async def list_all_bindings(
     lang = user.language if user.language in ("en", "he") else "en"
     infra = Infra(templates=registry.current().service_by_id, lang=lang)
     items = []
+    from netmon.infra.bindings import version as ver
+
+    sctx = await _support_ctx(session, rt)  # [infra-S1] S1-17: computed at read time
+    status_support = {
+        r.id: ver.support_view(
+            {
+                "template": {
+                    "version_probe": r.version_probe,
+                    "supported_versions": r.supported_versions,
+                    "best_effort_below": r.best_effort_below,
+                },
+                "source_template": {"support_phases": r.support_phases or []},
+            },
+            r.detected_version,
+            r.version_status,
+            sctx,
+        )
+        for r in rows
+    }
     for r in rows:
         tname = r.template_name if isinstance(r.template_name, dict) else {}
         label = f"{r.device_name} / {infra.template_name(r.template_id)}"
@@ -660,7 +696,8 @@ async def list_all_bindings(
                 instance_key=r.instance_key,
                 state=r.state,
                 feature_on=bool(r.feature) and bool(rt.features.enabled(r.feature)),
-                version_status=r.version_status,
+                version_status=status_support[r.id][0],
+                support=status_support[r.id][1],
                 label=label,
             ).model_dump()
         )

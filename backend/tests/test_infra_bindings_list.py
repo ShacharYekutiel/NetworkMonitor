@@ -122,6 +122,7 @@ async def test_filters_labels_and_instances(
         "state": "active",
         "feature_on": True,
         "version_status": item["version_status"],
+        "support": None,  # [infra-S1] S1-17: no support phases in this template
         "label": "Bravo / List (SQL_Named)",
     }
     assert body["items"][1]["label"] == "Bravo / List"  # two instances: two items

@@ -244,6 +244,7 @@ async def test_preview_supported_version(
         "params",
         "detected_version",
         "version_status",
+        "support",  # [infra-S1] S1-17
         "infra_kind_change",
         "queries",
         "sensors",
@@ -415,6 +416,7 @@ async def test_bind_creates_previewed_sensors(
         "detected_facts",
         "detected_at",
         "version_status",
+        "support",  # [infra-S1] S1-17
         "queries",
         "upgrade_available",
         "sensor_count",

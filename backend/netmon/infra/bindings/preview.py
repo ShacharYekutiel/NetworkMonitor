@@ -208,6 +208,7 @@ class PreviewInput:
     set_max_instances: int  # setting infra_set_max_instances
     collection_status_sensor: bool  # no binding of this (device, source) yet
     deadline_s: float = PREVIEW_DEADLINE_S
+    support: Any = None  # [infra-S1] S1-17 `version.SupportCtx` (None: F0 behaviour)
 
 
 async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
@@ -308,12 +309,18 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     if applies and inp.device_infra_kind not in applies:
         kind_change = {"from": inp.device_infra_kind, "to": applies[0]}
 
+    status, support = probe.status, None
+    if inp.support is not None and probe.version is not None:  # [infra-S1] S1-17
+        phases = version.phases_of(snap)
+        status = version.version_status(meta, probe.version, inp.support.today, phases)
+        support = version.support(phases, probe.version, inp.support.today, inp.support.notice_days)
     return {
         "template_id": meta["id"],
         "template_version": meta["version"],
         "params": snap["params"],
         "detected_version": probe.text if probe.version is not None or probe.text else None,
-        "version_status": probe.status,
+        "version_status": status,
+        "support": support,
         "infra_kind_change": kind_change,
         "queries": out_queries,
         "sensors": [

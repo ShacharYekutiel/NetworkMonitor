@@ -171,3 +171,197 @@ async def test_collector_probes_daily_and_after_not_present(
         assert c._probe_due[bound["id"]] == now[0] + 86_400  # noqa: SLF001
     finally:
         await c.end()
+
+
+# ---------------------------------------------------------------- [infra-S1] S1-17
+from datetime import UTC, date, datetime  # noqa: E402
+
+VC_PHASES = [
+    {
+        "range": ">=7.0,<8.0",
+        "phases": [
+            {"phase": "general", "ends": "2025-10-02"},
+            {"phase": "technical_guidance", "ends": "2027-04-02"},
+        ],
+    },
+    {"range": ">=8.0,<9.0", "phases": [{"phase": "general", "ends": "2027-10-11"}]},
+    {"range": ">=9.0,<10.0", "phases": [{"phase": "general", "ends": None}]},  # open
+    {"range": ">=6.7,<7.0", "phases": [{"phase": "paid_esu", "ends": "2030-01-01"}]},
+]
+VC_META = {
+    "supported_versions": [">=6.7,<7.0", ">=7.0,<8.0", ">=8.0,<9.0", ">=9.0,<10.0", ">=10.0,<11.0"],
+    "best_effort_below": "6.7",
+    "version_probe": {"query": "about", "field": "version", "parse": "dotted"},
+}
+
+
+def _st(v: tuple[int, ...] | None, day: str) -> str:
+    return version.version_status(VC_META, v, date.fromisoformat(day), VC_PHASES)
+
+
+def test_support_phases_by_date() -> None:
+    v7 = (7, 0, 3, 0)
+    assert version.COUNTED_PHASES is version.schema2.COUNTED_PHASES  # re-exported, not redefined
+    assert _st(v7, "2027-04-02") == "supported"  # the last day of technical guidance
+    assert _st(v7, "2027-04-03") == "best_effort"
+    assert _st((8, 0, 3, 0), "2027-04-03") == "supported"
+    assert _st((9, 1, 0, 0), "2099-01-01") == "supported"  # an open last phase never ends
+    assert _st((6, 7, 0, 0), "2026-12-03") == "best_effort"  # paid ESU only: never "open"
+    assert _st((10, 0, 0, 0), "2099-01-01") == "supported"  # a string range: as before
+    assert _st((11, 0, 0, 0), "2026-12-03") == "newer"
+    assert _st((6, 5, 0, 0), "2026-12-03") == "best_effort"
+    assert _st(None, "2026-12-03") == "unknown"
+    # without a date: the F0 rule exactly
+    assert version.version_status(VC_META, v7) == "supported"
+    s = version.support(VC_PHASES, v7, date(2027, 1, 1), 90)
+    assert s == {
+        "range": ">=7.0,<8.0",
+        "phase": "technical_guidance",
+        "phase_ends": "2027-04-02",
+        "support_ends": "2027-04-02",
+        "ended": False,
+        "days_left": 91,
+        "notice": False,
+    }
+    assert version.support(VC_PHASES, v7, date(2027, 1, 2), 90)["notice"] is True
+    assert version.support(VC_PHASES, v7, date(2027, 1, 2), 0)["notice"] is False  # 0 = none
+    s = version.support(VC_PHASES, (7, 0, 3, 0), date(2027, 4, 3), 90)
+    assert (s["ended"], s["phase"], s["days_left"], s["support_ends"]) == (
+        True, None, None, "2027-04-02",
+    )  # fmt: skip
+    s = version.support(VC_PHASES, (9, 1, 0, 0), date(2027, 1, 1), 90)
+    assert (s["support_ends"], s["days_left"], s["notice"], s["phase"]) == (
+        None, None, False, "general",
+    )  # fmt: skip
+    s = version.support(VC_PHASES, (6, 7, 0, 0), date(2027, 1, 1), 90)
+    assert s["ended"] is True and s["support_ends"] is None
+    assert version.support(VC_PHASES, (10, 0, 0, 0), date(2027, 1, 1), 90) is None
+    assert version.support(VC_PHASES, None, date(2027, 1, 1), 90) is None
+
+
+def test_time_zone_day_boundary() -> None:
+    at = datetime(2027, 4, 2, 22, 30, tzinfo=UTC)  # 2027-04-03 01:30 in Jerusalem
+    assert version.today_in("UTC", at) == date(2027, 4, 2)
+    assert version.today_in("Asia/Jerusalem", at) == date(2027, 4, 3)
+    assert version.today_in("Not/AZone", at) == date(2027, 4, 2)
+    nxt = version.next_support_pass("Asia/Jerusalem", at)
+    assert nxt.isoformat() == "2027-04-04T00:05:00+03:00"
+    assert version.next_support_pass("UTC", datetime(2027, 4, 2, 0, 1, tzinfo=UTC)).isoformat() == (
+        "2027-04-02T00:05:00+00:00"
+    )
+
+
+async def _vc_binding(
+    rt: Any, admin: httpx.AsyncClient, detected: str, phases: list[Any] | None = None
+) -> tuple[int, int]:
+    import json
+
+    d = await make_device(admin, name=f"VC-{detected}")
+    snap = {
+        "template": {
+            "id": "vmware_vcenter",
+            "name": {"en": "vCenter"},
+            "requires": {"source": "vsphere", "feature": "infra_virtualization"},
+            **VC_META,
+        },
+        "source_template": {"support_phases": VC_PHASES if phases is None else phases},
+        "params": {},
+        "queries": [],
+    }
+    async with rt.sessionmaker() as s:
+        bid = (
+            await s.execute(
+                text(
+                    "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                    "template_source, resolved, resolved_digest, detected_version, "
+                    "version_status) VALUES (:d, 'vmware_vcenter', 1, 'builtin', "
+                    "CAST(:r AS jsonb), repeat('a', 64), :v, 'supported') RETURNING id"
+                ),
+                {"d": d["id"], "r": json.dumps(snap), "v": detected},
+            )
+        ).scalar_one()
+        await s.commit()
+    return int(bid), int(d["id"])
+
+
+@requires_db
+async def test_daily_support_pass_one_event_no_remote_call(
+    rt: Any, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra.bindings import preview as pv
+    from netmon.infra.bindings import service as svc
+
+    async def no_probe(*a: Any, **k: Any) -> Any:
+        raise AssertionError("the support pass made a remote call")
+
+    monkeypatch.setattr(pv, "probe_version", no_probe)
+    bid, did = await _vc_binding(rt, admin, "7.0.3")
+    await admin.put("/api/settings", json={"timezone": "UTC"})
+
+    async def run(at: datetime) -> list[Any]:
+        async with rt.sessionmaker() as s:
+            evs = await svc.support_pass(s, rt, at)
+            await s.commit()
+        return evs
+
+    assert await run(datetime(2027, 4, 2, 0, 5, tzinfo=UTC)) == []
+    evs = await run(datetime(2027, 4, 3, 0, 5, tzinfo=UTC))
+    assert [e.message for e in evs] == [
+        "vCenter 7.0.3 on VC-7.0.3 is now out of vendor support (technical guidance ended "
+        "2027-04-02) — best effort"
+    ]
+    assert evs[0].kind == "infra_binding_version" and evs[0].device_id == did
+    assert await run(datetime(2027, 4, 4, 0, 5, tzinfo=UTC)) == []  # one event per change
+    async with rt.sessionmaker() as s:
+        st = (
+            await s.execute(
+                text("SELECT version_status FROM template_bindings WHERE id = :b"), {"b": bid}
+            )
+        ).scalar_one()
+    assert st == "best_effort"
+
+
+@requires_db
+async def test_binding_support_at_read_time(rt: Any, admin: httpx.AsyncClient) -> None:
+    """`Binding.support` / `BindingListItem.support` and `version_status` are computed when
+    read: a version whose support ended yesterday reads `best_effort` although the stored
+    value (no pass has run) is still `supported`."""
+    from datetime import timedelta
+
+    today = version.today_in("UTC", datetime.now(UTC))
+    soon, past = (today + timedelta(days=23)).isoformat(), (today - timedelta(days=1)).isoformat()
+    phases = [
+        {"range": ">=7.0,<8.0", "phases": [{"phase": "technical_guidance", "ends": soon}]},
+        {"range": ">=8.0,<9.0", "phases": [{"phase": "general", "ends": past}]},
+    ]
+    await admin.put("/api/settings", json={"timezone": "UTC", "infra_support_end_notice_days": 30})
+    rt.features.values["infra_virtualization"] = True
+    try:
+        b7, d7 = await _vc_binding(rt, admin, "7.0.3", phases)
+        b8, d8 = await _vc_binding(rt, admin, "8.0.2", phases)
+
+        async def get(did: int, bid: int) -> dict[str, Any]:
+            r = await admin.get(f"/api/devices/{did}/bindings")
+            assert r.status_code == 200, r.text
+            return next(i for i in r.json()["items"] if i["id"] == bid)
+
+        b = await get(d7, b7)
+        assert b["version_status"] == "supported"
+        assert b["support"] == {
+            "range": ">=7.0,<8.0",
+            "phase": "technical_guidance",
+            "phase_ends": soon,
+            "support_ends": soon,
+            "ended": False,
+            "days_left": 23,
+            "notice": True,
+        }
+        b = await get(d8, b8)
+        assert b["version_status"] == "best_effort" and b["support"]["ended"] is True
+        items = (await admin.get("/api/bindings", params={"template_id": "vmware_vcenter"})).json()
+        by_id = {i["id"]: i for i in items["items"]}
+        assert by_id[b7]["support"]["days_left"] == 23
+        assert by_id[b8]["version_status"] == "best_effort"
+    finally:
+        rt.features.values.pop("infra_virtualization", None)
+        await admin.put("/api/settings", json={"infra_support_end_notice_days": 90})

@@ -441,6 +441,11 @@ async def binding_out(
     )
     if last is None:
         last = query_status(rt, b.id)
+    # [infra-S1] S1-17: support facts and the date-aware status computed at read time
+    from netmon.infra.bindings import version as ver
+
+    sctx = await ver.support_ctx(session, rt.clock.now())
+    status, support = ver.support_view(snap, b.detected_version, b.version_status, sctx)
     return {
         "id": b.id,
         "device_id": b.device_id,
@@ -455,7 +460,8 @@ async def binding_out(
         "detected_version": b.detected_version,
         "detected_facts": b.detected_facts,
         "detected_at": _iso(b.detected_at),
-        "version_status": b.version_status,
+        "version_status": status,
+        "support": support,
         "queries": query_items(b, last),
         "upgrade_available": upgrade_available(b),
         "sensor_count": await sensor_count(session, b.id),
@@ -539,15 +545,16 @@ def registry_template(template_id: str) -> dict[str, Any] | None:
     return registry.current().service_by_id.get(template_id)
 
 
-def rechoose(b: TemplateBinding, snap: Mapping[str, Any]) -> None:
-    """Variant choice of `snap` for the binding's stored detected version and facts."""
+def rechoose(b: TemplateBinding, snap: Mapping[str, Any], today: Any = None) -> None:
+    """Variant choice of `snap` for the binding's stored detected version and facts
+    ([infra-S1] `today`: the support phases decide `supported` / `best_effort` by date)."""
     from netmon.infra.bindings import version as ver
 
     probe = snap["template"].get("version_probe") or {}
     parsed = None
     if b.detected_version:
         parsed, _ = ver.parse_detected(b.detected_version, probe.get("parse", "dotted"))
-    status = ver.version_status(snap["template"], parsed)
+    status = ver.version_status(snap["template"], parsed, today, ver.phases_of(snap))
     b.version_status = status
     b.variant_choice = ver.choose_variants(
         snap.get("queries") or [], parsed, b.detected_facts, status
@@ -625,7 +632,9 @@ async def apply_upgrade(
     b.resolved = snap
     b.resolved_digest = schema2.template_digest(template)
     b.skipped_version = None
-    rechoose(b, snap)
+    from netmon.infra.bindings import version as ver
+
+    rechoose(b, snap, (await ver.support_ctx(session, rt.clock.now())).today)
     added = set(pv["sensors_added"])
     new_sensors = [
         s
@@ -668,6 +677,13 @@ async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any)
     b.detected_version = probe.text
     b.detected_facts = probe.facts
     b.version_status = probe.status
+    if probe.version is not None:  # [infra-S1] S1-17: the stored status follows the date too
+        from netmon.infra.bindings import version as ver
+
+        sctx = await ver.support_ctx(session, rt.clock.now())
+        b.version_status = ver.version_status(
+            b.resolved["template"], probe.version, sctx.today, ver.phases_of(b.resolved)
+        )
     b.variant_choice = dict(probe.variant_choice)
     if old_version is None or old_version == probe.text:
         return []
@@ -734,3 +750,59 @@ async def auto_upgrade(rt: Any) -> int:
             collector_changed(rt, bid)
             done += 1
     return done
+
+
+# ------------------------------------------------------------------ [infra-S1] S1-17
+async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
+    """The daily support pass (00:05 in the installation's time zone, and at start-up): every
+    binding with a detected version gets its `version_status` recomputed from its snapshot and
+    today's date — no remote call. A change writes one `infra_binding_version` event; variants
+    and sensors never change here. Returns the events to publish (caller commits)."""
+    from netmon.infra.bindings import version as ver
+    from netmon.models import Device
+    from netmon.services import events as events_svc
+
+    sctx = await ver.support_ctx(session, now)
+    rows = (
+        await session.execute(
+            select(TemplateBinding).where(TemplateBinding.detected_version.is_not(None))
+        )
+    ).scalars()
+    events = []
+    for b in rows:
+        snap = b.resolved or {}
+        status, sup = ver.support_view(snap, b.detected_version, b.version_status, sctx)
+        if status is None or status == b.version_status:
+            continue
+        old, b.version_status = b.version_status, status
+        dev = await session.get(Device, b.device_id)
+        name = resolve.l10n((snap.get("template") or {}).get("name") or b.template_id, "en")
+        where = dev.name if dev is not None else f"device {b.device_id}"
+        if status == "best_effort" and sup is not None and sup["ended"]:
+            phases = next(
+                (e["phases"] for e in ver.phases_of(snap) if e.get("range") == sup["range"]),
+                [],
+            )
+            last = [p for p in phases if p["phase"] in ver.COUNTED_PHASES]
+            why = (
+                f"{last[-1]['phase'].replace('_', ' ')} ended {last[-1]['ends']}"
+                if last and last[-1]["ends"]
+                else "no vendor support phase"
+            )
+            msg = (
+                f"{name} {b.detected_version} on {where} is now out of vendor support "
+                f"({why}) — best effort"
+            )
+        else:
+            msg = f"{name} {b.detected_version} on {where}: support status {old} → {status}"
+        events.append(
+            await events_svc.add_event(
+                session,
+                "infra_binding_version",
+                msg[:4000],
+                device_id=b.device_id,
+                device_name=dev.name if dev is not None else None,
+                group_id=dev.group_id if dev is not None else None,
+            )
+        )
+    return events

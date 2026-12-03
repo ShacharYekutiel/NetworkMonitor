@@ -41,6 +41,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 
 from netmon.infra.bindings import resolve
@@ -307,6 +308,7 @@ class InfraCollector:
         self._task: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._probe_due: dict[int, float] = {}  # binding -> next version probe
+        self._support_next: Any = None  # [infra-S1] S1-17 next daily support pass (wall clock)
         # [IT-X27] (device, source) whose next run is its first collection -> already counted
         # in the burst window (a user's bind started at once); start times of first collections
         self._first: dict[tuple[int, str], bool] = {}
@@ -440,6 +442,7 @@ class InfraCollector:
     async def begin(self) -> None:
         await self.load_settings()
         await self.reload()
+        self._support_next = None  # [infra-S1] S1-17: a support pass at start-up
         self.writer.start()
         if self._task is None or self._task.done():
             self.running = True
@@ -789,6 +792,7 @@ class InfraCollector:
                     self._tasks.add(task)
                     task.add_done_callback(self._tasks.discard)
                 self._start_probes()
+                self._start_support_pass()  # [infra-S1] S1-17
                 await self.pool.close_idle(IDLE_SESSION_S)
             except Exception:  # noqa: BLE001 - the loop never dies
                 log.exception("Infrastructure collector loop failed")
@@ -797,6 +801,41 @@ class InfraCollector:
                 timeout = max(0.05, min(timeout, self._heap[0][0] - self.clock()))
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
+
+    # ---------------------------------------------------------------- [infra-S1] support pass
+    def _start_support_pass(self) -> asyncio.Task[Any] | None:
+        now = self.rt.clock.now()
+        if self._support_next is not None and now < self._support_next:
+            return None
+        self._support_next = now + timedelta(days=366)  # set properly once the pass has run
+        task = asyncio.create_task(self.support_pass())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def support_pass(self) -> int:
+        """S1-17: recompute every binding's `version_status` from its snapshot and today's date
+        (no remote call); schedule the next pass at 00:05 local. Returns the changes."""
+        from netmon.infra.bindings import service as svc
+        from netmon.infra.bindings import version as ver
+        from netmon.services import events as events_svc
+        from netmon.services import settings as settings_svc
+
+        now = self.rt.clock.now()
+        try:
+            async with self.rt.sessionmaker() as session:
+                events = await svc.support_pass(session, self.rt, now)
+                tz = await settings_svc.get(session, "timezone")
+                await session.commit()
+        except Exception:  # noqa: BLE001 - retried at the next pass
+            log.exception("The daily support pass failed")
+            self._support_next = now + timedelta(hours=1)
+            return 0
+        self._support_next = ver.next_support_pass(tz, now)
+        if events:
+            events_svc.published(self.rt, events)
+            await self.reload()
+        return len(events)
 
     # ---------------------------------------------------------------- version probes
     def _start_probes(self, now: float | None = None) -> list[asyncio.Task[Any]]:

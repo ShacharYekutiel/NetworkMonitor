@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from netmon.templates import schema2
 from netmon.util.saferegex import compile_safe
@@ -26,6 +29,11 @@ _SEMVER = re.compile(
     r"^\s*v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\s*$"
 )
 MAX_TEXT = 64  # template_bindings.detected_version varchar(64)
+# [infra-S1] S1 decision 6 / 7: the phases that count as vendor support (one constant, in the
+# loader) and the derived end of support of a range
+COUNTED_PHASES = schema2.COUNTED_PHASES
+support_ends = schema2.support_ends
+SUPPORT_PASS_AT = time(0, 5)  # the daily support pass, in the installation's time zone
 
 
 def parse_detected(raw: Any, parse: Any) -> tuple[Version | None, str | None]:
@@ -63,7 +71,12 @@ def _upper_bound(terms: list[tuple[str, Version]]) -> Version | None:
     return min(highs) if highs else None
 
 
-def version_status(meta: Mapping[str, Any], version: Version | None) -> str:
+def version_status(
+    meta: Mapping[str, Any],
+    version: Version | None,
+    today: date | None = None,
+    phases: list[Mapping[str, Any]] | None = None,
+) -> str:
     """`supported` within a `supported_versions` range; `best_effort` below every range (or
     below `best_effort_below`); `newer` above every range; `unknown` without a detected
     version. Readings (contract silent): a version in a gap between two ranges is
@@ -78,6 +91,12 @@ def version_status(meta: Mapping[str, Any], version: Version | None) -> str:
         except ValueError:
             continue
     if any(schema2.range_matches(t, version) for t in ranges):
+        # [infra-S1] S1 decision 6: a range whose counted support has ended is best effort
+        # (by date alone; `today` None = the F0 rule); no counted phase = never "open"
+        if today is not None:
+            entry = _phase_entry(phases_of(meta) if phases is None else phases, version)
+            if entry is not None and _ended(entry["phases"], today):
+                return "best_effort"
         return "supported"
     below = schema2.parse_version(meta.get("best_effort_below"))
     if below is not None and version < below:
@@ -88,6 +107,130 @@ def version_status(meta: Mapping[str, Any], version: Version | None) -> str:
     if all(h is not None and version >= h for h in highs):
         return "newer"
     return "best_effort"
+
+
+# ------------------------------------------------------------------ [infra-S1] support phases
+def phases_of(snapshot_or_meta: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The normalised `support_phases` of a binding snapshot (inside `source_template`) or of a
+    template / its meta; `[]` without."""
+    src = snapshot_or_meta.get("source_template")
+    if isinstance(src, Mapping) and src.get("support_phases"):
+        return list(src["support_phases"])
+    meta = snapshot_or_meta.get("template")
+    if isinstance(meta, Mapping) and meta.get("support_phases"):
+        return list(meta["support_phases"])
+    return list(snapshot_or_meta.get("support_phases") or [])
+
+
+def _phase_entry(phases: list[Mapping[str, Any]], version: Version) -> Mapping[str, Any] | None:
+    for entry in phases:
+        try:
+            if schema2.range_matches(schema2.parse_range(entry["range"]), version):
+                return entry
+        except (ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def _ended(phases: list[Mapping[str, Any]], today: date) -> bool:
+    if not any(p["phase"] in COUNTED_PHASES for p in phases):
+        return True  # only paid ESU / self-service: best effort, never "open" (lead ruling)
+    end = support_ends(phases)
+    return end is not None and end < today.isoformat()
+
+
+def support(
+    phases: list[Mapping[str, Any]], version: Version | None, today: date, notice_days: int
+) -> dict[str, Any] | None:
+    """api.md `Binding.support`: the support facts of the detected version today; None without
+    a version or without phases for its range."""
+    if version is None:
+        return None
+    entry = _phase_entry(phases, version)
+    if entry is None:
+        return None
+    ps = list(entry["phases"])
+    ended = _ended(ps, today)
+    end = support_ends(ps) if any(p["phase"] in COUNTED_PHASES for p in ps) else None
+    current = None
+    if not ended:
+        t = today.isoformat()
+        current = next(
+            (
+                p
+                for p in ps
+                if p["phase"] in COUNTED_PHASES and (p["ends"] is None or p["ends"] >= t)
+            ),
+            None,
+        )
+    days_left = None
+    if not ended and end is not None:
+        days_left = (date.fromisoformat(end) - today).days
+    return {
+        "range": entry["range"],
+        "phase": current["phase"] if current else None,
+        "phase_ends": current["ends"] if current else None,
+        "support_ends": end,
+        "ended": ended,
+        "days_left": days_left,
+        "notice": days_left is not None and notice_days > 0 and days_left <= notice_days,
+    }
+
+
+def zone_of(name: Any) -> ZoneInfo:
+    try:
+        return ZoneInfo(str(name or "UTC"))
+    except (KeyError, ValueError, OSError):
+        return ZoneInfo("UTC")
+
+
+def today_in(tz: Any, now: datetime) -> date:
+    """The current date in the installation's time zone (`timezone` setting)."""
+    return now.astimezone(zone_of(tz)).date()
+
+
+def next_support_pass(tz: Any, now: datetime) -> datetime:
+    """The next 00:05 in the installation's time zone after `now` (aware)."""
+    zi = zone_of(tz)
+    local = now.astimezone(zi)
+    at = datetime.combine(local.date(), SUPPORT_PASS_AT, tzinfo=zi)
+    if at <= local:
+        at = datetime.combine(local.date() + timedelta(days=1), SUPPORT_PASS_AT, tzinfo=zi)
+    return at
+
+
+@dataclass(frozen=True)
+class SupportCtx:
+    today: date
+    notice_days: int
+
+
+async def support_ctx(session: Any, now: datetime) -> SupportCtx:
+    from netmon.services import settings as settings_svc
+
+    tz = await settings_svc.get(session, "timezone")
+    notice = await settings_svc.get(session, "infra_support_end_notice_days")
+    return SupportCtx(today_in(tz, now), int(notice if notice is not None else 90))
+
+
+def support_view(
+    snapshot: Mapping[str, Any],
+    detected_text: str | None,
+    stored_status: str | None,
+    ctx: SupportCtx,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """(`version_status`, `support`) of a binding / preview computed at read time from the
+    snapshot's phases, the detected version text and today (S1-17)."""
+    meta = snapshot.get("template") or {}
+    probe = meta.get("version_probe") or {}
+    parsed = None
+    if detected_text:
+        parsed, _ = parse_detected(detected_text, probe.get("parse", "dotted"))
+    phases = phases_of(snapshot)
+    if parsed is None:
+        return stored_status, None
+    status = version_status(meta, parsed, ctx.today, phases)
+    return status, support(phases, parsed, ctx.today, ctx.notice_days)
 
 
 def _facts_match(when: Mapping[str, Any], facts: Mapping[str, Any] | None) -> bool:

@@ -70,4 +70,5 @@ class BindingListItem(BaseModel):
     state: Literal["active", "paused"]
     feature_on: bool
     version_status: str | None
+    support: dict[str, Any] | None = None  # [infra-S1] S1-17 (api.md `Binding.support`)
     label: str
