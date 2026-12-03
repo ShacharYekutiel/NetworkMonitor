@@ -45,7 +45,7 @@ db_dump "$DIR/netmon-db-$TS.dump"
 
 (
   umask 077
-  compose run --rm --no-deps -T --entrypoint tar init -C /data -czf - --exclude ./run . >"$DIR/netmon-data-$TS.tar.gz.partial"
+  compose run --rm --no-deps -T --entrypoint tar init -C /data -czf - --exclude ./run --exclude ./exports . >"$DIR/netmon-data-$TS.tar.gz.partial"
 )
 tar -tzf "$DIR/netmon-data-$TS.tar.gz.partial" >/dev/null
 mv "$DIR/netmon-data-$TS.tar.gz.partial" "$DIR/netmon-data-$TS.tar.gz"
