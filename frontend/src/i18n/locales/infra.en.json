@@ -1534,7 +1534,6 @@
       "blocked": "Collection is blocked: the account can change the cluster. Only the role check runs until an administrator accepts the risk or the account is made read-only.",
       "stale": "The data may be out of date: collection from this cluster is not running.",
       "inventory": "Inventory",
-      "capped": "The sensor limit was reached in: {{sets}}. The rest is still read and counted in the summaries; the limit is a setting of each list.",
       "views": "Tables",
       "check": "Check the role now",
       "checked": "Role checked.",
@@ -1550,6 +1549,20 @@
       "withdrawBody": "While the account can change the cluster and the protection is on, collection stops at once.",
       "withdrawDo": "Withdraw",
       "changed": "The account's rights changed meanwhile; the card shows the current ones. Review them and accept again if still needed."
+    },
+    "cap": {
+      "setMax": "{{set}}: {{matching}} match the rules, the list's own limit is {{max}} — only that many get their own sensor; the others are still read and counted in the summaries.",
+      "queryRows": "{{set}}: the array answered more rows than the limit of {{max}} rows per query — the list is incomplete.",
+      "raiseSetMax": "To monitor more, raise the list's limit (up to {{ceiling}}); above that, raise the setting",
+      "raiseRows": "To read the whole list, raise the setting",
+      "askAdmin": "(an administrator can change it).",
+      "edit": "Change the list's limit…",
+      "dialogTitle": "Limit of the list “{{set}}”",
+      "dialogBody": "How many items of this list get their own sensor. The rest are still read and counted in the summaries. The change applies at the next sync of the list.",
+      "maxLabel": "Items with their own sensor",
+      "maxHint": "From 1 to {{ceiling}} (the setting “Items per list (ceiling)”).",
+      "save": "Save the limit",
+      "saved": "The list's limit was saved; it applies at the next sync."
     }
   }
 }

@@ -14,7 +14,8 @@ import {
   type StorageTestInput,
   type StorageTestResult,
 } from '../../../api/infraStorage';
-import { useInfraT } from '../../../i18n/infra';
+import type { L10n } from '../../../api/dashboards';
+import { serverText, useInfraT } from '../../../i18n/infra';
 import { DevicePicker } from '../../Dependency';
 import { ModeRadios } from '../../CredentialModePicker';
 import { StatusGlyph } from '../../Status';
@@ -50,6 +51,36 @@ export function AccountScopeText({
       ) : (
         ti('s2.account.cluster')
       )}
+    </span>
+  );
+}
+
+/**
+ * Why a sign-in failed, in the viewer's language (api.md § [infra-S2] `reason` / `message_l10n`,
+ * c26d694): `rest_unavailable` → the ONTAP-from-9.6 line; any other reason → the server's text.
+ * Nothing when neither is known (the error box keeps the plain message).
+ */
+export function StorageFailureText({
+  reason,
+  message,
+  testId,
+}: {
+  reason: string | null | undefined;
+  message: L10n | null | undefined;
+  testId: string;
+}) {
+  const ti = useInfraT();
+  const { i18n } = useTranslation();
+  const text =
+    reason === 'rest_unavailable'
+      ? ti('s2.test.aboutFailed')
+      : message
+        ? serverText('', message, i18n.language)
+        : '';
+  if (!text) return null;
+  return (
+    <span data-testid={testId} data-reason={reason ?? ''}>
+      {text}
     </span>
   );
 }
@@ -204,11 +235,19 @@ export function StorageTestDialog({
             {p === 'invalid' ? ti('f0.test.portInvalid') : ti('s2.test.portHint')}
           </span>
         </label>
-        {run.error && <ErrorBox error={run.error} />}
-        {fail?.step === 'about' && (
+        {/* the reason in the viewer's language when the server gives one, else the plain error */}
+        {fail && (fail.reason === 'rest_unavailable' || fail.message_l10n) ? (
           <Notice tone="warning" className="text-[13px]">
-            <span data-testid="storage-test-rest96">{ti('s2.test.aboutFailed')}</span>
+            <StorageFailureText
+              reason={fail.reason}
+              message={fail.message_l10n}
+              testId={
+                fail.reason === 'rest_unavailable' ? 'storage-test-rest96' : 'storage-test-reason'
+              }
+            />
           </Notice>
+        ) : (
+          run.error && <ErrorBox error={run.error} />
         )}
         {fail?.steps && <TestSteps steps={fail.steps} testId="storage-test-steps" />}
         {r && (

@@ -351,8 +351,8 @@ export function applyLiveMessage(
         batch.add(['config-backups']);
         break;
       }
-      // [infra-S2] a storage source's privilege state changed (check, accept, withdraw): the
-      // cluster cards and the warning marks of the tree
+      // [infra-S2] a storage source changed (one frame per binding, `id` = binding id; after a
+      // check, accept, withdraw, bind or unbind): the cluster cards and the tree's warning marks
       if ((entity as string) === 'infra_storage_source') {
         batch.add(qkStorage.all);
         batch.add(qk.tree);

@@ -4,7 +4,8 @@
 // `settings_automatic: {key: {value, active}}` of the settings answer (api.md § [infra-F0] Settings,
 // 2308a04): active → empty field, "automatic (N)"; an admin value → that value, "automatic: N" and
 // "Use automatic"; an empty field sends `null`. An older server without it → plain numbers.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { Settings, SettingsInput } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
@@ -149,6 +150,9 @@ export function limitErrors(
   return out;
 }
 
+/** [infra-S2] The in-page anchor of a limit row (`/settings?tab=features#<anchor>` opens the section). */
+export const limitAnchor = (key: string) => `infra-limit-${key}`;
+
 export function InfraLimits({ settings }: { settings: Settings }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -172,6 +176,16 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   );
   const [values, setValues] = useState(initial);
   const save = useSaveSettings();
+  // [infra-S2] a link to one limit (`#infra-limit-<key>`) opens the section and scrolls to the row
+  const ref = useRef<HTMLDetailsElement>(null);
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!hash.startsWith('#infra-limit-')) return;
+    const el = document.getElementById(hash.slice(1));
+    if (!el || !ref.current) return;
+    ref.current.open = true;
+    el.scrollIntoView?.({ block: 'center' });
+  }, [hash]);
   const errors = limitErrors(values, auto);
   const changed = limits.filter((l) => (values[l.key] ?? '') !== (initial[l.key] ?? ''));
   const body = Object.fromEntries(
@@ -182,7 +196,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
     return t === `limits.${kind}.${k}` || t.endsWith(`.${k}`) ? (kind === 'name' ? k : '') : t;
   };
   return (
-    <details className="group border-t border-line" data-testid="infra-limits">
+    <details ref={ref} className="group border-t border-line" data-testid="infra-limits">
       <summary className="cursor-pointer px-4 py-3 text-[13px] font-semibold uppercase tracking-wide text-ink-muted hover:text-ink">
         {ti('limits.title')}
       </summary>
@@ -195,7 +209,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
             const err = errors[l.key];
             const unit = l.unit ? ti(`limits.unit.${l.unit}`) : '';
             return (
-              <div key={l.key} data-limit={l.key} data-automatic={a ? String(a.active) : undefined}>
+              <div key={l.key} id={limitAnchor(l.key)} className="scroll-mt-24" data-limit={l.key} data-automatic={a ? String(a.active) : undefined}>
                 <Field
                   label={label(l.key, 'name')}
                   hint={

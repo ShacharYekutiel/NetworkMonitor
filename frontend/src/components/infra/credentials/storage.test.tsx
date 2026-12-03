@@ -408,6 +408,76 @@ describe('[infra-S2] S2-F1 connection test', () => {
     expect(screen.queryByTestId('storage-test-verify-hint')).toBeNull();
   });
 
+  const failWith = (
+    step: string,
+    reason: string | null,
+    l10n: { en: string; he: string } | null,
+  ) => ({
+    status: 502,
+    body: {
+      error: {
+        code: 'storage_api_error',
+        message: `${step}: plain English`,
+        details: [
+          {
+            step,
+            steps: [{ step: 'connect', ok: true, detail: '', ms: 3 }],
+            certificate_sha256: null,
+            reason,
+            message_l10n: l10n,
+          },
+        ],
+      },
+    },
+  });
+  const runFail = async (resp: ReturnType<typeof failWith>, lang: 'en' | 'he' = 'en') => {
+    mockFetch(
+      routes(
+        ON,
+        (m, url) => (m === 'POST' && url === '/api/connection-profiles/test' ? resp : undefined),
+        lang,
+      ),
+    );
+    wrap(
+      <StorageTestDialog
+        open
+        onClose={() => undefined}
+        name="cluster1"
+        deviceId={8}
+        credentials={storageFormToInput({ ...storageFormFrom(null), username: 'm', password: 'p' })}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('storage-test-run'));
+    await screen.findByTestId('storage-test-steps');
+  };
+
+  it('another reason (not_ontap) at step about: the server text, not the 9.6 line', async () => {
+    await runFail(
+      failWith('about', 'not_ontap', {
+        en: 'This system answered, but not as ONTAP.',
+        he: 'המערכת ענתה, אבל לא כ-ONTAP.',
+      }),
+    );
+    expect(screen.getByTestId('storage-test-reason')).toHaveTextContent('not as ONTAP');
+    expect(screen.queryByTestId('storage-test-rest96')).toBeNull();
+    expect(screen.queryByText('about: plain English')).toBeNull();
+  });
+
+  it('auth_failed in Hebrew: message_l10n in Hebrew', async () => {
+    await i18n.changeLanguage('he');
+    await runFail(
+      failWith('auth', 'auth_failed', { en: 'Sign-in refused.', he: 'הכניסה נדחתה.' }),
+      'he',
+    );
+    expect(screen.getByTestId('storage-test-reason')).toHaveTextContent('הכניסה נדחתה.');
+  });
+
+  it('no reason and no message_l10n (older server): the plain error, no 9.6 line', async () => {
+    await runFail(failWith('about', null, null));
+    expect(screen.getByText('about: plain English')).toBeInTheDocument();
+    expect(screen.queryByTestId('storage-test-rest96')).toBeNull();
+  });
+
   it('below ONTAP 9.6: fails at step about with the REST-from-9.6 message', async () => {
     mockFetch(
       routes(ON, (m, url) =>
@@ -428,6 +498,11 @@ describe('[infra-S2] S2-F1 connection test', () => {
                         { step: 'about', ok: false, detail: 'HTTP 404', ms: 9 },
                       ],
                       certificate_sha256: null,
+                      reason: 'rest_unavailable',
+                      message_l10n: {
+                        en: 'ONTAP REST is available from ONTAP 9.6',
+                        he: 'ממשק REST של ONTAP קיים מגרסה 9.6',
+                      },
                     },
                   ],
                 },

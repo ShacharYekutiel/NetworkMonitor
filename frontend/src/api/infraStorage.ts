@@ -74,11 +74,26 @@ export type StorageTestResult = {
   privileges: PrivilegeReport;
   certificate_sha256: string | null;
 };
+/** Why a connection test (or the bind dry run's sign-in) failed (api.md § [infra-S2], c26d694). */
+export const STORAGE_FAILURE_REASONS = [
+  'rest_unavailable',
+  'not_ontap',
+  'auth_failed',
+  'denied',
+  'tls',
+  'unreachable',
+  'timeout',
+] as const;
+export type StorageFailureReason = (typeof STORAGE_FAILURE_REASONS)[number];
+
 /** `details[0]` of a `502 storage_api_error`. */
 export type StorageTestFailure = {
   step?: string;
   steps?: StorageTestStep[];
   certificate_sha256?: string | null;
+  /** null when none applies; a value this build does not know is treated as null */
+  reason?: StorageFailureReason | string | null;
+  message_l10n?: L10n | null;
 };
 
 export const storageCredApi = {
@@ -94,10 +109,38 @@ export const storageCredApi = {
 // S2-F2: the bind dialog's `storage` block (api.md § [infra-S2] `BindingPreview.storage`, apply body)
 // ---------------------------------------------------------------------------------------------
 
-export type StoragePreviewCount = { rows: number; with_sensor: number; capped: boolean };
+/**
+ * Which limit capped a set and what to raise (api.md § [infra-S2] `SetCap`): `set_max` — more
+ * matching instances than the set's `max_instances` (only sensors are limited; raise the set's max up
+ * to `ceiling`, then the setting); `query_rows` — the array answered more rows than
+ * `infra_query_max_rows` (the list itself is incomplete).
+ */
+export type SetCap = {
+  set: string;
+  /** null in a dry run (nothing stored yet) */
+  set_id: number | null;
+  limit: 'set_max' | 'query_rows';
+  matching: number | null;
+  max_instances: number;
+  ceiling: number;
+  setting: 'infra_set_max_instances' | 'infra_query_max_rows';
+};
+export type StoragePreviewCount = {
+  rows: number;
+  with_sensor: number;
+  capped: boolean;
+  /** non-null exactly when capped */
+  cap: SetCap | null;
+};
 export type StoragePreview = {
   /** null: no login */
   about: StorageAbout | null;
+  /** why `about` is null — the connection test's reasons */
+  about_error: {
+    step: 'connect' | 'tls' | 'auth' | 'about' | string;
+    reason: StorageFailureReason | string | null;
+    message_l10n: L10n;
+  } | null;
   account: { scope: AccountScope | null; svm: string | null; partial_text: L10n | null };
   privileges: PrivilegeReport;
   counts: Record<string, StoragePreviewCount>;
@@ -129,8 +172,8 @@ export type StorageSource = {
   };
   /** per set: nodes, aggregates, volumes, luns, disks, svms, ports, lifs, snapmirror */
   counts: Record<string, number>;
-  /** sets whose last sync hit their cap */
-  capped: string[];
+  /** sets whose last sync hit a limit ([] when none) */
+  capped: SetCap[];
   /** feature OFF, collection not ok, or blocked */
   stale: boolean;
   /** the (device, "storage_api") state; may be "blocked"; null until the first collection
@@ -173,4 +216,10 @@ export const storageApi = {
   acceptRisk: (b: number, digest: string) =>
     api.post<StorageSource>(`${st(b)}/privileges/accept`, { digest, confirm: 'accept_risk' }),
   withdrawRisk: (b: number) => api.del<StorageSource>(`${st(b)}/privileges/accept`),
+};
+
+/** [infra-F0] `PATCH /api/infra/sets/{id}` (admin): the set's own sensor limit. */
+export const infraSetApi = {
+  setMax: (setId: number, max_instances: number) =>
+    api.patch<unknown>(`/infra/sets/${setId}`, { max_instances }),
 };

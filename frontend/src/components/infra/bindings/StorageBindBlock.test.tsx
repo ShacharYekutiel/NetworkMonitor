@@ -38,6 +38,7 @@ const excess = (digest = DIGEST, blocking = true) =>
   });
 
 const stoPreview = (extra: Partial<StoragePreview> = {}): StoragePreview => ({
+  about_error: null,
   about: {
     product: 'ONTAP',
     version: '9.12.1',
@@ -47,12 +48,40 @@ const stoPreview = (extra: Partial<StoragePreview> = {}): StoragePreview => ({
   account: { scope: 'cluster', svm: null, partial_text: null },
   privileges: priv({ notes: ['broad_read'] }),
   counts: {
-    volumes: { rows: 5000, with_sensor: 500, capped: true },
-    nodes: { rows: 2, with_sensor: 2, capped: false },
-    aggregates: { rows: 4, with_sensor: 4, capped: false },
-    disks: { rows: 48, with_sensor: 0, capped: false },
-    snapmirror: { rows: 0, with_sensor: 0, capped: false },
-    qtrees: { rows: 3, with_sensor: 0, capped: false },
+    volumes: {
+      rows: 5000,
+      with_sensor: 500,
+      capped: true,
+      cap: {
+        set: 'volumes',
+        set_id: null,
+        limit: 'set_max',
+        matching: 4200,
+        max_instances: 500,
+        ceiling: 2000,
+        setting: 'infra_set_max_instances',
+      },
+    },
+    nodes: { rows: 2, with_sensor: 2, capped: false, cap: null },
+    aggregates: { rows: 4, with_sensor: 4, capped: false, cap: null },
+    disks: { rows: 48, with_sensor: 0, capped: false, cap: null },
+    snapmirror: { rows: 0, with_sensor: 0, capped: false, cap: null },
+    luns: {
+      rows: 1200,
+      with_sensor: 30,
+      capped: true,
+      cap: {
+        set: 'luns',
+        set_id: null,
+        limit: 'query_rows',
+        matching: null,
+        max_instances: 1200,
+        ceiling: 1200,
+        setting: 'infra_query_max_rows',
+      },
+    },
+    // an answer before c26d694: capped without `cap`
+    qtrees: { rows: 3, with_sensor: 0, capped: true } as never,
   },
   ...extra,
 });
@@ -225,7 +254,7 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
     expect(JSON.stringify(calls.map((c) => c.body))).not.toContain(SECRET);
   });
 
-  it('sets in contract order, unknown sets after; counts; the capped line for volumes', async () => {
+  it('sets in contract order, unknown sets after; counts; which limit capped a set and what to raise', async () => {
     flow([bindPreview(stoPreview())], [{ status: 201, body: { id: 1 } }]);
     render();
     const dlg = await openPreview();
@@ -234,20 +263,45 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
       'nodes',
       'aggregates',
       'volumes',
+      'luns',
       'disks',
       'snapmirror',
       'qtrees',
     ]);
     const vol = sets[2];
     expect(vol).toHaveTextContent('Volumes: 5,000 found — 500 get their own sensor');
-    expect(within(vol).getByTestId('sto-bind-capped')).toHaveTextContent(
-      'Volumes: the sensor limit of this list was reached — 500 of 5,000 get their own sensor',
+    const vcap = within(vol).getByTestId('sto-bind-capped');
+    expect(vcap).toHaveAttribute('data-limit', 'set_max');
+    expect(vcap).toHaveTextContent(
+      "Volumes: 4,200 match the rules, the list's own limit is 500 — only that many get their own sensor",
+    );
+    expect(vcap).toHaveTextContent("raise the list's limit (up to 2,000)");
+    // dry run: nothing stored, so no per-set edit; the setting is linked for admins
+    expect(within(vcap).queryByTestId('sto-bind-capped-edit')).toBeNull();
+    expect(within(vcap).getByTestId('sto-bind-capped-setting')).toHaveAttribute(
+      'href',
+      '/settings?tab=features#infra-limit-infra_set_max_instances',
+    );
+    expect(within(vcap).getByTestId('sto-bind-capped-setting')).toHaveTextContent(
+      'Items per list (ceiling)',
+    );
+    const lcap = within(sets[3]).getByTestId('sto-bind-capped');
+    expect(lcap).toHaveAttribute('data-limit', 'query_rows');
+    expect(lcap).toHaveTextContent(
+      'more rows than the limit of 1,200 rows per query — the list is incomplete',
+    );
+    expect(within(lcap).getByTestId('sto-bind-capped-setting')).toHaveAttribute(
+      'href',
+      '/settings?tab=features#infra-limit-infra_query_max_rows',
+    );
+    // older answer without `cap`: the counts line
+    expect(within(sets[6]).getByTestId('sto-bind-capped')).toHaveTextContent(
+      'the sensor limit of this list was reached',
     );
     expect(sets[0]).toHaveTextContent('Nodes: 2 found — each gets its own sensor');
-    expect(sets[3]).toHaveTextContent('Disks: 48 found — counted in the summaries');
-    expect(sets[4]).toHaveTextContent('SnapMirror relationships: nothing found');
-    expect(sets[5]).toHaveTextContent('qtrees: 3 found');
-    expect(within(dlg).getAllByTestId('sto-bind-capped')).toHaveLength(1);
+    expect(sets[4]).toHaveTextContent('Disks: 48 found — counted in the summaries');
+    expect(sets[5]).toHaveTextContent('SnapMirror relationships: nothing found');
+    expect(within(dlg).getAllByTestId('sto-bind-capped')).toHaveLength(3);
   });
 
   it('excess, protection on: blocked note; apply without acceptance sends no digest', async () => {
@@ -386,6 +440,56 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
     expect(within(dlg).queryByTestId('sto-bind-sets')).toBeNull();
   });
 
+  it('about_error rest_unavailable: the ONTAP-from-9.6 line', async () => {
+    flow(
+      [
+        bindPreview(
+          stoPreview({
+            about: null,
+            counts: {},
+            about_error: {
+              step: 'about',
+              reason: 'rest_unavailable',
+              message_l10n: { en: 'server text', he: 'טקסט שרת' },
+            },
+          }),
+        ),
+      ],
+      [{ status: 201 }],
+    );
+    render();
+    const dlg = await openPreview();
+    const e = await within(dlg).findByTestId('sto-bind-about-error');
+    expect(e).toHaveAttribute('data-reason', 'rest_unavailable');
+    expect(e).toHaveTextContent('ONTAP has a REST API from release 9.6');
+  });
+
+  it('about_error with another reason: the server text in the viewer language', async () => {
+    await i18n.changeLanguage('he');
+    flow(
+      [
+        bindPreview(
+          stoPreview({
+            about: null,
+            counts: {},
+            about_error: {
+              step: 'auth',
+              reason: 'auth_failed',
+              message_l10n: { en: 'Sign-in refused (401).', he: 'הכניסה נדחתה (401).' },
+            },
+          }),
+        ),
+      ],
+      [{ status: 201 }],
+      'he',
+    );
+    render();
+    const dlg = await openPreview();
+    expect(await within(dlg).findByTestId('sto-bind-about-error')).toHaveTextContent(
+      'הכניסה נדחתה (401).',
+    );
+  });
+
   it('another template (storage null): no storage block, no storage key in the body', async () => {
     const calls = flow([bindPreview(null)], [{ status: 201, body: { id: 1 } }]);
     render();
@@ -409,7 +513,7 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
     );
     expect(within(blk).getByTestId('storage-account')).toHaveTextContent('חשבון אשכול');
     expect(within(blk).getAllByTestId('sto-bind-capped')[0]).toHaveTextContent(
-      'הושגה מגבלת החיישנים',
+      'המגבלה של הרשימה עצמה היא 500',
     );
     expect(within(blk).getByTestId('sto-bind-about').querySelector('bdi')).toHaveAttribute(
       'dir',

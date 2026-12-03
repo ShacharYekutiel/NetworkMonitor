@@ -21,7 +21,8 @@ import { StatusGlyph } from '../../Status';
 import { useToast } from '../../toast';
 import { Button, Card, Checkbox, ErrorBox, Modal, Notice } from '../../ui';
 import { l10n } from '../../dash/widgetUtil';
-import { storageSetName } from '../bindings/StorageBindBlock';
+import { storageSetName } from './setName';
+import { SetCapLine } from './SetCapLine';
 import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { AccountScopeText } from '../credentials/StorageTestDialog';
@@ -224,7 +225,7 @@ export function ClusterCard({ initial }: { initial: StorageSource }) {
   const mark = sourceWarning(s);
   const p = s.privileges;
   const blocked = s.collection?.state === 'blocked';
-  const sets = orderedSets([...Object.keys(s.counts), ...s.capped]);
+  const sets = orderedSets([...Object.keys(s.counts), ...s.capped.map((c) => c.set)]);
   return (
     <Card title={ti('s2.card.title')}>
       <div className="grid gap-5" data-testid="sto-card" data-binding={b}>
@@ -320,7 +321,7 @@ export function ClusterCard({ initial }: { initial: StorageSource }) {
             <h3 className="m-0 text-[15px] font-semibold">{ti('s2.card.inventory')}</h3>
             <ul className="m-0 grid list-none grid-cols-1 gap-x-6 gap-y-1 p-0 text-[13.5px] sm:grid-cols-2">
               {sets.map((k) => {
-                const capped = s.capped.includes(k);
+                const capped = s.capped.some((c) => c.set === k);
                 return (
                   <li
                     key={k}
@@ -338,17 +339,20 @@ export function ClusterCard({ initial }: { initial: StorageSource }) {
               })}
             </ul>
             {s.capped.length > 0 && (
-              <p
-                className="m-0 inline-flex items-start gap-1.5 text-[13px] text-status-warning"
-                data-testid="sto-capped"
-              >
-                <StatusGlyph status="warning" size={14} />
-                <span>
-                  {ti('s2.card.capped', {
-                    sets: s.capped.map((k) => storageSetName(ti, k)).join(', '),
-                  })}
-                </span>
-              </p>
+              <div className="grid gap-1.5" data-testid="sto-capped">
+                {s.capped.map((c) => (
+                  <SetCapLine
+                    key={`${c.set}-${c.limit}`}
+                    cap={c}
+                    admin={isAdmin}
+                    onChanged={() => {
+                      toast.push('success', ti('s2.cap.saved'));
+                      void qc.invalidateQueries({ queryKey: qkStorage.source(b) });
+                      void qc.invalidateQueries({ queryKey: qkStorage.sources });
+                    }}
+                  />
+                ))}
+              </div>
             )}
           </section>
         )}

@@ -35,6 +35,15 @@ const excess = (digest = D1, blocking = true) =>
     notes: [],
     message_l10n: { en: '1 right beyond read.', he: 'הרשאה אחת מעבר לקריאה.' },
   });
+const VOL_CAP = {
+  set: 'volumes',
+  set_id: 31,
+  limit: 'set_max' as const,
+  matching: 4200,
+  max_instances: 500,
+  ceiling: 2000,
+  setting: 'infra_set_max_instances' as const,
+};
 const NOT_ACCEPTED = {
   accepted: false,
   accepted_at: null,
@@ -72,7 +81,7 @@ const src = (extra: Partial<StorageSource> = {}): StorageSource => ({
     lifs: 6,
     snapmirror: 2,
   },
-  capped: ['volumes'],
+  capped: [VOL_CAP],
   stale: false,
   collection: {
     device_id: 80,
@@ -261,9 +270,14 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     ]);
     expect(counts[2]).toHaveTextContent('Volumes5,000');
     expect(counts[2]).toHaveAttribute('data-capped', 'true');
-    expect(within(card).getByTestId('sto-capped')).toHaveTextContent(
-      'The sensor limit was reached in: Volumes.',
+    const cap = within(card).getByTestId('sto-cap');
+    expect(cap).toHaveAttribute('data-limit', 'set_max');
+    expect(cap).toHaveTextContent("Volumes: 4,200 match the rules, the list's own limit is 500");
+    expect(within(cap).getByTestId('sto-cap-setting')).toHaveAttribute(
+      'href',
+      '/settings?tab=features#infra-limit-infra_set_max_instances',
     );
+    expect(within(cap).getByTestId('sto-cap-edit')).toBeInTheDocument();
     const links = await within(card).findAllByTestId('sto-view-link');
     expect(links.map((l) => l.getAttribute('href'))).toEqual([
       '/?tab=views#infra-view-12-volumes',
@@ -451,6 +465,58 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     await waitFor(() => expect(screen.queryByTestId('sto-mark')).toBeNull());
   });
 
+  it("set_max with a stored set: the list's limit is changed through PATCH /api/infra/sets/{id}, up to the ceiling", async () => {
+    const calls = mockFetch(
+      routes({}, (m, url) =>
+        m === 'PATCH' && url === '/api/infra/sets/31'
+          ? { status: 200, body: { id: 31 } }
+          : undefined,
+      ),
+    );
+    renderCard();
+    fireEvent.click(await screen.findByTestId('sto-cap-edit'));
+    const dlg = await screen.findByTestId('sto-setmax-dialog');
+    const input = within(dlg).getByTestId('sto-setmax-input') as HTMLInputElement;
+    expect(input.value).toBe('4200');
+    const save = within(dlg).getByTestId('sto-setmax-save') as HTMLButtonElement;
+    fireEvent.change(input, { target: { value: '2001' } });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(input, { target: { value: '2000' } });
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(sent(calls, '/api/infra/sets/31', 'PATCH')).toHaveLength(1));
+    expect(sent(calls, '/api/infra/sets/31', 'PATCH')[0].body).toEqual({ max_instances: 2000 });
+    await waitFor(() => expect(screen.queryByTestId('sto-setmax-dialog')).toBeNull());
+  });
+
+  it('query_rows: the list is incomplete; the rows setting is named; no per-set edit', async () => {
+    mockFetch(routes({}));
+    renderCard(
+      src({
+        capped: [
+          {
+            set: 'luns',
+            set_id: 32,
+            limit: 'query_rows',
+            matching: null,
+            max_instances: 5000,
+            ceiling: 5000,
+            setting: 'infra_query_max_rows',
+          },
+        ],
+      }),
+    );
+    const cap = await screen.findByTestId('sto-cap');
+    expect(cap).toHaveTextContent(
+      'LUNs: the array answered more rows than the limit of 5,000 rows per query',
+    );
+    expect(within(cap).getByTestId('sto-cap-setting')).toHaveAttribute(
+      'href',
+      '/settings?tab=features#infra-limit-infra_query_max_rows',
+    );
+    expect(within(cap).queryByTestId('sto-cap-edit')).toBeNull();
+  });
+
   it('viewers: no check / accept / withdraw', async () => {
     mockFetch(routes({ role: 'viewer' }));
     renderCard(src({ privileges: excess() }));
@@ -459,6 +525,11 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     expect(screen.queryByTestId('sto-check')).toBeNull();
     expect(screen.queryByTestId('sto-accept')).toBeNull();
     expect(screen.queryByTestId('sto-withdraw')).toBeNull();
+    // the cap is explained, but viewers get no edit and no settings link
+    const cap = screen.getByTestId('sto-cap');
+    expect(within(cap).queryByTestId('sto-cap-edit')).toBeNull();
+    expect(within(cap).queryByTestId('sto-cap-setting')).toBeNull();
+    expect(cap).toHaveTextContent('an administrator can change it');
   });
 
   it('Hebrew at phone width: the card in Hebrew, version isolated as LTR', async () => {
@@ -469,7 +540,7 @@ describe('[infra-S2] S2-F3 cluster card', () => {
     const card = await screen.findByTestId('sto-card');
     expect(screen.getByText('ONTAP של NetApp')).toBeInTheDocument();
     expect(within(card).getByTestId('sto-version')).toHaveAttribute('dir', 'ltr');
-    expect(within(card).getByTestId('sto-capped')).toHaveTextContent('הושגה מגבלת החיישנים ב');
+    expect(within(card).getByTestId('sto-cap')).toHaveTextContent('המגבלה של הרשימה עצמה היא 500');
     expect(within(card).getByTestId('sto-accept')).toHaveTextContent('לאשר את הסיכון');
   });
 });

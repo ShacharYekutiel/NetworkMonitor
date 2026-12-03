@@ -161,6 +161,19 @@ describe('[infra-S2] S2-F4 settings rows', () => {
     expect(calls.filter((c) => c.method === 'PUT')[1].body).toEqual({ infra_rest_page_size: 500 });
   });
 
+  it('a link to one limit (#infra-limit-<key>) opens the collapsed section', () => {
+    setup();
+    render(
+      <DashWrap path="/settings?tab=features#infra-limit-infra_set_max_instances">
+        <InfraFeatureSection
+          settings={{ feature_infra_storage_enabled: true, ...S2_KEYS } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    expect((screen.getByTestId('infra-limits') as HTMLDetailsElement).open).toBe(true);
+    expect(document.getElementById('infra-limit-infra_set_max_instances')).not.toBeNull();
+  });
+
   it('Hebrew: the protection and a limit in Hebrew', async () => {
     await i18n.changeLanguage('he');
     setup('he');

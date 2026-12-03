@@ -14,11 +14,14 @@ import {
   type StoragePreview,
   type StoragePreviewCount,
 } from '../../../api/infraStorage';
-import { serverText, useInfraT, type InfraT } from '../../../i18n/infra';
+import { serverText, useInfraT } from '../../../i18n/infra';
+import { storageSetName } from '../storage/setName';
+import { SetCapLine } from '../storage/SetCapLine';
 import { formatNumber } from '../../../lib/format';
 import { Banner } from '../../kit';
 import { Checkbox, Notice } from '../../ui';
-import { AccountScopeText } from '../credentials/StorageTestDialog';
+import { AccountScopeText, StorageFailureText } from '../credentials/StorageTestDialog';
+import { useAuth } from '../../../hooks/auth';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
 import { SupportText } from './SupportText';
 import { VersionBadge } from './VersionBadge';
@@ -37,15 +40,9 @@ export function storageBindBody(p: StoragePreview, c: StorageBindChoice): Storag
     : {};
 }
 
-/** A set's name ("Volumes"); a set this build does not know keeps its id. */
-export function storageSetName(ti: InfraT, set: string): string {
-  const k = `s2.set.${set}`;
-  const s = ti(k);
-  return s === `infra.${k}` ? set : s;
-}
-
 function SetCount({ set, c }: { set: string; c: StoragePreviewCount }) {
   const ti = useInfraT();
+  const { isAdmin } = useAuth();
   const name = storageSetName(ti, set);
   return (
     <li className="grid gap-0.5" data-testid="sto-bind-set" data-set={set} data-capped={c.capped}>
@@ -72,7 +69,9 @@ function SetCount({ set, c }: { set: string; c: StoragePreviewCount }) {
           </span>
         )}
       </span>
-      {c.capped && (
+      {c.capped && c.cap && <SetCapLine cap={c.cap} admin={isAdmin} testId="sto-bind-capped" />}
+      {/* an answer without `cap` (before c26d694): the counts only */}
+      {c.capped && !c.cap && (
         <span className="text-[13px] text-status-warning" data-testid="sto-bind-capped">
           {ti('s2.bind.capped', {
             set: name,
@@ -126,7 +125,16 @@ export function StorageBindBlock({
           </p>
         ) : (
           <Notice tone="warning" className="text-[13px]">
-            <span data-testid="sto-bind-nologin">{ti('s2.bind.noLogin')}</span>
+            <span data-testid="sto-bind-nologin" className="grid gap-1">
+              <span>{ti('s2.bind.noLogin')}</span>
+              {p.about_error && (
+                <StorageFailureText
+                  reason={p.about_error.reason}
+                  message={p.about_error.message_l10n}
+                  testId="sto-bind-about-error"
+                />
+              )}
+            </span>
           </Notice>
         )}
         {p.account.scope && (
