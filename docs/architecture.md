@@ -4911,7 +4911,8 @@ netmon/templates/library/vmware/vmware_vcenter.yaml, vmware_esxi_host.yaml
 importing pyVmomi; its `installed` flag is `importlib.util.find_spec("pyVmomi") is not None`, evaluated once at start
 (`GET /api/infra/kinds` → `installed: false`). Every pyVmomi use goes through `client.import_pyvmomi()`; `NotInstalled`
 makes the job fail with `error_step: connect`, `error_class: not_installed` (a new listed value of the F0 column;
-never counts for back-off) and the message "Collector not installed: the vSphere library (pyvmomi) is missing from
+never counts for back-off; checked before the credential check — a session's `open()` raising `NotInstalled`, a
+`collector.interface.CollectFailure`, gives the same result) and the message "Collector not installed: the vSphere library (pyvmomi) is missing from
 this installation" (en / he in `infra/texts.py`); the bind preview reports every query `error` with that message;
 the Templates page shows the two VMware templates with "collector not installed". The test suite runs with and
 without the package (`tests/test_infra_vsphere_notinstalled.py` hides it with an import hook).
@@ -4922,8 +4923,8 @@ Typed fields only — our code builds the property specs; nothing in a template 
 
 | `mode` | Fields | Rows |
 |---|---|---|
-| `objects` | `type` (allow-list: `HostSystem`, `VirtualMachine`, `Datastore`, `ClusterComputeResource`, `ComputeResource`, `Datacenter`, `ResourcePool`, `Folder`), `fields: {<row field>: <property path>}` (1–32; path `^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){0,7}$`), `list: <path>?` (one list property expanded into one row per element, e.g. `runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo`, with `item_fields`) | one row per object (+ `moref`, `name`, `parent`) — read from the **mirror**, no remote call |
-| `perf` | `entity_type` (`HostSystem`, `VirtualMachine`, `ClusterComputeResource`, `Datastore`), `counters` (1–32, `group.name.rollup`, e.g. `cpu.usage.average`), `instance` (`""` aggregate \| `"*"`), `interval` (`realtime` 20 s \| `historical` 300 s) | one row per entity: `moref`, `name`, one field per counter (the average of the samples since the last collection) |
+| `objects` | `type` (allow-list: `HostSystem`, `VirtualMachine`, `Datastore`, `ClusterComputeResource`, `ComputeResource`, `Datacenter`, `ResourcePool`, `Folder`), `fields: {<row field>: <property path>}` (1–32; path `^[a-zA-Z][a-zA-Z0-9]*(\.[a-zA-Z][a-zA-Z0-9]*){0,7}$`), `list: <path>?` (one list property expanded into one row per element, e.g. `runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo`, with `item_fields: {<row field>: <path within an element>}` (1–32) — required with `list`, refused without; the list path and `list.<item path>` are deny-checked as one path); row field names may not be `moref` / `name` / `parent` (`duplicate field: X`) | one row per object (+ `moref`, `name`, `parent`) — read from the **mirror**, no remote call |
+| `perf` | `entity_type` (`HostSystem`, `VirtualMachine`, `ClusterComputeResource`, `Datastore`), `counters` (1–32, `group.name.rollup`, e.g. `cpu.usage.average`), `instance` (`""` aggregate \| `"*"`), `interval` (`realtime` 20 s \| `historical` 300 s); a counter is a string (its row field = snake case of the counter: `cpu.usage.average` → `cpu_usage_average`, `disk.maxTotalLatency.latest` → `disk_max_total_latency_latest`) or `{field, counter}` (needed when the derived name is not a valid field name, > 32 characters) | one row per entity (per entity and instance with `"*"`, row field `instance`): `moref`, `name`, one field per counter (the average of the samples since the last collection) |
 | `alarms` | `exclude: string_list \| {param: key}` | one row per triggered alarm state (data-model § vCenter alarms rollup) — from the mirror (`triggeredAlarmState` of every entity type is part of the filter), alarm definitions cached per alarm moref |
 | `about` | — | one row: `version`, `build`, `api_type`, `api_version`, `product_line`, `instance_uuid` (the version probe: `parse: dotted`, `platform_field: api_type`) |
 
@@ -4932,7 +4933,11 @@ Typed fields only — our code builds the property specs; nothing in a template 
 - **Deny-list** (code, `netmon.infra.denylist.VSPHERE_PROPERTIES`, applied at load and to returned data):
   `config.extraConfig`, `config.vAppConfig`, `vAppConfig` (guest variables and OVF properties can hold passwords),
   `config.annotation`, `summary.config.annotation` (free text), any path segment containing `password`, `secret` or
-  `key` except the allow-list `keyId`; refusal `property X is on the deny-list`.
+  `key` except the allow-list `keyId`; refusal `property X is on the deny-list`. A listed path also denies every path
+  below it; case-insensitive. Run time: `denylist.vsphere_filter_properties` drops denied paths from the collector's
+  `{path: value}` and `attrs.read_path` never reads one (S1-01).
+- Value flattening of a **data object** (not a scalar, enum, moref, datetime or list) gives `null`, never its text
+  (nested values could carry what the deny-list keeps out); a template reads a scalar path instead (S1-01).
 - Value flattening (`attrs.py`): enums → their string, morefs → their value, datetimes → ISO UTC, booleans and
   numbers as they are, lists → `,`-joined (≤ 16 items) unless `list:` expands them; cells ≤ 1 KiB (F0).
 - `grant_text`: "Grant the account the Read-only role on the vCenter object (or the folders / clusters to monitor),
@@ -4988,8 +4993,12 @@ Typed fields only — our code builds the property specs; nothing in a template 
   change = the interval.
 - The mirror (`ref → {type, props}`) applies `enter` / `modify` / `leave`; flattened attributes are diffed and an
   **`InventoryDelta`** `{full: bool, added: [obj], changed: [{ref, attrs}], removed: [ref], poweroff: {ref:
-  {source, user}}, counts}` is attached to the job's result — a new optional field `CollectResult.inventory`
-  (additive to the normative interface; JSON round-trip test extended). `full: true` after a (re)connect,
+  {source, user}}, counts, tags_available}` is attached to the job's result — a new optional field
+  `CollectResult.inventory` (additive to the normative interface; JSON round-trip test extended). As built (S1-01,
+  `collector/interface.py`): `added` = `InventoryObject {ref, type, name, parent_ref, uuid, attributes}`;
+  `changed` = `InventoryChange {ref, attrs, name?, parent_ref?}` (`name` / `parent_ref` set only on a rename / move);
+  `poweroff` = `PowerOff {source: user | guest | unknown, user}`; `tags_available: bool | null` (null = tags not read
+  in this collection). `full: true` after a (re)connect,
   `InvalidCollectorVersion`, a filter rebuild or the daily `infra_vsphere_resync_interval_s`; the writer reconciles a
   full delta against the stored rows (removal with the flood guard of data-model § `infra_objects`).
 - More than `infra_vsphere_inventory_max_objects` objects → the collection fails "inventory too large (N objects;

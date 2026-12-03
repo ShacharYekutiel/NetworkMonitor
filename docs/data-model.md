@@ -6969,7 +6969,7 @@ steps `connect`, `tls`, `auth`, reported like the SSH test; nothing stored.
 | state | text | NOT NULL `CHECK (state IN ('ok','failed','backoff','disabled'))` |
 | last_success_at, last_attempt_at | timestamptz | NULL |
 | error_step | text | NULL — `resolve`, `connect`, `tls`, `auth`, `query`, `parse` |
-| error_class | text | NULL — `timeout`, `refused`, `auth_failed`, `no_credentials`, `access_denied`, `not_present`, `tls`, `protocol`, `internal` |
+| error_class | text | NULL — `timeout`, `refused`, `auth_failed`, `no_credentials`, `access_denied`, `not_present`, `tls`, `protocol`, `internal`; [infra-S1] `not_installed` (the collector's library is missing, architecture § IT.6.1; never counts for back-off), `excess_privileges` |
 | error | text | NULL — sanitised (≤ 300 characters; no secrets; usernames kept, passwords never) |
 | auth_failures | smallint | NOT NULL DEFAULT 0 — consecutive |
 | backoff_until | timestamptz | NULL |
