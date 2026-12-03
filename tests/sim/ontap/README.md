@@ -19,15 +19,22 @@ documentation ranges, serial numbers are `QA…` placeholders and UUIDs are uuid
 | `build_fixtures.py` | writes `fixtures/<release>/` (deterministic; `--check` compares with the committed files) |
 | `fixtures/9.8`, `9.12.1`, `9.19.1` | one JSON file per endpoint plus `_fields.json` (the field paths the release knows) |
 | `gen_scale.py` | the scale profile: the small cluster with 5 000 volumes and 2 000 LUNs (`server.py --scale`; not committed) |
-| `credentials.py` | the account names per profile and the **test-only** password (never in the READY line, a fixture or a log) |
+| `profiles.py` | the account name per profile (no password: see "Run") |
 | `backend/tests/conftest_ontap.py` | pytest fixtures `ontap_mock_factory(release=…, scale=…)` and `ontap_mock` (9.12.1) |
 
 ## Run
 
-    python3 tests/sim/ontap/server.py --release 9.12.1 [--scale] [--host 127.0.0.1] [--port 0] [--state-dir DIR]
+    PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
+    printf '%s\n' "$PW" | python3 tests/sim/ontap/server.py --password-stdin --release 9.12.1 [--scale] \
+        [--host 127.0.0.1] [--port 0] [--state-dir DIR]
+
+**No password is stored in the repository.** The caller generates one per run and pipes it in on stdin
+(`--password-stdin`, one line, at least 12 characters); every profile account accepts it. The pytest fixture does
+this with `secrets.token_urlsafe` and hands it to the tests as `OntapMock.password`. The READY line, the request
+log and the state directory never hold it.
 
 It prints `READY {"url", "host", "port", "server_name", "ca_file", "cert_sha256", "release", "scale", "profiles",
-"login": "test_only", "control_url", "state_dir", "pid"}` and stops on SIGTERM / SIGINT. Start time is under 2 s
+"login": "per_run", "control_url", "state_dir", "pid"}` and stops on SIGTERM / SIGINT. Start time is under 2 s
 (the scale profile takes longer: it generates 7 000 records). The certificate covers `127.0.0.1`, `localhost`,
 `ontap.netmon.test` and the listen host. Use the CA file, or pin `cert_sha256` with verify off.
 
@@ -47,8 +54,8 @@ unhealthy with a 3-day lag) and 12 EMS events (9 of severity emergency / alert /
 
 ## ONTAP side (`/api/...`)
 
-- **HTTP Basic** on every request. The accounts are the profiles below and the password is
-  `credentials.ONTAP_TEST_ONLY_PASSWORD`. A wrong or missing login gets `401` with `WWW-Authenticate: Basic`.
+- **HTTP Basic** on every request. The accounts are the profiles below and the password is the run's password
+  (see "Run"). A wrong or missing login gets `401` with `WWW-Authenticate: Basic`.
 - **GET only.** Any other method gets `405` and is logged.
 - **`fields=a,b.c`** reduces each record to those paths plus the key (`*` / `**` return everything). Without
   `fields`, a collection returns only the key and `name`, as ONTAP does. An unknown field gets

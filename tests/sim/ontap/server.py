@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """[infra-S2] S2-Q0 — ONTAP REST mock (architecture § IT.7.10; tests/sim/ontap/README.md). Standard library only.
 
-    python3 tests/sim/ontap/server.py --release 9.12.1 [--scale] [--host 127.0.0.1] [--port 0] [--state-dir DIR]
+    python3 tests/sim/ontap/server.py --password-stdin --release 9.12.1 [--scale] [--host 127.0.0.1] [--port 0] [--state-dir DIR]
 
 Prints one line ``READY {json}`` when it listens (url, host, port, ca_file, cert_sha256, release, profiles, control_url,
-state_dir, pid — never a password; the test-only password is in credentials.py). SIGTERM / SIGINT stop it.
+state_dir, pid — never a password). The accounts' password is read from stdin (``--password-stdin``, one line):
+the caller generates it per run; none is stored in the repository. SIGTERM / SIGINT stop it.
 
 ONTAP side (``/api/...``): HTTPS with a per-run test CA, HTTP Basic against the profile accounts, GET only (any other
 method → 405, logged), ``fields`` reduction (unknown field → ONTAP-style 400), field filters (``a|b``, ``!x``, ``>v``,
@@ -20,6 +21,7 @@ import base64
 import copy
 import fnmatch
 import hashlib
+import hmac
 import json
 import shutil
 import signal
@@ -39,7 +41,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from build_fixtures import ENDPOINTS, RELEASES, uid
-from credentials import ONTAP_TEST_ONLY_PASSWORD, PROFILES
+from profiles import PROFILES
 
 SERVER_NAME = "ontap.netmon.test"  # extra DNS name in the test certificate
 OTHER_HOST = "other-host.test"  # where the redirect / foreign-next-link faults point (never resolved by a test)
@@ -191,7 +193,8 @@ def matches(rec: dict[str, Any], field: str, expr: str) -> bool:
 
 # ------------------------------------------------------------------------------------------------ state
 class Store:
-    def __init__(self, data_dir: Path, release: str) -> None:
+    def __init__(self, data_dir: Path, release: str, password: str) -> None:
+        self.password = password
         self.release = release
         self.lock = threading.Lock()
         self.cluster: dict[str, Any] = json.loads((data_dir / "cluster.json").read_text(encoding="utf-8"))
@@ -257,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
             user, _, pw = base64.b64decode(h[6:], validate=True).decode().partition(":")
         except (ValueError, UnicodeDecodeError):
             return None
-        return user if user in self.store.users and pw == ONTAP_TEST_ONLY_PASSWORD else None
+        return user if user in self.store.users and hmac.compare_digest(pw, self.store.password) else None
 
     def _dispatch(self) -> None:
         u = urlsplit(self.path)
@@ -597,8 +600,14 @@ def main() -> int:
     ap.add_argument("--fixtures", type=Path, default=HERE / "fixtures", help="the fixtures root (release sub-directories)")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--password-stdin", action="store_true", help="read the accounts' password (one line) from stdin")
     ap.add_argument("--state-dir", type=Path, default=None, help="certificates (and the scale data); a temp dir by default")
     a = ap.parse_args()
+    if not a.password_stdin:
+        ap.error("--password-stdin is required (generate a password per run and pipe it in)")
+    password = sys.stdin.readline().rstrip("\r\n")
+    if len(password) < 12:
+        ap.error("the password from stdin must have at least 12 characters")
 
     created = a.state_dir is None
     state = Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-ontap-"))
@@ -616,7 +625,7 @@ def main() -> int:
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(certs["cert_file"], certs["key_file"])
 
-    Handler.store = Store(data_dir, a.release)
+    Handler.store = Store(data_dir, a.release, password)
     srv = TLSServer((a.host, a.port), ctx)
     port = srv.server_address[1]
     stop = threading.Event()
@@ -639,7 +648,7 @@ def main() -> int:
         "release": a.release,
         "scale": a.scale,
         "profiles": PROFILES,
-        "login": "test_only",
+        "login": "per_run",
         "control_url": f"https://{host_url}:{port}/__mock/",
         "state_dir": str(state),
         "pid": __import__("os").getpid(),

@@ -472,4 +472,4 @@ def test_fixtures_are_current_and_synthetic() -> None:
             assert serial.startswith("QA"), f"{f.name}: serial {serial}"
         assert not re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", text), f"{f.name}: an e-mail address"
         assert ONTAP_PROFILES["ro"] in text or "accounts" not in f.name
-        assert "ontap-test-only-password" not in text
+        assert not re.search(r'"password"\s*:', text), f"{f.name}: a password field"

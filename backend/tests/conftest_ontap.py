@@ -9,8 +9,9 @@ Fixtures:
                           everything started is stopped at teardown
   ``ontap_mock``          one 9.12.1 instance with the small cluster
 
-The account password is the test-only constant of ``tests/sim/ontap/credentials.py``
-(``OntapMock.password``); the READY line never carries it.
+The account password is generated per run here (``secrets.token_urlsafe``), handed to the mock on
+stdin and to the tests as ``OntapMock.password``; the READY line, files and logs never carry it, and
+no password is stored in the repository.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import queue
+import secrets
 import shutil
 import ssl
 import subprocess
@@ -39,17 +41,15 @@ START_TIMEOUT_S = 20.0
 SCALED_START_TIMEOUT_S = 60.0
 
 
-def _load_credentials() -> Any:
-    spec = importlib.util.spec_from_file_location("ontap_credentials", ONTAP_DIR / "credentials.py")
+def _load_profiles() -> Any:
+    spec = importlib.util.spec_from_file_location("ontap_profiles", ONTAP_DIR / "profiles.py")
     assert spec and spec.loader
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-_CRED = _load_credentials()
-ONTAP_TEST_ONLY_PASSWORD: str = _CRED.ONTAP_TEST_ONLY_PASSWORD
-ONTAP_PROFILES: dict[str, str] = dict(_CRED.PROFILES)
+ONTAP_PROFILES: dict[str, str] = dict(_load_profiles().PROFILES)
 
 
 @dataclass
@@ -59,6 +59,7 @@ class OntapMock:
     state_dir: Path
     started_s: float
     _err: Any = field(repr=False)
+    _password: str = field(repr=False, default="")
 
     # ---- connection facts
     @property
@@ -91,7 +92,7 @@ class OntapMock:
 
     @property
     def password(self) -> str:
-        return ONTAP_TEST_ONLY_PASSWORD
+        return self._password
 
     def username(self, profile: str = "ro") -> str:
         return ONTAP_PROFILES[profile]
@@ -155,14 +156,19 @@ class OntapMock:
 
 def start_ontap_mock(state_dir: Path, *, release: str = "9.12.1", scale: bool = False) -> OntapMock:
     state_dir.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, str(SERVER), "--release", release, "--state-dir", str(state_dir)]
+    password = secrets.token_urlsafe(18)  # per run; never written anywhere
+    cmd = [sys.executable, str(SERVER), "--password-stdin", "--release", release]
+    cmd += ["--state-dir", str(state_dir)]
     if scale:
         cmd.append("--scale")
     err = open(state_dir / "server.err", "wb")  # noqa: SIM115 - closed by OntapMock.stop
     t0 = time.monotonic()
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.DEVNULL, text=True
+        cmd, stdout=subprocess.PIPE, stderr=err, stdin=subprocess.PIPE, text=True
     )
+    assert proc.stdin is not None
+    proc.stdin.write(password + "\n")
+    proc.stdin.close()
     lines: queue.Queue[str | None] = queue.Queue()
 
     def reader() -> None:
@@ -179,7 +185,8 @@ def start_ontap_mock(state_dir: Path, *, release: str = "9.12.1", scale: bool = 
         except queue.Empty:
             line = None
         if line and line.startswith("READY "):
-            return OntapMock(json.loads(line[6:]), proc, state_dir, time.monotonic() - t0, err)
+            info = json.loads(line[6:])
+            return OntapMock(info, proc, state_dir, time.monotonic() - t0, err, password)
         if line is None or time.monotonic() > deadline:
             proc.terminate()
             try:

@@ -363,10 +363,10 @@ def ems_events(release: str) -> list[dict[str, Any]]:
 
 # ------------------------------------------------------------------------------------------------ accounts / roles
 def accounts(release: str) -> list[dict[str, Any]]:
-    """One account per profile (credentials.PROFILES). 9.8 / 9.12.1: the role at the top level; 9.19.1: per
+    """One account per profile (profiles.PROFILES). 9.8 / 9.12.1: the role at the top level; 9.19.1: per
     application (`applications[].role`) — which releases use which shape is unverified (IT.7.6 step 2)."""
     sys.path.insert(0, str(HERE))
-    from credentials import PROFILES
+    from profiles import PROFILES
 
     cl = {"name": CLUSTER, "uuid": uid("cluster", CLUSTER)}
     role_of = {"ro": "readonly", "custom_ro": "qa_readonly_custom", "admin": "admin", "custom_rw": "qa_volumes_rw", "svm_ro": "vsadmin-readonly", "no_role_read": "readonly"}
