@@ -4975,7 +4975,22 @@ Typed fields only — our code builds the property specs; nothing in a template 
   call → one silent re-login, then the call is retried once. **Logout** on close, on shutdown and after every
   connection test / preview (vCenter session limits). The session cookie lives in memory only.
 - `Host` header: pyVmomi sends the connect address; whether a vCenter reverse proxy needs the name there is
-  **unverified** (open question IT.6.12-2).
+  **unverified** (open question IT.6.12-2). Verified on vcsim (S1-02 test): the header is `<checked ip>:<port>`.
+- **As built (S1-02, accepted):** `NameBoundContext` **delegates** to the credential's context instead of
+  subclassing `ssl.SSLContext` — the verifying context is the process-wide cached `tlsutil.client_ssl_context()`,
+  which must not be copied or changed; it overrides only `wrap_socket` (configured name as `server_hostname`, the pin
+  check after the handshake, `PinMismatch` before any byte is written). The SmartConnect replacement discovers the API
+  version from `/sdk/vimServiceVersions.xml` over that same connection with a timeout (pyVim's discovery has none).
+  Error step / class at open: blocked target → `connect` / `refused`; name not resolvable → `resolve` / `refused`;
+  pin → `tls` / `tls` ("certificate fingerprint does not match the pinned certificate"); chain or name →
+  `tls` / `tls` ("certificate verify failed: …"); `InvalidLogin` → `auth` / `auth_failed` ("vSphere authentication
+  failed"; counts for the back-off: a `collector.interface.CollectFailure` of class `auth_failed` sets
+  `CollectResult.auth_failed`); no `vimServiceVersions.xml` → `connect` / `protocol`; a secret without a username →
+  `auth` / `no_credentials`. Every call runs under an asyncio lock **and** a thread lock (a caller that timed out
+  never lets the next call overlap the running one).
+- **Via-bindings:** the session pool needs no mapping (it is keyed by `CollectJob.device`, the vCenter); grouping a
+  via-binding's units under the vCenter's (device, `vsphere`) key is the planner's job (`collector/runtime.py`) and
+  lands with S1-10's via-bindings. `Mirror.rows(only=…)` / `alarms.rows(only=…)` give the `object_ref` scope.
 
 #### IT.6.4 Inventory: one waiter per vCenter, `WaitForUpdatesEx` (design § 2.4, § 4.7.1)
 
