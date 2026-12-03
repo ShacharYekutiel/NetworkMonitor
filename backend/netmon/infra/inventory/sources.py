@@ -299,8 +299,7 @@ async def vsphere_binding(session: Any, binding_id: int) -> Any:
 async def vsphere_source_out(
     session: Any, rt: Any, b: Any, *, admin: bool = True
 ) -> dict[str, Any]:
-    """api.md `VsphereSource` of one binding (S1-09; the host figures of S1-10 that need the
-    host preview — `not_added_limit`, `needs_decision` — read 0 until then)."""
+    """api.md `VsphereSource` of one binding (S1-09 / S1-10)."""
     from netmon.infra import credentials as cr
     from netmon.infra import texts
     from netmon.infra.vsphere import privileges
@@ -366,6 +365,9 @@ async def vsphere_source_out(
         collection = texts.state_out(state._mapping, labels, now=rt.clock.now())  # noqa: SLF001
     blocking_now = privileges.blocking(rep, accepted, protection)
     facts = b.detected_facts or {}
+    from netmon.infra.inventory import hosts
+
+    host_plan = await hosts.preview(session, b.id)
     return {
         "binding_id": b.id,
         "device_id": b.device_id,
@@ -388,8 +390,8 @@ async def vsphere_source_out(
             "group_name": group_name,
             "auto_add": bool(src.hosts_auto_add) if src is not None else True,
             "devices": int(agg.hosts),
-            "not_added_limit": 0,
-            "needs_decision": 0,
+            "not_added_limit": host_plan.out()["over_cap"],
+            "needs_decision": hosts.needs_decision(host_plan),
             "removed_with_device": int(agg.removed_hosts),
             "cap": host_cap,
         },

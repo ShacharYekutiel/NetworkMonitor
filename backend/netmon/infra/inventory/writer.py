@@ -60,7 +60,7 @@ from netmon.infra.inventory.changes import TRACKED, Change, ChangeTracker, Objec
 log = logging.getLogger("netmon.infra.inventory")
 
 ATTR_MAX_BYTES = 8192
-INTERNAL_KEYS = (follow.MEMORY_KEY,)  # kept across a full re-read
+INTERNAL_KEYS = (follow.MEMORY_KEY, "device_origin")  # kept across a full re-read
 PLACEMENT_KEYS = ("host_ref", "cluster_ref", "datastore_refs")
 FRAME_DEBOUNCE_S = 5.0
 PURGE_EVERY_S = 3600.0
@@ -107,6 +107,7 @@ class Outcome:
     events: list[Any] = field(default_factory=list)
     runs_on_changed: bool = False
     maintenance_changed: bool = False
+    new_hosts: bool = False  # [S1-10] new host objects: the automatic host addition
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -204,6 +205,7 @@ async def apply_item(
     transfers = _reregistrations(rows, delta)
     st = state_of(rt)
     changes = _changes(rows, delta, bid, dev.id)
+    out.new_hosts = any(r.is_new and r.type == "host" for r in writes)
     if writes:
         await _write(session, bid, dev.id, writes, at, transfers)
         await _ids_of_new(session, bid, rows, writes)
@@ -705,6 +707,11 @@ def after_commit(rt: Any, outcomes: list[Outcome]) -> None:
             rt.spawn(maint.reload())
         elif any(o.runs_on_changed for o in outcomes):
             maint.request()
+    for o in outcomes:
+        if o.new_hosts:  # [S1-10] queued: runs in its own transactions, never in this batch
+            from netmon.infra.inventory import hosts
+
+            rt.spawn(hosts.auto_add(rt, o.binding_id))
     for o in outcomes:
         f = st.frames.setdefault(o.binding_id, _Frame())
         f.added += o.frame.added

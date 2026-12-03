@@ -306,26 +306,71 @@ async def delete_binding(
     session: DB,
     actx: Audit,
     sensors: Annotated[Literal["keep", "pause", "delete"], Query()],
+    devices: Annotated[Literal["keep", "pause", "delete"] | None, Query()] = None,
 ) -> Response:
     b = await _binding(session, rt, binding_id)
     device = await svc.device_or_404(session, b.device_id)
+    # [infra-S1] S1-10 a vCenter / standalone ESXi binding: its via-bindings and the devices it
+    # created (host devices, promoted VMs) or linked
+    from netmon.infra.inventory import hosts as inv_hosts
+
+    vs = inv_hosts.UnbindPlan()
+    if b.template_id in ("vmware_vcenter", "vmware_esxi_host") and b.via_binding_id is None:
+        vs = await inv_hosts.unbind_plan(session, b.id)
+        if (vs.created or vs.linked) and devices is None:
+            raise validation_error(
+                ["query", "devices"],
+                "required for a vCenter with host or promoted VM devices: keep, pause or delete",
+            )
+    via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
+    for vid in vs.via:
+        vb = await session.get(TemplateBinding, vid)
+        if vb is not None:
+            via_members.append((vb, await svc.binding_sensors(session, vid)))
     members = await svc.binding_sensors(session, b.id)
     sources = resolve.sources(b.resolved)
     deleted_ids: list[int] = []
     evs = []
     in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(device.id)
-    if sensors == "delete":
-        deleted_ids = [s.id for s in members]
-    else:
-        for s in members:
-            cfg = svc.detached_config(s.config, b)
+    for owner, owner_dev, ss in [(b, device, members)] + [
+        (vb, await session.get(Device, vb.device_id), vm) for vb, vm in via_members
+    ]:  # the sensors choice applies to the via-bindings' sensors too
+        if sensors == "delete":
+            deleted_ids += [s.id for s in ss]
+            continue
+        for s in ss:
+            cfg = svc.detached_config(s.config, owner)
             s.config = cfg if cfg is not None else {"binding_id": None, "detached_snapshot": None}
             if sensors == "pause" and s.enabled:
                 s.enabled = False
-                ev = await set_sensor_status(session, s, device, "paused", in_maintenance=in_maint)
+                ev = await set_sensor_status(
+                    session, s, owner_dev, "paused", in_maintenance=in_maint
+                )
                 if ev is not None:
                     evs.append(ev)
     entity = _entity(b, device.name)
+    dev_gone: list[int] = []
+    dev_sensor_ids: list[int] = []
+    if devices in ("pause", "delete") and vs.created:  # linked devices are only unlinked
+        from netmon.services import dependencies as deps_svc
+        from netmon.services.sensors import sync_device_sensors_status
+
+        for did in vs.created:
+            d = await session.get(Device, did)
+            if d is None or did == device.id:
+                continue
+            if devices == "pause" and d.enabled:
+                d.enabled = False
+                evs += await sync_device_sensors_status(session, d)
+            elif devices == "delete":
+                dev_sensor_ids += list(
+                    (await session.execute(select(Sensor.id).where(Sensor.device_id == did)))
+                    .scalars()
+                    .all()
+                )
+                await deps_svc.reset_dependents(session, did)
+                await session.delete(d)
+                dev_gone.append(did)
     await session.execute(delete(TemplateBinding).where(TemplateBinding.id == b.id))
     if deleted_ids:
         await session.execute(delete(Sensor).where(Sensor.id.in_(deleted_ids)))
@@ -350,13 +395,26 @@ async def delete_binding(
             "sensors": [None, sensors],
             "sensor_count": [len(members), None],
             "collection_status_sensors_deleted": [None, len(status_deleted)],
+            # [infra-S1] S1-10 (present for a vCenter binding with devices)
+            **(
+                {
+                    "devices": [None, devices],
+                    "devices_created": [len(vs.created), None],
+                    "devices_linked": [len(vs.linked), None],
+                    "devices_deleted": [None, len(dev_gone)],
+                }
+                if devices is not None
+                else {}
+            ),
         },
     )
     await session.commit()
     from netmon.services import events as events_svc
 
     events_svc.published(rt, evs)
-    gone = deleted_ids + status_deleted
+    gone = deleted_ids + status_deleted + dev_sensor_ids
+    for did in dev_gone:
+        rt.config_changed("device", did, "deleted")
     if gone:
         if rt.alerts is not None:
             await rt.alerts.members_changed([device.id])

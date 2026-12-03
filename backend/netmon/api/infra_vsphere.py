@@ -8,7 +8,7 @@ not_vsphere_binding`."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from pydantic import BaseModel, ConfigDict, Field
@@ -189,3 +189,60 @@ async def _after_risk(rt: Any, b: Any, run: bool = True) -> None:
         {"entity": "infra_vsphere_source", "id": b.id, "action": "updated"},
         admin_only=True,
     )
+
+
+# ---------------------------------------------------------------- hosts (S1-10)
+class HostsConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    group_id: int
+    auto_add: bool = True
+    overrides: dict[str, Literal["link", "create", "skip"]] | None = None
+
+
+@router.get("/api/infra/vsphere/{binding_id}/hosts/preview")
+async def hosts_preview(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[str, Any]:
+    from netmon.infra.inventory import hosts
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    return (await hosts.preview(session, b.id)).out()
+
+
+@router.post("/api/infra/vsphere/{binding_id}/hosts/confirm")
+async def hosts_confirm(
+    binding_id: int, body: HostsConfirmIn, _: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    from netmon.infra.inventory import hosts
+    from netmon.models import Group
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    if await session.get(Group, body.group_id) is None:
+        raise validation_error(["body", "group_id"], "group does not exist")
+    plan = await hosts.preview(session, b.id)
+    by_ref = {i.ref: i for i in plan.items}
+    for ref, how in (body.overrides or {}).items():
+        item = by_ref.get(ref)
+        if item is None:
+            raise validation_error(["body", "overrides", ref], "not a host of this vCenter")
+        if how == "link" and (item.match is None or item.ambiguous):
+            raise validation_error(["body", "overrides", ref], "no unique matching device to link")
+    bid = b.id
+    await session.rollback()
+    res = await hosts.apply(
+        rt.sessionmaker,
+        rt,
+        bid,
+        group_id=body.group_id,
+        overrides=body.overrides,
+        ctx=ctx,
+        auto_add=body.auto_add,
+    )
+    b = await sources.vsphere_binding(session, bid)
+    return {
+        "created": len(res.created),
+        "linked": len(res.linked),
+        "skipped": res.skipped,
+        "over_cap": res.over_cap,
+        "source": await sources.vsphere_source_out(session, rt, b),
+    }
