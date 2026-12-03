@@ -628,6 +628,9 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         parents: dict[int, Any] = {}
         # [F0-08] member statuses of a failed collection follow per-device alert grouping
         grouped = await _grouping_effective(session, batch, devices)
+        # [infra-S1] the vSphere inventory step (S1-08): settings read once per batch
+        inv_outcomes: list[Any] = []
+        inv_values: dict[str, Any] | None = None
         bo_settings = None
         if any(it.result.outcome == "failed" for it in batch):
             from netmon.infra import backoff
@@ -639,10 +642,27 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
             if dev is None:
                 continue
             at = _checked_at(res)
+            if res.inventory is not None:  # [infra-S1] S1-08 (may fail the result: flood guard)
+                from netmon.infra.inventory import sources as inv_sources
+                from netmon.infra.inventory import writer as inv_writer
+
+                if inv_sources.vsphere_on(rt):
+                    if inv_values is None:
+                        from netmon.services import settings as settings_svc
+
+                        inv_values = await settings_svc.get_all(session)
+                    item, inv_out = await inv_writer.apply_item(session, rt, item, dev, inv_values)
+                    if inv_out is not None:
+                        inv_outcomes.append(inv_out)
+                    res = item.result
             # [F0-08] the collection state (and the authentication back-off) first: a paused
             # credential gives the collection-status sensor its "paused" message
             frame, item = await _collection_state(session, rt, item, dev, bo_settings)
             res = item.result
+            if res.source == "vsphere":  # [infra-S1] host devices collecting through a vCenter
+                from netmon.infra.inventory import writer as inv_writer
+
+                await inv_writer.mirror_via_state(session, dev.id, res.source)
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
@@ -755,6 +775,10 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     for frame in state_frames:
         rt.hub.broadcast("infra.collection", frame)
     sets_exec.after_commit(rt, sets_out)
+    if inv_outcomes:  # [infra-S1]
+        from netmon.infra.inventory import writer as inv_writer
+
+        inv_writer.after_commit(rt, inv_outcomes)
     return len(rows)
 
 
