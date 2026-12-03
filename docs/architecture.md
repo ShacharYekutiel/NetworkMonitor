@@ -4297,6 +4297,9 @@ class Handle:
     def fail_item(self, *, name: str, code: str, message: str | None = None,
                   item_type: str | None = None, item_id: int | None = None) -> None
     def set_result(self, result: ResultRef) -> None
+    def add_result(self, *, outcome: str, name: str, item_type: str | None = None,
+                   item_id: int | None = None, code: str | None = None, message: str | None = None,
+                   detail: Mapping[str, Any] | None = None) -> None   # per-item result (api.md § Item results)
     def set_target(self, target: Target) -> None
     def on_cancel(self, fn: Callable[[], Awaitable[None] | None]) -> None   # registers the subsystem's cancel
     async def finish(self, state: Terminal, *, error_code: str | None = None, error: str | None = None,
@@ -4405,9 +4408,9 @@ rows and audit rows.
 | `sensors.create_many` | one transaction per item, exactly `POST /api/sensors` (validation, audit `sensor.create`, scheduler upsert, `config_changed`) | per item: `fail_item(name, code=<ApiError code>, message)` | before each item | created ones stay |
 | `event_rules.enable_many` | one transaction per rule, exactly the PATCH path (`api/ingest.py:574`) | per rule | no (seconds) | enabled ones stay |
 | `tree.move` | **all or nothing, one transaction**, exactly `api/groups.py:397` (advisory lock 727004, plan, audit rows, cycle checks, commit). The plan is recomputed under the lock; if it differs from the checked one (an item deleted, a cycle now) → `failed` / `conflict`, nothing moved | none (all or nothing, like the sync path and the preview) | until the commit starts (rollback → `cancelled`, nothing moved); then `409 not_cancellable` | nothing moved (the transaction did not commit) or everything (it did) |
-| `template.apply` | `templates.apply.apply_template` as the sync route (per-device lock, `REFRESH_WAIT_S`) | counters from its result | no | what its transactions committed |
+| `template.apply` | `templates.apply.apply_template` as the sync route (per-device lock, `REFRESH_WAIT_S`); its returned lists become result items (`add_result`, api.md § Item results: created, replaced, removed, kept_important, skipped, in that order) and the counters | counters and items from its result | no | what its transactions committed; items written before the stop are kept |
 | `alert_rule.existing_problems` | `existing_problems.run_summary` / `run_notify` with the same `request_id` (its own idempotency table stays) | `messages_failed` | no | its `alert_rule_existing_actions` row stays `running` and goes stale after `STALE_S` as today; `interrupted` |
-| `discovery.import` | `importer.import_results` (`discovery/importer.py:208`) with `budget_s=None` (no overall budget; each device keeps `APPLY_BUDGET_S`), concurrency 8, per item its own transactions; one `discovery.import` audit row at the end as today | per item: the importer's `_error` codes | items not started → `not_started`; started ones finish | created devices stay (each in its own transaction) |
+| `discovery.import` | `importer.import_results` (`discovery/importer.py:208`) with `budget_s=None` (no overall budget; each device keeps `APPLY_BUDGET_S`), concurrency 8, per item its own transactions; one `discovery.import` audit row at the end as today; every created host → a `created` result item (the `_import_one` dict: device, template, sensors created / skipped, credential modes and profile names — never the credential), every refused one → a `failed` item and a failure row | per item: the importer's `_error` codes | items not started → `not_started`; started ones finish | created devices stay (each in its own transaction) |
 | `export.*` | read-only; § 18.7 | — | between chunks; the `.part` is deleted | `.part` deleted at start; no file |
 
 Scale: one operation per action whatever the count; per progress update O(1) in memory; database cost one batched
@@ -4496,7 +4499,23 @@ screens list and a "My operations" item in the user menu): a table (column layou
 Operation, Target, State, Progress / result, Started, Finished, Duration; filters state (multi), kind (multi),
 time range, text, "Dismissed: show / hide / only"; paging as every list. The detail view (`/operations/:id`, also a
 side panel from a row): params, counters, timestamps, error, the failures table (paged, `GET …/failures`, "Details of
-1 000 of 4 210 failures are kept" when `failures_stored < failures_total`), and the actions of the panel card.
+1 000 of 4 210 failures are kept" when `failures_stored < failures_total`), for `template.apply` / `discovery.import`
+the result lists (below), and the actions of the panel card.
+
+**Item results on the screens** (`template.apply`, `discovery.import`): when the operation finishes, the apply
+dialog (`Templates.tsx`) and the scan page import summary (`ScanPage.tsx`) read `GET /api/operations/{id}/results`
+(all pages up to `results_stored`) and rebuild the old `ApplyTemplateResult` / `ImportResponse` (api.md § Item
+results), then render them with the **unchanged** old components (`ApplyResult` lists with sensor links and
+`SkippedList`; `ImportSummary` with device links, `CredSaved`, skipped sensors) — the same text, links and test ids as
+before `b34bdf4`. "Showing N of M" when `results_stored < results_total`. The history detail of these two kinds uses
+the same components.
+
+**Walk result** (`/templates?walk=:id`, `TemplatesPage.tsx` `WalkResultDialog`): when the walk is `ok` or `partial`
+(the statuses `POST /api/assistant/template-drafts` accepts), the footer offers **"Draft a template from this
+walk"**: it closes the dialog and opens `TemplateDraftWizard` with `initialWalkId` = the walk, starting on its
+`walk` step with `walkId` set (the wizard's later steps need only `walkId`: `TemplateDraftWizard.tsx:108-113`), so
+"Make a draft" works as after a walk started in the wizard. Not offered for `running` / `failed` / `cancelled` walks
+or without `ai_template_drafts`.
 
 **Screens whose actions became operations** (the dialog keeps its form and confirmation; after confirm it posts
 `POST /api/operations` with a fresh `request_id` (kept for retries of the same confirm) and the dialog body becomes
@@ -4575,7 +4594,8 @@ backend-2 split the conversions as listed. One owner per file; a shared file has
 | **backend-2** (integrations, parallel with the foundation) | `discovery/runner.py`, `discovery/scheduler.py`, `api/discovery.py`; `topology/refresh.py`, `api/topology.py`; `configbackup/runner.py`, `api/configbackup.py`; `ports/scheduler.py`, `api/ports.py`, `schemas/ports.py`; `reports/scheduler.py`, `api/reports.py`; `ingest/syslog_cleanup.py`, `api/syslog_filters.py`; `assistant/features/templates.py`, `digest.py`, `correlate.py`, `api/assistant_features.py`; `operations/kinds/existing.py` (rerun adapters of these kinds); tests `test_ops_integrations.py` |
 | **backend-2** (conversions, after) | `kinds/discovery_import.py` (+ `discovery/importer.py`), `kinds/tree.py` (+ `api/groups.py`, `services/tree_move.py`, `TreeMoveIn`), `kinds/template_apply.py` (+ `api/templates.py`, `ApplyTemplateRequest`), `kinds/existing_problems.py` (+ `api/alerting.py`, `services/existing_problems.py`, `ImportRequest`), `kinds/export_config.py`, `kinds/export_ports.py` (in its own `api/configbackup.py` / `api/ports.py`); tests `test_ops_convert_b.py`, `test_ops_exports_b.py` |
 | **frontend-1** | `components/shell/TopBar.tsx` (the button and the user-menu link only), `components/icons.tsx` (`ActivityIcon`), `components/operations/OperationsButton.tsx`, `OperationsPanel.tsx`, `OperationCard.tsx`, `OperationToasts.tsx`, `OperationProgress.tsx` (the reusable progress body, used by frontend-2's dialogs), `api/operations.ts` (all types and endpoints, written first from api.md), `hooks/operations.tsx` (`useOperationSummary`, `useOperations`, `useOperation(id)`, `useStartOperation`, `useOwnScreen`), `lib/operations.ts` (titles, counters line, routes, own-screen matchers), `lib/operationsCache.ts`, `lib/liveCache.ts` (one `case` delegating), `api/types.ts` (the four `WsMessage` members only), `lib/prefs.ts`, `pages/AccountPage.tsx` (the section), the layout mount of `OperationToasts`; i18n namespace `operations` |
-| **frontend-2** | `pages/OperationsPage.tsx`, `router.tsx` (two routes), `lib/menu.ts` (entry); per-screen: `SensorImpact.tsx`, `severity/BulkSeverity.tsx`, `noise/NoiseOverride.tsx`, `SensorBulkDelete.tsx`, tree move dialog, `Templates.tsx`, `alerts/ExistingProblems.tsx`, `SensorForms.tsx`, `features/FeatureToggle.tsx`, `ScanPage.tsx` (import), `TemplatesPage.tsx` (`?walk=:id` reopens the walk result); exports: `components/operations/ExportButton.tsx`, `AuditPage.tsx`, `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx`, `assistant/TableDownload.tsx`; settings: `components/settings/OperationsSettings.tsx`, `lib/features.ts` (`SETTINGS_TABS`), `pages/SettingsPage.tsx`, `lib/settingsIndex.ts`; i18n namespaces `opsHistory`, `exports`, `opsSettings` and the changed keys of the screens above |
+| **frontend-2** | `pages/OperationsPage.tsx`, `router.tsx` (two routes), `lib/menu.ts` (entry); per-screen: `SensorImpact.tsx`, `severity/BulkSeverity.tsx`, `noise/NoiseOverride.tsx`, `SensorBulkDelete.tsx`, tree move dialog, `Templates.tsx`, `alerts/ExistingProblems.tsx`, `SensorForms.tsx`, `features/FeatureToggle.tsx`, `ScanPage.tsx` (import), `TemplatesPage.tsx` (`?walk=:id` reopens the walk result, "Draft a template from this walk"),
+`assistant/TemplateDraftWizard.tsx` (`initialWalkId` prop, export the wizard); exports: `components/operations/ExportButton.tsx`, `AuditPage.tsx`, `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx`, `assistant/TableDownload.tsx`; settings: `components/settings/OperationsSettings.tsx`, `lib/features.ts` (`SETTINGS_TABS`), `pages/SettingsPage.tsx`, `lib/settingsIndex.ts`; i18n namespaces `opsHistory`, `exports`, `opsSettings` and the changed keys of the screens above |
 
 Shared-file rules:
 - `schemas/__init__.py`: backend-1 adds `OperationsSettingsMixin` to the `SettingsPut` bases (one line) and edits
@@ -4631,6 +4651,11 @@ Shared-file rules:
 - **Upgrade from a 1.8.1 database**: migrate a 1.8.1 dump with data (`0030` → `0031`), the app starts, empty panel,
   every old endpoint behaves as before; `downgrade` to `0030` and back up again (idempotent); renumbering check at
   merge.
+- **Item results**: `template.apply` and `discovery.import` give, from `GET …/results`, exactly the lists of the
+  old synchronous responses for the same input (golden comparison against `POST …/apply-template` / `…/import`);
+  `detail` keys ⊆ the whitelist; no credential value in any item; a cap smaller than the items (exact
+  `results_total`, "showing N of M"); the old screens' tests (`ApplyPorts`, `ApplyReplaces`, ScanPage import
+  summary) pass against operation-backed data; "Draft a template from this walk" opens the wizard on the walk.
 - [ops-sched] Preference OFF: no row for scheduled runs; ON: a scheduled profile scan and a scheduled report run of a
   profile / report the user saved appear with `origin: "schedule"`; a schedule saved before the upgrade (NULL
   `configured_by`) records nothing.

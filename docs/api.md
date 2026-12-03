@@ -5155,6 +5155,8 @@ interface Operation {
   counters: Record<string, number>;   // per-kind keys (§ Kinds), always integers, absent key = 0
   failures_total: number;        // exact number of failed items, also beyond operations_failure_details_max
   failures_stored: number;       // how many of them have details (GET …/failures); <= failures_total
+  results_total: number;         // exact number of per-item results (kinds with results only, else 0)
+  results_stored: number;        // how many are stored (GET …/results); <= results_total ("showing N of M")
   error_code: OperationErrorCode | null;
   error: string | null;          // sanitized, <= 1000 chars, often English device text: show with dir="auto"
   result: OperationResult | null;
@@ -5181,6 +5183,17 @@ interface OperationFailure {
   code: string;                  // machine code (the subsystem's error code, e.g. "unknown_template", "batch_failed")
   message: string | null;        // sanitized, <= 500 chars, dir="auto"
 }
+
+// Per-item RESULTS (not only failures), for the kinds whose old synchronous response listed items:
+// template.apply and discovery.import (§ Item results). Other kinds have none (results_total 0).
+interface OperationResultItem {
+  seq: number;                   // 1.. in the order written (the order the old response listed them)
+  outcome: string;               // per kind (§ Item results)
+  item: { type: string | null; id: number | null; name: string };
+  code: string | null;           // e.g. a skip reason ("exists", "not_applicable", …)
+  message: string | null;        // sanitized, <= 500 chars, dir="auto"
+  detail: Record<string, unknown>;   // only the kind's whitelisted keys (§ Item results); never a secret
+}
 ```
 
 `params`, `counters` and `progress.unit` are defined per kind in the registry below; a key not listed there never
@@ -5198,6 +5211,7 @@ endpoint (the kind's own rules below can refuse a token: the assistant kinds nee
 | `GET /api/operations/history` | `state` csv, `kind` csv, `origin` csv [ops-sched], `from`, `to` (ISO, on `created_at`), `q` (≤ 200 chars: case-insensitive substring of `target.name`), `dismissed=include\|only\|exclude` (default `include`), `page`, `page_size` | page of `Operation`, every own row (also dismissed) newest first (`id` desc). Unknown values / `from` > `to` → `422 validation_error` (`loc ["query", <param>]`) |
 | `GET /api/operations/{id}` | | `Operation` |
 | `GET /api/operations/{id}/failures` | `page`, `page_size` | page of `OperationFailure` by `seq`; `total` = `failures_stored` (the `Operation` says how many more were counted) |
+| `GET /api/operations/{id}/results` | `outcome` csv (the kind's outcomes; unknown → `422`), `page`, `page_size` | page of `OperationResultItem` by `seq`; `total` = stored rows matching the filter. Same owner / 404 rules as `/failures`; a kind without item results → an empty page. Available while running (what is done so far) |
 | `POST /api/operations` | `OperationStart` | **202** `{"operation": Operation, "replayed": boolean}` — starts a kind that runs only as an operation (§ Starting) |
 | `POST /api/operations/{id}/cancel` | — | **202** `Operation` (`cancel_requested: true`, or already `cancelled`). Again on a cancel already requested: 202, nothing more happens |
 | `POST /api/operations/{id}/rerun` | — | **202** `{"operation": Operation}`: a **new** operation with the stored input (§ Run again) |
@@ -5356,6 +5370,38 @@ gains `max` (the setting) and `use_kind` (the operation kind that has no ceiling
 The web UI uses the operation kinds for these actions (architecture § 18.8): the dialog shows the live progress and
 the result, and "Continue in background" closes it while the work goes on.
 
+### [ops] Item results (`template.apply`, `discovery.import`)
+
+The synchronous responses of these two actions listed every item, and their screens show those lists. The
+operation keeps the same lists as **result items** (table `operation_results`), so the dialog, the scan page and the
+history detail show exactly what the old screens showed (owner rule: nothing removed silently). Stored up to
+`operations_result_details_max` per operation (default 10 000; `results_total` exact; above it the UI says "showing
+N of M"). `detail` holds only the keys listed here (registry `result_detail_keys`); the service drops any other key.
+Never a credential, community, key or password: for an import only *whether* and *how* a credential was saved
+(mode, profile id and name) is stored.
+
+**`template.apply`** — one item per entry of the old `ApplyTemplateResult` lists, written in this order
+(`seq`): `created`, `replaced`, `removed`, `kept_important`, `skipped`. The old result is rebuilt as
+`{device_id: target.id, template_id: params.template_id, created, skipped, removed, replaced, kept_important}`:
+
+| `outcome` | `item` | `code` | `message` | `detail` keys | old field |
+|---|---|---|---|---|---|
+| `created` | `{type:"sensor", id: sensor_id, name}` | null | null | `type` (sensor type) | `created[]` `{sensor_id, name, type}` |
+| `replaced` | `{type:"sensor", id: sensor_id, name}` | null | null | `type` | `replaced[]` `{sensor_id, name, type}` |
+| `removed` | `{type:"sensor", id: sensor_id, name}` | null | null | — | `removed[]` `{sensor_id, name}` |
+| `kept_important` | `{type:"sensor", id: sensor_id, name}` | null | null | — | `kept_important[]` `{sensor_id, name}` |
+| `skipped` | `{type:"sensor", id: null, name}` | the `SkipReason` (`exists`, `not_applicable`, …) | the skip message (sanitized) | `type` | `skipped[]` `{name, type, reason, message}` |
+
+**`discovery.import`** — one item per imported host (`created`), per refused host (`failed`, which is also a
+failure row as before) and per host not started after a cancel (`not_started`). The old `ImportResponse` is rebuilt
+as `{created: [...], errors: [...]}` (`not_started` rows are shown as "not imported: cancelled"):
+
+| `outcome` | `item` | `code` | `message` | `detail` keys | old field |
+|---|---|---|---|---|---|
+| `created` | `{type:"device", id: device_id, name: device_name}` | null | null | `result_id`, `ip`, `template_id`, `sensors_created` (int), `sensors_skipped` (list of `{name, type, reason, message}`, at most 200 entries, message sanitized), `sensors_skipped_total` (int, exact), `snmp_mode`, `snmp_profile_id`, `snmp_profile_name`, `ssh_mode`, `ssh_profile_id`, `ssh_profile_name` (`*_mode`: `CredentialMode` or null; names are profile names, never credential values) | `created[]` (+ the profile names the screen read from the scan results) |
+| `failed` | `{type:"discovery_result", id: result_id, name: ip}` | the importer's code (`not_found`, `device_exists`, `internal_error`) | the importer's message | `result_id`, `ip`, `device_id` (the existing device for `device_exists`, else null) | `errors[]` `{result_id, code, message, device_id}` |
+| `not_started` | `{type:"discovery_result", id: result_id, name: ip}` | `cancelled` | null | `result_id`, `ip` | — (new: cancel) |
+
 ### [ops] Run again (`POST /api/operations/{id}/rerun`)
 
 Offered (`rerun: true`) for the kinds marked "yes", when the operation is finished (any finished state) and the
@@ -5433,6 +5479,7 @@ Settings keys](data-model.md#ops-settings-keys).
 | `operations_flush_interval_s` | int 1–60 | `2` | live progress is written to the database at this interval (one statement for all operations) |
 | `operations_frame_interval_ms` | int 100–10000 | `500` | fastest progress frame per operation, and fastest summary frame per user |
 | `operations_failure_details_max` | int 0–1000000 | `1000` | failed items stored with their details per operation; the count stays exact |
+| `operations_result_details_max` | int 0–1000000 | `10000` | per-item results stored per operation (§ Item results); `results_total` stays exact and the UI says "showing N of M" |
 | `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds |
 | `sensor_bulk_sync_max` | int 1–100000 | `1000` | ids per request of the four synchronous bulk sensor endpoints (was fixed 1000) |
 | `tree_move_sync_max_devices` | int 1–1000000 | `5000` | devices per `POST /api/tree/move` (was fixed 5000) |

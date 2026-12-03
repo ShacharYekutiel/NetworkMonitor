@@ -6445,6 +6445,8 @@ hypertable).
 | `counters` | jsonb NOT NULL DEFAULT `'{}'` | kind's keys → non-negative integers |
 | `failures_total` | bigint NOT NULL DEFAULT 0 | exact |
 | `failures_stored` | integer NOT NULL DEFAULT 0 | rows in `operation_failures` (≤ `operations_failure_details_max` at the time) |
+| `results_total` | bigint NOT NULL DEFAULT 0 | exact number of per-item results (`template.apply`, `discovery.import`) |
+| `results_stored` | integer NOT NULL DEFAULT 0 | rows in `operation_results` (≤ `operations_result_details_max` at the time) |
 | `error_code` | text NULL | api.md `OperationErrorCode`; CHECK on the listed values |
 | `error` | text NULL | sanitized (architecture § 18.9), ≤ 1000 chars |
 | `result_type`, `result_id`, `result_key` | text NULL, bigint NULL, text NULL (≤ 64) | the UI builds the route; a stored type, never a URL |
@@ -6490,6 +6492,28 @@ Per-item failure details, so one operation over 50 000 items stays one small `op
 
 Written in batches by the flush loop (one multi-row INSERT per flush, `INSERT … SELECT FROM unnest(…)`). Only the first `operations_failure_details_max`
 failures of an operation are stored; `failures_total` keeps counting.
+
+## [ops] `operation_results` (migration `0031`)
+
+Per-item **results** of the kinds whose old synchronous response listed every item (`template.apply`,
+`discovery.import`; api.md § Item results gives the exact outcomes and `detail` keys). A sibling of
+`operation_failures` with the same shape plus `outcome` and `detail`, so the failure code paths stay as they are.
+
+| Column | Type | Notes |
+|---|---|---|
+| `operation_id` | bigint NOT NULL, FK `operations(id)` ON DELETE CASCADE | |
+| `seq` | integer NOT NULL | 1.. per operation; PK `(operation_id, seq)` |
+| `outcome` | text NOT NULL (≤ 32) | per kind (`created`, `skipped`, `removed`, `replaced`, `kept_important`, `failed`, `not_started`) |
+| `item_type` | text NULL | `sensor`, `device`, `discovery_result` |
+| `item_id` | bigint NULL | |
+| `item_name` | text NOT NULL (≤ 200) | |
+| `code` | text NULL (≤ 64) | |
+| `message` | text NULL (≤ 500) | sanitized |
+| `detail` | jsonb NOT NULL DEFAULT `'{}'` | only the kind's whitelisted keys (registry `result_detail_keys`); lists inside it are bounded (import `sensors_skipped` ≤ 200 with an exact `sensors_skipped_total`) |
+
+Index: `ix_operation_results_outcome (operation_id, outcome, seq)` (the `outcome` filter). Written like the failures:
+in memory until the flush loop, one multi-row INSERT per flush, the first `operations_result_details_max` per
+operation; `results_total` keeps counting. Deleted with the operation (retention, user deletion).
 
 ## [ops] [ops-sched] Who configured a schedule (migration `0031`)
 
@@ -6558,6 +6582,7 @@ Rows of `settings`, code defaults until saved (no migration). Validated by `Oper
 | `operations_flush_interval_s` | int 1–60 | `2` | how much live progress a crash can lose, against one batched UPDATE per interval whatever the item rate (discovery already writes its counters every 1 s). Above 60 a restarted server would show stale progress for minutes |
 | `operations_frame_interval_ms` | int 100–10000 | `500` | WebSocket cost per running operation (one frame per interval per owner socket at most) against how live the bar looks. Below 100 ms a 200-operation burst would make thousands of frames per second |
 | `operations_failure_details_max` | int 0–1000000 | `1000` | per-item failure text kept per operation (≈ 300 bytes each: 1 000 ≈ 300 KB). The count is always exact and the UI says "details of 1 000 of 4 210 failures"; nothing is dropped silently. `0` = counts only |
+| `operations_result_details_max` | int 0–1000000 | `10000` | per-item results kept per operation (`template.apply`, `discovery.import`; ≈ 300 bytes each, an import item with skipped sensors up to ≈ 20 KB). 10 000 covers an apply on any switch and a large import in full; above it the count stays exact and the UI says "showing 10 000 of 25 000"; `0` = counts only |
 | `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds and `sensors.create_many`: 1 000 is what the synchronous endpoints have run in one transaction since 1.3 (proven lock time and audit volume); smaller = shorter row locks against the poller, more commits |
 | `sensor_bulk_sync_max` | int 1–100000 | `1000` | the former fixed `max_length=1000` (`schemas/__init__.py:381-398`, `schemas/noise.py:75`): one transaction inside one HTTP request must end before proxy timeouts (Caddy / browsers ≈ 60–300 s). The operation kinds have no ceiling |
 | `tree_move_sync_max_devices` | int 1–1000000 | `5000` | the former `max_length=5000` (`schemas/__init__.py:205`): same reason (one request, one transaction, advisory lock 727004 held for its length) |
@@ -6612,12 +6637,13 @@ file; nothing else (tests, code) refers to it.
 
 `upgrade()` (idempotent; plain SQL, the same in both database modes):
 1. `CREATE TABLE IF NOT EXISTS operations (…)` with the CHECKs, then every index above with `IF NOT EXISTS`.
-2. `CREATE TABLE IF NOT EXISTS operation_failures (…)`.
+2. `CREATE TABLE IF NOT EXISTS operation_failures (…)`, `CREATE TABLE IF NOT EXISTS operation_results (…)` and its
+   index (migration 0031 is not released: changed in place).
 3. [ops-sched] a separate statement list `SCHEDULED_UPGRADE`: `ALTER TABLE discovery_profiles ADD COLUMN IF NOT
    EXISTS configured_by …`, the same for `reports`.
 
 `downgrade()`: [ops-sched] `SCHEDULED_DOWNGRADE` (drop the two columns), then `DROP TABLE IF EXISTS
-operation_failures`, `DROP TABLE IF EXISTS operations`. The export directory is left on disk (1.8.1 never reads it;
+operation_results`, `DROP TABLE IF EXISTS operation_failures`, `DROP TABLE IF EXISTS operations`. The export directory is left on disk (1.8.1 never reads it;
 the operator may delete it).
 
 Upgrade from 1.8.1: no data to convert; operations start empty. Nothing that ran before the upgrade appears.
