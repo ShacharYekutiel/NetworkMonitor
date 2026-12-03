@@ -89,6 +89,104 @@ async def test_stored_profile_secret_only_to_a_device_that_uses_it(
 
 
 @requires_db
+@pytest.mark.parametrize(
+    ("kind", "creds", "manual", "secret"),
+    [
+        (
+            "snmp",
+            {"version": "v2c", "community": "stored-comm", "timeout_s": 1},
+            {"version": "v2c", "community": "own-comm"},
+            "community",
+        ),
+        (
+            "ssh",
+            {"username": "u", "password": "stored-pw", "port": 1},
+            {"username": "own", "password": "own-pw"},
+            "password",
+        ),
+    ],
+)
+async def test_stored_secret_follows_the_devices_effective_profile(
+    admin: httpx.AsyncClient,
+    kind: str,
+    creds: dict[str, Any],
+    manual: dict[str, Any],
+    secret: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """[1.8.1 fix] A reference higher in the chain is not enough: the device qualifies only
+    when its effective credentials resolve to the profile (the owner's repro: a device with
+    its own manual credentials under a group assigned the profile got the stored secret)."""
+    from netmon.api import conn_profiles as api
+
+    sent: list[int] = []
+
+    async def fake_run(rt, session, ctx, kind_, stored, pid, name, body, entity_id=None):  # type: ignore[no-untyped-def]
+        sent.append(body.device_id)
+        return {"ok": True}
+
+    monkeypatch.setattr(api, "_run_test", fake_run)
+    p = await _profile(admin, kind, creds)
+    r = await admin.post(
+        "/api/connection-profiles",
+        json={"kind": kind, "name": f"other-{kind}", "credentials": creds},
+    )
+    assert r.status_code == 201, r.text
+    other = r.json()
+    url = f"/api/connection-profiles/{p['id']}/test"
+    top = await admin.post("/api/groups", json={"name": "Top"})
+    assert top.status_code == 201, top.text
+    top_id = top.json()["id"]
+    r = await admin.patch(f"/api/groups/{top_id}", json={f"{kind}_profile_id": p["id"]})
+    assert r.status_code == 200, r.text
+    sub = await admin.post("/api/groups", json={"name": "Sub", "parent_id": top_id})
+    assert sub.status_code == 201, sub.text
+    sub_id = sub.json()["id"]
+
+    async def refused(device_id: int) -> None:
+        r = await admin.post(url, json={"device_id": device_id})
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["code"] == "secret_required"
+        assert r.json()["error"]["details"][0]["loc"] == ["body", "credentials", secret]
+
+    async def allowed(device_id: int) -> None:
+        r = await admin.post(url, json={"device_id": device_id})
+        assert r.status_code == 200, r.text
+
+    # inheriting through the group (two levels): uses the profile
+    inh = await make_device(admin, name="inherits", host="198.51.100.20", group_id=sub_id)
+    await allowed(inh["id"])
+    # own manual credentials take precedence over the group's profile
+    man = await make_device(
+        admin,
+        name="manual",
+        host="198.51.100.21",
+        group_id=top_id,
+        **{f"{kind}_credentials": manual},
+    )
+    await refused(man["id"])
+    # own different profile under the group with this profile
+    own = await make_device(admin, name="own", host="198.51.100.22", group_id=top_id)
+    r = await admin.patch(f"/api/devices/{own['id']}", json={f"{kind}_profile_id": other["id"]})
+    assert r.status_code == 200, r.text
+    await refused(own["id"])
+    # directly assigned (the device's group has no profile): uses it
+    direct = await make_device(admin, name="direct", host="198.51.100.23")
+    r = await admin.patch(f"/api/devices/{direct['id']}", json={f"{kind}_profile_id": p["id"]})
+    assert r.status_code == 200, r.text
+    await allowed(direct["id"])
+    # a lower group with manual credentials hides the higher group's profile
+    r = await admin.patch(f"/api/groups/{sub_id}", json={f"{kind}_credentials": manual})
+    assert r.status_code == 200, r.text
+    await refused(inh["id"])
+    # ... and a lower group with another profile too
+    r = await admin.patch(f"/api/groups/{sub_id}", json={f"{kind}_profile_id": other["id"]})
+    assert r.status_code == 200, r.text
+    await refused(inh["id"])
+    assert sent == [inh["id"], direct["id"]]
+
+
+@requires_db
 async def test_snmp_v3_secret_rule_follows_the_version(
     admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

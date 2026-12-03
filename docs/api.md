@@ -4893,8 +4893,11 @@ message, Telegram `502 telegram_error`, each with the `Blocked target: …` text
 
 ### [1.8.1] Connection tests with stored secrets — **changed**
 - `POST /api/connection-profiles/{id}/test` (every kind): the profile's stored secrets are used only when the target is
-  a `device_id` whose device or one of its groups references the profile for that kind. For a typed `host`, or a
-  device outside the profile's use, every secret the test would send (SNMP v1/v2c `community`; v3 `v3_auth_key` /
+  a `device_id` whose device uses the profile for that kind: its effective credentials resolve to this profile, assigned
+  to the device itself or inherited through its groups. A device whose own manual credentials or own other profile (or
+  a lower group's manual credentials or other profile) take precedence does not use it, even when a higher group
+  references the profile (fixed in 1.8.1: before, any reference in the chain qualified). For a typed `host`, or a
+  device that does not use the profile, every secret the test would send (SNMP v1/v2c `community`; v3 `v3_auth_key` /
   `v3_priv_key`; SSH `password`, `private_key`, `passphrase`, `enable_password` that are set) must be entered in
   `credentials` in the same request, else `422 secret_required`. Nothing is sent before this check.
   `POST /api/connection-profiles/test` (unsaved profile) is unchanged: it never uses a stored secret.

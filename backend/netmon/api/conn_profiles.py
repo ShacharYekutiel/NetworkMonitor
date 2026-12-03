@@ -416,8 +416,9 @@ async def _ssh_test(
 
 
 async def _check_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
-    """[1.8.1] A saved profile's stored secret goes only to a device that uses (or would
-    inherit) the profile. Testing against a typed host, or a device outside the profile's
+    """[1.8.1] A saved profile's stored secret goes only to a device that uses the profile:
+    its effective credentials for the kind resolve to it (assigned directly, or inherited
+    through its groups). Testing against a typed host, or a device outside the profile's
     use, needs every secret the test would send entered again in `credentials`: `422
     secret_required`, details name the fields. Nothing is sent before this check."""
     missing = conn_profiles.stored_secrets_used(p.kind, p.data, p.id, body.credentials)
