@@ -1,6 +1,6 @@
 # [infra-S1] Real-environment stop — VMware vCenter 7.0.3 (task S1-Q3)
 
-Draft by QA, 2026-12-03. Basis: infra-monitoring.md § 11 (the S1 row: read-only role at the chosen scope, inventory,
+Draft by QA, 2026-12-03; updated the same day to the S1 build as tested on vcsim (fixes D1 / D2, see Part B "Timing"). Basis: infra-monitoring.md § 11 (the S1 row: read-only role at the chosen scope, inventory,
 perf, snapshots, HA/DRS, maintenance follow) and the open questions of architecture § IT.6.12 (privilege method,
 `Host` header, power-off sources, alarm system names, perf units). The results go into infra-monitoring.md § 12 (the
 verification register) and into the template / contract marks (`verified: true` only for 7.0.3, only for what passed).
@@ -61,10 +61,15 @@ each step proves and where QA records it. The step numbers are the same in both 
 1. הוספת התקן מסוג שירות בשם ה-vCenter (הכתובת: ה-FQDN), עם פרופיל החיבור מצעד 3.
 2. בדף ההתקן ‹ תבניות ‹ שיוך **VMware vCenter** ‹ תצוגה מקדימה. לרשום: הגרסה ומצב התמיכה, ההרשאות, מספרי
    המכונות / השרתים / האשכולות / מאגרי הנתונים, רשימת השרתים המארחים, וכמה מכונות כל מצב חריג היה מסמן.
-3. לבחור קבוצה לשרתים המארחים ולאשר. (אם ההרשאות „יותר מהרשאות קריאה” — **לא** לאשר סיכון בשלב הזה; לחזור
-   לצעד 1 ולתקן את התפקיד.)
+3. אפשר לכבות כאן מצב חריג שלא רוצים התרעה עליו. לכל שרת מארח אפשר לבחור: לקשר להתקן קיים, ליצור התקן חדש,
+   או לדלג. לבחור קבוצה לשרתים המארחים ולאשר. (אם ההרשאות „יותר מהרשאות קריאה” — **לא** לסמן „אני מקבל את
+   הסיכון”; לחזור לצעד 1 ולתקן את התפקיד.)
+4. מיד אחרי האישור מופיעה ההודעה „התבנית שויכה; האיסוף הראשון מתחיל עכשיו.”. עד שהאיסוף הראשון מסתיים, ברשימת
+   המכונות כתוב „ייתכן שהמלאי אינו עדכני”. זה תקין. תוך דקה בערך מופיעים הנתונים, והתקני השרתים המארחים נוצרים
+   בקבוצה שבחרת.
 
 ### 5. מלאי
+(להתחיל אחרי שהנתונים הופיעו, ראו צעד 4.4.)
 1. תפריט ☰ ‹ מכונות וירטואליות. להשוות ל-vSphere (בהיקף שבחרת): מספר המכונות, השרתים, האשכולות, מאגרי הנתונים.
 2. לבחור 3 מכונות ולהשוות: מצב הפעלה, שרת מארח, אשכול, מערכת הפעלה, כתובת IP, מצב VMware Tools.
 3. אם ההיקף אינו כל ה-vCenter: לוודא ש**אין** ברשימה מכונות מחוץ להיקף.
@@ -116,7 +121,8 @@ Availability / vSphere DRS), ומספר השרתים.
 
 ### 14. החזרת המצב
 למחוק את תמונת המצב של מכונת הבדיקה; לוודא שמכונת הבדיקה דולקת ושהשרת יצא ממצב תחזוקה; להסיר תפקיד נוסף אם
-נשאר; את חשבון הקריאה אפשר להשאיר או למחוק. ב-NetworkMonitor: לבטל את השיוך או להשאיר — לבחירתך.
+נשאר; את חשבון הקריאה אפשר להשאיר או למחוק. ב-NetworkMonitor: לבטל את השיוך או להשאיר — לבחירתך. אם מבטלים את
+השיוך ובוחרים למחוק גם את התקני השרתים המארחים: צפוי שזה יעבור בלי הודעת שגיאה. אם מופיעה שגיאה — לרשום.
 
 ### טופס התוצאות
 
@@ -126,6 +132,7 @@ Availability / vSphere DRS), ומספר השרתים.
 | 3 | בדיקת חיבור ב-FQDN | כל השלבים עברו; גרסה 7.0.3 | | שלבים: |
 | 3 | הרשאות בבדיקת החיבור | „קריאה בלבד” (או „לא ניתן היה לקרוא”) | | המצב שהוצג: |
 | 4 | תצוגה מקדימה של השיוך | גרסה, מצב תמיכה, מספרים, שרתים | | מצב תמיכה: |
+| 4.4 | אחרי האישור | תוך דקה בערך: נתונים והתקני שרתים | | כמה זמן לקח: |
 | 5 | מספרי המלאי מול vSphere | זהים | | VM __ / __, hosts __ / __, clusters __ / __, datastores __ / __ |
 | 5 | 3 מכונות: הפעלה, שרת, אשכול, OS, IP, Tools | זהים | | |
 | 5 | מכונות מחוץ להיקף | לא מופיעות | | |
@@ -140,7 +147,7 @@ Availability / vSphere DRS), ומספר השרתים.
 | 11 | מצב תחזוקה: חלון נפתח ונסגר | כן, עם התווית | | |
 | 12 | חשבון עם יותר מקריאה: חסימה, אישור, ביטול | כמתואר | | |
 | 13 | התרעות: שמות מערכת, החרגות | — | | |
-| 14 | החזרת המצב | הכול הוחזר | | |
+| 14 | החזרת המצב (וביטול השיוך, אם בוצע) | הכול הוחזר, בלי שגיאה | | |
 
 ---
 
@@ -151,7 +158,7 @@ Availability / vSphere DRS), ומספר השרתים.
 | 1 | vSphere: SSO user (or AD account); **Read-only** role on the chosen scope object with *Propagate to children*; optionally a global Read-only permission (tags) | the grant text of the `vsphere` kind (IT.6.2 `grant_text`) is enough | § 12 "vCenter Read-only role privilege list" |
 | 2 | Settings › Features › Infrastructure and dashboards › Virtualization ON | feature toggle and menu entry on a real install | — |
 | 3 | Connection profile kind vSphere (username, password typed **only** in the form), CA PEM or pin (thumbprint compared with vSphere *Certificate Management*); **Test connection** to the **FQDN** | TLS (verify / CA / pin), login, `about`; **IT.6.12-2 `Host` header** (the product connects to the checked IP with the name as SNI: if this step passes, a 7.0.3 reverse proxy does not need the name in `Host`); **IT.6.12-1** privilege method on a Read-only session (state shown: `read_only` = a method works, which one is in the API answer `privileges.method`; `unknown` = neither is callable on 7.0.3) | § 12 new rows; architecture IT.6.12-1 / -2 answered for 7.0.3 |
-| 4 | Service device for the vCenter (FQDN), bind `vmware_vcenter`: dry-run preview (version / support status, privileges, counts, host preview, condition counts), then confirm with a hosts group | bind preview against a real 7.0.3; `version_status` for 7.0.3 (supported until 2027-04-02 per S1 decision 6) | template `verified` marks (S1-06) |
+| 4 | Service device for the vCenter (FQDN), bind `vmware_vcenter`: dry-run preview (version / support status, privileges, counts, host preview, condition counts), optionally a condition switched off and a per-host choice (link / create / skip), then confirm with a hosts group (no risk acceptance with a Read-only role). 4.4: right after Apply "The template was bound; the first collection starts now." and, until it ends, the list's "The inventory may be out of date" note; then data and host devices within about a minute | bind preview and the S1-14 apply body against a real 7.0.3; `version_status` for 7.0.3 (supported until 2027-04-02 per S1 decision 6); host devices created after the first inventory write (`pending_hosts`); time to first data | template `verified` marks (S1-06); § 12 (first-collection time) |
 | 5 | VM list vs vSphere: counts of VMs / hosts / clusters / datastores in scope; 3 VMs field by field (power, host, cluster, guest OS, IP, Tools); nothing outside the scope | inventory mirror (`WaitForUpdatesEx`) and the attribute paths of data-model "Attributes per type" on 7.0.3; scope respected | § 12 attribute paths per version (7.0.3 only) |
 | 6 | Host CPU / memory and one datastore's used % in NetworkMonitor vs vSphere *Summary* / *Monitor › Performance* at the same time | **IT.6.12-6** perf units on 7.0.3 (hundredths of a percent, KB vs MB): a factor of 10 / 100 / 1024 off is a unit error | `perf.py` unit table (7.0.3 verified) |
 | 7 | Tags column on a tagged VM | tagging endpoint variant that answers on 7.0.3 (`/api/cis/tagging/…` vs `/rest/com/vmware/cis/tagging/…`, IT.6.4) and whether a Read-only global permission is needed; `tags_available` | IT.6.4 tags note |
@@ -161,7 +168,18 @@ Availability / vSphere DRS), ומספר השרתים.
 | 11 | Optional, a test host only: enter maintenance mode → a follow window labelled "Opened by VMware maintenance follow" covering the host and its VMs, no alerts; exit → window ends | `runtime.inMaintenanceMode` path and the follow-window flow (S1-12) on 7.0.3 | § 12 |
 | 12 | Optional: add a role to the test account on the test VM only → *Check privileges now* → `excess`, list, blocked; accept → collects, withdraw → blocked (both audited); remove the role → `read_only` | **IT.6.12-1** for an over-privileged 7.0.3 session (that the method sees the extra privilege on the entity), block / accept / withdraw on real data | architecture IT.6.12-1, data-model privilege check |
 | 13 | Alarms view: triggered alarms with `system_name` and `excluded`; vSphere *Alarm Definitions*: are the default exclude list's alarms present (by display name) | **IT.6.12-4** alarm system names on 7.0.3 — verified only for alarms that are triggered during the stop (the product sees system names of triggered alarms only); the rest stay **unverified**. Default list: `alarm.DatastoreDiskUsageAlarm`, `alarm.HostConnectionStateAlarm`, `alarm.HostConnectivityAlarm`, `alarm.HostPowerStateAlarm`, `alarm.HostCPUUsageAlarm`, `alarm.HostMemoryUsageAlarm`, `alarm.VmCPUUsageAlarm`, `alarm.VmMemoryUsageAlarm`, `alarm.HostHardwareFanAlarm`, `alarm.HostHardwarePowerAlarm`, `alarm.HostHardwareTemperatureAlarm`, `alarm.HostHardwareVoltageAlarm`, `alarm.HostHardwareSystemBoardAlarm`, `alarm.HostHardwareStorageAlarm`, `alarm.HostHardwareMemoryAlarm`, `alarm.HostHardwareProcessorAlarm` | data-model "vCenter alarms rollup" |
-| 14 | Undo: delete the test snapshot, test VM on, host out of maintenance, extra role removed; keep or remove the account and the binding | environment back as before | — |
+| 14 | Undo: delete the test snapshot, test VM on, host out of maintenance, extra role removed; keep or remove the account and the binding (if removed with its host devices: no error) | environment back as before; unbind with `devices=delete` on real data (D1: delete vs inventory write, fixed in 32e4faf, follow-up 875ad2d) | — |
+
+**Timing (as built and tested on vcsim, for reading the owner's notes).**
+- Right after a bind, `GET /api/infra/vsphere/{id}` answers `collection: null` and the source is `stale` until the
+  first collection (api.md, 61a2041); the list's "The inventory may be out of date" note at step 4.4 is that state,
+  not a failure. The first collection runs at once for a single bind (IT-X27).
+- A vCenter that stops answering is noticed when the inventory update is next due
+  (`infra_vsphere_update_interval_s`, 15 s by default) and turns the source failed / refused and `stale` after one
+  collection cycle (D2, fixed in 829339e). This stop does **not** ask the owner to make the vCenter unreachable; if it
+  happens by accident (network, restart), the stale note and the collection-status alert appearing within about a
+  minute, and clearing once it answers again, is the expected behaviour — QA records it under § 12 if seen.
+- Unbinding with host devices while a collection is running was a deadlock (D1); fixed, re-checked at step 14.
 
 **What QA does with the form.** For each step: ✓ → the matching claim becomes "verified on vCenter 7.0.3
 (owner's stop, <date>)" in infra-monitoring.md § 12 and, where a template or contract carries a mark, that mark (7.0.3
