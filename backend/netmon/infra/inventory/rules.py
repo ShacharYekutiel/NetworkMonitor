@@ -272,6 +272,10 @@ async def evaluate(rt: Any, bid: int, object_ids: list[int] | None = None) -> di
     from netmon.services import settings as settings_svc
 
     async with rt.sessionmaker() as session:
+        from netmon.infra.inventory import locks  # [infra-S1] QA D1 lock order (B1)
+
+        if not await locks.share_binding(session, bid):
+            return {}  # the vCenter was deleted meanwhile
         evs = await disable_orphans(session, rt, bid)
         await session.commit()
         events_svc.published(rt, evs)
@@ -331,6 +335,10 @@ async def _record(rt: Any, r: Any, st: dict[str, Any], cap: int) -> None:
     prev = int((r.last_result or {}).get("capped") or 0)
     evs = []
     async with rt.sessionmaker() as session:
+        from netmon.infra.inventory import locks  # [infra-S1] QA D1 lock order (B1)
+
+        if not await locks.share_binding(session, int(r.binding_id)):
+            return  # the vCenter (and its rules) were deleted meanwhile
         await session.execute(
             text(
                 "UPDATE infra_promotion_rules SET last_run_at = :t, "

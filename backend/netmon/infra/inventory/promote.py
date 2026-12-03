@@ -161,6 +161,15 @@ async def promote(
     vc_id = None
     async with rt.sessionmaker() as session:
         objs = await objects(session, req.object_ids)
+        if not req.dry_run:  # [infra-S1] QA D1 lock order (B1): the source binding first
+            from netmon.infra.inventory import locks
+
+            for b in sorted({int(o.binding_id) for o in objs.values()}):
+                if not await locks.share_binding(session, b):
+                    objs = {}  # the vCenter was deleted meanwhile: nothing to promote
+                    break
+            if objs:
+                objs = await objects(session, req.object_ids)  # read again under the lock
         candidates = None
         claims: dict[int, int] = {}  # dry run: device id -> objects whose only match it is
         for oid in req.object_ids:

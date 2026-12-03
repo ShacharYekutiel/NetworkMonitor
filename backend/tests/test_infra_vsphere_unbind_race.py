@@ -110,3 +110,76 @@ async def test_delete_while_the_inventory_is_written(
     )
     assert await _count(rt, "SELECT count(*) FROM infra_objects WHERE binding_id = :b",
                         b=lab["binding"]) == 0  # fmt: skip
+
+
+def _vm(ref: str, name: str) -> Any:
+    from netmon.infra.collector.interface import InventoryObject
+
+    return InventoryObject(
+        ref=ref, type="vm", name=name, attributes={"power": "on", "host_ref": "h-0"}
+    )
+
+
+async def test_delete_while_a_promotion_runs(
+    rt: Runtime,
+    virt: httpx.AsyncClient,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The promotion (manual or by rule) takes the same KEY SHARE lock first: the delete waits
+    for it; a promotion after the delete stops cleanly (its objects are gone)."""
+    from netmon.infra.inventory import promote as pm
+    from netmon.infra.inventory import writer as iw
+
+    admin = virt
+    lab = await _vc(rt, admin, "VC-prom")
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    objs = [host("h-0", "prom-esx0"), _vm("vm-1", "prom-vm1"), _vm("vm-2", "prom-vm2")]
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=objs, counts={"vm": 2}), t0)
+    ids = {
+        r: await _count(
+            rt,
+            "SELECT id FROM infra_objects WHERE binding_id = :b AND ref = :r",
+            b=lab["binding"],
+            r=r,
+        )  # fmt: skip
+        for r in ("vm-1", "vm-2")
+    }
+    # vm-1 promoted already: the delete has a created device to delete
+    r = await admin.post(
+        "/api/infra/objects/promote",
+        json={"object_ids": [ids["vm-1"]], "group_id": gid, "templates": [], "add_ping": False,
+              "dry_run": False},
+    )  # fmt: skip
+    assert r.status_code in (200, 201), r.text
+
+    paused, release = asyncio.Event(), asyncio.Event()
+    real_sync = iw.sync_relations
+
+    async def slow_sync(*a: Any, **kw: Any) -> Any:
+        paused.set()
+        await release.wait()  # the promotion holds its object row and new device here
+        return await real_sync(*a, **kw)
+
+    monkeypatch.setattr(iw, "sync_relations", slow_sync)
+    prom = asyncio.create_task(pm.promote(rt, pm.Request([ids["vm-2"]], gid, [], add_ping=False)))
+    await asyncio.wait_for(paused.wait(), 10)
+    delete = asyncio.create_task(
+        admin.delete(
+            f"/api/bindings/{lab['binding']}", params={"sensors": "delete", "devices": "delete"}
+        )
+    )
+    await asyncio.sleep(0.5)
+    release.set()
+    done = await asyncio.wait_for(asyncio.gather(prom, delete, return_exceptions=True), 30)
+    assert not isinstance(done[0], BaseException), done[0]
+    assert not isinstance(done[1], BaseException), done[1]
+    assert done[1].status_code == 204, done[1].text
+    # both promoted VMs' devices were created by this vCenter: deleted with it
+    assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'prom-vm%'") == 0
+    # a promotion after the delete: nothing to promote, no error
+    monkeypatch.setattr(iw, "sync_relations", real_sync)
+    res = await pm.promote(rt, pm.Request([ids["vm-2"]], gid, [], add_ping=False))
+    assert res["created"] == [] and res["skipped"] == [
+        {"object_id": ids["vm-2"], "reason": "not_found"}
+    ]
