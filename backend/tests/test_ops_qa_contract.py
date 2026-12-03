@@ -52,6 +52,8 @@ OPERATION_KEYS = {
     "counters",
     "failures_total",
     "failures_stored",
+    "results_total",
+    "results_stored",
     "error_code",
     "error",
     "result",
@@ -171,6 +173,12 @@ async def test_operation_shape_and_paging(
     f = (await admin.get(f"/api/operations/{ids[0]}/failures?page_size=1000")).json()
     assert f == {"items": [], "total": 0, "page": 1, "page_size": 1000}
     assert (await admin.get(f"/api/operations/{ids[0]}/failures?page_size=1001")).status_code == 422
+    # item results: a kind without them answers an empty page; unknown outcome -> 422
+    res = await admin.get(f"/api/operations/{ids[0]}/results")
+    assert res.status_code == 200 and res.json()["items"] == [] and res.json()["total"] == 0
+    r = await admin.get(f"/api/operations/{ids[0]}/results?outcome=nope")
+    assert r.status_code == 200 and r.json()["items"] == []  # no outcomes: always empty
+    assert op["results_total"] == 0 and op["results_stored"] == 0
 
 
 async def test_history_filters(rt: Runtime, admin: httpx.AsyncClient, fast: None) -> None:

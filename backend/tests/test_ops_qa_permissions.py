@@ -31,6 +31,7 @@ pytestmark = requires_db
 ID_ENDPOINTS = (
     ("get", "/api/operations/{id}"),
     ("get", "/api/operations/{id}/failures"),
+    ("get", "/api/operations/{id}/results"),
     ("post", "/api/operations/{id}/cancel"),
     ("post", "/api/operations/{id}/rerun"),
     ("get", "/api/operations/{id}/file"),
