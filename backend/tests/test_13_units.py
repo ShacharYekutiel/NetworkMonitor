@@ -236,8 +236,9 @@ def test_requests() -> None:
     for body in ({"sensor_ids": [], "impact": "none"}, {"sensor_ids": [1], "impact": "high"}):
         with pytest.raises(ValidationError):
             BulkImpactIn(**body)
-    with pytest.raises(ValidationError):
-        BulkImpactIn(sensor_ids=list(range(1001)), impact="warning")
+    # [ops] no ceiling in the model any more: the endpoint checks `sensor_bulk_sync_max`
+    # (422 with max / use_kind: tests/test_ops_bulk.py::test_sync_ceiling_is_a_setting)
+    assert len(BulkImpactIn(sensor_ids=list(range(1001)), impact="warning").sensor_ids) == 1001
     assert SensorCreate(device_id=1, type="ping").impact is None
 
 

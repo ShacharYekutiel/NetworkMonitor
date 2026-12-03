@@ -245,6 +245,12 @@ async def clean(rt: Runtime, app: Any) -> AsyncIterator[None]:
     finally:
         await conn.close()
     rt._has_users = False  # noqa: SLF001
+    # [ops] export files of earlier tests: operation ids restart with the TRUNCATE above
+    exports = rt.settings.data_dir / "exports"
+    if exports.is_dir():
+        for p in exports.iterdir():
+            if p.is_file():
+                p.unlink(missing_ok=True)
     rt._rollup_snapshot = None  # noqa: SLF001
     app.state.login_limiter.clear()
     # [1.4.1] default security policy, no revoked sessions

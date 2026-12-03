@@ -550,7 +550,7 @@ async def test_active_limit_per_user(
     assert r.status_code == 202 and r.json()["replayed"] is True
     # a subsystem route is refused before it starts anything (no scan row)
     gid = (await admin.get("/api/groups", params={"parent_id": "root"})).json()["items"][0]["id"]
-    r = await admin.post("/api/discovery/scans", json={"targets": [], "group_id": gid})
+    r = await admin.post("/api/discovery/scans", json={"targets": ["192.0.2.1"], "group_id": gid})
     assert r.status_code == 409 and r.json()["error"]["code"] == "too_many_operations"
     async with rt.sessionmaker() as s:
         assert (await s.execute(text("SELECT count(*) FROM discovery_scans"))).scalar() == 0
