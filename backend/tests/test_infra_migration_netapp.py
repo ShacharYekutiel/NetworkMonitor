@@ -7,6 +7,7 @@ Revisions are found by slug (tests/infra_helpers.py), never hard-coded."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import asyncpg
@@ -139,7 +140,7 @@ async def _constraints(conn: asyncpg.Connection, ids: dict[str, int]) -> dict[st
 
 
 @requires_db
-async def test_up_down_up(rt: Any) -> None:
+async def test_up_down_up(rt: Any, caplog: pytest.LogCaptureFixture) -> None:
     off = bool(rt.settings.netmon_disable_timescale)
     rev = revision_of(SLUG)
     prev = down_revision_of(SLUG)
@@ -179,7 +180,13 @@ async def test_up_down_up(rt: Any) -> None:
         finally:
             await conn.close()
 
-        await migrate_to(engine, prev, timescale_disabled=off)
+        with caplog.at_level(logging.WARNING, logger="netmon.migrations"):
+            await migrate_to(engine, prev, timescale_disabled=off)
+        # network-lead condition (1): the vendor events deleted explicitly, the count logged
+        assert any(
+            "deleted 1 event(s) of kind infra_vendor_event" in r.getMessage()
+            for r in caplog.records
+        ), [r.getMessage() for r in caplog.records]
         assert await alembic_version(url) == prev
         conn = await asyncpg.connect(url)
         try:

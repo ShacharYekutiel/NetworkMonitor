@@ -10,7 +10,8 @@ CHECK). No settings rows (the keys are code defaults). Plain DDL, identical in b
 hypertable), idempotent. The upgrade changes no existing row: new tables empty, the widened CHECK
 accepts every old value.
 
-`downgrade()`: deletes the events of kind `infra_vendor_event`, drops both tables and restores
+`downgrade()`: deletes the events of kind `infra_vendor_event` (explicitly, the count logged
+at warning level on `netmon.migrations` — network-lead condition), drops both tables and restores
 `events_kind_check` to its `0032` list. Credentials of kind `storage_api` are kept (as `0032`
 keeps `vsphere` ones); sensors of `netapp_ontap` bindings are ordinary F0 rows and stay.
 
@@ -24,7 +25,12 @@ Create Date: 2026-12-04
 
 from __future__ import annotations
 
+import logging
+
+import sqlalchemy as sa
 from alembic import op
+
+log = logging.getLogger("netmon.migrations")
 
 revision = "0033"
 down_revision = "0032"
@@ -106,8 +112,10 @@ UPGRADE = [
     """,
 ]
 
+# network-lead condition (1): the vendor events are deleted explicitly and the count is logged
+DELETE_VENDOR_EVENTS = f"DELETE FROM events WHERE kind IN ({_q(S2_EVENT_KINDS)})"
 DOWNGRADE = [
-    f"DELETE FROM events WHERE kind IN ({_q(S2_EVENT_KINDS)})",
+    DELETE_VENDOR_EVENTS,
     "DROP TABLE IF EXISTS infra_query_cursors",
     "DROP TABLE IF EXISTS infra_storage_sources",
     *_events_check(EVENT_KINDS_0032),
@@ -120,5 +128,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for stmt in DOWNGRADE:
+    n = op.get_bind().execute(sa.text(DELETE_VENDOR_EVENTS)).rowcount
+    log.warning(
+        "0033_infra_netapp downgrade: deleted %d event(s) of kind infra_vendor_event", n or 0
+    )
+    for stmt in DOWNGRADE[1:]:
         op.execute(stmt)

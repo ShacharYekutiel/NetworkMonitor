@@ -210,6 +210,9 @@ type Event = { id: number; time: string; kind: "status_change" | "notification" 
   sensor_id: number | null; device_id: number | null; group_id: number | null;
   sensor_name: string | null; device_name: string | null;
   old_status: Status | null; new_status: Status | null; message: string };
+// `kind` = every value of data-model `events_kind_check`; later phases add values in their "Type changes"
+// tables (e.g. [infra-S2] `"infra_vendor_event"`). Clients and consumers (filters, rules, exports,
+// forwarding) treat an unknown kind generically: shown as text, never an error.
 
 type CheckResult = { ok: boolean;          // false = the check failed (timeout, refused, ...)
   status: Status; message: string; duration_ms: number; checked_at: string;
@@ -5987,7 +5990,7 @@ or log line carries the storage password** (write-only `*_set` flags as F0), nor
 | `BindingPreview` | **`storage: StoragePreview \| null`** — non-null for `netapp_ontap`; always present as `null` for other schema-2 templates (the always-present convention of infra types) |
 | `ServiceTemplateListItem.support_phases`, `Binding.support.phase` | phase value `"full"` (NetApp's full support; counted) |
 | `InstanceSet.last_sync_result` | key `purged: number` — present only for sets with `purge_missing` |
-| `Event.kind` | gains `"infra_vendor_event"` (event list filter value) |
+| `Event.kind` | gains `"infra_vendor_event"` (event list filter value; `GET /api/events?kind=infra_vendor_event`). Network consumers handle it generically (network-lead condition, 2026-12-04): the event list, its filter and the device timeline show or skip it like any kind; alert rules act on sensor status changes, never on event rows, so a vendor event reaches notifications through its events sensor (`ems`, S2-06); the SIEM forwarder forwards ingested syslog / trap records only, so events of any kind (this one included) are not forwarded |
 
 ### [infra-S2] Types
 
