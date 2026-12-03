@@ -471,7 +471,8 @@ async def test_golden_kiosk_screen_and_view(
     seen = (await admin.get("/api/kiosk-screens")).json()["items"]
     has_rotation = "rotation_s" in seen[0]
     seen = [strip_additive(i, ADDITIVE_KIOSK_SCREEN, "KioskScreen") for i in seen]
-    for body in ({"rotation_s": 60}, {"dashboards": []}):
+    # [dash-D1] 2026-12-03: `display` is refused the same way (QA)
+    for body in ({"rotation_s": 60}, {"dashboards": []}, {"display": "scroll"}):
         r = await admin.patch(f"/api/kiosk-screens/{out['item']['id']}", json=body)
         if has_rotation:
             assert r.status_code == 409, (body, r.status_code, r.text)
@@ -480,6 +481,9 @@ async def test_golden_kiosk_screen_and_view(
         else:
             assert r.status_code < 500, r.text
     items = (await admin.get("/api/kiosk-screens")).json()["items"]
+    if has_rotation:
+        for i in items:
+            assert (i.get("display"), i.get("viewport")) == ("fit", None), i
     items = [strip_additive(i, ADDITIVE_KIOSK_SCREEN, "KioskScreen") for i in items]
     assert normalise(items, lb, "screen") == normalise(seen, lb, "screen")
 

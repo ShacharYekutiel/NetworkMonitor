@@ -200,11 +200,11 @@ test('rotation: step modulo, next_step; the next step is fetched ~5 s before the
   const sc = await makeScreen({ dashboards: [{ dashboard_id: dashA, dwell_s: 10 }, { dashboard_id: dashB, dwell_s: 12 }], rotation_s: 30 });
   // API: steps
   const v0 = await kioskView(sc.token);
-  expect(v0.rotation).toEqual({ count: 2, step: 0, dwell_s: 10, next_step: 1 });
+  expect(v0.rotation).toEqual({ count: 2, step: 0, dwell_s: 10, next_step: 1, display: 'fit' }); // display: [dash-D1] 2026-12-03
   expect(v0.dashboard.id).toBe(dashA);
   for (const k of ['summary', 'problems', 'down_devices', 'recent_alerts']) if (k in v0) expect(v0[k], `fixed widget ${k} null with rotation`).toBeNull();
   const v1 = await kioskView(sc.token, 1);
-  expect(v1.rotation).toEqual({ count: 2, step: 1, dwell_s: 12, next_step: 0 });
+  expect(v1.rotation).toEqual({ count: 2, step: 1, dwell_s: 12, next_step: 0, display: 'fit' });
   expect(v1.dashboard.id).toBe(dashB);
   expect((await kioskView(sc.token, 5)).rotation.step, 'modulo').toBe(1);
   expect((await kioskView(sc.token, 'x')).rotation.step, 'not an integer → 0').toBe(0);
