@@ -786,7 +786,10 @@ class OperationsService:
         # the owners' CURRENT roles for the permission-dependent fields of frames (`cancellable`,
         # `rerun`, `result.available`): a demoted admin's panel must not offer Cancel again
         self._roles: dict[int, str] = {}
-        self._roles_at = 0.0
+        # monotonic time of the last role read; -inf = stale (never read, or `role_changed`).
+        # Not 0.0: `time.monotonic()` has an arbitrary epoch (time since boot on Linux), so
+        # `now - 0.0` may be smaller than `ROLE_TTL_S` and a demotion would be missed.
+        self._roles_at = float("-inf")
 
     # ------------------------------------------------------------------ settings
     def configure(self, values: Mapping[str, Any]) -> None:
@@ -1101,7 +1104,7 @@ class OperationsService:
 
     def role_changed(self, user_id: int | None = None) -> None:
         """A user's role (or a user) changed: the next frame tick re-reads the roles."""
-        self._roles_at = 0.0
+        self._roles_at = float("-inf")  # stale whatever the monotonic clock reads (see __init__)
         self._wake.set()
 
     def _send_now(self, h: Handle) -> None:

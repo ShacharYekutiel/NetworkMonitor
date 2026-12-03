@@ -176,7 +176,7 @@ async def test_role_patch_applies_at_the_next_frame(
     assert [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"][
         "cancellable"
     ]
-    monkeypatch.setattr(svc_mod, "ROLE_TTL_S", 3600.0)  # only the hook can refresh now
+    monkeypatch.setattr(svc_mod, "ROLE_TTL_S", 1e12)  # only the hook can refresh now (> any uptime)
     await svc._refresh_roles(0.0, force=True)  # noqa: SLF001 - a fresh cache (admin)
     svc._roles_at = asyncio.get_running_loop().time() + 10**6  # noqa: SLF001
     r = await admin.patch(f"/api/users/{uid}", json={"role": "viewer"})
