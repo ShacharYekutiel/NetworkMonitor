@@ -368,6 +368,128 @@ test('slow scroll with prefers-reduced-motion: pages (no intermediate offsets), 
   await page.context().close();
 });
 
+// open item 6.3: more than two pages — every page in order, none skipped, no offset in between, ~10 s each, then
+// the first again (api.md: pages of the visible height less one 64 px row, 10 s each). HUGE (28 rows, ≈ 1776 px) in
+// a 1280×720 window (≈ 507 px left for the grid) is ≥ 3.5 screens: 4 pages, a 40 s cycle.
+test('slow scroll with prefers-reduced-motion, ≥ 3.5 screens tall: every page in order (~10 s each), then the first again', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const sc = await makeScreen(uid('qa-i13 reduced many'), { dashboards: [{ dashboard_id: HUGE }], display: 'scroll' });
+  const { page, errors } = await wall(browser, sc.token, 1280, 720, true);
+  expect(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)).toBe(true);
+  const fit = page.getByTestId('kiosk-fit');
+  await expect(fit).toHaveAttribute('data-display', 'scroll');
+  await expect(fit).toHaveAttribute('data-tall', 'true');
+  const g = await geometry(page);
+  expect(g.content / g.available, `content ${g.content} px vs ${g.available} px visible`).toBeGreaterThanOrEqual(3.4);
+  const max = Math.round(g.content - g.available);
+  const step = Math.max(1, g.available - 64);
+  const pages = Math.ceil(max / step) + 1;
+  expect(pages, 'more than two pages (otherwise i13 above already covers it)').toBeGreaterThanOrEqual(4);
+  const starts = Array.from({ length: pages }, (_, i) => Math.min(max, i * step));
+  // one full cycle from wherever sampling starts, plus the way back to the first page and one more page change
+  const samples = await sampleOffsets(page, pages * 10 + 14);
+  // run-length: [offset, first ms, last ms]
+  const runs: [number, number, number][] = [];
+  for (const [ms, v] of samples) {
+    const last = runs[runs.length - 1];
+    if (last && last[0] === v) last[2] = ms;
+    else runs.push([v, ms, ms]);
+  }
+  const seq = runs.map((r) => r[0]);
+  for (const v of seq) expect(starts, `offset ${v} is a page start (no intermediate offset); sequence ${seq}`).toContain(v);
+  // consecutive pages only: page i is followed by page i+1, the last by the first
+  for (let i = 1; i < seq.length; i++) {
+    const a = starts.indexOf(seq[i - 1]);
+    const b = starts.indexOf(seq[i]);
+    expect(b, `after page ${a} (offset ${seq[i - 1]}) comes page ${(a + 1) % pages}; sequence ${seq}`).toBe((a + 1) % pages);
+  }
+  for (const v of starts) expect(seq, `page at ${v} shown; sequence ${seq}`).toContain(v);
+  const wrap = seq.findIndex((v, i) => i > 0 && v === 0 && seq[i - 1] === max);
+  expect(wrap, `back to the first page after the last; sequence ${seq}`).toBeGreaterThan(0);
+  // every page held about 10 s (the first and last runs are cut by the sampling window)
+  const held = runs.slice(1, -1).map((r, i) => (runs[i + 2][1] - r[1]) / 1000);
+  expect(held.length, `whole pages observed: ${held}`).toBeGreaterThanOrEqual(pages - 1);
+  for (const h of held) {
+    expect(h, `page held ${h}s (${held})`).toBeGreaterThan(8.5);
+    expect(h).toBeLessThan(11.5);
+  }
+  // the last page shows the very end of the grid
+  await page.waitForFunction((m) => Number(document.querySelector('[data-testid=kiosk-fit]')!.getAttribute('data-offset')) === m, max, { timeout: 60_000 });
+  // the global reduced-motion rule (index.css: transition-duration 0.01ms on every element) makes the jump land one
+  // frame after the attribute: read the geometry once it has settled
+  await expect.poll(async () => { const x = await geometry(page); return Math.round(x.innerBottom - x.frameBottom); }, { message: 'the grid ends at the frame bottom on the last page' }).toBe(0);
+  const atEnd = await geometry(page);
+  expect(atEnd.ws.find((w) => w.id === 'last')!.bottom, 'the last widget is fully visible on the last page').toBeLessThanOrEqual(atEnd.frameBottom + 1);
+  expect(atEnd.docScroll, 'the page itself does not scroll').toBeLessThanOrEqual(atEnd.vh + 1);
+  await page.screenshot({ path: join(SHOTS, 'i13-reduced-many-last-en-1280.png') });
+  expect(errors, 'browser console').toEqual([]);
+  await page.context().close();
+});
+
+// ---------------------------------------------------------------- the reported size follows a resize
+// open item 6.2: api.md "The kiosk page sends GET /api/kiosk/view?viewport=<w>x<h> … after a resize (debounced 2 s)";
+// the editor's warning follows the stored size (fits ↔ does not fit). TALL is 16 rows ≈ 1008 px: it fits in
+// 1920×1300 (1087 px left), not in 1920×1080 (867 px: fit ≈ 86 %) nor 1280×800 (587 px: below 75 %, "illegible").
+test('resize: the wall re-reports its size once per resize burst (debounced), the editor warning follows (fits ↔ does not fit)', async ({ browser }) => {
+  test.setTimeout(150_000);
+  const sc = await makeScreen(uid('qa-i13 resize'), { dashboards: [{ dashboard_id: TALL }] });
+  const { page: wp, errors: wallErrors } = await wall(browser, sc.token, 1920, 1080);
+  const reports: string[] = [];
+  wp.on('request', (r) => {
+    const u = new URL(r.url());
+    if (u.pathname === '/api/kiosk/view' && u.searchParams.has('viewport')) reports.push(u.searchParams.get('viewport')!);
+  });
+  await expect.poll(async () => (await screenItem(sc.id)).viewport, { timeout: 15_000 }).toEqual({ w: 1920, h: 1080 });
+  const { page: ed, errors } = await signedIn(browser, 1280);
+  await setLook(ed, 'en', 'light');
+  const warning = ed.locator(`[data-testid=kiosk-tall][data-screen-id="${sc.id}"]`);
+  const editor = async () => {
+    await ed.goto(`/dashboards/${TALL}/edit`);
+    await expect(ed.getByTestId('dash-editor')).toBeVisible();
+  };
+  try {
+    await editor();
+    await expect(warning, 'reported 1920×1080: does not fit').toHaveAttribute('data-kind', 'fit');
+    await expect(warning).toContainText('1920×1080');
+
+    // taller window: a burst of resizes ends at 1920×1300 → one report, the stored size, no warning; the wall unscales
+    for (const h of [1150, 1200, 1250, 1300]) {
+      await wp.setViewportSize({ width: 1920, height: h });
+      await wp.waitForTimeout(200);
+    }
+    await expect.poll(async () => (await screenItem(sc.id)).viewport, { timeout: 15_000 }).toEqual({ w: 1920, h: 1300 });
+    await expect(wp.getByTestId('kiosk-fit')).not.toHaveAttribute('data-tall', /.*/);
+    await expect(wp.getByTestId('kiosk-fit')).not.toHaveAttribute('data-scale', /.*/);
+    await wp.waitForTimeout(2500); // a late duplicate would show here
+    expect(reports, 'one report per resize burst, with the final size').toEqual(['1920x1300']);
+    await editor();
+    await expect(warning, 'fits at 1920×1300: no warning for this screen').toHaveCount(0);
+    await expect(ed.getByTestId('dash-kiosk-tall')).toHaveCount(0);
+
+    // smaller window: does not fit again, now below the legibility floor
+    await wp.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(async () => (await screenItem(sc.id)).viewport, { timeout: 15_000 }).toEqual({ w: 1280, h: 800 });
+    await expect(wp.getByTestId('kiosk-fit')).toHaveAttribute('data-tall', 'true');
+    await expect(wp.getByTestId('kiosk-fit')).toHaveAttribute('data-scale', /^0\.\d+$/);
+    await editor();
+    await expect(warning, 'reported 1280×800: too tall to fit legibly').toHaveAttribute('data-kind', 'illegible');
+    await expect(warning).toContainText('1280×800');
+    expect(reports).toEqual(['1920x1300', '1280x800']);
+
+    // back to 1920×1080: the warning is a plain "fit" again
+    await wp.setViewportSize({ width: 1920, height: 1080 });
+    await expect.poll(async () => (await screenItem(sc.id)).viewport, { timeout: 15_000 }).toEqual({ w: 1920, h: 1080 });
+    await editor();
+    await expect(warning).toHaveAttribute('data-kind', 'fit');
+    await expect(warning).toContainText('1920×1080');
+    expect(errors, 'editor console').toEqual([]);
+    expect(wallErrors, 'wall console').toEqual([]);
+  } finally {
+    await ed.context().close();
+    await wp.context().close();
+  }
+});
+
 test('rotation: a scrolled step stays at least one full pass (max(dwell_s, pass)), then the next dashboard', async ({ browser }) => {
   test.setTimeout(180_000);
   const sc = await makeScreen(uid('qa-i13 dwell'), { dashboards: [{ dashboard_id: TALL, dwell_s: 10 }, { dashboard_id: SHORT, dwell_s: 10 }], display: 'scroll' });

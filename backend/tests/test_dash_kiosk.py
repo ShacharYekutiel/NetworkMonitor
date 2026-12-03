@@ -263,6 +263,67 @@ async def test_display_and_viewport(rt: Runtime, app: Any, on: httpx.AsyncClient
         await rt.features.apply({"dashboards": True})
 
 
+async def test_display_change_audit(rt: Runtime, app: Any, on: httpx.AsyncClient) -> None:
+    """[dash-D1] open item 6.1: `PATCH /api/kiosk-screens/{id}` changing only `display` records one
+    `kiosk_screen.update` whose changes are exactly `{"display": [old, new]}` (both directions,
+    read back through `GET /api/audit`); the same value again records nothing; a viewport report
+    by the wall records nothing; no audit row of the screen carries its token or token hash."""
+    admin = on
+    await rt.features.apply({"audit": True})
+    d = await _create(admin, "Tall")
+    scr = await make_screen(admin, name="Audited wall")
+    sid, token = scr["item"]["id"], scr["token"]
+    r = await admin.patch(
+        f"/api/kiosk-screens/{sid}", json={"dashboards": [{"dashboard_id": d["id"]}]}
+    )
+    assert r.status_code == 200, r.text
+
+    async def updates() -> list[dict[str, Any]]:
+        res = await admin.get("/api/audit", params={"action": "kiosk_screen.update"})
+        assert res.status_code == 200, res.text
+        return [i for i in res.json()["items"] if i.get("entity_id") == sid]
+
+    n0 = len(await updates())
+    r = await admin.patch(f"/api/kiosk-screens/{sid}", json={"display": "scroll"})
+    assert r.status_code == 200 and r.json()["display"] == "scroll", r.text
+    got = await updates()
+    assert len(got) == n0 + 1
+    newest = got[0]
+    assert newest["entity_type"] == "kiosk_screen" and newest["entity_name"] == "Audited wall"
+    assert newest["changes"] == {"display": ["fit", "scroll"]}
+
+    # the same value again (alone, and next to an unchanged field): no change, no row
+    for body in ({"display": "scroll"}, {"display": "scroll", "name": "Audited wall"}):
+        r = await admin.patch(f"/api/kiosk-screens/{sid}", json=body)
+        assert r.status_code == 200, r.text
+    assert len(await updates()) == n0 + 1
+
+    # back to fit, together with another field: both keys, old and new
+    r = await admin.patch(f"/api/kiosk-screens/{sid}", json={"display": "fit", "refresh_s": 45})
+    assert r.status_code == 200 and r.json()["display"] == "fit", r.text
+    got = await updates()
+    assert len(got) == n0 + 2
+    assert got[0]["changes"]["display"] == ["scroll", "fit"]
+    assert set(got[0]["changes"]) == {"display", "refresh_s"}
+
+    # the wall reporting its size is not an admin change: no audit row
+    await _view(app, token, viewport="1600x900")
+    assert len(await updates()) == n0 + 2
+
+    # nothing secret in any audit row of this screen (DB, all actions)
+    rows = await _sql(
+        rt,
+        "SELECT action, changes::text AS c FROM audit_log "
+        "WHERE entity_type = 'kiosk_screen' AND entity_id = $1",
+        sid,
+    )
+    assert rows
+    for row in rows:
+        assert token not in row["c"], row["action"]
+        assert kiosk.token_hash(token) not in row["c"], row["action"]
+        assert "token_hash" not in row["c"], row["action"]
+
+
 class _FakeWs:
     def __init__(self) -> None:
         self.sent: list[str] = []
