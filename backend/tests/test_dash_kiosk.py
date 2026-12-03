@@ -353,6 +353,20 @@ async def test_create_audit_carries_display_and_rotation(
         assert with_rot["token"] not in str(item) and "token_hash" not in str(item)
 
 
+async def _hub_settled(hub: Any, timeout_s: float = 10.0) -> None:
+    """Wait until the kiosk hub has no queued message and no pending debounce timer, observed on
+    two consecutive checks 0.1 s apart."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout_s
+    quiet = 0
+    while quiet < 2:
+        assert loop.time() < end, "kiosk hub did not settle"
+        await asyncio.sleep(0.1)
+        queue_empty = hub._queue is None or hub._queue.empty()
+        idle = queue_empty and hub._pending is None and hub._screens_timer is None
+        quiet = quiet + 1 if idle else 0
+
+
 class _FakeWs:
     def __init__(self) -> None:
         self.sent: list[str] = []
@@ -379,7 +393,10 @@ async def test_kiosk_refresh_on_dashboard_change_and_toggle(
     hub.debounce_s = 0.05
     hub.add(sid, ws)
     try:
-        await asyncio.sleep(0.2)
+        # The PATCH above queued a `config.changed` that the hub's consumer task may handle only
+        # after `hub.add` (a slow runner): wait until the hub is quiet (queue empty, no debounce
+        # timer) twice in a row, so that refresh cannot land after the clear below.
+        await _hub_settled(hub)
         ws.sent.clear()
         assert (await _put(admin, other, name="Other 2")).status_code == 200
         await asyncio.sleep(0.2)
