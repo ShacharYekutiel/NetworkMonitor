@@ -270,3 +270,30 @@ test('1.8.0 SPA vs this SPA: dependency editors, maintenance page, connection pr
     await now.page.context().close();
   }
 });
+
+// Lead's ruling (S1-F8, 529766f): the S1 Protections / Limits rows follow infra_virtualization — with another
+// infra area ON the section shows F0's rows only.
+for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
+  test(`another infra area ON, virtualization OFF: no S1 Protections / Limits rows — ${lang}, ${width} px`, async ({ browser }) => {
+    await setFeatures(admin, { infra_servers: true });
+    try {
+      const { page, infra, errors } = await open(browser, lang, width);
+      await page.goto('/settings?tab=features');
+      await expect(page.getByTestId('infra-protections')).toBeVisible();
+      await expect(page.getByTestId('infra-limits')).toHaveCount(1);
+      // F0 rows are there …
+      await expect(page.getByTestId('infra-protections')).toContainText(tr('infra.protect.name.infra_user_sql_allowed', {}, lang));
+      await expect(page.locator('[data-limit="infra_first_collection_burst"]')).toHaveCount(1);
+      // … the vSphere ones are not
+      for (const k of ['infra_vsphere_block_excess_privileges', 'infra_maintenance_follows_host'])
+        await expect(page.getByTestId('infra-protections')).not.toContainText(tr(`infra.protect.name.${k}`, {}, lang));
+      for (const k of ['infra_vsphere_update_interval_s', 'infra_object_picker_max', 'infra_collect_threads_vsphere'])
+        await expect(page.locator(`[data-limit="${k}"]`), k).toHaveCount(0);
+      expect(infra.filter((r) => /\/api\/infra\/(vsphere|objects)/.test(r)), 'no S1 request').toEqual([]);
+      expect(errors).toEqual([]);
+      await page.context().close();
+    } finally {
+      await setFeatures(admin, { infra_servers: false });
+    }
+  });
+}
