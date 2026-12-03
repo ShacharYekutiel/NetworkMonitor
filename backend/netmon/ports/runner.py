@@ -26,6 +26,7 @@ from netmon.ports.collect import (
 )
 from netmon.ports.eligibility import DETECT_MAX_AGE_S, DeviceFlags, load_flags
 from netmon.ports.snapshot import PORT_SOURCES, build_snapshot, skipped_sources
+from netmon.services import ceilings
 from netmon.services.sensors import effective_credentials
 from netmon.services.serialize import iso
 
@@ -180,7 +181,10 @@ async def detect_class(rt: Runtime, device_id: int) -> str | None:
 # ------------------------------------------------------------------ one run
 async def _walk_all(rt: Runtime, host: str, creds: dict[str, Any], flags: DeviceFlags) -> PortWalks:
     walks = PortWalks()
-    walk = make_walker(host, creds, rt.semaphore)
+    table_max_rows = await ceilings.value(rt, "snmp_port_table_max_rows")  # [next]
+    walk = make_walker(host, creds, rt.semaphore, table_max_rows)
+    walks.truncated = walk.truncated  # the same list: filled while the walks run
+    walks.table_max_rows = table_max_rows
     walks.sys_uptime = await get_uptime(host, creds, rt.semaphore)
     if flags.ports:
         await collect_ports(walk, str(creds.get("version") or "v2c"), walks)
@@ -203,6 +207,21 @@ async def _walk_all(rt: Runtime, host: str, creds: dict[str, Any], flags: Device
         if walks.sources.get("arp") == "error" and opt_errors:
             walks.sources["_arp_error"] = opt_errors[-1]
     return walks
+
+
+async def _report_truncated(rt: Runtime, device_id: int, oids: list[str], limit: int) -> None:
+    async with rt.sessionmaker() as session:
+        dev = await session.get(Device, device_id)
+        name = dev.name if dev is not None else None
+    for oid in oids:
+        await ceilings.exceeded(
+            rt,
+            "snmp_port_table_max_rows",
+            limit,
+            f"SNMP table {oid}",
+            device_id=device_id,
+            device_name=name,
+        )
 
 
 async def run_device(rt: Runtime, device_id: int, trigger: str = "scheduled") -> dict[str, Any]:
@@ -234,6 +253,8 @@ async def run_device(rt: Runtime, device_id: int, trigger: str = "scheduled") ->
             error = str(walks.sources.get("_arp_error") or "ARP table not available")
     ok = error is None
     duration_ms = int((time.monotonic() - t0) * 1000)
+    if walks.truncated:  # [next] visible: WARNING + one system event per column
+        await _report_truncated(rt, device_id, walks.truncated, walks.table_max_rows)
     port_events = await _store(rt, device_id, flags, walks, started, ok, error, duration_ms)
     if port_events:
         from netmon.services import events as events_svc

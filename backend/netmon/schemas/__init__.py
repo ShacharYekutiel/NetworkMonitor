@@ -745,6 +745,10 @@ class SettingsPut(
     # [notif-log] notification send log
     notification_log_retention_days: int | None = Field(default=None, ge=1, le=365)
     notification_log_unmatched: bool | None = None
+    # [next] configurable ceilings (netmon.services.ceilings; bounds: ceilings.MIN/MAX_VALUE)
+    snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 

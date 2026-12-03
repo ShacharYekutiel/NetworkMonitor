@@ -22,6 +22,15 @@ starts at boot. Each was also guarded by a second check, so no wrong behaviour w
 looked fresh on a host that had been up for less than the cache lifetime. They now use a marker that is always
 older than any lifetime.
 
+### Large devices: SNMP table limits are settings now
+
+Three limits on how many rows of an SNMP table are read were fixed numbers. Past them, data of very large devices
+(chassis or stacks with thousands of interfaces, or devices with very many neighbours) was left out without any
+notice. They are now settings with the same values as before (settings API; the settings page field follows; keys
+`snmp_template_table_max_rows` 1000, `snmp_topology_max_rows` 5000, `snmp_port_table_max_rows` 5000), and whenever a
+device has more rows than a limit, the event log says so once (which device, which table, which setting to raise).
+Applying a template also reports such tables in its result. Nothing changes for devices below the limits.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at

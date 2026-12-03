@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from netmon.poller.sensor_types import SENSOR_TYPES
-from netmon.services import conn_profiles
+from netmon.services import ceilings, conn_profiles
 from netmon.services.serialize import iso
 from netmon.topology.collect import (
     DeviceData,
@@ -292,12 +292,26 @@ class TopologyRunner:
             targets.append((r, creds))
         stats["devices_total"] = len(targets)
         sem = asyncio.Semaphore(CONCURRENCY)
+        max_rows = await ceilings.value(self.rt, "snmp_topology_max_rows")  # [next]
 
         async def walk(r: Any, creds: dict[str, Any]) -> tuple[int, DeviceData]:
             async with sem:
-                return r.id, await collect_with_budget(r.host, creds, self.device_budget_s)
+                return r.id, await collect_with_budget(
+                    r.host, creds, self.device_budget_s, max_rows
+                )
 
         results = dict(await asyncio.gather(*(walk(r, c) for r, c in targets)))
+        names = {r.id: r.name for r, _ in targets}
+        for did, d in results.items():  # [next] visible: WARNING + one system event per table
+            for oid in d.truncated:
+                await ceilings.exceeded(
+                    self.rt,
+                    "snmp_topology_max_rows",
+                    max_rows,
+                    f"SNMP table {oid}",
+                    device_id=did,
+                    device_name=names.get(did),
+                )
         ok_ids = sorted(i for i, d in results.items() if d.ok)
         stats["devices_ok"] = len(ok_ids)
         stats["devices_failed"] = len(results) - len(ok_ids)

@@ -60,6 +60,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.PORT_SENSOR_KEYS,  # [1.8.1]
         *settings_svc.GROUPING_KEYS,  # [grouping]
         *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
+        *settings_svc.CEILING_KEYS,  # [next] read by each run: no apply step
     ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))

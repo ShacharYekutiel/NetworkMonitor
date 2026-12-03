@@ -14,6 +14,7 @@ from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
 from netmon.services import secretbox
 from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
+from netmon.services.ceilings import DEFAULTS as CEILING_DEFAULTS
 from netmon.services.features import FEATURES
 from netmon.services.home_map import DEFAULT as HOME_MAP_DEFAULT
 from netmon.services.security import DEFAULTS as SECURITY_DEFAULTS
@@ -156,6 +157,8 @@ DEFAULTS: dict[str, Any] = {
     # [notif-log] notification send log (netmon.services.notification_log)
     "notification_log_retention_days": 30,
     "notification_log_unmatched": True,
+    # [next] configurable ceilings (netmon.services.ceilings, docs/dev/ceilings-inventory.md)
+    **CEILING_DEFAULTS,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -170,6 +173,7 @@ PORT_SENSOR_KEYS = ("important_port_auto_sensor",)  # [1.8.1] plain keys
 GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
 # [notif-log] plain keys written by PUT /api/settings
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
+CEILING_KEYS = tuple(CEILING_DEFAULTS)  # [next] plain keys written by PUT /api/settings
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -295,6 +299,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         "egress_allow_loopback_auto": values.get("egress_allow_loopback_auto"),  # [1.8.1]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
+        **{k: values[k] for k in CEILING_KEYS},  # [next]
     }
 
 

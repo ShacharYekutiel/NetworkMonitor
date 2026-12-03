@@ -273,10 +273,17 @@ async def snmp_get(host: str, creds: dict[str, Any], oids: list[str]) -> dict[st
     return out
 
 
+class WalkRows(list):  # type: ignore[type-arg]
+    """[next] The rows of a walk; `truncated` = the subtree had more than `max_rows` rows and
+    only the first `max_rows` are here (the caller makes that visible, services.ceilings)."""
+
+    truncated: bool = False
+
+
 async def snmp_walk(
     host: str, creds: dict[str, Any], base_oid: str, max_rows: int = 10000
-) -> list[tuple[str, Any]]:
-    """Walk a subtree. Returns [(oid, value)]."""
+) -> WalkRows:
+    """Walk a subtree. Returns [(oid, value)] (a WalkRows; see `truncated`)."""
     from pysnmp.hlapi.v3arch import asyncio as h
 
     engine = await _get_engine(creds, host)
@@ -299,7 +306,7 @@ async def snmp_walk(
             lexicographicMode=False,
             lookupMib=False,
         )
-    rows: list[tuple[str, Any]] = []
+    rows = WalkRows()
     prefix = base_oid.rstrip(".") + "."
     try:
         async for err_ind, err_status, _err_index, var_binds in gen:
@@ -318,9 +325,11 @@ async def snmp_walk(
                 cv = convert(val)
                 if cv is None and val.__class__.__name__ == "EndOfMibView":
                     return rows
-                rows.append((soid, cv))
                 if len(rows) >= max_rows:
+                    # [next] one row past the cap: the subtree really has more rows
+                    rows.truncated = True
                     return rows
+                rows.append((soid, cv))
     except SnmpError:
         raise
     except Exception as exc:  # noqa: BLE001

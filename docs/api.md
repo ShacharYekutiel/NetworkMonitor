@@ -672,6 +672,7 @@ type ApplyTemplateResult = { device_id: number; template_id: string;
   created: { sensor_id: number; name: string; type: SensorType }[];
   skipped: { name: string; type: SensorType;
              reason: "exists" | "probe_failed" | "snmp_error" | "max_reached" | "no_rows"; message: string }[] };
+// [next] + truncated_tables: {oid, max_rows}[] (see "[next] Configurable ceilings")
 
 type TelegramChannelConfig = { bot_token: null; bot_token_set: boolean; chat_id: string;
   parse_mode: "HTML" | null; disable_notification: boolean };
@@ -5008,3 +5009,29 @@ identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
 ### [1.8.1] Not done
 - No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
   return one combined preview.
+
+## [next] Configurable ceilings
+
+Owner rule: any size, no hard-coded ceilings. A limit that can cut user data is a setting whose default is the old
+constant (behaviour unchanged), and reaching it is **visible**: a WARNING log line every time, and one `system` event
+per server process for each (setting, value, device, table), e.g. *"SNMP table 1.3.6.1.2.1.2.2.1.2 on core-sw has
+more than 1000 rows; only the first 1000 were read. Raise the setting snmp_template_table_max_rows to read all of
+them."* (`device_id` / `device_name` set). The full inventory and the limits not yet converted:
+[docs/dev/ceilings-inventory.md](dev/ceilings-inventory.md).
+
+### Settings keys (`GET/PUT /api/settings`, admin)
+
+All three: int 1–10 000 000 (`422` outside; the upper bound only stops a typo from asking a device for an unbounded
+walk inside one run's time budget). Read at the start of each run: a change applies to the next apply / refresh /
+inventory run, no restart.
+
+| Key | Default | Meaning and why it exists |
+|---|---|---|
+| `snmp_template_table_max_rows` | 1000 | Rows read per SNMP table column when a device template is applied (`snmp_table` entries with their label / scale columns, ENTITY-MIB stack units). Bounds the walk within the apply time budget. A column with more rows is listed in `ApplyTemplateResult.truncated_tables`; sensors for its rows past the limit are not considered. |
+| `snmp_topology_max_rows` | 5000 | Rows read per table by a topology refresh (LLDP local ports / remote table / management addresses, CDP cache, ifName, ifDescr). Bounds one device's walks inside the per-device budget. Past the limit, links and port names of the remaining rows are missing for that refresh. |
+| `snmp_port_table_max_rows` | 5000 | Rows read per interface / VLAN / PoE / LAG / ifStack column by the port inventory. Past the limit the remaining ports are missing from that run. (The FDB / ARP walks keep their 20 000 cap; reaching it already marks the source `error` and keeps the previous data.) |
+
+### Apply template — **changed** (additive)
+
+`ApplyTemplateResult` gains `truncated_tables: {oid: string; max_rows: number}[]` — always present, `[]` unless a
+table column had more rows than `snmp_template_table_max_rows`. Clients should show a warning when it is non-empty.
