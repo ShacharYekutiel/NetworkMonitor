@@ -70,6 +70,7 @@ Related contracts: [data-model.md](data-model.md), [api.md](api.md), [convention
 | EventWriter | `netmon.services.events` | Inserts into `events`, publishes `event.created`, and recomputes the device/group rollup → `device.status` / `group.status` WS messages. |
 | AlertEngine | `netmon.alerts.engine` | Matches status-change events to `alert_rules`, applies `delay_s`, and sends to notification channels. |
 | Maintenance | `netmon.services.retention` | Runs hourly. Deletes old measurements (fallback mode, or Timescale without a working retention policy, see §6) and old events. |
+| Operations | `netmon.operations` | **[ops]** One row per user action ("My operations"): progress, owner-only frames, restart sweep, background bulk actions and exports. Rules: [§ 18](#18-my-operations-ops). |
 
 ### Libraries (fixed)
 FastAPI, uvicorn, SQLAlchemy 2 (async) + asyncpg, Alembic, pydantic v2 + pydantic-settings, PyJWT, argon2-cffi,
@@ -4229,3 +4230,420 @@ The interfaces endpoint returns mode, VLANs and "has an LLDP/CDP neighbour" from
 filter runs in the dialog (`frontend/src/lib/noise.ts`) and produces the ifIndex list the apply already accepts, so
 the apply request is unchanged. Without port inventory only the description filter can work (the dialog says so).
 
+
+
+## 18. My operations ([ops])
+
+Contract: [api.md § [ops]](api.md#ops-my-operations); tables, state machine, settings and their reasons:
+[data-model.md § [ops]](data-model.md#ops-my-operations). Design history and the owner's binding decisions:
+[dev/design-my-operations.md](dev/design-my-operations.md) (this section and the two others win where they differ).
+Every `file:line` below was checked on branch `ops` (rel-1.8.1 + `fix-ws-burst`).
+
+### 18.1 Where it sits
+```
+route handler ──(checks; audit ctx)──► rt.operations.start(...) ──► INSERT operations ──► operation.update (owner)
+      │                                       │ Handle
+      ▼                                       ▼
+subsystem (ScanRunner, TopologyRunner,   handle.progress()/fail_item()  (memory, O(1))
+ ConfigBackupRunner, PortInventory,             │
+ ReportService, syslog_cleanup, AI)      flush loop (operations_flush_interval_s): 1 UPDATE for all dirty rows,
+ or a kind handler (bulk, import,               │   1 INSERT for new failures; frame tick (operations_frame_interval_ms)
+ exports) run by the service                    ▼
+      │                                  Hub.send_to_user(owner): operation.update / operations.summary
+      └── await handle.finish(state, …) ──► UPDATE at once ──► frames at once
+```
+
+| Component | Module | Responsibility |
+|---|---|---|
+| Operations | `netmon.operations` (`rt.operations`) | **[ops]** One row per user action (`operations`), the kind registry, the flush loop and throttled owner-only frames, the startup sweep (`interrupted`), retention and export-file expiry, the background kinds' runner (bulk sensor actions, tree move, apply template, existing problems, discovery import, exports) and the export file store under `${NETMON_DATA_DIR}/exports`. Not a feature: always on. |
+
+Package layout (owners in § 18.11): `operations/service.py` (`OperationsService`, `Handle`), `registry.py` (`Kind`
+metadata for every kind: params whitelist, unit, counters, result type, cancel, rerun, permission, session, feature,
+handler path), `sanitize.py`, `files.py` (`ExportStore`), `kinds/*.py` (handlers), `api/operations.py`,
+`schemas/operations.py`, `models/operations.py`.
+
+### 18.2 Service API (`rt.operations`, `netmon/operations/service.py`)
+
+```python
+Terminal = Literal["succeeded", "partial", "failed", "cancelled", "interrupted"]
+
+@dataclass(frozen=True)
+class Target: type: str; id: int | None; name: str | None
+@dataclass(frozen=True)
+class ResultRef: type: str; id: int | None = None; key: str | None = None
+
+class OperationsService:
+    async def start(self, *, user_id: int, kind: str, params: Mapping[str, Any] | None = None,
+                    target: Target | None = None, total: int | None = None,
+                    queued: bool = False, origin: Literal["user", "schedule"] = "user",
+                    request_id: str | None = None, input: Mapping[str, Any] | None = None,
+                    result: ResultRef | None = None, strict: bool = False) -> Handle
+    def get(self, op_id: int) -> Handle | None            # live handles only (this process)
+    def find(self, kind: str, result: ResultRef) -> list[Handle]   # e.g. every op waiting for scan 57
+    def configure(self, values: Mapping[str, Any]) -> None  # settings (start, PUT /api/settings)
+    async def run(self, handle: Handle, coro_fn: Callable[[Handle], Awaitable[None]],
+                  *, slot: Literal["exports"] | None = None) -> None   # background kinds (§ 18.6)
+    async def start_sweep(self) -> None                    # § 18.3
+    async def stop(self) -> None                           # § 18.3
+    async def purge(self) -> dict[str, int]                # retention hook (§ 18.3)
+
+class Handle:
+    id: int | None                                         # None = detached (§ 18.4)
+    @property
+    def cancel_requested(self) -> bool
+    def running(self) -> None                              # queued -> running (sync; written and sent at once)
+    def progress(self, done: int | None = None, total: int | None = None, *, add: int = 0,
+                 counters: Mapping[str, int] | None = None, inc: Mapping[str, int] | None = None) -> None
+    def fail_item(self, *, name: str, code: str, message: str | None = None,
+                  item_type: str | None = None, item_id: int | None = None) -> None
+    def set_result(self, result: ResultRef) -> None
+    def set_target(self, target: Target) -> None
+    def on_cancel(self, fn: Callable[[], Awaitable[None] | None]) -> None   # registers the subsystem's cancel
+    async def finish(self, state: Terminal, *, error_code: str | None = None, error: str | None = None,
+                     counters: Mapping[str, int] | None = None, result: ResultRef | None = None) -> None
+    async def discard(self) -> None                        # the subsystem refused to start: row deleted, operation.removed
+```
+
+Semantics:
+- **`start`** is `async` (one INSERT in its own session and transaction, never in the caller's transaction, so a
+  rollback of the caller cannot leave a frame for a row that does not exist). It validates `kind` against the
+  registry, keeps only whitelisted `params` keys (scalars, strings cut to 200), sanitizes `target.name`, inserts
+  (`state` `queued` or `running`, `started_at` = now for running), sends `operation.update` and schedules the summary.
+  Call order in a route: checks → `start` → hand the subsystem the handle (or start it) → on a subsystem refusal
+  (`ScanRunningError`, `RefreshRunningError`, …) `await handle.discard()` and answer as today.
+- **`progress` / `fail_item` / `set_result`** are sync and O(1): memory only, mark the handle dirty. `progress` takes
+  absolute values (`done`, `total`, `counters` replace) or increments (`add`, `inc`). Safe from any task on the event
+  loop; never call them from a worker thread (use `loop.call_soon_threadsafe`).
+- **`on_cancel(fn)`**: `POST /api/operations/{id}/cancel` sets `cancel_requested_at` (written and sent at once) and
+  calls `fn` (awaited if a coroutine, errors logged). The handle's state does not change until the subsystem calls
+  `finish("cancelled")`. Kinds without `on_cancel` answer `409 not_cancellable`.
+- **`finish`** is `async`; § data-model "What the service writes when". Idempotent (a second call is ignored with
+  a WARNING). Never raises into the caller. Writes one INFO log line: `operation 812 discovery.scan succeeded` (id,
+  kind, state, error code; never params, input, error text or names).
+- **Flush loop** (one task): every `operations_frame_interval_ms` it sends the due progress frames (an operation
+  whose values changed and whose last frame is older than the interval); every `operations_flush_interval_s` it
+  writes all dirty operations in one `UPDATE operations AS o SET … FROM (VALUES …) v WHERE o.id = v.id AND
+  o.finished_at IS NULL` and their pending failures in one INSERT (capped per operation at
+  `operations_failure_details_max`, `failures_total` exact). A state change wakes it at once.
+- **Summary frames** are computed by one indexed query per user (§ data-model indexes), at most once per user per
+  frame interval (a burst of 1 000 finishes of one user costs one query per interval).
+- **Memory**: one `Handle` per queued / running operation of this process, dropped at `finish`. Nothing per item
+  except the pending failures until the next flush (bounded by the details cap).
+
+### 18.3 Startup, shutdown, retention
+- **Start** (`Runtime.start`, after `_secrets_at_rest()` and the security load, before `TopologyRunner` is created at
+  `runtime.py:208`, i.e. before any subsystem can start work): `self.operations = OperationsService(self)`;
+  `configure(settings)`; `await start_sweep()` (every unfinished row → `interrupted` / `restart`; `.part` files and
+  orphan files deleted; the exports directory created) and start the flush loop. The per-subsystem sweeps that exist
+  (`discovery/runner.py:111`, `topology/refresh.py:126`, `configbackup/runner.py:358`, `assistant/features/
+  templates.py:237`) stay; **new** sweeps for the two subsystems that have none (found in this review):
+  `report_runs` left `running` → `failed` with error "Interrupted by restart", and `assistant_artifacts` (kind
+  `digest`) left `running` → `failed` (§ 18.13).
+- **Stop** (`Runtime.stop`, `runtime.py:362`): first line `self.operations.stopping = True` (a `finish("cancelled" |
+  "failed")` without a cancel request is then stored as `interrupted` / `shutdown`, data-model § State machine);
+  the subsystems stop as today and finish their operations; then, **before** `hub.close_all` (`runtime.py:403`),
+  `await self.operations.stop()`: background kinds are cancelled (a bulk kind stops between batches; an export
+  deletes its `.part`), every operation still unfinished is written `interrupted` / `shutdown`, frames sent, the flush
+  loop ends after a last flush.
+- **Retention**: `services/retention.py` `run_once` gains `out["operations"] = await rt.operations.purge()` (own
+  try/except like the others): delete finished rows older than `operations_retention_days` in batches of 5 000,
+  expire export files, delete orphan files. Hourly (`retention.loop`, first run 60 s after start). The file
+  download checks `file_expires_at` itself, so expiry is exact even between runs.
+
+### 18.4 Database failure
+- `start` failing (DB down) for an **existing** subsystem (§ 18.5): logs one WARNING and returns a **detached**
+  handle (`id None`, every method a no-op); the route continues and the work runs exactly as before this release;
+  the response says `operation_id: null`. This keeps the monitoring product working when only this record fails.
+- `start(strict=True)` (used by `POST /api/operations` and rerun) raises: the start request fails `500 internal_error`
+  and nothing runs (the background kinds need their row).
+- Flush failures: WARNING at most once a minute, values kept, retried next interval. `finish` failures: § data-model.
+  The frames still go out, so the panel can briefly show a finish that a crash then turns into `interrupted` (the
+  subsystem's own row keeps the real outcome, and the result link shows it).
+
+### 18.5 Existing asynchronous subsystems: hooks
+The route that accepts the work creates the operation (it knows `user.id`) and passes the handle. No adapter on
+`hub.listeners` (it would tie this to the wire format and to dropped frames).
+
+| Kind | Start (route) | Progress | Finish | Cancel | Restart |
+|---|---|---|---|---|---|
+| `discovery.scan` | `api/discovery.py:319` (`run_profile`), `:351` (`create_scan`); `ScanRunner.start` gains `op: Handle \| None`. [ops-sched] `discovery/scheduler.py` for profiles with `configured_by` whose owner has `operations.scheduled` | `ScanRunner._publish_progress` (`runner.py:607`): `op.progress(scanned, total, counters={found,new})` | `_finish` (`runner.py:643`): completed → succeeded, cancelled → cancelled, failed → failed (`subsystem`, the scan's error) | `op.on_cancel(lambda: runner.cancel(scan_id))` | scan `failed: Interrupted by restart` (crash) or `cancelled` (graceful stop: `runner.py:317-324`); operation `interrupted`; the result link opens the partial scan |
+| `topology.refresh` | `api/topology.py:245` → `TopologyRunner.start(…, op=)` | **new**: in `refresh()` after the device list (`refresh.py:293`, `stats["devices_total"]`) `op.progress(0, total)`, then per walked device `op.progress(add=1, inc={ok|failed})` | `_run` end (`refresh.py:220-229`): completed → succeeded; failed → failed (`timeout` / `subsystem`) | no | refresh `failed` ("Cancelled by shutdown" / "Interrupted by restart"), operation `interrupted` |
+| `config_backup.run` | `api/configbackup.py:134` (`run_backups`), `:336` (`backup_now`); a per-operation tracker in `ConfigBackupRunner`: `track(op, device_ids)` | `_attempted` (`runner.py:315`) and `_run_one` (`:539`) call `tracker.attempt(device_id, failed, started_at)`: an attempt counts for an operation when it **started after** the operation was created (a device merged into a running backup waits for the follow-up attempt, as `start_manual` intends). Failures: device name + the status row's error code | the operation's device set is empty → succeeded / partial / failed | no | queue lost (as today), operation `interrupted`, counters show attempted; `_stop_tasks` (`runner.py:198`, feature OFF) finishes open trackers `failed` / `feature_off` (attempted ones keep their results) |
+| `ports.refresh` | `api/ports.py:276` | none (indeterminate) | the future of `rt.ports.refresh(device_id)` (`ports/scheduler.py:109`): `ok` → succeeded, else failed (`subsystem`, the run's error) | no | `interrupted` |
+| `report.run` / `.preview` / `.resend` | `api/reports.py:507`, `:535`, `:390`; `ReportService.start_run` / `resend` gain `op`. [ops-sched] scheduled runs of reports with `configured_by` | none | `ReportService._finish` (`reports/scheduler.py:449`): ok → succeeded, partial → partial, failed → failed; counters from `deliveries` | no | `interrupted`; the run row gets the new startup sweep |
+| `syslog.cleanup` | `api/syslog_filters.py:299` | `syslog_cleanup.run` loop (`ingest/syslog_cleanup.py:108`, after `job["deleted"] += n`): `op.progress(job["deleted"], expected)` | `_finish` / the except branches (`:121-128`) | **new**: `job["cancel"] = True` checked before each batch; ends with `job.state = "cancelled"`, operation cancelled | job dict lost (as today), operation `interrupted` (now visible after a restart) |
+| `assistant.template_walk` | `api/assistant_features.py:326` → `templates.start_walk(…, op=)` | per subtree, where `send_to_user` is called (`assistant/features/templates.py:825`) | walk end: ok → succeeded, partial → partial, failed → failed, cancelled → cancelled | `cancel_walk` (`:563`) | walk `cancelled` by its startup sweep (`:237`), operation `interrupted` |
+| `assistant.digest` | `api/assistant_features.py:286` → `digest.request_run(…, op=)` (`digest.py:191`); the digest row is `assistant_artifacts` kind `digest`, key `digest:<day>`, `created_by` user id (`0010` migration, `digest.py:219-226`) | none | the `run` task end (`digest.py:236`): ok → succeeded, skipped / failed → failed (`subsystem` / `cap_reached`) | no | `interrupted`; artifact gets the new sweep |
+| `assistant.incident_summary` | `api/assistant_features.py:154`; `correlation._maybe_summary` (`correlate.py:558`) gains an `op` passed to `summarize` | none | `summarize` return value (`correlate.py:572`): `ok` → succeeded; `cap` → failed / `cap_reached`; `not_found` → failed / `target_gone`; other → failed / `subsystem` | no | `interrupted` |
+
+Not operations (owner decisions 3 and 4): assistant chat questions (`POST /api/assistant/ask`), the startup
+re-mask of config versions, nightly config backups, the topology schedule, scheduled digests, retries.
+
+### 18.6 Server-side kinds (`POST /api/operations`)
+`api/operations.py` validates the envelope, looks up the kind, checks role / session / feature, validates `params`
+with the kind's request model **without** the sync ceiling, runs the kind's `precheck(rt, session, user, input)` (the
+old endpoint's 4xx checks, raising the same `ApiError`s), then `start(strict=True, input=…, request_id=…)` and
+`rt.operations.run(handle, handler)` (a task in `rt.spawn`; exports take a slot of `exports_concurrency` and start
+`queued`). The old endpoint and the kind share the work function (extracted from the route), so both write the same
+rows and audit rows.
+
+| Kind | Transactions | Partial failure | Cancel | After a restart (`interrupted`) |
+|---|---|---|---|---|
+| `sensors.bulk_*` | ids sorted ascending, batches of `operations_sensor_batch_size`; each batch = today's endpoint body over that batch: `_locked_sensors(batch)` (`api/sensors.py:463`, id order, so concurrent bulks never deadlock), one audit row per changed sensor, commit; then that batch's after-commit work (`config_changed` per device, `severity_svc.reresolve_now` for its changed ids, `after_delete`); `event_noise.release()` once at the end. Ids missing at their batch → `gone` (not a failure) | an exception in a batch rolls that batch back; each of its ids → `fail_item(code="batch_failed", message=<exception class>)`; the next batch runs | before each batch; the rest → `not_started` | committed batches stay applied; `progress.done` = ids of committed batches (flushed ≤ 2 s before the stop); "Run again" re-applies the stored input (idempotent) |
+| `sensors.create_many` | one transaction per item, exactly `POST /api/sensors` (validation, audit `sensor.create`, scheduler upsert, `config_changed`) | per item: `fail_item(name, code=<ApiError code>, message)` | before each item | created ones stay |
+| `event_rules.enable_many` | one transaction per rule, exactly the PATCH path (`api/ingest.py:574`) | per rule | no (seconds) | enabled ones stay |
+| `tree.move` | **all or nothing, one transaction**, exactly `api/groups.py:397` (advisory lock 727004, plan, audit rows, cycle checks, commit). The plan is recomputed under the lock; if it differs from the checked one (an item deleted, a cycle now) → `failed` / `conflict`, nothing moved | none (all or nothing, like the sync path and the preview) | until the commit starts (rollback → `cancelled`, nothing moved); then `409 not_cancellable` | nothing moved (the transaction did not commit) or everything (it did) |
+| `template.apply` | `templates.apply.apply_template` as the sync route (per-device lock, `REFRESH_WAIT_S`) | counters from its result | no | what its transactions committed |
+| `alert_rule.existing_problems` | `existing_problems.run_summary` / `run_notify` with the same `request_id` (its own idempotency table stays) | `messages_failed` | no | its `alert_rule_existing_actions` row stays `running` and goes stale after `STALE_S` as today; `interrupted` |
+| `discovery.import` | `importer.import_results` (`discovery/importer.py:208`) with `budget_s=None` (no overall budget; each device keeps `APPLY_BUDGET_S`), concurrency 8, per item its own transactions; one `discovery.import` audit row at the end as today | per item: the importer's `_error` codes | items not started → `not_started`; started ones finish | created devices stay (each in its own transaction) |
+| `export.*` | read-only; § 18.7 | — | between chunks; the `.part` is deleted | `.part` deleted at start; no file |
+
+Scale: one operation per action whatever the count; per progress update O(1) in memory; database cost one batched
+UPDATE per flush for all operations; frames per operation per interval. A 100 000-sensor bulk delete is 100
+transactions of 1 000 (each as proven by the 1.3 endpoint), 100 000 audit rows (as 100 sync requests would write).
+
+### 18.7 Export files
+- **Where**: `${NETMON_DATA_DIR}/exports/` (data-model § Export files). Checked: the data directory is the one
+  writable place in every installation — Docker: `/data` is the `netmon-data` volume while the root filesystem is
+  read-only (`deploy/docker-compose.yml:28-30`, `deploy/production/compose.yaml:39-41`), `/tmp` is a 64 MB tmpfs
+  (`docker-compose.yml:117`) and must **not** be used (no `tempfile`); Linux: `ReadWritePaths=/var/lib/netmon`
+  under `ProtectSystem=strict` (`deploy/linux/netmon.service:34-35`); Windows: `%ProgramData%\NetworkMonitor`. The
+  database container mounts the same volume read-only at `/run/netmon` with group read on `/data`
+  (`docker-compose.yml:65-68,92`), so `exports/` is `0700` and its files `0600`: PostgreSQL cannot read them.
+- **Streaming, bounded memory**: CSV rows are fetched in chunks (`audit_svc.export_rows` already pages by 2 000,
+  `services/audit.py:460`) and written as they come; the config ZIP fetches devices in keyset pages of 200 and writes
+  each config as one ZIP entry to the file (`zipfile` on the open file, `ZIP_DEFLATED`); the XLSX writer gets a
+  streaming variant (`xlsx.stream_workbook(path, sheet, rows_iter)`: the sheet XML written row by row into the ZIP
+  entry; an XLSX sheet holds at most 1 048 576 rows, so more rows continue on "Sheet 2", "Sheet 3" with the header
+  repeated: visible, nothing dropped). Progress per chunk. Downloads go out with `FileResponse` (chunked reads).
+- **Disk protection** (visible degradation): at start `409 export_space` when `exports_max_total_mb` is used up or
+  free space < `exports_min_free_mb`; while writing, every 16 MB, the same checks plus this file's size against the
+  remaining quota; on a breach the `.part` is deleted and the operation fails `export_space` with the limit named in
+  `error`. The Settings card shows used / free / limits (`GET /api/operations/limits`).
+- **Permissions**: the owner only; at download the kind's role, session and feature are checked again (§ api.md
+  Exports); the path comes from the row (`<id>.<ext>` under the exports directory, resolved and checked to stay
+  inside it), never from the request.
+- **Audit as today**: `config.export` (`{devices, group_id}`) and `assistant.export` (message, source, tool, format,
+  rows, capped) once per file when it is ready; the audit CSV export is not audited today and is not now.
+- **Small exports keep downloading at once** (owner rule "always give all the options"): the direct endpoints stay
+  as they are up to their direct limit (settings), and the user can always choose "in the background" (§ 18.8).
+
+### 18.8 UI behaviour (frontend)
+**Top-bar button** (`components/shell/TopBar.tsx`, in the tools group between `<QuickSearch />` and
+`<LanguageSwitcher compact />`, `TopBar.tsx:211-212`): the `ROUND` 36 px style, a new `ActivityIcon` in
+`components/icons.tsx` (three horizontal bars of decreasing length with a small filled dot at the end of the top bar;
+stroke 1.7, 20 px; **not a bell**, owner decision 5). Always shown for every signed-in user (owner decision 1).
+- Badge: `running + queued` from `operations.summary`; at the inline end top of the button, `num` class, `99+`
+  visually above 99 (the accessible name keeps the exact number). With 0 running and `unseen > 0`: a 8 px dot, red
+  (`status-down`) when `unseen_failed > 0`, amber (`status-warning`) when `unseen_partial > 0`, else ink-muted.
+- Ring: while `running > 0`, a 2 px arc around the button rotating (1.2 s linear); `motion-reduce`: a static full
+  ring. Colours from the theme tokens (light and dark).
+- Accessible name (`aria-label`): "My operations, 2 running, 1 finished not seen" (he: "הפעולות שלי, 2 פועלות, 1
+  הסתיימה ולא נראתה"), `aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` = the panel id.
+- Shortcut: none (no global shortcuts exist in the app today).
+
+**Panel** (`components/operations/OperationsPanel.tsx`): from `sm` up a popover anchored at the inline end under the
+button, 400 px wide, max height `calc(100dvh - header - 24px)` with its own scroll (same pattern as `QuickSearch` /
+`UserMenu`: closes on outside click and Esc, focus returns to the button). Below `sm` a full-width sheet under the top
+bar sliding from the inline end (the `MenuPanel` approach), with a close button; focus trapped while open.
+`role="dialog"`, `aria-label` = "My operations".
+1. **Running** (queued + running, newest first; queued ones say "Waiting…"): title from
+   `operations.kind.<kind>` with `params` (e.g. "Discovery scan: HQ", "Delete 4 210 sensors"), target name, a
+   progress bar (`role="progressbar"`, `aria-valuenow/min/max`; indeterminate when `total` is null; fills from the
+   inline start), "120 of 254 hosts", elapsed time, the counters line. **Cancel** (if `cancellable`; confirmation
+   for destructive kinds; then disabled, "Cancelling…" while `cancel_requested`), **Open** (live screen, if the
+   result route exists while running: scan page, report run, walk).
+2. **Finished** (not dismissed, `finished_at` desc, 20 per page, "Show more"): state icon + text (Succeeded /
+   Finished with problems / Failed / Cancelled / Stopped by a server restart — "interrupted" always says what was
+   done: "Stopped by a server restart after 3 000 of 10 000 sensors; those stay changed"), relative finish time
+   (absolute in `title`), counters line, `error` (expandable, `dir="auto"`), "4 210 failed — details" (→
+   `/operations/:id`), **Open result** or "Result no longer kept" (`available: false`, `reason gone`) / nothing
+   (`forbidden`), **Download** (export `ready`: name and size; `expired` → "File expired"), **Run again**
+   (`rerun`), **Dismiss** (×). Origin `schedule` rows carry a "Scheduled" tag [ops-sched].
+3. **Footer**: "Clear finished" (`dismiss {finished_before: newest finished_at shown}`) and "Show all" →
+   `/operations`.
+- **Seen**: opening the panel (and "Show more") sends `seen {finished_before: newest finished_at shown}`; an operation
+  whose result is shown on its own screen or dialog at its finish is marked seen by that screen (`seen {ids}`).
+- **Empty**: "Nothing here yet. Long tasks you start — discovery scans, backups, bulk changes, exports — appear
+  here, so you can keep working on other screens." **Loading**: two skeleton rows. **Error**: inline message +
+  Retry. **Disconnected**: "Live updates paused, reconnecting…" (`useLiveState`) above the last known values.
+- **Live**: an `aria-live="polite"` region (in the button component, always mounted) announces finishes ("Discovery
+  scan finished: 4 new hosts"), merged, at most one announcement per 2 s.
+
+**Toasts** (`components/operations/OperationToasts.tsx`, mounted once in the layout; `useToast`): when a live
+`operation.update` moves an id from queued/running to a terminal state, per `operations.toast`: `all` → every
+terminal state; `failures` → failed, partial, interrupted; `off` → none. Not shown when the operation's own screen
+(api.md § Kinds "Own screen": a route matcher in `lib/operations.ts`, or a dialog registered with
+`useOwnScreen(opId)` while mounted) is open, unless `operations.toast_own_screen`. Tone: succeeded → success;
+failed / interrupted → error; partial / cancelled → info. Text "<title> finished: <counters line>"; action "Open"
+(result available) or "Download" (export ready). No toast for finishes learned from a refetch (reconnect, resync,
+page load).
+
+**History page** `/operations` and `/operations/:id` (`pages/OperationsPage.tsx`, any role; menu entry in the ☰
+screens list and a "My operations" item in the user menu): a table (column layout via `table.operations`) with
+Operation, Target, State, Progress / result, Started, Finished, Duration; filters state (multi), kind (multi),
+time range, text, "Dismissed: show / hide / only"; paging as every list. The detail view (`/operations/:id`, also a
+side panel from a row): params, counters, timestamps, error, the failures table (paged, `GET …/failures`, "Details of
+1 000 of 4 210 failures are kept" when `failures_stored < failures_total`), and the actions of the panel card.
+
+**Screens whose actions became operations** (the dialog keeps its form and confirmation; after confirm it posts
+`POST /api/operations` with a fresh `request_id` (kept for retries of the same confirm) and the dialog body becomes
+`<OperationProgress id>`: bar, counters, Cancel, **"Continue in background"** (closes; the panel and the toast take
+over), and at the end the result text the old toast said, a failures summary with "Details" (→ `/operations/:id`),
+and the invalidations the old `onSuccess` did): `SensorImpact.tsx` (bulk impact), `severity/BulkSeverity.tsx`,
+`noise/NoiseOverride.tsx` (bulk noise), `SensorBulkDelete.tsx`, the tree move dialog (`lib/treeMove.ts` and its
+component), `Templates.tsx` (apply), `alerts/ExistingProblems.tsx`, `SensorForms.tsx` (add interface / disk sensors:
+one `sensors.create_many` instead of the `Promise.allSettled` loop at `:311` / `:702`),
+`features/FeatureToggle.tsx` (`event_rules.enable_many` instead of the loop at `:137`), the discovery import on
+`ScanPage.tsx` (`discovery.import`). The dialog registers itself as the operation's own screen while open. Above the
+old synchronous ceilings nothing changes in the dialog (there is no ceiling any more).
+
+**Exports** (`components/operations/ExportButton.tsx`, used by `AuditPage.tsx` (replaces the `<a download>` at
+`:213`), `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx` (CSV), `assistant/TableDownload.tsx`): a split button. The
+main part does the preselected choice (`exports.mode`); the menu offers both: "Download now" and "Prepare in the
+background (link in My operations)". Before offering "Download now" it calls `POST /api/operations/estimate`; when
+`direct` is false "Download now" is disabled with "12 400 000 rows — more than the direct download limit (100 000).
+Prepare it in the background." (and the main part becomes "Prepare in the background"). Choosing one in the menu
+saves it as `exports.mode`. Background start → toast "Preparing <name>… it will be in My operations" and the panel
+card; the finished card has "Download".
+
+**Settings** (admin): a new Settings tab `operations` ("Operations and exports", `lib/features.ts` `SETTINGS_TABS`,
+`pages/SettingsPage.tsx`, `lib/settingsIndex.ts` entries for search) with three cards: "My operations"
+(retention, flush, frame interval, failure details), "Large actions" (sync ceilings, batch size, keep scans,
+existing-problems limit), "Exports" (direct limits, file retention, max total, min free, concurrency, assistant rows
+and timeout, and the current use from `limits.exports.usage`). Every field shows its range and its reason (from
+data-model § Settings keys) as help text.
+
+**Account** (`pages/AccountPage.tsx`, section "My operations"): completion toasts (every completion / only problems
+/ off), "Also on the operation's own screen", "Exports: download directly when possible / always prepare in the
+background", and [ops-sched] "Also show scheduled runs I configured" (with the note "Scheduled discovery profiles and
+scheduled reports whose schedule you saved").
+
+**Strings**: en and he for everything, i18next plurals (he `_one` / `_two` / `_other`, as `he.json` uses), kind
+titles with interpolation, numbers in `num` spans (LTR digits), device names / IPs / errors `dir="auto"`. RTL: logical
+properties only (`ms/me/ps/pe/start/end`), the bar fills from the inline start, the sheet slides from the inline end.
+Dark mode: theme tokens only, no raw colours.
+
+**Live cache** (`lib/operationsCache.ts`, called from `lib/liveCache.ts` `applyLiveMessage`): query keys
+`['operations','summary']`, `['operations','list','active']`, `['operations','list','finished', page]`,
+`['operations','detail', id]`, `['operations','failures', id, page]`, `['operations','history', filters]`,
+`['operations','limits']`. `operation.update` patches the detail, moves the id between the active and the first
+finished page, invalidates history pages through the `InvalidationBatcher`; `operations.summary` sets the summary;
+`operation.removed` / `operations.seen` patch the lists. None of these keys is added to `NOT_LIVE`, so reconnect
+and `resync` refetch them.
+
+### 18.9 No secrets
+- `params`: per-kind whitelist (api.md § Kinds), applied by the service, scalars only. `input`: never in a response,
+  frame, log or error; validated request models only (§ data-model). Target names are object names.
+- `error` / failure `message`: `operations/sanitize.py` — the notification-log redaction rules (`services/
+  notification_log.py`: URLs reduced to `scheme://host/…`, the assistant's generic secret patterns `key=…`, `token …`,
+  PEM, long base64) plus control characters removed, cut to 1000 / 500. Unexpected exceptions keep only the
+  exception class (`internal`), as `discovery/importer.py:253-259` does.
+- Export files contain what the direct download contains (configs as stored: masked when `config_backup_mask_secrets`
+  is ON; assistant tables pass the assistant redaction) and are protected by mode, owner check and expiry.
+
+### 18.10 [ops-sched] Dropping the "scheduled runs I configured" option
+If the owner declines it, remove exactly: migration `SCHEDULED_UPGRADE` / `SCHEDULED_DOWNGRADE` (the two
+`configured_by` columns) and the `origin` column with its CHECK; the preference `operations.scheduled` (backend
+whitelist, `lib/prefs.ts`, the Account checkbox and strings); the `configured_by` writes in `api/discovery.py`
+(profile create / patch) and `api/reports.py` (create / patch); the two scheduled hooks (`discovery/scheduler.py`,
+the scheduled branch of `ReportService`); the API field `origin`, the history filter `origin`, the "Scheduled" tag and
+its strings; the QA cases marked [ops-sched]. Nothing else depends on them (no other kind, frame or setting).
+
+### 18.11 File ownership (parallel work)
+Order: **backend-1 foundation lands first** (migration, service, API, frames, settings, preferences, retention,
+export store); the others code against this contract meanwhile and rebase on it. After the foundation, backend-1 and
+backend-2 split the conversions as listed. One owner per file; a shared file has a stated rule.
+
+| Owner | Files |
+|---|---|
+| **backend-1** (foundation) | `migrations/versions/0031_operations.py`; `models/operations.py` (+ one export line in `models/__init__.py`); `operations/__init__.py`, `service.py`, `registry.py` (the whole kind table, handler paths as strings), `sanitize.py`, `files.py`; `api/operations.py`; `schemas/operations.py` (envelope, `OperationsSettingsMixin`); `services/settings.py` (DEFAULTS, `OPERATIONS_KEYS`, `settings_out`); `api/settings.py` (key loop + `rt.operations.configure`); `services/preferences.py`; `realtime/hub.py` (`COALESCE_KEYS`); `runtime.py`; `services/retention.py`; `app.py` (`ROUTERS`); `services/xlsx.py` (streaming writer); tests `tests/test_ops_service.py`, `test_ops_api.py`, `test_ops_ws.py`, `test_ops_retention.py` |
+| **backend-1** (conversions, after) | `operations/kinds/sensors.py` (four bulk kinds, `create_many`), `kinds/event_rules.py`, `kinds/export_audit.py`, `kinds/export_assistant.py`; `api/sensors.py`, `schemas/noise.py` (`BulkEventNoiseIn`), the `Bulk*In` classes in `schemas/__init__.py`; `api/ingest.py` (PATCH path extracted); `api/audit.py`, `services/audit.py`; `api/assistant_export.py`, `assistant/tables.py`; tests `test_ops_bulk.py`, `test_ops_exports_a.py` |
+| **backend-2** (integrations, parallel with the foundation) | `discovery/runner.py`, `discovery/scheduler.py`, `api/discovery.py`; `topology/refresh.py`, `api/topology.py`; `configbackup/runner.py`, `api/configbackup.py`; `ports/scheduler.py`, `api/ports.py`, `schemas/ports.py`; `reports/scheduler.py`, `api/reports.py`; `ingest/syslog_cleanup.py`, `api/syslog_filters.py`; `assistant/features/templates.py`, `digest.py`, `correlate.py`, `api/assistant_features.py`; `operations/kinds/existing.py` (rerun adapters of these kinds); tests `test_ops_integrations.py` |
+| **backend-2** (conversions, after) | `kinds/discovery_import.py` (+ `discovery/importer.py`), `kinds/tree.py` (+ `api/groups.py`, `services/tree_move.py`, `TreeMoveIn`), `kinds/template_apply.py` (+ `api/templates.py`, `ApplyTemplateRequest`), `kinds/existing_problems.py` (+ `api/alerting.py`, `services/existing_problems.py`, `ImportRequest`), `kinds/export_config.py`, `kinds/export_ports.py` (in its own `api/configbackup.py` / `api/ports.py`); tests `test_ops_convert_b.py`, `test_ops_exports_b.py` |
+| **frontend-1** | `components/shell/TopBar.tsx` (the button and the user-menu link only), `components/icons.tsx` (`ActivityIcon`), `components/operations/OperationsButton.tsx`, `OperationsPanel.tsx`, `OperationCard.tsx`, `OperationToasts.tsx`, `OperationProgress.tsx` (the reusable progress body, used by frontend-2's dialogs), `api/operations.ts` (all types and endpoints, written first from api.md), `hooks/operations.tsx` (`useOperationSummary`, `useOperations`, `useOperation(id)`, `useStartOperation`, `useOwnScreen`), `lib/operations.ts` (titles, counters line, routes, own-screen matchers), `lib/operationsCache.ts`, `lib/liveCache.ts` (one `case` delegating), `api/types.ts` (the four `WsMessage` members only), `lib/prefs.ts`, `pages/AccountPage.tsx` (the section), the layout mount of `OperationToasts`; i18n namespace `operations` |
+| **frontend-2** | `pages/OperationsPage.tsx`, `router.tsx` (two routes), `lib/menu.ts` (entry); per-screen: `SensorImpact.tsx`, `severity/BulkSeverity.tsx`, `noise/NoiseOverride.tsx`, `SensorBulkDelete.tsx`, tree move dialog, `Templates.tsx`, `alerts/ExistingProblems.tsx`, `SensorForms.tsx`, `features/FeatureToggle.tsx`, `ScanPage.tsx` (import), `TemplatesPage.tsx` (`?walk=:id` reopens the walk result); exports: `components/operations/ExportButton.tsx`, `AuditPage.tsx`, `ConfigBackupsPage.tsx`, `ports/PortsTab.tsx`, `assistant/TableDownload.tsx`; settings: `components/settings/OperationsSettings.tsx`, `lib/features.ts` (`SETTINGS_TABS`), `pages/SettingsPage.tsx`, `lib/settingsIndex.ts`; i18n namespaces `opsHistory`, `exports`, `opsSettings` and the changed keys of the screens above |
+
+Shared-file rules:
+- `schemas/__init__.py`: backend-1 adds `OperationsSettingsMixin` to the `SettingsPut` bases (one line) and edits
+  the `Bulk*In` classes; backend-2 edits `TreeMoveIn`, `ImportRequest`, `ApplyTemplateRequest` only (the ceilings
+  leave the models and move to the handlers, which read the settings). Nobody else touches the file.
+- `services/settings.py` / `api/settings.py`: backend-1 alone adds every key of this release (also those whose
+  readers backend-2 writes); backend-2 reads them with `settings_svc.get`.
+- `en.json` / `he.json`: new top-level namespaces are appended at the end of the file in this order: `operations`
+  (frontend-1), then `opsHistory`, `exports`, `opsSettings` (frontend-2); changed keys in existing namespaces only by
+  the owner of that screen; both files in the same commit (the i18n tests check key parity).
+- `api/types.ts`: frontend-1 adds the `WsMessage` members; every other new type lives in `api/operations.ts`.
+- `lib/liveCache.ts`: one `case` group by frontend-1; the logic lives in `lib/operationsCache.ts`.
+- `api/configbackup.py`, `api/ports.py`, `api/discovery.py`: backend-2 only (integration and conversion parts).
+- Deploy (devops): `deploy/production/ops/backup.sh` gains `--exclude ./exports` next to `--exclude ./run`.
+
+### 18.12 Test plan (QA)
+- **Integration, per kind** (all 25): start through the real endpoint → row created, `params` keys ⊆ the whitelist,
+  frames to the owner only (a second user's socket gets nothing), progress moves, finish state and counters match
+  the subsystem's own row, result link resolves, cancel where offered (and `409 not_cancellable` where not), rerun
+  where offered (new id, same audit rows), `operation_id` in the old 202 bodies.
+- **Contract**: every endpoint and error code of api.md § [ops]; paging; `finished_before` seen / dismiss over 5 000
+  rows; `request_id` replay (`replayed: true`) and `409 request_id_conflict`; the old synchronous endpoints unchanged
+  (golden responses from 1.8.1) and their new `422` with `max` / `use_kind` above the setting; settings ranges
+  (`422` outside, applied at once inside); preferences whitelist (`422` unknown value).
+- **Permissions**: another user's id → 404 on every `{id}` endpoint (also cancel, rerun, file, failures); viewer
+  sees own `export.ports_csv` only and gets 403 on admin kinds; an admin demoted to viewer: `result.available:
+  false`, `reason: "forbidden"`, download 403, cancel 403, the row still listed; API tokens: read own, start
+  non-session kinds, 403 on assistant kinds; feature OFF → `409 feature_disabled` on start / download.
+- **Restart**: kill -9 during each kind → after start `interrupted` / `restart`, the subsystem row consistent (scan
+  `failed`, refresh `failed`, report run and digest `failed` by the new sweeps, walk `cancelled`); graceful stop →
+  `interrupted` / `shutdown` (not `cancelled`, not `failed`); a bulk delete of 10 000 stopped mid-way: the committed
+  batches deleted, `progress.done` matches within one flush interval, "Run again" finishes the rest (`gone` for the
+  deleted); export interrupted → no file, no `.part`, panel shows no Download.
+- **Scale**: 100 000-sensor bulk impact as one operation (memory flat, ≤ 1 frame / 500 ms, one UPDATE per flush);
+  20 000-device tree move; 4 000-device config backup run; 3 000 000-row audit export (constant memory, correct
+  row count, Excel opens it); 1 500 000-row assistant export (two sheets); 200 concurrent operations of 20 users; a
+  stalled socket during a burst (coalescing: one waiting `operation.update` per id, one `operations.summary`, a
+  `resync` refetches the panel); `operations_failure_details_max` smaller than the failures (exact count, text says
+  "details of N of M").
+- **Exports**: disk limits (`export_space` at start and mid-file, `.part` removed, message visible), expiry
+  (`410 export_expired`, file gone after the hourly run), `410 export_missing` after deleting the file by hand,
+  orphan cleanup, file modes `0700` / `0600`, DB container cannot read `/run/netmon/exports`, no use of `/tmp`
+  (64 MB tmpfs) with a 500 MB export, the direct path still works below its limit, estimate correct at the limit
+  boundary, config ZIP direct above the limit now sends `X-Netmon-Truncated`.
+- **Secrets**: a test over every kind that `params` ⊆ whitelist and that no response, frame (`hub.listeners`), log
+  line or export name contains seeded secrets (SNMP community, SSH password, webhook URL token, SMTP password) — errors
+  carrying URLs with tokens are redacted.
+- **UI / E2E** (Playwright, en and he, light and dark, 1280 px and 390 px): start a scan, leave the page, badge and
+  ring, finish toast with "Open", no toast on the scan page, panel seen / dismiss / clear across two browsers, history
+  filters and failure details, bulk dialog "Continue in background", export split button and estimate, Settings tab
+  and Account preferences, keyboard only (Esc, focus return, sheet focus trap), screen reader names and the live
+  region, `prefers-reduced-motion`.
+- **Upgrade from a 1.8.1 database**: migrate a 1.8.1 dump with data (`0030` → `0031`), the app starts, empty panel,
+  every old endpoint behaves as before; `downgrade` to `0030` and back up again (idempotent); renumbering check at
+  merge.
+- [ops-sched] Preference OFF: no row for scheduled runs; ON: a scheduled profile scan and a scheduled report run of a
+  profile / report the user saved appear with `origin: "schedule"`; a schedule saved before the upgrade (NULL
+  `configured_by`) records nothing.
+
+### 18.13 Facts verified in the code for this contract
+- A synchronous endpoint finishes when the browser goes away: no middleware cancels the handler (`app.py:237` uses
+  `@app.middleware("http")`; Starlette 1.7.0 `BaseHTTPMiddleware.call_next` does not cancel the app task on
+  disconnect, and no endpoint checks `request.is_disconnected()`); the result is only lost to the user. A reverse
+  proxy timeout is the same. QA confirms behind Caddy.
+- `POST /api/discovery/scans/{id}/cancel` writes **no** audit row (`api/discovery.py:399-408`).
+- The digest record is an `assistant_artifacts` row (kind `digest`, key `digest:<day>`, `status` `running|ok|failed|
+  skipped`, `created_by` = user id; `migrations/versions/0010_*.py:141-158`, `assistant/features/digest.py:219-226`).
+  Neither it nor `report_runs` has a startup sweep today (a restart leaves them `running` forever): added in § 18.3.
+- Report runs store `created_by` as a **user name** (`reports/scheduler.py:316,340`), so the operation (not the run
+  row) carries the owner id.
+- The audit CSV cut at 100 000 rows is invisible in the UI today: the header `X-Netmon-Truncated` is sent
+  (`api/audit.py:78-79`) but `AuditPage.tsx:213` downloads with `<a download>`, which cannot read it. The config ZIP
+  cuts at 2 000 devices with no signal at all (`api/configbackup.py:278,288`) and builds the ZIP in memory
+  (`:303-313`). Both fixed by the estimate + background choice and the new header.
+- On this branch a reconnect and a `resync` refetch every live query except `NOT_LIVE` (`lib/liveResync.ts:8-36`),
+  so the operations queries need no registration (the design document's "add both to the refetch list" is moot).
+- More hard-coded ceilings than the design inventory listed: `BackupRunIn.device_ids` `max_length=5000`
+  (`schemas/phase3.py:97`; this release removes it: the run is already asynchronous, the body limit bounds it),
+  `existing_problems.MAX_NOTIFY = 10000` (now a setting), `ApplyTemplateRequest.remove_sensor_ids` `max_length=1000`
+  (`schemas/__init__.py:972`; kept: a device's own sensors), discovery `MAX_HOSTS = 4096`
+  (`discovery/targets.py:9`) and topology `KEEP_REFRESHES = 20` (`topology/refresh.py:37`) — the last two are not in
+  this release's scope (the topology result link goes to `/topology`, not to one refresh, so it never goes stale).
+- No schedule in the product records who configured it (`discovery_profiles`, `reports` have no owner column;
+  the nightly backup time and the topology interval are global settings): hence the `configured_by` columns.

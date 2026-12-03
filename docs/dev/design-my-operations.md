@@ -1,6 +1,8 @@
 # My operations: design proposal (release after 1.8.1)
 
-Status: **proposal**, nothing implemented. Author: Architect. Code read (read-only) from the `rel-1.8.1`
+Status: **contract written** — the binding contract now lives in [api.md § [ops]](../api.md#ops-my-operations),
+[data-model.md § [ops]](../data-model.md#ops-my-operations) and [architecture.md § 18](../architecture.md#18-my-operations-ops);
+where this proposal differs, those win. Nothing implemented yet. Author: Architect. Code read (read-only) from the `rel-1.8.1`
 worktree (`c8c44a9`) and, for the realtime rework, branch `fix-ws-burst` (`57c86f4`). Paths are relative to the
 repository root. "(unverified)" marks things I did not check in code.
 

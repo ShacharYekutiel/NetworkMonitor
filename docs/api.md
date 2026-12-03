@@ -35,6 +35,8 @@ not to send, per channel; summary; channel last send / last error) are specified
 [§ Notification send log](#notif-log-notification-send-log).
 Items marked **[backup-report]** (release 1.8.0: one report per configuration backup run, alert on the first failed
 backup) are specified in [§ One report per configuration backup run](#backup-report-one-report-per-configuration-backup-run).
+Items marked **[ops]** (My operations: the operations panel, server-side bulk actions, background exports;
+provisional migration `0031`) are specified in [§ My operations](#ops-my-operations).
 
 This file is the contract between the backend (`backend/netmon/schemas`) and the frontend
 (`frontend/src/api/types.ts`). **Field names are exact.** For the table semantics see
@@ -5056,3 +5058,407 @@ identity `snmp_interface` + ifIndex → `exists`) and never changes its impact.
 ### [1.8.1] Not done
 - No bulk marking: the API marks one port per request (the Ports tab has no multi-select). A future bulk endpoint must
   return one combined preview.
+
+
+## [ops] My operations
+
+Release after 1.8.1 ("My operations" / "הפעולות שלי"). Owner decisions and the code inventory:
+[dev/design-my-operations.md](dev/design-my-operations.md) (the decisions at its end are binding; where its body
+differs from this section, **this section wins**). Tables, settings with their reasons, state machine:
+[data-model.md § [ops]](data-model.md#ops-my-operations). Process model, service API, file storage, ownership
+split and test plan: [architecture.md § 18](architecture.md#18-my-operations-ops).
+
+Rows marked **[ops-sched]** belong to the account preference "also show scheduled runs I configured", which the
+owner has not confirmed yet. They are built so that removing them removes nothing else
+(architecture § 18.10 lists exactly what goes).
+
+**What it is.** Every long action a user starts is **one operation** (one row, however many items): a discovery
+scan, a backup of 4 000 devices, a bulk delete of 20 000 sensors, an audit export of 3 million rows. The top-bar
+button "My operations" shows how many of the caller's operations run; its panel lists the running ones with their
+progress and the finished ones with a link to the result. The list lives in the account (server), so it survives a
+refresh and is the same on every computer. No feature toggle: always on (owner decision 1). The audit log is
+unchanged: operations are not audit records, and every action writes exactly the audit rows it wrote before.
+
+**Who sees what.** A user sees **only their own** operations, whatever the role (owner decision). Another user's
+operation id answers **`404 not_found`** on every endpoint, exactly like an id that does not exist, so ids cannot be
+probed. There is no endpoint that lists other users' operations (admins have the audit log). An operation started
+with an API token belongs to the token's user: it appears in that user's panel and the token can read it.
+
+### [ops] Types
+
+```ts
+type OperationState =
+  | "queued"       // accepted, waiting for a slot (exports, the config backup queue)
+  | "running"
+  | "succeeded"    // every item done
+  | "partial"      // finished, some items failed (failures_total > 0) and at least one succeeded
+  | "failed"       // nothing useful was done, or the action failed as a whole
+  | "cancelled"    // the owner cancelled it; what was already done stays done (counters say how much)
+  | "interrupted"; // the server stopped or restarted while it ran; what was done stays done
+
+type OperationKind =                      // the registry: § [ops] Kinds
+  | "discovery.scan" | "topology.refresh" | "config_backup.run" | "ports.refresh"
+  | "report.run" | "report.preview" | "report.resend" | "syslog.cleanup"
+  | "assistant.template_walk" | "assistant.digest" | "assistant.incident_summary"
+  | "discovery.import" | "sensors.bulk_impact" | "sensors.bulk_severity" | "sensors.bulk_event_noise"
+  | "sensors.bulk_delete" | "sensors.create_many" | "event_rules.enable_many" | "tree.move"
+  | "template.apply" | "alert_rule.existing_problems"
+  | "export.audit_csv" | "export.config_zip" | "export.ports_csv" | "export.assistant_table";
+
+type OperationUnit = "hosts" | "devices" | "sensors" | "items" | "rules" | "rows" | "subtrees";
+
+type OperationErrorCode =
+  | "restart"        // interrupted: found unfinished at startup (crash, kill, power loss)
+  | "shutdown"       // interrupted: the server was stopped while it ran
+  | "feature_off"    // the feature the work needs was turned off while it ran
+  | "timeout"        // the subsystem's own time budget (topology refresh budget, assistant export timeout, ...)
+  | "cap_reached"    // an AI cap (incident summaries per incident / per day, digest runs per day)
+  | "target_gone"    // the target (device, rule, scan, group) was deleted before or while it ran
+  | "conflict"       // the state changed under it (tree move: the plan is no longer valid; nothing was applied)
+  | "export_space"   // an export limit was reached (exports_max_total_mb / exports_min_free_mb / file size)
+  | "subsystem"      // the subsystem reported an error; `error` holds its (sanitized) text
+  | "internal";      // unexpected error; details only in the server log
+
+interface OperationTarget {
+  type: "device" | "group" | "discovery_profile" | "discovery_scan" | "report" | "report_run" | "syslog_filter"
+      | "alert_rule" | "incident" | "message";
+  id: number | null;
+  name: string | null;           // snapshot at start: the target may be renamed or deleted later
+}
+
+interface OperationResult {
+  type: "discovery_scan" | "topology" | "config_backups" | "device" | "group" | "report_run" | "syslog_filter"
+      | "template_walk" | "digest" | "incident" | "alert_rule";
+  id: number | null;             // integer ids
+  key: string | null;            // non-integer keys: digest day "2026-12-01"; device tab "ports" / "config" / "sensors"
+  available: boolean;            // false: the result no longer exists or the caller may not open it
+  reason: "gone" | "forbidden" | null;
+}
+
+interface OperationFile {        // export kinds only; null otherwise
+  name: string;                  // the download file name (the same name the direct download uses)
+  media_type: string;
+  size: number | null;           // bytes; null while building
+  state: "building" | "ready" | "expired" | "removed";   // removed: by an admin limit change or a missing file
+  expires_at: string | null;     // ready: when the file is deleted (exports_retention_hours after it was ready)
+}
+
+interface Operation {
+  id: number;
+  kind: OperationKind;
+  origin: "user" | "schedule";   // [ops-sched] "schedule": a scheduled run of something the caller configured
+  params: Record<string, string | number | boolean | null>;   // per-kind whitelist (§ Kinds); never a secret
+  target: OperationTarget | null;
+  state: OperationState;
+  progress: { done: number; total: number | null; unit: OperationUnit | null };  // total null = indeterminate
+  counters: Record<string, number>;   // per-kind keys (§ Kinds), always integers, absent key = 0
+  failures_total: number;        // exact number of failed items, also beyond operations_failure_details_max
+  failures_stored: number;       // how many of them have details (GET …/failures); <= failures_total
+  error_code: OperationErrorCode | null;
+  error: string | null;          // sanitized, <= 1000 chars, often English device text: show with dir="auto"
+  result: OperationResult | null;
+  file: OperationFile | null;
+  cancellable: boolean;          // the kind can be cancelled, it is queued/running, and the caller may cancel it now
+  cancel_requested: boolean;
+  rerun: boolean;                // "Run again" is offered (§ Kinds), it is finished, the caller may start the kind now
+  created_at: string; started_at: string | null; updated_at: string; finished_at: string | null;
+  seen: boolean;                 // finished and marked seen (running: always false)
+  dismissed: boolean;            // hidden from the panel (still in the history until retention)
+}
+
+interface OperationSummary {     // the caller's own operations
+  running: number;               // state running
+  queued: number;                // state queued
+  unseen: number;                // finished, not seen, not dismissed
+  unseen_failed: number;         // of those: failed or interrupted
+  unseen_partial: number;        // of those: partial
+}
+
+interface OperationFailure {
+  seq: number;                   // 1.. in the order they happened
+  item: { type: string | null; id: number | null; name: string };   // e.g. {"type":"sensor","id":7,"name":"Gi1/0/3"}
+  code: string;                  // machine code (the subsystem's error code, e.g. "unknown_template", "batch_failed")
+  message: string | null;        // sanitized, <= 500 chars, dir="auto"
+}
+```
+
+`params`, `counters` and `progress.unit` are defined per kind in the registry below; a key not listed there never
+appears. `result.available` is computed per response with **one** batched query per `result.type` (never per row).
+
+### [ops] Endpoints
+
+All need a login (any role, `viewer` included) and act on the caller's own rows only. API tokens may use every
+endpoint (the kind's own rules below can refuse a token: the assistant kinds need an interactive session, as today).
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/operations` | `view=active\|finished` (default `active`), `page`, `page_size` (1–1000, default 100) | page of `Operation` + `"summary": OperationSummary`. `active` = queued + running, newest first (`id` desc). `finished` = finished and **not dismissed**, by `finished_at` desc, `id` desc |
+| `GET /api/operations/summary` | | `OperationSummary` |
+| `GET /api/operations/history` | `state` csv, `kind` csv, `origin` csv [ops-sched], `from`, `to` (ISO, on `created_at`), `q` (≤ 200 chars: case-insensitive substring of `target.name`), `dismissed=include\|only\|exclude` (default `include`), `page`, `page_size` | page of `Operation`, every own row (also dismissed) newest first (`id` desc). Unknown values / `from` > `to` → `422 validation_error` (`loc ["query", <param>]`) |
+| `GET /api/operations/{id}` | | `Operation` |
+| `GET /api/operations/{id}/failures` | `page`, `page_size` | page of `OperationFailure` by `seq`; `total` = `failures_stored` (the `Operation` says how many more were counted) |
+| `POST /api/operations` | `OperationStart` | **202** `{"operation": Operation, "replayed": boolean}` — starts a kind that runs only as an operation (§ Starting) |
+| `POST /api/operations/{id}/cancel` | — | **202** `Operation` (`cancel_requested: true`, or already `cancelled`). Again on a cancel already requested: 202, nothing more happens |
+| `POST /api/operations/{id}/rerun` | — | **202** `{"operation": Operation}`: a **new** operation with the stored input (§ Run again) |
+| `POST /api/operations/seen` | `{"ids": number[]}` (1–1000) **or** `{"finished_before": ISO}` | `{"summary": OperationSummary}`. Marks the caller's finished operations seen (ids that are running, foreign or unknown are ignored) |
+| `POST /api/operations/dismiss` | `{"ids": number[]}` (1–1000) **or** `{"finished_before": ISO}` ("Clear finished") | `{"summary": OperationSummary, "dismissed": number}`. Only finished rows; running ones are ignored. A dismissed row is also seen |
+| `GET /api/operations/{id}/file` | — | the export file (§ Exports) |
+| `GET /api/operations/limits` | — | `OperationLimits` (below), any role: what the UI needs to offer the right choices |
+| `POST /api/operations/estimate` | `{"kind": export kind, "params": object}` | `ExportEstimate` (§ Exports) |
+
+Seen / dismiss are UI state: not audited, no `updated_at` change. Neither has a bulk ceiling beyond the 1000 ids of
+one request; `finished_before` covers any number in one statement.
+
+```ts
+interface OperationLimits {
+  sync: {                                  // the synchronous endpoints keep these ceilings (settings)
+    sensor_bulk: number;                   // sensor_bulk_sync_max
+    tree_move_devices: number;             // tree_move_sync_max_devices
+    tree_move_groups: number;              // tree_move_sync_max_groups
+    discovery_import: number;              // discovery_import_sync_max_items
+  };
+  exports: {
+    direct_max_rows: { "export.audit_csv": number; "export.assistant_table": number };
+    direct_max_devices: { "export.config_zip": number };
+    retention_hours: number;               // exports_retention_hours
+    usage: { used_mb: number; free_mb: number; max_total_mb: number; min_free_mb: number } | null;  // admins only
+  };
+}
+```
+
+#### [ops] Errors
+
+| Status | `code` | When |
+|---|---|---|
+| 404 | `not_found` | unknown id, **or another user's id** (every `/api/operations/{id}…` endpoint) |
+| 403 | `forbidden` | start / rerun / cancel / file download when the caller's role **now** lacks the kind's permission (§ Kinds), or an API token on a kind that needs a session |
+| 409 | `feature_disabled` | start / rerun / file download of a kind whose feature is OFF (`details: [{"feature": …}]`, as every toggle) |
+| 409 | `operation_finished` | cancel of a finished operation (`details: [{"state": …}]`) |
+| 409 | `not_cancellable` | cancel of a kind that cannot be cancelled, or of a `tree.move` already committing |
+| 409 | `not_rerunnable` | rerun of a kind without "Run again", or of one still running |
+| 409 | `request_id_conflict` | `POST /api/operations`: the caller already used this `request_id` for another kind or other input (existing code, same meaning) |
+| 409 | `operation_not_finished` | file download while the export is queued / running |
+| 409 | `export_space` | an export cannot start: `exports_max_total_mb` used up or less than `exports_min_free_mb` free (`details: [{"limit": "max_total_mb" \| "min_free_mb", "used_mb": n, "free_mb": n, "limit_mb": n}]`) |
+| 410 | `export_expired` | file download after `file.expires_at` (also before the hourly cleanup deleted it) |
+| 410 | `export_missing` | file download when the file is not on disk any more (restored database, deleted by hand) |
+| 422 | `validation_error` | as everywhere; an unknown `kind` → `loc ["body","kind"]`; bad kind input → `loc ["body","params", …]` |
+
+The kind's own errors of its old synchronous endpoint keep their status and code when they are checked at start
+(§ Starting): e.g. `409 scan_running`, `409 rule_disabled`, `409 action_in_progress`, `422 too_many_problems`,
+`400 group_cycle`, `409 cleanup_running`.
+
+### [ops] Kinds
+
+One registry (`netmon/operations/registry.py`) is the single definition; the frontend mirrors it in
+`frontend/src/lib/operations.ts`. **Permission** is checked with the caller's role at the time of the action (start,
+rerun, cancel, download, `result.available`); today every kind needs `admin` except `export.ports_csv` (any role).
+**Session** = an interactive login is needed (API tokens get 403), as the assistant endpoints require today.
+**Own screen** = where the completion toast is not shown (§ UI, architecture § 18.8): a route, or "dialog" (the
+dialog that started it, while it is open).
+
+| Kind | Started by | `params` (whitelist) | `target` | Unit / total | `counters` | `result` → route | Cancel | Run again | Permission / feature | Own screen |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `discovery.scan` | `POST /api/discovery/scans`, `POST /api/discovery/profiles/{id}/run`; [ops-sched] a scheduled profile run | `profile_name` (or null), `hosts` | `discovery_profile` or null | hosts / total hosts | `found`, `new` | `discovery_scan` id → `/discovery/scans/:id` | yes (the scan's cancel) | profile scans only (`POST /api/discovery/profiles/{id}/run`) | admin | `/discovery/scans/:id` |
+| `topology.refresh` | `POST /api/topology/refresh` | — | null | devices / SNMP devices to walk (null until known) | `ok`, `failed`, `links` | `topology` → `/topology` | no | yes | admin | `/topology` |
+| `config_backup.run` | `POST /api/config-backups/run`, `POST /api/devices/{id}/config/backup` | `device_count` | `device` when 1 device, else null | devices / eligible devices | `ok`, `failed`, `skipped` (not eligible) | 1 device: `device` id key `config` → `/devices/:id?tab=config`; else `config_backups` → `/config-backups` | no | yes | admin, `config_backup` | the result route |
+| `ports.refresh` | `POST /api/devices/{id}/ports/refresh` | — | `device` | none (indeterminate) | — | `device` key `ports` → `/devices/:id?tab=ports` | no | yes | admin | the result route |
+| `report.run` | `POST /api/reports/{id}/run`; [ops-sched] a scheduled run | `report_name`, `send`, `period_start`, `period_end` | `report` | none | `deliveries_ok`, `deliveries_failed` | `report_run` id → `/reports/runs/:id` | no | yes (same period and `send`) | admin, `reports` | the result route |
+| `report.preview` | `POST /api/reports/preview` | `period_start`, `period_end` | null | none | — | `report_run` → `/reports/runs/:id` | no | no | admin, `reports` | the result route |
+| `report.resend` | `POST /api/reports/runs/{id}/resend` | `report_name`, `targets` (count) | `report_run` | none | `deliveries_ok`, `deliveries_failed` | `report_run` → `/reports/runs/:id` | no | no | admin, `reports` | the result route |
+| `syslog.cleanup` | `POST /api/syslog-filters/{id}/cleanup` | `rule_name`, `action`, `keep_n`, `until` | `syslog_filter` | rows / `expected` (done may pass it: the bar is clamped, the number is exact) | `deleted` | `syslog_filter` id → `/logs?tab=protection` | **yes (new)**: between batches; rows deleted stay deleted | no | admin, `syslog` | `/logs?tab=protection` |
+| `assistant.template_walk` | `POST /api/assistant/template-drafts/walks` | `device_name`, `subtrees` (count) | `device` | subtrees / subtrees | `varbinds` | `template_walk` id → `/templates?walk=:id` | yes (the walk's cancel) | no | admin + session, `ai_template_drafts` | `/templates?walk=:id` |
+| `assistant.digest` | `POST /api/assistant/digests/{day}/run` | `day`, `send` | null | none | — | `digest` key day → `/assistant/digests/:day` | no | no | admin + session, `ai_syslog_digest` | the result route |
+| `assistant.incident_summary` | `POST /api/incidents/{id}/summarize` | — | `incident` | none | — | `incident` id → `/incidents/:id` | no | no | admin + session, `ai_correlation` | the result route |
+| `discovery.import` | `POST /api/operations` | `scan_id`, `group_name`, `items` (count) | `discovery_scan` | hosts / items | `created`, `failed`, `not_started` | `group` id → `/groups/:id` | yes: items not started are skipped | no | admin | `/discovery/scans/:id`, dialog |
+| `sensors.bulk_impact` | `POST /api/operations` | `impact`, `sensors` (count) | null | sensors / ids | `updated`, `unchanged`, `gone`, `not_started` | null | yes (between batches) | yes | admin | dialog |
+| `sensors.bulk_severity` | `POST /api/operations` | `severity_down`, `severity_warning` (only the keys sent; `null` = cleared), `sensors` | null | sensors / ids | as bulk_impact | null | yes | yes | admin | dialog |
+| `sensors.bulk_event_noise` | `POST /api/operations` | the `event_noise` keys sent (`debounce`, `flap`, `debounce_polls`, `debounce_min_s`), `sensors` | null | sensors / ids | as bulk_impact + `skipped_passive` | null | yes | yes | admin | dialog |
+| `sensors.bulk_delete` | `POST /api/operations` | `sensors` | null | sensors / ids | `deleted`, `gone`, `not_started` | null | yes | yes (deleted ones count as `gone`) | admin | dialog |
+| `sensors.create_many` | `POST /api/operations` | `type`, `sensors` (count) | `device` | sensors / items | `created`, `failed`, `not_started` | `device` key `sensors` → `/devices/:id?tab=sensors` | yes | no | admin | dialog |
+| `event_rules.enable_many` | `POST /api/operations` | `rules` (count), `enabled` | null | rules / ids | `updated`, `unchanged`, `gone` | null | no | no | admin, `traps` or `syslog` | dialog |
+| `tree.move` | `POST /api/operations` | `devices`, `groups` (counts), `target_group_name` | `group` (target) or null (top level) | items / devices + groups | `moved_devices`, `moved_groups`, `skipped` | `group` id → `/groups/:id` (null target: none) | yes until the commit starts | yes | admin | dialog |
+| `template.apply` | `POST /api/operations` | `template_id`, `template_name`, `interfaces` (`important`\|`none`\|`all`\|count), `remove` (count) | `device` | none | `created`, `exists`, `skipped`, `removed`, `kept_important` | `device` key `sensors` → `/devices/:id?tab=sensors` | no | yes | admin | dialog |
+| `alert_rule.existing_problems` | `POST /api/operations` | `rule_name`, `action` (`summary`\|`notify`) | `alert_rule` | none | `messages_sent`, `messages_failed` (summary) / `notifications` (notify) | `alert_rule` id → `/notifications?tab=rules&rule=:id` | no | no | admin | dialog |
+| `export.audit_csv` | `POST /api/operations` | the filter keys sent (`since`, `until`, `actor`, `action`, `entity_type`, `entity_id`, `device_id`, `ip`) | null | rows / matching rows | `rows` | file | yes | yes | admin, `audit` | none |
+| `export.config_zip` | `POST /api/operations` | `group_name` (or null = all) | `group` or null | devices / devices with a stored version | `devices` | file | yes | yes | admin, `config_backup` | none |
+| `export.ports_csv` | `POST /api/operations` | — | `device` | rows / none | `rows` | file | yes | yes | **any role** | none |
+| `export.assistant_table` | `POST /api/operations` | `source` (`data`\|`shown`), `format` (`xlsx`\|`csv`) | `message` | rows / none | `rows`, `capped` (0/1) | file | yes | yes | admin + session, `assistant` | none |
+
+The existing endpoints in "Started by" are **unchanged** apart from one additive field: their 202 / 200 body gains
+`operation_id: number | null` (null only when the operation record could not be written: the work runs anyway, as
+before; architecture § 18.4). Their other frames (`discovery.progress`, `topology.refresh`, `report.run`,
+`config_backup.update`, `ports.updated`, `digest.ready`, …) are unchanged, and every screen keeps using them.
+`PortsRefreshResponse` gains `operation_id`.
+
+### [ops] Starting a kind that runs only as an operation (`POST /api/operations`)
+
+```ts
+interface OperationStart {
+  kind: OperationKind;          // the kinds whose "Started by" is POST /api/operations
+  request_id: string;           // UUID chosen by the client per user action (idempotency)
+  params: object;               // the kind's input, below
+}
+```
+
+| Kind | `params` (input) | Same checks and errors as |
+|---|---|---|
+| `discovery.import` | `ImportRequest` (`group_id`, `items`) + `scan_id`; **no item ceiling** | `POST /api/discovery/scans/{id}/import` |
+| `sensors.bulk_impact` | `BulkImpactIn` | `POST /api/sensors/bulk-impact` |
+| `sensors.bulk_severity` | `BulkSeverityIn` | `POST /api/sensors/bulk-severity` |
+| `sensors.bulk_event_noise` | `BulkEventNoiseIn` | `POST /api/sensors/bulk-event-noise` |
+| `sensors.bulk_delete` | `BulkDeleteIn` | `POST /api/sensors/bulk-delete` |
+| `sensors.create_many` | `{device_id, items: SensorCreate-without-device_id[]}` (1+ items), `type` of every item `snmp_interface` or `snmp_disk` (their configs hold no secret) | `POST /api/sensors` per item |
+| `event_rules.enable_many` | `{rule_ids: number[] (1+), enabled: boolean}` | `PATCH /api/event-rules/{id}` `{enabled}` per item |
+| `tree.move` | `TreeMoveIn` | `POST /api/tree/move` |
+| `template.apply` | `ApplyTemplateRequest` + `device_id` | `POST /api/devices/{id}/apply-template` |
+| `alert_rule.existing_problems` | `{rule_id, action, confirm_flood, expected_messages}`; the top-level `request_id` is the action's `request_id` | `POST /api/alert-rules/{id}/existing-problems` |
+| `export.audit_csv` | the `GET /api/audit/export.csv` query as an object | that endpoint |
+| `export.config_zip` | `{group_id: number \| null}` | `GET /api/config-backups/export.zip` |
+| `export.ports_csv` | `{device_id}` | `GET /api/devices/{id}/ports.csv` |
+| `export.assistant_table` | `{source: "data", message_id, seq, format}` or `{source: "shown", message_id, index, format}` | the two `GET /api/assistant/…` table endpoints |
+
+Rules for every kind here:
+
+- **Checks first, then the operation.** Everything the old endpoint answers with a 4xx **before doing any work**
+  (validation, unknown ids → `422` naming them, unknown template, scan still running, rule disabled, flood
+  confirmation, group cycle, feature, role) is checked in this request and answered the same way (`loc` under
+  `["body","params", …]`); the operation row is created only after the checks pass. So a request that the old
+  endpoint refused never leaves an operation behind.
+- **No item ceiling.** The ids / items lists have no maximum here; the request body limit
+  (`NETMON_MAX_BODY_BYTES`, default 2 MiB ≈ 250 000 ids) is the only bound, and it is a setting.
+- **Idempotency.** `(caller, request_id)` is unique. The same `request_id` again with the same `kind` and `params`
+  → `202` with the existing operation and `replayed: true` (nothing new starts, whatever its state). With another
+  kind or other params → `409 request_id_conflict`. A `request_id` is remembered as long as its operation row
+  (`operations_retention_days`).
+- **Audit.** Exactly the rows the old endpoint writes, with the starting user as the actor (the audit context of
+  the start request, kept for the whole operation): one `sensor.update` / `sensor.delete` / `sensor.create` /
+  `device.move` / `group.move` / `event_rule.update` row per changed item, `discovery.import` once at the end,
+  `config.export` / `assistant.export` once when the file is ready. Cancel, seen, dismiss: no audit row.
+- **Sizes, transactions, partial failure, cancel** per kind: architecture § 18.6.
+
+#### [ops] The synchronous endpoints stay (backward compatibility)
+
+`POST /api/sensors/bulk-impact|bulk-severity|bulk-event-noise|bulk-delete`, `POST /api/tree/move`,
+`POST /api/discovery/scans/{id}/import`, `POST /api/devices/{id}/apply-template`,
+`POST /api/alert-rules/{id}/existing-problems` and the per-item `POST /api/sensors` / `PATCH /api/event-rules/{id}`
+keep their request, response, transactions and errors **unchanged**. Only their former hard-coded ceilings became
+settings (§ [ops] Settings keys), with the old values as defaults, so nothing changes for an API client until an
+admin changes a setting. Above the ceiling they answer as before, `422 validation_error` with the same `loc`
+(`["body","sensor_ids"]`, `["body","device_ids"]`, `["body","group_ids"]`, `["body","items"]`); the `details` entry
+gains `max` (the setting) and `use_kind` (the operation kind that has no ceiling), so a client can switch:
+
+```json
+{"error":{"code":"validation_error","message":"At most 1000 sensors per request; use POST /api/operations (kind sensors.bulk_delete) for more",
+  "details":[{"loc":["body","sensor_ids"],"msg":"at most 1000 items","max":1000,"use_kind":"sensors.bulk_delete"}]}}
+```
+
+The web UI uses the operation kinds for these actions (architecture § 18.8): the dialog shows the live progress and
+the result, and "Continue in background" closes it while the work goes on.
+
+### [ops] Run again (`POST /api/operations/{id}/rerun`)
+
+Offered (`rerun: true`) for the kinds marked "yes", when the operation is finished (any finished state) and the
+caller may start the kind now. It starts a **new** operation from the stored input (never shown in the API; see
+data-model `operations.input`) through the same start path as the original (same checks, same audit rows, same
+errors, e.g. `409 scan_running`). The new operation is independent (its own id, state and counters). Bulk kinds are
+idempotent: items already changed count as `unchanged`, deleted ones as `gone`. `discovery.scan` reruns only a
+profile scan (an ad-hoc scan's credentials are not kept for a rerun).
+
+### [ops] Exports
+
+Owner decision 2c: the exports become **background exports** with a download link in the panel. The direct
+downloads **stay** (the user keeps the choice, owner rule "always give the user all the options"):
+
+| Export | Direct endpoint (unchanged path) | Direct limit (setting) | Above the limit, direct | Background kind |
+|---|---|---|---|---|
+| Audit log CSV | `GET /api/audit/export.csv` | `audit_export_direct_max_rows` (100 000) | the first N rows and `X-Netmon-Truncated: true` (as before) | `export.audit_csv`: every row |
+| Config ZIP | `GET /api/config-backups/export.zip` | `config_export_direct_max_devices` (2 000) | the first N devices and **new** `X-Netmon-Truncated: true` (before: silently cut) | `export.config_zip`: every device |
+| Ports CSV | `GET /api/devices/{id}/ports.csv` | none (one device; it never had a limit) | — | `export.ports_csv` |
+| Assistant tables | `GET /api/assistant/tables/{message_id}/{seq}`, `GET /api/assistant/messages/{message_id}/tables/{index}` | `assistant_export_direct_max_rows` (5 000) | capped and `X-Netmon-Truncated: true` (as before; the chat already shows it) | `export.assistant_table`: up to `exports_assistant_max_rows` (the tool's result is built in memory), `capped` said in the counters and in the file as today |
+
+`POST /api/operations/estimate` tells the UI before it offers the choice:
+
+```ts
+interface ExportEstimate {
+  rows: number | null;       // rows (devices for config_zip) the export would hold now; null = cannot be known before it runs (assistant data tables)
+  direct_max: number | null; // the direct limit; null = no limit
+  direct: boolean;           // the direct download would hold everything (rows !== null && (direct_max === null || rows <= direct_max))
+}
+```
+
+It runs the same checks as the start (permission, feature, filter validation) and at most one bounded count
+(`count(*)` with `LIMIT direct_max + 1`, so a huge table costs no more than the limit).
+
+**Background file.** `GET /api/operations/{id}/file`: owner only (404 otherwise); the kind's permission and feature
+are checked again **now** (a user demoted to viewer since gets `403`); `409 operation_not_finished` while it builds;
+`410 export_expired` / `410 export_missing`. Response `200`, the file streamed from disk (bounded memory), headers
+`Content-Disposition: attachment; filename="<file.name>"` (+ RFC 5987 `filename*` for non-ASCII), `Content-Type:
+<file.media_type>`, `Content-Length`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`. A download is
+not audited (the export was audited when it was made, like the direct path). A file may be downloaded any number of
+times until it expires. The content and file name are exactly what the direct download would give for the same
+input (same columns, BOM, formula guard, masking, redaction, sheet direction), only complete.
+
+### [ops] WebSocket
+
+All three go **only to the owner's sockets** (`Hub.send_to_user`), never broadcast.
+
+| type | data | When |
+|---|---|---|
+| `operation.update` | `{"id": 812, "operation": Operation}` | at start, at every state change (immediately), at `cancel_requested`, and while it runs on progress, at most once per `operations_frame_interval_ms` per operation (the latest values; the last change is always sent within one interval) |
+| `operations.summary` | `{"user_id": 5, "summary": OperationSummary}` | after a start, a state change, seen, dismiss (computed at most once per user per `operations_frame_interval_ms`; the latest wins) |
+| `operation.removed` | `{"ids": number[] \| null, "finished_before": ISO \| null}` | dismiss / "Clear finished": drop those ids, or every finished operation with `finished_at <= finished_before`, from the panel lists (the history keeps them, `dismissed: true`) |
+| `operations.seen` | `{"ids": number[] \| null, "finished_before": ISO \| null}` | seen from any browser of the user: set `seen: true` on those |
+
+- **Coalescing ([ws-burst]).** `COALESCE_KEYS` gains `"operation.update": "id"` and `"operations.summary":
+  "user_id"`. Both carry the whole latest state, so a slow socket keeps one waiting frame per operation and one
+  summary. The top-level `id` / `user_id` exist so the existing `Frame` code works unchanged. `operation.removed`
+  and `operations.seen` are events (never coalesced, never reordered). The summary is its own frame (not a field of
+  `operation.update`) because a progress frame replacing a state-change frame in the outbox would otherwise drop the
+  summary it carried.
+- **Reconnect / `resync`.** The client refetches the operations queries like every live query (they are not in
+  `NOT_LIVE`, `frontend/src/lib/liveResync.ts`). Finishes learned from a refetch show no toast (the dot and the
+  panel show them).
+- Retention deletes send no frame (rows that old are not in any open panel page).
+
+### [ops] Settings keys (`GET/PUT /api/settings`, admin)
+
+Out of range → `422 validation_error`. A change applies at once (the running service, the next request); the old
+hard-coded values are the defaults, so an upgrade changes nothing. Reasons and notes: [data-model.md § [ops]
+Settings keys](data-model.md#ops-settings-keys).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `operations_retention_days` | int 1–3650 | `30` | finished operations (and their failure details) are deleted after this many days; running ones never |
+| `operations_flush_interval_s` | int 1–60 | `2` | live progress is written to the database at this interval (one statement for all operations) |
+| `operations_frame_interval_ms` | int 100–10000 | `500` | fastest progress frame per operation, and fastest summary frame per user |
+| `operations_failure_details_max` | int 0–1000000 | `1000` | failed items stored with their details per operation; the count stays exact |
+| `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds |
+| `sensor_bulk_sync_max` | int 1–100000 | `1000` | ids per request of the four synchronous bulk sensor endpoints (was fixed 1000) |
+| `tree_move_sync_max_devices` | int 1–1000000 | `5000` | devices per `POST /api/tree/move` (was fixed 5000) |
+| `tree_move_sync_max_groups` | int 1–1000000 | `1000` | groups per `POST /api/tree/move` (was fixed 1000) |
+| `discovery_import_sync_max_items` | int 1–100000 | `256` | items per `POST /api/discovery/scans/{id}/import` (was fixed 256) |
+| `discovery_keep_scans` | int 1–100000 | `20` | finished discovery scans kept (was fixed 20); older ones are deleted after each scan |
+| `existing_problems_notify_max` | int 0–1000000 | `10000` | existing problems option "notify" writes at most this many rows, else `422 too_many_problems` (was fixed 10 000); `0` = no limit |
+| `audit_export_direct_max_rows` | int 1000–10000000 | `100000` | rows of the direct audit CSV (was fixed 100 000) |
+| `config_export_direct_max_devices` | int 1–1000000 | `2000` | devices of the direct config ZIP (was fixed 2 000) |
+| `assistant_export_direct_max_rows` | int 100–100000 | `5000` | rows of a direct assistant table file (was fixed 5 000) |
+| `exports_assistant_max_rows` | int 1000–10000000 | `100000` | rows of a background assistant data table |
+| `exports_assistant_timeout_s` | int 10–3600 | `300` | time for re-running the assistant tool of a background data table (direct: 30 s, unchanged) |
+| `exports_retention_hours` | int 1–8760 | `72` | a background export file is deleted this long after it was ready (the operation row stays: "expired") |
+| `exports_max_total_mb` | int 10–10000000 | `5120` | all export files together; an export that would pass it fails (`export_space`) and new ones are refused |
+| `exports_min_free_mb` | int 0–10000000 | `1024` | free disk space below this stops exports the same way; `0` = no check |
+| `exports_concurrency` | int 1–16 | `2` | background exports built at the same time; more wait as `queued` |
+
+### [ops] Account preferences (`PATCH /api/auth/me` `preferences`; [prefs] rules)
+
+| Key | Value | UI default (absent) | Meaning |
+|---|---|---|---|
+| `operations.toast` | `"all"` \| `"failures"` \| `"off"` | `"all"` | completion toast: every completion; only failed / partial / interrupted; none |
+| `operations.toast_own_screen` | boolean | `false` | also show the toast while the operation's own screen (or its dialog) is open |
+| `exports.mode` | `"direct"` \| `"background"` | `"direct"` | the preselected choice of the export buttons (direct when the estimate allows it) |
+| `operations.scheduled` [ops-sched] | boolean | `false` | also record and show scheduled runs of discovery profiles and reports whose schedule I saved last |
+
+### [ops] Audit
+No new audit action. The settings keys are audited as `settings.update`. Operation starts audit what the
+action audited before (above); cancel (panel or old endpoint), seen, dismiss and downloads are not audited (the
+existing cancel endpoints do not audit today either: `POST /api/discovery/scans/{id}/cancel` writes no row).

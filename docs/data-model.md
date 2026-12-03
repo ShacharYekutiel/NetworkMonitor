@@ -40,6 +40,8 @@ Sections marked **[notif-log]** (the notification send log, release 1.8.0) are i
 [§ Notification send log](#notif-log-notification-send-log-release-180), migration `0026`.
 Sections marked **[backup-report]** (one report per configuration backup run, release 1.8.0) are in
 [§ Backup run report](#backup-report-one-report-per-configuration-backup-run-release-180), migration `0027`.
+Sections marked **[ops]** (My operations: `operations`, `operation_failures`, export files) are in
+[§ My operations](#ops-my-operations), migration `0031` (provisional number).
 
 PostgreSQL ≥ 14 holds the data, and TimescaleDB is optional (see [architecture.md §6](architecture.md)). Alembic
 migrations own the schema.
@@ -6412,3 +6414,209 @@ applied by `PUT /api/settings` at once, also to open sockets (`netmon.realtime.h
 | `ws_send_timeout_s` | int 5–600 | `30` | a send to one socket without progress for this long closes it with 1008 (the client reconnects and refetches). Reason: a client that stopped reading must not keep its outbox and a sender task forever; uvicorn's own ping (30 s) catches dead connections, this catches live ones that do not read |
 
 Not stored: the outbox itself (in memory, per socket, lost on restart like the sockets).
+
+
+# [ops] My operations
+
+API: [api.md § [ops]](api.md#ops-my-operations). Process model, service API, files, ownership split, test plan:
+[architecture.md § 18](architecture.md#18-my-operations-ops). Code: `netmon/operations/` (service, registry,
+sanitizer, export files), `netmon/api/operations.py`. Rows marked **[ops-sched]** are the droppable "scheduled runs
+I configured" option (architecture § 18.10).
+
+## [ops] `operations` (migration `0031`, provisional)
+
+One row per user action, however many items it covers. A plain table in both database modes (small; never a
+hypertable).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | bigint GENERATED ALWAYS AS IDENTITY PK | |
+| `user_id` | integer NOT NULL, FK `users(id)` ON DELETE CASCADE | the owner: who started it ([ops-sched] or whose schedule it is). A deleted user's operations go with the user; their export files are removed by the orphan sweep |
+| `kind` | text NOT NULL | registry key (api.md § Kinds); no CHECK, so a kind can be added without a migration; the service refuses unknown kinds |
+| `origin` | text NOT NULL DEFAULT `'user'`, CHECK `origin IN ('user','schedule')` | [ops-sched] |
+| `request_id` | uuid NULL | `POST /api/operations` idempotency key; NULL for the kinds started by their own endpoints |
+| `params` | jsonb NOT NULL DEFAULT `'{}'` | **returned by the API**: only the kind's whitelisted keys (api.md § Kinds), scalars only, strings ≤ 200 chars. The service drops any other key before the insert (whitelist, not a blacklist) |
+| `input` | jsonb NULL | **never returned by the API, never in a frame or log**: what "Run again" and the background handler need (ids, items, filter, profile id). Checked at start: no secret can be in it (only the kinds' validated request models, whose fields hold ids, names, levels, filters; `sensors.create_many` only allows `snmp_interface` / `snmp_disk`, whose configs hold no secret). Bounded by the request body limit |
+| `target_type`, `target_id`, `target_name` | text NULL, bigint NULL, text NULL (≤ 200) | name snapshot at start |
+| `state` | text NOT NULL, CHECK `state IN ('queued','running','succeeded','partial','failed','cancelled','interrupted')` | state machine below |
+| `progress_done` | bigint NOT NULL DEFAULT 0 | |
+| `progress_total` | bigint NULL | NULL = indeterminate |
+| `counters` | jsonb NOT NULL DEFAULT `'{}'` | kind's keys → non-negative integers |
+| `failures_total` | bigint NOT NULL DEFAULT 0 | exact |
+| `failures_stored` | integer NOT NULL DEFAULT 0 | rows in `operation_failures` (≤ `operations_failure_details_max` at the time) |
+| `error_code` | text NULL | api.md `OperationErrorCode`; CHECK on the listed values |
+| `error` | text NULL | sanitized (architecture § 18.9), ≤ 1000 chars |
+| `result_type`, `result_id`, `result_key` | text NULL, bigint NULL, text NULL (≤ 64) | the UI builds the route; a stored type, never a URL |
+| `file_name` | text NULL (≤ 255) | export download name |
+| `file_path` | text NULL | relative to `${NETMON_DATA_DIR}/exports/`, server-made (`<id>.<ext>`), never user input; never returned |
+| `file_media_type` | text NULL | |
+| `file_size` | bigint NULL | bytes, set when ready |
+| `file_state` | text NULL, CHECK `file_state IN ('building','ready','expired','removed')` | NULL for non-export kinds |
+| `file_expires_at` | timestamptz NULL | ready time + `exports_retention_hours` |
+| `cancel_requested_at` | timestamptz NULL | |
+| `created_at` | timestamptz NOT NULL DEFAULT now() | |
+| `started_at` | timestamptz NULL | queued → running |
+| `updated_at` | timestamptz NOT NULL DEFAULT now() | last progress / state write (not seen / dismiss) |
+| `finished_at` | timestamptz NULL | NULL exactly while `state IN ('queued','running')` (CHECK `(finished_at IS NULL) = (state IN ('queued','running'))`) |
+| `seen_at` | timestamptz NULL | only set when finished |
+| `dismissed_at` | timestamptz NULL | only set when finished; also sets `seen_at` |
+
+Indexes (all `IF NOT EXISTS`):
+
+| Name | Definition | Used by |
+|---|---|---|
+| `ix_operations_user_active` | `(user_id, id DESC) WHERE finished_at IS NULL` | panel "running", summary counts, startup sweep |
+| `ix_operations_user_finished` | `(user_id, finished_at DESC, id DESC) WHERE finished_at IS NOT NULL` | panel "finished", seen / dismiss by `finished_before` |
+| `ix_operations_unseen` | `(user_id) WHERE finished_at IS NOT NULL AND seen_at IS NULL AND dismissed_at IS NULL` | summary (`unseen*` counts) |
+| `ix_operations_user_id` | `(user_id, id DESC)` | history page |
+| `ix_operations_finished` | `(finished_at) WHERE finished_at IS NOT NULL` | retention |
+| `ix_operations_file_expiry` | `(file_expires_at) WHERE file_state = 'ready'` | export expiry |
+| `ux_operations_request` | UNIQUE `(user_id, request_id) WHERE request_id IS NOT NULL` | idempotency |
+
+## [ops] `operation_failures` (migration `0031`)
+
+Per-item failure details, so one operation over 50 000 items stays one small `operations` row and the details page.
+
+| Column | Type | Notes |
+|---|---|---|
+| `operation_id` | bigint NOT NULL, FK `operations(id)` ON DELETE CASCADE | |
+| `seq` | integer NOT NULL | 1.. per operation; PK `(operation_id, seq)` |
+| `item_type` | text NULL | `sensor`, `device`, `host`, `rule`, `group`, … |
+| `item_id` | bigint NULL | |
+| `item_name` | text NOT NULL (≤ 200) | name / address snapshot |
+| `code` | text NOT NULL (≤ 64) | machine code |
+| `message` | text NULL (≤ 500) | sanitized |
+
+Written in batches by the flush loop (one multi-row INSERT per flush). Only the first `operations_failure_details_max`
+failures of an operation are stored; `failures_total` keeps counting.
+
+## [ops] [ops-sched] Who configured a schedule (migration `0031`)
+
+| Table | Column | Notes |
+|---|---|---|
+| `discovery_profiles` | `configured_by integer NULL` FK `users(id)` ON DELETE SET NULL | set by `POST /api/discovery/profiles` and by every `PATCH` that sends `schedule_enabled` or `schedule_every_hours`, to the caller |
+| `reports` | `configured_by integer NULL` FK `users(id)` ON DELETE SET NULL | set by `POST /api/reports` and every `PATCH` that sends `schedule`, `weekday`, `month_day`, `send_time` or `enabled` |
+
+NULL after the upgrade (there is no reliable source: the audit log can be OFF) until the schedule is saved again; such
+runs are recorded for nobody. Not returned by the API (internal), not audited separately (the profile / report
+update is audited as today).
+
+## [ops] State machine
+
+```
+            start(state="queued")          start(state="running")
+                 │                                 │
+                 ▼          running()              ▼
+             queued ─────────────────────────► running ──┬──► succeeded
+                 │                                 │      ├──► partial      (failures_total > 0 and something done)
+                 │ cancel / feature off / stop     │      ├──► failed
+                 ▼                                 │      ├──► cancelled    (cancel requested by the owner)
+     cancelled | failed | interrupted              │      └──► interrupted  (stop / restart)
+                                                   ▼
+                                     cancel_requested_at set (state stays running until the work stops)
+```
+
+- Allowed: `queued → running | cancelled | failed | interrupted`; `running → succeeded | partial | failed |
+  cancelled | interrupted`. Terminal states never change again (the service ignores a second `finish`, with a
+  WARNING log); `seen_at` / `dismissed_at` / `file_state` (`ready → expired | removed`) are the only later writes.
+- `partial` vs `failed`: a kind that finishes with `failures_total > 0` is `partial` when at least one item
+  succeeded (`progress_done - failures_total > 0`, or a kind counter says so), else `failed`. A whole-action
+  failure (exception, timeout, budget) is `failed` with an `error_code`, whatever was done before; the counters
+  still say what was done.
+- `cancelled` only follows a cancel request; a subsystem that stops for another reason reports `failed` (with
+  `feature_off`, `timeout`, …) or `interrupted`.
+- While the service is stopping, a `finish("cancelled" | "failed")` of an operation without `cancel_requested_at`
+  is stored as `interrupted` / `shutdown` (graceful stop cancels the discovery scan and the topology refresh
+  internally: `discovery/runner.py:317-324`, `topology/refresh.py:201-202`; that must not read as "you cancelled
+  it" or "it failed").
+
+## [ops] What the service writes when
+
+| Event | Write | Frame |
+|---|---|---|
+| `start` | INSERT (one statement, own transaction), awaited | `operation.update`, `operations.summary` |
+| `running()`, `cancel` requested | UPDATE at once (the flush loop is woken) | `operation.update` at once (+ summary on state change) |
+| `progress` / `fail_item` | memory only; the flush loop writes every dirty operation in **one** `UPDATE … FROM (VALUES …)` and the new failures in **one** INSERT every `operations_flush_interval_s` | throttled `operation.update` |
+| `finish` | UPDATE (+ pending failures) awaited, 3 attempts (0.5 s, 1 s, 1.5 s apart, as `topology/refresh.py:210-218`); still failing: kept in memory and retried by every flush; a crash before it lands leaves the row unfinished → `interrupted` at the next start | `operation.update`, `operations.summary` at once |
+| seen / dismiss | one UPDATE … WHERE user_id AND (ids \| finished_at <= ts) | `operations.seen` / `operation.removed`, summary |
+| startup sweep | `UPDATE operations SET state='interrupted', error_code='restart', finished_at=now(), file_state=CASE WHEN file_state='building' THEN NULL ELSE file_state END WHERE finished_at IS NULL` | none (no socket yet) |
+| retention (hourly, `services/retention.py`) | `DELETE … WHERE finished_at < now() - operations_retention_days` in batches of 5 000 (failures cascade; files of deleted rows removed); expiry: `file_state='ready' AND file_expires_at < now()` → file deleted, `file_state='expired'` | none |
+
+A crash loses at most the progress of the last `operations_flush_interval_s` and the failure details collected in it
+(`failures_total` of an `interrupted` row may then be lower than what happened; the subsystem's own rows and the
+audit log are complete).
+
+## [ops] Settings keys
+
+Rows of `settings`, code defaults until saved (no migration). Validated by `OperationsSettingsMixin`
+(`netmon/schemas/operations.py`), read by `rt.operations` at start and after every `PUT /api/settings`.
+
+| Key | Type | Default | Notes and reason |
+|---|---|---|---|
+| `operations_retention_days` | int 1–3650 | `30` | owner decision 7. Finished operations and their failure details are deleted after this; running ones never. 30 matches `notification_log_retention_days`. Below 1 the panel could lose a result before the user saw it |
+| `operations_flush_interval_s` | int 1–60 | `2` | how much live progress a crash can lose, against one batched UPDATE per interval whatever the item rate (discovery already writes its counters every 1 s). Above 60 a restarted server would show stale progress for minutes |
+| `operations_frame_interval_ms` | int 100–10000 | `500` | WebSocket cost per running operation (one frame per interval per owner socket at most) against how live the bar looks. Below 100 ms a 200-operation burst would make thousands of frames per second |
+| `operations_failure_details_max` | int 0–1000000 | `1000` | per-item failure text kept per operation (≈ 300 bytes each: 1 000 ≈ 300 KB). The count is always exact and the UI says "details of 1 000 of 4 210 failures"; nothing is dropped silently. `0` = counts only |
+| `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds and `sensors.create_many`: 1 000 is what the synchronous endpoints have run in one transaction since 1.3 (proven lock time and audit volume); smaller = shorter row locks against the poller, more commits |
+| `sensor_bulk_sync_max` | int 1–100000 | `1000` | the former fixed `max_length=1000` (`schemas/__init__.py:381-398`, `schemas/noise.py:75`): one transaction inside one HTTP request must end before proxy timeouts (Caddy / browsers ≈ 60–300 s). The operation kinds have no ceiling |
+| `tree_move_sync_max_devices` | int 1–1000000 | `5000` | the former `max_length=5000` (`schemas/__init__.py:205`): same reason (one request, one transaction, advisory lock 727004 held for its length) |
+| `tree_move_sync_max_groups` | int 1–1000000 | `1000` | the former `max_length=1000` (`schemas/__init__.py:206`) |
+| `discovery_import_sync_max_items` | int 1–100000 | `256` | the former `max_length=256` (`schemas/__init__.py:954`): the synchronous import also stops at `NETMON_IMPORT_BUDGET_S` (90 s, `discovery/importer.py:28`) and reports the rest as "retry"; more items in one request only produce more retries. The `discovery.import` kind has no ceiling and no overall budget |
+| `discovery_keep_scans` | int 1–100000 | `20` | the former `KEEP_SCANS = 20` (`discovery/runner.py:36,714`). Each scan keeps its results (one row per host found), so more scans = more rows. With the default, "Open result" of an older scan in the panel shows "Result no longer kept" (`result.available: false`) |
+| `existing_problems_notify_max` | int 0–1000000 | `10000` | the former `MAX_NOTIFY` (`services/existing_problems.py:46`): a protection against flooding the channels by mistake (on by default, `0` = off). Applies to the old endpoint and to the kind alike |
+| `audit_export_direct_max_rows` | int 1000–10000000 | `100000` | the former `EXPORT_MAX_ROWS` (`services/audit.py:42`): the direct CSV streams, but through one request; above it the UI offers only the background export (the estimate says so), the API client gets `X-Netmon-Truncated` as before |
+| `config_export_direct_max_devices` | int 1–1000000 | `2000` | the former `EXPORT_MAX_DEVICES` (`api/configbackup.py:43`): the direct ZIP is built **in memory** (`api/configbackup.py:303-313`), so memory grows with it (≈ 2 000 × config size). The background kind streams to disk |
+| `assistant_export_direct_max_rows` | int 100–100000 | `5000` | the former `tables.EXPORT_MAX_ROWS` (`assistant/tables.py:30`): the tool result and the XLSX are built in memory within the 30 s `EXPORT_TIMEOUT_S` |
+| `exports_assistant_max_rows` | int 1000–10000000 | `100000` | the background data table re-runs the tool with this row limit; the tool builds its result in memory (≈ 1 KB per row: 100 MB at the default), so it stays bounded; a capped file says "capped" exactly as today |
+| `exports_assistant_timeout_s` | int 10–3600 | `300` | the tool re-run of a background data table; the direct path keeps 30 s |
+| `exports_retention_hours` | int 1–8760 | `72` | export files are copies of data (configs may contain unmasked lines when masking is OFF): they should not stay on disk longer than needed. 72 h covers a weekend. The operation row stays (file "expired") |
+| `exports_max_total_mb` | int 10–10000000 | `5120` | disk protection for the data directory (it also holds `secret.key`, templates, the setup token: a full disk breaks the server). Visible: the export fails with `export_space`, new ones answer `409 export_space`, the Settings card shows the use |
+| `exports_min_free_mb` | int 0–10000000 | `1024` | same protection by free space on the volume (`shutil.disk_usage`), checked at start and every 16 MB written; `0` = off |
+| `exports_concurrency` | int 1–16 | `2` | background exports read large tables; two at a time keep the database responsive for the poller; the rest wait `queued` (visible in the panel) |
+
+Not a setting on purpose: the discovery import concurrency (8, `discovery/importer.py:27`) and the per-device apply
+budget (120 s, `:29`) stay as they are (rates, not ceilings); the request body limit `NETMON_MAX_BODY_BYTES` stays
+the bound of an id list (already a setting).
+
+## [ops] Account preferences (`users.preferences`)
+
+Whitelist entries in `netmon/services/preferences.py` (`PREFERENCES`), mirrored in `frontend/src/lib/prefs.ts`
+`ACCOUNT_ONLY_PREF_KEYS` (born in the account: nothing to adopt from the browser).
+
+| Key | Checker | UI default |
+|---|---|---|
+| `operations.toast` | `_enum("all", "failures", "off")` | `all` |
+| `operations.toast_own_screen` | `_bool` | `false` |
+| `exports.mode` | `_enum("direct", "background")` | `direct` |
+| `operations.scheduled` [ops-sched] | `_bool` | `false` |
+
+`operations.scheduled` is read by the server (the only one of these): at the start of a scheduled discovery profile
+run or scheduled report run, from `configured_by`'s row (`preferences.clean`), once per run.
+
+## [ops] Export files
+
+`${NETMON_DATA_DIR}/exports/` (Docker `/data/exports`, Linux `/var/lib/netmon/exports`, Windows
+`%ProgramData%\NetworkMonitor\exports`). Created by the service at start (mode `0700`; files `0600`, created with
+`os.open(..., 0o600)` like `secret.key`; Windows: the data directory's ACL, which the installer restricts). Names
+`<operation id>.<ext>`, written as `<id>.<ext>.part` and renamed when complete. The rows hold the truth: a file
+without a `ready` / `building` row, and every `.part` at startup, is deleted (startup and every retention run).
+Not backed up (`deploy/production/ops/backup.sh` excludes `./exports` like `./run`).
+
+## [ops] Migration `0031` (provisional number)
+
+File `backend/netmon/migrations/versions/0031_operations.py`, `revision = "0031"`, `down_revision = "0030"`.
+**Provisional:** the infra line also holds a provisional `0031`; whichever merges second is renumbered at merge time
+(file name, `revision`, `down_revision`, and this paragraph). The id is the only place the number appears in the
+file; nothing else (tests, code) refers to it.
+
+`upgrade()` (idempotent; plain SQL, the same in both database modes):
+1. `CREATE TABLE IF NOT EXISTS operations (…)` with the CHECKs, then every index above with `IF NOT EXISTS`.
+2. `CREATE TABLE IF NOT EXISTS operation_failures (…)`.
+3. [ops-sched] a separate statement list `SCHEDULED_UPGRADE`: `ALTER TABLE discovery_profiles ADD COLUMN IF NOT
+   EXISTS configured_by …`, the same for `reports`.
+
+`downgrade()`: [ops-sched] `SCHEDULED_DOWNGRADE` (drop the two columns), then `DROP TABLE IF EXISTS
+operation_failures`, `DROP TABLE IF EXISTS operations`. The export directory is left on disk (1.8.1 never reads it;
+the operator may delete it).
+
+Upgrade from 1.8.1: no data to convert; operations start empty. Nothing that ran before the upgrade appears.
