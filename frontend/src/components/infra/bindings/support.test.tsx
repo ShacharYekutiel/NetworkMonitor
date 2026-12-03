@@ -167,7 +167,7 @@ describe('[infra-S1] S1-F7 Templates page phase list', () => {
     expect(container.innerHTML).toBe('');
   });
 
-  it('Hebrew at phone width: a list, ranges isolated left-to-right', async () => {
+  it('Hebrew at phone width: a list, ranges isolated as LTR text', async () => {
     stubViewport(390);
     await i18n.changeLanguage('he');
     render(<SupportPhasesTable ranges={ranges} note={null} />);
