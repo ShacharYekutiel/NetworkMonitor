@@ -26,6 +26,7 @@ import {
   RadarIcon,
   ReportIcon,
   SearchIcon,
+  ServerStackIcon,
   SparkIcon,
   UsersIcon,
   WrenchIcon,
@@ -39,6 +40,7 @@ type IconC = ComponentType<{ size?: number; strokeWidth?: number; className?: st
 const ICONS: Record<MenuIconKey, IconC> = {
   home: DashboardIcon,
   dashboards: ColumnsIcon,
+  vms: ServerStackIcon, // [infra-S1]
   assistant: SparkIcon,
   events: ClockIcon,
   deviceIncidents: IncidentIcon,
@@ -90,7 +92,8 @@ export function MenuPanel({
   const { pathname } = useLocation();
   const counts = useSensorCounts();
   const dashboards = useInfraFeature('dashboards').on;
-  const sections = menuSections({ isAdmin, features, dashboards });
+  const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
+  const sections = menuSections({ isAdmin, features, dashboards, vms });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);
   const visible = pinned || open;

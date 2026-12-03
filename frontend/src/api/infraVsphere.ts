@@ -1,0 +1,197 @@
+// [infra-S1] VMware vCenter / ESXi: the types and endpoints the VM list uses (docs/api.md
+// § [infra-S1] Types / Endpoints). Paths and fields as the contract; nothing invented.
+import { api } from './client';
+import type { L10n } from './dashboards';
+import type { CollectionState, VersionStatus } from './infra';
+
+export const VSPHERE_CONDITIONS = [
+  'power_off_unexpected',
+  'snapshot_age',
+  'tools_not_running',
+  'heartbeat_lost',
+  'guest_disk_full',
+] as const;
+export type VsphereCondition = (typeof VSPHERE_CONDITIONS)[number];
+
+export const VM_POWER = ['on', 'off', 'suspended'] as const;
+export type VmPower = (typeof VM_POWER)[number];
+
+export type ObjectStatus = 'up' | 'warning' | 'down';
+export const OBJECT_STATUSES: readonly ObjectStatus[] = ['up', 'warning', 'down'];
+
+export type InfraObjectType =
+  'vm' | 'host' | 'cluster' | 'datastore' | 'datacenter' | 'folder' | 'resource_pool';
+
+export type ObjectCondition = {
+  state: 'warning' | 'down';
+  since: string;
+  detail: string;
+  detail_l10n: L10n | null;
+};
+
+export type InfraObject = {
+  id: number;
+  binding_id: number;
+  source_device_id: number;
+  source_name: string;
+  type: InfraObjectType;
+  ref: string;
+  name: string;
+  /** data-model § `infra_objects` "Attributes per type" */
+  attributes: Record<string, string | number | boolean | null>;
+  host: { ref: string; name: string; device_id: number | null } | null;
+  cluster: { ref: string; name: string } | null;
+  conditions: Record<string, ObjectCondition>;
+  status: ObjectStatus;
+  device: { id: number; name: string } | null;
+  first_seen: string;
+  last_seen: string;
+  deleted_at: string | null;
+};
+
+export type ObjectPage = {
+  items: InfraObject[];
+  total: number;
+  capped: boolean;
+  next_cursor: string | null;
+  facets: {
+    power: Record<string, number>;
+    condition: Record<string, number>;
+    promoted: number;
+  } | null;
+  stale: boolean;
+};
+
+/** The `sort` values of `GET /api/infra/objects`. */
+export const OBJECT_SORTS = [
+  'name',
+  'power',
+  'host',
+  'cluster',
+  'guest_os',
+  'ip',
+  'cpu_mhz',
+  'mem_mb_used',
+  'snapshot_oldest_age_d',
+  'snapshot_count',
+  'status',
+  'first_seen',
+  'deleted_at',
+] as const;
+export type ObjectSort = (typeof OBJECT_SORTS)[number];
+export type SortDir = 'asc' | 'desc';
+
+/** Query of `GET /api/infra/objects` (api.md § [infra-S1] "the VM list"). */
+export type ObjectQuery = {
+  type?: 'vm' | 'host' | 'cluster' | 'datastore';
+  binding_id?: number;
+  source_device_id?: number;
+  q?: string;
+  /** comma list */
+  power?: string;
+  host?: string;
+  cluster?: string;
+  folder?: string;
+  tag?: string;
+  condition?: string;
+  status?: ObjectStatus;
+  promoted?: 'true' | 'false';
+  include_removed?: 'true' | 'false' | 'only';
+  sort?: ObjectSort;
+  dir?: SortDir;
+  cursor?: string;
+  limit?: number;
+  facets?: 'true';
+};
+
+export type PrivilegeReport = {
+  state: 'not_checked' | 'read_only' | 'excess' | 'unknown';
+  method: 'has_privilege_on_entities' | 'fetch_user_privileges' | 'none' | null;
+  excess: { privilege: string; entities: string[]; more: number }[];
+  digest: string | null;
+  checked_at: string | null;
+  blocking: boolean;
+  message_l10n: L10n;
+};
+
+export type VsphereSource = {
+  binding_id: number;
+  device_id: number;
+  device_name: string;
+  api_type: 'VirtualCenter' | 'HostAgent' | null;
+  version: string | null;
+  build: string | null;
+  version_status: VersionStatus | null;
+  privileges: PrivilegeReport;
+  risk: {
+    accepted: boolean;
+    accepted_at: string | null;
+    accepted_by: string | null;
+    digest: string | null;
+    current: boolean;
+  };
+  hosts: {
+    confirmed: boolean;
+    group_id: number | null;
+    group_name: string | null;
+    auto_add: boolean;
+    devices: number;
+    not_added_limit: number;
+    needs_decision: number;
+    removed_with_device: number;
+    cap: number;
+  };
+  counts: {
+    vm: number;
+    host: number;
+    cluster: number;
+    datastore: number;
+    removed_vm: number;
+    promoted_vm: number;
+  };
+  promote_cap: number;
+  stale: boolean;
+  last_update_at: string | null;
+  /** the (device, "vsphere") state, [infra-F0] shape; [infra-S1] adds the state `blocked` */
+  collection: Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' };
+};
+
+export type PromoteRequest = {
+  object_ids: number[];
+  group_id: number;
+  templates: string[];
+  add_ping: boolean;
+  link?: Record<string, number>;
+  dry_run: boolean;
+};
+export type PromoteResult = {
+  created: {
+    object_id: number;
+    device_id: number | null;
+    name: string;
+    templates: { id: string; ok: boolean; message: string | null }[];
+  }[];
+  linked: { object_id: number; device_id: number }[];
+  skipped: {
+    object_id: number;
+    reason: 'already_device' | 'vm_template' | 'removed' | 'not_found' | 'not_promotable';
+  }[];
+  count_after: number;
+  cap: number;
+};
+
+/** `POST /api/infra/objects/promote` takes 1–100 objects (api.md `PromoteRequest`). */
+export const PROMOTE_MAX = 100;
+
+export const qkVsphere = {
+  all: ['infra', 'vsphere'] as const,
+  sources: ['infra', 'vsphere', 'sources'] as const,
+  objects: (q: ObjectQuery) => ['infra', 'vsphere', 'objects', q] as const,
+};
+
+export const vsphereApi = {
+  sources: () => api.get<{ items: VsphereSource[] }>('/infra/vsphere'),
+  objects: (q: ObjectQuery) => api.get<ObjectPage>('/infra/objects', q),
+  object: (id: number) => api.get<InfraObject>(`/infra/objects/${id}`),
+  promote: (body: PromoteRequest) => api.post<PromoteResult>('/infra/objects/promote', body),
+};

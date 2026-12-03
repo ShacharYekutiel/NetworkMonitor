@@ -17,6 +17,7 @@ export type MenuIconKey =
   | 'backups'
   | 'discovery'
   | 'templates'
+  | 'vms'
   | 'maintenance'
   | 'reports'
   | 'notifications'
@@ -42,10 +43,12 @@ type Ctx = {
   features: Partial<Features>;
   /** [dash-D1] the `dashboards` toggle (an infra-line feature, not in FEATURE_NAMES) */
   dashboards?: boolean;
+  /** [infra-S1] the `infra_virtualization` toggle: the VM list */
+  vms?: boolean;
 };
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
-export function menuSections({ isAdmin, features: f, dashboards }: Ctx): MenuSection[] {
+export function menuSections({ isAdmin, features: f, dashboards, vms }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
     {
@@ -102,6 +105,7 @@ export function menuSections({ isAdmin, features: f, dashboards }: Ctx): MenuSec
           icon: 'discovery',
         },
         { key: 'templates', to: '/templates', label: 'nav.templates', icon: 'templates' },
+        on(vms) && { key: 'vms', to: '/infra/vms', label: 'infra.s1.menu', icon: 'vms' }, // [infra-S1]
       ],
     },
     {
