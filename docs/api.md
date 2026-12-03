@@ -5185,7 +5185,9 @@ Admin management (`/api/kiosk-screens*`, unchanged paths). `KioskScreen` gains:
 - `POST` / `PATCH /api/kiosk-screens/{id}` accept `dashboards: [{dashboard_id, dwell_s?}]` (replaces the list; ≤
   `kiosk_rotation_max`; each id visible to the acting admin — any team dashboard, shared, the Overview, his own
   personal ones; else `422`) and `rotation_s`. While `dashboards` is OFF these two keys → `409 feature_disabled`
-  (other fields as today). Audit `kiosk_screen.update` with change keys `dashboards` (names) and `rotation_s`.
+  (other fields as today). Audit `kiosk_screen.update` with change keys `dashboards` (names) and `rotation_s`;
+  `kiosk_screen.create` adds `dashboards` (names), `rotation_s` and `display` to its values only when any of them was
+  sent (a create without them records exactly the keys it did before).
   **[dash-D1] 2026-12-03:** `display` (`"fit"` \| `"scroll"`, default `"fit"`) is accepted the same way (feature OFF →
   `409 feature_disabled`; another value → `422`); audit change key `display`.
 - **Kiosk principal.** A kiosk has no user: every widget is computed with the screen as principal — only objects
@@ -5274,7 +5276,7 @@ API tokens: allowed on `/api/dashboards*` with the effective role (2b-3 rules). 
 (`shared_all` [old, new]), `dashboard.update` (`team_can_edit`, `owner` only — ordinary saves are not audited:
 revisions keep them), `dashboard.restore` (`revision`), `dashboard.import` (file name, counts of matched /
 unresolved refs), `dashboard.transfer` (from user / team, to user / team), `kiosk_screen.update` (`dashboards`,
-`rotation_s`). Entity = `dashboard` with id and name.
+`rotation_s`, `display`; the same keys on `kiosk_screen.create` when sent). Entity = `dashboard` with id and name.
 
 ### [dash-D1] WebSocket — **shared contract** (`/ws`, used by every network page)
 

@@ -171,6 +171,20 @@ def _audit_values(r: dict[str, Any]) -> dict[str, Any]:
     return {k: r.get(k) for k in keys}
 
 
+async def _create_audit_values(
+    session: Any, sid: int, values: dict[str, Any], body: Any
+) -> dict[str, Any]:
+    """[dash-D1] The create entry carries `display` / `rotation_s` / `dashboards` (names, as on
+    update) when they were sent (feature ON only, see `_rotation_in`); without them the entry is
+    exactly as before."""
+    out = _audit_values(values)
+    if {"dashboards", "rotation_s", "display"} & body.model_fields_set:
+        out["display"] = values["display"]
+        out["rotation_s"] = values["rotation_s"]
+        out["dashboards"] = await _rotation_names(session, sid)
+    return out
+
+
 async def _check_group(session: DB, gid: int | None) -> None:
     if gid is None:
         return
@@ -300,7 +314,7 @@ async def create_screen(body: ScreenIn, admin: Admin, rt: RT, session: DB, ctx: 
         ctx,
         "kiosk_screen.create",
         audit.entity("kiosk_screen", sid, values["name"]),
-        audit.created(_audit_values(values)),
+        audit.created(await _create_audit_values(session, sid, values, body)),
     )
     await session.commit()
     rt.config_changed("kiosk_screen", sid, "created")

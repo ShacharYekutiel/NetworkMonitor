@@ -324,6 +324,35 @@ async def test_display_change_audit(rt: Runtime, app: Any, on: httpx.AsyncClient
         assert "token_hash" not in row["c"], row["action"]
 
 
+async def test_create_audit_carries_display_and_rotation(
+    rt: Runtime, app: Any, on: httpx.AsyncClient
+) -> None:
+    """[dash-D1] `kiosk_screen.create` records `display` / `rotation_s` / `dashboards` (names) when
+    they were sent; a screen created without them records exactly the keys it did before."""
+    admin = on
+    await rt.features.apply({"audit": True})
+    d = await _create(admin, "Rotated")
+    with_rot = await make_screen(
+        admin,
+        name="Created wall",
+        dashboards=[{"dashboard_id": d["id"]}],
+        rotation_s=45,
+        display="scroll",
+    )
+    plain = await make_screen(admin, name="Plain wall")
+    res = await admin.get("/api/audit", params={"action": "kiosk_screen.create"})
+    assert res.status_code == 200, res.text
+    by_id = {i["entity_id"]: i for i in res.json()["items"]}
+    ch = by_id[with_rot["item"]["id"]]["changes"]
+    assert ch["display"] == [None, "scroll"]
+    assert ch["rotation_s"] == [None, 45]
+    assert ch["dashboards"] == [None, ["Rotated"]]
+    plain_keys = set(by_id[plain["item"]["id"]]["changes"])
+    assert not {"display", "rotation_s", "dashboards"} & plain_keys
+    for item in (by_id[with_rot["item"]["id"]], by_id[plain["item"]["id"]]):
+        assert with_rot["token"] not in str(item) and "token_hash" not in str(item)
+
+
 class _FakeWs:
     def __init__(self) -> None:
         self.sent: list[str] = []
