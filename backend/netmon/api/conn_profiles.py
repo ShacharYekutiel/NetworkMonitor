@@ -367,12 +367,10 @@ async def _vsphere_test(
     secret = cr.vsphere_session_secret(plain)
     if port is not None:
         secret["port"] = port
-    try:
-        from netmon.infra.vsphere import conntest  # type: ignore[attr-defined]
-    except ImportError:
-        conntest = None
-    run = getattr(conntest, "run", None)
-    if run is None:
+    from netmon.infra.inventory import sources
+    from netmon.infra.vsphere import client, conntest
+
+    if not client.installed():
         step = {
             "step": "connect",
             "ok": False,
@@ -385,8 +383,21 @@ async def _vsphere_test(
             "vSphere test failed at connect: vSphere collector not installed",
             [{"step": "connect", "steps": [step], "certificate_sha256": None}],
         )
-    result: dict[str, Any] = await run(rt, host, secret)
-    return result
+    async with rt.sessionmaker() as session:
+        from netmon.services import settings as settings_svc
+
+        protection = bool(await settings_svc.get(session, "infra_vsphere_block_excess_privileges"))
+        batch = int(await settings_svc.get(session, "infra_vsphere_privilege_batch"))
+    ok, body = await conntest.run(host, secret, protection_on=protection, batch=batch)
+    if not ok:
+        raise ApiError(
+            502,
+            "vsphere_error",
+            body["message"],
+            [{k: body[k] for k in ("step", "steps", "certificate_sha256")}],
+        )
+    body["privileges"] = sources.privileges_out(body["privileges"], body["privileges"]["blocking"])
+    return body
 
 
 async def _snmp_test(rt: RT, host: str, stored: Any, profile_id: int | None) -> dict[str, Any]:

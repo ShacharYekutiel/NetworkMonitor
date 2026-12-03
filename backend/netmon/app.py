@@ -67,6 +67,9 @@ from netmon.api import (
     infra_sets as infra_sets_api,  # [infra-F0] F0-05
 )
 from netmon.api import (
+    infra_vsphere as infra_vsphere_api,  # [infra-S1]
+)
+from netmon.api import (
     notification_log as notification_log_api,  # [notif-log]
 )
 from netmon.api import settings as settings_api
@@ -264,6 +267,7 @@ def create_app(
         bindings_api.router,  # [infra-F0] 409 feature_disabled while every infra area is OFF
         infra_sets_api.router,  # [infra-F0] F0-05 sets and instances (same rule)
         infra_api.router,  # [infra-F0] F0-08 node credentials, collection state (same rule)
+        infra_vsphere_api.router,  # [infra-S1] 409 feature_disabled while infra_virtualization OFF
         alerting.router,
         notification_log_api.router,  # [notif-log]
         settings_api.router,

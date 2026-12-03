@@ -54,6 +54,49 @@ def _not_installed(spec: Any) -> str:
     return known["en"] if known else f"Collector not installed: kind {spec.kind}"
 
 
+async def _vsphere_privileges(
+    sess: Any, job: CollectJob, ctx: ExecCtx, extra: dict[str, Any]
+) -> tuple[str, list[QueryResult]] | None:
+    """[infra-S1] S1-09: the account's privilege check on a vSphere session (first job of the
+    session, every `vsphere_privilege_check_interval_s`, or forced by a check-only job). The
+    report goes into `CollectResult.facts["privileges"]` (`checked`: whether it ran now). The
+    job stops here — no query, the session is logged out — when the account is blocked
+    (excess privileges, not accepted, protection ON: `job.previous_facts["privileges"]` =
+    `{accepted_digest, block, force, interval_s, batch}`, filled by the runtime from the source
+    row and the settings) or for a check-only job (no queries)."""
+    from netmon.infra.vsphere import privileges
+
+    want = dict((job.previous_facts or {}).get("privileges") or {})
+    try:
+        rep, ran = await privileges.maybe_check(
+            sess,
+            bool(want.get("force")) or not job.queries,
+            float(want.get("interval_s") or privileges.DEFAULT_INTERVAL_S),
+            int(want.get("batch") or privileges.DEFAULT_BATCH),
+        )
+    except CollectFailure as exc:
+        extra["error"] = exc.collect_error()
+        extra["auth_failed"] = exc.error_class == "auth_failed"
+        return "failed", []
+    except Exception as exc:  # noqa: BLE001 - the check failed: nothing is collected
+        if getattr(sess, "privilege_report", None) is None:
+            err = CollectError(
+                "privileges", "protocol", clip_message(f"privilege check failed: {exc}") or ""
+            )
+            extra["error"] = err
+            return "failed", []
+        rep, ran = sess.privilege_report, False
+    extra["facts"] = {"privileges": {**rep, "checked": ran}}
+    if privileges.blocking(rep, want.get("accepted_digest"), bool(want.get("block", True))):
+        extra["error"] = CollectError(
+            "privileges", "excess_privileges", privileges.blocked_message(rep)
+        )
+        return "failed", []
+    if not job.queries:
+        return "ok", []
+    return None
+
+
 def utc_iso(ts: float | None = None) -> str:
     dt = datetime.fromtimestamp(time.time() if ts is None else ts, UTC)
     return dt.isoformat().replace("+00:00", "Z")
@@ -166,6 +209,8 @@ class SessionPool:
                 error=CollectError("auth", "no_credentials", f"No {source} credentials"),
             )
         spec = next((s for s in specs.values() if s is not None), None)
+        if spec is None and not job.queries and source == "vsphere":
+            spec = kinds.get("vsphere")  # [infra-S1] S1-09 a check-only job (no queries)
         if spec is None:
             return done("failed", [], error=CollectError("query", "internal", "unknown kind"))
         slot = self.slot(job.device.id, source)
@@ -200,6 +245,13 @@ class SessionPool:
                 )
             keep = True
             try:
+                if source == "vsphere" and "privileges" in (job.previous_facts or {}):
+                    # [infra-S1] S1-09: the privilege check comes first (the runtime always
+                    # asks for it; a job built elsewhere, e.g. a test, runs without it)
+                    stop = await _vsphere_privileges(sess, job, ctx, extra)
+                    if stop is not None:
+                        keep = False  # login, check, logout: nothing else is sent
+                        return done(*stop)
                 prep = getattr(sess, "prepare_job", None)
                 if prep is not None:  # [infra-S1] e.g. one QueryPerf for the whole job
                     try:
@@ -264,6 +316,8 @@ class SessionPool:
                     except Exception:  # noqa: BLE001, S110
                         pass
         ok = [r for r in results if r.status == "ok"]
+        if not job.queries and not auth_failed:  # [infra-S1] a check-only job
+            return done("ok", results)
         if auth_failed:
             return done(
                 "failed",

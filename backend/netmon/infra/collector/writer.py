@@ -532,6 +532,12 @@ def evaluate_target(
             bad = [r.query_id for r in res.results if r.status not in ("ok", "unsupported_version")]
             if bad:
                 ev.message = "Some queries failed: " + ", ".join(bad[:10])
+        priv = (res.facts or {}).get("privileges") if not failed else None
+        if isinstance(priv, Mapping) and priv.get("state") == "unknown":
+            # [infra-S1] S1-09: warning only — the status stays up with the text appended
+            from netmon.infra.vsphere.privileges import UNKNOWN_TEXT
+
+            ev.message = f"{ev.message}; {UNKNOWN_TEXT}" if ev.message else UNKNOWN_TEXT
         return ev
     if failed:
         msg = f"No data: collection failed ({err})"
@@ -630,6 +636,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         grouped = await _grouping_effective(session, batch, devices)
         # [infra-S1] the vSphere inventory step (S1-08): settings read once per batch
         inv_outcomes: list[Any] = []
+        marks_changed: list[int] = []  # [infra-S1] S1-09 devices whose warning mark changed
         inv_values: dict[str, Any] | None = None
         bo_settings = None
         if any(it.result.outcome == "failed" for it in batch):
@@ -660,9 +667,12 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
             frame, item = await _collection_state(session, rt, item, dev, bo_settings)
             res = item.result
             if res.source == "vsphere":  # [infra-S1] host devices collecting through a vCenter
+                from netmon.infra.inventory import sources as inv_sources
                 from netmon.infra.inventory import writer as inv_writer
 
                 await inv_writer.mirror_via_state(session, dev.id, res.source)
+                if await inv_sources.apply_result(session, rt, dev, res):  # S1-09
+                    marks_changed.append(dev.id)
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
@@ -775,6 +785,8 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     for frame in state_frames:
         rt.hub.broadcast("infra.collection", frame)
     sets_exec.after_commit(rt, sets_out)
+    for did in marks_changed:  # [infra-S1] the tree reloads: the mark is not in live frames
+        rt.config_changed("device", did, "updated")
     if inv_outcomes:  # [infra-S1]
         from netmon.infra.inventory import writer as inv_writer
 
@@ -845,7 +857,12 @@ async def _collection_state(
     params = {
         "device_id": dev.id,
         "source": res.source,
-        "state": "failed" if failed else "ok",
+        # [infra-S1] S1-09: an account with excess privileges, not accepted: `blocked`
+        "state": (
+            "blocked"
+            if failed and err is not None and err.cls == "excess_privileges"
+            else ("failed" if failed else "ok")
+        ),
         "last_success_at": None if failed else at,
         "at": at,
         "error_step": err.step if failed and err else None,
@@ -906,6 +923,8 @@ async def _collection_state(
         msg = f"{label} collection on {dev.name} works again"
     elif row["state"] == "backoff":
         msg = f"{row['error']} ({dev.name})"
+    elif row["state"] == "blocked":  # [infra-S1] S1-09
+        msg = f"{label} collection blocked on {dev.name}: {params['error'] or ''}"
     else:
         msg = ""
     if msg:
