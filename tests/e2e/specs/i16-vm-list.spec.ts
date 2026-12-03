@@ -13,7 +13,7 @@
 // (hide / include / only, greyed rows with "No longer exists", never promotable); `infra.vms.view` round trip on
 // the real server (every filter but the search, sort, hidden columns); phone cards at 390 (he / en, filters folded,
 // no horizontal scroll); two vCenters: source filter, keyset paging of 450 VMs with windowed rows, the capped total
-// (`infra_view_max_rows`), the stale banner when a vCenter stops answering (test.fail: QA defect, see the test).
+// (`infra_view_max_rows`), the stale banner when a vCenter stops answering.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, getPrefs, loginViaApi, menuNav, setPrefs, uid } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
@@ -484,11 +484,8 @@ test.describe('feature ON (vCenter on vcsim)', () => {
   });
 
   test('a vCenter that stops answering: its source goes stale, the banner shows', async ({ browser }) => {
-    // QA defect (reported): once a vSphere session is open, a vCenter that goes away fails the job with a raw
-    // OSError (BrokenPipeError from mirror.poll) that VsphereSession.prepare_job does not turn into a
-    // CollectFailure; the collector logs it and drops the job, so the collection state stays `ok` and the
-    // objects page is never stale. Remove test.fail() when fixed.
-    test.fail(true, 'vSphere collection state stays ok when the vCenter goes away (QA defect)');
+    // detected once the inventory update is due (infra_vsphere_update_interval_s), then failed / refused → stale
+    // (QA defect D2, fixed in 829339e)
     test.setTimeout(240_000);
     test.skip(!simB || !bBinding, 'vCenter B was not bound');
     simB!.stop();
