@@ -132,6 +132,25 @@ describe('[infra-S1] S1-F6 settings rows', () => {
     expect(document.querySelector('[data-limit="infra_vsphere_host_device_cap"]')).toBeNull();
   });
 
+  it('another infra area ON, virtualization OFF: the S1 rows stay hidden (S1-F8)', () => {
+    mockFetch(dashRoutes({}));
+    show({
+      feature_infra_servers_enabled: true,
+      feature_infra_virtualization_enabled: false,
+      infra_maintenance_follows_host: true,
+      infra_vsphere_block_excess_privileges: true,
+      infra_vsphere_host_device_cap: 200,
+    });
+    expect(screen.getByTestId('infra-protections')).toBeInTheDocument();
+    expect(
+      document.querySelector('[data-protection="infra_vsphere_block_excess_privileges"]'),
+    ).toBeNull();
+    expect(document.querySelector('[data-protection="infra_maintenance_follows_host"]')).toBeNull();
+    expect(document.querySelector('[data-limit="infra_vsphere_host_device_cap"]')).toBeNull();
+    // F0 rows unchanged
+    expect(document.querySelector('[data-protection="infra_auth_backoff_enabled"]')).not.toBeNull();
+  });
+
   it('with the keys: both protections and the Limits rows with reason and range; a switch writes its key', async () => {
     const calls = mockFetch(
       dashRoutes({}, (m, url, body) =>

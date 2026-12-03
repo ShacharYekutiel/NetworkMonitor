@@ -32,10 +32,14 @@ export function protectionValues(s: object): Record<(typeof PROTECTIONS)[number]
   ) as Record<(typeof PROTECTIONS)[number]['key'], boolean>;
 }
 
-/** The rows shown: F0's, then the [infra-S1] ones the server has, with their values. */
+/**
+ * The rows shown: F0's, then the [infra-S1] ones the server has — only while `infra_virtualization`
+ * is ON (their defaults are protective, so nothing needs setting before the toggle is turned on).
+ */
 function shownProtections(s: object): { key: ProtectionKey; on: boolean }[] {
   const r = s as Record<string, unknown>;
-  return [...PROTECTIONS, ...S1_PROTECTIONS.filter((p) => p.key in r)].map((p) => ({
+  const virt = r.feature_infra_virtualization_enabled === true;
+  return [...PROTECTIONS, ...S1_PROTECTIONS.filter((p) => virt && p.key in r)].map((p) => ({
     key: p.key,
     on: typeof r[p.key] === 'boolean' ? (r[p.key] as boolean) : p.def,
   }));

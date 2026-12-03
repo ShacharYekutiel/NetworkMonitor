@@ -746,7 +746,9 @@
       "filter": {
         "all": "All templates",
         "service": "Service templates",
-        "label": "Templates to show"
+        "label": "Templates to show",
+        "count_one": "{{count}} service template",
+        "count_other": "{{count}} service templates"
       },
       "service": "Service template",
       "maturity": {

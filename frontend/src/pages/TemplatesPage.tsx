@@ -34,6 +34,7 @@ import { ServiceTemplateCard } from '../components/infra/templates/ServiceTempla
 import {
   filterTemplates,
   hasServiceTemplates,
+  serviceTemplateCount,
   TemplateFilter,
   type TemplateFilterValue,
 } from '../components/infra/templates/TemplateFilter';
@@ -306,7 +307,10 @@ export function TemplatesPage() {
         </Notice>
       )}
       {lib && isAdmin && <ErrorsPanel errors={lib.errors} />}
-      {withService && <TemplateFilter value={filter} onChange={setFilter} />}
+      {/* [infra-S1] S1-F8: the service templates' own count (the library line counts device templates) */}
+      {withService && (
+        <TemplateFilter value={filter} onChange={setFilter} count={serviceTemplateCount(all)} />
+      )}
       {q.data && !items.length && <Empty>{t('templates.none')}</Empty>}
       {/* prototype .three: one grid of cards, by vendor (the vendor above each name) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">

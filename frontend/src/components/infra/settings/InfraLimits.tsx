@@ -113,7 +113,12 @@ export function InfraLimits({ settings }: { settings: Settings }) {
   const s = settings as unknown as Record<string, unknown>;
   const auto = automaticOf(settings);
   // a key added later is offered only by a server that has it (an older one would refuse it)
-  const limits = limitsOf(auto).filter((l) => !l.since || l.key in s);
+  // [infra-S1] the vSphere rows follow `infra_virtualization` (their defaults are protective, so
+  // nothing needs setting before the toggle is turned on)
+  const virt = s.feature_infra_virtualization_enabled === true;
+  const limits = limitsOf(auto).filter(
+    (l) => (!l.since || l.key in s) && (l.since !== 'S1' || virt),
+  );
   const initial = useMemo(
     () =>
       Object.fromEntries(
