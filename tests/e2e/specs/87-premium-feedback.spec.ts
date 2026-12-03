@@ -65,7 +65,11 @@ test('select all -> Delete…: the sheet names every sensor and the history; sen
   await expect(sheet).toContainText(T('sensorBulk.deleteConfirm', { count: 3 }));
   await expect(sheet.getByTestId('bulk-delete-list').getByRole('listitem')).toHaveText(['qa86 alpha', 'qa86 beta', 'qa86 gamma']);
   await sheet.getByTestId('bulk-delete-confirm').click();
-  await expect(page.getByText(T('sensorBulk.deleted', { count: 3 }))).toBeVisible();
+  // [ops] the sheet shows the sensors.bulk_delete operation to its end, with the result text
+  await expect(sheet.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  await expect(sheet.getByText(T('sensorBulk.deleted', { count: 3 }))).toBeVisible();
+  await expect(sheet.getByRole('heading')).toHaveText(T('sensorBulk.deleteTitle', { count: 3 }));
+  await sheet.getByTestId('op-dialog-close').click();
   await expect(sheet).toHaveCount(0);
   await expect(bar).toHaveCount(0);
   await expect(sensorTable(page)).toHaveCount(0);

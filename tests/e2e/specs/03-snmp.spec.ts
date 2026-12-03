@@ -111,8 +111,11 @@ test('enumerate interfaces in the picker and add eth0 + eth1', async ({ page }) 
   await expect(dlg.getByText('Selected: 2')).toBeVisible();
   await shot(page, 'snmp-interface-picker');
   await dlg.getByRole('button', { name: 'Add selected (2)' }).click();
+  // [ops] the dialog shows the sensors.create_many operation to its end, with the result text
+  await expect(dlg.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  await expect(dlg.getByText('Interface sensors added: 2, failed: 0')).toBeVisible();
+  await dlg.getByTestId('op-dialog-close').click();
   await expect(dlg).toBeHidden();
-  await expect(page.getByText('Interface sensors added: 2, failed: 0')).toBeVisible();
 
   const list = await api.get(`/api/sensors?device_id=${deviceId}&type=snmp_interface`);
   const byName = Object.fromEntries(list.items.map((s: any) => [s.name, s]));

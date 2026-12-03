@@ -276,7 +276,11 @@ test('sensors table: Severity column; bulk "Set severity…" sets the overrides'
   await expect(sheet.getByTestId('bulk-severity-down')).toHaveValue('keep');
   await sheet.getByTestId('bulk-severity-down').selectOption('info');
   await sheet.getByRole('button', { name: T('impact.apply') }).click();
-  await expect(page.getByText(T('severity.bulk.done', { count: 1 }))).toBeVisible();
+  // [ops] the sheet shows the sensors.bulk_severity operation to its end, with the result text
+  await expect(sheet.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+  await expect(sheet.getByText(T('severity.bulk.done', { count: 1 }))).toBeVisible();
+  await sheet.getByTestId('op-dialog-close').click();
+  await expect(sheet).toHaveCount(0);
   await expect.poll(async () => (await admin.get(`/api/sensors/${aId}`)).severity, { timeout: 10_000 }).toBe('info');
   expect((await admin.get(`/api/sensors/${aId}`)).severity_warning).toBeNull();
   await expect(rowOf(A).getByTestId('severity-tag')).toHaveText(T('severity.level.info'));

@@ -81,9 +81,26 @@ test('import both with their templates from the results page', async ({ page }) 
   await page.getByLabel('Import into group').selectOption({ label: 'QA HPE' });
   // [1.6.0] save the SNMP settings that answered (unticked by default, owner decision), as the import did before
   await page.getByTestId('save-snmp-all').filter({ visible: true }).check();
-  const respP = page.waitForResponse((r) => r.url().includes(`/api/discovery/scans/${scanId}/import`), { timeout: 120_000 });
+  // [ops] the import is one discovery.import operation (POST /api/operations); its per-item results hold what
+  // the old ImportResponse said (created: template_id, sensors_skipped; failed: the errors)
+  const respP = page.waitForResponse(
+    (r) => r.request().method() === 'POST' && r.url().endsWith('/api/operations') && r.request().postDataJSON()?.kind === 'discovery.import',
+    { timeout: 120_000 },
+  );
   await page.getByRole('button', { name: 'Import selected (2)' }).click();
-  importResp = await (await respP).json();
+  const started = await respP;
+  expect(started.status()).toBe(202);
+  const opId = (await started.json()).operation.id;
+  expect((await started.request().postDataJSON()).params.scan_id).toBe(scanId);
+  await expect
+    .poll(async () => (await api.get(`/api/operations/${opId}`)).state, { timeout: 120_000, intervals: [500, 1000] })
+    .toBe('succeeded');
+  const items = (await api.get(`/api/operations/${opId}/results?page_size=1000`)).items;
+  importResp = {
+    created: items.filter((i: any) => i.outcome === 'created').map((i: any) => i.detail),
+    errors: items.filter((i: any) => i.outcome !== 'created').map((i: any) => ({ result_id: i.detail.result_id, code: i.code })),
+  };
+  expect(importResp.created).toHaveLength(2);
   const dlg = page.getByRole('dialog');
   await expect(dlg).toBeVisible({ timeout: 120_000 });
   await shot2b(page, 'hpe-import-result-en');

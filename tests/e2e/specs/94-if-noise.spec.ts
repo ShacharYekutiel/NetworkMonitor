@@ -471,6 +471,10 @@ test('overrides: sensor / device / group, quick action, bulk; a change releases 
     await shot(page, `override-bulk-${lang}`, dlg);
     if (lang === 'en') {
       await dlg.getByRole('button', { name: T('impact.apply') }).click();
+      // [ops] the dialog shows the sensors.bulk_event_noise operation to its end, with the result text
+      await expect(dlg.getByTestId('op-progress')).toHaveAttribute('data-op-state', 'succeeded');
+      await expect(dlg.getByText(T('noiseOv.bulk.done', { count: 2 }))).toBeVisible();
+      await dlg.getByTestId('op-dialog-close').click();
       await expect(dlg).toBeHidden();
     } else {
       await dlg.getByRole('button', { name: T('common.cancel', {}, 'he') }).click();
