@@ -7563,7 +7563,7 @@ usage counts through the IT-X17 chain):
 null, "pinned_sha256": str | null}` — **TLS exactly as `http_api`** (data-model § [infra-F0] `node_credentials`,
 `infra/kinds/tlspin.py` semantics): `verify_tls` default **true** with the system trust store plus `ca_pem`;
 `verify_tls: false` only together with `pinned_sha256` (64 lowercase hex), else `422`; a pin with `verify_tls: true`
-is checked as well. The pin is checked **after the TLS handshake and before the login request** (the credential is never
+is checked as well. The pin is checked **by the collector's own TLS wrapper after the handshake and before the first SOAP request** (never by pyVmomi's `thumbprint`, which 9.1.2.0 checks only as a fallback after a failed chain verification — correction from S1-Q0) (the credential is never
 sent to an unpinned server; asserted by a test). No credential resolved → the collection fails `error_step: auth`,
 `error_class: no_credentials` ("No vSphere credentials"), no back-off. Login failures (`vim.fault.InvalidLogin`) are
 `auth_failed` and count for the F0 back-off (two failures → paused, so a changed password never locks the SSO account).
@@ -7605,7 +7605,9 @@ owner is told." Contract:
   `infra_vsphere_privilege_batch` entities per call, default 200), with the full `privilegeList` minus the read set.
   Where that method is missing (`MethodNotFound`) it tries `FetchUserPrivilegeOnEntities`; where both fail,
   `privilege_state = 'unknown'`, `privilege_method = 'none'`. On vcsim v0.56.2 (2026-12-03): `HasPrivilegeOnEntities`
-  answers, `FetchUserPrivilegeOnEntities` is `MethodNotFound` — **verified on vcsim**; on vCenter 7.0 / 8.0 / 9.x
+  answers "granted" for any id and `FetchUserPrivilegeOnEntities` returns the Admin role's 482 ids for any user —
+  **verified on vcsim** (correction from S1-Q0, f9297d1): vcsim models no privileges, so the read-only, excess and
+  "cannot read" cases are tested through the S1-Q0 privilege shim's profiles; on vCenter 7.0 / 8.0 / 9.x
   whether a Read-only session may call either for itself is **unverified** (the real-environment stop (infra-monitoring.md § 11)).
 - **State:** `read_only` (nothing beyond the read set) → collect. `excess` → **collection blocked** unless
   `risk_accepted_digest = privileges_digest`: the (device, source) collection state is `blocked` (new value, below),
