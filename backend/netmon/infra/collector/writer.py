@@ -684,6 +684,31 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         marks_changed: list[int] = []  # [infra-S1] S1-09 devices whose warning mark changed
         inv_values: dict[str, Any] | None = None
         fc_settings: Any = None  # [infra-S1] S1-15 forecast settings, read once per batch
+        # [infra-S2] S2-06 stored cursors (one upsert per batch) and the vendor-event
+        # declarations (one SELECT, only while infra_storage is ON and a result has rows)
+        from netmon.infra.storage import events as st_events
+        from netmon.infra.storage import storage_on
+
+        st_on = storage_on(rt)
+        advanced = await st_events.store_cursors(  # OFF: a storage_api cursor never advances
+            session,
+            [
+                q
+                for it in batch
+                if st_on or it.result.source != "storage_api"
+                for q in it.result.results or []
+            ],
+        )
+        decls: dict[tuple[int, str], Any] = {}
+        ev_max = 0
+        if st_on and any(q.rows for it in batch for q in it.result.results or []):
+            decls = await st_events.declarations(
+                session, [q.binding_id for it in batch for q in it.result.results or []]
+            )
+            if decls:
+                from netmon.services import settings as settings_svc
+
+                ev_max = int(await settings_svc.get(session, "infra_vendor_events_max_per_poll"))
         bo_settings = None
         if any(it.result.outcome == "failed" for it in batch):
             from netmon.infra import backoff
@@ -825,6 +850,22 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         ],
                     }
                 )
+        if decls:  # [infra-S2] S2-06 vendor events (published with the batch's events)
+            for item in batch:
+                dev = devices.get(item.result.device_id)
+                if dev is not None and item.result.outcome != "failed":
+                    events.extend(
+                        await st_events.write_events(
+                            session,
+                            item,
+                            dev,
+                            sensors,
+                            decls,
+                            advanced,
+                            ev_max,
+                            _checked_at(item.result),
+                        )
+                    )
         if rows:
             await session.execute(insert(_measurements()), rows)
         await session.commit()

@@ -1228,6 +1228,7 @@ class InfraCollector:
             if facts.get("check_only"):
                 to_run = []
         job = self.build_job(gk, to_run, handle)
+        job = await self._with_cursors(job)  # [infra-S2] S2-06 stored query cursors
         if facts is not None:
             job = dataclasses.replace(
                 job,
@@ -1261,6 +1262,33 @@ class InfraCollector:
         if cached:
             result = dataclasses.replace(result, results=[*result.results, *cached])
         return result
+
+    async def _with_cursors(self, job: CollectJob) -> CollectJob:
+        """[infra-S2] S2-06: the stored cursor (`infra_query_cursors`) of each query that keeps
+        one (a `cursor` field, e.g. `rest_get` EMS) into `ResolvedQuery.cursor`; one SELECT, and
+        none for a job without such a query. No stored cursor → None (the kind reads from its
+        look-back)."""
+        keyed = [q for q in job.queries if q.binding_id and q.fields.get("cursor")]
+        if not keyed:
+            return job
+        from sqlalchemy import text as sql_text
+
+        async with self.rt.sessionmaker() as session:
+            rows = await session.execute(
+                sql_text(
+                    "SELECT binding_id, query_id, cursor FROM infra_query_cursors "
+                    "WHERE binding_id = ANY(:b)"
+                ),
+                {"b": sorted({q.binding_id for q in keyed})},
+            )
+            stored = {(int(r.binding_id), str(r.query_id)): r.cursor for r in rows}
+        queries = [
+            dataclasses.replace(q, cursor=stored.get((q.binding_id, q.query_id)))
+            if q in keyed
+            else q
+            for q in job.queries
+        ]
+        return dataclasses.replace(job, queries=queries)
 
     async def _enqueue(self, gk: tuple[int, str], units: list[Unit], result: CollectResult) -> None:
         targets = [t for u in units for t in u.targets]
