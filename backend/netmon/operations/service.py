@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from sqlalchemy import text
 
+from netmon.api.errors import ApiError
 from netmon.operations import registry, sanitize
 from netmon.operations.files import ExportStore
 from netmon.operations.registry import ACTIVE, ERROR_CODES, TERMINAL, Kind
@@ -57,6 +58,8 @@ PURGE_BATCH = 5000
 _WARN_EVERY_S = 60.0
 _FINISH_ATTEMPTS = 3
 STOP_WRITE_TIMEOUT_S = 10.0  # one batched write at shutdown (systemd stops after 90 s)
+ACTIVE_MAX_PER_USER = 20  # operations_active_max_per_user (0 = off)
+LIMIT_LOCK_CLASS = 727031  # pg_advisory_xact_lock(class, user id): one start per user at a time
 ROLE_TTL_S = 1.0  # owners' roles used by frames are re-read at most this often (one query)
 
 
@@ -730,6 +733,20 @@ def _failure_params(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
     }
 
 
+class TooManyOperations(ApiError):
+    """`409 too_many_operations`: the user already has `operations_active_max_per_user` queued
+    or running operations they started (scheduled runs are not counted)."""
+
+    def __init__(self, limit: int, active: int) -> None:
+        super().__init__(
+            409,
+            "too_many_operations",
+            f"You already have {active} operations queued or running (at most {limit}); "
+            "wait for one to finish or cancel one",
+            [{"max": limit, "active": active}],
+        )
+
+
 class StartError(Exception):
     """`start(strict=True)` could not write the operation row."""
 
@@ -743,6 +760,7 @@ class OperationsService:
         self.frame_interval_s = FRAME_INTERVAL_S
         self.failure_details_max = FAILURE_DETAILS_MAX
         self.result_details_max = RESULT_DETAILS_MAX
+        self.active_max_per_user = ACTIVE_MAX_PER_USER
         self.retention_days = RETENTION_DAYS
         self.exports_retention_hours = EXPORTS_RETENTION_HOURS
         self.exports_concurrency = EXPORTS_CONCURRENCY
@@ -781,6 +799,7 @@ class OperationsService:
         self.failure_details_max = int(num("operations_failure_details_max", FAILURE_DETAILS_MAX))
         self.result_details_max = int(num("operations_result_details_max", RESULT_DETAILS_MAX))
         self.retention_days = int(num("operations_retention_days", RETENTION_DAYS))
+        self.active_max_per_user = int(num("operations_active_max_per_user", ACTIVE_MAX_PER_USER))
         self.exports_retention_hours = int(num("exports_retention_hours", EXPORTS_RETENTION_HOURS))
         old = self.exports_concurrency
         self.exports_concurrency = max(1, int(num("exports_concurrency", EXPORTS_CONCURRENCY)))
@@ -818,15 +837,36 @@ class OperationsService:
         tt, tid, tn = _target_tuple(target)
         rtype, rid, rkey = _result_tuple(result)
         fname = sanitize.name(file.name, sanitize.MAX_FILE_NAME) if file else None
+        origin = origin if origin in ("user", "schedule") else "user"
+        limit = self.active_max_per_user if origin == "user" else 0
         try:
             async with self.rt.sessionmaker() as session:
+                if limit > 0:  # serialized per user: two starts cannot both pass at limit - 1
+                    await session.execute(
+                        text("SELECT pg_advisory_xact_lock(:c, :u)"),
+                        {"c": LIMIT_LOCK_CLASS, "u": int(user_id)},
+                    )
+                    active = int(
+                        (
+                            await session.execute(
+                                text(
+                                    "SELECT count(*) FROM operations WHERE user_id = :u "
+                                    "AND finished_at IS NULL AND origin = 'user'"
+                                ),
+                                {"u": int(user_id)},
+                            )
+                        ).scalar()
+                        or 0
+                    )
+                    if active >= limit:
+                        raise TooManyOperations(limit, active)
                 row = (
                     await session.execute(
                         _INSERT_SQL,
                         {
                             "uid": int(user_id),
                             "kind": kind,
-                            "origin": origin if origin in ("user", "schedule") else "user",
+                            "origin": origin,
                             "rid": str(uuid.UUID(str(request_id))) if request_id else None,
                             "params": json.dumps(clean),
                             "input": json.dumps(dict(input)) if input is not None else None,
@@ -848,6 +888,8 @@ class OperationsService:
                     )
                 ).one()
                 await session.commit()
+        except TooManyOperations:
+            raise  # refused before anything starts, whatever `strict` says
         except Exception as exc:
             if strict:
                 raise
@@ -880,6 +922,28 @@ class OperationsService:
         self._send_now(h)
         self._schedule_summary(h.user_id)
         return h
+
+    async def check_active_limit(self, user_id: int) -> None:
+        """A pre-check for routes that write something (an audit row) before `start`: raise
+        `TooManyOperations` now. `start` checks again under the per-user lock (race-safe)."""
+        limit = self.active_max_per_user
+        if limit <= 0:
+            return
+        async with self.rt.sessionmaker() as session:
+            active = int(
+                (
+                    await session.execute(
+                        text(
+                            "SELECT count(*) FROM operations WHERE user_id = :u "
+                            "AND finished_at IS NULL AND origin = 'user'"
+                        ),
+                        {"u": int(user_id)},
+                    )
+                ).scalar()
+                or 0
+            )
+        if active >= limit:
+            raise TooManyOperations(limit, active)
 
     def get(self, op_id: int) -> Handle | None:
         return self._live.get(op_id)

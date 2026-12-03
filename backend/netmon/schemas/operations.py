@@ -19,6 +19,8 @@ SETTINGS_RANGES: dict[str, tuple[int, int, int]] = {
     "operations_failure_details_max": (1000, 0, 1_000_000),
     "operations_result_details_max": (10_000, 0, 1_000_000),
     "operations_sensor_batch_size": (1000, 10, 10_000),
+    # owner decision R5 (option A): queued + running user-started operations per user; 0 = off
+    "operations_active_max_per_user": (20, 0, 100_000),
     "sensor_bulk_sync_max": (1000, 1, 100_000),
     "tree_move_sync_max_devices": (5000, 1, 1_000_000),
     "tree_move_sync_max_groups": (1000, 1, 1_000_000),
@@ -51,6 +53,7 @@ class OperationsSettingsMixin(BaseModel):
     operations_failure_details_max: int | None = _field("operations_failure_details_max")
     operations_result_details_max: int | None = _field("operations_result_details_max")
     operations_sensor_batch_size: int | None = _field("operations_sensor_batch_size")
+    operations_active_max_per_user: int | None = _field("operations_active_max_per_user")
     sensor_bulk_sync_max: int | None = _field("sensor_bulk_sync_max")
     tree_move_sync_max_devices: int | None = _field("tree_move_sync_max_devices")
     tree_move_sync_max_groups: int | None = _field("tree_move_sync_max_groups")

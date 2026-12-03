@@ -448,6 +448,7 @@ async def test_startup_sweep_and_stop(rt: Runtime, ops: OperationsService) -> No
     (ops.store.root / "999999.csv.part").write_bytes(b"x")
     (ops.store.root / "123.csv").write_bytes(b"orphan")
     fresh = OperationsService(rt)
+    fresh.active_max_per_user = 0  # many operations of one user
     await fresh.start_sweep()
     try:
         r = await row(rt, crashed)
@@ -735,6 +736,7 @@ async def test_stop_writes_every_operation_in_one_statement(
     when the database is down."""
     uid = await user_id(rt)
     fresh = OperationsService(rt)
+    fresh.active_max_per_user = 0  # many operations of one user
     await fresh.start_sweep()
     hs = [await fresh.start(user_id=uid, kind="discovery.scan", total=10) for _ in range(30)]
     for i, h in enumerate(hs):
@@ -753,6 +755,7 @@ async def test_stop_writes_every_operation_in_one_statement(
     assert sorted(r.progress_done for r in rows) == list(range(30))
     # database down: stop() still returns quickly (one attempt, no retries)
     down = OperationsService(rt)
+    down.active_max_per_user = 0  # many operations of one user
     await down.start_sweep()
     more = [await down.start(user_id=uid, kind="discovery.scan") for _ in range(20)]
     saved = down.rt.sessionmaker

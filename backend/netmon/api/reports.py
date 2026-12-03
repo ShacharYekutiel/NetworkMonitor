@@ -406,6 +406,7 @@ async def resend(
             raise ApiError(422, "validation_error", f"invalid target {t!r}")
     if not targets:
         raise ApiError(422, "validation_error", "Nothing to resend (no failed deliveries)")
+    await ops_hooks.check_limit(rt, user.id)  # [ops] before the audit row
     await audit.record(
         session,
         ctx,
@@ -536,6 +537,7 @@ async def start_report_run(
     row = await _get(session, report_id)
     rep = report_dict(row)
     start, end = await _period(session, rt, rep["schedule"], body)
+    await ops_hooks.check_limit(rt, user.id)  # [ops] before the audit row
     await audit.record(
         session,
         ctx,

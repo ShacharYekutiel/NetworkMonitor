@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from netmon.operations.service import TooManyOperations
+
 if TYPE_CHECKING:
     from netmon.runtime import Runtime
 
@@ -141,9 +143,18 @@ async def start_op(
             input=input,
             result=result,
         )
+    except TooManyOperations:
+        raise  # [ops] R5: 409 before the subsystem starts anything
     except Exception as exc:  # noqa: BLE001
         log.warning("Cannot record the %s operation: %s", kind, type(exc).__name__)
         return None
+
+
+async def check_limit(rt: Runtime | Any, user_id: int | None) -> None:
+    """[ops] R5: `409 too_many_operations` before a route writes anything (audit rows)."""
+    svc = getattr(rt, "operations", None)
+    if svc is not None and user_id is not None:
+        await svc.check_active_limit(int(user_id))
 
 
 async def discard(op: Any) -> None:

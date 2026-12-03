@@ -5253,6 +5253,7 @@ interface OperationLimits {
 | 409 | `not_rerunnable` | rerun of a kind without "Run again", or of one still running |
 | 409 | `request_id_conflict` | `POST /api/operations`: the caller already used this `request_id` for another kind or other input (existing code, same meaning) |
 | 409 | `operation_not_finished` | file download while the export is queued / running |
+| 409 | `too_many_operations` | starting an operation (`POST /api/operations`, "Run again", **and every existing endpoint that creates one**, e.g. `POST /api/discovery/scans`) while the caller already has `operations_active_max_per_user` operations queued or running that they started (`details: [{"max": n, "active": n}]`). Checked before anything starts and before any row is written; scheduled runs ([ops-sched]) are neither counted nor refused; a `request_id` replay is answered as before, never refused. Applies to every role (admins too) and to API tokens (their user's count) |
 | 409 | `export_space` | an export cannot start: `exports_max_total_mb` used up or less than `exports_min_free_mb` free (`details: [{"limit": "max_total_mb" \| "min_free_mb", "used_mb": n, "free_mb": n, "limit_mb": n}]`) |
 | 410 | `export_expired` | file download after `file.expires_at` (also before the hourly cleanup deleted it) |
 | 410 | `export_missing` | file download when the file is not on disk any more (restored database, deleted by hand) |
@@ -5481,6 +5482,7 @@ Settings keys](data-model.md#ops-settings-keys).
 | `operations_failure_details_max` | int 0–1000000 | `1000` | failed items stored with their details per operation; the count stays exact |
 | `operations_result_details_max` | int 0–1000000 | `10000` | per-item results stored per operation (§ Item results); `results_total` stays exact and the UI says "showing N of M" |
 | `operations_sensor_batch_size` | int 10–10000 | `1000` | sensors per transaction in the bulk sensor kinds |
+| `operations_active_max_per_user` | int 0–100000 | `20` | operations one user may have queued + running at once (those they started; scheduled runs not counted); more → `409 too_many_operations`; `0` = no limit |
 | `sensor_bulk_sync_max` | int 1–100000 | `1000` | ids per request of the four synchronous bulk sensor endpoints (was fixed 1000) |
 | `tree_move_sync_max_devices` | int 1–1000000 | `5000` | devices per `POST /api/tree/move` (was fixed 5000) |
 | `tree_move_sync_max_groups` | int 1–1000000 | `1000` | groups per `POST /api/tree/move` (was fixed 1000) |
