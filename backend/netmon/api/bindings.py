@@ -25,6 +25,7 @@ from netmon.infra.bindings import resolve
 from netmon.infra.bindings import service as svc
 from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
+from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
 from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
@@ -93,6 +94,7 @@ async def _preview(
         set_max_instances=cap,
         collection_status_sensor=bool(new_sources),
         support=await _support_ctx(session, session.info.get("rt")),  # [infra-S1] S1-17
+        vsphere=await vsphere_bind.preview_hook(session, device, snapshot),  # [infra-S1] S1-14
     )
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
@@ -175,6 +177,12 @@ async def create_binding(
     if body.dry_run:
         return await _preview(session, device, snapshot, lang)
 
+    # [infra-S1] S1-14 the `vsphere` body: checked, and a risk acceptance compared with a fresh
+    # privilege check, before anything is created
+    await vsphere_bind.check_body(session, template["id"], body.vsphere)
+    risk_report = await vsphere_bind.before_bind(session, device, body.vsphere)
+    if risk_report is not None:  # its own transaction ended before the remote call
+        device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, device, snapshot)
     # the session's transaction ended before the remote call: read the device again
     device = await svc.device_or_404(session, device_id)
@@ -216,6 +224,8 @@ async def create_binding(
         changes["infra_kind"] = [device.infra_kind, body.infra_kind]
         device.infra_kind = body.infra_kind
     await session.flush()
+    # [infra-S1] S1-14 conditions, privilege acceptance, host choice
+    await vsphere_bind.after_bind(session, rt, b, device, body.vsphere, risk_report, actx, lang)
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()

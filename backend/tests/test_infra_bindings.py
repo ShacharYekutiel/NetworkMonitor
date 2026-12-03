@@ -253,7 +253,9 @@ async def test_preview_supported_version(
         "dashboards",
         "collection_status_sensor",
         "warnings",
+        "vsphere",  # [infra-S1] S1-14: null for every template but the vSphere ones
     }
+    assert p["vsphere"] is None
     assert (p["template_id"], p["template_version"]) == (TID, 1)
     assert p["params"] == {"port": appliance.port, "service_prefix_excluded": "test_"}
     assert (p["detected_version"], p["version_status"]) == ("2.4.1", "supported")

@@ -1,0 +1,263 @@
+"""[infra-S1] S1-14 binding a vCenter / standalone ESXi against vcsim: the dry run's `vsphere`
+block (about, privileges, host preview, condition counts, inventory counts; ≤ 60 s), the apply
+body (conditions switches, hosts, `accept_risk_digest`) → binding active, host devices created
+after the first inventory, audit rows; a stale digest → 409 and nothing created; a standalone
+ESXi → `hosts: null`; the `VsphereSource` GET routes."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from netmon.infra.collector.interface import InventoryObject
+from netmon.infra.inventory import vsphere_bind as vb
+from netmon.infra.vsphere import conditions as cd
+from netmon.runtime import Runtime
+from tests.conftest import default_group_id, make_device, requires_db
+
+
+# ------------------------------------------------------------------ pure
+def test_condition_counts_and_host_plan() -> None:
+    from datetime import UTC, datetime
+
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    objs = {
+        "host-1": InventoryObject("host-1", "host", "esx1.lab", attributes={"maintenance": False}),
+        "host-2": InventoryObject("host-2", "host", "esx2.lab", attributes={"maintenance": True}),
+        "vm-1": InventoryObject(
+            "vm-1",
+            "vm",
+            "a",
+            attributes={
+                "power": "on",
+                "host_ref": "host-1",
+                "snapshot_oldest": "2026-11-01T00:00:00Z",
+            },
+        ),  # fmt: skip
+        "vm-2": InventoryObject(
+            "vm-2",
+            "vm",
+            "b",
+            attributes={
+                "power": "on",
+                "host_ref": "host-2",
+                "snapshot_oldest": "2026-11-01T00:00:00Z",
+            },
+        ),  # fmt: skip
+    }
+    counts = vb.condition_counts(objs, now)
+    assert counts["snapshot_age"] == {"down": 1, "warning": 0}  # vm-2: host in maintenance
+    out = vb.conditions_out(counts)
+    assert [c["condition"] for c in out] == list(cd.CONDITIONS)
+    assert out[1]["objects"] == {"down": 1, "warning": 0} and out[1]["sensor_id"] is None
+    plan = vb.hosts_out(objs, [{"id": 7, "name": "esx1", "host": "10.0.0.9"}], 1)
+    assert plan["total"] == 2 and plan["would_link"] == 1 and plan["over_cap"] == 1
+    assert plan["items"][0]["match"] == {"device_id": 7, "device_name": "esx1", "by": "name"}
+
+
+# ------------------------------------------------------------------ vcsim
+def _cred(vc: Any) -> dict[str, Any]:
+    return {
+        "username": vc.username,
+        "password": vc.password,
+        "port": int(vc.port),
+        "verify_tls": True,
+        "ca_pem": Path(vc.ca_file).read_text(encoding="ascii"),
+    }
+
+
+async def _q(rt: Runtime, sql: str, **p: Any) -> list[dict[str, Any]]:
+    async with rt.sessionmaker() as s:
+        return [dict(r._mapping) for r in await s.execute(text(sql), p)]  # noqa: SLF001
+
+
+async def _device(admin: httpx.AsyncClient, vc: Any, name: str) -> dict[str, Any]:
+    # "localhost": vcsim reports every host at 127.0.0.1 (no address match to this device)
+    d = await make_device(admin, name=name, host="localhost", infra_kind="service")
+    r = await admin.put(
+        f"/api/devices/{d['id']}/node-credentials/vsphere", json={"credentials": _cred(vc)}
+    )
+    assert r.status_code == 200, r.text
+    return d
+
+
+@pytest.fixture
+async def virt(rt: Runtime, admin: httpx.AsyncClient) -> Any:
+    rt.features.values["infra_virtualization"] = True
+    r = await admin.put("/api/settings", json={"feature_audit_enabled": True})
+    assert r.status_code == 200, r.text
+    try:
+        yield admin
+    finally:
+        rt.features.values.pop("infra_virtualization", None)
+
+
+@requires_db
+@pytest.mark.vcsim
+async def test_dry_run_and_apply(rt: Runtime, virt: httpx.AsyncClient, vcsim_factory: Any) -> None:
+    from netmon.infra.collector.runtime import InfraCollector
+
+    admin = virt
+    vc = vcsim_factory(version="8.0.3")
+    d = await _device(admin, vc, "vc-bind")
+    t = time.monotonic()
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings", json={"template_id": "vmware_vcenter", "dry_run": True}
+    )
+    assert r.status_code == 200, r.text
+    assert time.monotonic() - t < 60
+    pv = r.json()
+    vs = pv["vsphere"]
+    assert vs["about"]["api_type"] == "VirtualCenter" and vs["about"]["version"] == "8.0.3"
+    assert vs["about"]["product"]
+    assert vs["privileges"]["state"] == "excess"  # vcsim: every account is Admin
+    assert vs["privileges"]["blocking"] is True and len(vs["privileges"]["digest"]) == 64
+    assert vs["inventory"]["vm"] > 0 and vs["inventory"]["host"] == 4
+    assert vs["hosts"]["total"] == 4 and vs["hosts"]["would_create"] == 4
+    assert {i["object_id"] for i in vs["hosts"]["items"]} == {0}
+    assert [c["condition"] for c in vs["conditions"]] == list(cd.CONDITIONS)
+    assert all(c["sensor_id"] is None and c["enabled"] for c in vs["conditions"])
+    assert isinstance(vs["tags_available"], bool)
+    assert "warnings" not in vs
+    assert await _q(rt, "SELECT id FROM template_bindings WHERE device_id = :d", d=d["id"]) == []
+    digest = vs["privileges"]["digest"]
+    gid = await default_group_id(admin)
+
+    # body checks: 422 before anything remote or stored
+    for body, loc in (
+        ({"conditions": {"nope": True}}, ["body", "vsphere", "conditions", "nope"]),
+        ({"hosts": {"group_id": 999_999}}, ["body", "vsphere", "hosts", "group_id"]),
+    ):
+        r = await admin.post(
+            f"/api/devices/{d['id']}/bindings",
+            json={"template_id": "vmware_vcenter", "vsphere": body},
+        )
+        assert r.status_code == 422, r.text
+        assert r.json()["error"]["details"][0]["loc"] == loc
+    # a stale digest: 409, nothing created
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={"template_id": "vmware_vcenter", "vsphere": {"accept_risk_digest": "0" * 64}},
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["error"]["code"] == "privileges_changed"
+    assert r.json()["error"]["details"] == [{"digest": digest}]
+    assert await _q(rt, "SELECT id FROM template_bindings WHERE device_id = :d", d=d["id"]) == []
+
+    # apply: conditions switch, hosts, acceptance
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={
+            "template_id": "vmware_vcenter",
+            "vsphere": {
+                "conditions": {"snapshot_age": False},
+                "hosts": {"group_id": gid, "auto_add": False},
+                "accept_risk_digest": digest,
+            },
+        },
+    )
+    assert r.status_code == 201, r.text
+    bid = r.json()["id"]
+    assert r.json()["state"] == "active"
+    conds = {
+        c["condition"]: c
+        for c in await _q(
+            rt, "SELECT * FROM infra_inventory_conditions WHERE binding_id = :b", b=bid
+        )
+    }
+    assert set(conds) == set(cd.CONDITIONS)
+    assert conds["snapshot_age"]["enabled"] is False and conds["snapshot_age"]["sensor_id"] is None
+    assert conds["heartbeat_lost"]["enabled"] and conds["heartbeat_lost"]["sensor_id"]
+    src = await admin.get(f"/api/infra/vsphere/{bid}")
+    assert src.status_code == 200, src.text
+    s = src.json()
+    assert s["risk"]["accepted"] and s["risk"]["current"] and s["risk"]["accepted_by"] == "admin"
+    assert s["privileges"]["blocking"] is False and s["hosts"]["confirmed"] is False
+
+    # the first collection writes the inventory; the host choice is applied after it
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    old = rt.infra_collector
+    rt.infra_collector = c
+    try:
+        await c.load_settings()
+        c.writer.start()
+        await c.reload()  # new units: due at their first-collection time
+        await c.idle()
+        now[0] += 4000
+        await c.reload()
+        await c.run_due()
+        await c.writer.flush()
+        await rt.drain()
+        hosts = await _q(
+            rt,
+            "SELECT o.ref, o.device_id FROM infra_objects o WHERE o.binding_id = :b "
+            "AND o.type = 'host'",
+            b=bid,
+        )
+        assert len(hosts) == 4 and all(h["device_id"] for h in hosts), hosts
+    finally:
+        rt.infra_collector = old
+        await c.end()
+    s = (await admin.get(f"/api/infra/vsphere/{bid}")).json()
+    assert s["hosts"]["confirmed"] and s["hosts"]["devices"] == 4 and not s["hosts"]["auto_add"]
+    acts = {
+        a["action"] for a in (await admin.get("/api/audit", params={"limit": 200})).json()["items"]
+    }
+    assert {"binding.create", "infra_vsphere.risk_accept", "infra_vsphere.hosts_confirm"} <= acts
+    # the list; a non-vSphere binding is 404 on the GET
+    items = (await admin.get("/api/infra/vsphere")).json()["items"]
+    assert [i["binding_id"] for i in items] == [bid]
+    via = await _q(rt, "SELECT id FROM template_bindings WHERE via_binding_id = :b", b=bid)
+    assert via and (await admin.get(f"/api/infra/vsphere/{via[0]['id']}")).status_code == 404
+    assert (await admin.get("/api/infra/vsphere/999999")).status_code == 404
+
+
+@requires_db
+@pytest.mark.vcsim
+async def test_standalone_esxi(
+    rt: Runtime, virt: httpx.AsyncClient, viewer: httpx.AsyncClient, vcsim_factory: Any
+) -> None:
+    admin = virt
+    vc = vcsim_factory(esx=True, about="8.0.3")
+    d = await _device(admin, vc, "esx-bind")
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={"template_id": "vmware_esxi_host", "dry_run": True},
+    )
+    assert r.status_code == 200, r.text
+    vs = r.json()["vsphere"]
+    assert vs["about"]["api_type"] == "HostAgent" and vs["hosts"] is None
+    assert vs["inventory"]["host"] == 1
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={
+            "template_id": "vmware_esxi_host",
+            "vsphere": {"hosts": {"group_id": await default_group_id(admin)}},
+        },
+    )
+    assert r.status_code == 422, r.text
+    r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    assert r.status_code == 200, r.text
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings", json={"template_id": "vmware_esxi_host"}
+    )
+    assert r.status_code == 201, r.text
+    bid = r.json()["id"]
+    n = await _q(
+        rt, "SELECT count(*) AS n FROM infra_inventory_conditions WHERE binding_id = :b", b=bid
+    )
+    assert n == [{"n": 5}]
+    # a viewer sees the source without the excess privilege list
+    r = await viewer.get(f"/api/infra/vsphere/{bid}")
+    assert r.status_code == 200, r.text
+    assert r.json()["privileges"]["excess"] == []
+    assert [i["binding_id"] for i in (await viewer.get("/api/infra/vsphere")).json()["items"]] == [
+        bid
+    ]

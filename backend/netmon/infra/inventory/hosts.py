@@ -182,22 +182,28 @@ async def preview(session: Any, bid: int) -> Plan:
     cap = int(await settings_svc.get(session, "infra_vsphere_host_device_cap"))
     items = await _host_objects(session, bid)
     devices = await _devices(session)
+    return plan_of(items, devices, cap)
+
+
+def plan_of(items: list[HostItem], devices: list[Mapping[str, Any]], cap: int) -> Plan:
+    """The proposal for `items` against the candidate `devices` (pure; [S1-14] the bind preview
+    uses it on the hosts read in the dry run)."""
     plan = Plan(items, cap)
     plan.existing = sum(1 for i in items if i.device_id is not None)
     used = plan.existing
-    found_by: dict[int, list[Mapping[str, Any]]] = {}
+    found_by: dict[str, list[Mapping[str, Any]]] = {}  # by ref (dry run: no ids yet)
     claims: dict[int, int] = {}  # device id -> hosts whose only match it is
     for i in items:
         if i.device_id is None:
-            found_by[i.object_id] = match_devices(i.name, i.mgmt_ip, devices)
-            if len(found_by[i.object_id]) == 1:
-                did = int(found_by[i.object_id][0]["id"])
+            found_by[i.ref] = match_devices(i.name, i.mgmt_ip, devices)
+            if len(found_by[i.ref]) == 1:
+                did = int(found_by[i.ref][0]["id"])
                 claims[did] = claims.get(did, 0) + 1
     for i in items:
         if i.device_id is not None:
             i.proposed = "existing"
             continue
-        found = found_by[i.object_id]
+        found = found_by[i.ref]
         if len(found) == 1 and claims[int(found[0]["id"])] > 1:
             # one device matched by several hosts: never linked automatically
             i.ambiguous = True

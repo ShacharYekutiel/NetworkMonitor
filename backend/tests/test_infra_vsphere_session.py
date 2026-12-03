@@ -80,6 +80,7 @@ async def test_login_verify_with_test_ca_and_logout(vcsim_factory: Any) -> None:
         "api_version",
         "product_line",
         "instance_uuid",
+        "product",  # [S1-14] VspherePreview.about.product
     }
     assert checker.certificate_sha256 == vc.cert_sha256
     s = await _open(vc)

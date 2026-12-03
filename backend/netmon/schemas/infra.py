@@ -18,12 +18,29 @@ class _In(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class VsphereHostsIn(_In):
+    """[infra-S1] S1-14 the bind body's host choice (api.md: as `hosts/confirm`)."""
+
+    group_id: int
+    auto_add: bool = True
+    overrides: dict[str, Literal["link", "create", "skip"]] | None = None
+
+
+class VsphereBindIn(_In):
+    """[infra-S1] S1-14 `vsphere` of the bind body (vmware_vcenter / standalone ESXi)."""
+
+    conditions: dict[str, bool] | None = None
+    hosts: VsphereHostsIn | None = None
+    accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class BindingCreate(_In):
     template_id: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
     dry_run: bool = False
     # the answer to BindingPreview.infra_kind_change; omitted = the device's kind unchanged
     infra_kind: InfraKind | None = None
+    vsphere: VsphereBindIn | None = None  # [infra-S1] S1-14
 
 
 class BindingPatch(_In):

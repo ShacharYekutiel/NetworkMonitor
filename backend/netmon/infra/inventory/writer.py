@@ -719,6 +719,9 @@ def after_commit(rt: Any, outcomes: list[Outcome]) -> None:
     for o in outcomes:  # [S1-11] condition sensors (B1)
         for u in o.sensor_updates:
             rt.hub.broadcast("sensor.update", u)
+    from netmon.infra.inventory import vsphere_bind  # [S1-14] a bind-time host choice (B1)
+
+    vsphere_bind.after_inventory(rt, [o.binding_id for o in outcomes])
     events = [e for o in outcomes for e in o.events]
     if events:
         events_svc.published(rt, events)

@@ -153,6 +153,7 @@ def about(content: Any) -> dict[str, str | None]:
         "api_version": s(a.apiVersion),
         "product_line": s(a.productLineId),
         "instance_uuid": s(a.instanceUuid),
+        "product": s(getattr(a, "name", None)),  # [S1-14] e.g. "VMware vCenter Server"
     }
 
 

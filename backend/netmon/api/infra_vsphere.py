@@ -655,3 +655,44 @@ async def conditions_update(
     defs = await ic.load(session, b.id)
     counts = await ic.object_counts(session, b.id)
     return ic.info_out(defs[condition], counts[condition])
+
+
+# ---------------------------------------------------------------- VsphereSource GET (S1-14, B1)
+@router.get("/api/infra/vsphere")
+async def sources_list(user: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    """Every vCenter / standalone ESXi binding (every device is visible to every user today);
+    `privileges.excess` only for admins."""
+    from netmon.models.infra import TemplateBinding
+
+    sources.require_vsphere(rt)
+    ids = (
+        await session.execute(
+            text(
+                "SELECT id FROM template_bindings WHERE template_id = ANY(:t) "
+                "AND via_binding_id IS NULL ORDER BY id"
+            ),
+            {"t": list(sources.VSPHERE_TEMPLATES)},
+        )
+    ).scalars()
+    admin = user.role == "admin"
+    out = []
+    for bid in list(ids):
+        b = await session.get(TemplateBinding, bid)
+        if b is not None:
+            out.append(await sources.vsphere_source_out(session, rt, b, admin=admin))
+    return {"items": out}
+
+
+@router.get("/api/infra/vsphere/{binding_id}")
+async def sources_get(binding_id: int, user: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    """`404` also for a binding that is not a vCenter / standalone ESXi one (api.md)."""
+    from netmon.api.errors import not_found
+
+    sources.require_vsphere(rt)
+    try:
+        b = await sources.vsphere_binding(session, binding_id)
+    except ApiError as exc:
+        if exc.status == 422:
+            raise not_found("Binding") from None
+        raise
+    return await sources.vsphere_source_out(session, rt, b, admin=user.role == "admin")

@@ -209,6 +209,9 @@ class PreviewInput:
     collection_status_sensor: bool  # no binding of this (device, source) yet
     deadline_s: float = PREVIEW_DEADLINE_S
     support: Any = None  # [infra-S1] S1-17 `version.SupportCtx` (None: F0 behaviour)
+    # [infra-S1] S1-14 the `vsphere` block: run on the preview's open sessions before they close
+    # (`(runner, deadline) -> VspherePreview`); None: `vsphere: null`
+    vsphere: Callable[[Runner, float], Awaitable[dict[str, Any]]] | None = None
 
 
 async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
@@ -218,6 +221,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     snap = inp.snapshot
     meta = snap["template"]
     warnings: list[str] = []
+    vsphere_block = None
     try:
         probe = await probe_version(snap, runner, deadline)
         results: dict[str, QueryResult] = {}
@@ -269,6 +273,8 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
                     "rows": len(res.rows) if res.status == "ok" else 0,
                 }
             )
+        if inp.vsphere is not None:  # [infra-S1] S1-14 (B1)
+            vsphere_block = await inp.vsphere(runner, deadline)
     finally:
         await runner.close()
 
@@ -331,5 +337,6 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         "views": [v["id"] for v in snap.get("views") or []],
         "dashboards": [d["id"] for d in snap.get("dashboards") or []],
         "collection_status_sensor": inp.collection_status_sensor,
-        "warnings": warnings,
+        "warnings": warnings + list((vsphere_block or {}).pop("warnings", [])),
+        "vsphere": vsphere_block,  # [infra-S1] S1-14: null for every other template
     }
