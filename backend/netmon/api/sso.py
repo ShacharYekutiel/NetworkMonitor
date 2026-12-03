@@ -143,6 +143,7 @@ async def kerberos_login(request: Request, rt: RT, session: DB) -> Response:
     limiter.reset(ip, SSO_THROTTLE_NAME)
     if role_changed:
         await rt.hub.close_user(user.id, 4401)
+        auth_api.operations_role_changed(rt, user.id)  # [ops]
     headers = {}
     if accepted.out_token:
         headers["WWW-Authenticate"] = "Negotiate " + base64.b64encode(accepted.out_token).decode()
@@ -485,6 +486,9 @@ async def oidc_callback(request: Request, rt: RT, session: DB) -> Response:
     except _OidcRefused as exc:
         await session.rollback()
         return await fail(exc.code, exc.code, uname)
+    from netmon.api.auth import operations_role_changed
+
+    operations_role_changed(rt, user.id)  # [ops] the role may have changed
     page, csp = success_page(oidc.safe_next(data.get("next")))
     resp = HTMLResponse(page, headers={"Cache-Control": "no-store", "Content-Security-Policy": csp})
     set_session_cookie(resp, session_token(rt, user, am="oidc"), _secure(request, rt))

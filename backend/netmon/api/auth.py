@@ -288,6 +288,7 @@ async def _ldap_login(
     guard.reset(guard_key)
     if role_changed:
         await rt.hub.close_user(user.id, 4401)  # other sessions of this user end
+        operations_role_changed(rt, user.id)
     return user
 
 
@@ -731,11 +732,20 @@ async def patch_user(
     await session.refresh(user)
     if bump:
         await rt.hub.close_user(user.id, WS_SESSION_RENEWED if user.id == me_.id else 4401)
+        operations_role_changed(rt, user.id)
     resp = JSONResponse(user_out(user))
     if bump and user.id == me_.id:
         request.state.renew_token = None
         set_session_cookie(resp, session_token(rt, user), _secure(request, rt))
     return resp
+
+
+def operations_role_changed(rt: Any, user_id: int) -> None:
+    """[ops] A user's role / active state changed (after the commit): the live frames of their
+    operations use the new role at the next frame tick (`cancellable`, `result.available`)."""
+    ops = getattr(rt, "operations", None)
+    if ops is not None:
+        ops.role_changed(user_id)
 
 
 @router.delete("/api/users/{user_id}", status_code=204)
@@ -753,4 +763,5 @@ async def delete_user(user_id: int, me_: Admin, rt: RT, session: DB, ctx: Audit)
     await session.delete(user)
     await session.commit()
     await rt.hub.close_user(user_id, 4401)
+    operations_role_changed(rt, user_id)
     return Response(status_code=204)

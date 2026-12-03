@@ -152,3 +152,37 @@ def _drain(q: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:
     while not q.empty():
         out.append(q.get_nowait())
     return out
+
+
+@requires_db
+async def test_role_patch_applies_at_the_next_frame(
+    rt: Runtime, svc: OperationsService, admin: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A demotion through `PATCH /api/users/{id}` re-reads the roles at the next frame tick
+    (not only after `ROLE_TTL_S`)."""
+    import netmon.operations.service as svc_mod
+
+    r = await admin.post(
+        "/api/users", json={"username": "boss", "password": "boss-pass-1", "role": "admin"}
+    )
+    assert r.status_code == 201, r.text
+    uid = r.json()["id"]
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    rt.hub.listeners.append(q)
+    h = await svc.start(user_id=uid, kind="discovery.scan", total=10)
+    h.on_cancel(lambda: None)
+    h.progress(1)
+    await asyncio.sleep(0.3)
+    assert [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"][
+        "cancellable"
+    ]
+    monkeypatch.setattr(svc_mod, "ROLE_TTL_S", 3600.0)  # only the hook can refresh now
+    await svc._refresh_roles(0.0, force=True)  # noqa: SLF001 - a fresh cache (admin)
+    svc._roles_at = asyncio.get_running_loop().time() + 10**6  # noqa: SLF001
+    r = await admin.patch(f"/api/users/{uid}", json={"role": "viewer"})
+    assert r.status_code == 200, r.text
+    h.progress(2)
+    await asyncio.sleep(0.3)
+    op = [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"]
+    assert op["cancellable"] is False
+    await h.finish("succeeded")
