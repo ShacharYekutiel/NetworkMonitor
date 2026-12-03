@@ -24,6 +24,7 @@ from netmon.configbackup import credentials, drivers, normalize, service, sysoid
 from netmon.configbackup.session import HostKeyInfo, SessionError, run_session
 from netmon.ingest.query import time_range
 from netmon.models import Device
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.schemas.phase3 import BackupRunIn, HostKeyAcceptIn, SshTestIn
 from netmon.services import audit
 from netmon.services import settings as settings_svc
@@ -40,7 +41,6 @@ SEARCH_MAX_LINES = 20
 SEARCH_MAX_DAYS = 31
 SEARCH_MAX_REGEX = 200  # == netmon.ingest.rules.MAX_REGEX; also the `q` query-param cap
 SEARCH_STATEMENT_TIMEOUT_MS = 3000  # [1.3.3] bound the PostgreSQL `~*` regex scan
-EXPORT_MAX_DEVICES = 2000
 PREVIEW_LINES = 20
 _view_audited: dict[tuple[int, int], float] = {}
 
@@ -132,10 +132,46 @@ def _iso(v: Any) -> str | None:
 
 
 @router.post("/api/config-backups/run", dependencies=FEATURE, status_code=202)
-async def run_backups(body: BackupRunIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
-    ctxs = await service.load_contexts(session, rt.secret_key, body.device_ids, with_status=False)
-    ids = [c.id for c in ctxs if c.eligible[0]]
+async def run_backups(body: BackupRunIn, user: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    out, _op = await start_backup_run(rt, session, user, ctx, body.device_ids)
+    return out
+
+
+async def start_backup_run(
+    rt: Any,
+    session: Any,
+    user: Any,
+    ctx: Any,
+    device_ids: list[int] | None,
+    *,
+    strict: bool = False,
+) -> tuple[dict, Any]:
+    """[ops] "Back up" over several devices (route and "Run again")."""
+    ctxs = await service.load_contexts(session, rt.secret_key, device_ids, with_status=False)
+    eligible = [c for c in ctxs if c.eligible[0]]
+    ids = [c.id for c in eligible]
     r = _runner(rt)
+    # [ops] one operation for the whole run; 1 device -> its config tab, else the backups page
+    one = eligible[0] if len(ctxs) == 1 and len(eligible) == 1 else None
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="config_backup.run",
+        params={"device_count": len(ids)},
+        target=ops_hooks.target("device", one.id, one.name) if one is not None else None,
+        total=len(ids),
+        result=(
+            ops_hooks.result("device", one.id, "config")
+            if one is not None
+            else ops_hooks.result("config_backups")
+        ),
+        input={"device_ids": device_ids},
+        strict=strict,
+    )
+    if r is not None:
+        await r.track(op, {c.id: c.name for c in eligible}, skipped=len(ctxs) - len(eligible))
+    else:
+        await ops_hooks.finish(op, "failed", error_code="feature_off")
     # [backup-report] several devices: one run, one report
     queued, merged = await r.start_manual(ids) if r is not None else (0, [])
     await audit.record(
@@ -143,10 +179,10 @@ async def run_backups(body: BackupRunIn, _: Admin, rt: RT, session: DB, ctx: Aud
         ctx,
         "config.backup_all",
         None,
-        {"device_ids": [None, body.device_ids], "queued": [None, queued + len(merged)]},
+        {"device_ids": [None, device_ids], "queued": [None, queued + len(merged)]},
     )
     await session.commit()
-    return {"queued": queued + len(merged)}
+    return {"queued": queued + len(merged), "operation_id": ops_hooks.op_id(op)}, op
 
 
 # ================================================================ search / export
@@ -275,12 +311,10 @@ async def search(
 async def export_zip(
     _: Admin, rt: RT, session: DB, ctx: Audit, group_id: int | None = None
 ) -> StreamingResponse:
-    params: dict[str, Any] = {"lim": EXPORT_MAX_DEVICES}
-    where = "v.is_latest"
-    if group_id is not None:
-        inv = await load_inventory(session)
-        params["gids"] = inv.descendants(group_id) if group_id in inv.groups else []
-        where += " AND d.group_id = ANY(:gids)"
+    # [ops] the former fixed EXPORT_MAX_DEVICES is a setting; a cut now says so in a header
+    limit = int(await settings_svc.get(session, "config_export_direct_max_devices"))
+    where, params = await config_zip_where(session, group_id)
+    params["lim"] = limit + 1
     rows = (
         await session.execute(
             text(
@@ -290,39 +324,69 @@ async def export_zip(
             params,
         )
     ).all()
-    tz = await settings_svc.get(session, "timezone")
-    await audit.record(
-        session,
-        ctx,
-        "config.export",
-        audit.entity("config_backup", None, "all"),
-        {"devices": [None, len(rows)], "group_id": [None, group_id]},
-    )
+    truncated = len(rows) > limit
+    rows = rows[:limit]
+    filename = await config_zip_name(rt, session)
+    await audit_config_export(session, ctx, len(rows), group_id)
     await session.commit()
 
     def build() -> bytes:
         buf = io.BytesIO()
-        used: set[str] = set()
+        names = ZipNames()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for r in rows:
-                name = safe_name(r.name)
-                if name.lower() in used:
-                    name = f"{name}-{r.id}"
-                used.add(name.lower())
-                zf.writestr(f"{name}.cfg", r.content)
+                zf.writestr(names.entry(r.name, r.id), r.content)
         return buf.getvalue()
 
     data = await asyncio.to_thread(build)
-    stamp = _local_stamp(rt.clock.now(), tz)
 
     async def chunks() -> Any:
         for i in range(0, len(data), 65536):
             yield data[i : i + 65536]
 
-    return StreamingResponse(
-        chunks(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="netmon-configs-{stamp}.zip"'},
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if truncated:
+        headers["X-Netmon-Truncated"] = "true"
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
+
+
+class ZipNames:
+    """[ops] The ZIP entry name of a device config (direct and `export.config_zip`)."""
+
+    def __init__(self) -> None:
+        self.used: set[str] = set()
+
+    def entry(self, device_name: str, device_id: int) -> str:
+        name = safe_name(device_name)
+        if name.lower() in self.used:
+            name = f"{name}-{device_id}"
+        self.used.add(name.lower())
+        return f"{name}.cfg"
+
+
+async def config_zip_where(session: Any, group_id: int | None) -> tuple[str, dict[str, Any]]:
+    """[ops] The devices of a config export: latest versions, optionally of a group subtree."""
+    params: dict[str, Any] = {}
+    where = "v.is_latest"
+    if group_id is not None:
+        inv = await load_inventory(session)
+        params["gids"] = inv.descendants(group_id) if group_id in inv.groups else []
+        where += " AND d.group_id = ANY(:gids)"
+    return where, params
+
+
+async def config_zip_name(rt: Any, session: Any) -> str:
+    tz = await settings_svc.get(session, "timezone")
+    return f"netmon-configs-{_local_stamp(rt.clock.now(), tz)}.zip"
+
+
+async def audit_config_export(session: Any, ctx: Any, devices: int, group_id: int | None) -> None:
+    await audit.record(
+        session,
+        ctx,
+        "config.export",
+        audit.entity("config_backup", None, "all"),
+        {"devices": [None, devices], "group_id": [None, group_id]},
     )
 
 
@@ -334,7 +398,15 @@ async def device_status(device_id: int, _: Viewer, rt: RT, session: DB) -> dict:
 
 
 @router.post("/api/devices/{device_id}/config/backup", dependencies=FEATURE, status_code=202)
-async def backup_now(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
+async def backup_now(device_id: int, user: Admin, rt: RT, session: DB) -> dict:
+    out, _op = await start_device_backup(rt, session, user, device_id)
+    return out
+
+
+async def start_device_backup(
+    rt: Any, session: Any, user: Any, device_id: int, *, strict: bool = False
+) -> tuple[dict, Any]:
+    """[ops] "Back up now" of one device (route and "Run again")."""
     c = await _ctx(rt, session, device_id)
     ok, reason = c.eligible
     if not ok:
@@ -347,15 +419,43 @@ async def backup_now(device_id: int, _: Admin, rt: RT, session: DB) -> dict:
     r = _runner(rt)
     if r is None:
         raise ApiError(409, "feature_disabled", "The feature config_backup is turned off")
+    if r.is_running(c.id):
+        raise _queue_follow_up(r, c.id)
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="config_backup.run",
+        params={"device_count": 1},
+        target=ops_hooks.target("device", c.id, c.name),
+        total=1,
+        result=ops_hooks.result("device", c.id, "config"),
+        input={"device_id": c.id},
+        strict=strict,
+    )
+    await r.track(op, {c.id: c.name})
     queued, merged = r.run_now([c.id], "manual")
-    if merged:
+    if merged:  # started meanwhile: queued as its follow-up, answered as before
+        r.untrack(op)
+        await ops_hooks.discard(op)
         raise ApiError(
             409,
             "backup_running",
             "A backup of this device is already running; another one follows",
             [{"device_id": c.id}],
         )
-    return {"queued": queued}
+    return {"queued": queued, "operation_id": ops_hooks.op_id(op)}, op
+
+
+def _queue_follow_up(r: Any, device_id: int) -> ApiError:
+    """A backup of the device runs: as before, a follow-up is queued and 409 answered (no
+    operation: the request was refused)."""
+    r.run_now([device_id], "manual")
+    return ApiError(
+        409,
+        "backup_running",
+        "A backup of this device is already running; another one follows",
+        [{"device_id": device_id}],
+    )
 
 
 @router.get("/api/devices/{device_id}/config/versions", dependencies=FEATURE)

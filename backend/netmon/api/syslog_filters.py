@@ -14,6 +14,7 @@ from sqlalchemy import text
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer, require_admin
 from netmon.api.errors import ApiError, not_found, validation_error
 from netmon.ingest import query, syslog_cleanup
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.schemas.ingest import SyslogCleanupIn, SyslogFilterIn, SyslogFilterOrderIn
 from netmon.services import audit
 from netmon.services.features import feature_disabled
@@ -298,7 +299,7 @@ async def cleanup_preview(rule_id: int, _: Admin, rt: RT, session: DB) -> dict:
 
 @router.post("/api/syslog-filters/{rule_id}/cleanup", status_code=202, dependencies=ADMIN_SYSLOG)
 async def cleanup_run(
-    rule_id: int, body: SyslogCleanupIn, _: Admin, rt: RT, session: DB, ctx: Audit
+    rule_id: int, body: SyslogCleanupIn, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     r = await _get(session, rule_id)
     until = query.parse_time(body.until, "until")
@@ -329,9 +330,24 @@ async def cleanup_run(
         {"rows": [None, body.expected], "until": [None, iso(until)]},
     )
     await session.commit()
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="syslog.cleanup",
+        params={
+            "rule_name": r["name"],
+            "action": r["action"],
+            "keep_n": int(r["keep_n"]),
+            "until": iso(until),
+        },
+        target=ops_hooks.target("syslog_filter", rule_id, r["name"]),
+        total=body.expected,
+        result=ops_hooks.result("syslog_filter", rule_id),
+    )
     rt.ingest.cleanup = job
-    rt.spawn(syslog_cleanup.run(rt, r, until, job))
-    return job
+    stop = syslog_cleanup.cancel_flag(op)
+    rt.spawn(syslog_cleanup.run(rt, r, until, job, op=op, stop=stop))
+    return {**job, "operation_id": ops_hooks.op_id(op)}
 
 
 @router.get("/api/syslog-filters/cleanup", dependencies=ADMIN_SYSLOG)

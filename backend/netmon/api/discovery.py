@@ -17,6 +17,7 @@ from netmon.discovery.runner import EXISTING_DEVICE_SQL, ScanRunningError
 from netmon.discovery.serialize import profile_out, result_out, scan_out
 from netmon.discovery.targets import TargetError, TooManyHostsError, validate_targets
 from netmon.models import DiscoveryProfile, DiscoveryScan, Group, NotificationChannel, User
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.schemas import (
     DiscoveryProfileCreate,
     DiscoveryProfilePatch,
@@ -25,6 +26,7 @@ from netmon.schemas import (
     ScanOptionsIn,
 )
 from netmon.services import audit, secretbox
+from netmon.services import settings as settings_svc
 from netmon.services.serialize import now_utc, page
 from netmon.templates import registry as template_registry
 
@@ -159,6 +161,15 @@ async def _get_scan(session: DB, scan_id: int) -> DiscoveryScan:
     return scan
 
 
+def _host_count(targets: list[str]) -> int | None:
+    """[ops] The scan's host count for the operation (None when the targets are invalid: the
+    runner then refuses them and the operation is discarded)."""
+    try:
+        return validate_targets(targets)
+    except (TargetError, TooManyHostsError):
+        return None
+
+
 def _runner(rt: RT) -> Any:
     if getattr(rt, "discovery", None) is None:
         raise ApiError(500, "internal_error", "Discovery is not available")
@@ -206,7 +217,7 @@ def _profile_entity(p: DiscoveryProfile) -> audit.Entity:
 
 @router.post("/api/discovery/profiles", status_code=201)
 async def create_profile(
-    body: DiscoveryProfileCreate, _: Admin, rt: RT, session: DB, ctx: Audit
+    body: DiscoveryProfileCreate, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     _check_targets(body.targets)
     await _check_group(session, body.group_id)
@@ -229,6 +240,8 @@ async def create_profile(
     session.add(p)
     await flush_or_conflict(session)
     p.options = secretbox.seal_profile_options(p.id, options)  # [1.4.2] id is in the AAD
+    # [ops-sched] who saved the schedule (internal, not returned)
+    await ops_hooks.set_configured_by(session, "discovery_profiles", p.id, user.id)
     await audit.record(
         session,
         ctx,
@@ -252,7 +265,7 @@ async def get_profile(profile_id: int, _: Admin, session: DB) -> dict:
 
 @router.patch("/api/discovery/profiles/{profile_id}")
 async def patch_profile(
-    profile_id: int, body: DiscoveryProfilePatch, _: Admin, rt: RT, session: DB, ctx: Audit
+    profile_id: int, body: DiscoveryProfilePatch, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
     p = await session.get(DiscoveryProfile, profile_id)
     if p is None:
@@ -292,6 +305,9 @@ async def patch_profile(
     changes = audit.diff(before, _profile_values(p))
     if changes:
         await audit.record(session, ctx, "discovery_profile.update", _profile_entity(p), changes)
+    if fields & {"schedule_enabled", "schedule_every_hours"}:  # [ops-sched]
+        await session.flush()
+        await ops_hooks.set_configured_by(session, "discovery_profiles", p.id, user.id)
     await commit_or_conflict(session)
     await session.refresh(p)
     rt.config_changed("discovery_profile", p.id, "updated")
@@ -318,6 +334,14 @@ async def delete_profile(profile_id: int, _: Admin, rt: RT, session: DB, ctx: Au
 
 @router.post("/api/discovery/profiles/{profile_id}/run", status_code=202)
 async def run_profile(profile_id: int, user: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    out, _op = await start_profile_scan(rt, session, user, ctx, profile_id)
+    return out
+
+
+async def start_profile_scan(
+    rt: Any, session: Any, user: Any, ctx: Any, profile_id: int, *, strict: bool = False
+) -> tuple[dict, Any]:
+    """[ops] The profile run (route and "Run again"): (the 202 body, the operation handle)."""
     p = await session.get(DiscoveryProfile, profile_id)
     if p is None:
         raise not_found("Discovery profile")
@@ -325,6 +349,17 @@ async def run_profile(profile_id: int, user: Admin, rt: RT, session: DB, ctx: Au
     targets, group_id, name = list(p.targets), p.group_id, p.name
     options = secretbox.open_profile_options(p.id, p.options)
     await session.commit()
+    hosts = _host_count(targets)
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="discovery.scan",
+        params={"profile_name": name, "hosts": hosts},
+        target=ops_hooks.target("discovery_profile", profile_id, name),
+        total=hosts,
+        input={"profile_id": profile_id},
+        strict=strict,
+    )
     try:
         scan_id = await runner.start(
             targets=targets,
@@ -335,16 +370,24 @@ async def run_profile(profile_id: int, user: Admin, rt: RT, session: DB, ctx: Au
             profile_name=name,
             created_by=user.id,
             audit_ctx=ctx,
+            op=op,
         )
     except ScanRunningError as exc:
+        await ops_hooks.discard(op)
         raise _scan_running(exc.scan_id) from None
     except TargetError as exc:
+        await ops_hooks.discard(op)
         raise validation_error(["body", "targets", exc.index], exc.message) from None
     except TooManyHostsError as exc:
+        await ops_hooks.discard(op)
         raise ApiError(
             422, "too_many_hosts", str(exc), [{"count": exc.count, "max": exc.max}]
         ) from None
-    return await _started_json(session, runner, scan_id)
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    out = await _started_json(session, runner, scan_id)
+    return {**out, "operation_id": ops_hooks.op_id(op)}, op
 
 
 # ---------------------------------------------------------------- scans
@@ -359,18 +402,32 @@ async def create_scan(
     await _check_group(session, body.group_id)
     options = await _options(session, rt.secret_key, body.options, None)
     await session.commit()
+    targets = [t.strip() for t in body.targets]
+    # an ad-hoc scan keeps no input: its typed credentials are not kept for a rerun
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="discovery.scan",
+        params={"profile_name": None, "hosts": _host_count(targets)},
+        total=_host_count(targets),
+    )
     try:
         scan_id = await runner.start(
-            targets=[t.strip() for t in body.targets],
+            targets=targets,
             group_id=body.group_id,
             options=options,
             trigger="manual",
             created_by=user.id,
             audit_ctx=ctx,
+            op=op,
         )
     except ScanRunningError as exc:
+        await ops_hooks.discard(op)
         raise _scan_running(exc.scan_id) from None
-    return await _started_json(session, runner, scan_id)
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**await _started_json(session, runner, scan_id), "operation_id": ops_hooks.op_id(op)}
 
 
 @router.get("/api/discovery/scans")
@@ -490,6 +547,22 @@ async def scan_inheritance(scan_id: int, group_id: int, _: Admin, rt: RT, sessio
 async def import_scan(
     scan_id: int, body: ImportRequest, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
+    # [ops] the former fixed max_length=256, now a setting; the operation kind has none
+    limit = int(await settings_svc.get(session, "discovery_import_sync_max_items"))
+    if len(body.items) > limit:
+        raise ops_hooks.too_many(["body", "items"], limit, "discovery.import", "items")
+    scan, group_id = await import_checks(session, scan_id, body)
+    lang = user.language
+    await session.commit()
+    items = [i.model_dump() for i in body.items]
+    result = await import_results(rt, scan, group_id, items, lang, audit_ctx=ctx)
+    await audit_import(rt, ctx, scan.id, group_id, result)
+    return result
+
+
+async def import_checks(session: Any, scan_id: int, body: ImportRequest) -> tuple[Any, int]:
+    """The import's checks before any work (endpoint and `discovery.import`): the scan, not
+    running, known templates, the group. Returns (scan, group id)."""
     scan = await _get_scan(session, scan_id)
     if scan.status == "running":
         raise _scan_running(scan.id)
@@ -503,16 +576,18 @@ async def import_scan(
     group_id = body.group_id if body.group_id is not None else scan.group_id
     if group_id is None or await session.get(Group, group_id) is None:
         raise validation_error(["body", "group_id"], "group does not exist")
-    lang = user.language
-    await session.commit()
-    items = [i.model_dump() for i in body.items]
-    result = await import_results(rt, scan, group_id, items, lang, audit_ctx=ctx)
-    # [2b-3] the import creates devices in its own transactions: one summary record after it
+    return scan, int(group_id)
+
+
+async def audit_import(
+    rt: Any, ctx: Any, scan_id: int, group_id: int, result: dict[str, Any]
+) -> None:
+    """[2b-3] the import creates devices in its own transactions: one summary record after it."""
     await audit.record_now(
         rt,
         ctx,
         "discovery.import",
-        audit.entity("discovery_scan", scan.id, None),
+        audit.entity("discovery_scan", scan_id, None),
         {
             "group_id": [None, group_id],
             "created_device_ids": [
@@ -522,4 +597,3 @@ async def import_scan(
             "errors": [None, len(result.get("errors", []))],
         },
     )
-    return result

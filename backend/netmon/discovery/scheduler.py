@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
 from netmon.discovery.runner import ScanRunningError
-from netmon.discovery.targets import TargetError, TooManyHostsError
+from netmon.discovery.targets import TargetError, TooManyHostsError, validate_targets
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.services import secretbox
 from netmon.services.serialize import now_utc
 
@@ -72,6 +73,7 @@ class DiscoveryScheduler:
                 log.info("Discovery profile %r is due but a scan is running; retry later", p.name)
                 await self._set_next(p.id, now + BUSY_RETRY)
                 continue
+            op = await self._schedule_op(p)
             try:
                 scan_id = await runner.start(
                     targets=list(p.targets),
@@ -82,16 +84,43 @@ class DiscoveryScheduler:
                     profile_name=p.name,
                     created_by=None,
                     baseline=p.last_run_at is None,
+                    op=op,
                 )
             except ScanRunningError:
+                await ops_hooks.discard(op)
                 log.info("Discovery profile %r is due but a scan is running; retry later", p.name)
                 next_at = now + BUSY_RETRY
             except (TargetError, TooManyHostsError) as exc:
+                await ops_hooks.discard(op)
                 log.warning("Discovery profile %r has invalid targets: %s", p.name, exc)
+            except BaseException:
+                await ops_hooks.discard(op)
+                raise
             else:
                 started.append(scan_id)
             await self._set_next(p.id, next_at)
         return started
+
+    async def _schedule_op(self, p: Any) -> Any:
+        """[ops-sched] The operation of a scheduled run, for the user who saved the schedule
+        and asked to see scheduled runs (`operations.scheduled`); else None."""
+        owner = await ops_hooks.schedule_owner(self.rt, "discovery_profiles", int(p.id))
+        if owner is None:
+            return None
+        try:
+            hosts: int | None = validate_targets(list(p.targets))
+        except (TargetError, TooManyHostsError):
+            hosts = None
+        return await ops_hooks.start_op(
+            self.rt,
+            user_id=owner,
+            kind="discovery.scan",
+            params={"profile_name": p.name, "hosts": hosts},
+            target=ops_hooks.target("discovery_profile", int(p.id), p.name),
+            total=hosts,
+            input={"profile_id": int(p.id)},
+            origin="schedule",
+        )
 
     async def _set_next(self, profile_id: int, when: datetime) -> None:
         async with self.rt.sessionmaker() as session:

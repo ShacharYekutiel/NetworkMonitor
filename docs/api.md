@@ -3388,7 +3388,7 @@ type SyslogFilter = { id: number; name: string; enabled: boolean; position: numb
   hits: number; last_hit_at: string | null; hits_since: string;   // reset when the conditions change
   created_at: string; updated_at: string };
 type SyslogCleanupJob = { rule_id: number; rule_name: string; action: "drop" | "keep"; keep_n: number;
-  state: "running" | "done" | "failed"; expected: number; deleted: number; until: string;
+  state: "running" | "done" | "failed" | "cancelled"; expected: number; deleted: number; until: string;
   started_at: string; finished_at: string | null; error: string | null };
 type TopTalker = { source_ip: string; device_id: number | null; device_name: string | null; program: string;
   severity: number; rows: number; messages: number; last_seen: string | null };
@@ -3410,6 +3410,7 @@ after each write — like `trap_collapse`). At most 200 rules.
 | `POST /api/syslog-filters/{id}/cleanup-preview` | — | `{"rule_id", "action", "keep_n", "count", "until", "running"}`: the stored rows the rule matches (`drop`) or the rows beyond the newest `keep_n` per source (`keep`), stored up to `until` (now) |
 | `POST /api/syslog-filters/{id}/cleanup` | `{"until": "<preview until>", "expected": <preview count>}` | `202 SyslogCleanupJob` (runs in the background); `409 cleanup_running`; `422` `until` in the future. Deletes only rows stored up to `until`, in time slices of one hour and batches of 5000 rows per transaction (no long lock, either DB mode); a `keep` cleanup then tags the rows that stay. Audit `syslog_filter.cleanup` (`rows`, `until`) |
 | `GET /api/syslog-filters/cleanup` | — | `{"cleanup": SyslogCleanupJob \| null}` |
+| [ops] cancel | `POST /api/operations/{id}/cancel` of its `syslog.cleanup` operation | stops before the next batch; the job ends `cancelled` (rows deleted stay deleted) |
 | `GET /api/syslog/top-talkers` (**viewer**) | `hours` 1–168 (24), `limit` 1–100 (20) | `{"since", "hours", "total_rows", "total_messages", "items": TopTalker[]}` — the busiest (source, device, program, severity) by stored rows |
 
 The cleanup is **offered** by the UI after a rule is created or its conditions change (and from the rule's

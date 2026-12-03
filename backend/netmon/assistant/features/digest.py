@@ -28,6 +28,7 @@ from netmon.assistant.features.digest_pure import (
     stats_table_text,
     unusual_count,
 )
+from netmon.operations.kinds import existing as ops_hooks
 
 __all__ = ["DigestService", "signature", "compare", "digest_out", "summary_out"]
 
@@ -97,6 +98,19 @@ def digest_out(day: str, art: Any) -> dict[str, Any]:
     return out
 
 
+async def finish_digest_op(op: Any, status: str | None, reason: str | None) -> None:
+    """[ops] ok -> succeeded; skipped / failed -> failed (`cap_reached` for an AI cap,
+    else `subsystem` with the skip reason)."""
+    if op is None:
+        return
+    if status == "ok":
+        await ops_hooks.finish(op, "succeeded")
+    elif reason == "assistant_cap_reached":
+        await ops_hooks.finish(op, "failed", error_code="cap_reached", error=reason)
+    else:
+        await ops_hooks.finish(op, "failed", error_code="subsystem", error=reason or status)
+
+
 class DigestService:
     def __init__(self, rt: Any) -> None:
         self.rt = rt
@@ -106,6 +120,7 @@ class DigestService:
         self._running: set[str] = set()
         self._manual: dict[str, int] = {}  # local day of the request -> count
         self.last_status: str | None = None
+        self._reasons: dict[str, str | None] = {}  # [ops] day -> skip reason of its last run
 
     # ------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -124,6 +139,27 @@ class DigestService:
                 with contextlib.suppress(BaseException):
                     await t
         self._task = None
+        await self.mark_interrupted()  # [ops] the cancelled runs left their row `running`
+
+    async def mark_interrupted(self) -> int:
+        """[ops] Digest rows left `running` by a stop or by the feature turned off while it
+        ran (nothing of this service runs now) become `failed` / `interrupted` (a crash is
+        swept at startup by `Runtime._start_operations`)."""
+        if self._running:
+            return 0
+        try:
+            async with self.rt.sessionmaker() as session:
+                res = await session.execute(
+                    text(
+                        "UPDATE assistant_artifacts SET status = 'failed', "
+                        "skip_reason = 'interrupted' WHERE kind = 'digest' AND status = 'running'"
+                    )
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 - never blocks the feature
+            log.warning("Cannot mark interrupted digests: %s", exc)
+            return 0
+        return int(res.rowcount or 0)  # type: ignore[attr-defined]
 
     async def idle(self) -> None:
         while pend := [t for t in self._runs if not t.done()]:
@@ -188,7 +224,11 @@ class DigestService:
         await self.run(day, send=True, user=None)
 
     # ------------------------------------------------------------ manual
-    async def request_run(self, day: date, send: bool, user: Any, ctx: Any) -> dict[str, Any]:
+    async def request_run(
+        self, day: date, send: bool, user: Any, ctx: Any, op: Any = None
+    ) -> dict[str, Any]:
+        """[ops] `op`: finished at the end of the run; the caller discards it when this
+        raises (validation, cap)."""
         tz = await self._tz()
         today = common.local_day(self.rt, tz)
         if not (today - timedelta(days=7) <= day <= today - timedelta(days=1)) and day != today:
@@ -226,22 +266,35 @@ class DigestService:
             )
             await session.commit()
         task = asyncio.create_task(
-            self.run(day, send=send, user=user, ctx=ctx), name=f"digest-{dkey}"
+            self.run(day, send=send, user=user, ctx=ctx, op=op), name=f"digest-{dkey}"
         )
         self._runs.add(task)
         task.add_done_callback(self._runs.discard)
         return digest_out(dkey, art)
 
     # ------------------------------------------------------------ the job
-    async def run(self, day: date, *, send: bool, user: Any, ctx: Any = None) -> dict[str, Any]:
+    async def run(
+        self, day: date, *, send: bool, user: Any, ctx: Any = None, op: Any = None
+    ) -> dict[str, Any]:
         dkey = day.isoformat()
         if dkey in self._running:
+            await ops_hooks.finish(
+                op, "failed", error_code="subsystem", error="This digest is running"
+            )
             raise ApiError(409, "conflict", "This digest is running")
         self._running.add(dkey)
         try:
-            return await self._run(day, send=send, user=user, ctx=ctx)
+            out = await self._run(day, send=send, user=user, ctx=ctx)
+        except asyncio.CancelledError:  # stop / feature off: interrupted by the service
+            await ops_hooks.finish(op, "failed", error_code="subsystem", error="Stopped")
+            raise
+        except Exception as exc:
+            await ops_hooks.finish(op, "failed", error_code="internal", error=type(exc).__name__)
+            raise
         finally:
             self._running.discard(dkey)
+        await finish_digest_op(op, out.get("status"), self._reasons.pop(dkey, None))
+        return out
 
     async def _run(self, day: date, *, send: bool, user: Any, ctx: Any) -> dict[str, Any]:
         rt = self.rt
@@ -317,6 +370,7 @@ class DigestService:
             )
             await session.commit()
         self.last_status = reason or status
+        self._reasons[dkey] = reason  # [ops] read by run() for its operation
         changes = {
             "day": dkey,
             "status": status,

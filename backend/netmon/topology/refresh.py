@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.poller.sensor_types import SENSOR_TYPES
 from netmon.services import conn_profiles
 from netmon.services.serialize import iso
@@ -114,6 +115,7 @@ class TopologyRunner:
         self._task: asyncio.Task[None] | None = None
         self._current: int | None = None
         self._lock = asyncio.Lock()
+        self._op: Any = ops_hooks.NOOP  # [ops] the running refresh's operation (one at a time)
         self.device_budget_s = DEVICE_BUDGET_S
         self.total_budget_s = REFRESH_BUDGET_S
 
@@ -135,7 +137,10 @@ class TopologyRunner:
             await session.commit()
             return res.rowcount or 0
 
-    async def start(self, trigger: str = "manual", created_by: int | None = None) -> dict[str, Any]:
+    async def start(
+        self, trigger: str = "manual", created_by: int | None = None, op: Any = None
+    ) -> dict[str, Any]:
+        """[ops] `op`: the operation's handle (the caller discards it on RefreshRunningError)."""
         async with self._lock:
             if self.running_id is not None:
                 raise RefreshRunningError(self.running_id)
@@ -178,7 +183,10 @@ class TopologyRunner:
                         raise RefreshRunningError(rid) from None
             out = refresh_out(row)
             self._current = int(row.id)
-            self._task = asyncio.create_task(self._run(int(row.id)), name="netmon-topology")
+            self._op = ops_hooks.ensure(op)
+            self._task = asyncio.create_task(
+                self._run(int(row.id), self._op), name="netmon-topology"
+            )
             self.rt.hub.broadcast("topology.refresh", {"refresh": out}, admin_only=True)
             return out
 
@@ -192,9 +200,10 @@ class TopologyRunner:
             with contextlib.suppress(BaseException):
                 await self._task
 
-    async def _run(self, refresh_id: int) -> None:
+    async def _run(self, refresh_id: int, op: Any = ops_hooks.NOOP) -> None:
         stats = {"devices_total": 0, "devices_ok": 0, "devices_failed": 0, "links_found": 0}
         status, error = "completed", None
+        error_code: str | None = None
         log.info("Topology refresh %s started", refresh_id)
         try:
             stats = await asyncio.wait_for(self.refresh(stats), self.total_budget_s)
@@ -203,9 +212,16 @@ class TopologyRunner:
         except TimeoutError:
             log.warning("Topology refresh %s timed out", refresh_id)
             status, error = "failed", f"Timed out after {self.total_budget_s:g} s"
+            error_code = "timeout"
         except Exception as exc:  # noqa: BLE001
             log.exception("Topology refresh %s failed", refresh_id)
             status, error = "failed", (str(exc) or type(exc).__name__)[:1000]
+        try:
+            await self._finish_op(op, status, error, error_code, stats)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Cannot finish the operation of topology refresh %s", refresh_id)
         row = None
         for attempt in range(3):
             try:
@@ -228,6 +244,24 @@ class TopologyRunner:
             return  # the row stays `running`; the next start() clears it
         self.rt.hub.broadcast("topology.refresh", {"refresh": refresh_out(row)}, admin_only=True)
         self.rt.topology_changed("refresh", refresh_id)
+
+    @staticmethod
+    async def _finish_op(
+        op: Any, status: str, error: str | None, error_code: str | None, stats: dict[str, int]
+    ) -> None:
+        """[ops] completed -> succeeded; failed -> failed (`timeout` / `subsystem`). A shutdown
+        ("Cancelled by shutdown") is stored as interrupted by the stopping service."""
+        counters = {
+            "ok": stats["devices_ok"],
+            "failed": stats["devices_failed"],
+            "links": stats["links_found"],
+        }
+        if status == "completed":
+            await ops_hooks.finish(op, "succeeded", counters=counters)
+        else:
+            await ops_hooks.finish(
+                op, "failed", error_code=error_code or "subsystem", error=error, counters=counters
+            )
 
     async def _finish(
         self, refresh_id: int, status: str, error: str | None, stats: dict[str, int]
@@ -291,11 +325,15 @@ class TopologyRunner:
             creds = conn_profiles.effective(inv.resolution("snmp", device_id=r.id))
             targets.append((r, creds))
         stats["devices_total"] = len(targets)
+        op = self._op
+        op.progress(0, len(targets))
         sem = asyncio.Semaphore(CONCURRENCY)
 
         async def walk(r: Any, creds: dict[str, Any]) -> tuple[int, DeviceData]:
             async with sem:
-                return r.id, await collect_with_budget(r.host, creds, self.device_budget_s)
+                data = await collect_with_budget(r.host, creds, self.device_budget_s)
+            op.progress(add=1, inc={"ok": 1} if data.ok else {"failed": 1})
+            return r.id, data
 
         results = dict(await asyncio.gather(*(walk(r, c) for r, c in targets)))
         ok_ids = sorted(i for i, d in results.items() if d.ok)

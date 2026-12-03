@@ -20,6 +20,7 @@ from netmon.api.deps import DB, RT, Page, request_audit_ctx, require_admin
 from netmon.api.errors import ApiError, not_found
 from netmon.assistant.features import common
 from netmon.models import User
+from netmon.operations.kinds import existing as ops_hooks
 
 SSE_HEADERS = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
 router = APIRouter()
@@ -152,12 +153,13 @@ async def get_incident(incident_id: int, _: AdminSession, rt: RT, session: DB) -
 
 
 @router.post("/api/incidents/{incident_id}/summarize", status_code=202)
-async def summarize_incident(incident_id: int, _: AdminSession, rt: RT, session: DB) -> dict:
+async def summarize_incident(incident_id: int, user: AdminSession, rt: RT, session: DB) -> dict:
     await common.require(rt, "ai_correlation", session)
     ai = _ai(rt)
     row = (
         await session.execute(
-            text("SELECT ai_summaries FROM assistant_incidents WHERE id = :i"), {"i": incident_id}
+            text("SELECT ai_summaries, title FROM assistant_incidents WHERE id = :i"),
+            {"i": incident_id},
         )
     ).first()
     if row is None:
@@ -186,10 +188,18 @@ async def summarize_incident(incident_id: int, _: AdminSession, rt: RT, session:
             [{"cap": "purpose_daily", "limit": cap, "used": used, "resets_at": None}],
         )
     await session.close()
-    ai.correlation._maybe_summary(incident_id, 0, force=True)  # noqa: SLF001
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="assistant.incident_summary",
+        target=ops_hooks.target("incident", incident_id, row.title),
+        result=ops_hooks.result("incident", incident_id),
+    )
+    ai.correlation._maybe_summary(incident_id, 0, force=True, op=op)  # noqa: SLF001
     async with rt.sessionmaker() as s2:
         inc = await ai.correlation.load(s2, incident_id)
-    return inc or {}
+    # [ops] an incident gone meanwhile answered {} before; it still does
+    return {**inc, "operation_id": ops_hooks.op_id(op)} if inc else {}
 
 
 # ---------------------------------------------------------------- config diff (§ 14.8.4)
@@ -290,9 +300,21 @@ async def run_digest(
     d = _day(day)
     async with rt.sessionmaker() as session:
         await common.require(rt, "ai_syslog_digest", session)
-    return await _ai(rt).digest.request_run(
-        d, bool(body.send) if body else False, user, request_audit_ctx(request, rt)
+    send = bool(body.send) if body else False
+    svc = _ai(rt)
+    op = await ops_hooks.start_op(
+        rt,
+        user_id=user.id,
+        kind="assistant.digest",
+        params={"day": d.isoformat(), "send": send},
+        result=ops_hooks.result("digest", None, d.isoformat()),
     )
+    try:
+        out = await svc.digest.request_run(d, send, user, request_audit_ctx(request, rt), op=op)
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**out, "operation_id": ops_hooks.op_id(op)}
 
 
 # ---------------------------------------------------------------- rule drafts (§ 14.8.6)
@@ -325,9 +347,35 @@ class WalkIn(BaseModel):
 
 @router.post("/api/assistant/template-drafts/walks", status_code=202)
 async def start_walk(body: WalkIn, user: AdminSession, request: Request, rt: RT) -> dict:
-    return await _ai(rt).templates.start_walk(
-        user, request_audit_ctx(request, rt), body.device_id, list(body.presets), list(body.oids)
-    )
+    svc = _ai(rt)
+    async with rt.sessionmaker() as session:
+        name = (
+            await session.execute(
+                text("SELECT name FROM devices WHERE id = :d"), {"d": body.device_id}
+            )
+        ).scalar_one_or_none()
+    op = None
+    if name is not None:  # an unknown device answers 404 below: no operation for it
+        op = await ops_hooks.start_op(
+            rt,
+            user_id=user.id,
+            kind="assistant.template_walk",
+            params={"device_name": name, "subtrees": len(body.presets) + len(body.oids)},
+            target=ops_hooks.target("device", body.device_id, name),
+        )
+    try:
+        out = await svc.templates.start_walk(
+            user,
+            request_audit_ctx(request, rt),
+            body.device_id,
+            list(body.presets),
+            list(body.oids),
+            op=op,
+        )
+    except BaseException:
+        await ops_hooks.discard(op)
+        raise
+    return {**out, "operation_id": ops_hooks.op_id(op)}
 
 
 @router.get("/api/assistant/template-drafts/walks/{walk_id}")

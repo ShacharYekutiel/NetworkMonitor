@@ -21,6 +21,7 @@ from sqlalchemy import text
 
 from netmon.configbackup import credentials, drivers, masking, normalize, remask, service, sysoid
 from netmon.configbackup.session import HostKeyInfo, SessionError, run_session
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.services import events as events_svc
 from netmon.services import settings as settings_svc
 
@@ -58,6 +59,53 @@ class BackupRun:
     pending: set[int] = field(default_factory=set)
     attempted: int = 0
     failed: int = 0
+
+
+class OpTracker:
+    """[ops] The devices of one `config_backup.run` operation. An attempt counts for it when
+    it started after the tracker was created (`seq0`): a device merged into a running backup
+    waits for its follow-up attempt, as `start_manual` intends."""
+
+    def __init__(self, op: Any, devices: dict[int, str], seq0: int) -> None:
+        self.op = op
+        self.names = devices
+        self.pending = set(devices)
+        self.seq0 = seq0
+        self.ok = 0
+        self.failed = 0
+        self.skipped = 0
+        self.done = False
+
+    def attempt(self, device_id: int, row: dict[str, Any] | None, failed: bool) -> bool:
+        """Record one attempt; True when the operation's device set became empty."""
+        if device_id not in self.pending:
+            return False
+        self.pending.discard(device_id)
+        if row is None and not failed:
+            self.skipped += 1  # no longer eligible / gone: nothing was attempted
+            self.op.progress(add=1, inc={"skipped": 1})
+        elif failed:
+            self.failed += 1
+            self.op.progress(add=1, inc={"failed": 1})
+            self.op.fail_item(
+                name=self.names.get(device_id) or f"#{device_id}",
+                code=str((row or {}).get("last_error") or "failed")[:64],
+                message=(row or {}).get("last_message"),
+                item_type="device",
+                item_id=device_id,
+            )
+        else:
+            self.ok += 1
+            self.op.progress(add=1, inc={"ok": 1})
+        return not self.pending
+
+    def counters(self, skipped: int = 0) -> dict[str, int]:
+        return {"ok": self.ok, "failed": self.failed, "skipped": self.skipped + skipped}
+
+    def final_state(self) -> str:
+        if self.failed == 0:
+            return "succeeded"
+        return "partial" if self.ok > 0 else "failed"
 
 
 def run_deadline(
@@ -129,6 +177,8 @@ class ConfigBackupRunner:
         self._runs: dict[int, BackupRun] = {}  # [backup-report] open runs
         self._run_of: dict[int, int] = {}  # device -> its open run
         self._remask_task: asyncio.Task[Any] | None = None  # [1.8.1] stored-version re-masking
+        self._trackers: list[OpTracker] = []  # [ops] open config_backup.run operations
+        self._attempt_seq = itertools.count(1)  # [ops] start order of attempts
 
     # ================================================================ component interface
     async def start(self, snapshot: dict[str, bool]) -> None:
@@ -197,6 +247,7 @@ class ConfigBackupRunner:
 
     async def _stop_tasks(self) -> None:
         self.enabled = False
+        await self._close_trackers()
         for t in self._tasks:
             t.cancel()
         running = list(self._running.values())
@@ -252,6 +303,53 @@ class ConfigBackupRunner:
 
     def is_running(self, device_id: int) -> bool:
         return device_id in self._running
+
+    # ---------------------------------------------------------------- [ops] operations
+    async def track(self, op: Any, devices: dict[int, str], skipped: int = 0) -> None:
+        """[ops] Follow a `config_backup.run` operation over `devices` (id -> name, the
+        eligible ones; `skipped` = the not eligible ones). Call it right before queueing them
+        (it does not suspend when `devices` is not empty), so every counted attempt is one
+        this request queued."""
+        if not op:
+            return
+        tracker = OpTracker(op, dict(devices), next(self._attempt_seq))
+        tracker.skipped = skipped
+        op.progress(0, len(devices), counters=tracker.counters())
+        if not devices:  # nothing eligible: done at once (the counters say skipped)
+            tracker.done = True
+            await ops_hooks.finish(op, "succeeded", counters=tracker.counters())
+            return
+        self._trackers.append(tracker)
+
+    def untrack(self, op: Any) -> None:
+        """The request was refused after `track` (its operation is discarded)."""
+        self._trackers = [t for t in self._trackers if t.op is not op]
+
+    async def _track_attempt(
+        self, device_id: int, seq: int, row: dict[str, Any] | None, failed: bool
+    ) -> None:
+        if not self._trackers:
+            return
+        for tracker in list(self._trackers):
+            if seq < tracker.seq0 or not tracker.attempt(device_id, row, failed):
+                continue
+            self._trackers.remove(tracker)
+            tracker.done = True
+            await ops_hooks.finish(tracker.op, tracker.final_state(), counters=tracker.counters())
+
+    async def _close_trackers(self) -> None:
+        """Feature OFF / stop: the open operations end `failed` / `feature_off` (attempted
+        devices keep their results; a stop is stored as interrupted by the service)."""
+        trackers, self._trackers = self._trackers, []
+        for tracker in trackers:
+            tracker.done = True
+            await ops_hooks.finish(
+                tracker.op,
+                "failed",
+                error_code="feature_off",
+                error="The feature config_backup was turned off",
+                counters=tracker.counters(),
+            )
 
     # ---------------------------------------------------------------- [backup-report] runs
     def run_for(self, device_id: int) -> tuple[int, datetime] | None:
@@ -537,18 +635,24 @@ class ConfigBackupRunner:
             self._running[did] = task
 
     async def _run_one(self, device_id: int, trigger: str, sem: asyncio.Semaphore) -> None:
+        seq = next(self._attempt_seq)  # [ops] attempts started after a tracker count for it
         try:
             if trigger == "event":
                 self._last_event_run[device_id] = self.rt.clock.now()
             row = await self.attempt(device_id, trigger)
             failed = bool(row and row.get("last_result") == "failed")
             await self._attempted(device_id, trigger, failed)  # [backup-report]
+            await self._track_attempt(device_id, seq, row, failed)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
             log.exception("Config backup of device %s failed", device_id)
             with contextlib.suppress(Exception):
                 await self._attempted(device_id, trigger, True)
+            with contextlib.suppress(Exception):
+                await self._track_attempt(
+                    device_id, seq, {"last_error": "internal", "last_message": None}, True
+                )
         finally:
             sem.release()
             self._running.pop(device_id, None)

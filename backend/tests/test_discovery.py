@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 
 from netmon.discovery.scheduler import DiscoveryScheduler
+from netmon.services import settings as settings_svc
 from netmon.services.serialize import now_utc
 from tests.conftest import default_group_id, requires_db
 from tests.snmpsim_agents import (
@@ -986,6 +987,9 @@ async def test_retention_and_restart(rt, admin: httpx.AsyncClient) -> None:  # t
                 "'generic_ping', true)"
             )
         )
+        await session.commit()
+    async with rt.sessionmaker() as session:  # [ops] the former fixed 20 is a setting now
+        await settings_svc.put(session, "discovery_keep_scans", 20)
         await session.commit()
     removed = await rt.discovery.prune()
     assert removed == 5

@@ -29,6 +29,7 @@ from netmon.assistant.features.correlate_pure import (
     title_en,
     title_fields,
 )
+from netmon.operations.kinds import existing as ops_hooks
 
 __all__ = ["CorrelationService", "cluster", "incident_out", "member_out"]
 
@@ -555,8 +556,15 @@ class CorrelationService:
             log.debug("incident broadcast failed", exc_info=True)
 
     # ------------------------------------------------------------ AI summary
-    def _maybe_summary(self, incident_id: int, member_count: int, force: bool = False) -> None:
+    def _maybe_summary(
+        self, incident_id: int, member_count: int, force: bool = False, op: Any = None
+    ) -> None:
+        """[ops] `op`: the `assistant.incident_summary` operation of a manual request."""
         if not common.on(self.rt, "assistant"):
+            if op is not None:
+                self._keep(
+                    asyncio.create_task(ops_hooks.finish(op, "failed", error_code="feature_off"))
+                )
             return
         if not force:
             last = self._summary_at.get(incident_id)
@@ -565,9 +573,32 @@ class CorrelationService:
             done = self._summarized_count.get(incident_id, 0)
             if done and not growth_due(member_count, done, 1):
                 return
-        task = asyncio.create_task(self.summarize(incident_id, force=force))
+        if op is None:
+            self._keep(asyncio.create_task(self.summarize(incident_id, force=force)))
+        else:
+            self._keep(asyncio.create_task(self._summary_op(incident_id, force, op)))
+
+    def _keep(self, task: asyncio.Task[Any]) -> None:
         self._summary_tasks.add(task)
         task.add_done_callback(self._summary_tasks.discard)
+
+    async def _summary_op(self, incident_id: int, force: bool, op: Any) -> str:
+        """[ops] `summarize` and its operation: ok -> succeeded; cap -> cap_reached;
+        not_found -> target_gone; any other skip -> subsystem."""
+        try:
+            status = await self.summarize(incident_id, force=force)
+        except asyncio.CancelledError:  # a stop: stored as interrupted by the service
+            await ops_hooks.finish(op, "failed", error_code="subsystem", error="Stopped")
+            raise
+        if status == "ok":
+            await ops_hooks.finish(op, "succeeded")
+        elif status in ("cap", "assistant_cap_reached"):
+            await ops_hooks.finish(op, "failed", error_code="cap_reached", error=status)
+        elif status == "not_found":
+            await ops_hooks.finish(op, "failed", error_code="target_gone")
+        else:
+            await ops_hooks.finish(op, "failed", error_code="subsystem", error=status)
+        return status
 
     async def summarize(self, incident_id: int, *, force: bool = False) -> str:
         """Generate one AI summary. Returns a status (`ok` or a skip reason). Never raises."""

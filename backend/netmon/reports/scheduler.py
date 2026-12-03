@@ -22,6 +22,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.operations.kinds import existing as ops_hooks
 from netmon.reports import compute, render
 from netmon.reports import data as report_data
 from netmon.reports import send as report_send
@@ -291,13 +292,42 @@ class ReportService:
                     {"n": nxt, "i": r.id},
                 )
                 await session.commit()
+            op = await self._schedule_op(rep, start, end)
             try:
-                run = await self.start_run(rep, start, end, "schedule", True, None)
+                run = await self.start_run(rep, start, end, "schedule", True, None, op=op)
             except ReportBusy:
+                await ops_hooks.discard(op)
                 continue
+            except BaseException:
+                await ops_hooks.discard(op)
+                raise
             n += 1
             await self.wait_run(run["id"])
         return n
+
+    async def _schedule_op(self, rep: dict[str, Any], start: datetime, end: datetime) -> Any:
+        """[ops-sched] The operation of a scheduled run, for the user who saved the schedule
+        and asked to see scheduled runs (`operations.scheduled`); else None. Retries of a
+        failed scheduled run are not operations."""
+        if rep.get("id") is None:
+            return None
+        owner = await ops_hooks.schedule_owner(self.rt, "reports", int(rep["id"]))
+        if owner is None:
+            return None
+        return await ops_hooks.start_op(
+            self.rt,
+            user_id=owner,
+            kind="report.run",
+            params=run_params(rep, start, end, True),
+            target=ops_hooks.target("report", rep["id"], rep.get("name")),
+            input={
+                "report_id": rep["id"],
+                "send": True,
+                "period_start": iso(start),
+                "period_end": iso(end),
+            },
+            origin="schedule",
+        )
 
     async def wait_run(self, run_id: int) -> None:
         for t in list(self._runs):
@@ -315,7 +345,9 @@ class ReportService:
         send: bool,
         created_by: str | None,
         targets: list[str] | None = None,
+        op: Any = None,
     ) -> dict[str, Any]:
+        """[ops] `op`: the run's operation (the caller discards it on ReportBusy)."""
         rid = report.get("id")
         if rid is not None and rid in self._running:
             raise ReportBusy()
@@ -350,9 +382,12 @@ class ReportService:
         out = run_out(row)
         if rid is not None:
             self._running.add(rid)
+        op = ops_hooks.ensure(op)
+        if op:
+            op.set_result(ops_hooks.result("report_run", out["id"]))
         self.rt.hub.broadcast("report.run", {"run": out})
         task = asyncio.create_task(
-            self._execute(out, report, send, targets), name=f"report-run-{out['id']}"
+            self._execute(out, report, send, targets, op), name=f"report-run-{out['id']}"
         )
         self._runs.add(task)
         task.add_done_callback(self._runs.discard)
@@ -364,6 +399,7 @@ class ReportService:
         report: dict[str, Any],
         send: bool,
         targets: list[str] | None,
+        op: Any = ops_hooks.NOOP,
     ) -> None:
         from netmon.services import settings_p3c
 
@@ -411,7 +447,7 @@ class ReportService:
         finally:
             if report.get("id") is not None:
                 self._running.discard(report["id"])
-        await self._finish(run["id"], status, data, html_doc, deliveries)
+        await self._finish(run["id"], status, data, html_doc, deliveries, op=op)
 
     def _schedule_retry(self, report: dict[str, Any], run: dict[str, Any], send: bool) -> None:
         """§ 13.12 (e.g. DB down): a failed scheduled run is retried, at most 3 attempts
@@ -454,7 +490,9 @@ class ReportService:
         html_doc: str | None,
         deliveries: list[dict[str, Any]],
         merge: bool = False,
+        op: Any = ops_hooks.NOOP,
     ) -> None:
+        own = list(deliveries)  # [ops] this action's deliveries (resend merges older ones)
         try:
             async with self.rt.sessionmaker() as session:
                 if merge:
@@ -497,13 +535,23 @@ class ReportService:
                         )
                     ).one()
                 await session.commit()
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             log.exception("Storing report run %s failed", run_id)
+            await ops_hooks.finish(
+                op,
+                "failed",
+                error_code="internal",
+                error=type(exc).__name__,
+                counters=delivery_counters(own),
+            )
             return
         self.rt.hub.broadcast("report.run", {"run": run_out(row)})
+        await finish_report_op(op, "" if merge else status, own)
 
-    async def resend(self, run_id: int, targets: list[str]) -> None:
-        """Re-deliver a stored run to `targets` (background)."""
+    async def resend(self, run_id: int, targets: list[str], op: Any = None) -> None:
+        """Re-deliver a stored run to `targets` (background). [ops] `op`: finished with this
+        resend's own deliveries."""
+        op = ops_hooks.ensure(op)
 
         async def go() -> None:
             async with self.rt.sessionmaker() as session:
@@ -530,9 +578,21 @@ class ReportService:
             deliveries = await report_send.deliver(
                 self.rt, targets, data, r.html or "", run_out(r), report, link
             )
-            await self._finish(run_id, "", {}, None, deliveries, merge=True)
+            await self._finish(run_id, "", {}, None, deliveries, merge=True, op=op)
 
-        task = asyncio.create_task(go(), name=f"report-resend-{run_id}")
+        async def guarded() -> None:
+            try:
+                await go()
+            except asyncio.CancelledError:
+                await ops_hooks.finish(op, "failed", error_code="subsystem", error="Cancelled")
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Resending report run %s failed", run_id)
+                await ops_hooks.finish(
+                    op, "failed", error_code="internal", error=type(exc).__name__
+                )
+
+        task = asyncio.create_task(guarded() if op else go(), name=f"report-resend-{run_id}")
         self._runs.add(task)
         task.add_done_callback(self._runs.discard)
 
@@ -558,6 +618,58 @@ class ReportService:
             except Exception:  # noqa: BLE001
                 log.debug("Report retention failed", exc_info=True)
             await asyncio.sleep(RETENTION_EVERY_S)
+
+
+def run_params(rep: dict[str, Any], start: datetime, end: datetime, send: bool) -> dict[str, Any]:
+    """[ops] The `report.run` operation's params (whitelisted by the service)."""
+    return {
+        "report_name": rep.get("name"),
+        "send": bool(send),
+        "period_start": iso(start),
+        "period_end": iso(end),
+    }
+
+
+def delivery_counters(deliveries: list[dict[str, Any]]) -> dict[str, int]:
+    ok = sum(1 for d in deliveries if d.get("ok"))
+    return {"deliveries_ok": ok, "deliveries_failed": len(deliveries) - ok}
+
+
+async def finish_report_op(op: Any, status: str, deliveries: list[dict[str, Any]]) -> None:
+    """[ops] ok -> succeeded, partial -> partial, failed -> failed. A resend (`status` "")
+    is judged by its own deliveries."""
+    if not op:
+        return
+    counters = delivery_counters(deliveries)
+    for d in deliveries:
+        if not d.get("ok"):  # target: "email:<address>" / "channel:<id>" (no secret)
+            op.fail_item(
+                name=str(d.get("target") or "?")[:200],
+                code="delivery_failed",
+                message=d.get("error"),
+                item_type="delivery",
+            )
+    if not status:
+        if not deliveries or counters["deliveries_failed"] == 0:
+            status = "ok"
+        else:
+            status = "partial" if counters["deliveries_ok"] else "failed"
+    if status == "ok":
+        await ops_hooks.finish(op, "succeeded", counters=counters)
+    elif status == "partial":
+        await ops_hooks.finish(op, "partial", counters=counters)
+    else:
+        failed_targets = [d for d in deliveries if not d.get("ok")]
+        error = None
+        if failed_targets:
+            error = str(failed_targets[0].get("error") or "Delivery failed")
+        await ops_hooks.finish(
+            op,
+            "failed",
+            error_code="subsystem",
+            error=error or "The report could not be built",
+            counters=counters,
+        )
 
 
 def _parse(value: str) -> datetime:

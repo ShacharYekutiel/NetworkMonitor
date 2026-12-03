@@ -36,6 +36,7 @@ class PortImportanceIn(BaseModel):  # [if-noise] PUT …/ports/{if_index}/import
 class PortsRefreshResponse(_Out):
     device_id: int
     queued: bool
+    operation_id: int | None = None  # [ops] null: the operation record could not be written
 
 
 class PortPoe(_Out):

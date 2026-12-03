@@ -90,7 +90,9 @@ async def _device(admin: httpx.AsyncClient, agents: dict[str, Any], key: str, **
 async def _refresh(rt, admin: httpx.AsyncClient, did: int) -> None:  # type: ignore[no-untyped-def]
     r = await admin.post(f"/api/devices/{did}/ports/refresh")
     assert r.status_code == 202, r.text
-    assert r.json() == {"device_id": did, "queued": True}
+    body = r.json()
+    assert isinstance(body.pop("operation_id"), int)  # [ops] the one additive field
+    assert body == {"device_id": did, "queued": True}
     await rt.ports.idle()
 
 

@@ -213,9 +213,20 @@ async def import_results(
     lang: str,
     budget_s: float | None = None,
     audit_ctx: Any = None,
+    *,
+    op: Any = None,
+    unbounded: bool = False,
+    names: dict[int, str] | None = None,
 ) -> dict[str, Any]:
+    """[ops] `op` (the `discovery.import` operation): no overall budget when `unbounded`
+    (each device keeps APPLY_BUDGET_S), CONCURRENCY workers instead of one task per item,
+    progress per item, the importer's error codes as failures (`names`: result id -> host),
+    and a cancel skips the items not started (`not_started`; started ones finish)."""
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + (IMPORT_BUDGET_S if budget_s is None else budget_s)
+    if unbounded:
+        deadline = float("inf")
+    else:
+        deadline = loop.time() + (IMPORT_BUDGET_S if budget_s is None else budget_s)
     async with rt.sessionmaker() as session:
         # [profiles] the import group's effective SNMP / SSH (profile-aware) and their origin
         gres = await conn_profiles.resolve_group(session, "snmp", group_id)
@@ -260,11 +271,49 @@ async def import_results(
                 )
                 return "error", _error(rid, "internal_error", INTERNAL_MESSAGE)
 
-    outcomes = await asyncio.gather(*(one(i) for i in items))
+    if op is None:
+        outcomes = await asyncio.gather(*(one(i) for i in items))
+    else:
+        outcomes = await _pooled(items, one, op, names or {})
     return {
         "created": [o for kind, o in outcomes if kind == "created"],
         "errors": [o for kind, o in outcomes if kind == "error"],
     }
+
+
+async def _pooled(
+    items: list[dict[str, Any]],
+    one: Any,
+    op: Any,
+    names: dict[int, str],
+) -> list[tuple[str, dict[str, Any]]]:
+    """[ops] CONCURRENCY workers over the items (memory per running item, not per item)."""
+    out: list[tuple[str, dict[str, Any]]] = [("", {})] * len(items)
+    todo = iter(enumerate(items))
+
+    async def worker() -> None:
+        for i, item in todo:
+            rid = item["result_id"]
+            if op.cancel_requested:
+                out[i] = ("not_started", {"result_id": rid})
+                op.progress(inc={"not_started": 1})
+                continue
+            kind, res = await one(item)
+            out[i] = (kind, res)
+            if kind == "created":
+                op.progress(add=1, inc={"created": 1})
+            else:
+                op.progress(add=1, inc={"failed": 1})
+                op.fail_item(
+                    name=names.get(rid) or f"#{rid}",
+                    code=str(res.get("code") or "internal_error"),
+                    message=res.get("message"),
+                    item_type="host",
+                    item_id=rid,
+                )
+
+    await asyncio.gather(*(worker() for _ in range(min(CONCURRENCY, len(items)) or 1)))
+    return out
 
 
 async def _import_one(
