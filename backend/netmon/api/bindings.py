@@ -120,9 +120,16 @@ def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome) -> None:
     b.variant_choice = dict(probe.variant_choice)
 
 
-async def _binding(session: Any, rt: Any, binding_id: int) -> TemplateBinding:
+async def _binding(
+    session: Any, rt: Any, binding_id: int, lock: str | None = None
+) -> TemplateBinding:
     svc.require_infra(rt)
-    b = await session.get(TemplateBinding, binding_id)
+    if lock is not None:  # [infra-S1] QA D1: the source lock before any write (locks.py)
+        from netmon.infra.inventory import locks
+
+        if not await locks.lock_root(session, binding_id, updates_self=lock == "self"):
+            raise svc.not_found()
+    b = await session.get(TemplateBinding, binding_id, populate_existing=lock is not None)
     if b is None:
         raise svc.not_found()
     svc.require_feature(rt, svc.feature_of(b.resolved))
@@ -240,7 +247,7 @@ async def create_binding(
 async def patch_binding(
     binding_id: int, body: BindingPatch, user: Admin, rt: RT, session: DB, actx: Audit
 ) -> dict[str, Any]:
-    b = await _binding(session, rt, binding_id)
+    b = await _binding(session, rt, binding_id, lock="self")
     device = await svc.device_or_404(session, b.device_id)
     lang = user.language if user.language in ("en", "he") else "en"
     source_template = b.resolved["source_template"]
@@ -336,6 +343,11 @@ async def delete_binding(
                 "required for a vCenter with host or promoted VM devices: keep (the devices stay "
                 "as ordinary devices; they are no longer linked to vCenter), pause or delete",
             )
+    elif b.via_binding_id is not None:  # a host's via-binding: its vCenter's lock first
+        from netmon.infra.inventory import locks
+
+        if not await locks.lock_root(session, b.id):
+            raise svc.not_found()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
     for vid in vs.via:
         vb = await session.get(TemplateBinding, vid)
@@ -466,7 +478,7 @@ async def upgrade_apply(
     binding_id: int, body: UpgradeApply, user: Admin, rt: RT, session: DB, actx: Audit
 ) -> dict[str, Any]:
     lang = user.language if user.language in ("en", "he") else "en"
-    b = await _binding(session, rt, binding_id)
+    b = await _binding(session, rt, binding_id, lock="self")
     t = svc.registry_template(b.template_id)
     if (
         t is None
@@ -504,7 +516,7 @@ async def upgrade_apply(
 async def upgrade_skip(
     binding_id: int, body: UpgradeSkip, _: Admin, rt: RT, session: DB, actx: Audit
 ) -> dict[str, Any]:
-    b = await _binding(session, rt, binding_id)
+    b = await _binding(session, rt, binding_id, lock="self")
     if body.version <= b.template_version:
         raise validation_error(["body", "version"], "must be newer than the bound version")
     before = b.skipped_version
@@ -530,7 +542,7 @@ async def probe_version(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[
     device = await svc.device_or_404(session, b.device_id)
     snap = b.resolved
     probe = await _probe(session, device, snap)
-    b = await _binding(session, rt, binding_id)
+    b = await _binding(session, rt, binding_id, lock="self")
     events = await svc.probe_and_store(session, rt, b, probe)
     await session.flush()
     out = await svc.binding_out(session, rt, b)

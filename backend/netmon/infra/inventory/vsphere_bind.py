@@ -367,6 +367,10 @@ async def apply_pending(rt: Any, bid: int) -> bool:
     from netmon.services import audit
 
     async with rt.sessionmaker() as session:
+        from netmon.infra.inventory import locks  # QA D1: the source lock first
+
+        if not await locks.lock_root(session, bid):
+            return False
         p = (
             await session.execute(
                 text(

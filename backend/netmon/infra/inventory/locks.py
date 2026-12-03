@@ -49,3 +49,62 @@ async def lock_for_delete(session: Any, binding_id: int) -> None:
     await session.execute(
         text("SELECT id FROM template_bindings WHERE id = :b FOR UPDATE"), {"b": binding_id}
     )
+
+
+# ------------------------------------------------------------------ any binding of a source
+# QA D1 (second path): every infra write that can run while a vSphere binding is deleted takes
+# the lock of the binding's **root** (the vCenter / standalone ESXi binding; a via-binding's
+# `via_binding_id`) before any other write:
+# - `FOR KEY SHARE` when it writes rows of the binding (sensors, infra_* rows, a via-binding row);
+# - `FOR NO KEY UPDATE` when it updates the root row itself (probe / support pass / upgrade /
+#   params): an UPDATE that does not change a key column takes exactly this lock, so taking it
+#   first never upgrades a lock while the delete waits.
+# Updating a via-binding row re-checks its `via_binding_id` foreign key (`FOR KEY SHARE` on
+# the root), which is why that root lock must come first (the probe deadlock of QA's i15).
+_ROOTS = (
+    "SELECT DISTINCT r.id FROM template_bindings b JOIN template_bindings r "
+    "ON r.id = COALESCE(b.via_binding_id, b.id) WHERE b.id = ANY(:ids) "
+    "AND r.via_binding_id IS NULL AND r.template_id = ANY(:t)"
+)
+MODES = {"key_share": "FOR KEY SHARE", "no_key_update": "FOR NO KEY UPDATE"}
+
+
+async def roots_of(session: Any, binding_ids: Iterable[int]) -> list[int]:
+    ids = sorted({int(b) for b in binding_ids})
+    if not ids:
+        return []
+    rows = await session.execute(text(_ROOTS), {"ids": ids, "t": list(VSPHERE_TEMPLATES)})
+    return sorted(int(r[0]) for r in rows)
+
+
+async def lock_roots(session: Any, binding_ids: Iterable[int], mode: str = "key_share") -> set[int]:
+    """Lock the vSphere roots of `binding_ids` (id order). Returns the roots still present.
+    Bindings outside the vSphere family need no lock (the binding delete of those is not
+    concurrent with an inventory) and are ignored."""
+    roots = await roots_of(session, binding_ids)
+    if not roots:
+        return set()
+    rows = await session.execute(
+        text(f"SELECT id FROM template_bindings WHERE id = ANY(:r) ORDER BY id {MODES[mode]}"),
+        {"r": roots},
+    )
+    return {int(r[0]) for r in rows}
+
+
+async def lock_root(session: Any, binding_id: int, *, updates_self: bool = False) -> bool:
+    """Lock the root of one binding before writing for it. `updates_self`: the caller updates
+    this binding's own row (a root then takes `FOR NO KEY UPDATE`). False when the binding (or
+    its root) is gone — the caller stops."""
+    roots = await roots_of(session, [binding_id])
+    if not roots:  # not in the vSphere family, or gone
+        r = await session.execute(
+            text("SELECT 1 FROM template_bindings WHERE id = :b"), {"b": binding_id}
+        )
+        return r.first() is not None
+    mode = "no_key_update" if updates_self and roots == [binding_id] else "key_share"
+    if not await lock_roots(session, roots, mode):
+        return False
+    r = await session.execute(
+        text("SELECT 1 FROM template_bindings WHERE id = :b"), {"b": binding_id}
+    )
+    return r.first() is not None

@@ -277,3 +277,97 @@ async def test_standalone_esxi(
     assert [i["binding_id"] for i in (await viewer.get("/api/infra/vsphere")).json()["items"]] == [
         bid
     ]
+
+
+@requires_db
+@pytest.mark.vcsim
+@pytest.mark.parametrize("point", ["apply", "collect", "hosts", "probe"])
+async def test_delete_at_each_point_of_bind_and_first_collection(
+    rt: Runtime,
+    virt: httpx.AsyncClient,
+    vcsim_factory: Any,
+    point: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """QA D1 stress: bind with hosts → apply → first collection (inventory, host devices,
+    via-binding probes), with the vCenter binding deleted (`devices=delete`) at several
+    points while that work runs. Every delete answers 204, nothing raises in the collector, and
+    nothing of the vCenter is left behind."""
+    import asyncio
+
+    from netmon.infra.collector.runtime import InfraCollector
+
+    admin = virt
+    r = await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
+    assert r.status_code == 200, r.text
+    vc = vcsim_factory(version="8.0.3")
+    d = await _device(admin, vc, f"vc-del-{point}")
+    gid = await default_group_id(admin)
+    r = await admin.post(
+        f"/api/devices/{d['id']}/bindings",
+        json={"template_id": "vmware_vcenter", "vsphere": {"hosts": {"group_id": gid}}},
+    )
+    assert r.status_code == 201, r.text
+    bid = r.json()["id"]
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    old = rt.infra_collector
+    rt.infra_collector = c
+    errors: list[BaseException] = []
+
+    async def delete() -> None:
+        resp = await admin.delete(
+            f"/api/bindings/{bid}", params={"sensors": "delete", "devices": "delete"}
+        )
+        assert resp.status_code in (204, 404), resp.text
+
+    async def collect() -> None:
+        await c.reload()
+        await c.idle()
+        now[0] += 4000
+        await c.reload()
+        await c.run_due()
+        await c.writer.flush()
+        await rt.drain()
+
+    async def probes() -> None:
+        await c.reload()
+        for t in asyncio.as_completed(c._start_probes()):  # noqa: SLF001
+            try:
+                await t
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+    try:
+        await c.load_settings()
+        c.writer.start()
+        if point == "apply":
+            await delete()
+            await collect()
+        elif point == "collect":
+            await asyncio.gather(collect(), delete())
+        elif point == "hosts":  # the inventory written: hosts being added, rules, conditions
+
+            async def late_delete() -> None:
+                await asyncio.sleep(0.05)
+                await delete()
+
+            await asyncio.gather(collect(), late_delete())
+        else:  # the via-bindings' first version probes
+            await collect()
+            await asyncio.gather(probes(), delete())
+        await rt.drain()
+    finally:
+        rt.infra_collector = old
+        await c.end()
+    assert errors == []
+    bad = [r.getMessage() for r in caplog.records if r.levelname in ("ERROR", "WARNING")]
+    assert not [m for m in bad if "deadlock" in m or "never retrieved" in m], bad
+    left = await _q(
+        rt, "SELECT id FROM template_bindings WHERE id = :b OR via_binding_id = :b", b=bid
+    )
+    assert left == []
+    assert await _q(rt, "SELECT id FROM infra_objects WHERE source_device_id = :d", d=d["id"]) == []
+    hosts = await _q(rt, "SELECT id FROM devices WHERE infra_kind = 'hypervisor'")
+    assert hosts == [], hosts

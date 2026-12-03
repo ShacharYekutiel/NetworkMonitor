@@ -730,7 +730,11 @@ async def auto_upgrade(rt: Any) -> int:
         ids = [r[0] for r in await session.execute(select(TemplateBinding.id))]
     for bid in ids:
         async with rt.sessionmaker() as session:
-            b = await session.get(TemplateBinding, bid)
+            from netmon.infra.inventory import locks  # [infra-S1] QA D1: the source lock first
+
+            if not await locks.lock_root(session, bid, updates_self=True):
+                continue
+            b = await session.get(TemplateBinding, bid, populate_existing=True)
             if b is None or upgrade_available(b) is None:
                 continue
             template = registry_template(b.template_id)
@@ -774,9 +778,20 @@ async def support_pass(session: Any, rt: Any, now: Any) -> list[Any]:
     from netmon.services import events as events_svc
 
     sctx = await ver.support_ctx(session, now)
+    # [infra-S1] QA D1: the vSphere sources' locks before their binding rows are updated
+    from netmon.infra.inventory import locks
+
+    ids = (
+        await session.execute(
+            select(TemplateBinding.id).where(TemplateBinding.detected_version.is_not(None))
+        )
+    ).scalars()
+    await locks.lock_roots(session, list(ids), "no_key_update")
     rows = (
         await session.execute(
-            select(TemplateBinding).where(TemplateBinding.detected_version.is_not(None))
+            select(TemplateBinding)
+            .where(TemplateBinding.detected_version.is_not(None))
+            .execution_options(populate_existing=True)
         )
     ).scalars()
     events = []

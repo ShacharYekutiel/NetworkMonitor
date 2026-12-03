@@ -183,3 +183,87 @@ async def test_delete_while_a_promotion_runs(
     assert res["created"] == [] and res["skipped"] == [
         {"object_id": ids["vm-2"], "reason": "not_found"}
     ]
+
+
+async def test_delete_while_a_version_probe_stores(
+    rt: Runtime,
+    virt: httpx.AsyncClient,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QA's i15 (second path): the delete holds the vCenter row and is about to delete the host
+    devices (their via-bindings cascade); a via-binding's version probe then updates its row,
+    whose foreign key re-check needs the vCenter row — a deadlock without the lock order. With
+    it the probe waits for the source lock, finds the binding gone and stops (no exception)."""
+    from netmon.infra.bindings import preview as pv
+    from netmon.infra.collector.runtime import InfraCollector
+    from netmon.infra.inventory import hosts as inv_hosts
+
+    admin = virt
+    lab = await _vc(rt, admin, "VC-probe")
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    objs = [host(f"p-{i}", f"probe-esx{i}") for i in range(2)]
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=objs, counts={"host": 2}), t0)
+    r = await admin.post(
+        f"/api/infra/vsphere/{lab['binding']}/hosts/confirm",
+        json={"group_id": gid, "auto_add": True},
+    )
+    assert r.json()["created"] == 2, r.text
+    via = await _count(
+        rt,
+        "SELECT min(id) FROM template_bindings WHERE via_binding_id = :b",
+        b=lab["binding"],
+    )
+
+    from netmon.infra.bindings import version as ver
+
+    async def instant_probe(*a: Any, **kw: Any) -> Any:
+        # a detected version: the store reads the support context (an autoflush, so the row is
+        # updated twice in the transaction and the second update re-checks its foreign keys)
+        v, txt = ver.parse_detected("8.0.3", "dotted")
+        return pv.ProbeOutcome(version=v, text=txt, status="supported", variant_choice={"x": None})
+
+    monkeypatch.setattr(pv, "probe_version", instant_probe)
+    holding, release = asyncio.Event(), asyncio.Event()
+    real_plan = inv_hosts.unbind_plan
+
+    async def slow_plan(*a: Any, **kw: Any) -> Any:
+        holding.set()
+        await release.wait()  # the delete holds the vCenter row here
+        return await real_plan(*a, **kw)
+
+    monkeypatch.setattr(inv_hosts, "unbind_plan", slow_plan)
+    delete = asyncio.create_task(
+        admin.delete(
+            f"/api/bindings/{lab['binding']}", params={"sensors": "delete", "devices": "delete"}
+        )
+    )
+    await asyncio.wait_for(holding.wait(), 10)
+    c = InfraCollector(rt)
+    probe = asyncio.create_task(c.probe_binding(via))
+    await asyncio.sleep(0.5)  # the probe reaches its first lock
+    release.set()
+    done = await asyncio.wait_for(asyncio.gather(delete, probe, return_exceptions=True), 30)
+    assert not isinstance(done[0], BaseException), done[0]
+    assert done[0].status_code == 204, done[0].text
+    assert done[1] is False, done[1]  # the binding is gone: the probe just stops
+    assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'probe-esx%'") == 0
+
+
+async def test_probe_task_failure_is_retrieved(
+    rt: Runtime, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A probe task that fails is logged by its done callback (never "Task exception was never
+    retrieved")."""
+    from netmon.infra.collector import runtime as crt
+
+    async def boom(self: Any, binding_id: int) -> bool:
+        raise RuntimeError("probe broke")
+
+    monkeypatch.setattr(crt.InfraCollector, "probe_binding", boom)
+    c = crt.InfraCollector(rt)
+    c._probe_due[123] = 0.0  # noqa: SLF001
+    tasks = c._start_probes(now=10.0)  # noqa: SLF001
+    await asyncio.gather(*tasks, return_exceptions=True)
+    await asyncio.sleep(0)
+    assert any("version probe failed" in r.getMessage() for r in caplog.records)

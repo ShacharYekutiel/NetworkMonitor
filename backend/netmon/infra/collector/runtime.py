@@ -293,6 +293,15 @@ class _ScopedRunner:
         await self.inner.close()
 
 
+def _probe_done(task: asyncio.Task[Any]) -> None:
+    """[infra-S1] QA D1: a version-probe task's failure is logged, never left unretrieved."""
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log.warning("version probe failed: %s", type(exc).__name__, exc_info=exc)
+
+
 async def _removed_via_hosts(session: Any, via: list[Any]) -> set[int]:
     """[infra-S1] Via-bindings whose host object is removed in vCenter (`deleted_at` set) —
     one statement."""
@@ -716,6 +725,21 @@ class InfraCollector:
         async with self.rt.sessionmaker() as session:
             ids = [i for i, _ in items]
             feats = dict(items)
+            # [infra-S1] QA D1: the sources' locks before the sensors (a binding delete waits)
+            from sqlalchemy import text as sql_text
+
+            from netmon.infra.inventory import locks
+
+            bids = (
+                await session.execute(
+                    sql_text(
+                        "SELECT DISTINCT (config->>'binding_id')::int FROM sensors "
+                        "WHERE id = ANY(:i) AND config->>'binding_id' IS NOT NULL"
+                    ),
+                    {"i": ids},
+                )
+            ).scalars()
+            await locks.lock_roots(session, list(bids))
             rows = (
                 await session.execute(
                     select(Sensor, Device)
@@ -947,6 +971,7 @@ class InfraCollector:
             task = asyncio.create_task(self.probe_binding(bid))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
+            task.add_done_callback(_probe_done)  # [infra-S1] QA D1: never "never retrieved"
             tasks.append(task)
         return tasks
 
@@ -991,7 +1016,14 @@ class InfraCollector:
                 probe = await pv.probe_version(snap, runner, deadline, binding_id)
             finally:
                 await runner.close()
-            b = await session.get(TemplateBinding, binding_id)
+            # [infra-S1] QA D1: the source lock before the binding row is updated (a via-binding
+            # row's update re-checks its vCenter key); a binding deleted meanwhile just stops
+            from netmon.infra.inventory import locks
+
+            if not await locks.lock_root(session, binding_id, updates_self=True):
+                await session.rollback()
+                return False
+            b = await session.get(TemplateBinding, binding_id, populate_existing=True)
             if b is None:
                 return False
             events = await svc.probe_and_store(session, self.rt, b, probe)
