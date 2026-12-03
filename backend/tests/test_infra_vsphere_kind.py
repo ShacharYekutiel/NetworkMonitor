@@ -469,7 +469,8 @@ def test_attribute_table_never_reads_a_denied_path() -> None:
         "resource_pool",
     }
     assert set(attrs.OBJECT_TYPES) == set(vsphere.OBJECT_TYPES)
-    assert "guest.net" in attrs.property_paths("vm")
+    # an exact list element (a vSphere property path), not a substring test
+    assert attrs.property_paths("vm").count("guest.net") == 1
 
 
 # ------------------------------------------------------------------ flattening
