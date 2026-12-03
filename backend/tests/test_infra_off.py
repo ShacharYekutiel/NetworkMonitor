@@ -553,6 +553,49 @@ async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
         assert r.status_code == 404, r.text
 
 
+# [infra-S1] S1-12: the 2b-1 `MaintenanceWindow` keys (api.md § Maintenance windows); a window
+# made by a user never carries `infra_follow`, ON or OFF
+MAINTENANCE_WINDOW_KEYS = {
+    "id", "name", "enabled", "scope", "group_id", "group_name", "device_id", "device_name",
+    "kind", "starts_at", "ends_at", "weekdays", "start_time", "duration_min", "timezone",
+    "comment", "active_now", "occurrence_start", "occurrence_end", "created_by", "created_at",
+    "updated_at",
+}  # fmt: skip
+
+
+async def test_infra_s1_network_paths_off(admin: httpx.AsyncClient) -> None:
+    """[infra-S1] OFF: a maintenance window object has exactly today's keys (list and detail),
+    its edit works as today, and `dependency.mode = "infra"` is refused (409 feature_disabled)
+    on devices and groups while the old modes keep working."""
+    from datetime import UTC, datetime, timedelta
+
+    start = datetime.now(UTC) + timedelta(days=2)
+    r = await admin.post(
+        "/api/maintenance-windows",
+        json={
+            "name": "off-golden",
+            "scope": "global",
+            "kind": "once",
+            "starts_at": start.isoformat(),
+            "ends_at": (start + timedelta(hours=1)).isoformat(),
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert set(r.json()) == MAINTENANCE_WINDOW_KEYS
+    wid = r.json()["id"]
+    items = (await admin.get("/api/maintenance-windows")).json()["items"]
+    assert all(set(i) == MAINTENANCE_WINDOW_KEYS for i in items)
+    r = await admin.patch(f"/api/maintenance-windows/{wid}", json={"name": "off-golden-2"})
+    assert r.status_code == 200 and set(r.json()) == MAINTENANCE_WINDOW_KEYS
+    assert (await admin.delete(f"/api/maintenance-windows/{wid}")).status_code == 204
+    d = await make_device(admin, name="off-dep", host="10.9.9.9")
+    r = await admin.patch(f"/api/devices/{d['id']}", json={"dependency": {"mode": "infra"}})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
+    r = await admin.patch(f"/api/devices/{d['id']}", json={"dependency": {"mode": "none"}})
+    assert r.status_code == 200 and r.json()["dependency"]["mode"] == "none"
+    await admin.delete(f"/api/devices/{d['id']}")
+
+
 # ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)
 def _own_kind(obj: dict[str, Any]) -> str | None:
     """Which object a dict is, for labelling its own `id` (sensors carry device_id + type)."""

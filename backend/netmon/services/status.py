@@ -92,6 +92,11 @@ class Inventory:
     # [profiles] (kind, "group" | "device", node id) -> profile id; profile id -> Profile
     assignments: dict[tuple[str, str, int], int] = field(default_factory=dict)
     profiles: dict[int, Any] = field(default_factory=dict)
+    # [infra-S1] VM device -> host device of its `runs_on` relation (empty while the feature
+    # `infra_virtualization` is OFF: `dependency_mode = 'infra'` then resolves as none), and
+    # host device -> its binding availability sensor (the dependency sensor after `ping`)
+    runs_on: dict[int, int] = field(default_factory=dict)
+    availability: dict[int, int] = field(default_factory=dict)
 
     def ancestors(self, group_id: int) -> list[int]:
         """[group_id, parent, grandparent, ...]"""
@@ -304,8 +309,50 @@ async def load_inventory(session: AsyncSession) -> Inventory:
 
     inv.assignments = await conn_profiles.load_assignments(session)
     inv.profiles = await conn_profiles.load_profiles(session)
+    await load_runs_on(session, inv)  # [infra-S1] one query
     inv.compute()
     return inv
+
+
+# [infra-S1] the feature as stored (the API toggle writes the row before it applies it); used
+# where the inventory is loaded without the runtime
+INFRA_VIRT_ON_SQL = (
+    "EXISTS (SELECT 1 FROM settings WHERE key = 'feature_infra_virtualization_enabled' "
+    "AND value = 'true'::jsonb)"
+)
+# a host device's binding availability sensor (schema-2 `sensors[].availability: true`): the
+# enabled binding sensor whose snapshot definition is marked, lowest (sort_order, id) first
+AVAILABILITY_SQL = """
+    SELECT DISTINCT ON (s.device_id) s.device_id, s.id
+    FROM sensors s
+    JOIN template_bindings b ON b.id::text = s.config->>'binding_id'
+    WHERE s.device_id = ANY({hosts}) AND s.enabled AND s.config ? 'sensor'
+      AND jsonb_typeof(b.resolved->'sensors') = 'array'
+      AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(b.resolved->'sensors') e
+          WHERE e->>'id' = s.config->>'sensor' AND e->>'availability' = 'true'
+      )
+    ORDER BY s.device_id, s.sort_order, s.id
+"""
+
+
+async def load_runs_on(session: AsyncSession, inv: Inventory) -> None:
+    """[infra-S1] `Inventory.runs_on` / `availability` in one statement (nothing while the
+    feature is OFF or before migration `0032`)."""
+    rows = await session.execute(
+        text(
+            "WITH ro AS (SELECT from_device_id, to_device_id FROM infra_relations "
+            f"WHERE kind = 'runs_on' AND to_device_id IS NOT NULL AND {INFRA_VIRT_ON_SQL}), "
+            "av AS ("
+            + AVAILABILITY_SQL.format(hosts="ARRAY(SELECT DISTINCT to_device_id FROM ro)")
+            + ") SELECT ro.from_device_id, ro.to_device_id, av.id AS avail FROM ro "
+            "LEFT JOIN av ON av.device_id = ro.to_device_id"
+        )
+    )
+    for r in rows:
+        inv.runs_on[int(r.from_device_id)] = int(r.to_device_id)
+        if r.avail is not None:
+            inv.availability[int(r.to_device_id)] = int(r.avail)
 
 
 def severity_key(status: str) -> int:

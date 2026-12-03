@@ -166,7 +166,7 @@ class SnmpIn(_In):
 # ---------------------------------------------------------------- [2b-1] dependencies
 class DependencyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["inherit", "none", "device"]
+    mode: Literal["inherit", "none", "device", "infra"]  # [infra-S1] infra: the VM's host
     device_id: int | None = None
     sensor_id: int | None = None
 

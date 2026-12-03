@@ -233,7 +233,8 @@ class MaintenanceTracker:
                 await session.execute(
                     text(
                         "SELECT id, name, enabled, scope, group_id, device_id, kind, starts_at, "
-                        "ends_at, weekdays, start_time, duration_min FROM maintenance_windows"
+                        "ends_at, weekdays, start_time, duration_min, infra_follow "
+                        "FROM maintenance_windows"
                     )
                 )
             ).all()
@@ -260,6 +261,23 @@ class MaintenanceTracker:
                 for r in await session.execute(text("SELECT id, parent_id FROM groups"))
             }
             devices = (await session.execute(text("SELECT id, group_id, name FROM devices"))).all()
+            # [infra-S1] a host-maintenance follow window also covers the devices whose current
+            # `runs_on` relation points at its device (one query, only while one is active)
+            hosts = [
+                w["device_id"]
+                for w in self.windows
+                if w["id"] in active and w.get("infra_follow") and w["device_id"] is not None
+            ]
+            on_host: dict[int, int] = {}
+            if hosts:
+                for r in await session.execute(
+                    text(
+                        "SELECT from_device_id, to_device_id FROM infra_relations "
+                        "WHERE kind = 'runs_on' AND to_device_id = ANY(:h)"
+                    ),
+                    {"h": hosts},
+                ):
+                    on_host[int(r.from_device_id)] = int(r.to_device_id)
         covered: dict[int, tuple[int, str, datetime]] = {}
         if active:
             by_id = {w["id"]: w for w in self.windows}
@@ -268,7 +286,10 @@ class MaintenanceTracker:
                 best: tuple[int, str, datetime] | None = None
                 for wid, (_, end) in active.items():
                     w = by_id[wid]
-                    if window_covers_device(w, d.id, chain) and (best is None or end > best[2]):
+                    hit = window_covers_device(w, d.id, chain) or (
+                        bool(w.get("infra_follow")) and on_host.get(d.id) == w["device_id"]
+                    )
+                    if hit and (best is None or end > best[2]):
                         best = (wid, w["name"], end)
                 if best is not None:
                     covered[d.id] = best

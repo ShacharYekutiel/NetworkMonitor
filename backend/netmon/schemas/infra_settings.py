@@ -158,6 +158,9 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     registry, so user templates with `sql_query` queries become errors (switch OFF) or load
     again (ON) — architecture § IT.3.5. IT-X6: a change of any other infra setting reaches the
     running collector at once (no restart); the other readers read the table on each use."""
+    from netmon.infra.inventory import follow
+
+    await follow.after_settings_change(rt, before, after)  # [infra-S1] follow windows end
     keys = (*INFRA_FLAGS, *INFRA_LIMITS, *VSPHERE_FLAGS, *VSPHERE_LIMITS)
     changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
