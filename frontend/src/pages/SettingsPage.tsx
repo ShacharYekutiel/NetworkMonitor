@@ -51,6 +51,7 @@ import { cardAnchor } from '../lib/settingsIndex';
 import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsTab';
 import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
+import { OperationsSettingsTab } from '../components/settings/OperationsSettings';
 
 function SmtpCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -520,6 +521,7 @@ export function SettingsPage() {
       {q.data && tab === 'noc' && <NocTab settings={q.data} />}
       {q.data && tab === 'chatAck' && <ChatAckSettingsTab settings={q.data} />}
       {q.data && tab === 'assistant' && <AssistantSettingsTab settings={q.data} />}
+      {q.data && tab === 'operations' && <OperationsSettingsTab settings={q.data} />}
       {q.data && tab === 'audit' && (
         <>
           <FeatureToggleCard names={['audit']} settings={q.data} />

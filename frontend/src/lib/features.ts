@@ -261,6 +261,7 @@ export const SETTINGS_TABS = [
   'chatAck',
   'audit',
   'assistant', // [3b]
+  'operations', // [ops] always present (no feature toggle)
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 

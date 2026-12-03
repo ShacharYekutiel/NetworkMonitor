@@ -8,8 +8,8 @@ import type { AuditEntry } from '../api/types';
 import { AuditIcon, CogIcon, KeyIcon } from '../components/icons';
 import { ActionRow, Avatar, EmptyState } from '../components/kit';
 import { Pagination } from '../components/Pagination';
+import { ExportButton } from '../components/operations/ExportButton';
 import {
-  buttonClass,
   Button,
   Card,
   cx,
@@ -194,6 +194,10 @@ export function AuditPage() {
   };
   const set = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }));
   const settings = useQuery({ queryKey: qk.settings, queryFn: endpoints.settings });
+  // [ops] the background export takes the same filters as the direct CSV (no paging)
+  const exportParams = Object.fromEntries(
+    Object.entries(query).filter(([k, v]) => v !== undefined && k !== 'page' && k !== 'page_size'),
+  );
   const shown = q.data?.items.find((e) => e.id === open) ?? q.data?.items[0];
   if (!loaded) return <Loading />;
   return (
@@ -207,14 +211,14 @@ export function AuditPage() {
         }
         actions={
           features.audit && (
-            <a
-              className={buttonClass()}
-              href={endpoints.auditExportUrl(query)}
-              download
-              data-testid="audit-export"
-            >
-              {t('audit.export')}
-            </a>
+            <ExportButton
+              kind="export.audit_csv"
+              params={exportParams}
+              directHref={endpoints.auditExportUrl(query)}
+              label={t('audit.export')}
+              icon={false}
+              testId="audit-export"
+            />
           )
         }
       />

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ExportButton } from '../operations/ExportButton';
 import { useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -9,9 +10,9 @@ import { errorMessage } from '../../lib/errors';
 import { formatRelative } from '../../lib/format';
 import { onPortsUpdated, refetchIfInvalidated } from '../../lib/liveCache';
 import { portDeviceKind } from '../../lib/ports';
-import { AlertIcon, DownloadIcon, ListIcon, PanelIcon, RefreshIcon } from '../icons';
+import { AlertIcon, ListIcon, PanelIcon, RefreshIcon } from '../icons';
 import { useToast } from '../toast';
-import { Button, buttonClass, cx, ErrorBox, Loading, Notice } from '../ui';
+import { Button, cx, ErrorBox, Loading, Notice } from '../ui';
 import { Faceplate, FaceplateLegend } from './Faceplate';
 import { HealthStrip } from './HealthStrip';
 import { PortList } from './PortList';
@@ -184,15 +185,16 @@ export function PortsTab({ device }: { device: Device }) {
             <StatusLine data={data} />
             <div className="flex flex-wrap items-center gap-2">
               {data.ports.length > 0 && (
-                <a
-                  className={buttonClass('secondary', 'sm')}
-                  href={endpoints.devicePortsCsvUrl(device.id)}
-                  download
-                  data-testid="ports-csv"
-                >
-                  <DownloadIcon size={15} />
-                  {t('ports.exportCsv')}
-                </a>
+                <ExportButton
+                  kind="export.ports_csv"
+                  params={{ device_id: device.id }}
+                  directHref={endpoints.devicePortsCsvUrl(device.id)}
+                  label={t('ports.exportCsv')}
+                  estimate={false}
+                  size="sm"
+                  testId="ports-export"
+                  mainTestId="ports-csv"
+                />
               )}
               {isAdmin && (
                 <Button size="sm" busy={busy} onClick={() => refresh.mutate()} disabled={busy}>

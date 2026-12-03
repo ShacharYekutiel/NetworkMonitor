@@ -581,7 +581,8 @@
       "chatAck": "Chat acknowledge",
       "assistant": "Assistant (AI)",
       "connectionProfiles": "Connection profiles",
-      "notificationsGrouping": "Notifications › Grouping"
+      "notificationsGrouping": "Notifications › Grouping",
+      "operations": "Operations and exports"
     }
   },
   "users": {
@@ -6026,6 +6027,136 @@
       "exportsHint": "\"Download now\" downloads directly when the file is small enough; \"In the background\" always prepares it and puts the link in My operations.",
       "scheduled": "Also show scheduled runs I configured",
       "scheduledHint": "Scheduled discovery profiles and scheduled reports whose schedule you saved."
+    }
+  },
+  "exports": {
+    "choose": "Download options",
+    "direct": "Download now",
+    "directHint": "The file downloads in this window.",
+    "directTitle": "Download now",
+    "background": "Prepare in the background (link in My operations)",
+    "backgroundHint": "Every row, however many. You can keep working; the file waits in My operations.",
+    "backgroundTitle": "Prepare in the background; the file will be in My operations",
+    "inBackgroundShort": "in the background",
+    "remembered": "Your choice is remembered for the next export.",
+    "tooBig": {
+      "rows": "{{rows}} rows — more than the direct download limit ({{max}}). Prepare it in the background.",
+      "devices": "{{rows}} devices — more than the direct download limit ({{max}}). Prepare it in the background."
+    },
+    "started": "Preparing {{name}}… it will be in My operations.",
+    "startedNoName": "Preparing the file… it will be in My operations.",
+    "show": "Show",
+    "space": {
+      "maxTotal": "The export was refused: export files already use {{used}} MB of the {{limit}} MB allowed. Download or wait for older files to expire, or ask an administrator to raise the limit.",
+      "minFree": "The export was refused: only {{free}} MB free on the server disk, less than the {{limit}} MB kept free. Ask an administrator."
+    }
+  },
+  "opsSettings": {
+    "range": "Range",
+    "default": "default",
+    "card": {
+      "operations": {
+        "title": "My operations",
+        "intro": "How long finished operations stay in My operations and how live their progress is."
+      },
+      "large": {
+        "title": "Large actions",
+        "intro": "Batch size of the bulk actions and the ceilings of the direct (API) endpoints. The screens run large actions as operations, without a ceiling."
+      },
+      "exports": {
+        "title": "Exports",
+        "intro": "Up to the direct limits a file downloads at once; any export can also be prepared in the background, with a link in My operations."
+      }
+    },
+    "usage": {
+      "title": "Export files now",
+      "used": "Used",
+      "free": "Free on disk",
+      "minFree": "minimum",
+      "mb": "MB",
+      "blocked": "New exports are refused until files expire or a limit is raised."
+    },
+    "key": {
+      "operations_retention_days": {
+        "label": "Keep finished operations (days)",
+        "reason": "Finished operations and their failure details are deleted after this many days; running ones never. 30 matches the notification log. Shorter could remove a result before you have seen it."
+      },
+      "operations_flush_interval_s": {
+        "label": "Save progress every (seconds)",
+        "reason": "How much live progress a server crash can lose, against one database write per interval for all operations together. Above 60 a restarted server would show old progress for minutes."
+      },
+      "operations_frame_interval_ms": {
+        "label": "Live update interval (ms)",
+        "reason": "The fastest progress update per operation and summary update per user. Lower looks more live but sends more messages; below 100 ms a burst of 200 operations would send thousands of messages per second."
+      },
+      "operations_failure_details_max": {
+        "label": "Failure details kept per operation",
+        "reason": "Failed items stored with their reason (about 300 bytes each: 1 000 ≈ 300 KB). The count is always exact and the screen says \"details of N of M\". 0 keeps counts only."
+      },
+      "operations_sensor_batch_size": {
+        "label": "Sensors per transaction in bulk actions",
+        "reason": "1 000 is what the bulk endpoints have run in one transaction since 1.3 (proven lock time and audit volume). Smaller means shorter locks against the poller and more commits."
+      },
+      "sensor_bulk_sync_max": {
+        "label": "Sensors per direct bulk request (API)",
+        "reason": "Ceiling of the four direct bulk sensor endpoints (was fixed 1 000): one transaction inside one HTTP request must end before proxy timeouts. The screens use operations, which have no ceiling."
+      },
+      "tree_move_sync_max_devices": {
+        "label": "Devices per direct tree move (API)",
+        "reason": "Was fixed 5 000: one request and one transaction hold the tree lock for their whole length. The screens use operations, which have no ceiling."
+      },
+      "tree_move_sync_max_groups": {
+        "label": "Groups per direct tree move (API)",
+        "reason": "Was fixed 1 000, for the same reason as devices."
+      },
+      "discovery_import_sync_max_items": {
+        "label": "Items per direct discovery import (API)",
+        "reason": "Was fixed 256: the direct import also stops after 90 seconds and reports the rest as \"retry\", so more items only produce more retries. The background import has no ceiling and no overall time limit."
+      },
+      "discovery_keep_scans": {
+        "label": "Finished discovery scans kept",
+        "reason": "Was fixed 20. Each scan keeps one row per host found, so more scans mean more rows. \"Open result\" of an older scan then says \"Result no longer kept\"."
+      },
+      "existing_problems_notify_max": {
+        "label": "Existing problems: most notifications",
+        "reason": "Was fixed 10 000: protects the channels from a flood by mistake. Applies to the screen and the API alike. 0 = no limit."
+      },
+      "audit_export_direct_max_rows": {
+        "label": "Audit CSV: rows of a direct download",
+        "reason": "Was fixed 100 000. The direct file streams, but through one request; above it the screen offers only the background export."
+      },
+      "config_export_direct_max_devices": {
+        "label": "Config ZIP: devices of a direct download",
+        "reason": "Was fixed 2 000. The direct ZIP is built in memory, so memory grows with it. The background export streams to disk."
+      },
+      "assistant_export_direct_max_rows": {
+        "label": "Assistant tables: rows of a direct download",
+        "reason": "Was fixed 5 000: the result and the file are built in memory within 30 seconds."
+      },
+      "exports_retention_hours": {
+        "label": "Keep export files (hours)",
+        "reason": "Export files are copies of data (configs may hold unmasked lines when masking is off): they should not stay on disk longer than needed. 72 hours covers a weekend. The operation stays listed as \"File expired\"."
+      },
+      "exports_max_total_mb": {
+        "label": "All export files together (MB)",
+        "reason": "Protects the data directory, which also holds the server key and templates: a full disk breaks the server. An export that would pass it fails and new ones are refused, with the reason shown."
+      },
+      "exports_min_free_mb": {
+        "label": "Minimum free disk space (MB)",
+        "reason": "Free space below this stops exports the same way; checked at the start and every 16 MB written. 0 = no check."
+      },
+      "exports_concurrency": {
+        "label": "Exports built at the same time",
+        "reason": "Background exports read large tables; two at a time keep the database responsive for the poller. More wait as \"Waiting\" in My operations."
+      },
+      "exports_assistant_max_rows": {
+        "label": "Assistant tables: rows of a background file",
+        "reason": "The background file re-runs the assistant tool with this row limit; the result is built in memory (about 1 KB per row: 100 MB at the default). A capped file says so, as today."
+      },
+      "exports_assistant_timeout_s": {
+        "label": "Assistant tables: time for a background file (seconds)",
+        "reason": "Time for re-running the assistant tool of a background data table; the direct download keeps 30 seconds."
+      }
     }
   }
 }

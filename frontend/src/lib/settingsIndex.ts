@@ -30,6 +30,41 @@ export type SettingsCardDef = {
   fields: SettingsFieldDef[];
 };
 
+// [ops] the keys of the three cards of Settings → Operations and exports (same order as the cards)
+const OPS_SETTINGS_KEYS = {
+  operations: [
+    'operations_retention_days',
+    'operations_flush_interval_s',
+    'operations_frame_interval_ms',
+    'operations_failure_details_max',
+  ],
+  large: [
+    'operations_sensor_batch_size',
+    'sensor_bulk_sync_max',
+    'tree_move_sync_max_devices',
+    'tree_move_sync_max_groups',
+    'discovery_import_sync_max_items',
+    'discovery_keep_scans',
+    'existing_problems_notify_max',
+  ],
+  exports: [
+    'audit_export_direct_max_rows',
+    'config_export_direct_max_devices',
+    'assistant_export_direct_max_rows',
+    'exports_retention_hours',
+    'exports_max_total_mb',
+    'exports_min_free_mb',
+    'exports_concurrency',
+    'exports_assistant_max_rows',
+    'exports_assistant_timeout_s',
+  ],
+} as const;
+const OPS_TERMS = {
+  operations: ['operations', 'my operations', 'progress', 'retention', 'failures'],
+  large: ['bulk', 'batch', 'ceiling', 'limit', 'tree move', 'import', 'scans', 'existing problems'],
+  exports: ['export', 'download', 'csv', 'zip', 'xlsx', 'disk', 'space', 'background'],
+};
+
 const SEVERITY_LEVEL_KEYS = ['critical', 'major', 'minor', 'warning', 'info'].map(
   (s) => `severity.level.${s}`,
 );
@@ -563,6 +598,18 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
     feature: ['audit'],
     fields: [{ labelKey: 'audit.retention', hintKey: 'audit.retentionHint' }],
   },
+  // --- [ops] Operations and exports (always rendered, admin)
+  ...(['operations', 'large', 'exports'] as const).map((card): SettingsCardDef => ({
+    id: { operations: 'opsOperations', large: 'opsLarge', exports: 'opsExports' }[card],
+    tab: 'operations',
+    titleKey: `opsSettings.card.${card}.title`,
+    hintKey: `opsSettings.card.${card}.intro`,
+    terms: OPS_TERMS[card],
+    fields: OPS_SETTINGS_KEYS[card].map((k) => ({
+      labelKey: `opsSettings.key.${k}.label`,
+      hintKey: `opsSettings.key.${k}.reason`,
+    })),
+  })),
   // --- [3b] Assistant (AI). Configure-first: the cards are always shown; the per-feature
   // settings of Capabilities are rendered only while that AI feature is on.
   {
