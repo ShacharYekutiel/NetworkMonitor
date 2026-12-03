@@ -75,6 +75,26 @@ NOT_PRESENT_PROBE_DELAY_S = 60.0  # a not_present answer re-detects the version 
 RELOAD_S = 60.0  # the plan is re-read this often (and at once on a binding change)
 
 
+def internal_failure(gk: tuple[int, str], exc: BaseException) -> CollectResult:
+    """[infra-S1] QA D2: an unexpected error that escaped a collection, as a failed result
+    (`query` / `internal`). The text names the error type only (an exception text may carry
+    what a library put there; the log line has the details)."""
+    from netmon.infra.collector.interface import CollectError
+
+    ts = utc_iso()
+    return CollectResult(
+        CollectJob.new_id(),
+        gk[1],
+        gk[0],
+        ts,
+        ts,
+        "failed",
+        error=CollectError(
+            "query", "internal", f"collection failed: internal error ({type(exc).__name__})"
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class SettingDef:
     default: Callable[[Any], int | bool]  # rt -> default (adapts to the host / DB mode)
@@ -1171,9 +1191,11 @@ class InfraCollector:
                 load.observe_many([t.sensor_id for u in units for t in u.targets], started - due)
             try:
                 result = await self.flight.run(gk, lambda: self._collect(gk, units))
-            except Exception:  # noqa: BLE001 - a job never kills the collector
+            except Exception as exc:  # noqa: BLE001 - a job never kills the collector
                 log.exception("Collection of device %s source %s failed", gk[0], gk[1])
-                return
+                # [infra-S1] QA D2: still a failed collection (state, staleness, the
+                # collection-status sensor), never a silent `ok`
+                result = internal_failure(gk, exc)
             await self._enqueue(gk, units, result)
         finally:
             sem.release()

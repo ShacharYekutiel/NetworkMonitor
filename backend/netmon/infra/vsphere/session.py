@@ -19,6 +19,7 @@ no runtime; pyVmomi only through `client`."""
 from __future__ import annotations
 
 import asyncio
+import http.client
 import os
 import ssl
 import threading
@@ -112,6 +113,26 @@ def _failure(exc: BaseException, pv: Any | None = None) -> CollectFailure:
         return CollectFailure(f"{type(exc).__name__}: {exc}", step="connect", cls="refused")
     msg = getattr(exc, "msg", None) or str(exc) or type(exc).__name__
     return CollectFailure(f"{type(exc).__name__}: {msg}", step="connect", cls="protocol")
+
+
+def transport_error(exc: BaseException) -> bool:
+    """[infra-S1] QA D2: an error of the connection itself (socket, TLS, HTTP framing: pyVmomi's
+    SOAP transport is `http.client`), as opposed to a vSphere fault: the session is unusable."""
+    return isinstance(exc, OSError | http.client.HTTPException)
+
+
+def lost_failure(exc: BaseException) -> CollectFailure:
+    """A transport error during a call on an open session, as a job failure. The text names the
+    error type and the OS's short reason only (never the request, the account or a token)."""
+    if isinstance(exc, TimeoutError):
+        return CollectFailure("vCenter did not answer in time", step="query", cls="timeout")
+    if isinstance(exc, ssl.SSLError):
+        return CollectFailure(
+            f"connection to vCenter lost: TLS error ({type(exc).__name__})", step="tls", cls="tls"
+        )
+    reason = getattr(exc, "strerror", None)
+    detail = f"{type(exc).__name__}: {reason}" if reason else type(exc).__name__
+    return CollectFailure(f"connection to vCenter lost ({detail})", step="connect", cls="refused")
 
 
 class VsphereSession:
@@ -255,6 +276,9 @@ class VsphereSession:
             try:
                 return await self._run(self._timed, fn, timeout, self._content, *args)
             except Exception as exc:
+                if transport_error(exc):  # QA D2: the connection is gone; reconnect next job
+                    await self._drop()
+                    raise lost_failure(exc) from None
                 if not client.is_fault(self._pv, exc, "NotAuthenticated"):
                     raise
             self.relogins += 1
@@ -266,9 +290,22 @@ class VsphereSession:
                 f = _failure(exc, self._pv)
                 if f.error_class == "auth_failed":
                     self.auth_failed = True
+                if transport_error(exc):
+                    await self._drop()
                 raise f from None
             self.calls += 1
-            return await self._run(self._timed, fn, timeout, self._content, *args)
+            try:
+                return await self._run(self._timed, fn, timeout, self._content, *args)
+            except Exception as exc:
+                if transport_error(exc):
+                    await self._drop()
+                    raise lost_failure(exc) from None
+                raise
+
+    @property
+    def broken(self) -> bool:
+        """[infra-S1] QA D2: the session was dropped after a transport error (not reusable)."""
+        return self._content is None
 
     # ---------------------------------------------------------------- [S1-03] inventory
     def add_paths(self, extra: Mapping[str, Any]) -> bool:
@@ -382,6 +419,8 @@ class VsphereSession:
         try:
             await self.refresh_inventory(ctx, timeout=timeout)
         except CollectFailure:
+            if self.broken:  # QA D2: the connection is gone: the whole job fails with it
+                raise
             return  # every query reports the inventory error
         wanted = perf.plan(queries, self._refs_of)
         if not wanted.wants:

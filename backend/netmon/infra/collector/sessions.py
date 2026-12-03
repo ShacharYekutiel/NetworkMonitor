@@ -260,6 +260,25 @@ class SessionPool:
                         )
                     except TimeoutError:
                         pass  # the queries report what is missing
+                    except CollectFailure as exc:  # [infra-S1] QA D2: e.g. the connection lost
+                        keep = False
+                        return done(
+                            "failed",
+                            [],
+                            error=exc.collect_error(),
+                            auth_failed=exc.error_class == "auth_failed",
+                        )
+                    except Exception as exc:  # noqa: BLE001 - never an escaping job error
+                        keep = False
+                        return done(
+                            "failed",
+                            [],
+                            error=CollectError(
+                                "query",
+                                "internal",
+                                f"preparing the collection failed ({type(exc).__name__})",
+                            ),
+                        )
                 for q in job.queries:
                     qspec = specs[q.query_id]
                     remaining = deadline - time.monotonic()
