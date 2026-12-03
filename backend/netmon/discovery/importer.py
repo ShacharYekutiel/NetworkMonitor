@@ -274,7 +274,8 @@ async def import_results(
     if op is None:
         outcomes = await asyncio.gather(*(one(i) for i in items))
     else:
-        outcomes = await _pooled(rt, items, one, op, names or {})
+        # [ops] only a summary comes back: the full outcomes went to the operation's items
+        return await _pooled(rt, items, one, op, names or {})
     return {
         "created": [o for kind, o in outcomes if kind == "created"],
         "errors": [o for kind, o in outcomes if kind == "error"],
@@ -282,6 +283,7 @@ async def import_results(
 
 
 SKIPPED_DETAIL_MAX = 200  # [ops] sensors_skipped entries kept in one result item
+WINDOW = 4 * CONCURRENCY  # [ops] items done or running ahead of the first one not emitted
 
 
 async def _pooled(
@@ -290,12 +292,17 @@ async def _pooled(
     one: Any,
     op: Any,
     names: dict[int, str],
-) -> list[tuple[str, dict[str, Any]]]:
-    """[ops] CONCURRENCY workers over the items (memory per running item, not per item). Every
-    item becomes a result item (api.md § Item results) in the order of `items`, emitted as soon
-    as every earlier item is done, so the rebuilt ImportResponse lists hosts like the
-    synchronous endpoint."""
-    out: list[tuple[str, dict[str, Any]] | None] = [None] * len(items)
+) -> dict[str, Any]:
+    """[ops] CONCURRENCY workers over the items. Every item becomes a result item (api.md
+    § Item results) in the order of `items`, emitted as soon as every earlier item is done, so
+    the rebuilt ImportResponse lists hosts like the synchronous endpoint. Memory is per running
+    item: an outcome is kept only until it is emitted (the out-of-order window); what comes
+    back is a summary for the audit row and the counters: `created` = [{"device_id"}],
+    `errors` = [{"result_id", "code"}], `not_started` = count."""
+    pending: dict[int, tuple[str, dict[str, Any]]] = {}  # done, not yet emitted
+    created: list[dict[str, Any]] = []
+    errors: list[dict[str, Any]] = []
+    not_started = 0
     todo = iter(enumerate(items))
     emitted = 0
     profiles: dict[int, str | None] = {}
@@ -314,17 +321,27 @@ async def _pooled(
                 profiles[pid] = None
         return profiles[pid]
 
+    room = asyncio.Condition()  # a worker starts item i only while i - emitted < WINDOW
+
     async def emit() -> None:
         async with order:
             await _emit()
+        async with room:
+            room.notify_all()
 
     async def _emit() -> None:
-        nonlocal emitted
-        while emitted < len(items) and out[emitted] is not None:
-            kind, res = out[emitted]  # type: ignore[misc]
+        nonlocal emitted, not_started
+        while emitted in pending:
+            kind, res = pending.pop(emitted)
             rid = items[emitted]["result_id"]
             emitted += 1
             ip = names.get(rid)
+            if kind == "created":
+                created.append({"device_id": res.get("device_id")})
+            elif kind == "not_started":
+                not_started += 1
+            else:
+                errors.append({"result_id": rid, "code": res.get("code")})
             if kind == "created":
                 skipped = list(res.get("sensors_skipped") or [])
                 op.add_result(
@@ -369,14 +386,16 @@ async def _pooled(
 
     async def worker() -> None:
         for i, item in todo:
+            async with room:  # bounded window: a slow early host cannot let the rest pile up
+                await room.wait_for(lambda i=i: i - emitted < WINDOW)
             rid = item["result_id"]
             if op.cancel_requested:
-                out[i] = ("not_started", {"result_id": rid})
+                pending[i] = ("not_started", {"result_id": rid})
                 op.progress(inc={"not_started": 1})
                 await emit()
                 continue
             kind, res = await one(item)
-            out[i] = (kind, res)
+            pending[i] = (kind, res)
             if kind == "created":
                 op.progress(add=1, inc={"created": 1})
             else:
@@ -392,7 +411,7 @@ async def _pooled(
 
     await asyncio.gather(*(worker() for _ in range(min(CONCURRENCY, len(items)) or 1)))
     await emit()
-    return [o for o in out if o is not None]
+    return {"created": created, "errors": errors, "not_started": not_started}
 
 
 async def _import_one(

@@ -279,30 +279,57 @@ async def record(
     No-op when `ctx` is None or the audit feature was OFF when `ctx` was built."""
     if ctx is None or not ctx.enabled:
         return
+    await session.execute(
+        _INSERT,
+        _row(ctx, action, entity, changes, source, reason, secret_keys, time),
+    )
+
+
+async def record_many(
+    session: AsyncSession,
+    ctx: AuditCtx | None,
+    rows: Iterable[tuple[str, Entity | None, Mapping[str, Any] | None]],
+) -> None:
+    """[ops] Several rows of one actor in one round trip (executemany): exactly the rows
+    `record` writes one by one (a bulk change: one row per changed item)."""
+    if ctx is None or not ctx.enabled:
+        return
+    params = [_row(ctx, a, e, c, None, None, (), None) for a, e, c in rows]
+    if params:
+        await session.execute(_INSERT, params)
+
+
+def _row(
+    ctx: AuditCtx,
+    action: str,
+    entity: Entity | None,
+    changes: Mapping[str, Any] | None,
+    source: str | None,
+    reason: str | None,
+    secret_keys: Iterable[str],
+    time: datetime | None,
+) -> dict[str, Any]:
     if ctx.actor_type not in ACTOR_TYPES:
         raise ValueError(f"invalid actor_type {ctx.actor_type!r}")
     ent = entity or Entity()
     safe = redact(changes or {}, secret_keys)
     src = source if source is not None else ctx.source
-    await session.execute(
-        _INSERT,
-        {
-            "time": time,
-            "actor_type": ctx.actor_type,
-            "actor_user_id": ctx.actor_user_id,
-            "actor_name": (ctx.actor_name or "")[:256],
-            "token_id": ctx.token_id,
-            "ip": (ctx.ip or None) and ctx.ip[:45],
-            "action": action[:64],
-            "entity_type": ent.type[:32] if ent.type else None,
-            "entity_id": ent.id,
-            "entity_name": ent.name[:256] if isinstance(ent.name, str) else ent.name,
-            "device_id": ent.device_id,
-            "source": src,
-            "reason": reason[:64] if reason else None,
-            "changes": json.dumps(safe, ensure_ascii=False, separators=(",", ":")),
-        },
-    )
+    return {
+        "time": time,
+        "actor_type": ctx.actor_type,
+        "actor_user_id": ctx.actor_user_id,
+        "actor_name": (ctx.actor_name or "")[:256],
+        "token_id": ctx.token_id,
+        "ip": (ctx.ip or None) and ctx.ip[:45],
+        "action": action[:64],
+        "entity_type": ent.type[:32] if ent.type else None,
+        "entity_id": ent.id,
+        "entity_name": ent.name[:256] if isinstance(ent.name, str) else ent.name,
+        "device_id": ent.device_id,
+        "source": src,
+        "reason": reason[:64] if reason else None,
+        "changes": json.dumps(safe, ensure_ascii=False, separators=(",", ":")),
+    }
 
 
 async def record_now(

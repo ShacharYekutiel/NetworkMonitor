@@ -146,6 +146,9 @@ async def test_tree_move_kind_conflict_and_cancel(rt: Runtime, admin: httpx.Asyn
     finally:
         tree_kind.apply_move = real  # type: ignore[assignment]
     assert op["state"] == "cancelled"
+    # R3: rolled back, so nothing is reported done (the card cannot say "those stay done")
+    assert op["progress"]["done"] == 0
+    assert not any(op["counters"].get(k) for k in ("moved_devices", "moved_groups"))
     async with rt.sessionmaker() as s:
         gid = (
             await s.execute(text("SELECT group_id FROM devices WHERE id = :d"), {"d": d})
@@ -459,14 +462,15 @@ async def test_discovery_import_items_rebuild_the_response(
     gid = await default_group_id(admin)
     sid, ids = await _scan_with_results(rt, gid, 5)
     await make_device(admin, name="taken", host="127.0.20.5")  # device_exists for the last
-    real = importer.import_results
-    seen: dict[str, Any] = {}
+    real = importer._import_one  # noqa: SLF001
+    seen: dict[int, tuple[str, dict[str, Any]]] = {}  # result id -> the importer's outcome
 
-    async def capture(*a: Any, **kw: Any) -> dict[str, Any]:
-        seen["res"] = await real(*a, **kw)
-        return seen["res"]
+    async def capture(*a: Any, **kw: Any) -> tuple[str, dict[str, Any]]:
+        out = await real(*a, **kw)
+        seen[a[3]["result_id"]] = out
+        return out
 
-    monkeypatch.setattr(importer, "import_results", capture)
+    monkeypatch.setattr(importer, "_import_one", capture)
     items = [{"result_id": i, "template_id": "generic_ping"} for i in ids]
     items.append({"result_id": 999999, "template_id": "generic_ping"})  # not_found
     r = await start(admin, "discovery.import", {"scan_id": sid, "items": items})
@@ -474,7 +478,12 @@ async def test_discovery_import_items_rebuild_the_response(
     op = await wait_done(admin, r.json()["operation"]["id"], timeout=60)
     got = await results(admin, op["id"])
     assert [i["outcome"] for i in got] == ["created"] * 4 + ["failed"] * 2
-    assert rebuild_import(got) == seen["res"]  # exactly the synchronous response's lists
+    order = [it["result_id"] for it in items]
+    want = {  # what the synchronous endpoint returns for these outcomes, in request order
+        "created": [seen[r][1] for r in order if seen[r][0] == "created"],
+        "errors": [seen[r][1] for r in order if seen[r][0] == "error"],
+    }
+    assert rebuild_import(got) == want  # exactly the synchronous response's lists
     ex = got[4]
     assert ex["item"] == {"type": "discovery_result", "id": ids[4], "name": "127.0.20.5"}
     assert ex["code"] == "device_exists" and ex["detail"]["device_id"] is not None
@@ -539,3 +548,51 @@ async def test_discovery_import_cancel_items(rt: Runtime, admin: httpx.AsyncClie
     assert len(got) == 6 and got[-1]["outcome"] == "not_started"
     assert got[-1]["code"] == "cancelled" and got[-1]["detail"]["ip"] == "127.0.20.6"
     assert op["state"] == "cancelled"
+
+
+async def test_import_pool_streams_in_order_and_keeps_a_window() -> None:
+    """R11: outcomes are emitted in request order as soon as the prefix is done; only the
+    out-of-order window is kept, and a summary (not the outcomes) comes back."""
+    import random
+
+    from netmon.discovery import importer
+
+    class H:
+        cancel_requested = False
+
+        def __init__(self) -> None:
+            self.items: list[tuple[str, Any]] = []
+
+        def progress(self, *a: Any, **k: Any) -> None:
+            pass
+
+        def fail_item(self, **k: Any) -> None:
+            pass
+
+        def add_result(self, **k: Any) -> None:
+            self.items.append((k["outcome"], k["detail"]["result_id"]))
+
+    inflight = {"now": 0, "max": 0, "ahead": 0}
+
+    async def one(item: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        inflight["now"] += 1
+        inflight["max"] = max(inflight["max"], inflight["now"])
+        # how far ahead of the emitted prefix this item starts (the kept window)
+        inflight["ahead"] = max(inflight["ahead"], item["result_id"] - 1 - len(h.items))
+        # item 1 is slow: the others must not run ahead without bound
+        await asyncio.sleep(0.2 if item["result_id"] == 1 else random.random() / 200)
+        inflight["now"] -= 1
+        rid = item["result_id"]
+        if rid % 7 == 0:
+            return "error", {"result_id": rid, "code": "device_exists", "message": "x"}
+        return "created", {"result_id": rid, "device_id": rid + 1000, "sensors_skipped": []}
+
+    h = H()
+    items = [{"result_id": i} for i in range(1, 301)]
+    out = await importer._pooled(None, items, one, h, {})  # noqa: SLF001
+    assert [rid for _, rid in h.items] == list(range(1, 301))
+    assert inflight["max"] <= importer.CONCURRENCY
+    assert inflight["ahead"] < importer.WINDOW
+    assert len(out["created"]) + len(out["errors"]) == 300
+    assert out["errors"][0] == {"result_id": 7, "code": "device_exists"}
+    assert out["created"][0] == {"device_id": 1001} and out["not_started"] == 0
