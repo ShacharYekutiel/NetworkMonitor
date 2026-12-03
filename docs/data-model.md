@@ -7629,8 +7629,10 @@ owner is told." Contract:
 - **Off switch** (owner rule 2): setting **`infra_vsphere_block_excess_privileges`** (protection, default **true**).
   OFF → `excess` is warning-only like `unknown` (still checked, still marked, still audited).
 - **Warning mark** (permanent while it applies): the vCenter device carries `infra_warnings` (api.md) —
-  `excess_privileges_accepted` while an acceptance is in force (also while the switch is OFF and the state is
-  `excess`: `excess_privileges`), `privileges_unknown` for `unknown`.
+  `excess` not accepted → `excess_privileges` (whether collection is blocked or the protection is OFF: a blocked
+  vCenter is visible in the tree, not only through its status sensor — lead ruling 2026-12-03, S1-07c);
+  `excess` accepted → `excess_privileges_accepted`; `unknown` → `privileges_unknown`. The protection switch does not
+  change the mark.
 
 `infra_collection_state.state` CHECK gains **`blocked`**; `error_class` gains `excess_privileges` (a code value: `error_class` has no CHECK, so the migration does nothing for it — reading S1-M). A blocked state
 never counts for back-off and is left only by an acceptance, a new check that finds `read_only`, or the switch OFF.
