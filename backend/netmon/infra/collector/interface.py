@@ -260,6 +260,11 @@ class InventoryDelta:
     poweroff: dict[str, PowerOff] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
     tags_available: bool | None = None  # None: tags not read in this collection
+    # the session saw an error while reading (a property fault in an update round, a re-login
+    # in the middle of the read): a full delta may then miss objects that still exist, so the
+    # writer's flood guard treats "fewer than half of a type" as a collection failure
+    partial: bool = False
+    partial_reason: str | None = None  # sanitised, <= 300 characters
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> InventoryDelta:
@@ -271,6 +276,8 @@ class InventoryDelta:
             poweroff={str(k): PowerOff.from_dict(v) for k, v in (d.get("poweroff") or {}).items()},
             counts={str(k): int(v) for k, v in (d.get("counts") or {}).items()},
             tags_available=d.get("tags_available"),
+            partial=bool(d.get("partial", False)),
+            partial_reason=d.get("partial_reason"),
         )
 
 

@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from netmon.infra import denylist
@@ -368,14 +368,17 @@ def merge(pending: InventoryDelta | None, new: InventoryDelta) -> InventoryDelta
     """Two consecutive deltas as one (a delta not yet handed to the writer is never lost)."""
     if pending is None or new.full:
         if pending is not None and new.full:
-            return InventoryDelta(
-                full=True,
-                added=new.added,
-                counts=new.counts,
-                poweroff={**pending.poweroff, **new.poweroff},
-                tags_available=new.tags_available
-                if new.tags_available is not None
-                else pending.tags_available,
+            return _carry_partial(
+                InventoryDelta(
+                    full=True,
+                    added=new.added,
+                    counts=new.counts,
+                    poweroff={**pending.poweroff, **new.poweroff},
+                    tags_available=new.tags_available
+                    if new.tags_available is not None
+                    else pending.tags_available,
+                ),
+                new,
             )
         return new
     added = {o.ref: o for o in pending.added}
@@ -411,7 +414,7 @@ def merge(pending: InventoryDelta | None, new: InventoryDelta) -> InventoryDelta
             removed.add(r)
         changed.pop(r, None)
     poweroff: dict[str, PowerOff] = {**pending.poweroff, **new.poweroff}
-    return InventoryDelta(
+    out = InventoryDelta(
         full=pending.full,
         added=list(added.values()),
         changed=list(changed.values()),
@@ -422,6 +425,14 @@ def merge(pending: InventoryDelta | None, new: InventoryDelta) -> InventoryDelta
         if new.tags_available is not None
         else pending.tags_available,
     )
+    return _carry_partial(out, pending, new)
+
+
+def _carry_partial(out: InventoryDelta, *parts: InventoryDelta | None) -> InventoryDelta:
+    reasons = [p.partial_reason or "error" for p in parts if p is not None and p.partial]
+    if not reasons:
+        return out
+    return replace(out, partial=True, partial_reason="; ".join(dict.fromkeys(reasons))[:300])
 
 
 # ------------------------------------------------------------------ the waiter (pyVmomi)
@@ -436,6 +447,7 @@ class Waiter:
         self.paths: dict[str, tuple[str, ...]] = {}
         self.refused: set[tuple[str, str]] = set()  # (wsdl, path) the server refused
         self.calls = 0  # WaitForUpdatesEx calls (tests)
+        self.faults: list[str] = []  # property faults seen in the last poll (missingSet)
         self.last_full = 0.0
 
     @property
@@ -505,11 +517,20 @@ class Waiter:
         touched: set[str] = set()
         left: set[str] = set()
         version = self.version
+        self.faults = []
         while True:
             self.calls += 1
             us = self.pc.WaitForUpdatesEx(version, opts)
             if us is None:
                 break
+            for f in us.filterSet or []:
+                for o in f.objectSet or []:
+                    for m in o.missingSet or []:
+                        fault = getattr(m, "fault", None)
+                        fname = getattr(fault, "_wsdlName", None) or type(fault).__name__
+                        self.faults.append(
+                            f"{o.obj._moId} {m.path}: {fname}"  # noqa: SLF001
+                        )
             entries = [
                 Entry(
                     kind=str(o.kind),
@@ -557,7 +578,19 @@ def refresh(
         touched, left = waiter.poll(pv, max_objects, mirror, True)
     if rebuild:
         waiter.last_full = time.monotonic()
-        return mirror.delta(True, touched, set())
-    if not touched and not left:
+        d = mirror.delta(True, touched, set())
+    elif not touched and not left:
         return None
-    return mirror.delta(False, touched, left)
+    else:
+        d = mirror.delta(False, touched, left)
+    if waiter.faults:
+        more = len(waiter.faults) - 3
+        reason = "property faults: " + ", ".join(waiter.faults[:3])
+        d = mark_partial(d, reason + (f" (+{more} more)" if more > 0 else ""))
+    return d
+
+
+def mark_partial(d: InventoryDelta, reason: str) -> InventoryDelta:
+    """The delta with the session-error signal set (reasons joined)."""
+    text = "; ".join(r for r in (d.partial_reason, reason) if r)[:300]
+    return replace(d, partial=True, partial_reason=text)

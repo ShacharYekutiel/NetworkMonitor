@@ -514,3 +514,84 @@ async def test_vcsim_800_vms_truncated_updates(vcsim_factory: Any) -> None:
     assert d is not None and [(c.ref, c.attrs) for c in d.changed] == [(vm, {"power": "off"})]
     assert s.waiter.calls == before + 1
     await s.close()
+
+
+# ------------------------------------------------------------------ the session-error signal
+class _FakeUpdate:
+    def __init__(self, objs: list[Any], version: str = "1") -> None:
+        self.filterSet = [type("F", (), {"objectSet": objs})()]  # noqa: N815 - pyVmomi's names
+        self.version = version
+        self.truncated = False
+
+
+class _Obj:
+    def __init__(self, ref: str, wsdl: str, changes: list[Any], missing: list[Any]) -> None:
+        self.kind = "enter"
+        self.obj = type("O", (), {"_moId": ref, "_wsdlName": wsdl})()
+        self.changeSet = changes  # noqa: N815
+        self.missingSet = missing  # noqa: N815
+
+
+class _PV:
+    class vmodl:  # noqa: N801 - mimics pyVmomi
+        class query:  # noqa: N801
+            class InvalidCollectorVersion(Exception):  # noqa: N818
+                pass
+
+            class PropertyCollector:
+                @staticmethod
+                def WaitOptions(**_kw: Any) -> None:  # noqa: N802
+                    return None
+
+
+def test_property_fault_marks_the_delta_partial() -> None:
+    fault = type("NoPermission", (), {"_wsdlName": "NoPermission"})()
+    change = type("C", (), {"name": "name", "op": "assign", "val": "esx1"})()
+    missing = type("M", (), {"path": "runtime.powerState", "fault": fault})()
+    updates = [_FakeUpdate([_Obj("host-1", "HostSystem", [change], [missing])]), None]
+
+    class PC:
+        def WaitForUpdatesEx(self, *_a: Any) -> Any:  # noqa: N802
+            return updates.pop(0)
+
+    w, m = mirror.Waiter(), mirror.Mirror()
+    paths = mirror.path_union({})
+    w.pc, w.paths = PC(), dict(paths)
+    d = mirror.refresh(None, _PV, w, m, paths, False, 100)
+    assert d is not None and d.partial
+    assert d.partial_reason == "property faults: host-1 runtime.powerState: NoPermission"
+    back = InventoryDelta.from_dict(json.loads(json.dumps(to_dict(d))))
+    assert back == d
+    # nothing new: no delta at all
+    assert mirror.refresh(None, _PV, w, m, paths, False, 100) is None
+
+
+def test_partial_survives_merge() -> None:
+    a = mirror.mark_partial(InventoryDelta(full=False, removed=["vm-1"]), "re-login")
+    b = InventoryDelta(full=False, removed=["vm-2"])
+    m = mirror.merge(a, b)
+    assert m.partial and m.partial_reason == "re-login" and m.removed == ["vm-1", "vm-2"]
+    assert not mirror.merge(b, b).partial
+    full = InventoryDelta(full=True)
+    assert not mirror.merge(a, full).partial  # a full re-read replaces what came before
+    assert mirror.merge(a, mirror.mark_partial(full, "faults")).partial_reason == "faults"
+    assert InventoryDelta.from_dict({"full": True}).partial is False
+
+
+@pytest.mark.vcsim
+async def test_vcsim_relogin_mid_read_is_a_partial_full_read(vcsim_factory: Any) -> None:
+    vc = vcsim_factory()
+    s = await _open(vc)
+    await s.refresh_inventory(NOW)
+    first = s.take_inventory()
+    assert first is not None and first.full and not first.partial
+    await s._run(session.client.logout, s.content)  # noqa: SLF001 - the server forgets us
+    await s.refresh_inventory(NOW)
+    d = s.take_inventory()
+    assert s.relogins == 1
+    assert d is not None and d.full and d.partial
+    assert d.partial_reason == "re-login during the inventory read"
+    assert d.counts == first.counts
+    await s.refresh_inventory(NOW)
+    assert s.take_inventory() is None  # back to quiet incremental reads
+    await s.close()

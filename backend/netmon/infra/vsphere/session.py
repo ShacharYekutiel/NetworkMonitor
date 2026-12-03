@@ -311,9 +311,17 @@ class VsphereSession:
         self.last_update = now
 
         lookback = float(ctx.vsphere_poweroff_lookback_s)
+        relogins = self.relogins
 
         def work(content: Any) -> None:
-            d = mirror.refresh(content, self._pv, self.waiter, self.mirror, paths, full, limit)
+            relogged = self.relogins != relogins
+            if relogged:  # the collector belonged to the old session: read again in full
+                self.waiter.pc = self.waiter.view = None
+            d = mirror.refresh(
+                content, self._pv, self.waiter, self.mirror, paths, full or relogged, limit
+            )
+            if d is not None and relogged:
+                d = mirror.mark_partial(d, "re-login during the inventory read")
             if d is not None and not d.full and self.mirror.powered_off:
                 # [S1-04] explain each on -> off change (tasks / events of the window)
                 refs = list(self.mirror.powered_off)
