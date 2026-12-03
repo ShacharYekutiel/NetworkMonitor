@@ -1147,6 +1147,54 @@
       "more_one": "and {{count}} more",
       "more_other": "and {{count}} more",
       "checked": "Checked {{time}}"
+    },
+    "bind": {
+      "title": "VMware vSphere",
+      "about": "{{product}} {{version}} (build {{build}})",
+      "inventory": "Found {{vm}} virtual machines, {{host}} hosts, {{cluster}} clusters, {{datastore}} datastores.",
+      "noTags": "vSphere tags could not be read with this account: tag filters of the VM list and of promotion rules will not match anything.",
+      "accept": {
+        "title": "This account has more than read rights",
+        "body": "NetworkMonitor only reads, but an account that can change vSphere is a risk if its password leaks. Without your acceptance the binding is created and collects nothing until an administrator accepts the risk.",
+        "check": "I accept the risk: collect with this account anyway",
+        "blockedNote": "Not accepted: the binding is created blocked.",
+        "changed": "The account's privileges changed since the preview. The preview was read again; review it and accept again if you still want to."
+      },
+      "hosts": {
+        "title": "ESXi hosts",
+        "intro": "Each host becomes a device so that the virtual machines can depend on it and maintenance mode is followed. Nothing is created until you confirm.",
+        "now": "Add the hosts as devices now",
+        "later": "Not now: the hosts can be added later from the vCenter card.",
+        "group": "Group for the host devices",
+        "chooseGroup": "Choose a group",
+        "groupRequired": "Choose the group the host devices go into.",
+        "autoAdd": "Add hosts found later automatically",
+        "name": "Host",
+        "cluster": "Cluster",
+        "address": "Management address",
+        "version": "Version",
+        "action": "Action",
+        "choice": {
+          "link": "Link to {{name}}",
+          "create": "Create a device",
+          "skip": "Skip"
+        },
+        "existing": "Already a device",
+        "ambiguous": "Several devices match: not linked automatically",
+        "matchBy": {
+          "name": "matched by name",
+          "address": "matched by address"
+        },
+        "overCap": "Over the limit",
+        "summary": "{{create}} to create, {{link}} to link, of {{total}} hosts.",
+        "capLine": "{{over}} hosts are over the limit of {{cap}} host devices per vCenter and will not be added (setting “Host devices per vCenter”)."
+      },
+      "cond": {
+        "title": "Inventory conditions",
+        "intro": "Checked on every inventory update, without making the virtual machines devices. Each one feeds a sensor on the vCenter device.",
+        "flagNow": "Would flag now: {{down}} down, {{warning}} warning",
+        "flagNone": "Would flag nothing now"
+      }
     }
   }
 }

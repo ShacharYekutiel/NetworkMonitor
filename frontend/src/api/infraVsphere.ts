@@ -265,3 +265,71 @@ export const vsphereCredApi = {
   testCredentials: (body: VsphereTestInput & { credentials: VsphereCredentialsInput }) =>
     api.post<VsphereTestResult>('/connection-profiles/test', { kind: 'vsphere', ...body }),
 };
+
+// ---------------------------------------------------------------------------------------------
+// S1-F2: the bind dialog's `vsphere` block (api.md § [infra-S1] `BindingPreview.vsphere`, apply body)
+// ---------------------------------------------------------------------------------------------
+
+export type ConditionParamDef = {
+  key: string;
+  type: 'integer' | 'boolean';
+  min: number | null;
+  max: number | null;
+  unit: string | null;
+  label: L10n;
+};
+export type ConditionInfo = {
+  condition: VsphereCondition;
+  name: L10n;
+  enabled: boolean;
+  params: Record<string, number | boolean>;
+  param_defs: ConditionParamDef[];
+  sensor_id: number | null;
+  objects: { down: number; warning: number };
+};
+export type HostChoice = 'link' | 'create' | 'skip';
+export type HostPreviewItem = {
+  object_id: number;
+  ref: string;
+  name: string;
+  cluster: string | null;
+  connection: string | null;
+  mgmt_ip: string | null;
+  version: string | null;
+  /** already a host device of this vCenter */
+  device_id: number | null;
+  /** unique match only */
+  match: { device_id: number; device_name: string; by: 'name' | 'address' } | null;
+  /** more than one device matches: never linked automatically */
+  ambiguous: boolean;
+  proposed: HostChoice | 'existing';
+  over_cap: boolean;
+};
+export type HostPreview = {
+  items: HostPreviewItem[];
+  total: number;
+  would_create: number;
+  would_link: number;
+  over_cap: number;
+  cap: number;
+};
+export type VspherePreview = {
+  about: VsphereAbout | null;
+  privileges: PrivilegeReport;
+  /** null for a standalone ESXi */
+  hosts: HostPreview | null;
+  conditions: ConditionInfo[];
+  tags_available: boolean;
+  inventory: { vm: number; host: number; cluster: number; datastore: number };
+};
+/** The `vsphere` part of the bind apply body (`dry_run: false`). */
+export type VsphereBindBody = {
+  conditions?: Partial<Record<VsphereCondition, boolean>>;
+  /** omitted / null = host devices not created now (confirm later) */
+  hosts?: {
+    group_id: number;
+    auto_add?: boolean;
+    overrides?: Record<string, HostChoice>;
+  } | null;
+  accept_risk_digest?: string;
+};

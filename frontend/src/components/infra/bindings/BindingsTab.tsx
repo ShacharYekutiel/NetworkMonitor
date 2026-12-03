@@ -25,6 +25,7 @@ import { bindingHealth, useBindings } from '../server/ServerStrips';
 import { BindPreview } from './BindPreview';
 import { initialParamValues, ParamsForm, paramErrors, paramsBody, serverParamErrors, type ParamValues } from './ParamsForm';
 import { VersionBadge } from './VersionBadge';
+import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
   const ti = useInfraT();
@@ -47,15 +48,32 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   }, [detail.data]);
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [kind, setKind] = useState<'change' | 'keep'>('change');
+  // [infra-S1] the vSphere block's choices (reset with every preview) and the 409 privileges_changed note
+  const [vs, setVs] = useState<VsphereBindChoice>(initialVsphereChoice(null));
+  const [privChanged, setPrivChanged] = useState(false);
   const body = () => ({ template_id: template, params: paramsBody(params, values) });
-  const dry = useMutation({ mutationFn: () => infraApi.previewBinding(deviceId, body()), onSuccess: setPreview });
+  const dry = useMutation({
+    mutationFn: () => infraApi.previewBinding(deviceId, body()),
+    onSuccess: (p) => {
+      setPreview(p);
+      setVs(initialVsphereChoice(p.vsphere));
+    },
+  });
   const apply = useMutation({
     mutationFn: () =>
       infraApi.createBinding(deviceId, {
         ...body(),
         // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
         ...(preview?.infra_kind_change && kind === 'change' ? { infra_kind: preview.infra_kind_change.to } : {}),
+        ...(preview?.vsphere ? { vsphere: vsphereBindBody(preview.vsphere, vs) } : {}),
       }),
+    onError: (e) => {
+      // [infra-S1] the account's privileges changed since the preview: read it again, accept again
+      if (isApiError(e) && e.code === 'privileges_changed') {
+        setPrivChanged(true);
+        dry.mutate();
+      }
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
@@ -68,7 +86,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   const kc = preview?.infra_kind_change;
   const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
   const errorOf = (e: unknown) =>
-    isApiError(e) && e.code === 'binding_exists' ? (
+    isApiError(e) && e.code === 'privileges_changed' ? null : isApiError(e) && e.code === 'binding_exists' ? (
       <ErrorBox error={new Error(ti('f0.bind.exists'))} />
     ) : Object.keys(serverParamErrors(e)).length ? null : (
       <ErrorBox error={e} />
@@ -94,7 +112,13 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
               {ti('f0.bind.preview')}
             </Button>
           ) : (
-            <Button variant="primary" busy={apply.isPending} onClick={() => apply.mutate()} data-testid="bind-apply">
+            <Button
+              variant="primary"
+              busy={apply.isPending || dry.isPending}
+              disabled={vsphereBindInvalid(preview.vsphere, vs)}
+              onClick={() => apply.mutate()}
+              data-testid="bind-apply"
+            >
               {ti('f0.bind.apply')}
             </Button>
           )}
@@ -109,6 +133,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             onChange={(e) => {
               setTemplate(e.target.value);
               setPreview(null);
+              setPrivChanged(false);
               dry.reset();
             }}
           >
@@ -129,11 +154,15 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
           onChange={(v) => {
             setValues(v);
             setPreview(null);
+            setPrivChanged(false);
           }}
         />
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
         {errorOf(dry.error)}
         {preview && <BindPreview p={preview} tpl={detail.data} />}
+        {preview?.vsphere && (
+          <VsphereBindBlock preview={preview.vsphere} value={vs} onChange={setVs} privilegesChanged={privChanged} />
+        )}
         {kc && (
           <div role="radiogroup" aria-describedby="kind-help" className="grid gap-1.5 text-[14.5px]" data-testid="bind-kind">
             <b>{ti('f0.bind.kindChange', { to: kindName(kc.to) })}</b>
