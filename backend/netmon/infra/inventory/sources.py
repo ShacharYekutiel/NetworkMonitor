@@ -223,9 +223,48 @@ def _as_report(row: Any) -> dict[str, Any]:
     }
 
 
+ABOUT_SOURCES = ("vmware_vcenter", "vmware_esxi_host")
+
+
+async def apply_about(session: Any, res: Any) -> None:
+    """Every successful `about` row of a vSphere source binding (a vCenter, a standalone ESXi
+    host; not a host collected through its vCenter) keeps `infra_vsphere_sources.api_type` and
+    the binding's `detected_facts.build` current (api.md `VsphereSource.api_type` / `build`).
+    Writes only when a value changed (`IS DISTINCT FROM`)."""
+    for q in res.results or []:
+        rows = list(getattr(q, "rows", None) or [])
+        if getattr(q, "status", None) != "ok" or not rows or "api_type" not in rows[0]:
+            continue
+        row = rows[0]
+        api_type = str(row.get("api_type") or "") or None
+        build = str(row.get("build") or "") or None
+        p = {"b": int(q.binding_id), "t": api_type, "bd": build, "k": list(ABOUT_SOURCES)}
+        await session.execute(
+            text(
+                "INSERT INTO infra_vsphere_sources AS s (binding_id, api_type) "
+                "SELECT b.id, CAST(:t AS text) FROM template_bindings b WHERE b.id = :b "
+                "AND b.via_binding_id IS NULL AND b.template_id = ANY(:k) "
+                "ON CONFLICT (binding_id) DO UPDATE SET api_type = EXCLUDED.api_type "
+                "WHERE s.api_type IS DISTINCT FROM EXCLUDED.api_type"
+            ),
+            p,
+        )
+        await session.execute(
+            text(
+                "UPDATE template_bindings SET detected_facts = COALESCE(detected_facts, "
+                "'{}'::jsonb) || jsonb_build_object('build', CAST(:bd AS text)) "
+                "WHERE id = :b AND via_binding_id IS NULL AND template_id = ANY(:k) "
+                "AND (detected_facts ->> 'build') IS DISTINCT FROM CAST(:bd AS text)"
+            ),
+            {k: p[k] for k in ("b", "bd", "k")},
+        )
+
+
 async def apply_result(session: Any, rt: Any, dev: Any, res: Any) -> bool:
-    """The F0 writer's hook for a `vsphere` result carrying `facts["privileges"]` with a check
-    that ran now. Returns whether the device's warning mark changed (→ `config.changed`)."""
+    """The F0 writer's hook for a `vsphere` result: the `about` row (`apply_about`), and
+    `facts["privileges"]` with a check that ran now. Returns whether the device's warning mark
+    changed (→ `config.changed`)."""
+    await apply_about(session, res)
     rep = dict(((res.facts or {}).get("privileges")) or {})
     if not rep.get("checked"):
         return False

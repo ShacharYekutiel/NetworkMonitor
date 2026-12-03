@@ -114,7 +114,7 @@ async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.P
 
 def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome) -> None:
     b.detected_version = probe.text if probe.text else None
-    b.detected_facts = probe.facts
+    b.detected_facts = svc.facts_of(probe, b.detected_facts)  # [infra-S1] + build
     b.detected_at = now_utc() if probe.result is not None else None
     b.version_status = probe.status
     b.variant_choice = dict(probe.variant_choice)

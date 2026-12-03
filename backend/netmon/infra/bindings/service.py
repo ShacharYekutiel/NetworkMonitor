@@ -661,6 +661,17 @@ async def apply_upgrade(
     return {"preview": pv, "events": events}
 
 
+def facts_of(probe: Any, previous: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """`detected_facts` of a probe outcome; [infra-S1] plus the product `build` of the probe
+    row (vSphere `about`), else the one stored before (shown with the version)."""
+    rows = list(getattr(probe.result, "rows", None) or []) if probe.result is not None else []
+    v = rows[0].get("build") if rows and isinstance(rows[0], Mapping) else None
+    build = str(v) if v else (previous or {}).get("build")
+    if not build:
+        return probe.facts
+    return {**(probe.facts or {}), "build": str(build)}
+
+
 async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any) -> list[Any]:
     """Store a version-probe outcome (`preview.ProbeOutcome`). A detected version different
     from the stored one re-chooses the variants and writes one `infra_binding_version` event
@@ -675,7 +686,7 @@ async def probe_and_store(session: Any, rt: Any, b: TemplateBinding, probe: Any)
         b.version_status = "unknown" if b.detected_version is None else b.version_status
         return []
     b.detected_version = probe.text
-    b.detected_facts = probe.facts
+    b.detected_facts = facts_of(probe, b.detected_facts)
     b.version_status = probe.status
     if probe.version is not None:  # [infra-S1] S1-17: the stored status follows the date too
         from netmon.infra.bindings import version as ver
