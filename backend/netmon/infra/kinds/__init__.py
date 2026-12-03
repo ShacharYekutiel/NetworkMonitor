@@ -5,7 +5,8 @@ deny-lists; architecture § IT.3.4).
 deny_checks, executor}` (+ the session factory). It is the single place a template validator asks
 "may this file use this kind, with these fields": `kind_refusal()` and `validate_query_fields()`.
 F0 ships `http_get` (R1) and `synthetic` (harness only); the protocol kinds arrive with their
-slices, each registered here, each importing its protocol package lazily inside its own module.
+slices, each registered here, each importing its protocol package lazily inside its own module
+([infra-S1] `vsphere`: pyVmomi only inside `netmon.infra.vsphere.client`).
 
 Pure: no import from the database layer or the runtime (tests/test_infra_import_rules.py)."""
 
@@ -15,7 +16,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from netmon.infra import denylist
-from netmon.infra.kinds import http_get, synthetic
+from netmon.infra.kinds import http_get, synthetic, vsphere
 from netmon.infra.kinds.base import KindFieldError, KindSpec, ValidatedFields
 
 FILE_SOURCES = ("shipped", "user", "community")
@@ -59,6 +60,21 @@ REGISTRY: dict[str, KindSpec] = {
         session_factory=synthetic.SyntheticSession,
         harness_only=True,
         grant_text=synthetic.grant_text,
+    ),
+    # [infra-S1] architecture § IT.6.2; pyVmomi is imported lazily (netmon.infra.vsphere.client)
+    "vsphere": KindSpec(
+        kind="vsphere",
+        source="vsphere",
+        safety_class="R1",
+        user_authorable="yes",
+        field_schema=vsphere.validate_fields,
+        deny_checks=(denylist.VSPHERE,),
+        executor=vsphere.execute,
+        session_factory=vsphere.VsphereKindSession,
+        describe=vsphere.describe,
+        grant_text=vsphere.grant_text,
+        installed=vsphere.installed,
+        field_info=vsphere.FIELD_INFO,
     ),
 }
 

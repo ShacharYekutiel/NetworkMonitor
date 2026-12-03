@@ -21,6 +21,7 @@ FORBIDDEN = ("netmon.db", "netmon.models", "sqlalchemy", "asyncpg", "netmon.runt
 RULED = sorted(
     [
         *(NETMON / "infra" / "kinds").glob("*.py"),
+        *(NETMON / "infra" / "vsphere").glob("*.py"),  # [infra-S1] collector code (IT.6.1)
         NETMON / "infra" / "collector" / "sessions.py",
         NETMON / "infra" / "collector" / "cache.py",  # [F0-03] pure: QueryResults only
         NETMON / "infra" / "collector" / "interface.py",
@@ -72,6 +73,7 @@ def test_rule_covers_files() -> None:
     existing = [p for p in RULED if p.exists()]
     assert NETMON / "infra" / "kinds" / "__init__.py" in existing
     assert NETMON / "infra" / "kinds" / "http_get.py" in existing
+    assert NETMON / "infra" / "vsphere" / "client.py" in existing  # [infra-S1]
 
 
 @pytest.mark.parametrize("path", [p for p in RULED if p.exists()], ids=lambda p: p.name)

@@ -39,12 +39,28 @@ _HTTP_ALLOWED = frozenset(h.casefold() for h in HTTP_ALLOWED_HEADERS)
 HTTP_CREDENTIAL_HEADERS = ("Authorization", "Cookie", "Proxy-Authorization")
 HTTP_CREDENTIAL_SUFFIXES = ("-key", "-token")
 
+# ------------------------------------------------------------------ vSphere property paths
+# [infra-S1] architecture § IT.6.2: guest variables and OVF properties can hold passwords,
+# annotations are free text. A denied path also denies every path below it.
+VSPHERE_PROPERTIES = (
+    "config.extraConfig",
+    "config.vAppConfig",
+    "vAppConfig",
+    "config.annotation",
+    "summary.config.annotation",
+)
+VSPHERE_DENIED_SUBSTRINGS = ("password", "secret", "key")  # in any path segment
+VSPHERE_ALLOWED_SEGMENTS = ("keyId",)
+_VSPHERE_DENIED = tuple(p.casefold() for p in VSPHERE_PROPERTIES)
+_VSPHERE_ALLOWED = frozenset(s.casefold() for s in VSPHERE_ALLOWED_SEGMENTS)
+
 # families a kind declares in its registry entry (`deny_checks`)
 WMI = "wmi_properties"
 LDAP = "ldap_attributes"
 HTTP_HEADERS = "http_headers"
 SQL = "sql_statement"
-FAMILIES = (WMI, LDAP, HTTP_HEADERS, SQL)
+VSPHERE = "vsphere_properties"  # [infra-S1]
+FAMILIES = (WMI, LDAP, HTTP_HEADERS, SQL, VSPHERE)
 
 
 def wmi_property_denied(name: str) -> bool:
@@ -70,6 +86,33 @@ def http_header_denied(name: str) -> bool:
     """Only the allow-listed request headers may be written in a template; credentials come from
     the connection profile."""
     return http_header_is_credential(name) or name.casefold() not in _HTTP_ALLOWED
+
+
+def vsphere_property_denied(path: str) -> bool:
+    """[infra-S1] A vSphere property path (`config.extraConfig`, `guest.net[].ipAddress`) is
+    denied when it is, or lies below, a listed path, or when one of its segments contains
+    `password`, `secret` or `key` (except the allow-listed `keyId`). Case-insensitive."""
+    p = path.replace("[]", "").casefold()
+    if any(p == d or p.startswith(d + ".") for d in _VSPHERE_DENIED):
+        return True
+    for seg in p.split("."):
+        if seg in _VSPHERE_ALLOWED:
+            continue
+        if any(s in seg for s in VSPHERE_DENIED_SUBSTRINGS):
+            return True
+    return False
+
+
+def vsphere_message(path: str) -> str:
+    return f"property {path} is on the deny-list"
+
+
+def vsphere_filter_properties(props: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S1] Run-time defence in depth: drop deny-listed property paths from what the
+    property collector returned (`{path: value}`), before anything is flattened into a row or
+    an attribute. A `vsphere` row's own keys are template field names, not property paths,
+    so `filter_row` does not apply to that family."""
+    return {k: v for k, v in props.items() if not vsphere_property_denied(k)}
 
 
 def wmi_message(name: str) -> str:

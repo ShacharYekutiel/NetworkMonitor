@@ -71,6 +71,15 @@ class KindSpec:
     # [IT-X8] what the target's administrator grants when a query of this kind is denied:
     # built-in en / he text from the query's fields (a query's own `grant` replaces it)
     grant_text: Callable[[Mapping[str, Any]], dict[str, str]] | None = None
+    # [infra-S1] whether the kind's protocol library is present (architecture § IT.6.1: a
+    # library imported lazily by its collector module); None = always (no optional library).
+    # Missing → `QueryKindInfo.installed: false` and the job fails `connect` / `not_installed`.
+    installed: Callable[[], bool] | None = None
+    # [infra-S1] `QueryKindInfo.fields` of `GET /api/infra/kinds`: {name, type, required, help}
+    field_info: tuple[Mapping[str, Any], ...] = ()
+
+    def is_installed(self) -> bool:
+        return True if self.installed is None else bool(self.installed())
 
     async def execute(self, session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return await self.executor(session, q, ctx)

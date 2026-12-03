@@ -27,6 +27,14 @@ _PIN_MISMATCH = "does not match the pinned certificate"
 _UNTRUSTED = ("certificate_verify_failed", "certificate verify failed", "is not trusted")
 _REFUSED = ("connection refused", "connectionrefused", "errno 111", "winerror 10061")
 
+# [infra-S1] architecture § IT.6.1: a collector whose library is missing from the installation
+VSPHERE_NOT_INSTALLED: L10n = {
+    "en": "Collector not installed: the vSphere library (pyvmomi) is missing from this "
+    "installation",
+    "he": "רכיב האיסוף אינו מותקן: ספריית vSphere (pyvmomi) חסרה בהתקנה הזאת",
+}
+NOT_INSTALLED_BY_SOURCE: dict[str, L10n] = {"vsphere": VSPHERE_NOT_INSTALLED}
+
 EVERYWHERE_EN = " (this credential is paused on every device)"
 EVERYWHERE_HE = " (פרטי ההתחברות האלה מושהים בכל ההתקנים)"
 
@@ -128,6 +136,15 @@ def collection_error(
         if cls == "refused" or "connecterror" in low or "connection attempts failed" in low:
             return {"en": "Could not connect to the device", "he": "לא ניתן היה להתחבר להתקן"}
         return None  # protocol: free text, the client shows `error`
+    if cls == "not_installed":  # [infra-S1]
+        known = NOT_INSTALLED_BY_SOURCE.get(source)
+        if known is not None:
+            return dict(known)
+        return {
+            "en": f"Collector not installed: the {en_label} library is missing from this "
+            "installation",
+            "he": f"רכיב האיסוף אינו מותקן: הספרייה של {he_label} חסרה בהתקנה הזאת",
+        }
     if cls == "access_denied":
         return {
             "en": "The device denied access with these credentials",

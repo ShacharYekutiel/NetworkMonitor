@@ -24,9 +24,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from netmon.infra import kinds
+from netmon.infra import kinds, texts
 from netmon.infra.collector.interface import (
     CollectError,
+    CollectFailure,
     CollectJob,
     CollectResult,
     CredentialHandle,
@@ -46,6 +47,11 @@ STATUS_ERROR_CLASS = {
     "unsupported_version": "not_present",
     "error": "protocol",
 }
+
+
+def _not_installed(spec: Any) -> str:
+    known = texts.NOT_INSTALLED_BY_SOURCE.get(spec.source)
+    return known["en"] if known else f"Collector not installed: kind {spec.kind}"
 
 
 def utc_iso(ts: float | None = None) -> str:
@@ -141,6 +147,15 @@ class SessionPool:
                 **kw,
             )
 
+        # [infra-S1] a kind whose library is missing from this installation (architecture
+        # § IT.6.1): "collector not installed", before anything else; never counts for back-off
+        missing = next((s for s in specs.values() if s is not None and not s.is_installed()), None)
+        if missing is not None:
+            return done(
+                "failed",
+                [],
+                error=CollectError("connect", "not_installed", _not_installed(missing)),
+            )
         if job.credential is None and source not in CREDENTIAL_OPTIONAL_SOURCES:
             return done(
                 "failed",
@@ -164,6 +179,8 @@ class SessionPool:
                 return done(
                     "failed", [], error=CollectError("connect", "timeout", "connect timed out")
                 )
+            except CollectFailure as exc:  # [infra-S1] a stated step / class (not_installed, …)
+                return done("failed", [], error=exc.collect_error())
             except Exception as exc:  # noqa: BLE001
                 return done(
                     "failed",

@@ -1,5 +1,6 @@
 """[infra-F0] F0-08 endpoints (api.md § [infra-F0] Endpoints): node credentials of the node-table
-kinds (`http_api`) on groups and devices, the collection state of a device and "retry now".
+kinds (`http_api`) on groups and devices, the collection state of a device and "retry now";
+the query-kind list (`GET /api/infra/kinds`, added with [infra-S1] S1-01).
 Every route answers `409 feature_disabled` while every infra area toggle is OFF, except F0-09's
 `GET /api/infra/load` (admin, available whatever the toggles)."""
 
@@ -345,6 +346,41 @@ async def retry(device_id: int, source: str, _: Admin, rt: RT, session: DB, ctx:
         coll.credentials_changed()
         coll.run_device_soon(device_id, source)
     return Response(status_code=202)
+
+
+# ---------------------------------------------------------------- query kinds
+@router.get("/api/infra/kinds")
+async def infra_kinds(_: Viewer, rt: RT) -> dict[str, Any]:
+    """api.md § [infra-F0] `GET /api/infra/kinds` → `{"items": QueryKindInfo[]}`. [infra-S1]
+    `installed: false` when a kind's library is missing (the `vsphere` kind without pyvmomi).
+    Harness-only kinds are listed only while the harness is loaded."""
+    require_infra(rt)
+    from netmon.infra import kinds
+    from netmon.infra.kinds import synthetic
+
+    items = []
+    for spec in kinds.REGISTRY.values():
+        if spec.harness_only and not synthetic.harness_enabled():
+            continue
+        items.append(
+            {
+                "kind": spec.kind,
+                "source": spec.source,
+                "safety_class": spec.safety_class,
+                "user_authorable": spec.user_authorable,
+                "installed": spec.is_installed(),
+                "fields": [
+                    {
+                        "name": f["name"],
+                        "type": f["type"],
+                        "required": bool(f["required"]),
+                        "help": dict(f["help"]),
+                    }
+                    for f in spec.field_info
+                ],
+            }
+        )
+    return {"items": items}
 
 
 # ---------------------------------------------------------------- F0-09 monitoring load

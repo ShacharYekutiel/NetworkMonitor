@@ -619,7 +619,7 @@ def test_registry_entries() -> None:
     assert h.deny_checks == (denylist.HTTP_HEADERS,)
     s = kinds.REGISTRY["synthetic"]
     assert s.harness_only and s.safety_class == "R1"
-    assert set(kinds.SOURCES) == {"http", "synthetic"}
+    assert set(kinds.SOURCES) == {"http", "synthetic", "vsphere"}  # [infra-S1] vsphere
     for spec in kinds.REGISTRY.values():
         assert spec.safety_class in ("R1", "R2", "X")
         assert spec.user_authorable in ("yes", "switch", "reference_only")

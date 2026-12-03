@@ -159,6 +159,121 @@ class CollectError:
         return cls(step=str(d["step"]), cls=str(d["cls"]), message=str(d["message"]))
 
 
+class CollectFailure(Exception):  # noqa: N818 - a contract name, not an error of the code
+    """[infra-S1] Raised by a session's `open()` (or an executor) to fail the whole job with a
+    stated step and class instead of the generic `connect` / `refused`: e.g. the vSphere
+    collector's `NotInstalled` (`connect` / `not_installed`). The message is already sanitised
+    (no secret, no address beyond what the user configured)."""
+
+    step: str = "connect"
+    error_class: str = "internal"
+
+    def __init__(self, message: str, *, step: str | None = None, cls: str | None = None) -> None:
+        super().__init__(message)
+        if step is not None:
+            self.step = step
+        if cls is not None:
+            self.error_class = cls
+
+    def collect_error(self) -> CollectError:
+        return CollectError(self.step, self.error_class, clip_message(str(self)) or "")
+
+
+# ------------------------------------------------------------------ [infra-S1] inventory delta
+POWEROFF_SOURCES: tuple[str, ...] = ("user", "guest", "unknown")
+
+
+@dataclass(frozen=True)
+class InventoryObject:
+    """One managed object of a vSphere inventory as the collector sees it (data-model
+    § `infra_objects`): `attributes` are the flattened attributes of its type
+    (`netmon.infra.vsphere.attrs.ATTRIBUTES`)."""
+
+    ref: str
+    type: str  # "vm" | "host" | "cluster" | "datastore" | "datacenter" | "folder" | "resource_pool"
+    name: str
+    parent_ref: str | None = None
+    uuid: str | None = None
+    attributes: dict[str, Cell] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> InventoryObject:
+        return cls(
+            ref=str(d["ref"]),
+            type=str(d["type"]),
+            name=str(d["name"]),
+            parent_ref=d.get("parent_ref"),
+            uuid=d.get("uuid"),
+            attributes=dict(d.get("attributes") or {}),
+        )
+
+
+@dataclass(frozen=True)
+class InventoryChange:
+    """The attributes of one object that changed since the previous delta (only those);
+    `name` / `parent_ref` are set only when they changed (None = unchanged)."""
+
+    ref: str
+    attrs: dict[str, Cell] = field(default_factory=dict)
+    name: str | None = None
+    parent_ref: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> InventoryChange:
+        return cls(
+            ref=str(d["ref"]),
+            attrs=dict(d.get("attrs") or {}),
+            name=d.get("name"),
+            parent_ref=d.get("parent_ref"),
+        )
+
+
+@dataclass(frozen=True)
+class PowerOff:
+    """How an `on → off` change of a VM was classified by the collector (data-model
+    § Unexpected power-off): `user` (a task / event with a user name), `guest` (a clean guest
+    shutdown), `unknown`. Maintenance is decided on the database side."""
+
+    source: str
+    user: str | None = None
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> PowerOff:
+        source = str(d["source"])
+        if source not in POWEROFF_SOURCES:
+            raise ValueError(f"unknown power-off source: {source}")
+        return cls(source=source, user=d.get("user"))
+
+
+@dataclass(frozen=True)
+class InventoryDelta:
+    """[infra-S1] architecture § IT.6.4: what changed in a vCenter's inventory since the
+    previous collection. `full: true` (after a (re)connect, `InvalidCollectorVersion`, a filter
+    rebuild or the daily re-sync) = `added` holds every object and the writer reconciles it
+    against the stored rows (flood guard); otherwise `added` / `changed` / `removed` are
+    increments. `counts` = objects per type in the mirror after the delta."""
+
+    full: bool
+    added: list[InventoryObject] = field(default_factory=list)
+    changed: list[InventoryChange] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    poweroff: dict[str, PowerOff] = field(default_factory=dict)
+    counts: dict[str, int] = field(default_factory=dict)
+    tags_available: bool | None = None  # None: tags not read in this collection
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> InventoryDelta:
+        return cls(
+            full=bool(d["full"]),
+            added=[InventoryObject.from_dict(o) for o in d.get("added") or []],
+            changed=[InventoryChange.from_dict(c) for c in d.get("changed") or []],
+            removed=[str(r) for r in d.get("removed") or []],
+            poweroff={str(k): PowerOff.from_dict(v) for k, v in (d.get("poweroff") or {}).items()},
+            counts={str(k): int(v) for k, v in (d.get("counts") or {}).items()},
+            tags_available=d.get("tags_available"),
+        )
+
+
 @dataclass(frozen=True)
 class CollectResult:
     job_id: str
@@ -171,6 +286,8 @@ class CollectResult:
     auth_failed: bool = False
     results: list[QueryResult] = field(default_factory=list)
     facts: dict[str, Any] | None = None
+    # [infra-S1] the vSphere inventory delta of this collection (None for every other source)
+    inventory: InventoryDelta | None = None
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> CollectResult:
@@ -189,6 +306,7 @@ class CollectResult:
             auth_failed=bool(d.get("auth_failed", False)),
             results=[QueryResult.from_dict(r) for r in d.get("results") or []],
             facts=d.get("facts"),
+            inventory=InventoryDelta.from_dict(inv) if (inv := d.get("inventory")) else None,
         )
 
 

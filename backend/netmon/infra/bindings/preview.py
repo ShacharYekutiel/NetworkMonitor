@@ -23,6 +23,7 @@ from typing import Any
 from netmon.infra import kinds
 from netmon.infra.bindings import resolve, version
 from netmon.infra.collector.interface import (
+    CollectFailure,
     CredentialHandle,
     DeviceRef,
     ExecCtx,
@@ -89,6 +90,14 @@ class Runner:
                 q.binding_id,
                 "timeout",
                 message=f"timed out after {timeout_s:g} s",
+                duration_ms=int((time.perf_counter() - started) * 1000),
+            )
+        except CollectFailure as exc:  # [infra-S1] e.g. "Collector not installed: …" as it is
+            return QueryResult(
+                q.query_id,
+                q.binding_id,
+                "error",
+                message=clip_message(str(exc)),
                 duration_ms=int((time.perf_counter() - started) * 1000),
             )
         except Exception as exc:  # noqa: BLE001 - a query never fails the preview
