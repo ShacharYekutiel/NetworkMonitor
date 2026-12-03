@@ -13,6 +13,8 @@ export function mkOp(id: number, kind: OperationKind, extra: Partial<Operation> 
     counters: {},
     failures_total: 0,
     failures_stored: 0,
+    results_total: 0,
+    results_stored: 0,
     error_code: null,
     error: null,
     result: null,
