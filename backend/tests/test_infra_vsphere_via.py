@@ -128,8 +128,8 @@ async def test_via_binding_sees_only_its_host(
         for v in via:
             rows = await _q(
                 rt,
-                "SELECT s.status, s.status_message AS message FROM sensors s WHERE s.device_id = :d "
-                "AND s.config->>'sensor' = 'state'",
+                "SELECT s.status, s.status_message AS message FROM sensors s "
+                "WHERE s.device_id = :d AND s.config->>'sensor' = 'state'",
                 d=v["device_id"],
             )
             assert rows and rows[0]["status"] == "up", (v, rows)
