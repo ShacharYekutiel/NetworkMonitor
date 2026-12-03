@@ -4,12 +4,16 @@
 
 - **Coalescing.** A frame type in `COALESCE_KEYS` carries the full latest state of one entity.
   While a frame of the same type and entity is still waiting in the outbox, the new one
-  replaces it in place (latest wins; the frame keeps the earlier position, so the order across
-  different entities is kept). Every other frame (events, replies, log batches, ...) is queued
-  as it comes.
+  replaces it (latest wins). It takes the earlier frame's place only when no other kind of
+  frame (an event, a reply, ...) was queued after that one; otherwise the earlier frame is
+  removed and the new one queued at the end, so a newer state never overtakes an event that
+  was sent before it (an acknowledge, a status-change event carrying a severity): every state
+  frame arrives between the same two events it was sent between. Every other frame (events,
+  replies, log batches, ...) is queued as it comes.
 - **Overflow.** When a frame does not fit (`ws_queue_max_frames` waiting), the socket is not
-  closed: the waiting state frames are dropped, and if the events left would still fill the
-  outbox they are dropped too; one `resync` frame tells the client to refetch everything it
+  closed: the waiting state frames are dropped, and if the events left would still fill more
+  than half the outbox they are dropped too (so overflows are at least half an outbox apart and
+  their cost stays O(1) per frame); one `resync` frame tells the client to refetch everything it
   shows. Nothing is dropped without a `resync` behind it, and the outbox never holds more than
   `ws_queue_max_frames` frames plus that one `resync`.
 - **Stuck consumer.** A send that makes no progress for `ws_send_timeout_s` closes the socket
@@ -103,10 +107,11 @@ def _merge(old: Frame, new: Frame) -> Frame:
 
 
 class _Slot:
-    __slots__ = ("frame",)
+    __slots__ = ("frame", "seq")
 
-    def __init__(self, frame: Frame | None) -> None:
+    def __init__(self, frame: Frame | None, seq: int = 0) -> None:
         self.frame = frame  # None = stop the sender
+        self.seq = seq  # order in which the slot was queued on its socket
 
 
 class _Client:
@@ -127,6 +132,8 @@ class _Client:
         self.index: dict[tuple[str, Any], _Slot] = {}  # waiting coalescable frames
         self.resync_queued = False
         self._resync_dropped = 0
+        self._seq = 0  # slots queued so far
+        self._event_seq = 0  # seq of the last non-coalescable slot queued
         self.task: asyncio.Task[None] | None = None
         self.topics: set[str] = set()  # [2b-3] live views (syslog, trap); per socket
         self.closed = False
@@ -148,15 +155,28 @@ class _Client:
         if frame.key is not None:
             slot = self.index.get(frame.key)
             if slot is not None and slot.frame is not None:
-                slot.frame = _merge(slot.frame, frame)
-                return
+                merged = _merge(slot.frame, frame)
+                if slot.seq > self._event_seq:  # only state frames after it: same place
+                    slot.frame = merged
+                    return
+                # an event waits behind it: the newer state must not overtake that event,
+                # so it moves to the end (O(n) for n waiting, n <= ws_queue_max_frames)
+                self.outbox.remove(slot)
+                del self.index[frame.key]
+                frame = merged
         if len(self.outbox) >= self.queue_max:
             self._overflow()
-        slot = _Slot(frame)
+        self._append(frame)
+        self._wake.set()
+
+    def _append(self, frame: Frame) -> None:
+        self._seq += 1
+        slot = _Slot(frame, self._seq)
         self.outbox.append(slot)
         if frame.key is not None:
             self.index[frame.key] = slot
-        self._wake.set()
+        else:
+            self._event_seq = self._seq
 
     def _overflow(self) -> None:
         """Make room: drop the waiting state frames (and, if that is not enough, the waiting
@@ -168,8 +188,11 @@ class _Client:
             for s in self.outbox
             if s.frame is not None and s.frame.key is None and s.frame.type != RESYNC
         )
-        if len(kept) >= limit - 1:
-            kept.clear()  # only events left and still full: the refetch covers them as well
+        if len(kept) > limit // 2:
+            # mostly events left: the refetch covers them as well. Keeping more than half an
+            # outbox would make the next overflow come after a few frames, each one scanning
+            # the whole outbox again (a stalled socket would block the event loop)
+            kept.clear()
         dropped = before - len(kept) - (1 if self.resync_queued else 0)
         self.outbox = kept
         self.index.clear()
@@ -177,9 +200,7 @@ class _Client:
             self.resyncs += 1
             self._resync_dropped = 0
         self._resync_dropped += dropped  # since the last resync that was sent
-        self.outbox.append(
-            _Slot(Frame(RESYNC, {"reason": "overflow", "dropped": self._resync_dropped}))
-        )
+        self._append(Frame(RESYNC, {"reason": "overflow", "dropped": self._resync_dropped}))
         self.resync_queued = True
         self.dropped += dropped
         now = time.monotonic()

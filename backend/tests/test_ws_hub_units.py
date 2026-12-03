@@ -100,7 +100,8 @@ async def test_coalescing_keeps_latest_and_order() -> None:
     hub = Hub()
     ws = FakeWS()
     hub.register(ws)
-    # A1 B1 E1 A2 C1 B2 E2 A3 -> A3 B2 E1 C1 E2 (positions of the first frame of each entity)
+    # A1 B1 E1 A2 C1 B2 E2 A3 -> E1 C1 B2 E2 A3: an event queued after a waiting state frame
+    # sends the newer state of that entity to the end, so no state crosses an event
     hub.broadcast("sensor.update", upd(1, "down"))
     hub.broadcast("device.status", {"id": 9, "status": "down", "status_counts": {}})
     hub.broadcast("event.created", ev(100))
@@ -112,12 +113,93 @@ async def test_coalescing_keeps_latest_and_order() -> None:
     await drained(hub)
     got = [(m["type"], m["data"]["id"], m["data"].get("status")) for m in ws.sent]
     assert got == [
-        ("sensor.update", 1, "up"),
-        ("device.status", 9, "up"),
         ("event.created", 100, None),
         ("sensor.update", 2, "up"),
+        ("device.status", 9, "up"),
         ("event.created", 101, None),
+        ("sensor.update", 1, "up"),
     ]
+
+
+async def test_coalescing_in_place_while_only_state_frames_follow() -> None:
+    hub = Hub()
+    ws = FakeWS()
+    hub.register(ws)
+    # A1 B1 A2 C1 B2 A3 (no event in between) -> A3 B2 C1: no frame moves, nothing overtakes
+    hub.broadcast("sensor.update", upd(1, "down"))
+    hub.broadcast("sensor.update", upd(2, "down"))
+    hub.broadcast("sensor.update", upd(1, "warning"))
+    hub.broadcast("sensor.update", upd(3, "down"))
+    hub.broadcast("sensor.update", upd(2, "up"))
+    hub.broadcast("sensor.update", upd(1, "up"))
+    await drained(hub)
+    assert [(m["data"]["id"], m["data"]["status"]) for m in ws.sent] == [
+        (1, "up"),
+        (2, "up"),
+        (3, "down"),
+    ]
+
+
+async def test_newer_state_never_overtakes_an_earlier_event() -> None:
+    """Review fix: an in-place coalesced frame used to jump ahead of events queued after the
+    first frame of its entity. `sensor.update` (down) -> `sensor.ack` -> `sensor.update` (up, the
+    status change cleared the acknowledgement) arrived as update(up) then ack: the client showed
+    an up sensor as acknowledged. Same with `sensor.severity` against `event.created`, whose
+    handler also writes the sensor's severity."""
+    hub = Hub()
+    ws = FakeWS()
+    hub.register(ws)
+    hub.broadcast("sensor.update", {**upd(1, "down", changed=True), "acknowledged": False})
+    hub.broadcast("sensor.ack", {"id": 1, "acknowledgement": {"by": "op"}})
+    hub.broadcast("sensor.update", {**upd(1, "up", changed=True), "acknowledged": False})
+    hub.broadcast("sensor.severity", {"id": 1, "device_id": 1, "severity": "high"})
+    hub.broadcast("event.created", {**ev(5), "sensor_id": 1, "severity": "low"})
+    hub.broadcast("sensor.severity", {"id": 1, "device_id": 1, "severity": None})
+    await drained(hub)
+    got = [(m["type"], m["data"].get("status"), m["data"].get("severity")) for m in ws.sent]
+    assert got == [
+        ("sensor.ack", None, None),
+        ("sensor.update", "up", None),
+        ("event.created", None, "low"),
+        ("sensor.severity", None, None),
+    ]
+    # whatever the mix: events all arrive in order, and no state frame crosses an event (a
+    # state frame arrives between the same two events it was sent between)
+    rnd = random.Random(11)
+    hub2 = Hub()
+    ws2 = FakeWS()
+    hub2.register(ws2)
+    sent: list[tuple[str, int, int]] = []
+    for n in range(3000):
+        if rnd.random() < 0.3:
+            t, ident = "event.created", n
+        else:
+            t, ident = rnd.choice(["sensor.update", "sensor.severity"]), rnd.randint(0, 40)
+        sent.append((t, ident, n))
+        hub2.broadcast(t, {"id": ident, "n": n, "status": "down", "channels": []})
+        if rnd.random() < 0.01:
+            await drained(hub2)
+    await drained(hub2)
+    assert "resync" not in ws2.types()
+    got_n = [m["data"]["n"] for m in ws2.sent]
+    received = set(got_n)
+    ev_n = [n for t, _i, n in sent if t == "event.created"]
+    assert [m["data"]["n"] for m in ws2.sent if m["type"] == "event.created"] == ev_n
+    import bisect
+
+    events_before_sent = {n: bisect.bisect_left(ev_n, n) for _t, _i, n in sent}
+    seen_events = 0
+    for m in ws2.sent:
+        if m["type"] == "event.created":
+            seen_events += 1
+        else:
+            assert events_before_sent[m["data"]["n"]] == seen_events
+    for t, ident, n in sent:
+        if t == "event.created":
+            assert n in received
+        else:  # a state frame is left out only when a later one of the same entity arrived
+            later = [x for tt, i, x in sent if tt == t and i == ident and x > n]
+            assert n in received or any(x in received for x in later)
 
 
 async def test_many_updates_of_few_sensors_never_resync() -> None:
@@ -299,3 +381,30 @@ async def test_resync_counts_every_frame_dropped_since_the_last_one() -> None:
     assert len(resyncs) == 1 and c.resyncs == 1
     delivered = [m for m in ws.sent if m["type"] == "sensor.update"]
     assert resyncs[0]["data"]["dropped"] == 1000 - len(delivered) == c.dropped
+
+
+async def test_overflow_cost_stays_linear_on_a_stalled_socket() -> None:
+    """Review fix: with almost a full outbox of events kept after an overflow, every following
+    state frame overflowed again and rescanned the whole outbox (5 000 state frames to 20
+    stalled sockets took 4.5 s of event loop). Overflows are now at least half an outbox apart."""
+    hub = Hub()
+    ws = FakeWS(block=True)
+    c = hub.register(ws)
+    await asyncio.sleep(0)
+    calls = 0
+    real = c._overflow  # noqa: SLF001
+
+    def counting() -> None:
+        nonlocal calls
+        calls += 1
+        real()
+
+    c._overflow = counting  # type: ignore[method-assign]  # noqa: SLF001
+    for i in range(hub.queue_max - 2):
+        hub.broadcast("event.created", ev(i))
+    for i in range(5000):
+        hub.broadcast("sensor.update", upd(10_000 + i))
+        assert c.waiting <= hub.queue_max + 1
+    assert calls <= 5000 // (hub.queue_max // 2) + 2
+    assert c.resyncs == 1
+    await hub.unregister(c)

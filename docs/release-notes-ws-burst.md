@@ -25,4 +25,6 @@ may wait for one screen before it is told to catch up) and `ws_send_timeout_s` (
 may stop reading before it is disconnected).
 
 **Compatibility.** An older browser tab still open during the upgrade keeps working; it simply ignores the new
-"catch up" message, and its next reconnect reloads its data. Wall screens in kiosk mode are not affected.
+"catch up" message. After a very large outage such a tab can show some out-of-date states until it reconnects
+or is reloaded (before, it was disconnected and reloaded the tree and dashboard), so reload open tabs after the
+upgrade. Wall screens in kiosk mode are not affected.

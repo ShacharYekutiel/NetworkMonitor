@@ -611,8 +611,11 @@ broadcast in one event-loop tick cannot drain, so a dependency cascade of more t
 `sensor.update` and one `event.created` each) closed every open screen.
 
 - **Coalescing.** These frame types carry the whole latest state of one entity; while a frame of the same type
-  and entity still waits in the outbox, a new one **replaces it in place** (latest wins; the frame keeps the
-  position of the first one, so the order across different entities is kept):
+  and entity still waits in the outbox, a new one **replaces it** (latest wins). It takes the waiting frame's
+  place when only state frames were queued after that one; when any other frame (an event, a reply) was queued
+  after it, the waiting frame is removed and the new one queued at the end. So a newer state never overtakes an
+  event sent before it (`sensor.ack`, `event.created` with its severity): every state frame arrives between the
+  same two events it was sent between:
 
   | type | entity key | why it may be coalesced |
   |---|---|---|
@@ -630,8 +633,9 @@ broadcast in one event-loop tick cannot drain, so a dependency cascade of more t
   log frames, `assistant.*`, `notification_log.created`, the replies (`hello`, `pong`, `subscribed`) and the rest.
 - **Bound.** At most `ws_queue_max_frames` (setting, default 1 000) frames wait per socket. When one more does
   not fit, the socket is **not** closed: the waiting coalescable frames are dropped; if the events left would
-  still fill the outbox they are dropped as well; then one `resync` frame is queued behind what is kept, and the
-  new frame after it. A socket never has more than one `resync` waiting, and never more than
+  still fill more than half the outbox they are dropped as well (so overflows are at least half an outbox apart
+  and never rescan a full outbox frame after frame); then one `resync` frame is queued behind what is kept, and
+  the new frame after it. A socket never has more than one `resync` waiting, and never more than
   `ws_queue_max_frames` + 1 frames. Nothing is dropped without a `resync` arriving after it.
 - **`resync` on the client:** refetch every live query it shows (not one-off probes, previews or searches the user
   ran), mark the view as catching up ("Catching up…" next to the connection state) until the refetch is done. A
