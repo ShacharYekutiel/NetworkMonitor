@@ -553,10 +553,11 @@ jobs:
           npx playwright install --with-deps chromium
 
       # The runner user is not root: the discovery lab (tests/sim/lab.sh) binds a fingerprint
-      # host on 127.0.0.41:80, and ping sensors use unprivileged ICMP sockets.
+      # hosts on 127.0.0.41-67 with well-known ports (22, 80, 443, ...), and ping sensors use
+      # unprivileged ICMP sockets.
       - name: Lab prerequisites (low ports, unprivileged ICMP)
         run: |
-          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0
           sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 
       - name: E2E infra specs (run.sh)
