@@ -80,7 +80,7 @@ path beyond one server) and § 5.6 (server-side WebSocket subscription).
 - **what counts as vendor support (owner, 2026-12-03, S1 decision 6):** every phase in which the vendor still
   supports the version — general / mainstream, extended, technical guidance, limited support — counts, not only
   general support. Paid extended security updates (ESU) and self-service-only phases are **not** counted for now:
-  that is the architect's reading, open for the owner (data-model § [infra-S1] Support phases). Each template records
+  **S1 decision 7 (owner, 2026-12-03):** neither counts — such versions are marked best effort and keep working (data-model § [infra-S1] Support phases). Each template records
   the support phases of every version range with their end dates, so a version leaves "supported" on its date with no
   code change;
 - versions **past vendor support keep working best-effort** and are marked "out of vendor support — best effort";
@@ -1154,7 +1154,7 @@ not be read; the secondary source endoflife.date (read 2026-12-02) lists end dat
 9.13.1 → 2026-06-30, 9.14.1 → 2027-01-31, 9.15.1 → 2027-07-31, 9.16.1 → 2028-02-26, 9.17.1 → 2028-09-30,
 9.18.1 → 2029-01-31, 9.19.1 → 2029-07-31 — which support stage "end" means there (end of limited support, or of
 self-service support) is not stated. **After S1 decision 6:** limited support counts as vendor support, self-service
-(documentation only) is the architect's reading "not counted", open for the owner; if these dates are the end of
+(documentation only) is **not counted** (S1 decision 7, owner, 2026-12-03); if these dates are the end of
 limited support nothing changes below, if they are the end of self-service support the limited-support ends (earlier)
 apply and more releases are best effort — F0-14 settles it. So, provisionally, **9.14.1 onward** are treated as supported and older 9.x
 REST releases as best effort; **unverified at the vendor** (task F0-14, architecture § IT.4.3). Variants where endpoints or
@@ -1199,7 +1199,7 @@ General support, never a specific version (rule b). TDS with `python-tds` (pytds
 (mainstream until 2028-01-11, extended until **2033-01-11**), 2025 (released **2025-11-18**, mainstream until
 2031-01-06, extended until **2036-01-06**); **2016** reached the end of extended support on **2026-07-14** (paid
 Extended Security Updates run until 2029-07-17; ESU is not counted as vendor support for rule (b) — **re-flagged after
-S1 decision 6** as open for the owner: technical guidance counts, paid ESU is the architect's reading "not counted") and is
+S1 decision 6**: technical guidance counts; paid ESU **not counted** — S1 decision 7, owner, 2026-12-03) and is
 best-effort-marked but keeps its variants; 2012 / 2014 best effort. its major version number 17 is recollection (**unverified**). The version probe is
 `SERVERPROPERTY('ProductVersion')`, `'Edition'`, `'EngineEdition'`, `'IsClustered'`, `'IsHadrEnabled'`,
 `'InstanceName'`.

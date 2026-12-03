@@ -7834,8 +7834,8 @@ best_effort_below: "7.0"
   (`support phases must end in time order`); a map entry needs `coverage_date` (as today). Unknown keys → `unknown key`.
 - **Which phases count as vendor support** (code constant `netmon.infra.bindings.version.COUNTED_PHASES`): `general`,
   `mainstream`, `extended`, `technical_guidance`, `limited` — per S1 decision 6. **Not counted:** `paid_esu` (paid
-  extended security updates) and `self_service` (documentation / knowledge base only, no vendor engineer) — **both
-  are architect's readings pending the owner** (lead's list, 2026-12-03); counting them later is a one-line change of
+  extended security updates) and `self_service` (documentation / knowledge base only, no vendor engineer) — **S1
+  decision 7 (owner, 2026-12-03)**: neither counts (the versions are marked best effort and keep working); counting them later is a one-line change of
   the constant, no file change. `support_ends` (derived) = the `ends` of the last **counted** phase (null = open).
 - Shipped files: every range of a shipped template **should** carry phases when the vendor publishes dates (the
   `test_template_coverage.py` warning of IT.3.13 also lists ranges without phases).
