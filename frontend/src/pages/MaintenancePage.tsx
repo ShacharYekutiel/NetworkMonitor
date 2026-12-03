@@ -33,6 +33,7 @@ import {
 } from '../components/ui';
 import { useAuth } from '../hooks/auth';
 import {
+  FollowWindowReason,
   FollowWindowTag,
   isInfraFollowWindow,
   useFollowDeleteTexts,
@@ -288,6 +289,7 @@ function WindowRow({
           <span className="text-[13.5px] text-ink-muted">
             <ScopeText w={w} /> · <bdi>{schedule(w)}</bdi>
           </span>
+          {follow && <FollowWindowReason />}
           {/* a one-time window's schedule already is its occurrence; weekly ones show the next */}
           {(w.kind === 'weekly' || !w.occurrence_start || w.comment) && (
             <span className="text-[13px] text-ink-muted">
@@ -364,6 +366,7 @@ function WindowRow({
       </div>
       {open && (
         <div className="px-5 pb-4 ps-[44px]">
+          {follow && <FollowWindowReason testId="mw-infra-follow-reason-detail" />}
           <div className="mb-1.5 text-[12.5px] font-medium text-ink-muted">
             {t('maintenance.occurrences')}
           </div>

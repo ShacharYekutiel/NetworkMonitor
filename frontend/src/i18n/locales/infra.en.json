@@ -1393,7 +1393,8 @@
       "label": "Opened by VMware maintenance follow",
       "noEdit": "Opened automatically while the host is in maintenance mode: it cannot be edited.",
       "deleteTitle": "End this maintenance window early",
-      "deleteBody": "The window “{{name}}” ends now. It will not be opened again for this maintenance period of the host; the next time the host enters maintenance mode, a new window is opened."
+      "deleteBody": "The window “{{name}}” ends now. It will not be opened again for this maintenance period of the host; the next time the host enters maintenance mode, a new window is opened.",
+      "reason": "Controlled by VMware maintenance follow; ends when the host leaves maintenance mode."
     },
     "support": {
       "phase": {

@@ -18,6 +18,16 @@ export function FollowWindowTag({ className }: { className?: string }) {
   );
 }
 
+/** The reason line under a follow window (list row and its expanded detail). */
+export function FollowWindowReason({ testId = 'mw-infra-follow-reason' }: { testId?: string }) {
+  const ti = useInfraT();
+  return (
+    <span className="block text-[13px] text-ink-muted" data-testid={testId}>
+      {ti('s1.mw.reason')}
+    </span>
+  );
+}
+
 /** Title and message of the delete confirmation of a follow window. */
 export function useFollowDeleteTexts(): (name: string) => { title: string; message: string } {
   const ti = useInfraT();

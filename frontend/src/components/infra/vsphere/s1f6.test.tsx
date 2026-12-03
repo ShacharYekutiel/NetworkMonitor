@@ -236,6 +236,15 @@ describe('[infra-S1] S1-F6 follow maintenance windows', () => {
     expect(within(normalRow).getByRole('switch')).toBeInTheDocument();
     expect(within(followRow).queryByRole('button', { name: 'Edit' })).toBeNull();
     expect(within(followRow).queryByRole('switch')).toBeNull();
+    // the reason line (network lead): in the row, and in its expanded detail
+    expect(within(followRow).getByTestId('mw-infra-follow-reason')).toHaveTextContent(
+      'Controlled by VMware maintenance follow; ends when the host leaves maintenance mode.',
+    );
+    expect(within(normalRow).queryByTestId('mw-infra-follow-reason')).toBeNull();
+    fireEvent.click(within(followRow).getByRole('button', { name: 'Upcoming occurrences' }));
+    expect(
+      await within(followRow).findByTestId('mw-infra-follow-reason-detail'),
+    ).toBeInTheDocument();
     fireEvent.click(within(followRow).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('End this maintenance window early')).toBeInTheDocument();
     expect(
@@ -255,6 +264,9 @@ describe('[infra-S1] S1-F6 follow maintenance windows', () => {
     page('he');
     expect(await screen.findByTestId('mw-infra-follow')).toHaveTextContent(
       'נפתח על ידי מעקב התחזוקה של VMware',
+    );
+    expect(screen.getByTestId('mw-infra-follow-reason')).toHaveTextContent(
+      'בשליטת מעקב התחזוקה של VMware; מסתיים כשהשרת המארח יוצא ממצב תחזוקה.',
     );
   });
 
