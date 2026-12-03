@@ -114,6 +114,72 @@ npm run lint && npm test -- --run && npm run build      # build → frontend/dis
 - `tests/integration`: pytest against a running instance (`BASE_URL`, `DATABASE_URL`).
 - `tests/sim`: snmpsim recordings (`.snmprec`) and helper targets (HTTP, TCP, DNS).
 
+### CI: what runs when (GitHub Actions)
+Owner decision 2026-12-03: the full suites run in GitHub Actions, developer machines as little as possible.
+Locally run only the targeted tests of what you changed (one pytest file or `-k`, one spec or one E2E shard,
+`npm test -- <file>`); push the branch and let Actions run everything. CI deploys nothing.
+
+| Workflow | Runs on | Wall time | Artifacts |
+|---|---|---|---|
+| `ci.yml` "CI": `backend (timescaledb)`, `backend (postgres)` (ruff + pytest), `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | ~19-25 min (`backend (timescaledb)` ~19-25 min, `backend (postgres)` ~15, `docker` ~6, `frontend` ~2, `scripts` <1) | `frontend-dist` (7 days) |
+| `e2e.yml` "E2E": network Playwright suite in 6 shards (below) | same as CI, except pushes that change only `docs/**` or top-level `*.md` | ~20 min (SPA build <1 min, shards 9-19 min; shard 5 is the longest) | `e2e-spa` (1 day); `e2e-network-shard-N` on failure (5 days) |
+| `production.yml` "Production config": `validate` and the db-image jobs | every pull request (all, incl. same-repo: `validate` is required); pushes to `main` touching `deploy/production/**` | ~2 min | none |
+| `image.yml` "Image": publishes `ghcr.io/...:<branch>`, `:sha-*` (no tests) | pushes to `main`, `phase*`, `release-*` | ~3 min | GHCR image |
+| `release.yml` "Release" | `v*` tags | | GitHub release, GHCR image, deploy PR |
+| CodeQL (repository default setup, shown as "PR #N") | pull requests (GitHub setting, not a workflow file) | ~2 min | code scanning alerts |
+
+- Results: the commit's checks on GitHub (`gh api repos/{owner}/{repo}/commits/{sha}/check-runs`) or the
+  Actions tab; artifacts under the run's "Artifacts" (`gh api repos/{owner}/{repo}/actions/runs/{id}/artifacts`).
+- Tags do not run CI/E2E (`branches: ["**"]` matches no tag); `release.yml` handles `v*` tags. Branch deletions run
+  nothing.
+- A pull request from a branch of this repository does not run CI/E2E a second time: the push run of its head
+  commit carries the checks (check runs attach to the commit SHA) and satisfies the `main` ruleset's required
+  checks (`backend (timescaledb)`, `backend (postgres)`, `frontend`, `docker`, `scripts` from ci.yml and
+  `validate` from production.yml, bound to the GitHub Actions app, not to an event). The `pull_request` event still
+  starts the workflow, but its jobs are skipped (a "CI"/"E2E" run with conclusion `skipped` on the PR). Pull
+  requests from forks run CI/E2E normally.
+- Names of skipped jobs: GitHub does not evaluate the name of a job skipped by its `if:`; the check shows the name
+  as written. On a same-repo PR the skipped ci.yml checks read `backend (${{ matrix.db.name }})`,
+  `frontend${{ matrix.same-repo-pr }}`, `docker${{ matrix.same-repo-pr }}` and `scripts${{ matrix.same-repo-pr }}`:
+  never a required check's name, so a skipped job never stands in for a failed required check of the push run.
+  That is why every ci.yml job with a required check's name keeps an expression in its name (`frontend`, `docker`
+  and `scripts` have a one-entry matrix `same-repo-pr`: `''` when the job runs, so the check is exactly `frontend` /
+  `docker` / `scripts`, and `" (same-repo PR)"` on a same-repo PR in case GitHub ever evaluated the name there).
+  Never give such a job a plain or constant-only name.
+- Concurrency: one run per workflow and branch; a newer push cancels the older run of the same branch. Runs on
+  `main` are never cancelled (each has its own group).
+- ci.yml has no path filter on purpose: its jobs are required checks, and a required check that does not run
+  on the head commit (e.g. a docs-only push) blocks the merge. E2E is not required, so it skips docs-only pushes.
+
+### E2E in CI
+- Workflow `.github/workflows/e2e.yml` ("E2E"; triggers as CI: pushes to any branch, pull requests from forks,
+  `workflow_dispatch`; not for docs-only pushes). It runs every numbered spec of `tests/e2e/specs` (the network line; the
+  infrastructure line's `i*` specs have their own job) in 6 parallel shards, ~20 minutes wall time instead of
+  ~90 minutes in one local run. Not a required check.
+- Job `e2e-spa` checks the shard plan and builds the SPA once (artifact `e2e-spa`). Each shard job
+  `e2e network (shard N/6)` gets that SPA in `backend/netmon/static` and runs one `tests/e2e/run.sh` process
+  (`SKIP_BUILD=1`, `--trace off`) on its own `ubuntu-latest` runner: TimescaleDB service
+  (`timescale/timescaledb:latest-pg16`, `PG_ADMIN_URL`), Python 3.14 with `.[dev,kerberos]`, the MIT krb5
+  packages (so the KDC simulator and spec 56 run), Node 26, Playwright Chromium. The runner user is not
+  root, so the job lowers `net.ipv4.ip_unprivileged_port_start` to 0 (the discovery lab binds 22, 80, 443, …
+  on 127.0.0.x), opens `ping_group_range`, stops the runner's sshd (port 22) and puts an `iptables`
+  wrapper (`sudo -n iptables`) first on `PATH` for the 1.8.0 grouping specs. The same setup as the
+  infrastructure line's `e2e-infra` job.
+- The shard plan is `.github/scripts/e2e-shards.sh`: contiguous ranges of spec numbers (01-22, 23-50,
+  51-70, 71-100, 101-105, 106-), not Playwright's `--shard`, because the specs of one process share a backend
+  and some depend on earlier ones (23-34 must run together) and because the durations per file differ
+  widely. A new spec lands in the shard whose range holds its number; `e2e-shards.sh check` (first step of
+  the workflow) fails when a spec is in no shard or in two. Move a boundary when a shard grows past ~17
+  minutes of Playwright time.
+- On failure a shard uploads `tests/e2e/test-results` (Playwright HTML report, failure screenshots, the
+  backend and simulator logs in `logs/`; not the owner screenshots) as artifact `e2e-network-shard-N`.
+- Reproduce one shard locally (same files, same order, fresh database):
+  ```bash
+  tests/e2e/run.sh $(.github/scripts/e2e-shards.sh list 3) --trace off
+  ```
+  `.github/scripts/e2e-shards.sh list N` prints the files of shard N. As root locally no sysctl or iptables
+  wrapper is needed; only one lab can run per machine (fixed 127.0.0.x addresses).
+
 ## Phase 2a notes
 - Backend: keep `netmon.discovery.targets`, `netmon.discovery.classify` and `netmon.templates.builtin` pure
   (no I/O) so they are unit-tested exhaustively (every classification rule and every target form has a test).

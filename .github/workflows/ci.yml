@@ -7,8 +7,16 @@ name: CI
 #   already covered by the push run of its head commit: check runs attach to the commit SHA and the main
 #   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts;
 #   app GitHub Actions, any event) are satisfied by them. Such a pull request still starts this workflow
-#   (no trigger filter exists for forks) but every job is skipped and named "... (same-repo PR, see the
-#   push run)", so a skipped run can never stand in for a required check of the push run.
+#   (no trigger filter exists for forks), but every job is skipped by its `if:`.
+# - Job names and skipped jobs: GitHub does not evaluate the name of a job skipped by its `if:`; the check
+#   shows the name as written, e.g. "frontend${{ matrix.same-repo-pr }}" or "backend (${{ matrix.db.name }})".
+#   That text is never a required check's name, so a skipped job cannot stand in for a failed required
+#   check of the push run. Every job that carries a required check's name therefore keeps an expression in
+#   its name: frontend, docker and scripts have a one-entry matrix `same-repo-pr`, '' when the job runs (push,
+#   fork PR, dispatch: the name is exactly "frontend" / "docker" / "scripts") and " (same-repo PR)" for a
+#   same-repo pull request, so the name is not a required one even if GitHub ever evaluated it there. Never
+#   give these jobs a plain or constant-only name (a constant expression may be folded when the workflow
+#   is loaded). docs/conventions.md "CI: what runs when".
 # No path filters: these jobs are required status checks, and a required check that never runs on the
 # head commit (a docs-only push) blocks the merge.
 on:
@@ -116,10 +124,15 @@ jobs:
   # Frontend: lint, unit tests, production build
   # ---------------------------------------------------------------------------
   frontend:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'frontend (same-repo PR, see the push run)' || 'frontend' }}
+    # skipped (same-repo PR), the check shows "frontend${{ matrix.same-repo-pr }}" (header comment)
+    name: frontend${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -149,10 +162,15 @@ jobs:
   # Docker: build the image and run the real compose stack end to end
   # ---------------------------------------------------------------------------
   docker:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'docker (same-repo PR, see the push run)' || 'docker' }}
+    # skipped (same-repo PR), the check shows "docker${{ matrix.same-repo-pr }}" (header comment)
+    name: docker${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -510,10 +528,15 @@ jobs:
   # Installer scripts: static checks
   # ---------------------------------------------------------------------------
   scripts:
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'scripts (same-repo PR, see the push run)' || 'scripts' }}
+    # skipped (same-repo PR), the check shows "scripts${{ matrix.same-repo-pr }}" (header comment)
+    name: scripts${{ matrix.same-repo-pr }}
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
+    strategy:
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
