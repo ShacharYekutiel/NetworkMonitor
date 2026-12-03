@@ -5101,6 +5101,17 @@ included.
   only (rows with a device's sensors), as F0 does for rows without an instance sensor.
 - `sensors[].availability: bool` (data-model § `dependency_mode = 'infra'`).
 - vsphere kind fields (IT.6.2).
+- **As built (S1-05 readings):**
+  - The normalised keys appear only when used: `objects` on object views, and `availability: true` on sensors. As a
+    result, the F0 templates' digests are unchanged.
+  - Object-view rows: `since` is that of the worst condition, `device_id` is the object's own device (promoted VM or
+    host device), and `prev_cursor` is null. Removed objects are not rows. Sorting by `attr.*` follows jsonb order.
+  - Object views have **no row filter**: a view can sort and page, but not filter its rows.
+  - Object views of a via-binding (a host device's `vmware_esxi_host` collected through its vCenter) show only that
+    host, or the VMs on it.
+  - `GET /api/infra/objects` resolves its scope from the binding itself, so a vSphere source with no inventory yet
+    answers an empty `stale` page. Its fixed statement count per page is six, whatever the inventory size: scope,
+    page, count, facets, names and sources.
 
 #### IT.6.8 Templates (`templates/library/vmware/`)
 
@@ -5118,17 +5129,30 @@ variants `>=9.0`, `>=8.0`, `>=7.0` — none is known today, so the first version
 query with `when: {version: ">=7.0"}` and `verified: false`; S1-06 records in its commit which properties it checked
 against the vSphere API reference per version (each **unverified** until tested). vcsim reports `about.version 6.5.0`
 whatever `-api-version` says (verified on vcsim), so the variant tests use the per-version vcsim models of S1-Q0.
+**As built (S1-06 readings):**
+- The F0 loader has no per-query `priority_class`, so each template has **one** class.
+- The vCenter `about` query runs every 15 s; it is the inventory pulse.
+- ESXi hardware health reads `healthState.key`, which the vsphere deny-list allows as an exact segment (lead ruling).
+- Via-bindings: their queries run on the vCenter's job, restricted to the host (`object_ref`).
 
 | Template | Bound to | Contents (headline; thresholds as design § 4.7) |
 |---|---|---|
-| `vmware_vcenter` | service device (`applies_to: [service]`) | params `alarm_exclude` (the default list of data-model); queries `about`, `clusters`, `hosts`, `datastores`, `alarms`; sets `clusters` (sensor per cluster: HA, DRS, admission control, effective / total hosts, overall status), `hosts` (attributes-only), `datastores` (sensor per datastore: `used_pct` 85 / 95 %, `free`, `accessible`), `alarms` (attributes-only); rollups `alarms` (red → down, yellow → warning, exclusions applied), `hosts_not_connected` (down > 0), `datastores_inaccessible` (down > 0); the condition sensors (code, data-model); views `clusters`, `hosts`, `datastores`, `alarms`, `vms` (object view), `snapshots` (object view filtered `snapshot_count > 0`, sorted by age); dashboard **"VMware overview"** |
+| `vmware_vcenter` | service device (`applies_to: [service]`) | params `alarm_exclude` (the default list of data-model); queries `about`, `clusters`, `hosts`, `datastores`, `alarms`; sets `clusters` (sensor per cluster: HA, DRS, admission control, effective / total hosts, overall status), `hosts` (attributes-only), `datastores` (sensor per datastore: `used_pct` 85 / 95 %, `free`, `accessible`), `alarms` (attributes-only); rollups `alarms` (red → down, yellow → warning, exclusions applied), `hosts_not_connected` (down > 0), `datastores_inaccessible` (down > 0); the condition sensors (code, data-model); views `clusters`, `hosts`, `datastores`, `alarms`, `vms` (object view), `snapshots` (object view sorted by snapshot age, oldest first — object views have no row filter, S1-06 reading 4); dashboard **"VMware overview"** |
 | `vmware_esxi_host` | hypervisor device (`applies_to: [hypervisor]`) — via a vCenter or standalone | queries `about` (standalone) / host `version` (via vCenter: `summary.config.product.version`), `state`, `perf` (`cpu.usage.average`, `mem.usage.average`, `disk.maxTotalLatency.latest`, `net.usage.average`), `hardware` (`list:` numeric sensor info); sensors `state` (`availability: true`; connection / power / overall value maps, maintenance 0 / 1 without threshold, uptime), `cpu` (80 / 95 %), `memory` (85 / 95 %), `disk_latency`, `network`; set `hardware` (attributes-only) + rollup `hardware_not_green`; view `hardware`, `vms` (object view: VMs on this host) |
 
 **"VMware overview" dashboard** (template `dashboards[]`, D1 definition; references only `vmware_vcenter`; variable
-`vcenter` of type `binding`): row 1 `value` widgets — alarms (red / yellow), hosts not connected, each condition
-sensor's `down_count`; row 2 `table` over view `datastores` (used % column with cell status) and `top_n` of datastore
-`used_pct`; row 3 `table` over view `vms` filtered to `status ≠ up` (VMs with a condition) and `table` over view
-`alarms`; row 4 `table` over view `clusters` and `snapshots`. Phone order: values, VMs with a condition, alarms,
+`vcenter` of type `binding`):
+- Row 1: `value` widgets for alarms (red / yellow) and hosts not connected.
+- Row 2: a `table` over view `datastores`, with a used % column carrying cell status.
+- Row 3: a `table` over view `vms`, sorted by status so VMs with a condition come first, and a `table` over view
+  `alarms`.
+- Row 4: a `table` over view `clusters` and one over `snapshots`.
+
+**As built (S1-06 reading 5)**, three differences from the original plan:
+- There is no `top_n` widget, because `top_n` takes only selectors.
+- There are no per-condition `value` widgets. The condition sensors are made by code (S1-11), not by the template, so
+  a template widget cannot name them.
+- The VM table is sorted by status, not filtered to problems, because object views have no row filter. Phone order: values, VMs with a condition, alarms,
 datastores. Copied to the user per D16 (personal / team / shared at apply time).
 
 #### IT.6.9 Simulator strategy: vcsim (govmomi)
