@@ -637,7 +637,11 @@ result goes back to the owner before S1 starts**, with the measured numbers, the
 options (tune and re-measure; bring the process-roles work forward; accept a lower published "tested up to"). S1
 does not start until the owner has decided. F0's "done" includes this report.
 
-**D20 status (2026-12-02, after F0-10): open — the reference run has not been made; S1 stays gated.** The harness
+**D20 owner decision 2026-12-03: S1 is no longer gated.** The owner chose to start building S1 now and not to
+make the reference run at this time; the measurement is deferred (no date set). Until it is made, the design target
+stays an estimate and no "tested up to" figure is published.
+
+**D20 status (2026-12-02, after F0-10): open — the reference run has not been made; S1 stayed gated (superseded by the 2026-12-03 decision above).** The harness
 is built (`netmon infra-harness`, architecture § IT.3.10) and one **smoke run** exists (`docs/dev/infra-load-results.md`,
 Run 1): the `small` profile (2 000 template sensors, 5 sockets), 900 s measured, both database modes, on the shared
 4-vCPU development container — **not** the reference machine.
@@ -2254,7 +2258,7 @@ below; this table is the summary.
 | D17 (Q10) | VMs | Inventory list + manual promote, plus promotion rules (folder / tag / name pattern), rules OFF by default; alerts on the inventory itself without promoting; a VM deleted in vCenter is marked "no longer exists", not removed at once; same principle for SQL databases and NetApp volumes | § 3.6 |
 | D18 (Q9 replaced) | Size and versions | Replaced by product rules (a) "support any size" and (b) "all vendor-supported versions, never a specific version" | "Product rules", § 3.9, § 4.3.1, § 4.7 |
 | D19 (walk-through) | Dashboard editor | **[2.1]** Drag to move and resize from the first version, on desktop **and** phone ("drag in both modes"); keyboard and buttons remain as alternatives. Architect's choice of approach: own pointer-events implementation on a CSS grid, no new npm package | § 5.10, architecture § IT.2.6 |
-| D20 (walk-through) | Scale-out | **[2.1]** Scale-out beyond one server stays a later slice; if the F0 load harness measures a one-server ceiling below the design target, the decision returns to the owner before S1 starts. *Status 2026-12-02:* smoke run only (small profile, dev container); the reference run is open and gates S1 | § 3.9, § 10.6 |
+| D20 (walk-through) | Scale-out | **[2.1]** Scale-out beyond one server stays a later slice; if the F0 load harness measures a one-server ceiling below the design target, the decision returns to the owner before S1 starts. *Status 2026-12-02:* smoke run only (small profile, dev container). **2026-12-03 (owner):** S1 starts without the reference run; the run is deferred, no date | § 3.9, § 10.6 |
 
 Carried over from revision 1 with unchanged recommendations (no answer needed unless the owner disagrees):
 end-to-end mail-flow probe allowed as an opt-in per check; host maintenance mode counts as a NetworkMonitor maintenance
