@@ -12,6 +12,7 @@ import { l10n } from '../../dash/widgetUtil';
 import { VerifiedBadge } from '../../Templates';
 import { buttonClass, Card, cx, ErrorBox, TAG, TAG_TONE } from '../../ui';
 import { SafetySummaryView } from './SafetySummaryView';
+import { SupportPhasesTable } from './SupportPhasesTable';
 
 /** Per-query version coverage with `verified` marks, from the full template (GET /api/device-templates/{id};
  * the list item is a summary since 9d279d5). Loaded when the details open. */
@@ -150,6 +151,8 @@ export function ServiceTemplateCard({
             {ti('f0.tpl.supported')}: <bdi dir="ltr">{info.supported_versions.join(' · ')}</bdi>
           </p>
         )}
+        {/* [infra-S1] S1 decision 6 / 7: support phases per range and the coverage note */}
+        <SupportPhasesTable ranges={info.support_phases} note={info.coverage_note} />
         <details
           className="group mt-auto min-w-0"
           data-testid="tpl-details"

@@ -18,6 +18,7 @@ import { l10n } from '../../dash/widgetUtil';
 import { Chip, cx } from '../../ui';
 import { CollectionStatus } from '../credentials/CollectionStatus';
 import { VersionBadge } from '../bindings/VersionBadge';
+import { SupportText } from '../bindings/SupportText';
 
 const QUERY_STATUS: Record<QueryStatus, Status> = {
   ok: 'up',
@@ -81,6 +82,8 @@ export function ServerStrips({ deviceId, kind }: { deviceId: number; kind: Infra
                   : product}
               </bdi>
               <VersionBadge status={b.version_status} />
+              {/* [infra-S1] S1 decision 6: the vendor-support phase and its end */}
+              <SupportText support={b.support} />
             </span>
           );
         })}

@@ -29,6 +29,34 @@ export type QueryStatus =
   'ok' | 'denied' | 'not_present' | 'unsupported_version' | 'timeout' | 'error';
 export type VersionStatus = 'supported' | 'best_effort' | 'newer' | 'unknown';
 
+/** [infra-S1] S1 decision 6 (data-model § Support phases): vendor support phases. */
+export const SUPPORT_PHASES = [
+  'general',
+  'mainstream',
+  'extended',
+  'technical_guidance',
+  'limited',
+  'self_service',
+  'paid_esu',
+] as const;
+export type SupportPhase = (typeof SUPPORT_PHASES)[number];
+/** `Binding.support` (api.md § [infra-S1] Type changes), computed at read time. */
+export type BindingSupport = {
+  range: string;
+  phase: string | null;
+  phase_ends: string | null;
+  support_ends: string | null;
+  ended: boolean;
+  days_left: number | null;
+  notice: boolean;
+};
+/** `ServiceTemplateListItem.support_phases` item. */
+export type SupportPhaseRange = {
+  range: string;
+  phases: { phase: string; ends: string | null; counted: boolean }[];
+  support_ends: string | null;
+};
+
 export type Binding = {
   id: number;
   device_id: number;
@@ -54,6 +82,8 @@ export type Binding = {
     last_message: string | null;
   }[];
   upgrade_available: number | null;
+  /** [infra-S1] S1 decision 6: support facts at read time; absent on an older server */
+  support?: BindingSupport | null;
   sensor_count: number;
   set_count: number;
   view_ids: string[];
@@ -101,6 +131,8 @@ export type BindingPreview = {
   dashboards: string[];
   collection_status_sensor: boolean;
   warnings: string[];
+  /** [infra-S1] as `Binding.support` */
+  support?: BindingSupport | null;
   /** [infra-S1] non-null for `vmware_vcenter` / standalone `vmware_esxi_host`; absent on an older server */
   vsphere?: VspherePreview | null;
 };
@@ -202,6 +234,8 @@ export type BindingListItem = {
   state: 'active' | 'paused';
   feature_on: boolean;
   version_status: VersionStatus | null;
+  /** [infra-S1] as `Binding.support` */
+  support?: BindingSupport | null;
   /** "<device name> / <template name in the caller's language>" + " (<instance_key>)" */
   label: string;
 };
@@ -280,6 +314,9 @@ export type ServiceTemplateInfo = {
   coverage_date: string | null;
   supported_versions: string[];
   best_effort_below: string | null;
+  /** [infra-S1] S1 decision 6 (additive; absent on an older server) */
+  support_phases?: SupportPhaseRange[];
+  coverage_note?: L10n | null;
   counts: {
     params: number;
     queries: number;

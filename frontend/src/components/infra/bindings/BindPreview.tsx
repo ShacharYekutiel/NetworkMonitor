@@ -8,6 +8,7 @@ import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { cx, Notice } from '../../ui';
 import { VersionBadge } from './VersionBadge';
+import { SupportText } from './SupportText';
 
 /** Names for what the preview lists: query `name` (optional; the id otherwise), set `name` (in the
  * preview itself), view `title` (data-model § "Human-facing texts", 9d279d5). */
@@ -52,6 +53,7 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
           ti('f0.bind.noVersion')
         )}
         <VersionBadge status={p.version_status} />
+        <SupportText support={p.support} />
       </p>
 
       <section>

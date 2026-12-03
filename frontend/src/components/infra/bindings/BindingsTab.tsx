@@ -25,6 +25,7 @@ import { bindingHealth, useBindings } from '../server/ServerStrips';
 import { BindPreview } from './BindPreview';
 import { initialParamValues, ParamsForm, paramErrors, paramsBody, serverParamErrors, type ParamValues } from './ParamsForm';
 import { VersionBadge } from './VersionBadge';
+import { SupportText } from './SupportText';
 import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
@@ -421,6 +422,7 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                 <span className="text-[13px] text-ink-muted">v{x.template_version}</span>
                 {x.instance_key && <bdi dir="ltr" className="text-[13px] text-ink-muted">{x.instance_key}</bdi>}
                 <VersionBadge status={x.version_status} />
+                <SupportText support={x.support} />
                 <Chip>{ti(`f0.bind.state.${x.state}`)}</Chip>
                 <span className="text-[13px] text-ink-muted">{ti(`f0.health.${h.reason}`)}</span>
                 <span className="text-[13px] text-ink-muted">{ti('f0.bind.sensorCount', { count: x.sensor_count })}</span>

@@ -1394,6 +1394,33 @@
       "noEdit": "Opened automatically while the host is in maintenance mode: it cannot be edited.",
       "deleteTitle": "End this maintenance window early",
       "deleteBody": "The window “{{name}}” ends now. It will not be opened again for this maintenance period of the host; the next time the host enters maintenance mode, a new window is opened."
+    },
+    "support": {
+      "phase": {
+        "general": "general support",
+        "mainstream": "mainstream support",
+        "extended": "extended support",
+        "technical_guidance": "technical guidance",
+        "limited": "limited support",
+        "self_service": "self-service support",
+        "paid_esu": "paid extended security updates"
+      },
+      "supportedUntil": "vendor-supported — {{phase}} until {{date}}",
+      "supportedOpen": "vendor-supported — {{phase}}, no end date announced",
+      "supportedPlain": "vendor-supported",
+      "endedSince": "out of vendor support since {{date}} — best effort",
+      "notice_one": "vendor support ends in {{count}} day",
+      "notice_other": "vendor support ends in {{count}} days",
+      "noticeToday": "vendor support ends today",
+      "table": "Vendor support by version",
+      "range": "Versions",
+      "phases": "Support phases",
+      "supportEnds": "Vendor support ends",
+      "until": "{{phase}} until {{date}}",
+      "open": "{{phase}}, no end date",
+      "notCounted": "not counted as vendor support",
+      "noEnd": "no end date",
+      "note": "About the dates"
     }
   }
 }
