@@ -115,6 +115,15 @@ async def run_once(rt: Runtime) -> dict[str, int]:
         out["assistant_conversations"] = await assistant_agent.purge_expired(rt)
     except Exception:  # noqa: BLE001
         log.exception("Assistant conversation retention failed")
+    # [ops] finished operations (`operations_retention_days`), expired / orphan export files
+    if getattr(rt, "operations", None) is not None:
+        try:
+            purged = await rt.operations.purge()
+            out["operations"] = purged["deleted"]
+            out["operation_files_expired"] = purged["files_expired"]
+            out["operation_files_orphaned"] = purged["files_orphaned"]
+        except Exception:  # noqa: BLE001
+            log.exception("Operations retention failed")
     # [3b] assistant usage counters: kept 730 days (data-model `assistant_usage`)
     if getattr(rt, "assistant", None) is not None:
         try:

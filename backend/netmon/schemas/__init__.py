@@ -19,6 +19,7 @@ from netmon.schemas.noise import (  # noqa: F401 - re-exported
     EventNoiseIn,
     NoiseSettingsMixin,
 )
+from netmon.schemas.operations import OperationsSettingsMixin
 from netmon.schemas.phase3 import (
     ConfigBackupSettingsMixin,
     NewdevSettingsMixin,
@@ -726,6 +727,7 @@ class SettingsPut(
     NoiseSettingsMixin,  # [if-noise] sensor event debounce / flapping, important ports
     GroupingSettingsMixin,  # [grouping] per-device alert grouping, held-notification events
     RealtimeSettingsMixin,  # [ws-burst] WebSocket outbox bound and stuck-sender timeout
+    OperationsSettingsMixin,  # [ops] operations, large-action ceilings, exports
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)

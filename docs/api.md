@@ -5069,8 +5069,8 @@ differs from this section, **this section wins**). Tables, settings with their r
 split and test plan: [architecture.md § 18](architecture.md#18-my-operations-ops).
 
 Rows marked **[ops-sched]** belong to the account preference "also show scheduled runs I configured", which the
-owner has not confirmed yet. They are built so that removing them removes nothing else
-(architecture § 18.10 lists exactly what goes).
+owner **approved** (scheduled discovery profiles and scheduled reports only, OFF by default). They stay built so that
+removing them would remove nothing else (architecture § 18.10 lists exactly what goes).
 
 **What it is.** Every long action a user starts is **one operation** (one row, however many items): a discovery
 scan, a backup of 4 000 devices, a bulk delete of 20 000 sensors, an audit export of 3 million rows. The top-bar
@@ -5437,7 +5437,7 @@ Settings keys](data-model.md#ops-settings-keys).
 | `tree_move_sync_max_devices` | int 1–1000000 | `5000` | devices per `POST /api/tree/move` (was fixed 5000) |
 | `tree_move_sync_max_groups` | int 1–1000000 | `1000` | groups per `POST /api/tree/move` (was fixed 1000) |
 | `discovery_import_sync_max_items` | int 1–100000 | `256` | items per `POST /api/discovery/scans/{id}/import` (was fixed 256) |
-| `discovery_keep_scans` | int 1–100000 | `20` | finished discovery scans kept (was fixed 20); older ones are deleted after each scan |
+| `discovery_keep_scans` | int 1–100000 | `200` | finished discovery scans kept (was fixed 20; owner decision: 200, so "Open result" links in My operations stay valid for about 30 days of typical scanning; lower it to save space); older ones are deleted after each scan |
 | `existing_problems_notify_max` | int 0–1000000 | `10000` | existing problems option "notify" writes at most this many rows, else `422 too_many_problems` (was fixed 10 000); `0` = no limit |
 | `audit_export_direct_max_rows` | int 1000–10000000 | `100000` | rows of the direct audit CSV (was fixed 100 000) |
 | `config_export_direct_max_devices` | int 1–1000000 | `2000` | devices of the direct config ZIP (was fixed 2 000) |

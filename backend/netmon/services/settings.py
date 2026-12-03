@@ -12,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from netmon.assistant.config import SCALAR_DEFAULTS as ASSISTANT_DEFAULTS
 from netmon.flows.settings import DEFAULTS as FLOW_DEFAULTS
 from netmon.models import Setting
+from netmon.schemas.operations import OPERATIONS_KEYS
+from netmon.schemas.operations import SETTINGS_DEFAULTS as OPERATIONS_DEFAULTS
 from netmon.services import secretbox
 from netmon.services.alert_grouping import SETTINGS_DEFAULTS as GROUPING_DEFAULTS
 from netmon.services.features import FEATURES
@@ -161,6 +163,10 @@ DEFAULTS: dict[str, Any] = {
     # makes no progress for this long closes the socket
     "ws_queue_max_frames": 10_000,
     "ws_send_timeout_s": 30,
+    # [ops] My operations, large actions and exports (netmon.schemas.operations: ranges;
+    # data-model.md § [ops] Settings keys: reasons). The former fixed ceilings are the
+    # defaults (discovery_keep_scans: 200 instead of 20, owner decision: keeps more scans)
+    **OPERATIONS_DEFAULTS,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -302,6 +308,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
         **{k: values[k] for k in REALTIME_KEYS},  # [ws-burst]
+        **{k: values[k] for k in OPERATIONS_KEYS},  # [ops]
     }
 
 

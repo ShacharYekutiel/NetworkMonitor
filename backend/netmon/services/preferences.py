@@ -134,6 +134,13 @@ PREFERENCES: dict[str, Check] = {
     "notifications.tab": _enum("channels", "rules", "grouping", "log"),
     "notification_log.view": _table_view,  # send log: hidden columns, sort (all shown, newest)
     "report.button": _bool,  # [1.8.1] floating "report a bug / request a feature" button (true)
+    # [ops] completion toasts (all), also on the operation's own screen (false), the export
+    # buttons' preselected choice (direct), [ops-sched] also record and show scheduled runs of
+    # discovery profiles / reports whose schedule I saved (false; read by the server)
+    "operations.toast": _enum("all", "failures", "off"),
+    "operations.toast_own_screen": _bool,
+    "exports.mode": _enum("direct", "background"),
+    "operations.scheduled": _bool,
 }
 
 

@@ -4304,6 +4304,17 @@ class Handle:
     async def discard(self) -> None                        # the subsystem refused to start: row deleted, operation.removed
 ```
 
+Additive to the signatures above (implementation, backend-1): `start(..., file: FileSpec | None = None)` (export
+kinds: download name, media type, extension; the row starts `file_state='building'`, `file_path='<id>.<ext>'`);
+`Handle.outcome()` (succeeded / partial / failed from the failure count), `Handle.block_cancel()` (tree.move once the
+commit starts: cancel → `409 not_cancellable`), `Handle.file_ready(size)` (an export's file is complete; `finish`
+marks it `ready`), `OperationsService.request_cancel(handle)` (used by the API) and `flush()`. `cancel_requested` is
+also true while the server stops, so background kinds stop between batches. Every timestamp the service writes has
+millisecond precision and the API shows milliseconds (`2026-12-03T10:00:00.123Z`), so a `finished_before` sent back
+by a browser matches the row exactly. Handler protocol of the `POST /api/operations` kinds and the "Run again"
+adapters: `netmon/operations/registry.py` module docstring (`StartContext`, `Plan`; the stored `input` is always the
+validated `params`).
+
 Semantics:
 - **`start`** is `async` (one INSERT in its own session and transaction, never in the caller's transaction, so a
   rollback of the caller cannot leave a frame for a row that does not exist). It validates `kind` against the
@@ -4345,8 +4356,9 @@ Semantics:
   `await self.operations.stop()`: background kinds are cancelled (a bulk kind stops between batches; an export
   deletes its `.part`), every operation still unfinished is written `interrupted` / `shutdown`, frames sent, the flush
   loop ends after a last flush.
-- **Retention**: `services/retention.py` `run_once` gains `out["operations"] = await rt.operations.purge()` (own
-  try/except like the others): delete finished rows older than `operations_retention_days` in batches of 5 000,
+- **Retention**: `services/retention.py` `run_once` gains `out["operations"]`, `out["operation_files_expired"]`,
+  `out["operation_files_orphaned"]` from `await rt.operations.purge()` (own try/except like the others; flat integer
+  counts like every other key of `run_once`): delete finished rows older than `operations_retention_days` in batches of 5 000,
   expire export files, delete orphan files. Hourly (`retention.loop`, first run 60 s after start). The file
   download checks `file_expires_at` itself, so expiry is exact even between runs.
 
@@ -4543,7 +4555,8 @@ and `resync` refetch them.
   is ON; assistant tables pass the assistant redaction) and are protected by mode, owner check and expiry.
 
 ### 18.10 [ops-sched] Dropping the "scheduled runs I configured" option
-If the owner declines it, remove exactly: migration `SCHEDULED_UPGRADE` / `SCHEDULED_DOWNGRADE` (the two
+The owner **approved** the option (scheduled discovery profiles and scheduled reports, OFF by default). It stays
+separable; should it ever be dropped, remove exactly: migration `SCHEDULED_UPGRADE` / `SCHEDULED_DOWNGRADE` (the two
 `configured_by` columns) and the `origin` column with its CHECK; the preference `operations.scheduled` (backend
 whitelist, `lib/prefs.ts`, the Account checkbox and strings); the `configured_by` writes in `api/discovery.py`
 (profile create / patch) and `api/reports.py` (create / patch); the two scheduled hooks (`discovery/scheduler.py`,

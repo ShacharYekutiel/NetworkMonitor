@@ -6420,8 +6420,9 @@ Not stored: the outbox itself (in memory, per socket, lost on restart like the s
 
 API: [api.md § [ops]](api.md#ops-my-operations). Process model, service API, files, ownership split, test plan:
 [architecture.md § 18](architecture.md#18-my-operations-ops). Code: `netmon/operations/` (service, registry,
-sanitizer, export files), `netmon/api/operations.py`. Rows marked **[ops-sched]** are the droppable "scheduled runs
-I configured" option (architecture § 18.10).
+sanitizer, export files), `netmon/api/operations.py`. Rows marked **[ops-sched]** are the "scheduled runs I configured"
+option (approved by the owner: scheduled discovery profiles and scheduled reports, OFF by default; kept separable,
+architecture § 18.10).
 
 ## [ops] `operations` (migration `0031`, provisional)
 
@@ -6487,7 +6488,7 @@ Per-item failure details, so one operation over 50 000 items stays one small `op
 | `code` | text NOT NULL (≤ 64) | machine code |
 | `message` | text NULL (≤ 500) | sanitized |
 
-Written in batches by the flush loop (one multi-row INSERT per flush). Only the first `operations_failure_details_max`
+Written in batches by the flush loop (one multi-row INSERT per flush, `INSERT … SELECT FROM unnest(…)`). Only the first `operations_failure_details_max`
 failures of an operation are stored; `failures_total` keeps counting.
 
 ## [ops] [ops-sched] Who configured a schedule (migration `0031`)
@@ -6536,9 +6537,9 @@ update is audited as today).
 |---|---|---|
 | `start` | INSERT (one statement, own transaction), awaited | `operation.update`, `operations.summary` |
 | `running()`, `cancel` requested | UPDATE at once (the flush loop is woken) | `operation.update` at once (+ summary on state change) |
-| `progress` / `fail_item` | memory only; the flush loop writes every dirty operation in **one** `UPDATE … FROM (VALUES …)` and the new failures in **one** INSERT every `operations_flush_interval_s` | throttled `operation.update` |
+| `progress` / `fail_item` | memory only; the flush loop writes every dirty operation in **one** `UPDATE … FROM unnest(<one array per column>)` (same as `FROM (VALUES …)`, but a fixed 15 parameters for any number of rows) and the new failures in **one** INSERT every `operations_flush_interval_s` | throttled `operation.update` |
 | `finish` | UPDATE (+ pending failures) awaited, 3 attempts (0.5 s, 1 s, 1.5 s apart, as `topology/refresh.py:210-218`); still failing: kept in memory and retried by every flush; a crash before it lands leaves the row unfinished → `interrupted` at the next start | `operation.update`, `operations.summary` at once |
-| seen / dismiss | one UPDATE … WHERE user_id AND (ids \| finished_at <= ts) | `operations.seen` / `operation.removed`, summary |
+| seen / dismiss | one UPDATE … WHERE user_id AND (ids \| finished_at <= ts, compared at the API's millisecond precision) | `operations.seen` / `operation.removed`, summary |
 | startup sweep | `UPDATE operations SET state='interrupted', error_code='restart', finished_at=now(), file_state=CASE WHEN file_state='building' THEN NULL ELSE file_state END WHERE finished_at IS NULL` | none (no socket yet) |
 | retention (hourly, `services/retention.py`) | `DELETE … WHERE finished_at < now() - operations_retention_days` in batches of 5 000 (failures cascade; files of deleted rows removed); expiry: `file_state='ready' AND file_expires_at < now()` → file deleted, `file_state='expired'` | none |
 
@@ -6562,7 +6563,7 @@ Rows of `settings`, code defaults until saved (no migration). Validated by `Oper
 | `tree_move_sync_max_devices` | int 1–1000000 | `5000` | the former `max_length=5000` (`schemas/__init__.py:205`): same reason (one request, one transaction, advisory lock 727004 held for its length) |
 | `tree_move_sync_max_groups` | int 1–1000000 | `1000` | the former `max_length=1000` (`schemas/__init__.py:206`) |
 | `discovery_import_sync_max_items` | int 1–100000 | `256` | the former `max_length=256` (`schemas/__init__.py:954`): the synchronous import also stops at `NETMON_IMPORT_BUDGET_S` (90 s, `discovery/importer.py:28`) and reports the rest as "retry"; more items in one request only produce more retries. The `discovery.import` kind has no ceiling and no overall budget |
-| `discovery_keep_scans` | int 1–100000 | `20` | the former `KEEP_SCANS = 20` (`discovery/runner.py:36,714`). Each scan keeps its results (one row per host found), so more scans = more rows. With the default, "Open result" of an older scan in the panel shows "Result no longer kept" (`result.available: false`) |
+| `discovery_keep_scans` | int 1–100000 | `200` | the former `KEEP_SCANS = 20` (`discovery/runner.py:36,714`). Owner decision: default 200, so "Open result" links in My operations stay valid for about 30 days of typical scanning (the operations themselves are kept `operations_retention_days`); lower it to save space: each scan keeps its results (one row per host found), so more scans = more rows. An upgrade therefore keeps more scans than 1.8.1 (nothing is deleted earlier than before). A scan pruned anyway shows "Result no longer kept" in the panel (`result.available: false`) |
 | `existing_problems_notify_max` | int 0–1000000 | `10000` | the former `MAX_NOTIFY` (`services/existing_problems.py:46`): a protection against flooding the channels by mistake (on by default, `0` = off). Applies to the old endpoint and to the kind alike |
 | `audit_export_direct_max_rows` | int 1000–10000000 | `100000` | the former `EXPORT_MAX_ROWS` (`services/audit.py:42`): the direct CSV streams, but through one request; above it the UI offers only the background export (the estimate says so), the API client gets `X-Netmon-Truncated` as before |
 | `config_export_direct_max_devices` | int 1–1000000 | `2000` | the former `EXPORT_MAX_DEVICES` (`api/configbackup.py:43`): the direct ZIP is built **in memory** (`api/configbackup.py:303-313`), so memory grows with it (≈ 2 000 × config size). The background kind streams to disk |
