@@ -1,4 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from '../components/operations/OperationDialog';
 import { Link, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -26,7 +31,6 @@ import {
   SearchIcon,
   StopIcon,
   TrashIcon,
-  XIcon,
 } from '../components/icons';
 import {
   ConfidenceChip,
@@ -34,7 +38,7 @@ import {
   fingerprintSummary,
   hasFingerprint,
 } from '../components/discovery/Fingerprint';
-import { SkippedList, TemplateSelect, useDeviceTemplates } from '../components/Templates';
+import { TemplateSelect, useDeviceTemplates } from '../components/Templates';
 import { CHECKBOX, ShareBar } from '../components/kit';
 import { useToast } from '../components/toast';
 import {
@@ -72,7 +76,6 @@ import {
 } from '../lib/discovery';
 import { errorMessage } from '../lib/errors';
 import { formatDateTime, formatNumber, formatRelative } from '../lib/format';
-import { importRows, retryIds, templateName, type ImportRow } from '../lib/templates';
 import {
   inheritCounts,
   inheritHint,
@@ -560,37 +563,6 @@ function ResultCard({
   );
 }
 
-/** [profiles] What the import stored for SNMP / SSH on a created device. */
-function CredSaved({
-  row,
-  results,
-}: {
-  row: Extract<ImportRow, { kind: 'created' }>;
-  results: DiscoveryResult[];
-}) {
-  const { t } = useTranslation();
-  const r = results.find((x) => x.id === row.result_id);
-  const parts: string[] = [];
-  if (row.snmp_mode)
-    parts.push(
-      t(`discovery.importSnmp.${row.snmp_mode}`, {
-        name: r?.snmp_profile_name ?? `#${row.snmp_profile_id ?? ''}`,
-      }),
-    );
-  if (row.ssh_mode)
-    parts.push(
-      t(`discovery.importSsh.${row.ssh_mode}`, {
-        name: r?.ssh_profile_name ?? `#${row.ssh_profile_id ?? ''}`,
-      }),
-    );
-  if (!parts.length) return null;
-  return (
-    <span className="basis-full text-xs text-ink-muted" data-testid="import-cred-saved">
-      <bdi>{parts.join(' · ')}</bdi>
-    </span>
-  );
-}
-
 /**
  * [profiles] Before the import: per kind, how many selected hosts will NOT get the credential
  * that worked through the import group's inheritance (unticked box, server verdict "differs"),
@@ -669,91 +641,6 @@ function InheritSummary({
   );
 }
 
-function ImportSummary({
-  rows,
-  templates,
-  results,
-}: {
-  rows: ImportRow[];
-  templates: DeviceTemplate[] | undefined;
-  results: DiscoveryResult[];
-}) {
-  const { t, i18n } = useTranslation();
-  const created = rows.filter((r) => r.kind === 'created').length;
-  return (
-    <div className="space-y-3 text-sm" data-testid="import-summary">
-      <Notice tone={created ? 'success' : 'info'}>
-        {t('discovery.importSummary', { created, failed: rows.length - created })}
-      </Notice>
-      {retryIds(rows).length > 0 && (
-        <p className="text-sm text-status-warning">{t('discovery.retrySelected')}</p>
-      )}
-      <ul className="divide-y divide-line">
-        {rows.map((row) => (
-          <li key={row.result_id} className="flex gap-2 py-2">
-            {row.kind === 'created' ? (
-              <CheckIcon size={16} className="mt-0.5 shrink-0 text-status-up" />
-            ) : (
-              <XIcon size={16} className="mt-0.5 shrink-0 text-status-down" />
-            )}
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-mono text-xs text-ink-muted">
-                  <Ltr>{row.ip}</Ltr>
-                </span>
-                {row.kind === 'created' && (
-                  <>
-                    <Link
-                      to={`/devices/${row.device_id}`}
-                      className="font-medium text-accent-ink hover:underline"
-                    >
-                      <bdi dir="auto">{row.device_name}</bdi>
-                    </Link>
-                    <span className="text-xs text-ink-muted">
-                      {templateName(templates, row.template_id, i18n.language)} ·{' '}
-                      {t('discovery.sensorsCreated', { count: row.sensors_created })}
-                    </span>
-                    <CredSaved row={row} results={results} />
-                  </>
-                )}
-                {row.kind === 'error' && row.retry && (
-                  <span className="text-status-warning">
-                    {t('discovery.notImportedRetry')}
-                    {' — '}
-                    {row.timedOut ? t('discovery.importBudget') : t('errors.internal_error')}
-                  </span>
-                )}
-                {row.kind === 'error' && !row.retry && (
-                  <span className="text-status-down">
-                    {t(`errors.${row.code}`, { defaultValue: row.message || row.code })}
-                    {row.device_id !== null && (
-                      <>
-                        {' '}
-                        <Link
-                          to={`/devices/${row.device_id}`}
-                          className="text-accent-ink hover:underline"
-                        >
-                          {t('discovery.openDevice')}
-                        </Link>
-                      </>
-                    )}
-                  </span>
-                )}
-                {row.kind === 'missing' && (
-                  <span className="text-status-warning">{t('discovery.notImportedRetry')}</span>
-                )}
-              </div>
-              {row.kind === 'created' && row.sensors_skipped.length > 0 && (
-                <SkippedList skipped={row.sensors_skipped} compact />
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 export function ScanPage() {
   const { id: idParam } = useParams();
   const id = Number(idParam);
@@ -782,10 +669,8 @@ export function ScanPage() {
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [edits, setEdits] = useState<Record<number, RowEdit>>({});
   const [groupId, setGroupId] = useState<number | null>(null);
-  const [summary, setSummary] = useState<ImportRow[] | null>(null);
   // [profiles] hosts whose working SNMP / SSH settings ARE saved on import (none by default)
   const [saveOn, setSaveOn] = useState<SaveOn>(NO_SAVE);
-  const [importFailed, setImportFailed] = useState<unknown>(null);
   const [cancelAsk, setCancelAsk] = useState(false);
   const [deleteAsk, setDeleteAsk] = useState(false);
 
@@ -847,48 +732,33 @@ export function ScanPage() {
       navigate('/discovery');
     },
   });
-  const doImport = useMutation({
-    mutationFn: async (items: ImportItem[]) => {
-      const res = await endpoints.importResults(id, { group_id: groupId, items });
-      return importRows(items, res, all);
-    },
-    onMutate: () => setImportFailed(null),
-    onSuccess: (rows) => {
-      setSummary(rows);
-      // Keep only the hosts worth retrying selected (with their edits).
-      const again = new Set(retryIds(rows));
-      setSelected(again);
-      setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => again.has(Number(k)))));
-      void qc.invalidateQueries({ queryKey: qk.discoveryResults(id) });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: ['devices'] });
-      void qc.invalidateQueries({ queryKey: qk.dashboard });
-    },
-    // The request itself failed (network, proxy 502/504, timeout): the backend may still have
-    // imported some hosts. Refetch the results; rows that became existing drop out of the
-    // selection automatically (`chosen` skips them), the rest stay selected for a retry.
-    onError: (e) => {
-      setImportFailed(e);
-      void qc.invalidateQueries({ queryKey: qk.discoveryResults(id) });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: ['devices'] });
-    },
+  // [ops] the import is one discovery.import operation (no item ceiling, no overall budget): the
+  // result dialog shows its live progress, "Continue in background" closes it
+  const [importShown, setImportShown] = useState(false);
+  const doImport = useOperationDialog(true, () => {
+    void qc.invalidateQueries({ queryKey: qk.discoveryResults(id) });
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: ['devices'] });
+    void qc.invalidateQueries({ queryKey: qk.dashboard });
   });
+  const importing = doImport.pending || (!!doImport.op && !doImport.finished);
 
   if (scan.isLoading) return <Loading />;
   if (scan.error || !scan.data) return <ErrorBox error={scan.error} />;
   const s = scan.data;
   const sshChecked = !!(s.options.ssh_profile_ids?.length || s.options.ssh_credentials_set);
 
-  const startImport = () =>
-    doImport.mutate(
-      chosen.map((r) => ({
-        result_id: r.id,
-        template_id: edits[r.id]?.template ?? r.suggested_template,
-        name: edits[r.id]?.name?.trim() || null,
-        ...saveFields(saveOn, r),
-      })),
+  const startImport = () => {
+    const items: ImportItem[] = chosen.map((r) => ({
+      result_id: r.id,
+      template_id: edits[r.id]?.template ?? r.suggested_template,
+      name: edits[r.id]?.name?.trim() || null,
+      ...saveFields(saveOn, r),
+    }));
+    doImport.run('discovery.import', { scan_id: id, group_id: groupId, items }, () =>
+      setImportShown(true),
     );
+  };
   const setRowSelected = (rid: number, v: boolean) =>
     setSelected((cur) => {
       const n = new Set(cur);
@@ -903,7 +773,7 @@ export function ScanPage() {
     onSelect: (v: boolean) => setRowSelected(r.id, v),
     edit: edits[r.id] ?? {},
     onEdit: (e: RowEdit) => setEdits((x) => ({ ...x, [r.id]: e })),
-    disabled: doImport.isPending,
+    disabled: importing,
     sshChecked,
     save: saveOn,
     onSave: (kind: SaveKind, on: boolean) => setSaveOn((o) => setOne(o, r.id, kind, on)),
@@ -981,7 +851,7 @@ export function ScanPage() {
                         className={cx(CHECKBOX, 'disabled:cursor-not-allowed disabled:opacity-40')}
                         aria-label={t('common.selectAll')}
                         checked={allSelected}
-                        disabled={!selectable.length || doImport.isPending}
+                        disabled={!selectable.length || importing}
                         onChange={(e) =>
                           setSelected((cur) => {
                             const n = new Set(cur);
@@ -1006,7 +876,7 @@ export function ScanPage() {
                         kind="snmp"
                         save={saveOn}
                         onChange={setSaveOn}
-                        disabled={doImport.isPending}
+                        disabled={importing}
                       />
                     </th>
                     {sshChecked && (
@@ -1016,7 +886,7 @@ export function ScanPage() {
                           kind="ssh"
                           save={saveOn}
                           onChange={setSaveOn}
-                          disabled={doImport.isPending}
+                          disabled={importing}
                         />
                       </th>
                     )}
@@ -1035,7 +905,7 @@ export function ScanPage() {
                 <Checkbox
                   label={t('common.selectAll')}
                   checked={allSelected}
-                  disabled={!selectable.length || doImport.isPending}
+                  disabled={!selectable.length || importing}
                   onChange={(v) =>
                     setSelected((cur) => {
                       const n = new Set(cur);
@@ -1053,7 +923,7 @@ export function ScanPage() {
                     kind="snmp"
                     save={saveOn}
                     onChange={setSaveOn}
-                    disabled={doImport.isPending}
+                    disabled={importing}
                     withLabel
                   />
                   {sshChecked && (
@@ -1062,7 +932,7 @@ export function ScanPage() {
                       kind="ssh"
                       save={saveOn}
                       onChange={setSaveOn}
-                      disabled={doImport.isPending}
+                      disabled={importing}
                       withLabel
                     />
                   )}
@@ -1089,7 +959,7 @@ export function ScanPage() {
                 origins={origins}
                 sshChecked={sshChecked}
                 onChange={setSaveOn}
-                disabled={doImport.isPending}
+                disabled={importing}
               />
             )}
             <Field label={t('discovery.importGroup')} className="w-full sm:w-64">
@@ -1102,16 +972,15 @@ export function ScanPage() {
               <Button
                 variant="primary"
                 disabled={!chosen.length || running || groupId === null}
-                busy={doImport.isPending}
+                busy={importing}
                 onClick={startImport}
               >
                 {t('discovery.importSelected', { count: chosen.length })}
               </Button>
             </div>
-            {importFailed ? (
+            {doImport.error ? (
               <div className="w-full space-y-1" role="alert">
-                <ErrorBox error={importFailed} />
-                <p className="text-sm text-status-warning">{t('discovery.importMaybePartial')}</p>
+                <ErrorBox error={doImport.error} />
               </div>
             ) : null}
           </div>
@@ -1119,17 +988,29 @@ export function ScanPage() {
       </Card>
 
       <Modal
-        open={summary !== null}
-        onClose={() => setSummary(null)}
+        open={importShown && !!doImport.op}
+        onClose={() => setImportShown(false)}
         title={t('discovery.importResult')}
         wide
-        footer={
-          <Button variant="primary" onClick={() => setSummary(null)}>
-            {t('common.close')}
-          </Button>
-        }
+        footer={<DialogProgressFooter onClose={() => setImportShown(false)} />}
       >
-        {summary && <ImportSummary rows={summary} templates={templates.data} results={all} />}
+        <DialogProgress
+          dialog={doImport}
+          onClose={() => setImportShown(false)}
+          resultText={(op) => (
+            <div className="space-y-2 text-sm" data-testid="import-summary">
+              <Notice tone={op.counters.created ? 'success' : 'info'}>
+                {t('discovery.importSummary', {
+                  created: op.counters.created ?? 0,
+                  failed: op.failures_total + (op.counters.not_started ?? 0),
+                })}
+              </Notice>
+              {op.failures_total + (op.counters.not_started ?? 0) > 0 && (
+                <p className="m-0 text-sm text-status-warning">{t('discovery.retrySelected')}</p>
+              )}
+            </div>
+          )}
+        />
       </Modal>
       <ConfirmDialog
         open={cancelAsk}

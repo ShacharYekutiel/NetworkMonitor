@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type {
@@ -23,6 +23,11 @@ import {
 import { ApplyPortsSection } from './ApplyPorts';
 import { ApplyReplacesSection } from './ApplyReplaces';
 import { CheckIcon, TrashIcon } from './icons';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from './operations/OperationDialog';
 import { Button, cx, ErrorBox, Field, Loading, Modal, Notice, Select, TAG, TAG_TONE } from './ui';
 
 export function useDeviceTemplates() {
@@ -233,6 +238,27 @@ export function ApplyResultView({ result }: { result: ApplyTemplateResult }) {
   );
 }
 
+/** [ops] The result of a template.apply operation: the same summary from its counters. */
+export function ApplyCountersView({ counters }: { counters: Record<string, number> }) {
+  const { t } = useTranslation();
+  const created = counters.created ?? 0;
+  const removed = counters.removed ?? 0;
+  return (
+    <div className="space-y-2 text-sm" data-testid="apply-result">
+      <Notice tone={created ? 'success' : 'info'}>
+        {t('templates.applySummary', {
+          created,
+          skipped: counters.skipped ?? 0,
+          existing: counters.exists ?? 0,
+        })}
+      </Notice>
+      {removed > 0 && (
+        <p className="m-0 text-status-down">{t('applyPorts.removedTitle', { count: removed })}</p>
+      )}
+    </div>
+  );
+}
+
 export function ApplyTemplateModal({
   open,
   onClose,
@@ -249,7 +275,6 @@ export function ApplyTemplateModal({
   const qc = useQueryClient();
   const templates = useDeviceTemplates();
   const [id, setId] = useState('');
-  const [result, setResult] = useState<ApplyTemplateResult | null>(null);
   const tpl = useMemo(() => templates.data?.find((x) => x.id === id), [templates.data, id]);
   // [1.3] ports of the template's snmp_interfaces entry
   const withPorts = hasInterfacesEntry(tpl);
@@ -274,10 +299,8 @@ export function ApplyTemplateModal({
   const suggestion = device.identity?.suggested_template || undefined;
   useEffect(() => {
     if (!open) return;
-    setResult(null);
     // Each opening starts from the caller's template, else the suggestion / first (below).
     setId(initialTemplate ?? '');
-    apply.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   useEffect(() => {
@@ -289,46 +312,41 @@ export function ApplyTemplateModal({
     if (suggested) setId(suggested.id);
   }, [templates.data, id, suggestion]);
 
-  const apply = useMutation({
-    mutationFn: () => {
-      const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
-      const opts = {
-        ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
-        ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
-      };
-      return Object.keys(opts).length
-        ? endpoints.applyTemplate(device.id, id, opts)
-        : endpoints.applyTemplate(device.id, id);
-    },
-    onSuccess: (r) => {
-      setResult(r);
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: qk.device(device.id) });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: ['apply-interfaces', device.id] });
-      void qc.invalidateQueries({ queryKey: ['apply-replaces', device.id] });
-    },
+  // [ops] one template.apply operation (live progress, "Continue in background"); the old
+  // onSuccess invalidations run when it finishes
+  const apply = useOperationDialog(open, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: qk.device(device.id) });
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: ['apply-interfaces', device.id] });
+    void qc.invalidateQueries({ queryKey: ['apply-replaces', device.id] });
   });
+  const start = () => {
+    const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
+    const opts = {
+      ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
+      ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
+    };
+    apply.run('template.apply', { device_id: device.id, template_id: id, ...opts });
+  };
 
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title={result ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
+      title={apply.op ? t('templates.resultTitle', { name: device.name }) : t('templates.apply')}
       wide
       footer={
-        result ? (
-          <Button variant="primary" onClick={onClose}>
-            {t('common.close')}
-          </Button>
+        apply.op ? (
+          <DialogProgressFooter onClose={onClose} />
         ) : (
           <>
             <Button onClick={onClose}>{t('common.cancel')}</Button>
             <Button
               variant="primary"
-              busy={apply.isPending}
+              busy={apply.pending}
               disabled={!tpl || (withPorts && choice === 'choose' && picked === null)}
-              onClick={() => apply.mutate()}
+              onClick={start}
             >
               {t('templates.applyButton')}
             </Button>
@@ -336,8 +354,12 @@ export function ApplyTemplateModal({
         )
       }
     >
-      {result ? (
-        <ApplyResultView result={result} />
+      {apply.op ? (
+        <DialogProgress
+          dialog={apply}
+          onClose={onClose}
+          resultText={(op) => <ApplyCountersView counters={op.counters} />}
+        />
       ) : (
         <div className="space-y-3">
           {templates.isLoading && <Loading />}
@@ -397,7 +419,7 @@ export function ApplyTemplateModal({
             />
           )}
           <p className="text-xs text-ink-muted">{t('templates.applyHint')}</p>
-          {apply.isPending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
+          {apply.pending && <p className="text-xs text-ink-muted">{t('templates.applying')}</p>}
           <ErrorBox error={apply.error} />
         </div>
       )}

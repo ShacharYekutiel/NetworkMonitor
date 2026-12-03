@@ -27,6 +27,12 @@ import {
   type ValueChoice,
 } from '../../lib/noiseOverride';
 import { useToast } from '../toast';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from '../operations/OperationDialog';
+import { countersLine } from '../../lib/operations';
 import { Button, ErrorBox, Field, Input, Modal, Select, TAG, TAG_TONE, cx } from '../ui';
 import {
   OverrideCard,
@@ -350,7 +356,7 @@ function ValueChoiceField({
   );
 }
 
-/** Sensor bulk bar: "Noise protection…" (POST /api/sensors/bulk-event-noise). */
+/** Sensor bulk bar: "Noise protection…" ([ops] the sensors.bulk_event_noise operation). */
 export function BulkNoiseModal({
   open,
   onClose,
@@ -366,7 +372,6 @@ export function BulkNoiseModal({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
   const [form, setForm] = useState<BulkNoiseForm>(BULK_KEEP);
   useEffect(() => {
     if (open) setForm(BULK_KEEP);
@@ -374,17 +379,13 @@ export function BulkNoiseModal({
   const err = bulkNoiseErrors(form);
   const body = bulkNoiseInput(form);
   const count = sensorIds.length;
-  const m = useMutation({
-    mutationFn: () => endpoints.bulkEventNoise(sensorIds, body ?? {}),
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: ['sensor'] });
-      void qc.invalidateQueries({ queryKey: ['noisy-sensors'] });
-      if (deviceId !== undefined) void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
-      toast.push('success', t('noiseOv.bulk.done', { count: r.updated }));
-      onDone?.();
-      onClose();
-    },
+  // [ops] one sensors.bulk_event_noise operation; the old onSuccess runs at its finish
+  const d = useOperationDialog(open, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: ['sensor'] });
+    void qc.invalidateQueries({ queryKey: ['noisy-sensors'] });
+    if (deviceId !== undefined) void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
+    onDone?.();
   });
   return (
     <Modal
@@ -394,61 +395,85 @@ export function BulkNoiseModal({
       testId="bulk-noise"
       wide
       footer={
-        <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button
-            variant="primary"
-            busy={m.isPending}
-            disabled={!body || !count}
-            onClick={() => m.mutate()}
-          >
-            {t('impact.apply')}
-          </Button>
-        </>
+        d.op ? (
+          <DialogProgressFooter onClose={onClose} />
+        ) : (
+          <>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
+            <Button
+              variant="primary"
+              busy={d.pending}
+              disabled={!body || !count}
+              onClick={() =>
+                d.run('sensors.bulk_event_noise', {
+                  sensor_ids: sensorIds,
+                  event_noise: body ?? {},
+                })
+              }
+            >
+              {t('impact.apply')}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label={t('noise.debounce')}>
-          <ModeSelect
-            keep
-            testId="bulk-noise-debounce"
-            value={form.debounce}
-            onChange={(v) => setForm({ ...form, debounce: v })}
-          />
-        </Field>
-        <Field label={t('noise.flap')}>
-          <ModeSelect
-            keep
-            testId="bulk-noise-flap"
-            value={form.flap}
-            onChange={(v) => setForm({ ...form, flap: v })}
-          />
-        </Field>
-        <ValueChoiceField
-          label={t('noise.polls')}
-          value={form.polls}
-          onChange={(v) => setForm({ ...form, polls: v })}
-          min={1}
-          max={10}
-          error={err.polls}
-          errorText={t('noise.pollsErr')}
-          testId="bulk-noise-polls"
+      {d.op ? (
+        <DialogProgress
+          dialog={d}
+          onClose={onClose}
+          resultText={(op) => (
+            <>
+              {t('noiseOv.bulk.done', { count: op.counters.updated ?? 0 })}
+              {(op.counters.skipped_passive ?? 0) > 0 && (
+                <span className="block text-[13px] text-ink-muted">{countersLine(t, op)}</span>
+              )}
+            </>
+          )}
         />
-        <ValueChoiceField
-          label={t('noise.minS')}
-          value={form.minS}
-          onChange={(v) => setForm({ ...form, minS: v })}
-          min={0}
-          max={3600}
-          error={err.minS}
-          errorText={t('noise.minSErr')}
-          testId="bulk-noise-min-s"
-        />
-        <p className="m-0 text-xs text-ink-subtle sm:col-span-2">
-          {body ? t('noiseOv.bulk.hint') : t('noiseOv.bulk.pickOne')}
-        </p>
-        <ErrorBox error={m.error} />
-      </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('noise.debounce')}>
+            <ModeSelect
+              keep
+              testId="bulk-noise-debounce"
+              value={form.debounce}
+              onChange={(v) => setForm({ ...form, debounce: v })}
+            />
+          </Field>
+          <Field label={t('noise.flap')}>
+            <ModeSelect
+              keep
+              testId="bulk-noise-flap"
+              value={form.flap}
+              onChange={(v) => setForm({ ...form, flap: v })}
+            />
+          </Field>
+          <ValueChoiceField
+            label={t('noise.polls')}
+            value={form.polls}
+            onChange={(v) => setForm({ ...form, polls: v })}
+            min={1}
+            max={10}
+            error={err.polls}
+            errorText={t('noise.pollsErr')}
+            testId="bulk-noise-polls"
+          />
+          <ValueChoiceField
+            label={t('noise.minS')}
+            value={form.minS}
+            onChange={(v) => setForm({ ...form, minS: v })}
+            min={0}
+            max={3600}
+            error={err.minS}
+            errorText={t('noise.minSErr')}
+            testId="bulk-noise-min-s"
+          />
+          <p className="m-0 text-xs text-ink-subtle sm:col-span-2">
+            {body ? t('noiseOv.bulk.hint') : t('noiseOv.bulk.pickOne')}
+          </p>
+          <ErrorBox error={d.error} />
+        </div>
+      )}
     </Modal>
   );
 }

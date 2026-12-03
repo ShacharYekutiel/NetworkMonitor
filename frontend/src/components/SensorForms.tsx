@@ -34,6 +34,11 @@ import { NoiseOverrideFields } from './noise/NoiseOverride';
 import { noiseFormErrors, noiseFormFrom, noiseFormToInput } from '../lib/noiseOverride';
 import { useToast } from './toast';
 import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from './operations/OperationDialog';
+import {
   Button,
   cx,
   Empty,
@@ -289,7 +294,6 @@ function InterfacePicker({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
   const q = useQuery({
     queryKey: qk.snmpInterfaces(device.id),
     queryFn: () => endpoints.snmpInterfaces(device.id),
@@ -306,34 +310,42 @@ function InterfacePicker({
       : all;
   }, [q.data, filter]);
 
-  const add = useMutation({
-    mutationFn: async (ifs: SnmpInterface[]) => {
-      const results = await Promise.allSettled(
-        ifs.map((i) =>
-          endpoints.createSensor({
-            device_id: device.id,
-            type: 'snmp_interface',
-            name: i.name || i.descr || `if${i.if_index}`,
-            config: { if_index: i.if_index, if_name: i.name || i.descr },
-            interval_s: interval === 'invalid' ? undefined : interval,
-            enabled: true,
-          }),
-        ),
-      );
-      const failed = results.filter((r) => r.status === 'rejected');
-      if (failed.length === results.length && failed[0])
-        throw (failed[0] as PromiseRejectedResult).reason;
-      return { ok: results.length - failed.length, failed: failed.length };
-    },
-    onSuccess: ({ ok, failed }) => {
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: qk.snmpInterfaces(device.id) });
-      toast.push(failed ? 'error' : 'success', t('sensors.interfacesAdded', { ok, failed }));
-      onDone();
-    },
+  // [ops] one sensors.create_many operation instead of one request per interface
+  const add = useOperationDialog(true, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: qk.snmpInterfaces(device.id) });
   });
+  const addInterfaces = (ifs: SnmpInterface[]) =>
+    add.run('sensors.create_many', {
+      device_id: device.id,
+      items: ifs.map((i) => ({
+        type: 'snmp_interface',
+        name: i.name || i.descr || `if${i.if_index}`,
+        config: { if_index: i.if_index, if_name: i.name || i.descr },
+        interval_s: interval === 'invalid' ? undefined : interval,
+        enabled: true,
+      })),
+    });
 
+  if (add.op)
+    return (
+      <div className="space-y-3" data-testid="iface-add-progress">
+        <DialogProgress
+          dialog={add}
+          onClose={onDone}
+          resultText={(op) =>
+            t('sensors.interfacesAdded', {
+              ok: op.counters.created ?? 0,
+              failed: op.failures_total,
+            })
+          }
+        />
+        <div className="flex justify-end">
+          <DialogProgressFooter onClose={onDone} />
+        </div>
+      </div>
+    );
   if (q.isLoading) return <Loading />;
   if (q.error)
     return (
@@ -430,8 +442,8 @@ function InterfacePicker({
         <Button
           variant="primary"
           disabled={!selected.length || interval === 'invalid'}
-          busy={add.isPending}
-          onClick={() => add.mutate(all.filter((i) => selected.includes(i.if_index)))}
+          busy={add.pending}
+          onClick={() => addInterfaces(all.filter((i) => selected.includes(i.if_index)))}
         >
           {t('iface.add', { count: selected.length })}
         </Button>
@@ -676,7 +688,6 @@ function StoragePicker({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
   const [open, setOpen] = useState(false);
   const q = useQuery({
     queryKey: qk.snmpStorage(deviceId),
@@ -697,33 +708,39 @@ function StoragePicker({
       .filter((r) => r.type === 'fixed_disk' && r.existing_sensor_id === null)
       .map((r) => r.index);
 
-  const add = useMutation({
-    mutationFn: async (items: SnmpStorage[]) => {
-      const results = await Promise.allSettled(
-        items.map((r) =>
-          endpoints.createSensor({
-            device_id: deviceId,
-            type: 'snmp_disk',
-            name: t('sensors.diskName', { descr: r.descr }).slice(0, 128),
-            config: { storage_descr: r.descr },
-            interval_s: interval === 'invalid' ? undefined : interval,
-            enabled: true,
-          }),
-        ),
-      );
-      const failed = results.filter((r) => r.status === 'rejected');
-      if (failed.length === results.length && failed[0])
-        throw (failed[0] as PromiseRejectedResult).reason;
-      return { ok: results.length - failed.length, failed: failed.length };
-    },
-    onSuccess: ({ ok, failed }) => {
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: qk.tree });
-      void qc.invalidateQueries({ queryKey: qk.snmpStorage(deviceId) });
-      toast.push(failed ? 'error' : 'success', t('storage.added', { ok, failed }));
-      onDone?.();
-    },
+  // [ops] one sensors.create_many operation instead of one request per disk
+  const add = useOperationDialog(true, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: qk.tree });
+    void qc.invalidateQueries({ queryKey: qk.snmpStorage(deviceId) });
   });
+  const addDisks = (items: SnmpStorage[]) =>
+    add.run('sensors.create_many', {
+      device_id: deviceId,
+      items: items.map((r) => ({
+        type: 'snmp_disk',
+        name: t('sensors.diskName', { descr: r.descr }).slice(0, 128),
+        config: { storage_descr: r.descr },
+        interval_s: interval === 'invalid' ? undefined : interval,
+        enabled: true,
+      })),
+    });
+
+  if (add.op)
+    return (
+      <div className="space-y-3" data-testid="storage-add-progress">
+        <DialogProgress
+          dialog={add}
+          onClose={() => onDone?.()}
+          resultText={(op) =>
+            t('storage.added', { ok: op.counters.created ?? 0, failed: op.failures_total })
+          }
+        />
+        <div className="flex justify-end">
+          <DialogProgressFooter onClose={() => onDone?.()} />
+        </div>
+      </div>
+    );
 
   if (!open)
     return (
@@ -824,8 +841,8 @@ function StoragePicker({
             <Button
               variant="primary"
               disabled={!sel.length || interval === 'invalid'}
-              busy={add.isPending}
-              onClick={() => add.mutate(rows.filter((r) => sel.includes(r.index)))}
+              busy={add.pending}
+              onClick={() => addDisks(rows.filter((r) => sel.includes(r.index)))}
             >
               {t('iface.add', { count: sel.length })}
             </Button>

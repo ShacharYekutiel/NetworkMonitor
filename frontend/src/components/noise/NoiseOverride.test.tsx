@@ -6,6 +6,7 @@ import { DeviceSensorsCard } from '../../pages/DevicePage';
 import { EditSensorModal } from '../SensorForms';
 import { NoisySensorsCard } from '../NoisySensors';
 import { authRoutes, mkSensor, mockFetch, Wrap } from '../../test/v13';
+import { mkOp, opsRoutes } from '../../test/opsFixtures';
 import { NoiseOverrideCard, NoiseOverrideFields } from './NoiseOverride';
 import { noiseFormFrom } from '../../lib/noiseOverride';
 
@@ -191,11 +192,11 @@ describe('[if-noise] override editor', () => {
 });
 
 describe('[if-noise] bulk and quick action', () => {
-  it('"Noise protection…" in the sensor bulk bar posts bulk-event-noise', async () => {
-    const calls = mockFetch((method, url) =>
-      method === 'POST' && url === '/api/sensors/bulk-event-noise'
-        ? { status: 200, body: { updated: 2 } }
-        : undefined,
+  it('"Noise protection…" in the sensor bulk bar starts sensors.bulk_event_noise', async () => {
+    const calls = mockFetch(
+      opsRoutes(
+        mkOp(71, 'sensors.bulk_event_noise', { counters: { updated: 1, skipped_passive: 1 } }),
+      ),
     );
     render(
       <Wrap>
@@ -219,14 +220,13 @@ describe('[if-noise] bulk and quick action', () => {
     });
     fireEvent.change(within(dlg).getByTestId('bulk-noise-polls'), { target: { value: '3' } });
     fireEvent.click(apply);
-    await waitFor(() =>
-      expect(calls.some((c) => c.url === '/api/sensors/bulk-event-noise')).toBe(true),
-    );
-    const c = calls.find((x) => x.url === '/api/sensors/bulk-event-noise')!;
-    expect(c.body).toEqual({
-      sensor_ids: [1, 2],
-      event_noise: { flap: 'off', debounce_polls: 3 },
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/operations')).toBe(true));
+    const c = calls.find((x) => x.url === '/api/operations')!;
+    expect(c.body).toMatchObject({
+      kind: 'sensors.bulk_event_noise',
+      params: { sensor_ids: [1, 2], event_noise: { flap: 'off', debounce_polls: 3 } },
     });
+    expect(await within(dlg).findByTestId('op-progress')).toBeTruthy();
   });
 
   it('the noisiest sensors table sets one sensor’s override', async () => {

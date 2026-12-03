@@ -5,6 +5,7 @@ import type { ApplyInterface, Device, DeviceTemplate } from '../api/types';
 import { applyOptions, sensorsToRemove } from '../lib/templates';
 import { ApplyTemplateModal } from './Templates';
 import { mockFetch, Wrap, type Call } from '../test/v13';
+import { mkOp, opsRoutes } from '../test/opsFixtures';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -84,23 +85,23 @@ function routes(inventory: 'ok' | 'missing' = 'ok') {
       return { status: 200, body: { items: [tpl('comware', true), tpl('plain', false)] } };
     if (method === 'GET' && url.startsWith('/api/devices/7/apply-template/interfaces'))
       return { status: 200, body: { items: ifs, inventory } };
-    if (method === 'POST' && url === '/api/devices/7/apply-template')
-      return {
-        status: 200,
-        body: {
-          device_id: 7,
-          template_id: 'comware',
-          created: [],
-          skipped: [],
-          removed: [{ sensor_id: 12, name: 'GE1/0/2 traffic' }],
-        },
-      };
-    return undefined;
+    return opsRoutes(mkOp(91, 'template.apply', { counters: { created: 0, removed: 1 } }))(
+      method,
+      url,
+    );
   });
 }
 
-const post = (calls: Call[]) =>
-  calls.find((c) => c.method === 'POST' && c.url === '/api/devices/7/apply-template');
+// [ops] the apply is a template.apply operation: its params are the old request body + device_id
+const post = (calls: Call[]) => {
+  const c = calls.find((x) => x.method === 'POST' && x.url === '/api/operations');
+  if (!c) return undefined;
+  const b = c.body as { kind: string; params: Record<string, unknown> };
+  expect(b.kind).toBe('template.apply');
+  const { device_id, ...rest } = b.params;
+  expect(device_id).toBe(7);
+  return { ...c, body: rest };
+};
 
 /**
  * Click the modal's Apply button deterministically.
@@ -175,8 +176,8 @@ describe('[1.3] B. apply template: ports', () => {
       interfaces: 'important',
       remove_unselected_interfaces: false,
     });
-    const removed = await screen.findByTestId('apply-removed');
-    expect(removed.textContent).toContain('GE1/0/2 traffic');
+    const removed = await screen.findByTestId('apply-result');
+    expect(removed.textContent).toContain('Removed 1');
   });
 
   it('choose ports: checklist, search, buttons, removal warning', async () => {
@@ -246,12 +247,7 @@ describe('[1.3] B. apply template: ports', () => {
         return { status: 200, body: { items: [tpl('comware', true)] } };
       if (method === 'GET' && url.startsWith('/api/devices/7/apply-template/interfaces'))
         return { status: 200, body: { items: withData, inventory: 'ok' } };
-      if (method === 'POST' && url === '/api/devices/7/apply-template')
-        return {
-          status: 200,
-          body: { device_id: 7, template_id: 'comware', created: [], skipped: [], removed: [] },
-        };
-      return undefined;
+      return opsRoutes(mkOp(92, 'template.apply'))(method, url);
     });
     render(
       <Wrap>

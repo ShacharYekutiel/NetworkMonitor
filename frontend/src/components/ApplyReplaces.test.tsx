@@ -5,6 +5,7 @@ import type { Device, DeviceTemplate, ReplaceCandidate } from '../api/types';
 import { initialReplacePick } from '../lib/templates';
 import { ApplyTemplateModal } from './Templates';
 import { mockFetch, Wrap, type Call } from '../test/v13';
+import { mkOp, opsRoutes } from '../test/opsFixtures';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -70,28 +71,27 @@ function routes(items: ReplaceCandidate[]) {
       };
     if (method === 'GET' && url.startsWith('/api/devices/7/apply-template/replaces'))
       return { status: 200, body: { items } };
-    if (method === 'POST' && url === '/api/devices/7/apply-template') {
-      const ids = ((body as { remove_sensor_ids?: number[] }).remove_sensor_ids ?? []).sort();
-      return {
-        status: 200,
-        body: {
-          device_id: 7,
-          template_id: 'hpe_comware',
-          created: [{ sensor_id: 20, name: 'CPU Board', type: 'snmp_custom' }],
-          skipped: [],
-          removed: [],
-          replaced: items
-            .filter((c) => ids.includes(c.sensor_id))
-            .map((c) => ({ sensor_id: c.sensor_id, name: c.name, type: c.type })),
-        },
-      };
+    if (method === 'POST' && url === '/api/operations') {
+      const p = (body as { params: { remove_sensor_ids?: number[] } }).params;
+      const removed = (p.remove_sensor_ids ?? []).length;
+      lastOp = mkOp(93, 'template.apply', { counters: { created: 1, removed } });
     }
-    return undefined;
+    return opsRoutes(lastOp)(method, url);
   });
 }
 
-const post = (calls: Call[]) =>
-  calls.find((c) => c.method === 'POST' && c.url === '/api/devices/7/apply-template');
+// [ops] the apply is a template.apply operation: its params are the old request body + device_id
+let lastOp = mkOp(93, 'template.apply');
+
+const post = (calls: Call[]) => {
+  const c = calls.find((x) => x.method === 'POST' && x.url === '/api/operations');
+  if (!c) return undefined;
+  const b = c.body as { kind: string; params: Record<string, unknown> };
+  expect(b.kind).toBe('template.apply');
+  const { device_id, ...rest } = b.params;
+  expect(device_id).toBe(7);
+  return { ...c, body: rest };
+};
 
 async function clickApply(templateId: string) {
   await waitFor(() => {
@@ -174,10 +174,8 @@ describe('[template-switch] apply template: sensors the template replaces', () =
     await clickApply('hpe_comware');
     await waitFor(() => expect(post(calls)).toBeTruthy());
     expect(post(calls)!.body).toEqual({ template_id: 'hpe_comware', remove_sensor_ids: [3, 4] });
-    const done = await screen.findByTestId('apply-replaced');
-    expect(done.textContent).toContain('Removed 2 sensors this template replaces');
-    expect(done.textContent).toContain('CPU Load');
-    expect(done.textContent).toContain('Memory');
+    const done = await screen.findByTestId('apply-result');
+    expect(done.textContent).toContain('Removed 2');
   });
 
   it('unticked: nothing is sent for removal', async () => {
@@ -192,8 +190,8 @@ describe('[template-switch] apply template: sensors the template replaces', () =
     await clickApply('hpe_comware');
     await waitFor(() => expect(post(calls)).toBeTruthy());
     expect(post(calls)!.body).toEqual({ template_id: 'hpe_comware' });
-    await screen.findByTestId('apply-result');
-    expect(screen.queryByTestId('apply-replaced')).toBeNull();
+    const done = await screen.findByTestId('apply-result');
+    expect(done.textContent).not.toContain('Removed');
   });
 
   it('no candidates: no section, the dialog as before', async () => {

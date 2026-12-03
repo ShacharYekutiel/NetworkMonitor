@@ -7,6 +7,7 @@ import i18n, { setLanguage } from '../../i18n';
 import { AuthProvider } from '../../hooks/auth';
 import { ThemeProvider } from '../../hooks/theme';
 import { ToastProvider } from '../toast';
+import { emptySummary, mkOp } from '../../test/opsFixtures';
 import { TreeNav } from '../Tree';
 
 const counts = { up: 1, warning: 0, down: 0, paused: 0, unknown: 0, unreachable: 0, total: 1 };
@@ -78,6 +79,18 @@ function mockFetch() {
         effects,
       });
     }
+    // [ops] the move is a tree.move operation
+    if (url === '/api/operations' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body));
+      moves.push(body.params);
+      return json(202, {
+        operation: mkOp(81, 'tree.move', {
+          counters: { moved_devices: body.params.device_ids.length },
+        }),
+        replayed: false,
+      });
+    }
+    if (url.startsWith('/api/operations/seen')) return json(200, { summary: emptySummary });
     if (url.startsWith('/api/tree/move') && init?.method === 'POST') {
       const body = JSON.parse(String(init.body));
       moves.push(body);
@@ -166,6 +179,9 @@ describe('Tree move (drag and drop, selection, Move to…)', () => {
     await waitFor(() =>
       expect(moves).toEqual([{ device_ids: [3], group_ids: [], target_group_id: 2 }]),
     );
+    // [ops] the dialog shows the finished operation with the old success text, then closes
+    expect(await within(dlg).findByText('Moved to Branch')).toBeInTheDocument();
+    fireEvent.click(within(dlg).getByTestId('op-dialog-close'));
     await waitFor(() => expect(screen.queryByTestId('move-confirm')).toBeNull());
   });
 

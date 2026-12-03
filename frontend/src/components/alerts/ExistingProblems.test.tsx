@@ -5,9 +5,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from '../../i18n';
-import type { AlertRule, ExistingProblemsPreview, ExistingProblemsResult } from '../../api/types';
+import type { AlertRule, ExistingProblemsPreview } from '../../api/types';
 import type { AlertRuleInput } from '../../api/endpoints';
 import { mockFetch, Wrap } from '../../test/v13';
+import { mkOp, opsRoutes } from '../../test/opsFixtures';
 import {
   ExistingProblemsDialog,
   ExistingProblemsField,
@@ -97,30 +98,10 @@ function preview(over: Partial<ExistingProblemsPreview> = {}): ExistingProblemsP
 
 const RULE = { id: 4, name: 'All', enabled: false } as AlertRule;
 
-function result(over: Partial<ExistingProblemsResult> = {}): ExistingProblemsResult {
-  return {
-    id: 9,
-    request_id: 'x',
-    rule_id: 4,
-    rule_name: 'All',
-    action: 'summary',
-    state: 'done',
-    replayed: false,
-    created_at: null,
-    finished_at: null,
-    actor: 'admin',
-    sensor_count: 5,
-    device_count: 2,
-    summary: {
-      channels: [
-        { channel_id: 1, name: 'mail', type: 'webhook', ok: true },
-        { channel_id: 2, name: 'tg', type: 'webhook', ok: true },
-      ],
-    },
-    notify: null,
-    ...over,
-  };
-}
+const sumOp = mkOp(101, 'alert_rule.existing_problems', {
+  counters: { messages_sent: 2, messages_failed: 0 },
+});
+const notifyOp = mkOp(102, 'alert_rule.existing_problems', { counters: { notifications: 5 } });
 
 describe('[existing] dialog', () => {
   it('enable: shows the preview, "do nothing" is the default and only enables the rule', async () => {
@@ -169,16 +150,16 @@ describe('[existing] dialog', () => {
     const calls = mockFetch((m, u) => {
       if (m === 'GET' && u.startsWith('/api/alert-rules/4/existing-problems'))
         return { status: 200, body: preview() };
-      if (m === 'POST' && u.startsWith('/api/alert-rules/4/existing-problems')) {
+      if (m === 'POST' && u === '/api/operations') {
         posts += 1;
         return posts === 1
           ? {
               status: 409,
               body: { error: { code: 'action_in_progress', message: 'x', details: null } },
             }
-          : { status: 200, body: result() };
+          : opsRoutes(sumOp)(m, u);
       }
-      return undefined;
+      return opsRoutes(sumOp)(m, u);
     });
     const onEnable = vi.fn(async () => undefined);
     const onClose = vi.fn();
@@ -196,13 +177,21 @@ describe('[existing] dialog', () => {
     fireEvent.click(screen.getByTestId('existing-confirm'));
     await screen.findByText('This is already being sent.');
     fireEvent.click(screen.getByTestId('existing-confirm'));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const posted = calls.filter((c) => c.method === 'POST').map((c) => c.body);
+    // [ops] the dialog shows the operation; Close ends it
+    await screen.findByTestId('op-progress');
+    const posted = calls
+      .filter((c) => c.method === 'POST' && c.url === '/api/operations')
+      .map((c) => c.body);
     expect(posted).toHaveLength(2);
     expect(posted[0]).toEqual(posted[1]); // the same request id: never sent twice
-    expect(posted[0]).toEqual({ request_id: expect.any(String), action: 'summary' });
+    expect(posted[0]).toEqual({
+      kind: 'alert_rule.existing_problems',
+      request_id: expect.any(String),
+      params: { rule_id: 4, action: 'summary' },
+    });
     expect(onEnable).toHaveBeenCalledTimes(1);
-    await screen.findByText('Summary sent to mail, tg');
+    fireEvent.click(screen.getByTestId('op-dialog-close'));
+    expect(onClose).toHaveBeenCalled();
   });
 
   it('notify above the threshold needs the explicit tick; a changed preview is shown again', async () => {
@@ -225,30 +214,16 @@ describe('[existing] dialog', () => {
         gets += 1;
         return { status: 200, body: big };
       }
-      if (m === 'POST') {
+      if (m === 'POST' && u === '/api/operations') {
         posts += 1;
         return posts === 1
           ? {
               status: 409,
               body: { error: { code: 'preview_changed', message: 'x', details: null } },
             }
-          : {
-              status: 200,
-              body: result({
-                action: 'notify',
-                summary: null,
-                notify: {
-                  rows_created: 5,
-                  messages: 50,
-                  channels: big.notify.channels,
-                  acknowledged: 0,
-                  in_maintenance: 0,
-                  flapping: 0,
-                },
-              }),
-            };
+          : opsRoutes(notifyOp)(m, u);
       }
-      return undefined;
+      return opsRoutes(notifyOp)(m, u);
     });
     const onClose = vi.fn();
     render(
@@ -279,10 +254,15 @@ describe('[existing] dialog', () => {
     expect((screen.getByTestId('existing-confirm') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText('Yes, send 50 messages'));
     fireEvent.click(screen.getByTestId('existing-confirm'));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const body = calls.filter((c) => c.method === 'POST').at(-1)?.body;
-    expect(body).toMatchObject({ action: 'notify', confirm_flood: true, expected_messages: 50 });
-    await screen.findByText('5 sensors queued: 50 messages');
+    await screen.findByTestId('op-progress');
+    const body = calls.filter((c) => c.method === 'POST' && c.url === '/api/operations').at(-1)
+      ?.body as { params: unknown };
+    expect(body.params).toMatchObject({
+      rule_id: 4,
+      action: 'notify',
+      confirm_flood: true,
+      expected_messages: 50,
+    });
   });
 
   it('re-renders every text after a language switch (Hebrew)', async () => {

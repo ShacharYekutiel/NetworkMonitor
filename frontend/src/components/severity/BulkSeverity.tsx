@@ -1,11 +1,15 @@
-// [severity] Bulk "Set severity…" of the sensor bulk bar: POST /api/sensors/bulk-severity with the
+// [severity] Bulk "Set severity…" of the sensor bulk bar ([ops] the sensors.bulk_severity operation) with the
 // two overrides, each "Leave unchanged", "Automatic" (clears it) or a level.
 import { useEffect, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { qk } from '../../api/endpoints';
-import { severityApi, type BulkSeverityInput } from '../../api/severity';
-import { useToast } from '../toast';
+import type { BulkSeverityInput } from '../../api/severity';
+import {
+  DialogProgress,
+  DialogProgressFooter,
+  useOperationDialog,
+} from '../operations/OperationDialog';
 import { Button, ErrorBox, Field, Modal } from '../ui';
 import { SeveritySelect, type SeverityChoice } from './Severity';
 
@@ -24,7 +28,6 @@ export function BulkSeverityModal({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const toast = useToast();
   const [down, setDown] = useState<SeverityChoice>('keep');
   const [warning, setWarning] = useState<SeverityChoice>('keep');
   const count = sensorIds.length;
@@ -32,24 +35,18 @@ export function BulkSeverityModal({
   if (down !== 'keep') body.severity_down = down || null;
   if (warning !== 'keep') body.severity_warning = warning || null;
   const nothing = down === 'keep' && warning === 'keep';
-  const m = useMutation({
-    mutationFn: () => severityApi.bulkSeverity(body),
-    onSuccess: (r) => {
-      void qc.invalidateQueries({ queryKey: ['sensors'] });
-      void qc.invalidateQueries({ queryKey: ['sensor'] });
-      void qc.invalidateQueries({ queryKey: qk.dashboard });
-      if (deviceId !== undefined) void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
-      toast.push('success', t('severity.bulk.done', { count: r.updated }));
-      onDone?.();
-      onClose();
-    },
+  // [ops] one sensors.bulk_severity operation; the old onSuccess runs at its finish
+  const d = useOperationDialog(open, () => {
+    void qc.invalidateQueries({ queryKey: ['sensors'] });
+    void qc.invalidateQueries({ queryKey: ['sensor'] });
+    void qc.invalidateQueries({ queryKey: qk.dashboard });
+    if (deviceId !== undefined) void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
+    onDone?.();
   });
   useEffect(() => {
     if (!open) return;
     setDown('keep');
     setWarning('keep');
-    m.reset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   return (
     <Modal
@@ -58,43 +55,55 @@ export function BulkSeverityModal({
       title={t('severity.bulk.title', { count })}
       testId="bulk-severity"
       footer={
-        <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button
-            variant="primary"
-            busy={m.isPending}
-            disabled={nothing || !count}
-            onClick={() => m.mutate()}
-          >
-            {t('impact.apply')}
-          </Button>
-        </>
+        d.op ? (
+          <DialogProgressFooter onClose={onClose} />
+        ) : (
+          <>
+            <Button onClick={onClose}>{t('common.cancel')}</Button>
+            <Button
+              variant="primary"
+              busy={d.pending}
+              disabled={nothing || !count}
+              onClick={() => d.run('sensors.bulk_severity', { ...body })}
+            >
+              {t('impact.apply')}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="grid gap-3">
-        <Field label={t('severity.whenDown')}>
-          <SeveritySelect
-            testId="bulk-severity-down"
-            value={down}
-            onChange={setDown}
-            automatic={t('severity.automatic')}
-            allowKeep
-          />
-        </Field>
-        <Field label={t('severity.whenWarning')}>
-          <SeveritySelect
-            testId="bulk-severity-warning"
-            value={warning}
-            onChange={setWarning}
-            automatic={t('severity.automatic')}
-            allowKeep
-          />
-        </Field>
-        <p className="m-0 text-xs text-ink-subtle">
-          {nothing ? t('severity.bulk.pickOne') : t('severity.overrideHint')}
-        </p>
-        <ErrorBox error={m.error} />
-      </div>
+      {d.op ? (
+        <DialogProgress
+          dialog={d}
+          onClose={onClose}
+          resultText={(op) => t('severity.bulk.done', { count: op.counters.updated ?? 0 })}
+        />
+      ) : (
+        <div className="grid gap-3">
+          <Field label={t('severity.whenDown')}>
+            <SeveritySelect
+              testId="bulk-severity-down"
+              value={down}
+              onChange={setDown}
+              automatic={t('severity.automatic')}
+              allowKeep
+            />
+          </Field>
+          <Field label={t('severity.whenWarning')}>
+            <SeveritySelect
+              testId="bulk-severity-warning"
+              value={warning}
+              onChange={setWarning}
+              automatic={t('severity.automatic')}
+              allowKeep
+            />
+          </Field>
+          <p className="m-0 text-xs text-ink-subtle">
+            {nothing ? t('severity.bulk.pickOne') : t('severity.overrideHint')}
+          </p>
+          <ErrorBox error={d.error} />
+        </div>
+      )}
     </Modal>
   );
 }

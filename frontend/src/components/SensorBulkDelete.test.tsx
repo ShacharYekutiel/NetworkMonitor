@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import i18n from '../i18n';
 import { DeviceSensorsCard } from '../pages/DevicePage';
 import { mkSensor, mockFetch, Wrap } from '../test/v13';
+import { mkOp, opsRoutes } from '../test/opsFixtures';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -46,11 +47,16 @@ describe('sensor select all + bulk delete', () => {
     expect(screen.queryByTestId('sensor-bulk-bar')).toBeNull();
   });
 
-  it('Delete… lists the names and the history warning, then posts bulk-delete', async () => {
-    const calls = mockFetch((method, url) =>
-      method === 'POST' && url === '/api/sensors/bulk-delete'
-        ? { status: 200, body: { deleted: 3 } }
-        : undefined,
+  it('Delete… lists the names and the history warning, then starts sensors.bulk_delete', async () => {
+    const calls = mockFetch(
+      opsRoutes(
+        mkOp(61, 'sensors.bulk_delete', {
+          state: 'partial',
+          counters: { deleted: 2 },
+          failures_total: 1,
+          failures_stored: 1,
+        }),
+      ),
     );
     card();
     fireEvent.click(screen.getByTestId('sensor-select-all'));
@@ -61,9 +67,15 @@ describe('sensor select all + bulk delete', () => {
     const items = within(screen.getByTestId('bulk-delete-list')).getAllByRole('listitem');
     expect(items.map((x) => x.textContent)).toEqual(['Ping', 'Gi1/0/1', 'Gi1/0/2']);
     fireEvent.click(within(dlg).getByRole('button', { name: 'Delete 3 sensors' }));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/sensors/bulk-delete')).toBe(true));
-    const c = calls.find((x) => x.url === '/api/sensors/bulk-delete')!;
-    expect(c.body).toEqual({ sensor_ids: [1, 2, 3] });
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/operations')).toBe(true));
+    const c = calls.find((x) => x.url === '/api/operations')!;
+    expect(c.body).toMatchObject({
+      kind: 'sensors.bulk_delete',
+      params: { sensor_ids: [1, 2, 3] },
+    });
+    // the result says what was done, the failure has its "Details" link
+    expect(await within(dlg).findByText('2 sensors deleted.')).toBeTruthy();
+    expect(within(dlg).getByTestId('op-failures-link').getAttribute('href')).toBe('/operations/61');
     await waitFor(() => expect(screen.queryByTestId('sensor-bulk-bar')).toBeNull());
   });
 
