@@ -1507,6 +1507,28 @@
         "warnNote": "Not accepted: the binding collects (the protection is off) and the cluster device keeps a warning mark.",
         "changed": "The account's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
       }
+    },
+    "card": {
+      "title": "NetApp ONTAP",
+      "blocked": "Collection is blocked: the account can change the cluster. Only the role check runs until an administrator accepts the risk or the account is made read-only.",
+      "stale": "The data may be out of date: collection from this cluster is not running.",
+      "inventory": "Inventory",
+      "capped": "The sensor limit was reached in: {{sets}}. The rest is still read and counted in the summaries; the limit is a setting of each list.",
+      "views": "Tables",
+      "check": "Check the role now",
+      "checked": "Role checked.",
+      "accept": "Accept the risk…",
+      "withdraw": "Withdraw the acceptance…",
+      "accepted": "Risk accepted by {{user}} on {{time}}.",
+      "acceptedOld": "An earlier acceptance does not cover today's rights; accept again or use a read-only account.",
+      "acceptTitle": "Accept the risk for {{name}}",
+      "acceptBody": "The account can change the cluster. NetworkMonitor never does (it sends GET requests only), but if the password leaks the account can be misused. Collection starts at once; the device keeps a permanent warning mark; the acceptance is audited and can be withdrawn.",
+      "acceptCheck": "I accept the risk for exactly these rights",
+      "acceptDo": "Accept the risk",
+      "withdrawTitle": "Withdraw the acceptance for {{name}}",
+      "withdrawBody": "While the account can change the cluster and the protection is on, collection stops at once.",
+      "withdrawDo": "Withdraw",
+      "changed": "The account's rights changed meanwhile; the card shows the current ones. Review them and accept again if still needed."
     }
   }
 }

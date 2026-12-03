@@ -28,9 +28,10 @@ import { ConditionsSettings } from './ConditionsSettings';
 import { PrivilegeReportView } from './PrivilegeReport';
 import { PromotionRules } from './PromotionRules';
 
-/** The permanent warning mark of a source (api.md `Device.infra_warnings`, derived from the source). */
+/** The permanent warning mark of a source (api.md `Device.infra_warnings`, derived from the source;
+ * [infra-S2] the same rule for a storage source). */
 export function sourceWarning(
-  s: VsphereSource,
+  s: Pick<VsphereSource, 'privileges' | 'risk'>,
 ): 'excess_privileges_accepted' | 'excess_privileges' | 'privileges_unknown' | null {
   if (s.privileges.state === 'unknown') return 'privileges_unknown';
   if (s.privileges.state !== 'excess') return null;

@@ -21,6 +21,7 @@ import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../../../api/endpoints';
 import { InfraWarningLine } from '../vsphere/InfraWarningMark';
 import { SourceObjectStrip } from '../vsphere/SourceObjectStrip';
+import { ClusterCards } from '../storage/ClusterCard';
 
 export const SERVER_TABS = ['views', 'bindings'] as const;
 export type ServerTab = (typeof SERVER_TABS)[number];
@@ -82,6 +83,8 @@ export function ServerLayout({
       <ServerStrips deviceId={deviceId} kind={kind} />
       {/* [infra-S1] the VMware card of a vCenter / standalone ESXi device (nothing while the feature is OFF) */}
       {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
+      {/* [infra-S2] the NetApp ONTAP card of a cluster device (nothing while the feature is OFF) */}
+      {kind === 'service' && <ClusterCards deviceId={deviceId} />}
       <div className="sm:hidden">
         <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (

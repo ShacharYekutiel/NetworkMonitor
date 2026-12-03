@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from '@tanstack/react-query';
 import { qk } from '../api/endpoints';
 import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
+import { qkStorage } from '../api/infraStorage';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -348,6 +349,13 @@ export function applyLiveMessage(
       if (entity === 'config_backup') {
         batch.add(qk3.deviceConfig(id));
         batch.add(['config-backups']);
+        break;
+      }
+      // [infra-S2] a storage source's privilege state changed (check, accept, withdraw): the
+      // cluster cards and the warning marks of the tree
+      if ((entity as string) === 'infra_storage_source') {
+        batch.add(qkStorage.all);
+        batch.add(qk.tree);
         break;
       }
       // Settings (time zone, default language) are public: refetch them if announced.

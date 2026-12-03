@@ -1,6 +1,6 @@
 // [infra-F0] F0-F1: the Views tab — every view of every binding of the device as a table (cards on
 // a phone), with search and cursor paging; address columns stay left-to-right.
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -242,6 +242,9 @@ export function ViewPageRows({
   );
 }
 
+/** [infra-S2] The in-page anchor of a view's table (links from a card: `?tab=views#<anchor>`). */
+export const viewAnchor = (bindingId: number, view: string) => `infra-view-${bindingId}-${view}`;
+
 export function ViewTable({ binding, view }: { binding: Binding; view: string }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -256,9 +259,21 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
   });
   const p: ViewPage | undefined = page.data;
   const title = p ? l10n(p.title, i18n.language) : view;
+  const anchor = viewAnchor(binding.id, view);
+  const loaded = !!p;
+  // a link to this table (`#<anchor>`) scrolls to it once it has rendered
+  useEffect(() => {
+    if (loaded && window.location.hash === `#${anchor}`)
+      document.getElementById(anchor)?.scrollIntoView?.({ block: 'start' });
+  }, [loaded, anchor]);
   return (
     <Card title={<span dir="auto">{title}</span>} bodyClassName="p-0">
-      <div data-testid="view-table" data-view={view} className="grid gap-2 p-3">
+      <div
+        id={anchor}
+        data-testid="view-table"
+        data-view={view}
+        className="grid scroll-mt-24 gap-2 p-3"
+      >
         <Input
           aria-label={ti('f0.views.search')}
           placeholder={ti('f0.views.search')}
