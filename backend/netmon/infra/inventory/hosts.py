@@ -198,10 +198,7 @@ async def _make_host(
     lang: str = "en",
 ) -> int:  # fmt: skip
     """Create or link one host device and its via-binding (in the caller's transaction)."""
-    from netmon.infra.bindings import resolve
-    from netmon.infra.bindings import service as svc
     from netmon.models import Device
-    from netmon.models.infra import TemplateBinding
 
     if how == "link":
         assert device_id is not None
@@ -225,32 +222,62 @@ async def _make_host(
         {"d": dev.id, "a": json.dumps({ORIGIN_KEY: "linked" if how == "link" else "created"}),
          "o": item.object_id},
     )  # fmt: skip
-    template = svc.registry_template(HOST_TEMPLATE)
-    if template is not None and await svc.find_binding(session, dev.id, HOST_TEMPLATE, "") is None:
-        params = resolve.validate_params(template, {})
-        limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
-        snap = svc.snapshot_or_error(template, params, limit)
-        b = TemplateBinding(
-            device_id=dev.id,
-            template_id=HOST_TEMPLATE,
-            template_version=int(template["version"]),
-            template_source="user" if template.get("source") == "user" else "builtin",
-            instance_key=resolve.instance_key(template, params),
-            params=params,
-            resolved=snap,
-            resolved_digest=resolve.digest(template),
-            state="active",
-            via_binding_id=bid,
-            object_ref=item.ref,
-        )
-        session.add(b)
-        await session.flush()
-        sensors = svc.build_binding_sensors(b, snap, lang, dev.enabled)
-        for src in resolve.sources(snap):
-            if await svc.status_sensor(session, dev.id, src) is None:
-                sensors.append(svc.build_status_sensor(dev.id, src, dev.enabled))
-        session.add_all(sensors)
+    await bind_defaults(session, dev, HOST_TEMPLATE, lang, via=bid, ref=item.ref)
     return int(dev.id)
+
+
+async def bind_defaults(
+    session: Any,
+    dev: Any,
+    template_id: str,
+    lang: str = "en",
+    *,
+    via: int | None = None,
+    ref: str | None = None,
+) -> str | None:
+    """Bind a schema-2 template with its default params on `dev` (its sensors and the
+    collection-status sensors of its sources) in the caller's transaction. Returns an error
+    text instead of raising (a template that cannot be bound is reported, never fatal)."""
+    from netmon.infra.bindings import resolve
+    from netmon.infra.bindings import service as svc
+    from netmon.models.infra import TemplateBinding
+
+    template = svc.registry_template(template_id)
+    if template is None:
+        return f"unknown template: {template_id}"
+    try:
+        params = resolve.validate_params(template, {})
+    except resolve.ParamError as exc:
+        return f"cannot bind with defaults: {exc}"[:300]
+    ikey = resolve.instance_key(template, params)
+    if await svc.find_binding(session, dev.id, template_id, ikey) is not None:
+        return None  # already bound: nothing to do
+    limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
+    try:
+        snap = svc.snapshot_or_error(template, params, limit)
+    except Exception as exc:  # noqa: BLE001 - reported per device
+        return f"cannot bind: {exc}"[:300]
+    b = TemplateBinding(
+        device_id=dev.id,
+        template_id=template_id,
+        template_version=int(template["version"]),
+        template_source="user" if template.get("source") == "user" else "builtin",
+        instance_key=ikey,
+        params=params,
+        resolved=snap,
+        resolved_digest=resolve.digest(template),
+        state="active",
+        via_binding_id=via,
+        object_ref=ref,
+    )
+    session.add(b)
+    await session.flush()
+    sensors = svc.build_binding_sensors(b, snap, lang, dev.enabled)
+    for src in resolve.sources(snap):
+        if await svc.status_sensor(session, dev.id, src) is None:
+            sensors.append(svc.build_status_sensor(dev.id, src, dev.enabled))
+    session.add_all(sensors)
+    return None
 
 
 async def apply(

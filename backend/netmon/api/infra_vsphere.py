@@ -10,11 +10,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-from netmon.api.deps import DB, RT, Admin, Audit
+from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.inventory import sources
 
@@ -246,3 +246,304 @@ async def hosts_confirm(
         "over_cap": res.over_cap,
         "source": await sources.vsphere_source_out(session, rt, b),
     }
+
+
+# ---------------------------------------------------------------- promotion rules (S1-13)
+class RuleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=128)
+    match: dict[str, Any]
+    group_id: int
+    templates: list[str] = Field(default_factory=list, max_length=10)
+    add_ping: bool = True
+    sort_order: int = 0
+
+
+class RulePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    match: dict[str, Any] | None = None
+    group_id: int | None = None
+    templates: list[str] | None = Field(default=None, max_length=10)
+    add_ping: bool | None = None
+    sort_order: int | None = None
+    enabled: bool | None = None
+    preview_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+async def _rule_check(session: Any, body: Any) -> dict[str, Any]:
+    """The checked definition of a rule body (422 per field)."""
+    from netmon.infra.inventory import promote as pm
+    from netmon.infra.inventory import rules
+    from netmon.models import Group
+
+    try:
+        match = rules.check_match(body.match)
+    except rules.RuleError as exc:
+        raise validation_error(["body", *exc.loc], str(exc)) from None
+    if await session.get(Group, body.group_id) is None:
+        raise validation_error(["body", "group_id"], "group does not exist")
+    if err := pm.check_templates(list(body.templates)):
+        raise validation_error(["body", "templates"], err)
+    return {
+        "match": match,
+        "group_id": body.group_id,
+        "templates": list(body.templates),
+        "add_ping": bool(body.add_ping),
+    }
+
+
+async def _rule(session: Any, bid: int, rule_id: int) -> Any:
+    from netmon.api.errors import not_found
+
+    r = (
+        await session.execute(
+            text("SELECT * FROM infra_promotion_rules WHERE id = :i AND binding_id = :b"),
+            {"i": rule_id, "b": bid},
+        )
+    ).first()
+    if r is None:
+        raise not_found("Promotion rule")
+    return r
+
+
+async def _rule_out(session: Any, r: Any) -> dict[str, Any]:
+    from netmon.infra.inventory import rules
+
+    name = None
+    if r.group_id is not None:
+        name = (
+            await session.execute(text("SELECT name FROM groups WHERE id = :g"), {"g": r.group_id})
+        ).scalar_one_or_none()
+    return rules.rule_out(r, name)
+
+
+def _rule_entity(r: Any) -> Any:
+    from netmon.services import audit
+
+    return audit.entity("infra_promotion_rule", int(r.id), r.name)
+
+
+def _rules_changed(rt: Any, rule_id: int, action: str) -> None:
+    rt.hub.broadcast(
+        "config.changed",
+        {"entity": "infra_promotion_rule", "id": rule_id, "action": action},
+        admin_only=True,
+    )
+
+
+@router.get("/api/infra/vsphere/{binding_id}/promotion-rules")
+async def rules_list(binding_id: int, _: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    from netmon.infra.inventory import rules
+    from netmon.services import events as events_svc
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    evs = await rules.disable_orphans(session, rt, b.id)  # a deleted group disables its rules
+    if evs:
+        await session.commit()
+        events_svc.published(rt, evs)
+    rows = await session.execute(
+        text("SELECT * FROM infra_promotion_rules WHERE binding_id = :b ORDER BY sort_order, id"),
+        {"b": b.id},
+    )
+    return {"items": [await _rule_out(session, r) for r in rows.all()]}
+
+
+@router.post("/api/infra/vsphere/{binding_id}/promotion-rules", response_model=None)
+async def rules_create(
+    binding_id: int, body: RuleBody, user: Admin, rt: RT, session: DB, ctx: Audit
+) -> Any:
+    from fastapi.responses import JSONResponse
+
+    from netmon.infra.inventory import rules
+    from netmon.services import audit
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    d = await _rule_check(session, body)
+    dup = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM infra_promotion_rules WHERE binding_id = :b "
+                "AND lower(name) = lower(:n)"
+            ),
+            {"b": b.id, "n": body.name.strip()},
+        )
+    ).first()
+    if dup is not None:
+        raise ApiError(
+            409, "conflict", "A promotion rule with this name exists", [{"field": "name"}]
+        )
+    import json
+
+    rid = (
+        await session.execute(
+            text(
+                "INSERT INTO infra_promotion_rules (binding_id, name, enabled, match, group_id, "
+                "templates, add_ping, sort_order, definition_digest, created_by) VALUES "
+                "(:b, :n, false, CAST(:m AS jsonb), :g, CAST(:t AS jsonb), :p, :o, :dg, :u) "
+                "RETURNING id"
+            ),
+            {
+                "b": b.id,
+                "n": body.name.strip(),
+                "m": json.dumps(d["match"]),
+                "g": d["group_id"],
+                "t": json.dumps(d["templates"]),
+                "p": d["add_ping"],
+                "o": body.sort_order,
+                "dg": rules.digest(**d),
+                "u": user.id,
+            },
+        )
+    ).scalar_one()
+    r = await _rule(session, b.id, int(rid))
+    await audit.record(
+        session,
+        ctx,
+        "infra_promotion_rule.create",
+        _rule_entity(r),
+        audit.created({**d, "name": r.name, "sort_order": r.sort_order, "enabled": False}),
+    )
+    out = await _rule_out(session, r)
+    await session.commit()
+    _rules_changed(rt, int(rid), "created")
+    return JSONResponse(out, status_code=201)
+
+
+@router.post("/api/infra/vsphere/{binding_id}/promotion-rules/preview")
+async def rules_preview_unsaved(
+    binding_id: int, body: RuleBody, _: Admin, rt: RT, session: DB
+) -> dict[str, Any]:
+    from netmon.infra.inventory import rules
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    d = await _rule_check(session, body)
+    return await rules.preview(session, b.id, **d, sort_order=body.sort_order)
+
+
+@router.post("/api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}/preview")
+async def rules_preview_stored(
+    binding_id: int, rule_id: int, _: Admin, rt: RT, session: DB
+) -> dict[str, Any]:
+    from netmon.infra.inventory import rules
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    r = await _rule(session, b.id, rule_id)
+    out = await rules.preview(
+        session,
+        b.id,
+        dict(r.match or {}),
+        r.group_id,
+        list(r.templates or []),
+        bool(r.add_ping),
+        sort_order=r.sort_order,
+        rule_id=r.id,
+    )
+    await session.execute(
+        text("UPDATE infra_promotion_rules SET previewed_digest = :d WHERE id = :i"),
+        {"d": out["digest"], "i": r.id},
+    )
+    await session.commit()
+    return out
+
+
+@router.patch("/api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}")
+async def rules_patch(
+    binding_id: int, rule_id: int, body: RulePatch, _: Admin, rt: RT, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    import json
+
+    from netmon.infra.inventory import rules
+    from netmon.services import audit
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    r = await _rule(session, b.id, rule_id)
+    given = body.model_fields_set
+    merged = RuleBody(
+        name=body.name if body.name is not None else r.name,
+        match=body.match if body.match is not None else dict(r.match or {}),
+        group_id=body.group_id if body.group_id is not None else (r.group_id or 0),
+        templates=body.templates if body.templates is not None else list(r.templates or []),
+        add_ping=body.add_ping if body.add_ping is not None else bool(r.add_ping),
+        sort_order=body.sort_order if body.sort_order is not None else int(r.sort_order),
+    )
+    d = await _rule_check(session, merged)
+    new_digest = rules.digest(**d)
+    enabled = bool(body.enabled) if "enabled" in given and body.enabled is not None else r.enabled
+    definition_changed = new_digest != r.definition_digest
+    turning_on = enabled and not r.enabled
+    if (turning_on or (enabled and definition_changed)) and body.preview_digest != new_digest:
+        raise ApiError(
+            409,
+            "preview_required",
+            "Preview this rule's definition before enabling it",
+            [{"digest": new_digest}],
+        )
+    if "name" in given and body.name is not None:
+        dup = (
+            await session.execute(
+                text(
+                    "SELECT 1 FROM infra_promotion_rules WHERE binding_id = :b "
+                    "AND lower(name) = lower(:n) AND id <> :i"
+                ),
+                {"b": b.id, "n": body.name.strip(), "i": r.id},
+            )
+        ).first()
+        if dup is not None:
+            raise ApiError(409, "conflict", "A promotion rule with this name exists")
+    before = await _rule_out(session, r)
+    await session.execute(
+        text(
+            "UPDATE infra_promotion_rules SET name = :n, enabled = :e, match = CAST(:m AS jsonb), "
+            "group_id = :g, templates = CAST(:t AS jsonb), add_ping = :p, sort_order = :o, "
+            "definition_digest = :dg, previewed_digest = COALESCE(CAST(:pd AS text), "
+            "previewed_digest), updated_at = now() WHERE id = :i"
+        ),
+        {
+            "n": merged.name.strip(),
+            "e": enabled,
+            "m": json.dumps(d["match"]),
+            "g": d["group_id"],
+            "t": json.dumps(d["templates"]),
+            "p": d["add_ping"],
+            "o": merged.sort_order,
+            "dg": new_digest,
+            "pd": body.preview_digest,
+            "i": r.id,
+        },
+    )
+    r = await _rule(session, b.id, r.id)
+    after = await _rule_out(session, r)
+    keys = ("name", "enabled", "match", "group_id", "templates", "add_ping", "sort_order")
+    changes = audit.diff({k: before[k] for k in keys}, {k: after[k] for k in keys})
+    if changes:
+        await audit.record(session, ctx, "infra_promotion_rule.update", _rule_entity(r), changes)
+    await session.commit()
+    _rules_changed(rt, int(r.id), "updated")
+    if turning_on or (enabled and definition_changed):  # runs over all VMs, in the background
+        rt.spawn(rules.evaluate(rt, b.id, None))
+    return after
+
+
+@router.delete("/api/infra/vsphere/{binding_id}/promotion-rules/{rule_id}", status_code=204)
+async def rules_delete(
+    binding_id: int, rule_id: int, _: Admin, rt: RT, session: DB, ctx: Audit
+) -> Response:
+    from netmon.services import audit
+
+    sources.require_vsphere(rt)
+    b = await sources.vsphere_binding(session, binding_id)
+    r = await _rule(session, b.id, rule_id)
+    out = await _rule_out(session, r)
+    await session.execute(text("DELETE FROM infra_promotion_rules WHERE id = :i"), {"i": r.id})
+    await audit.record(
+        session, ctx, "infra_promotion_rule.delete", _rule_entity(r), audit.deleted(out)
+    )
+    await session.commit()
+    _rules_changed(rt, int(r.id), "deleted")
+    return Response(status_code=204)

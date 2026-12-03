@@ -108,6 +108,7 @@ class Outcome:
     runs_on_changed: bool = False
     maintenance_changed: bool = False
     new_hosts: bool = False  # [S1-10] new host objects: the automatic host addition
+    rule_candidates: list[int] = field(default_factory=list)  # [S1-13] VMs for the rules
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -211,6 +212,19 @@ async def apply_item(
         await _ids_of_new(session, bid, rows, writes)
     for c in changes:
         st.tracker.observe(c, at.timestamp())
+    out.rule_candidates = [  # [S1-13] new VMs, or VMs whose folder / tags / name / power changed
+        int(r.id)
+        for r in writes
+        if r.type == "vm"
+        and r.id is not None
+        and r.deleted_at is None
+        and (
+            r.is_new
+            or r.prev.get("rule:name") != r.name
+            or any(r.prev.get(f"rule:{k}") != r.attributes.get(k) for k in ("folder_path", "tags"))
+            or r.prev.get("power") != r.attributes.get("power")
+        )
+    ]
     placement = (
         delta.full
         or bool(delta.added or delta.removed or transfers)
@@ -270,6 +284,11 @@ async def _load(session: Any, bid: int, delta: InventoryDelta) -> dict[str, _Row
             r.last_seen,
         )
         out[r.ref].prev = {f: out[r.ref].attributes.get(f) for f in TRACKED}
+        # [S1-13] what the promotion rules match on
+        out[r.ref].prev.update(
+            {f"rule:{k}": out[r.ref].attributes.get(k) for k in ("folder_path", "tags")}
+        )
+        out[r.ref].prev["rule:name"] = r.name
     return out
 
 
@@ -712,6 +731,10 @@ def after_commit(rt: Any, outcomes: list[Outcome]) -> None:
             from netmon.infra.inventory import hosts
 
             rt.spawn(hosts.auto_add(rt, o.binding_id))
+        if o.rule_candidates:  # [S1-13] queued: the rules run in their own transactions
+            from netmon.infra.inventory import rules
+
+            rt.spawn(rules.evaluate(rt, o.binding_id, o.rule_candidates))
     for o in outcomes:
         f = st.frames.setdefault(o.binding_id, _Frame())
         f.added += o.frame.added

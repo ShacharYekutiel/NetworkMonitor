@@ -10,9 +10,10 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from netmon.api.deps import DB, RT, Viewer
+from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.bindings import service as svc
 from netmon.infra.inventory.sources import require_vsphere
@@ -110,3 +111,62 @@ async def get_object(object_id: int, _: Viewer, rt: RT, session: DB) -> dict[str
     if out is None:
         raise ApiError(404, "not_found", "Object not found")
     return out
+
+
+# ---------------------------------------------------------------- [infra-S1] S1-13 (B2)
+class PromoteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    object_ids: list[int] = Field(min_length=1, max_length=100)
+    group_id: int
+    templates: list[str] = Field(default_factory=list, max_length=10)
+    add_ping: bool = True
+    link: dict[int, int] = Field(default_factory=dict)
+    dry_run: bool = False
+
+
+@router.post("/api/infra/objects/promote", response_model=None)
+async def promote_objects(body: PromoteIn, user: Admin, rt: RT, session: DB, ctx: Audit) -> Any:
+    """api.md `POST /api/infra/objects/promote` (manual promotion; dry run writes nothing)."""
+    from fastapi.responses import JSONResponse
+    from sqlalchemy import text
+
+    from netmon.infra.inventory import promote as pm
+    from netmon.models import Device, Group
+
+    require_vsphere(rt)
+    if await session.get(Group, body.group_id) is None:
+        raise validation_error(["body", "group_id"], "group does not exist")
+    if err := pm.check_templates(body.templates):
+        raise validation_error(["body", "templates"], err)
+    bids = {
+        int(r)
+        for r in (
+            await session.execute(
+                text("SELECT DISTINCT binding_id FROM infra_objects WHERE id = ANY(:i)"),
+                {"i": body.object_ids},
+            )
+        ).scalars()
+    }
+    if len(bids) > 1:
+        raise validation_error(["body", "object_ids"], "objects of several vCenters")
+    for oid, did in body.link.items():
+        if oid not in body.object_ids:
+            raise validation_error(["body", "link", str(oid)], "not one of object_ids")
+        if await session.get(Device, did) is None:
+            raise validation_error(["body", "link", str(oid)], "device does not exist")
+    lang = user.language if user.language in ("en", "he") else "en"
+    await session.rollback()
+    out = await pm.promote(
+        rt,
+        pm.Request(
+            list(body.object_ids),
+            body.group_id,
+            list(body.templates),
+            body.add_ping,
+            dict(body.link),
+            body.dry_run,
+        ),
+        ctx=ctx,
+        lang=lang,
+    )
+    return JSONResponse(out, status_code=200 if body.dry_run else 201)
