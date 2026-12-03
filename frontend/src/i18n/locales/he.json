@@ -4649,6 +4649,8 @@
     "allGood": "הכול תקין",
     "subline": "{{sensors}} ב-{{devices}}",
     "restOk": "הכול אחר תקין",
+    "problemsShown": "מוצגים {{shown}} מתוך {{total}}",
+    "problemsMore": "השאר מופיעים בעץ ההתקנים ובדף האירועים.",
     "site": "אתר",
     "allSites": "כל האתרים",
     "network": "הרשת",

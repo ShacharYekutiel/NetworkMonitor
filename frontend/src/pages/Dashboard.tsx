@@ -313,7 +313,10 @@ export function DashboardPage() {
   if (isLoading) return <Loading />;
   if (error || !data) return <ErrorBox error={error} />;
 
-  const n = data.problem_sensors.length;
+  // [1.8.1] the list holds at most 20; during an outage the headline said "20 need attention"
+  // while 155 sensors were down. The server's exact count when it sends one.
+  const n = data.problem_count ?? data.problem_sensors.length;
+  const shown = data.problem_sensors.length;
   const scrollToProblems = () =>
     document.getElementById('nm-problems')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const showMap = !!map.data && map.data.nodes.length > 0;
@@ -501,6 +504,13 @@ export function DashboardPage() {
                 {data.problem_sensors.map((s) => (
                   <ProblemRow key={s.id} s={s} now={now} severity={!!sevCounts} />
                 ))}
+                {n > shown && (
+                  <ListRow
+                    testId="problems-more"
+                    title={t('home.problemsShown', { shown, total: n })}
+                    subtitle={t('home.problemsMore')}
+                  />
+                )}
               </GroupList>
             ) : (
               <GroupList>

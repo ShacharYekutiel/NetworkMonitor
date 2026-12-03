@@ -4573,6 +4573,8 @@
     "allGood": "All good",
     "subline": "{{sensors}} on {{devices}}",
     "restOk": "everything else is up",
+    "problemsShown": "Showing {{shown}} of {{total}}",
+    "problemsMore": "The rest are in the device tree and on the Events page.",
     "site": "Site",
     "allSites": "All sites",
     "network": "Network",
