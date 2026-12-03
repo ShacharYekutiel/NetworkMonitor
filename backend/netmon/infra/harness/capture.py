@@ -7,8 +7,14 @@ inside the session, TLS verify / pin from the credential), the kind registry's e
 session (`preview.Runner`). Every page the executor reads is recorded **after** the run-time
 deny-list (`denylist.rest_strip`), then sanitised:
 
+- **free text is safe by default:** a string is kept only under a known-safe key (enumerations,
+  times, durations, the version text, codes, object names and paths); every other string (EMS
+  messages, comments, descriptions, reasons, …) becomes `[text: <length class>]`.
+  `--keep-free-text` keeps it (names / addresses replaced) and prints a warning;
 - names of objects (cluster, nodes, SVMs, aggregates, volumes, LUNs, LIFs, …) → `node-1`,
-  `vol-3`, … everywhere they appear, also inside paths and messages;
+  `vol-3`, … everywhere they appear, also inside paths; other names → `name-N` (port, disk
+  and EMS event-type names are kept); host names (`a.b.c` tokens anywhere, `*host*` / `*fqdn*` /
+  `*domain*` / `*address*` keys) → `host-N.example.invalid`;
 - IPv4 / IPv6 addresses → RFC 5737 / RFC 3849 documentation addresses; MAC addresses →
   locally administered `02:00:00:00:…`;
 - UUIDs → `00000000-0000-4000-8000-000000000001`, …;
@@ -215,10 +221,33 @@ IPV4_RE = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 IPV6_RE = re.compile(r"(?<![0-9A-Za-z:])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![0-9A-Za-z:])")
 MAC_RE = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# host names with at least one dot ending in a letter label (`filer01.corp.example`); `.invalid`
+# (our own placeholders) is left alone
+FQDN_RE = re.compile(
+    r"(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{1,62}(?![\w-])"
+)
 SERIAL_KEYS = {"serial_number", "serial", "system_id", "system_serial_number", "wwn", "wwpn"}
-SERIAL_KEYS |= {"wwnn", "iqn", "nqn", "naa", "partner_serial_number"}
-TEXT_KEYS = {"contact", "location", "description", "comment"}
-HOST_KEY_RE = re.compile(r"(fqdn|hostname|host_name|dns|domain)", re.I)
+SERIAL_KEYS |= {"wwnn", "iqn", "nqn", "naa", "partner_serial_number", "uid"}
+HOST_KEY_RE = re.compile(r"(fqdn|hostname|host_name|dns|domain|address|server)", re.I)
+# Safe by default: a string is kept (with names, addresses, UUIDs replaced) only under one of these
+# keys — enumerations, times / durations, the version text, codes, object names and paths. Every
+# other string is free text and becomes `[text: <length class>]` (unless --keep-free-text).
+SAFE_KEYS = {
+    "name", "path", "uuid", "state", "status", "type", "style", "subtype", "severity", "class",
+    "disk_class", "container_type", "os_type", "model", "full", "time", "timestamp", "lag_time",
+    "duration", "family", "netmask", "access", "application", "authentication_methods",
+    "second_authentication_method", "scope", "raid_type", "over_temperature", "code",
+    "logical_unit", "reasons", "policy", "speed", "protocol", "mode", "role",
+}  # fmt: skip
+# names that identify nothing (ports, interface groups, VLANs, disk positions, built-in domains)
+SAFE_NAME_RE = re.compile(
+    r"^(?:[ea]\d+[a-z](?:-\d+)?|\d+\.\d+\.\d+(?:\.[A-Z]?\d+)?|Default|Cluster|Data)$"
+)
+EMS_NAME_RE = re.compile(
+    r"^[a-z0-9_]+(?:\.[A-Za-z0-9_]+)+$"
+)  # an EMS event type, e.g. wafl.vol.full
+PLACEHOLDER_RE = re.compile(r"^(?:cluster|node|svm|aggr|vol|lun|lif|qtree|igroup|name|obj)-\d+$")
+REDACTED_RE = re.compile(r"^\[text: [^\]]+\]$")
 # where a name is an object's name, and the placeholder's prefix
 ENDPOINT_PREFIX = {
     "/api/cluster": "cluster",
@@ -259,6 +288,7 @@ class Sanitizer:
     serials: dict[str, str] = field(default_factory=dict)
     texts: dict[str, str] = field(default_factory=dict)
     counters: dict[str, int] = field(default_factory=dict)
+    keep_text: bool = False  # --keep-free-text: free text kept, only names / addresses replaced
     _name_re: re.Pattern[str] | None = None
 
     def _next(self, prefix: str) -> int:
@@ -277,6 +307,8 @@ class Sanitizer:
                 self._refs(r, None)
 
     def _name(self, value: str, prefix: str) -> None:
+        if PLACEHOLDER_RE.match(value):  # already a placeholder (a capture captured again)
+            return
         if len(value) >= MIN_NAME and value not in self.names:
             self.names[value] = f"{prefix}-{self._next(prefix)}"
 
@@ -303,25 +335,45 @@ class Sanitizer:
             if names
             else None
         )
-        return {path: self._walk(doc, None) for path, doc in endpoints.items()}
+        return {path: self._walk(doc, None, None) for path, doc in endpoints.items()}
 
-    def _walk(self, v: Any, key: str | None) -> Any:
+    def _walk(self, v: Any, key: str | None, parent: str | None) -> Any:
         if isinstance(v, dict):
-            return {k: self._walk(x, k) for k, x in v.items()}
+            return {k: self._walk(x, k, key) for k, x in v.items()}
         if isinstance(v, list):
-            return [self._walk(x, key) for x in v]
-        if not isinstance(v, str):
+            return [self._walk(x, key, parent) for x in v]
+        if not isinstance(v, str) or not v:
             return v
-        if key in SERIAL_KEYS and v:
+        if key in SERIAL_KEYS:
+            if v.startswith("SERIAL-"):
+                return v
             return self._map(self.serials, v, lambda n: f"SERIAL-{n:04d}", "serial")
-        if key in TEXT_KEYS and v:
-            return self._map(self.texts, v, lambda n: f"text-{n}", "text")
-        if key and HOST_KEY_RE.search(key) and v and not _is_addr(v):
-            return self._map(self.texts, v, lambda n: f"host-{n}.example.invalid", "host")
+        if key and HOST_KEY_RE.search(key):
+            return (
+                self.text(v) if _is_addr(v.split("/")[0]) or MAC_RE.fullmatch(v) else self._host(v)
+            )
+        if key == "name":
+            return self._object_name(v, parent)
+        if key not in SAFE_KEYS:
+            return self.text(v) if self.keep_text else _redacted(v)
         return self.text(v)
 
+    def _object_name(self, v: str, parent: str | None) -> str:
+        if v in self.names or PLACEHOLDER_RE.match(v):
+            return self.names.get(v, v)
+        if parent == "message":  # an EMS event type
+            return v if EMS_NAME_RE.match(v) else _redacted(v)
+        if SAFE_NAME_RE.match(v):
+            return v
+        return self._map(self.names, v, lambda n: f"name-{n}", "name")
+
+    def _host(self, v: str) -> str:
+        if v.endswith(".invalid"):
+            return v
+        return self._map(self.texts, v.lower(), lambda n: f"host-{n}.example.invalid", "host")
+
     def text(self, s: str) -> str:
-        s = UUID_RE.sub(lambda m: self._map(self.uuids, m.group(0).lower(), _uuid, "uuid"), s)
+        s = UUID_RE.sub(self._uuid, s)
         s = MAC_RE.sub(
             lambda m: self._map(
                 self.macs,
@@ -336,12 +388,20 @@ class Sanitizer:
         s = EMAIL_RE.sub("user@example.invalid", s)
         if self._name_re is not None:
             s = self._name_re.sub(lambda m: self.names[m.group(0)], s)
-        return s
+        return FQDN_RE.sub(lambda m: self._host(m.group(0)), s)
 
     def _map(self, table: dict[str, str], v: str, make: Callable[[int], str], prefix: str) -> str:
         if v not in table:
             table[v] = make(self._next(prefix))
         return table[v]
+
+    def _uuid(self, m: re.Match[str]) -> str:
+        u = m.group(0).lower()
+        return (
+            u
+            if u.startswith("00000000-0000-4000-8000-")
+            else self._map(self.uuids, u, _uuid, "uuid")
+        )
 
     def _v4(self, m: re.Match[str]) -> str:
         try:
@@ -370,6 +430,14 @@ class Sanitizer:
         ]
 
 
+def _redacted(v: str) -> str:
+    """Free text → its length class only (safe by default)."""
+    if REDACTED_RE.match(v):
+        return v
+    n = len(v)
+    return f"[text: {'1-31' if n < 32 else '32-127' if n < 128 else '128+'} chars]"
+
+
 def _uuid(n: int) -> str:
     return f"00000000-0000-4000-8000-{n:012d}"
 
@@ -387,8 +455,10 @@ def _is_addr(v: str) -> bool:
     return True
 
 
-def sanitize(endpoints: Mapping[str, Any]) -> tuple[dict[str, Any], Sanitizer]:
-    s = Sanitizer()
+def sanitize(
+    endpoints: Mapping[str, Any], *, keep_text: bool = False
+) -> tuple[dict[str, Any], Sanitizer]:
+    s = Sanitizer(keep_text=keep_text)
     s.collect(endpoints)
     return s.apply(endpoints), s
 
@@ -400,17 +470,25 @@ def document(
     release: str | None,
     template: Mapping[str, Any],
     today: str,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     """The capture file (JSON; the "header comment" is `_comment`)."""
-    clean, _ = sanitize(endpoints)
+    clean, _ = sanitize(endpoints, keep_text=keep_text)
+    text_note = (
+        "FREE TEXT KEPT (--keep-free-text): review it before the file leaves the site"
+        if keep_text
+        else "free text (messages, comments, descriptions) is replaced by its length class"
+    )
     return {
         "_comment": (
             f"NetworkMonitor infra-capture of a {template.get('id')} binding, release "
-            f"{release or 'unknown'}, captured {today}. Names, addresses, serial numbers and UUIDs "
-            "are replaced by placeholders; no request header, credential, host or query string. "
-            "Serve it with tests/sim/ontap/server.py --capture FILE."
+            f"{release or 'unknown'}, captured {today}. Names, host names, addresses, serial "
+            f"numbers and UUIDs are replaced by placeholders; {text_note}; no request header, "
+            "credential, host or query string. Serve it with tests/sim/ontap/server.py "
+            "--capture FILE."
         ),
         "format": FORMAT,
+        "free_text": "kept" if keep_text else "redacted",
         "release": release,
         "captured_at": today,
         "template": {"id": template.get("id"), "version": template.get("version")},
@@ -426,6 +504,7 @@ async def capture_binding(
     *,
     today: str | None = None,
     runner_factory: Callable[..., Any] | None = None,
+    keep_text: bool = False,
 ) -> dict[str, Any]:
     """Runs the binding's `rest_get` queries once and returns the capture document."""
 
@@ -496,6 +575,7 @@ async def capture_binding(
         release=release,
         template=snap.get("template") or {},
         today=today or datetime.now(UTC).strftime("%Y-%m-%d"),
+        keep_text=keep_text,
     )
 
 
@@ -511,9 +591,23 @@ def add_parser(sub: Any) -> None:
     )
     p.add_argument("--binding", type=int, required=True, help="the binding id")
     p.add_argument("--out", required=True, help="the file to write (not overwritten)")
+    p.add_argument(
+        "--keep-free-text",
+        action="store_true",
+        help="keep free text (event messages, comments, descriptions) instead of its length "
+        "class; only known names and addresses are replaced in it. Review the file before it "
+        "leaves the site.",
+    )
 
 
-async def _main(binding_id: int, out: Path) -> int:
+KEEP_TEXT_WARNING = (
+    "WARNING: --keep-free-text: event messages, comments and descriptions are kept; only known "
+    "names, host names and addresses in them are replaced. They may still hold site details: "
+    "review the file before it leaves the site."
+)
+
+
+async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
     from netmon.cli import _existing_secret_key  # the server's key, never created here
     from netmon.config import load_settings
     from netmon.db.engine import make_engine, make_sessionmaker, wait_for_db
@@ -529,7 +623,9 @@ async def _main(binding_id: int, out: Path) -> int:
     engine = make_engine(settings.async_database_url)
     try:
         await wait_for_db(engine, timeout_s=10)
-        doc = await capture_binding(make_sessionmaker(engine), binding_id)
+        if keep_text:
+            print(KEEP_TEXT_WARNING, file=sys.stderr)
+        doc = await capture_binding(make_sessionmaker(engine), binding_id, keep_text=keep_text)
     except CaptureError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -549,4 +645,4 @@ async def _main(binding_id: int, out: Path) -> int:
 
 
 def main(args: argparse.Namespace) -> int:
-    return asyncio.run(_main(int(args.binding), Path(args.out)))
+    return asyncio.run(_main(int(args.binding), Path(args.out), bool(args.keep_free_text)))

@@ -87,7 +87,8 @@ SAMPLE: dict[str, Any] = {
                 "node": {"name": "acme-prod-cl1-01"},
                 "message": {"name": "wafl.vol.full", "severity": "error"},
                 "log_message": "Volume payroll_db@vserver:svm_finance is full; LIF at 10.20.30.41 "
-                "and fe80::1ff:fe23:4567:890a; contact admin@acme.example",
+                "and fe80::1ff:fe23:4567:890a; contact admin@acme.example; SMB server "
+                "FILESRV07 (filesrv07.corp.acme-intra.example) is not responding",
             }
         ]
     },
@@ -99,6 +100,9 @@ def test_sanitize_replaces_names_addresses_serials_uuids_everywhere() -> None:
     text = json.dumps(clean)
     for original in (
         "acme",
+        "FILESRV07",
+        "filesrv07",
+        "corp.",
         "payroll_db",
         "svm_finance",
         "svm_dr",
@@ -123,8 +127,11 @@ def test_sanitize_replaces_names_addresses_serials_uuids_everywhere() -> None:
     assert sm["destination"]["path"].startswith(s.names["svm_dr"] + ":")
     lun = clean["/api/storage/luns"]["records"][0]
     assert lun["serial_number"] == "SERIAL-0001" and lun["location"]["volume"]["name"] == "vol-1"
+    # free text is safe by default: only its length class is left
     ems = clean["/api/support/ems/events"]["records"][0]["log_message"]
-    assert "vol-1@vserver:svm-1" in ems and "user@example.invalid" in ems and "2001:db8::" in ems
+    assert ems == "[text: 128+ chars]", ems
+    assert clean["/api/cluster"]["contact"] == "[text: 1-31 chars]"
+    assert clean["/api/cluster"]["location"] == "[text: 1-31 chars]"
     assert clean["/api/cluster"]["management_interfaces"][0]["ip"]["address"].startswith("192.0.2.")
     # what is not identifying stays as it is
     assert vol["state"] == "online" and vol["space"] == {"size": 1000, "used": 400}
@@ -138,6 +145,46 @@ def test_sanitize_replaces_names_addresses_serials_uuids_everywhere() -> None:
     # idempotent on its own output (the mock round trip relies on it)
     again, _ = cap.sanitize(clean)
     assert again == clean
+
+
+def test_keep_free_text_opt_in_still_masks_names_hosts_and_addresses() -> None:
+    clean, _ = cap.sanitize(SAMPLE, keep_text=True)
+    ems = clean["/api/support/ems/events"]["records"][0]["log_message"]
+    assert "vol-1@vserver:svm-1" in ems and "user@example.invalid" in ems and "2001:db8::" in ems
+    # an FQDN inside a log message → a host placeholder
+    assert "filesrv07.corp.acme-intra.example" not in ems and "(host-1.example.invalid)" in ems
+    assert "10.20.30.41" not in ems and "acme" not in ems
+    # a bare host name the capture knows nothing about stays in kept text: hence the opt-in only,
+    # with a warning (the default above drops it)
+    assert "FILESRV07" in ems
+    assert "Building 7" in clean["/api/cluster"]["location"]
+    doc = cap.document(
+        SAMPLE, [], release="9.12.1", template={"id": "t"}, today="d", keep_text=True
+    )
+    assert doc["free_text"] == "kept" and "FREE TEXT KEPT" in doc["_comment"]
+    assert cap.document(SAMPLE, [], release=None, template={}, today="d")["free_text"] == "redacted"
+
+
+def test_fqdn_and_host_keys_anywhere() -> None:
+    eps = {
+        "/api/name-services/dns": {
+            "records": [
+                {"uuid": "11111111-0000-4000-8000-000000000009", "domains": ["corp.acme.example"],
+                 "servers": ["10.1.1.1", "ns1.acme.example"]},
+            ]
+        },
+        "/api/cluster": {"name": "cl1x", "uuid": "22222222-0000-4000-8000-00000000000a",
+                         "ntp_server": "time.acme.example", "path": "/mnt/acme.example.net/x"},
+    }  # fmt: skip
+    clean, _ = cap.sanitize(eps)
+    text = json.dumps(clean)
+    assert "acme" not in text and "10.1.1.1" not in text
+    rec = clean["/api/name-services/dns"]["records"][0]
+    assert rec["domains"] == ["host-1.example.invalid"]
+    assert rec["servers"][0].startswith("192.0.2.") and rec["servers"][1].endswith(
+        ".example.invalid"
+    )
+    assert clean["/api/cluster"]["path"].startswith("/mnt/host-")
 
 
 def test_refusal_rules() -> None:

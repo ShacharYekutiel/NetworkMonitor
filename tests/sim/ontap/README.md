@@ -57,8 +57,12 @@ unhealthy with a 3-day lag) and 12 EMS events (9 of severity emergency / alert /
 `netmon infra-capture --binding <id> --out FILE` (admin CLI on the server; `backend/netmon/infra/harness/capture.py`)
 runs a binding's `rest_get` queries once through the normal collector path. It writes the answers as one JSON file
 (`"format": "netmon-capture/1"`, a `_comment` with the release and the date, `endpoints: {path: document}`). Names,
-addresses (IPv4, IPv6, MAC), serial numbers, UUIDs, e-mail addresses and contact / location texts are replaced by
-stable placeholders (`vol-3`, `192.0.2.7`, `SERIAL-0001`, `00000000-0000-4000-8000-000000000001`). The file holds no
+host names (any `a.b.c` token, host / domain / address keys), addresses (IPv4, IPv6, MAC), serial numbers, UUIDs and
+e-mail addresses are replaced by stable placeholders (`vol-3`, `host-1.example.invalid`, `192.0.2.7`, `SERIAL-0001`,
+`00000000-0000-4000-8000-000000000001`). **Free text is safe by default:** a string is kept only under a known-safe
+key (enumerations, times, the version text, codes, object names and paths); EMS messages, comments, descriptions and
+every other string become `[text: <length class>]`. `--keep-free-text` keeps them (names and addresses still
+replaced), prints a warning and marks the file `"free_text": "kept"`. The file holds no
 header, credential, host or query string. A binding whose template's feature is OFF is refused.
 `server.py --capture FILE` serves the captured endpoints over the release's fixtures; the accounts and roles stay
 the fixture's. The owner's 9.12.1 capture replaces the synthetic 9.12.1 set this way (S2-Q3 step 12).
