@@ -114,9 +114,38 @@ npm run lint && npm test -- --run && npm run build      # build → frontend/dis
 - `tests/integration`: pytest against a running instance (`BASE_URL`, `DATABASE_URL`).
 - `tests/sim`: snmpsim recordings (`.snmprec`) and helper targets (HTTP, TCP, DNS).
 
+### CI: what runs when (GitHub Actions)
+Owner decision 2026-12-03: the full suites run in GitHub Actions, developer machines as little as possible.
+Locally run only the targeted tests of what you changed (one pytest file or `-k`, one spec or one E2E shard,
+`npm test -- <file>`); push the branch and let Actions run everything. CI deploys nothing.
+
+| Workflow | Runs on | Wall time | Artifacts |
+|---|---|---|---|
+| `ci.yml` "CI": `backend (timescaledb)`, `backend (postgres)` (ruff + pytest), `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | ~25-30 min (the `docker` and backend jobs are the longest) | `frontend-dist` (7 days) |
+| `e2e.yml` "E2E": network Playwright suite in 6 shards (below) | same as CI, except pushes that change only `docs/**` or top-level `*.md` | ~20 min | `e2e-spa` (1 day); `e2e-network-shard-N` on failure (5 days) |
+| `production.yml` "Production config": `validate` and the db-image jobs | every pull request (all, incl. same-repo: `validate` is required); pushes to `main` touching `deploy/production/**` | ~2 min | none |
+| `image.yml` "Image": publishes `ghcr.io/...:<branch>`, `:sha-*` (no tests) | pushes to `main`, `phase*`, `release-*` | ~3 min | GHCR image |
+| `release.yml` "Release" | `v*` tags | | GitHub release, GHCR image, deploy PR |
+| CodeQL (repository default setup, shown as "PR #N") | pull requests (GitHub setting, not a workflow file) | ~2 min | code scanning alerts |
+
+- Results: the commit's checks on GitHub (`gh api repos/{owner}/{repo}/commits/{sha}/check-runs`) or the
+  Actions tab; artifacts under the run's "Artifacts" (`gh api repos/{owner}/{repo}/actions/runs/{id}/artifacts`).
+- Tags do not run CI/E2E (`branches: ["**"]` matches no tag); `release.yml` handles `v*` tags. Branch deletions run
+  nothing.
+- A pull request from a branch of this repository does not run CI/E2E a second time: the push run of its head
+  commit carries the checks (check runs attach to the commit SHA) and satisfies the `main` ruleset's required
+  checks (`backend (timescaledb)`, `backend (postgres)`, `frontend`, `docker`, `scripts` from ci.yml and
+  `validate` from production.yml, bound to the GitHub Actions app, not to an event). The `pull_request` event still
+  starts the workflow, but its jobs are skipped and get the name `... (same-repo PR, see the push run)`, so a
+  skipped run never stands in for a failed required check. Pull requests from forks run CI/E2E normally.
+- Concurrency: one run per workflow and branch; a newer push cancels the older run of the same branch. Runs on
+  `main` are never cancelled (each has its own group).
+- ci.yml has no path filter on purpose: its jobs are required checks, and a required check that does not run
+  on the head commit (e.g. a docs-only push) blocks the merge. E2E is not required, so it skips docs-only pushes.
+
 ### E2E in CI
-- Workflow `.github/workflows/e2e.yml` ("E2E"; triggers as CI: pull requests, pushes to `main`,
-  `workflow_dispatch`). It runs every numbered spec of `tests/e2e/specs` (the network line; the
+- Workflow `.github/workflows/e2e.yml` ("E2E"; triggers as CI: pushes to any branch, pull requests from forks,
+  `workflow_dispatch`; not for docs-only pushes). It runs every numbered spec of `tests/e2e/specs` (the network line; the
   infrastructure line's `i*` specs have their own job) in 6 parallel shards, ~20 minutes wall time instead of
   ~90 minutes in one local run. Not a required check.
 - Job `e2e-spa` checks the shard plan and builds the SPA once (artifact `e2e-spa`). Each shard job

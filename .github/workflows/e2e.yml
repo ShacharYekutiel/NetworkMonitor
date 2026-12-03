@@ -3,7 +3,9 @@ name: E2E
 # The network line's full Playwright suite (tests/e2e/specs/[0-9]*, ~117 files, ~710 tests) in parallel
 # shards (docs/conventions.md "E2E in CI"). Own workflow, not a job in ci.yml: the ci.yml jobs are
 # required checks of the main ruleset, this one is not (yet); it has its own concurrency group and can
-# be dispatched alone. Same triggers as CI.
+# be dispatched alone. Same triggers as CI (push to any branch, pull_request only from forks; see ci.yml),
+# except that pushes changing only docs/** or top-level *.md files skip it (paths-ignore; allowed because
+# E2E is not a required check: a skipped required check would block the merge, so ci.yml has no filter).
 #
 # The SPA is built once (e2e-spa) and handed to every shard as an artifact (run.sh with SKIP_BUILD=1).
 # Each shard is one tests/e2e/run.sh process on its own runner: fresh database on the TimescaleDB
@@ -12,20 +14,26 @@ name: E2E
 # line's e2e-infra job in ci.yml (same packages, installs and lab prerequisites).
 on:
   push:
-    branches: ["main"]
+    branches: ["**"]
+    paths-ignore: ["docs/**", "*.md"]
   pull_request:
+    paths-ignore: ["docs/**", "*.md"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# a newer push cancels the older run of the same branch; on main every run has its own group (never cancelled)
 concurrency:
-  group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  group: e2e-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   e2e-spa:
     name: e2e network (SPA build + shard plan)
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
