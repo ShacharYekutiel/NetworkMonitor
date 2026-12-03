@@ -5768,6 +5768,7 @@ sent on sockets.
 | Type | Change |
 |---|---|
 | `Device` | `infra_source: {binding_id: number; source_device_id: number; source_name: string; object_id: number; type: "vm" \| "host"; ref: string; exists: boolean; deleted_at: string \| null} ` — present only on a device linked to an inventory object (a promoted VM, a host device); `exists: false` = "source object no longer exists". `infra_warnings: ("excess_privileges_accepted" \| "excess_privileges" \| "privileges_unknown")[]` — present only when not empty (the vCenter device's permanent mark, data-model § `infra_vsphere_sources`) |
+| `TreeDevice` (`GET /api/tree`) | `infra_warnings` — the same list as on `Device`, present only when not empty (additive; network-line tree rows unchanged otherwise; lead ruling on S1-F4, 2026-12-03) |
 | `Dependency` | `mode` gains `"infra"` (then `device_id` / `sensor_id` / names are `null`). `PUT`/`PATCH` of a device or group dependency with `mode: "infra"` while `infra_virtualization` is OFF → `409 feature_disabled`; with a `device_id` / `sensor_id` → `422` (`loc: ["body","dependency","device_id"]`) |
 | `EffectiveDependency` | `source` gains `"infra"` (the parent is the VM's current host; `group_id` set when a group's `infra` mode decided); `sensor_id` / `sensor_name` = the host's dependency sensor (ping, else the binding's availability sensor, else null) |
 | `MaintenanceWindow` | `infra_follow: "host"` — present only on a window NetworkMonitor opened for a host in maintenance mode (data-model § Host maintenance mode); such a window is **read-only for edit** (`PATCH` → `409 infra_follow_window`; the UI labels it "Opened by VMware maintenance follow" and offers no edit) and may be **ended early by delete** (confirmation; it is then not re-opened for that maintenance period) — network-line lead condition, 2026-12-03 |
@@ -5847,7 +5848,11 @@ type PromoteRequest = { object_ids: number[];                     // 1–100, VM
   dry_run: boolean };
 type PromoteResult = {
   created: { object_id: number; device_id: number | null; name: string; templates: { id: string; ok: boolean;
-             message: string | null }[] }[];                      // device_id null in a dry run
+             message: string | null }[];
+             match?: { device_id: number; device_name: string; by: "name" | "address" } | null;  // dry run only
+             ambiguous?: boolean }[];                             // device_id null in a dry run; match / ambiguous:
+             // the same matching rules as HostPreviewItem (lead ruling on S1-F4, 2026-12-03): a unique match is offered
+             // as a link suggestion (the client sends it in `link`), an ambiguous one is never linked automatically
   linked: { object_id: number; device_id: number }[];
   skipped: { object_id: number; reason: "already_device" | "vm_template" | "removed" | "not_found" | "not_promotable" }[];
   count_after: number; cap: number };        // VM devices of this vCenter after the request; manual promote is not capped

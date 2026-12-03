@@ -7657,7 +7657,9 @@ devices')." Contract:
 - **Removal:** a host object with `deleted_at` whose `device_id` is set → the device shows "source object no longer
   exists" (api.md `Device.infra_source.exists = false`); its binding's sensors read `unknown` "The host no longer
   exists in vCenter"; nothing is paused or deleted until the user chooses keep / pause / delete (existing device
-  actions).
+  actions). Mapping (lead ruling on S1-F4, 2026-12-03): **keep** = no request, the mark stays (it is information, never
+  hidden); **pause** = the existing device `PATCH` with `enabled: false`; **delete** = the existing device delete with
+  its confirmation. No new endpoint.
 - Skipped hosts and hosts over the cap stay inventory objects (filterable, promotable by hand from the hosts list).
 
 ## [infra-S1] VMs: promotion (owner decision D17, 2026-12-02)
