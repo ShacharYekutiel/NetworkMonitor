@@ -310,6 +310,10 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
         session, rt, [s.id for s in sensors if s.status in ("down", "warning")]
     )
     refs = await device_incidents.device_refs(session, devices)
+    # [infra-S1] the vCenter privilege mark: one statement while the feature is ON, none OFF
+    from netmon.infra.inventory.sources import tree_warnings
+
+    infra_warn = await tree_warnings(session, rt)
 
     def sensor_node(s: Sensor) -> dict:
         tdef = SENSOR_TYPES.get(s.type)
@@ -345,6 +349,8 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "parent_device_id": eff.device_id if (eff := deps.effective_parent(inv, did)) else None,
             "incident": refs.get(did),  # [grouping]
             "sensors": [sensor_node(s) for s in ss],
+            # [infra-S1] present only when not empty
+            **({"infra_warnings": infra_warn[did]} if did in infra_warn else {}),
         }
 
     def group_node(gid: int, depth: int = 0) -> dict:

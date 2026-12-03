@@ -148,16 +148,15 @@ def test_feature_gate() -> None:
 
 
 def test_warning_marks() -> None:
+    """Lead ruling 2026-12-03: the mark is visible whenever the account has excess privileges."""
     d = "a" * 64
     w = sources.warning_of
-    assert w("excess", d, d, True) == "excess_privileges_accepted"
-    assert w("excess", d, d, False) == "excess_privileges_accepted"
-    assert w("excess", d, None, True) is None  # blocked: the status sensor says so
-    assert w("excess", d, "b" * 64, True) is None
-    assert w("excess", d, None, False) == "excess_privileges"
-    assert w("unknown", None, None, True) == "privileges_unknown"
+    assert w("excess", d, d) == "excess_privileges_accepted"
+    assert w("excess", d, None) == "excess_privileges"  # blocked (protection ON) or collecting
+    assert w("excess", d, "b" * 64) == "excess_privileges"  # an older acceptance
+    assert w("unknown", None, None) == "privileges_unknown"
     for state in ("read_only", "not_checked", None):
-        assert w(state, d, d, True) is None
+        assert w(state, d, d) is None
     assert sources.sort_warnings({"privileges_unknown", "excess_privileges_accepted"}) == [
         "excess_privileges_accepted",
         "privileges_unknown",
@@ -238,12 +237,12 @@ async def test_device_keys(rt: Runtime, admin: httpx.AsyncClient) -> None:
         assert "infra_warnings" not in got_vm
         got_host = (await admin.get(urls[2])).json()["infra_source"]
         assert got_host["exists"] is False and got_host["deleted_at"] == "2026-12-01T10:00:00Z"
-        # excess, not accepted, protection ON: blocked, no mark
-        assert "infra_warnings" not in (await admin.get(urls[0])).json()
-        await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": False})
-        got_vc = (await admin.get(urls[0])).json()
-        assert got_vc["infra_warnings"] == ["excess_privileges"]
-        assert "infra_source" not in got_vc
+        # excess, not accepted: the mark, whatever the protection switch
+        for switch in (True, False):
+            await admin.put("/api/settings", json={"infra_vsphere_block_excess_privileges": switch})
+            got_vc = (await admin.get(urls[0])).json()
+            assert got_vc["infra_warnings"] == ["excess_privileges"]
+            assert "infra_source" not in got_vc
         async with rt.sessionmaker() as s:
             await s.execute(
                 text("UPDATE infra_vsphere_sources SET risk_accepted_digest = privileges_digest")

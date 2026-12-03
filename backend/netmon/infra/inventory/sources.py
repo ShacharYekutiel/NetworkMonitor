@@ -35,23 +35,22 @@ def require_vsphere(rt: Any) -> None:
 
 
 # ------------------------------------------------------------------ warning marks (pure)
-def warning_of(
-    state: str | None, digest: str | None, accepted: str | None, block_switch: bool
-) -> str | None:
-    """The mark one vSphere source puts on its device:
+def warning_of(state: str | None, digest: str | None, accepted: str | None) -> str | None:
+    """The mark one vSphere source puts on its device (lead ruling 2026-12-03: visible whenever
+    the account has excess privileges, blocked or not):
     - `excess` with an acceptance in force (accepted digest = current digest) →
       `excess_privileges_accepted`;
-    - `excess`, not accepted, the protection OFF (collection runs anyway) → `excess_privileges`;
-    - `excess`, not accepted, the protection ON → none (collection is blocked; the
-      collection-status sensor says so);
-    - `unknown` → `privileges_unknown`; anything else → none."""
+    - `excess` otherwise (blocked with the protection ON, collecting with it OFF) →
+      `excess_privileges`;
+    - `unknown` → `privileges_unknown`; anything else → none.
+    The protection switch does not change the mark, so a settings change never changes it."""
     if state == "unknown":
         return "privileges_unknown"
     if state != "excess":
         return None
     if digest is not None and accepted == digest:
         return "excess_privileges_accepted"
-    return None if block_switch else "excess_privileges"
+    return "excess_privileges"
 
 
 def sort_warnings(marks: Iterable[str]) -> list[str]:
@@ -92,26 +91,37 @@ async def device_extras(session: Any, rt: Any, device_ids: list[int]) -> dict[in
             "exists": r.deleted_at is None,
             "deleted_at": _iso(r.deleted_at),
         }
-    marks = (
-        await session.execute(
-            text(
-                "SELECT b.device_id, s.privilege_state, s.privileges_digest, "
-                "s.risk_accepted_digest FROM infra_vsphere_sources s "
-                "JOIN template_bindings b ON b.id = s.binding_id "
-                "WHERE b.device_id = ANY(:ids) AND s.privilege_state IN ('excess', 'unknown')"
-            ),
-            {"ids": list(device_ids)},
-        )
-    ).all()
-    if marks:
-        from netmon.services import settings as settings_svc
-
-        switch = bool(await settings_svc.get(session, "infra_vsphere_block_excess_privileges"))
-        per: dict[int, set[str]] = {}
-        for m in marks:
-            w = warning_of(m.privilege_state, m.privileges_digest, m.risk_accepted_digest, switch)
-            if w is not None:
-                per.setdefault(int(m.device_id), set()).add(w)
-        for did, ws in per.items():
-            out.setdefault(did, {})["infra_warnings"] = sort_warnings(ws)
+    for did, ws in (await _warnings(session, list(device_ids))).items():
+        out.setdefault(did, {})["infra_warnings"] = ws
     return out
+
+
+async def _warnings(session: Any, device_ids: list[int] | None) -> dict[int, list[str]]:
+    """device id → its non-empty warning list (`device_ids` None: every device). One
+    statement; only sources in `excess` / `unknown` are read (a handful of rows)."""
+    where = "" if device_ids is None else "AND b.device_id = ANY(:ids) "
+    marks = await session.execute(
+        text(
+            "SELECT b.device_id, s.privilege_state, s.privileges_digest, "
+            "s.risk_accepted_digest FROM infra_vsphere_sources s "
+            "JOIN template_bindings b ON b.id = s.binding_id "
+            f"WHERE s.privilege_state IN ('excess', 'unknown') {where}"
+        ),
+        {} if device_ids is None else {"ids": device_ids},
+    )
+    per: dict[int, set[str]] = {}
+    for m in marks:
+        w = warning_of(m.privilege_state, m.privileges_digest, m.risk_accepted_digest)
+        if w is not None:
+            per.setdefault(int(m.device_id), set()).add(w)
+    return {did: sort_warnings(ws) for did, ws in per.items()}
+
+
+async def tree_warnings(session: Any, rt: Any) -> dict[int, list[str]]:
+    """[S1-07c] `TreeDevice.infra_warnings` of `GET /api/tree`: device id → non-empty list, for
+    every device in one statement; `{}` without a query while the feature is OFF. Live tree
+    frames never carry the list: a change of it (a privilege check or an acceptance, S1-09)
+    sends the existing `config.changed` device frame, which makes the tree reload."""
+    if not vsphere_on(rt):
+        return {}
+    return await _warnings(session, None)
