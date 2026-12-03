@@ -227,3 +227,111 @@ def preview_effects(inv: Inventory, plan: MovePlan) -> dict[str, Any]:
         "devices_affected": len(devices),
         "effects": sorted(effects.values(), key=lambda e: order[e["setting"]]),
     }
+
+
+# ---------------------------------------------------------------------------------------------
+# Applying a move ([ops]: shared by POST /api/tree/move and the `tree.move` operation kind)
+
+
+class MoveConflict(Exception):
+    """[ops] The plan recomputed under the lock is not the one that was checked."""
+
+
+class MoveCancelled(Exception):
+    """[ops] The owner cancelled before the commit started (rolled back, nothing moved)."""
+
+
+def plan_key(plan: MovePlan) -> tuple[Any, ...]:
+    return (plan.target_group_id, tuple(plan.devices), tuple(plan.groups))
+
+
+async def apply_move(
+    rt: Any,
+    session: Any,
+    ctx: Any,
+    device_ids: list[int],
+    group_ids: list[int],
+    target_group_id: int | None,
+    *,
+    expect: MovePlan | None = None,
+    op: Any = None,
+) -> MovePlan:
+    """All or nothing, one transaction (advisory lock 727004: one move at a time, so a
+    concurrent move cannot slip a cycle past the checks). Same effect as the single edits: one
+    audit row per moved item. Raises ApiError like `plan_move`; with `expect` (the plan the
+    operation checked at its start) a different plan raises MoveConflict; with `op` a cancel
+    request before the commit raises MoveCancelled (the caller rolls back)."""
+    from sqlalchemy import text
+
+    from netmon.api.common import commit_or_conflict
+    from netmon.models import Device, Group
+    from netmon.services import audit
+    from netmon.services import dependencies as deps
+    from netmon.services.status import load_inventory
+
+    await session.execute(text("SELECT pg_advisory_xact_lock(727004)"))
+    inv = await load_inventory(session)
+    plan = plan_move(inv, device_ids, group_ids, target_group_id)
+    if expect is not None and plan_key(plan) != plan_key(expect):
+        raise MoveConflict()
+    target = plan.target_group_id
+
+    def gname(gid: int | None) -> str | None:
+        return None if gid is None else str(inv.groups[gid]["name"])
+
+    def check_cancel() -> None:
+        if op is not None and op.cancel_requested:
+            raise MoveCancelled()
+
+    for gid, old_parent in plan.groups:
+        check_cancel()
+        g = await session.get(Group, gid)
+        assert g is not None  # checked by plan_move under the lock
+        g.parent_id = target
+        await audit.record(
+            session,
+            ctx,
+            "group.move",
+            audit.entity("group", g.id, g.name),
+            {"parent_id": [old_parent, target], "parent": [gname(old_parent), gname(target)]},
+        )
+        if op is not None:
+            op.progress(add=1, inc={"moved_groups": 1})
+    for did, old_group in plan.devices:
+        check_cancel()
+        d = await session.get(Device, did)
+        assert d is not None
+        assert target is not None  # plan_move: devices always need a group
+        d.group_id = target
+        await audit.record(
+            session,
+            ctx,
+            "device.move",
+            audit.entity("device", d.id, d.name, device_id=d.id),
+            {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
+        )
+        if op is not None:
+            op.progress(add=1, inc={"moved_devices": 1})
+    await session.flush()
+    after = await load_inventory(session)
+    for gid, _old in plan.groups:  # belt and braces: the stored tree has no loop
+        if gid in after.ancestors(after.groups[gid]["parent_id"] or 0):
+            raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
+    # a device that inherits its dependency now inherits from the new groups
+    await deps.check_no_cycle(session)
+    check_cancel()
+    if op is not None:
+        op.block_cancel()  # the commit starts: 409 not_cancellable from now on
+    await commit_or_conflict(session)
+    if rt.scheduler:
+        for did, _old in plan.devices:
+            await rt.scheduler.reload_device(did)
+    if (plan.devices or plan.groups) and rt.event_noise is not None:
+        await rt.event_noise.release()  # [if-noise] the sensors may inherit other overrides
+    if (plan.devices or plan.groups) and rt.alerts is not None:
+        await rt.alerts.grouping_changed(None)  # [grouping] a move can resolve to `off`
+    for gid, _old in plan.groups:
+        rt.config_changed("group", gid, "updated")
+    for did, _old in plan.devices:
+        rt.config_changed("device", did, "updated")
+    return plan

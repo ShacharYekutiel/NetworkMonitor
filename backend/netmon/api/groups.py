@@ -5,12 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Query, Response
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from netmon.api.common import apply_credentials, commit_or_conflict, flush_or_conflict
 from netmon.api.deps import DB, RT, Admin, Audit, Page, Viewer
 from netmon.api.errors import ApiError, conflict, not_found, validation_error
 from netmon.models import Device, Group, Sensor
+from netmon.operations.kinds.existing import too_many
 from netmon.poller.sensor_types import SENSOR_TYPES
 from netmon.schemas import CopyFromProfileIn, GroupCreate, GroupPatch, TreeMoveIn
 from netmon.services import alert_grouping, audit, conn_profiles, secretbox
@@ -19,7 +20,7 @@ from netmon.services import noise_override as noise_ov
 from netmon.services.retention import delete_sensor_measurements
 from netmon.services.serialize import group_out, iso, page
 from netmon.services.status import load_inventory
-from netmon.services.tree_move import plan_move, preview_effects
+from netmon.services.tree_move import apply_move, plan_move, preview_effects
 
 router = APIRouter()
 
@@ -398,56 +399,22 @@ async def tree_move_preview(body: TreeMoveIn, _: Admin, session: DB) -> dict:
 async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
     """[tree-move] Move devices and groups into one group (groups also to the top level), all
     or nothing. Same effect as the single edits (device `group_id`, group `parent_id`): one
-    audit row per moved item, inherited settings follow the new place (services.tree_move)."""
-    # one move at a time: a concurrent move cannot slip a cycle past the checks below
-    await session.execute(text("SELECT pg_advisory_xact_lock(727004)"))
-    inv = await load_inventory(session)
-    plan = plan_move(inv, body.device_ids, body.group_ids, body.target_group_id)
-    target = plan.target_group_id
-
-    def gname(gid: int | None) -> str | None:
-        return None if gid is None else str(inv.groups[gid]["name"])
-
-    for gid, old_parent in plan.groups:
-        g = await session.get(Group, gid)
-        assert g is not None  # checked by plan_move under the lock
-        g.parent_id = target
-        await audit.record(
-            session,
-            ctx,
-            "group.move",
-            _entity(g),
-            {"parent_id": [old_parent, target], "parent": [gname(old_parent), gname(target)]},
-        )
-    for did, old_group in plan.devices:
-        d = await session.get(Device, did)
-        assert d is not None
-        assert target is not None  # plan_move: devices always need a group
-        d.group_id = target
-        await audit.record(
-            session,
-            ctx,
-            "device.move",
-            audit.entity("device", d.id, d.name, device_id=d.id),
-            {"group_id": [old_group, target], "group": [gname(old_group), gname(target)]},
-        )
-    await session.flush()
-    after = await load_inventory(session)
-    for gid, _old in plan.groups:  # belt and braces: the stored tree has no loop
-        if gid in after.ancestors(after.groups[gid]["parent_id"] or 0):
-            raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
-    # a device that inherits its dependency now inherits from the new groups
-    await deps.check_no_cycle(session)
-    await commit_or_conflict(session)
-    if rt.scheduler:
-        for did, _old in plan.devices:
-            await rt.scheduler.reload_device(did)
-    if (plan.devices or plan.groups) and rt.event_noise is not None:
-        await rt.event_noise.release()  # [if-noise] the sensors may inherit other overrides
-    if (plan.devices or plan.groups) and rt.alerts is not None:
-        await rt.alerts.grouping_changed(None)  # [grouping] a move can resolve to `off`
-    for gid, _old in plan.groups:
-        rt.config_changed("group", gid, "updated")
-    for did, _old in plan.devices:
-        rt.config_changed("device", did, "updated")
+    audit row per moved item, inherited settings follow the new place (services.tree_move).
+    [ops] At most `tree_move_sync_max_devices` / `_groups` ids (settings); the `tree.move`
+    operation kind has no ceiling."""
+    await sync_ceilings(session, body)
+    plan = await apply_move(rt, session, ctx, body.device_ids, body.group_ids, body.target_group_id)
     return _plan_out(plan)
+
+
+async def sync_ceilings(session: Any, body: TreeMoveIn) -> None:
+    """[ops] The former fixed max_length=5000 / 1000 of TreeMoveIn, now settings."""
+    from netmon.services import settings as settings_svc
+
+    for field, key in (
+        ("device_ids", "tree_move_sync_max_devices"),
+        ("group_ids", "tree_move_sync_max_groups"),
+    ):
+        limit = int(await settings_svc.get(session, key))
+        if len(getattr(body, field)) > limit:
+            raise too_many(["body", field], limit, "tree.move", "items")

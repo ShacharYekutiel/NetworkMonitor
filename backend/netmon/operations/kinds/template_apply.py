@@ -1,0 +1,112 @@
+"""[ops] `template.apply` (architecture § 18.6): `templates.apply.apply_template` exactly as
+`POST /api/devices/{id}/apply-template` (per-device lock, REFRESH_WAIT_S), as an operation.
+The endpoint's checks (device, template, replaced sensor ids) are answered before the
+operation exists; counters come from its result."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import Field
+
+from netmon.api.errors import ApiError, not_found, validation_error
+from netmon.models import Device
+from netmon.operations.kinds.existing import params_loc, result, target
+from netmon.operations.registry import Plan, StartContext
+from netmon.schemas import ApplyTemplateRequest
+from netmon.templates.builtin import get_template
+
+
+class TemplateApplyIn(ApplyTemplateRequest):
+    device_id: int = Field(ge=1)
+
+
+def _name(template: dict[str, Any], lang: str) -> str | None:
+    name = template.get("name")
+    if isinstance(name, dict):
+        return str(name.get(lang) or name.get("en") or template.get("id"))
+    return str(name) if name else str(template.get("id"))
+
+
+def counters_of(res: dict[str, Any]) -> dict[str, int]:
+    skipped = list(res.get("skipped") or [])
+    exists = sum(1 for s in skipped if s.get("reason") == "exists")
+
+    def n(v: Any) -> int:
+        return len(v) if isinstance(v, list | tuple | set) else int(v or 0)
+
+    return {
+        "created": n(res.get("created")),
+        "exists": exists,
+        "skipped": len(skipped) - exists,
+        "removed": n(res.get("removed")) + n(res.get("replaced")),
+        "kept_important": n(res.get("kept_important")),
+    }
+
+
+class TemplateApplyHandler:
+    model = TemplateApplyIn
+    slot = None
+
+    async def precheck(self, ctx: StartContext, data: TemplateApplyIn) -> Plan:
+        from netmon.templates.apply import _validate_replace_ids
+
+        device = await ctx.session.get(Device, data.device_id)
+        if device is None:
+            raise not_found("Device")
+        template = get_template(data.template_id)
+        if template is None:
+            raise validation_error(["body", "params", "template_id"], "unknown template")
+        if data.remove_sensor_ids:
+            try:
+                await _validate_replace_ids(
+                    ctx.rt, device.id, template, list(data.remove_sensor_ids)
+                )
+            except ApiError as exc:
+                raise params_loc(exc) from None
+        lang = getattr(ctx.user, "language", None) or "en"
+        ifaces = data.interfaces
+        return Plan(
+            params={
+                "template_id": data.template_id,
+                "template_name": _name(template, lang),
+                "interfaces": len(ifaces) if isinstance(ifaces, list) else ifaces,
+                "remove": len(data.remove_sensor_ids),
+            },
+            target=target("device", device.id, device.name),
+            result=result("device", device.id, "sensors"),
+            extra={"data": data, "template": template, "lang": lang},
+        )
+
+    async def run(self, ctx: StartContext, handle: Any, plan: Plan) -> None:
+        from netmon.templates.apply import apply_template
+        from netmon.templates.selection import REFRESH_WAIT_S
+
+        x = plan.extra
+        data: TemplateApplyIn = x["data"]
+        try:
+            res = await apply_template(
+                ctx.rt,
+                data.device_id,
+                x["template"],
+                x["lang"],
+                audit_ctx=ctx.audit,
+                interfaces=data.interfaces,
+                remove_unselected=data.remove_unselected_interfaces,
+                refresh_s=REFRESH_WAIT_S,
+                remove_sensor_ids=data.remove_sensor_ids,
+            )
+        except ApiError as exc:  # e.g. the device was deleted meanwhile
+            await handle.finish(
+                "failed",
+                error_code="target_gone" if exc.status == 404 else "subsystem",
+                error=exc.message,
+            )
+            return
+        # skipped template sensors (probe failed, no rows, ...) are a normal outcome of an
+        # apply, as in the endpoint's answer: counted, not failures
+        counters = counters_of(res)
+        await handle.finish("succeeded", counters=counters)
+
+
+HANDLER = TemplateApplyHandler()

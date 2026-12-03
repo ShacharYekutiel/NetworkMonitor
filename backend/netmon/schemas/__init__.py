@@ -204,8 +204,10 @@ class TreeMoveIn(BaseModel):
     level for groups: `target_group_id: null`)."""
 
     model_config = ConfigDict(extra="forbid")
-    device_ids: list[int] = Field(default_factory=list, max_length=5000)
-    group_ids: list[int] = Field(default_factory=list, max_length=1000)
+    # [ops] no ceiling here: POST /api/tree/move checks tree_move_sync_max_devices / _groups
+    # (settings); the `tree.move` operation kind has none
+    device_ids: list[int] = Field(default_factory=list)
+    group_ids: list[int] = Field(default_factory=list)
     target_group_id: int | None = Field(...)
 
 
@@ -959,7 +961,9 @@ class ImportItem(_In):
 
 class ImportRequest(_In):
     group_id: int | None = None
-    items: list[ImportItem] = Field(min_length=1, max_length=256)
+    # [ops] no ceiling here: the import endpoint checks discovery_import_sync_max_items
+    # (setting); the `discovery.import` operation kind has none
+    items: list[ImportItem] = Field(min_length=1)
 
     @field_validator("items")
     @classmethod

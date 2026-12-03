@@ -43,7 +43,8 @@ log = logging.getLogger("netmon.alerts.existing")
 PROBLEM = ("down", "warning")
 FLOOD_THRESHOLD = 20  # messages per channel (D6)
 SUMMARY_DEVICES = 20  # devices listed in a summary (D9)
-MAX_NOTIFY = 10000  # rows option (c) writes at most (D9)
+# [ops] the rows option (c) writes at most (D9) is the setting existing_problems_notify_max
+# (was MAX_NOTIFY = 10000; 0 = no limit)
 STALE_S = 600  # a running summary / an in-flight row older than this no longer counts
 MAX_PARALLEL_SENDS = 8
 
@@ -839,6 +840,85 @@ async def _current(
     return out
 
 
+async def check_notify_max(session: Any, n: int) -> None:
+    """[ops] `422 too_many_problems` above the setting `existing_problems_notify_max`."""
+    limit = int(await settings_svc.get(session, "existing_problems_notify_max"))
+    if limit > 0 and n > limit:
+        raise ApiError(422, "too_many_problems", f"{n} existing problems (at most {limit})")
+
+
+async def check_action(
+    rt: Runtime,
+    session: Any,
+    rule_id: int,
+    request_id: str,
+    action: str,
+    *,
+    confirm_flood: bool,
+    expected_messages: int | None,
+) -> Spec:
+    """[ops] The action's 4xx checks without doing anything (the `alert_rule.existing_problems`
+    operation answers them before it exists): unknown / disabled rule, a request id of another
+    rule or still running, another action of the rule running, too many problems, flood
+    confirmation, preview changed. The action itself checks again under its locks."""
+    now = rt.clock.now()
+    spec = await spec_of_rule(session, rule_id)
+    prev = (
+        await session.execute(
+            text("SELECT * FROM alert_rule_existing_actions WHERE request_id = CAST(:q AS uuid)"),
+            {"q": request_id},
+        )
+    ).first()
+    if prev is not None:
+        if prev.rule_id is not None and int(prev.rule_id) != rule_id:
+            raise ApiError(409, "request_id_conflict", "This request id belongs to another rule")
+        if prev.state == "running" and prev.created_at > now - timedelta(seconds=STALE_S):
+            raise ApiError(409, "action_in_progress", "This action is still running")
+        if spec is None:
+            raise not_found("Alert rule")
+        return spec  # a replay: the action answers with the stored result
+    if spec is None:
+        raise not_found("Alert rule")
+    if not spec.enabled:
+        raise ApiError(409, "rule_disabled", "Enable the rule first")
+    running = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM alert_rule_existing_actions WHERE rule_id = :r "
+                "AND state = 'running' AND created_at > :fresh"
+            ),
+            {"r": rule_id, "fresh": now - timedelta(seconds=STALE_S)},
+        )
+    ).first()
+    if running is not None:
+        raise ApiError(409, "action_in_progress", "Another action of this rule is running")
+    if action != "notify":
+        return spec
+    ex = (await candidates(session, rt, spec, now)).existing
+    if not ex:
+        return spec
+    await check_notify_max(session, len(ex))
+    est = await estimate(session, rt, spec, ex, holds_of(rt, ex), now)
+    est.pop("_grouped", None)
+    details = [{"messages": est["messages"], "max_per_channel": est["max_per_channel"]}]
+    if est["needs_flood_confirmation"] and not confirm_flood:
+        raise ApiError(
+            409,
+            "flood_confirmation_required",
+            f"This sends up to {est['max_per_channel']} messages to one channel "
+            f"(more than {FLOOD_THRESHOLD}); confirm explicitly",
+            details,
+        )
+    if expected_messages is not None and est["messages"] > expected_messages:
+        raise ApiError(
+            409,
+            "preview_changed",
+            f"The action would now send {est['messages']} messages, more than confirmed",
+            details,
+        )
+    return spec
+
+
 async def run_notify(
     rt: Runtime,
     rule_id: int,
@@ -875,10 +955,7 @@ async def run_notify(
             ex = found.existing
             if not ex:
                 return _empty_result(spec, request_id, "notify", actor)
-            if len(ex) > MAX_NOTIFY:
-                raise ApiError(
-                    422, "too_many_problems", f"{len(ex)} existing problems (at most {MAX_NOTIFY})"
-                )
+            await check_notify_max(session, len(ex))
             hl = holds_of(rt, ex)
             est = await estimate(session, rt, spec, ex, hl, now)
             est.pop("_grouped")
