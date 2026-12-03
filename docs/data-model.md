@@ -7843,7 +7843,7 @@ best_effort_below: "7.0"
   `mainstream`, `extended`, `technical_guidance`, `limited` — per S1 decision 6. **Not counted:** `paid_esu` (paid
   extended security updates) and `self_service` (documentation / knowledge base only, no vendor engineer) — **S1
   decision 7 (owner, 2026-12-03)**: neither counts (the versions are marked best effort and keep working); counting them later is a one-line change of
-  the constant, no file change. `support_ends` (derived) = the `ends` of the last **counted** phase (null = open).
+  the constant, no file change. `support_ends` (derived) = the `ends` of the last **counted** phase (null = open). **A range with no counted phase at all** (only `paid_esu` / `self_service`) is **out of vendor support (best effort)** — never "open" (lead ruling 2026-12-03 on S1-16; `support_ends` null there does not mean open: the computation checks "no counted phase" first).
 - Shipped files: every range of a shipped template **should** carry phases when the vendor publishes dates (the
   `test_template_coverage.py` warning of IT.3.13 also lists ranges without phases).
 
