@@ -68,6 +68,12 @@ outside the scratchpad, delete your own temporary files, and do not keep Playwri
 
 ## Migrations
 
+- **Merge notes for the main → infra merge after 1.8.1** (network-line lead, 2026-12-03): rel-1.8.1 changed the
+  connection-profile test flow (`ProfileTestDialog`; stored-secret rule now "only a device whose EFFECTIVE credentials
+  are the profile", `backend/netmon/services/conn_profiles.py` `device_may_use`, commit 1b3970b on rel-1.8.1). The
+  vSphere / http_api test paths (S1-F5, S1-09) must follow the same rule after the merge; expect small conflicts in
+  `frontend/src/components/profiles/*`.
+
 - Provisional numbers (main's head is `0027`): `0028_infra_teams` (T), `0029_infra_dashboards` (D1),
   `0030_infra_foundations` (F0), `0031_infra_kiosk_display` (D1), `0032_infra_vmware` (S1), chained in that order. Never hard-code a number in a test: use
   `tests/infra_helpers.py` `revision_of("infra_teams")` (reads the script directory by slug).
