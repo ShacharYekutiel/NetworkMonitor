@@ -190,6 +190,8 @@ describe('[existing] dialog', () => {
       params: { rule_id: 4, action: 'summary' },
     });
     expect(onEnable).toHaveBeenCalledTimes(1);
+    // the old toast's text: which channels got the summary
+    expect(await screen.findByText('Summary sent to mail, tg')).toBeTruthy();
     fireEvent.click(screen.getByTestId('op-dialog-close'));
     expect(onClose).toHaveBeenCalled();
   });
@@ -263,6 +265,7 @@ describe('[existing] dialog', () => {
       confirm_flood: true,
       expected_messages: 50,
     });
+    expect(await screen.findByText('5 sensors queued: 50 messages')).toBeTruthy();
   });
 
   it('re-renders every text after a language switch (Hebrew)', async () => {

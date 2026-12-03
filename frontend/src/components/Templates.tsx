@@ -28,6 +28,12 @@ import {
   DialogProgressFooter,
   useOperationDialog,
 } from './operations/OperationDialog';
+import {
+  applyResultFromItems,
+  ResultsCapped,
+  useOperationResults,
+} from './operations/OperationResults';
+import type { Operation } from '../api/operations';
 import { Button, cx, ErrorBox, Field, Loading, Modal, Notice, Select, TAG, TAG_TONE } from './ui';
 
 export function useDeviceTemplates() {
@@ -259,6 +265,23 @@ export function ApplyCountersView({ counters }: { counters: Record<string, numbe
   );
 }
 
+/**
+ * [ops] The result of a finished template.apply operation: the old lists (sensor links, replaced,
+ * removed, skipped) rebuilt from its result items; the counters when no item was kept.
+ */
+export function ApplyOperationResult({ op }: { op: Operation }) {
+  const q = useOperationResults(op);
+  if (op.results_stored === 0) return <ApplyCountersView counters={op.counters} />;
+  if (q.isLoading) return <Loading />;
+  if (q.error) return <ErrorBox error={q.error} />;
+  return (
+    <div className="space-y-2">
+      <ResultsCapped op={op} />
+      <ApplyResultView result={applyResultFromItems(op, q.data ?? [])} />
+    </div>
+  );
+}
+
 export function ApplyTemplateModal({
   open,
   onClose,
@@ -358,7 +381,7 @@ export function ApplyTemplateModal({
         <DialogProgress
           dialog={apply}
           onClose={onClose}
-          resultText={(op) => <ApplyCountersView counters={op.counters} />}
+          resultText={(op) => <ApplyOperationResult op={op} />}
         />
       ) : (
         <div className="space-y-3">

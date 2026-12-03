@@ -63,15 +63,25 @@ export function TemplateDraftButton() {
   );
 }
 
-function TemplateDraftWizard({ onClose }: { onClose: () => void }) {
+/**
+ * The wizard. [ops] `initialWalkId`: open on the walk step of an existing walk (from
+ * `/templates?walk=:id`, "Draft a template from this walk"); the later steps need only the walk id.
+ */
+export function TemplateDraftWizard({
+  onClose,
+  initialWalkId,
+}: {
+  onClose: () => void;
+  initialWalkId?: number;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
-  const [step, setStep] = useState<Step>('setup');
+  const [step, setStep] = useState<Step>(initialWalkId ? 'walk' : 'setup');
   const [deviceId, setDeviceId] = useState<number | null>(null);
   const [presets, setPresets] = useState<WalkPreset[]>(DEFAULT_WALK_PRESETS);
   const [oidText, setOidText] = useState('');
-  const [walkId, setWalkId] = useState<number | null>(null);
+  const [walkId, setWalkId] = useState<number | null>(initialWalkId ?? null);
   const [templateId, setTemplateId] = useState('');
   const [notes, setNotes] = useState('');
   const [yaml, setYaml] = useState('');

@@ -6335,7 +6335,9 @@
       "export-config-zip": "ייצוא תצורות",
       "export-ports-csv": "ייצוא פורטים",
       "export-assistant-table": "ייצוא טבלת העוזר"
-    }
+    },
+    "walkDraft": "טיוטת תבנית מהסריקה הזו",
+    "resultsCapped": "מוצגים {{stored}} מתוך {{total}} פריטים (השאר נספרו ולא נשמרו)."
   },
   "exports": {
     "choose": "אפשרויות הורדה",

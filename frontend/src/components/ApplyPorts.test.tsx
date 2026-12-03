@@ -5,7 +5,7 @@ import type { ApplyInterface, Device, DeviceTemplate } from '../api/types';
 import { applyOptions, sensorsToRemove } from '../lib/templates';
 import { ApplyTemplateModal } from './Templates';
 import { mockFetch, Wrap, type Call } from '../test/v13';
-import { mkOp, opsRoutes } from '../test/opsFixtures';
+import { mkItem, mkOp, opsRoutes } from '../test/opsFixtures';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -85,10 +85,16 @@ function routes(inventory: 'ok' | 'missing' = 'ok') {
       return { status: 200, body: { items: [tpl('comware', true), tpl('plain', false)] } };
     if (method === 'GET' && url.startsWith('/api/devices/7/apply-template/interfaces'))
       return { status: 200, body: { items: ifs, inventory } };
-    return opsRoutes(mkOp(91, 'template.apply', { counters: { created: 0, removed: 1 } }))(
-      method,
-      url,
-    );
+    return opsRoutes(
+      mkOp(91, 'template.apply', {
+        counters: { created: 0, removed: 1 },
+        target: { type: 'device', id: 7, name: 'sw' },
+        params: { template_id: 'comware' },
+        results_total: 1,
+        results_stored: 1,
+      }),
+      [mkItem(1, 'removed', { type: 'sensor', id: 12, name: 'GE1/0/2 traffic' })],
+    )(method, url);
   });
 }
 
@@ -176,8 +182,8 @@ describe('[1.3] B. apply template: ports', () => {
       interfaces: 'important',
       remove_unselected_interfaces: false,
     });
-    const removed = await screen.findByTestId('apply-result');
-    expect(removed.textContent).toContain('Removed 1');
+    const removed = await screen.findByTestId('apply-removed');
+    expect(removed.textContent).toContain('GE1/0/2 traffic');
   });
 
   it('choose ports: checklist, search, buttons, removal warning', async () => {

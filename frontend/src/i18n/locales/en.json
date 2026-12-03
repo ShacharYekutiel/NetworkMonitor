@@ -6158,7 +6158,9 @@
       "export-config-zip": "Configuration export",
       "export-ports-csv": "Ports export",
       "export-assistant-table": "Assistant table export"
-    }
+    },
+    "walkDraft": "Draft a template from this walk",
+    "resultsCapped": "Showing {{stored}} of {{total}} items (the rest were counted, not kept)."
   },
   "exports": {
     "choose": "Download options",

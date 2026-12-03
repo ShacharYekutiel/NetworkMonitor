@@ -1,5 +1,5 @@
 // [ops] Test fixtures for operations (Vitest only; never imported by the app).
-import type { Operation, OperationKind } from '../api/operations';
+import type { Operation, OperationKind, OperationResultItem } from '../api/operations';
 
 export function mkOp(id: number, kind: OperationKind, extra: Partial<Operation> = {}): Operation {
   return {
@@ -37,8 +37,13 @@ export function mkOp(id: number, kind: OperationKind, extra: Partial<Operation> 
  * Routes of the operations API for a dialog test: `POST /api/operations` answers `op` (202),
  * `GET /api/operations/{id}` answers it too, seen / summary answer empty values.
  */
-export function opsRoutes(op: Operation) {
+export function opsRoutes(op: Operation, results: OperationResultItem[] = []) {
   return (method: string, url: string): { status: number; body?: unknown } | undefined => {
+    if (method === 'GET' && url.startsWith(`/api/operations/${op.id}/results`))
+      return {
+        status: 200,
+        body: { items: results, total: results.length, page: 1, page_size: 500 },
+      };
     if (method === 'POST' && url === '/api/operations')
       return { status: 202, body: { operation: op, replayed: false } };
     if (method === 'GET' && url === `/api/operations/${op.id}`) return { status: 200, body: op };
@@ -57,3 +62,13 @@ export const emptySummary = {
   unseen_failed: 0,
   unseen_partial: 0,
 };
+
+/** A result item (api.md § [ops] Item results). */
+export function mkItem(
+  seq: number,
+  outcome: string,
+  item: OperationResultItem['item'],
+  extra: Partial<OperationResultItem> = {},
+): OperationResultItem {
+  return { seq, outcome, item, code: null, message: null, detail: {}, ...extra };
+}

@@ -34,6 +34,8 @@ import {
 import { Drawer } from '../components/Drawer';
 import { Pagination } from '../components/Pagination';
 import { OperationActions } from '../components/operations/OperationCard';
+import { ImportOperationResult } from '../components/operations/OperationResults';
+import { ApplyOperationResult, useDeviceTemplates } from '../components/Templates';
 import {
   OperationBar,
   OperationCounters,
@@ -90,8 +92,7 @@ const NO_FILTERS: Filters = {
 };
 
 /** The i18n key of a kind's plain name (dots are key separators). */
-export const kindNameKey = (k: OperationKind) =>
-  `opsHistory.kindName.${k.replace(/[._]/g, '-')}`;
+export const kindNameKey = (k: OperationKind) => `opsHistory.kindName.${k.replace(/[._]/g, '-')}`;
 
 /** `from` after `to` (the server answers 422; the page says it in place). */
 export function rangeInvalid(from: string | null, to: string | null): boolean {
@@ -355,6 +356,7 @@ function paramValue(t: TFunction, v: unknown): string {
 export function OperationDetail({ id, onNavigate }: { id: number; onNavigate?: () => void }) {
   const { t } = useTranslation();
   const q = useOperation(id);
+  const templates = useDeviceTemplates();
   if (q.isLoading) return <Loading />;
   if (q.error)
     return isApiError(q.error) && q.error.code === 'not_found' ? (
@@ -425,6 +427,13 @@ export function OperationDetail({ id, onNavigate }: { id: number; onNavigate?: (
           })),
         ]}
       />
+      {/* the old result lists of these kinds, with the old components */}
+      {!active && op.kind === 'template.apply' && op.results_total > 0 && (
+        <ApplyOperationResult op={op} />
+      )}
+      {!active && op.kind === 'discovery.import' && op.results_total > 0 && (
+        <ImportOperationResult op={op} templates={templates.data} />
+      )}
       <Failures op={op} />
     </div>
   );

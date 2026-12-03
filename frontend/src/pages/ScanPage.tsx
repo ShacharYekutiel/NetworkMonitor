@@ -1,9 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DialogProgress,
   DialogProgressFooter,
   useOperationDialog,
 } from '../components/operations/OperationDialog';
+import {
+  ImportOperationResult,
+  importRowsFromItems,
+} from '../components/operations/OperationResults';
+import { opsApi, qkOps } from '../api/operations';
+import { retryIds } from '../lib/templates';
 import { Link, useNavigate, useParams } from 'react-router';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -58,7 +64,6 @@ import {
   Loading,
   Ltr,
   Modal,
-  Notice,
   PageHeader,
   td,
   th,
@@ -735,7 +740,30 @@ export function ScanPage() {
   // [ops] the import is one discovery.import operation (no item ceiling, no overall budget): the
   // result dialog shows its live progress, "Continue in background" closes it
   const [importShown, setImportShown] = useState(false);
-  const doImport = useOperationDialog(true, () => {
+  const sentIds = useRef<number[]>([]);
+  const doImport = useOperationDialog(true, (op) => {
+    // as before the operation: keep only the hosts worth retrying selected (with their edits);
+    // hosts without a stored item (capped) stay selected unless they became existing
+    if (op.results_stored > 0)
+      void qc
+        .fetchQuery({
+          queryKey: [...qkOps.resultsAll(op.id), 'all'],
+          queryFn: () => opsApi.allResults(op.id),
+          staleTime: Infinity,
+        })
+        .then((items) => {
+          const rows = importRowsFromItems(items).rows;
+          const listed = new Set(rows.map((r) => r.result_id));
+          const again = new Set([
+            ...retryIds(rows),
+            ...sentIds.current.filter((rid) => !listed.has(rid)),
+          ]);
+          setSelected(again);
+          setEdits((e) =>
+            Object.fromEntries(Object.entries(e).filter(([k]) => again.has(Number(k)))),
+          );
+        })
+        .catch(() => undefined);
     void qc.invalidateQueries({ queryKey: qk.discoveryResults(id) });
     void qc.invalidateQueries({ queryKey: qk.tree });
     void qc.invalidateQueries({ queryKey: ['devices'] });
@@ -755,6 +783,7 @@ export function ScanPage() {
       name: edits[r.id]?.name?.trim() || null,
       ...saveFields(saveOn, r),
     }));
+    sentIds.current = items.map((x) => x.result_id);
     doImport.run('discovery.import', { scan_id: id, group_id: groupId, items }, () =>
       setImportShown(true),
     );
@@ -997,19 +1026,7 @@ export function ScanPage() {
         <DialogProgress
           dialog={doImport}
           onClose={() => setImportShown(false)}
-          resultText={(op) => (
-            <div className="space-y-2 text-sm" data-testid="import-summary">
-              <Notice tone={op.counters.created ? 'success' : 'info'}>
-                {t('discovery.importSummary', {
-                  created: op.counters.created ?? 0,
-                  failed: op.failures_total + (op.counters.not_started ?? 0),
-                })}
-              </Notice>
-              {op.failures_total + (op.counters.not_started ?? 0) > 0 && (
-                <p className="m-0 text-sm text-status-warning">{t('discovery.retrySelected')}</p>
-              )}
-            </div>
-          )}
+          resultText={(op) => <ImportOperationResult op={op} templates={templates.data} />}
         />
       </Modal>
       <ConfirmDialog

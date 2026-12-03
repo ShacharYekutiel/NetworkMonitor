@@ -18,9 +18,13 @@ import type {
 } from '../../api/types';
 import { formatDuration } from '../../lib/format';
 import type { Operation } from '../../api/operations';
-import { useOperationFinished, useStartOperation } from '../../hooks/operations';
+import {
+  useOperationFailures,
+  useOperationFinished,
+  useStartOperation,
+} from '../../hooks/operations';
 import { DialogProgressFooter } from '../operations/OperationDialog';
-import { OperationProgress } from '../operations/OperationProgress';
+import { OperationCounters, OperationProgress } from '../operations/OperationProgress';
 import { Button, Checkbox, ErrorBox, Modal, Notice, Spinner, cx } from '../ui';
 
 export type ExistingChoice = 'none' | ExistingAction;
@@ -277,6 +281,70 @@ export function ExistingProblemsField({
 }
 
 /**
+ * [ops] The text the old result toast said, from the finished operation: which channels got the
+ * summary and which did not (failure items name the channels), or how many sensors and messages
+ * were queued; "already done" for a replayed request. The counters line stays below.
+ */
+export function ExistingResult({
+  op,
+  action,
+  preview,
+  replayed,
+}: {
+  op: Operation;
+  action: ExistingAction;
+  preview: ExistingProblemsPreview;
+  replayed: boolean;
+}) {
+  const { t } = useTranslation();
+  const failures = useOperationFailures(op.failures_stored > 0 ? op.id : null, 1, 1000);
+  let lines: { tone: 'ok' | 'bad' | 'info'; text: string }[];
+  if (replayed) lines = [{ tone: 'info', text: t('existing.replayed') }];
+  else if (!preview.sensor_count) lines = [{ tone: 'info', text: t('existing.nothingLeft') }];
+  else if (action === 'summary') {
+    const failed = new Set((failures.data?.items ?? []).map((f) => f.item.name));
+    const all = preview.summary.channels.map((c) => c.name);
+    const known = failed.size > 0 || (op.counters.messages_failed ?? 0) === 0;
+    const ok = known ? all.filter((n) => !failed.has(n)) : [];
+    const bad = [...failed];
+    lines = [
+      ...(ok.length
+        ? [{ tone: 'ok' as const, text: t('existing.toastSummary', { channels: ok.join(', ') }) }]
+        : []),
+      ...(bad.length
+        ? [{ tone: 'bad' as const, text: t('existing.toastFailed', { channels: bad.join(', ') }) }]
+        : []),
+    ];
+  } else
+    lines = [
+      {
+        tone: 'ok',
+        text: t('existing.toastNotify', {
+          sensors: t('existing.sensors', { count: preview.sensor_count }),
+          messages: t('existing.messages', { count: preview.notify.messages }),
+        }),
+      },
+    ];
+  return (
+    <div className="grid gap-1" data-testid="existing-result">
+      {lines.map((l) => (
+        <p
+          key={l.text}
+          className={cx(
+            'm-0',
+            l.tone === 'bad' && 'text-status-down',
+            l.tone === 'ok' && 'text-status-up',
+          )}
+        >
+          <bdi>{l.text}</bdi>
+        </p>
+      ))}
+      <OperationCounters op={op} />
+    </div>
+  );
+}
+
+/**
  * The dialog after a rule was created (`created`) or before a disabled rule is enabled (`enable`):
  * step `choose` (preview + choices) and step `confirm` (the exact numbers; the flood tick).
  */
@@ -309,6 +377,12 @@ export function ExistingProblemsDialog({
   const [enabledDone, setEnabledDone] = useState(mode !== 'enable');
   const start = useStartOperation();
   const [op, setOp] = useState<Operation | null>(null);
+  // what the old result toast was built from: the confirmed preview names the channels
+  const [done, setDone] = useState<{
+    action: ExistingAction;
+    preview: ExistingProblemsPreview;
+    replayed: boolean;
+  } | null>(null);
   const waiting = useRef<number | null>(null);
   // the old onSuccess work, once, when the operation finishes (here or after "Continue in background")
   const finished = (o: Operation) => {
@@ -366,6 +440,7 @@ export function ExistingProblemsDialog({
         },
       });
       waiting.current = r.operation.id;
+      setDone({ action, preview: p, replayed: r.replayed });
       setOp(r.operation);
     } catch (e) {
       if (
@@ -450,6 +525,7 @@ export function ExistingProblemsDialog({
           onBackground={onClose}
           onFinished={finished}
           onNavigate={onClose}
+          resultText={(o) => (done ? <ExistingResult op={o} {...done} /> : null)}
         />
       ) : (
         <div className="grid gap-3" data-testid="existing-dialog">

@@ -11,10 +11,15 @@ import type {
   TemplateLoadError,
 } from '../api/types';
 import { AlertIcon, ChevronIcon, RefreshIcon } from '../components/icons';
-import { TemplateDraftButton, WalkResult } from '../components/assistant/TemplateDraftWizard';
+import {
+  TemplateDraftButton,
+  TemplateDraftWizard,
+  WalkResult,
+} from '../components/assistant/TemplateDraftWizard';
 import { endpoints3b, qk3b } from '../api/endpoints3b';
 import type { SnmpWalk } from '../api/types3b';
 import { useLiveMessages } from '../hooks/live';
+import { useAiFeature } from '../components/assistant/common';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
 import {
   Button,
@@ -247,7 +252,16 @@ function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) 
  * [ops] `/templates?walk=:id` (the result route of an assistant.template_walk operation): the walk's
  * result, live while it runs, with its Cancel; Close drops the parameter.
  */
-function WalkResultDialog({ id, onClose }: { id: number; onClose: () => void }) {
+export function WalkResultDialog({
+  id,
+  onClose,
+  onDraft,
+}: {
+  id: number;
+  onClose: () => void;
+  /** "Draft a template from this walk" (only offered when the walk can be drafted from) */
+  onDraft?: () => void;
+}) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const walk = useQuery({
@@ -280,6 +294,11 @@ function WalkResultDialog({ id, onClose }: { id: number; onClose: () => void }) 
               {t('tdraft.cancelWalk')}
             </Button>
           )}
+          {onDraft && w && (w.status === 'ok' || w.status === 'partial') && (
+            <Button onClick={onDraft} data-testid="walk-draft">
+              {t('opsHistory.walkDraft')}
+            </Button>
+          )}
           <Button variant="primary" onClick={onClose}>
             {t('common.close')}
           </Button>
@@ -289,7 +308,7 @@ function WalkResultDialog({ id, onClose }: { id: number; onClose: () => void }) 
       {walk.isLoading && <Loading />}
       <ErrorBox error={walk.error ?? cancel.error} />
       {w && <WalkResult walk={w} />}
-      {w && w.status !== 'running' && (
+      {w && w.status !== 'running' && !onDraft && (
         <p className="mt-3 text-xs text-ink-muted">{t('opsHistory.walkHint')}</p>
       )}
     </Modal>
@@ -322,6 +341,8 @@ export function TemplatesPage() {
   // [ops] ?walk=:id reopens a walk's result (from My operations)
   const [params, setParams] = useSearchParams();
   const walkId = Number(params.get('walk'));
+  const draftsOn = useAiFeature('ai_template_drafts');
+  const [draftWalk, setDraftWalk] = useState<number | null>(null);
   const closeWalk = () =>
     setParams(
       (p) => {
@@ -349,7 +370,21 @@ export function TemplatesPage() {
         }
       />
       {isAdmin && Number.isInteger(walkId) && walkId > 0 && (
-        <WalkResultDialog id={walkId} onClose={closeWalk} />
+        <WalkResultDialog
+          id={walkId}
+          onClose={closeWalk}
+          onDraft={
+            draftsOn
+              ? () => {
+                  setDraftWalk(walkId);
+                  closeWalk();
+                }
+              : undefined
+          }
+        />
+      )}
+      {draftWalk !== null && (
+        <TemplateDraftWizard initialWalkId={draftWalk} onClose={() => setDraftWalk(null)} />
       )}
       {q.isLoading && <Loading />}
       <ErrorBox error={q.error} />
