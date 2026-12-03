@@ -9,19 +9,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
+from netmon.api.infra_vsphere import vsphere_gate
 from netmon.infra.bindings import service as svc
 from netmon.infra.inventory.sources import require_vsphere
 from netmon.infra.views import objects as ob
 from netmon.models.infra import TemplateBinding
 from netmon.models.infra_vmware import InfraVsphereSource
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(vsphere_gate)])  # 409 before any 422
 
 
 def _not_vsphere() -> ApiError:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
@@ -18,7 +18,16 @@ from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.inventory import sources
 
-router = APIRouter()
+
+async def vsphere_gate(_: Viewer, rt: RT) -> None:
+    """The feature gate as a dependency: FastAPI resolves dependencies before it raises the
+    body / path validation errors, so `409 feature_disabled` comes before any `422` (an
+    authenticated caller first: `401` stays before `409`). On every route of this router and
+    on every route of `/api/infra/objects`."""
+    sources.require_vsphere(rt)
+
+
+router = APIRouter(dependencies=[Depends(vsphere_gate)])
 
 
 # ---------------------------------------------------------------- privileges (S1-09)
