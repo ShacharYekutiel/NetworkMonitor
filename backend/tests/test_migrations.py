@@ -866,7 +866,10 @@ async def test_181_script_directory_starts_on_phase4_head(  # type: ignore[no-un
                     await conn.execute(text("SELECT version_num FROM alembic_version"))
                 ).scalar_one() == HEAD
             monkeypatch.setattr(migrate, "_alembic_config", config_181)
-            assert ScriptDirectory.from_config(config_181()).get_current_head() == PREVIOUS_RELEASE_HEAD
+            assert (
+                ScriptDirectory.from_config(config_181()).get_current_head()
+                == PREVIOUS_RELEASE_HEAD
+            )
             with caplog.at_level(logging.WARNING, logger="netmon.db.migrate"):
                 await run_migrations(engine)  # must not raise
             assert HEAD in caplog.text and "newer release" in caplog.text
