@@ -8,6 +8,7 @@ import { isApiError } from '../../../api/client';
 import type { TemplateParam } from '../../../api/infra';
 import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
+import { isWordUnit, unitText } from '../unitText';
 import { Checkbox, Field, Input, Select } from '../../ui';
 
 /** The form's text state per key (booleans as "true" / "false"). */
@@ -199,8 +200,9 @@ export function ParamsForm({
                   className="max-w-xs"
                 />
                 {p.unit && (
-                  <bdi dir="ltr" className="text-sm text-ink-muted">
-                    {p.unit}
+                  // [infra-S1] word units translated (days, seconds, …); symbols as they come
+                  <bdi dir={isWordUnit(p.unit) ? 'auto' : 'ltr'} className="text-sm text-ink-muted">
+                    {unitText(ti, p.unit)}
                   </bdi>
                 )}
                 </span>

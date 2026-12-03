@@ -1424,6 +1424,18 @@
       "notCounted": "not counted as vendor support",
       "noEnd": "no end date",
       "note": "About the dates"
+    },
+    "unit": {
+      "days": "days",
+      "hours": "hours",
+      "minutes": "minutes",
+      "s": "seconds",
+      "seconds": "seconds",
+      "ms": "milliseconds",
+      "bytes": "bytes",
+      "B": "bytes",
+      "count": "count",
+      "percent": "%"
     }
   }
 }

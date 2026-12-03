@@ -12,6 +12,7 @@ import { qkVcenter, vcenterApi, type ConditionInfo } from '../../../api/infraVsp
 import { serverText, useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { useToast } from '../../toast';
+import { unitText } from '../unitText';
 import { Button, Checkbox, ErrorBox, Input, Loading, Switch } from '../../ui';
 
 type Draft = Record<string, string | boolean>;
@@ -162,7 +163,7 @@ function ConditionRow({
               >
                 <span className="mb-1 block text-[13px] text-ink-muted">
                   {label}
-                  {d.unit ? ` (${d.unit})` : ''}
+                  {d.unit ? ` (${unitText(ti, d.unit)})` : ''}
                 </span>
                 <Input
                   type="number"
