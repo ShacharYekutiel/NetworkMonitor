@@ -553,25 +553,37 @@ class Runtime:
 
         from netmon.models import Device, Sensor
         from netmon.poller.sensor_types import PASSIVE_TYPES
-        from netmon.services.sensors import set_sensor_status
+        from netmon.services.sensors import lock_roots, set_sensor_status
 
+        conds = [
+            Sensor.enabled.is_(True),
+            Device.enabled.is_(True),
+            # down/warning keep their status so alerting stays consistent
+            # (no repeated DOWN, and a later recovery still sends UP)
+            Sensor.status == "up",
+            Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
+            text(
+                "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
+                "now() - make_interval(secs => sensors.interval_s * 3))"
+            ),
+        ]
         async with self.sessionmaker() as session:
+            ids = list(
+                (
+                    await session.execute(
+                        select(Sensor.id).join(Device, Device.id == Sensor.device_id).where(*conds)
+                    )
+                ).scalars()
+            )
+            # [next] group -> device -> sensor (no deadlock with a device / group delete)
+            await lock_roots(session, ids)
             rows = (
                 await session.execute(
                     select(Sensor, Device)
                     .join(Device, Device.id == Sensor.device_id)
-                    .where(
-                        Sensor.enabled.is_(True),
-                        Device.enabled.is_(True),
-                        # down/warning keep their status so alerting stays consistent
-                        # (no repeated DOWN, and a later recovery still sends UP)
-                        Sensor.status == "up",
-                        Sensor.type.not_in(PASSIVE_TYPES),  # [2b-3]/[3] passive
-                        text(
-                            "(sensors.last_check_at IS NULL OR sensors.last_check_at < "
-                            "now() - make_interval(secs => sensors.interval_s * 3))"
-                        ),
-                    )
+                    .where(Sensor.id.in_(ids), *conds)
+                    .order_by(Sensor.id)
+                    .with_for_update(of=Sensor)
                 )
             ).all()
             evs = []

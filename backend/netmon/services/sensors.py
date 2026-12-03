@@ -129,6 +129,41 @@ async def check_language(session: AsyncSession, config: dict[str, Any] | None) -
     return str(await settings_svc.get(session, "default_language") or "en")
 
 
+async def lock_roots(session: AsyncSession, sensor_ids: list[int]) -> set[int]:
+    """[next] Lock order "root first": take FOR KEY SHARE on the groups, then the devices of
+    `sensor_ids` (ascending ids), BEFORE the caller locks / updates the sensor rows.
+
+    A status change INSERTs an event whose foreign keys take FOR KEY SHARE on its device and
+    group. Taken after the sensor row lock, that inverts the order of a device / group delete
+    (devices/groups row -> ON DELETE CASCADE -> sensors) and the two deadlock. FOR KEY SHARE
+    conflicts only with a delete or a key change, not with an ordinary device / group update.
+    Returns the ids of the sensors that still exist."""
+    if not sensor_ids:
+        return set()
+    rows = (
+        await session.execute(
+            text(
+                "SELECT s.id, s.device_id, d.group_id FROM sensors s "
+                "JOIN devices d ON d.id = s.device_id WHERE s.id = ANY(:ids)"
+            ),
+            {"ids": list(sensor_ids)},
+        )
+    ).all()
+    groups = sorted({r.group_id for r in rows if r.group_id is not None})
+    devices = sorted({r.device_id for r in rows})
+    if groups:
+        await session.execute(
+            text("SELECT id FROM groups WHERE id = ANY(:g) ORDER BY id FOR KEY SHARE"),
+            {"g": groups},
+        )
+    if devices:
+        await session.execute(
+            text("SELECT id FROM devices WHERE id = ANY(:d) ORDER BY id FOR KEY SHARE"),
+            {"d": devices},
+        )
+    return {r.id for r in rows}
+
+
 def effective_paused(sensor: Sensor, device: Device) -> bool:
     return (not sensor.enabled) or (not device.enabled)
 
