@@ -14,6 +14,14 @@ a typical installation. A restart now writes no status change for a sensor whose
 that really changed while the server was down (for example, now down) is recorded as before. A sensor the poller
 cannot reach for three of its intervals after the start still shows *unknown*.
 
+### Caches right after the host started
+
+Four in-memory caches (OIDC discovery / signing keys, the last good Active Directory server, the flow
+exporter direction flags, the AI correlation graph) marked "never filled" with a timestamp of 0 on a clock that
+starts at boot. Each was also guarded by a second check, so no wrong behaviour was observed, but a cache could have
+looked fresh on a host that had been up for less than the cache lifetime. They now use a marker that is always
+older than any lifetime.
+
 ## Open screens during a large outage
 
 When a device with many dependent sensors went down, every open screen could be disconnected for a few seconds at

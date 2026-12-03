@@ -370,7 +370,9 @@ class _LastGood:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._label: str | None = None
-        self._at = 0.0
+        # monotonic time of `remember`; -inf = never (not 0.0: the monotonic epoch is
+        # arbitrary, e.g. time since boot, so 0.0 can look recent on a fresh host) [next]
+        self._at = float("-inf")
 
     def order(self, targets: list[_Target]) -> list[_Target]:
         with self._lock:

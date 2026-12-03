@@ -76,8 +76,10 @@ class Exporter:
     records_total: int = 0
     pending_records: int = 0  # not yet added to records_total in the DB
     dirty: bool = False
-    egress_at: float = 0.0
-    ingress_at: float = 0.0
+    # monotonic time a record of that direction was last seen; -inf = never. Not 0.0: the
+    # monotonic epoch is arbitrary (time since boot on Linux), so 0.0 can be "recent" [next]
+    egress_at: float = float("-inf")
+    ingress_at: float = float("-inf")
     window: deque[tuple[float, int]] = field(default_factory=lambda: deque(maxlen=64))
 
     def records_per_s(self, now: float | None = None) -> float:
@@ -628,11 +630,8 @@ class FlowCollector:
     def exporter_flags(self, ex: Exporter) -> dict[str, Any]:
         mono = time.monotonic()
         rps = ex.records_per_s(mono)
-        both = (
-            ex.egress_at > 0
-            and ex.ingress_at > 0
-            and mono - ex.egress_at <= DIRECTION_WARN_S
-            and mono - ex.ingress_at <= DIRECTION_WARN_S
+        both = (  # never seen (-inf) is never within the window
+            mono - ex.egress_at <= DIRECTION_WARN_S and mono - ex.ingress_at <= DIRECTION_WARN_S
         )
         rate = ex.sampling_override or ex.sampling_seen or 1
         return {
