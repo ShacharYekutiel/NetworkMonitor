@@ -56,6 +56,7 @@ EXPORTS_CONCURRENCY = 2
 PURGE_BATCH = 5000
 _WARN_EVERY_S = 60.0
 _FINISH_ATTEMPTS = 3
+ROLE_TTL_S = 1.0  # owners' roles used by frames are re-read at most this often (one query)
 
 
 @dataclass(frozen=True)
@@ -743,7 +744,11 @@ class OperationsService:
         self._exp_running = 0
         self._exp_cond = asyncio.Condition()
         # diagnostics (tests, performance measurements)
-        self.stats = {"flushes": 0, "updates": 0, "frames": 0, "summaries": 0}
+        self.stats = {"flushes": 0, "updates": 0, "frames": 0, "summaries": 0, "role_reads": 0}
+        # the owners' CURRENT roles for the permission-dependent fields of frames (`cancellable`,
+        # `rerun`, `result.available`): a demoted admin's panel must not offer Cancel again
+        self._roles: dict[int, str] = {}
+        self._roles_at = 0.0
 
     # ------------------------------------------------------------------ settings
     def configure(self, values: Mapping[str, Any]) -> None:
@@ -982,11 +987,38 @@ class OperationsService:
         op = operation_out(
             h.row(),
             rt=self.rt,
-            role=h.role,
+            role=self._roles.get(h.user_id, h.role),
             live=None if h.finished else h,
             available=h.result_available,
         )
         return {"id": h.id, "operation": op}
+
+    async def _refresh_roles(
+        self, now: float, force: bool = False, extra: int | None = None
+    ) -> None:
+        """Re-read the roles of the owners of live operations: one query for all of them, at
+        most every `ROLE_TTL_S` while frames are waiting (never one per frame)."""
+        if not self._live and extra is None:
+            self._roles.clear()
+            return
+        if not force and (not self._frames or now - self._roles_at < ROLE_TTL_S):
+            return
+        self._roles_at = now
+        uids = sorted({h.user_id for h in self._live.values()} | ({extra} if extra else set()))
+        try:
+            async with self.rt.sessionmaker() as session:
+                rows = await session.execute(
+                    text("SELECT id, role FROM users WHERE id = ANY(:u)"), {"u": uids}
+                )
+                self._roles = {int(r[0]): str(r[1]) for r in rows}
+            self.stats["role_reads"] += 1
+        except Exception as exc:  # noqa: BLE001 - the cached roles stay
+            self._warn("role refresh", exc)
+
+    def role_changed(self, user_id: int | None = None) -> None:
+        """A user's role (or a user) changed: the next frame tick re-reads the roles."""
+        self._roles_at = 0.0
+        self._wake.set()
 
     def _send_now(self, h: Handle) -> None:
         self._frames.discard(h)
@@ -1258,6 +1290,9 @@ class OperationsService:
                         await asyncio.sleep(0.5 * (attempt + 1))
             if not written:
                 self._unfinished.append(h)
+        now = time.monotonic()
+        if now - self._roles_at >= ROLE_TTL_S:  # at most one role query per interval
+            await self._refresh_roles(now, force=True, extra=h.user_id)
         log.info(
             "operation %s %s %s%s",
             h.id,
@@ -1286,6 +1321,7 @@ class OperationsService:
     async def _loop(self) -> None:
         while True:
             now = time.monotonic()
+            await self._refresh_roles(now)
             waits = [
                 w
                 for w in (

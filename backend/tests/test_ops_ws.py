@@ -110,3 +110,45 @@ async def test_frames_go_to_the_owner_only_and_are_throttled(
     finally:
         for c in clients:
             await rt.hub.unregister(c)
+
+
+@requires_db
+async def test_frames_follow_the_owners_current_role(rt: Runtime, svc: OperationsService) -> None:
+    """defects.md D3: after a demotion the live frames say `cancellable: false` and
+    `result.available: false` / `forbidden` (as the REST response), without a query per frame."""
+    from sqlalchemy import text
+
+    from netmon.operations import ResultRef
+
+    owner = await add_user(rt, "demoted")
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    rt.hub.listeners.append(q)
+    h = await svc.start(
+        user_id=owner, kind="discovery.scan", total=100, result=ResultRef("discovery_scan", 1)
+    )
+    h.on_cancel(lambda: None)
+    h.progress(1)
+    await asyncio.sleep(0.3)
+    frames = [m for m in _drain(q) if m["type"] == "operation.update"]
+    assert frames[-1]["data"]["operation"]["cancellable"] is True
+    async with rt.sessionmaker() as s:
+        await s.execute(text("UPDATE users SET role = 'viewer' WHERE id = :u"), {"u": owner})
+        await s.commit()
+    reads0 = svc.stats["role_reads"]
+    for i in range(30):  # ~1.5 s of progress: frames keep coming
+        h.progress(i + 2)
+        await asyncio.sleep(0.05)
+    op = [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"]
+    assert op["cancellable"] is False
+    assert op["result"]["available"] is False and op["result"]["reason"] == "forbidden"
+    assert svc.stats["role_reads"] - reads0 <= 3  # one query per second, not per frame
+    await h.finish("succeeded")
+    fin = [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"]
+    assert fin["rerun"] is False and fin["result"]["reason"] == "forbidden"
+
+
+def _drain(q: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    while not q.empty():
+        out.append(q.get_nowait())
+    return out
