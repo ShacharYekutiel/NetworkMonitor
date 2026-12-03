@@ -110,12 +110,15 @@ export type ObjectQuery = {
 
 export type PrivilegeReport = {
   state: 'not_checked' | 'read_only' | 'excess' | 'unknown';
-  method: 'has_privilege_on_entities' | 'fetch_user_privileges' | 'none' | null;
+  /** [infra-S2] adds `ontap_role` */
+  method: 'has_privilege_on_entities' | 'fetch_user_privileges' | 'ontap_role' | 'none' | null;
   excess: { privilege: string; entities: string[]; more: number }[];
   digest: string | null;
   checked_at: string | null;
   blocking: boolean;
   message_l10n: L10n;
+  /** [infra-S2] information that never blocks (`[]` for vSphere; absent on an older server) */
+  notes?: 'broad_read'[];
 };
 
 export type VsphereSource = {

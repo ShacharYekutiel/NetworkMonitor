@@ -35,6 +35,7 @@ import {
 } from './httpApiForm';
 import { useHttpApiProfiles } from './profiles';
 import { useVsphereNodeField } from './NodeVsphereSection';
+import { useStorageNodeField } from './NodeStorageSection';
 
 export const HTTP_API = 'http_api';
 
@@ -63,7 +64,8 @@ function choiceFrom(s: NodeCredentialState | undefined): NodeChoice {
 
 /**
  * The infrastructure credential sections of the group / device form: `http_api` (while an infra area
- * is ON) and [infra-S1] `vsphere` (while `infra_virtualization` is ON), saved one after the other.
+ * is ON), [infra-S1] `vsphere` (while `infra_virtualization` is ON) and [infra-S2] `storage_api`
+ * (while `infra_storage` is ON), saved one after the other.
  */
 export function useHttpApiNodeField(
   type: NodeType,
@@ -72,18 +74,21 @@ export function useHttpApiNodeField(
 ): { node: ReactNode; valid: boolean; save: (id: number) => Promise<void> } {
   const http = useHttpApiOnlyField(type, node, open);
   const vs = useVsphereNodeField(type, node, open);
+  const sto = useStorageNodeField(type, node, open);
   return {
     node:
-      http.node || vs.node ? (
+      http.node || vs.node || sto.node ? (
         <>
           {http.node}
           {vs.node}
+          {sto.node}
         </>
       ) : null,
-    valid: http.valid && vs.valid,
+    valid: http.valid && vs.valid && sto.valid,
     save: async (id) => {
       await http.save(id);
       await vs.save(id);
+      await sto.save(id);
     },
   };
 }

@@ -1,0 +1,269 @@
+// [infra-S2] S2-F1: the `storage_api` connection test (api.md § [infra-S2] `POST
+// /api/connection-profiles[/{id}]/test`, kind `storage_api`): target, optional port, the steps
+// connect / tls / auth / about / privileges, the cluster read (ONTAP version, cluster name), the
+// account scope, the privilege report with its information notes, and the certificate fingerprint.
+// "Pin this certificate" is offered only while the form's certificate check is off (architecture
+// § IT.7.11); with the check on, the form is told how. A test stores nothing: it never pins and never
+// accepts a risk. Below ONTAP 9.6 the test fails at step `about` and says why.
+import { useEffect, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import {
+  storageCredApi,
+  type StorageCredentialsInput,
+  type StorageTestInput,
+  type StorageTestResult,
+} from '../../../api/infraStorage';
+import { useInfraT } from '../../../i18n/infra';
+import { DevicePicker } from '../../Dependency';
+import { ModeRadios } from '../../CredentialModePicker';
+import { StatusGlyph } from '../../Status';
+import { testTarget } from '../../profiles/ProfileTestDialog';
+import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
+import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
+import { PinOffer, TestSteps } from './HttpApiTestDialog';
+import { parsePort } from './httpApiForm';
+import { storageFailureOf } from './storageForm';
+
+/** "Cluster account" / "SVM account (svm1)". */
+export function AccountScopeText({
+  scope,
+  svm,
+}: {
+  scope: 'cluster' | 'svm' | null;
+  svm: string | null;
+}) {
+  const ti = useInfraT();
+  if (!scope) return null;
+  return (
+    <span data-testid="storage-account" data-scope={scope}>
+      {scope === 'svm' ? (
+        <>
+          {ti('s2.account.svm')}
+          {svm && (
+            <>
+              {' '}
+              (<bdi dir="auto">{svm}</bdi>)
+            </>
+          )}
+        </>
+      ) : (
+        ti('s2.account.cluster')
+      )}
+    </span>
+  );
+}
+
+export function StorageTestDialog({
+  open,
+  onClose,
+  name,
+  profileId,
+  credentials,
+  deviceId,
+  storedSecretsUnused,
+  verifyTls,
+  onPin,
+}: {
+  open: boolean;
+  onClose: () => void;
+  name: string;
+  /** a saved profile (its stored password is used; `credentials` merged over it) */
+  profileId?: number;
+  /** unsaved values (the whole object when there is no profile) */
+  credentials?: StorageCredentialsInput;
+  /** default target: this device */
+  deviceId?: number;
+  /** a stored password exists that this test cannot use */
+  storedSecretsUnused?: boolean;
+  /** the form's certificate check; the pin is offered only while it is off */
+  verifyTls?: boolean;
+  /** "pin this certificate": puts the fingerprint into the form */
+  onPin?: (sha: string) => void;
+}) {
+  const { t } = useTranslation();
+  const ti = useInfraT();
+  const [targetKind, setTargetKind] = useState<'device' | 'host'>('device');
+  const [dev, setDev] = useState<number | null>(deviceId ?? null);
+  const [host, setHost] = useState('');
+  const [port, setPort] = useState('');
+  const [pinned, setPinned] = useState<string | null>(null);
+  const run = useMutation({
+    mutationFn: (body: StorageTestInput) =>
+      profileId !== undefined
+        ? storageCredApi.testProfile(profileId, {
+            ...body,
+            ...(credentials ? { credentials } : {}),
+          })
+        : storageCredApi.testCredentials({
+            ...body,
+            credentials: credentials ?? {
+              auth: 'basic',
+              username: '',
+              verify_tls: true,
+              ca_pem: null,
+              pinned_sha256: null,
+            },
+          }),
+  });
+  const { reset } = run;
+  useEffect(() => {
+    if (!open) return;
+    reset();
+    setDev(deviceId ?? null);
+    setTargetKind('device');
+    setPinned(null);
+  }, [open, reset, deviceId]);
+
+  const target = testTarget(targetKind, dev, host);
+  const p = parsePort(port);
+  const go = () => {
+    if (!target || p === 'invalid') return;
+    run.mutate({ ...target, ...(p !== null ? { port: p } : {}) } as StorageTestInput);
+  };
+  const r: StorageTestResult | undefined = run.data;
+  const fail = storageFailureOf(run.error);
+  const sha = r?.certificate_sha256 ?? fail?.certificate_sha256 ?? null;
+  const tlsFailed = fail?.step === 'tls';
+  // the pin is offered only with the form's certificate check off (a pin with it on is kept by
+  // the form, but the test does not suggest one)
+  const canPin = !!onPin && verifyTls === false;
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={name ? ti('s2.test.title', { name }) : ti('s2.test.titleUnsaved')}
+      testId="storage-test-dialog"
+      footer={
+        <>
+          <Button
+            variant="primary"
+            busy={run.isPending}
+            disabled={!target || p === 'invalid'}
+            onClick={go}
+            data-testid="storage-test-run"
+          >
+            {t('profiles.runTest')}
+          </Button>
+          <Button onClick={onClose}>{t('common.close')}</Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        <p className="m-0 text-xs text-ink-muted">{ti('s2.test.hint')}</p>
+        {storedSecretsUnused && (
+          <Notice tone="warning" className="text-[13px]">
+            {ti('f0.test.storedNotUsed')}
+          </Notice>
+        )}
+        <ModeRadios
+          label={t('profiles.target')}
+          value={targetKind}
+          onChange={setTargetKind}
+          options={[
+            { value: 'device', label: t('profiles.targetDevice') },
+            { value: 'host', label: t('profiles.targetHost') },
+          ]}
+        />
+        {targetKind === 'device' ? (
+          <Field label={t('profiles.device')}>
+            <DevicePicker value={dev} onChange={setDev} label={t('profiles.device')} />
+          </Field>
+        ) : (
+          <Field label={t('profiles.host')} hint={t('profiles.hostHint')}>
+            <Input
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+              dir="ltr"
+              maxLength={255}
+              className="font-mono"
+              placeholder="cluster1.example.test"
+              data-testid="storage-test-host"
+            />
+          </Field>
+        )}
+        <label className="block min-w-0 sm:max-w-[12rem]">
+          <span className="mb-1.5 block text-[13.5px] text-ink-muted">{ti('f0.test.port')}</span>
+          <Input
+            value={port}
+            onChange={(e) => setPort(e.target.value)}
+            inputMode="numeric"
+            dir="ltr"
+            maxLength={5}
+            aria-invalid={p === 'invalid'}
+            aria-describedby="storage-test-port-hint"
+            data-testid="storage-test-port"
+          />
+          <span
+            id="storage-test-port-hint"
+            className={cx(
+              'mt-1.5 block text-xs',
+              p === 'invalid' ? 'text-status-down' : 'text-ink-subtle',
+            )}
+          >
+            {p === 'invalid' ? ti('f0.test.portInvalid') : ti('s2.test.portHint')}
+          </span>
+        </label>
+        {run.error && <ErrorBox error={run.error} />}
+        {fail?.step === 'about' && (
+          <Notice tone="warning" className="text-[13px]">
+            <span data-testid="storage-test-rest96">{ti('s2.test.aboutFailed')}</span>
+          </Notice>
+        )}
+        {fail?.steps && <TestSteps steps={fail.steps} testId="storage-test-steps" />}
+        {r && (
+          <div className="space-y-3" data-testid="storage-test-result">
+            <p className="m-0 flex flex-wrap items-center gap-2 text-sm font-medium text-status-up">
+              <StatusGlyph status="up" size={14} />
+              <span>
+                {ti('f0.test.ok', { ms: r.ms })} · <bdi dir="ltr">{`${r.host}:${r.port}`}</bdi>
+              </span>
+            </p>
+            {r.about && (
+              <p className="m-0 text-[13.5px]" data-testid="storage-test-about">
+                <bdi dir="ltr">
+                  {ti('s2.about', {
+                    product: r.about.product,
+                    version: r.about.version,
+                    cluster: r.about.cluster_name,
+                  })}
+                </bdi>
+              </p>
+            )}
+            {r.account?.scope && (
+              <p className="m-0 text-[13.5px]">
+                <AccountScopeText scope={r.account.scope} svm={r.account.svm} />
+              </p>
+            )}
+            <TestSteps steps={r.steps} testId="storage-test-steps" />
+            <PrivilegeReportView report={r.privileges} source="storage" />
+          </div>
+        )}
+        {sha && (
+          <>
+            <PinOffer
+              sha={sha}
+              pinned={pinned === sha}
+              testIdPrefix="storage-test"
+              onPin={
+                canPin
+                  ? (s) => {
+                      onPin!(s);
+                      setPinned(s);
+                    }
+                  : undefined
+              }
+            />
+            {onPin && verifyTls !== false && (
+              <Notice tone="neutral" className="text-[13px]">
+                <span data-testid="storage-test-verify-hint">
+                  {tlsFailed ? ti('s2.test.selfSigned') : ti('s2.test.pinNeedsVerifyOff')}
+                </span>
+              </Notice>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

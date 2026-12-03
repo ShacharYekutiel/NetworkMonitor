@@ -21,6 +21,16 @@ import {
   vsphereFormToInput,
   type VsphereForm,
 } from './vsphereForm';
+import type { StorageCredentials, StorageCredentialsInput } from '../../../api/infraStorage';
+import { StorageFields } from './StorageFields';
+import { StorageTestDialog } from './StorageTestDialog';
+import {
+  storageFormErrors,
+  storageFormFrom,
+  storageFormToInput,
+  storedPasswordUnused as storageStoredPasswordUnused,
+  type StorageForm,
+} from './storageForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -63,9 +73,29 @@ export type VsphereProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   credentials: VsphereCredentials;
 };
 
+/** [infra-S2] Admin-only list of the `storage_api` profiles. */
+export function useStorageProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'storage_api' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<StorageProfile>>('/connection-profiles', {
+        kind: 'storage_api',
+        page_size: 1000,
+      }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+
+export type StorageProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'storage_api';
+  credentials: StorageCredentials;
+};
+
 /** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
-export function isInfraProfileKind(kind: string): kind is 'http_api' | 'vsphere' {
-  return kind === 'http_api' || kind === 'vsphere';
+export function isInfraProfileKind(kind: string): kind is 'http_api' | 'vsphere' | 'storage_api' {
+  return kind === 'http_api' || kind === 'vsphere' || kind === 'storage_api';
 }
 export function isInfraProfile(p: { kind: string } | null | undefined): boolean {
   return !!p && isInfraProfileKind(p.kind);
@@ -73,14 +103,16 @@ export function isInfraProfile(p: { kind: string } | null | undefined): boolean 
 
 /**
  * The kinds a new profile can have: `http_api` only while an infra area is ON, [infra-S1] `vsphere`
- * only while `infra_virtualization` is ON.
+ * only while `infra_virtualization` is ON, [infra-S2] `storage_api` only while `infra_storage` is ON.
  */
 export function useProfileKinds(): ProfileKind[] {
   const on = useInfraAreasOn();
   const vs = useInfraFeature('infra_virtualization').on;
+  const sto = useInfraFeature('infra_storage').on;
   const out: ProfileKind[] = [...CREDENTIAL_KINDS];
   if (on) out.push('http_api');
   if (vs) out.push('vsphere');
+  if (sto) out.push('storage_api');
   return out;
 }
 
@@ -192,9 +224,63 @@ export function useVsphereProfileForm(
   };
 }
 
+/** [infra-S2] The `storage_api` part of the profile form (same shape as `useVsphereProfileForm`). */
+export function useStorageProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const stored =
+    profile?.kind === 'storage_api' ? (profile.credentials as StorageCredentials) : null;
+  const [form, setForm] = useState<StorageForm>(storageFormFrom(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm(storageFormFrom(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = storageFormErrors(form, stored);
+  const input = (): StorageCredentialsInput => storageFormToInput(form);
+  const fields: ReactNode = (
+    <StorageFields
+      value={form}
+      onChange={(f) => {
+        setForm(f);
+        setTouched(true);
+      }}
+      existing={stored}
+    />
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <StorageTestDialog
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? input() : undefined}
+        storedSecretsUnused={!!stored && touched && storageStoredPasswordUnused(form, stored)}
+        verifyTls={form.verify_tls}
+        onPin={(sha) => {
+          setForm((f) => ({ ...f, pinned_sha256: sha }));
+          setTouched(true);
+        }}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
 /**
- * The profile form part of a node-table kind: `http_api` or [infra-S1] `vsphere` (both hooks run,
- * the kind picks one), with the legend of its fieldset.
+ * The profile form part of a node-table kind: `http_api`, [infra-S1] `vsphere` or [infra-S2]
+ * `storage_api` (every hook runs, the kind picks one), with the legend of its fieldset.
  */
 export function useInfraProfileForm(
   kind: ProfileKind,
@@ -204,11 +290,18 @@ export function useInfraProfileForm(
   const ti = useInfraT();
   const http = useHttpApiProfileForm(profile, open);
   const vs = useVsphereProfileForm(profile, open);
-  const part = kind === 'vsphere' ? vs : http;
+  const sto = useStorageProfileForm(profile, open);
+  const part = kind === 'vsphere' ? vs : kind === 'storage_api' ? sto : http;
   return {
     ...part,
     input: part.input as () => unknown,
-    title: ti(kind === 'vsphere' ? 's1.cred.title' : 'f0.cred.title'),
+    title: ti(
+      kind === 'vsphere'
+        ? 's1.cred.title'
+        : kind === 'storage_api'
+          ? 's2.cred.title'
+          : 'f0.cred.title',
+    ),
   };
 }
 
@@ -222,6 +315,8 @@ export function InfraProfileTestDialog({
 }) {
   return profile.kind === 'vsphere' ? (
     <VsphereTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : profile.kind === 'storage_api' ? (
+    <StorageTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : (
     <HttpApiTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   );

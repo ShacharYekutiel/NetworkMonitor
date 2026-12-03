@@ -5379,7 +5379,8 @@
       "snmp": "SNMP",
       "ssh": "SSH",
       "http_api": "HTTPS API",
-      "vsphere": "vSphere"
+      "vsphere": "vSphere",
+      "storage_api": "Storage API"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

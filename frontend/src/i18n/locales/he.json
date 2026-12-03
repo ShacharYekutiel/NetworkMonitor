@@ -5485,7 +5485,8 @@
       "snmp": "SNMP",
       "ssh": "SSH",
       "http_api": "API ב-HTTPS",
-      "vsphere": "vSphere"
+      "vsphere": "vSphere",
+      "storage_api": "API אחסון"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

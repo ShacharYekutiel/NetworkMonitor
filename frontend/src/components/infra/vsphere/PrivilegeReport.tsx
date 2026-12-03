@@ -1,8 +1,10 @@
 // [infra-S1] The privilege report of a vSphere account (api.md `PrivilegeReport`): its state as a
 // badge (colour + glyph + word), the server's text, the privileges beyond read with up to five
 // entities each, and whether collection is blocked. Used by the connection test (S1-F5), the bind
-// dialog (S1-F2) and the vCenter card (S1-F3).
+// dialog (S1-F2) and the vCenter card (S1-F3). [infra-S2] the same view for an ONTAP account
+// (`source="storage"`: the vendor-specific hints in ONTAP words, and the `notes` information line).
 import { useTranslation } from 'react-i18next';
+import { privilegeNotesOf } from '../../../api/infraStorage';
 import type { PrivilegeReport } from '../../../api/infraVsphere';
 import { serverText, useInfraT } from '../../../i18n/infra';
 import { formatDateTime } from '../../../lib/format';
@@ -45,14 +47,20 @@ export function PrivilegeBadge({ report }: { report: PrivilegeReport }) {
 export function PrivilegeReportView({
   report,
   title = true,
+  source = 'vsphere',
 }: {
   report: PrivilegeReport;
   /** show the "Account privileges" heading */
   title?: boolean;
+  /** [infra-S2] whose account: the vendor-specific hints follow it */
+  source?: 'vsphere' | 'storage';
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const msg = serverText('', report.message_l10n, i18n.language);
+  const hint = (k: 'warnOnly' | 'unknownHint') =>
+    ti(source === 'storage' ? `s2.priv.${k}` : `s1.priv.${k}`);
+  const notes = privilegeNotesOf(report);
   return (
     <section className="grid gap-2" data-testid="vs-priv">
       <div className="flex flex-wrap items-center gap-2">
@@ -71,11 +79,11 @@ export function PrivilegeReportView({
           data-testid="vs-priv-blocking"
           data-blocking={report.blocking}
         >
-          {report.blocking ? ti('s1.priv.blocking') : ti('s1.priv.warnOnly')}
+          {report.blocking ? ti('s1.priv.blocking') : hint('warnOnly')}
         </p>
       )}
       {report.state === 'unknown' && (
-        <p className="m-0 text-[13px] text-ink-muted">{ti('s1.priv.unknownHint')}</p>
+        <p className="m-0 text-[13px] text-ink-muted">{hint('unknownHint')}</p>
       )}
       {report.excess.length > 0 && (
         <div className="grid gap-1">
@@ -101,6 +109,17 @@ export function PrivilegeReportView({
           </ul>
         </div>
       )}
+      {notes.map((n) => (
+        <div
+          key={n}
+          className="grid gap-1 rounded-lg border border-line px-3 py-2 text-[13px]"
+          data-testid="priv-note"
+          data-note={n}
+        >
+          <span className="font-medium">{ti(`s2.priv.note.${n}.title`)}</span>
+          <span className="text-ink-muted">{ti(`s2.priv.note.${n}.body`)}</span>
+        </div>
+      ))}
     </section>
   );
 }

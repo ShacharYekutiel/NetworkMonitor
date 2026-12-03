@@ -1437,5 +1437,45 @@
       "count": "count",
       "percent": "%"
     }
+  },
+  "s2": {
+    "cred": {
+      "title": "Storage API credentials",
+      "kindName": "Storage API",
+      "intro": "Used to read a NetApp ONTAP cluster through its REST API (GET requests only). Use an account with the built-in readonly role: an account that can change the system is reported, and collection waits until an administrator accepts it.",
+      "authBasic": "Sign-in: user name and password (HTTP basic authentication over TLS).",
+      "username": "User name",
+      "port": "Port",
+      "portHint": "Empty = 443.",
+      "err": {
+        "username": "Enter a user name (up to 256 characters).",
+        "password": "Enter the password.",
+        "port": "A port from 1 to 65535."
+      }
+    },
+    "test": {
+      "title": "Test storage connection: {{name}}",
+      "titleUnsaved": "Test storage connection",
+      "hint": "Signs in once with GET requests only, reads the ONTAP version, the cluster name and the account's role. Nothing is stored or changed.",
+      "portHint": "Empty = the credential's port (443 when none).",
+      "selfSigned": "The cluster certificate is not trusted. For a self-signed certificate, compare the fingerprint with the one the cluster shows, turn off “Check the server certificate” in the form, then pin it: only the pinned certificate is then accepted.",
+      "pinNeedsVerifyOff": "To pin this certificate, first turn off “Check the server certificate” in the form; the pin is then the only certificate accepted.",
+      "aboutFailed": "The cluster version could not be read. ONTAP has a REST API from release 9.6: an older release cannot be read with NetworkMonitor."
+    },
+    "about": "ONTAP {{version}} · cluster {{cluster}}",
+    "account": {
+      "cluster": "Cluster account",
+      "svm": "SVM account"
+    },
+    "priv": {
+      "warnOnly": "The account can change the cluster. NetworkMonitor never does; the warning stays until the account is read-only.",
+      "unknownHint": "The account's role could not be read with this account. Collection continues; check the role in ONTAP System Manager.",
+      "note": {
+        "broad_read": {
+          "title": "Information: the built-in readonly role reads more than needed",
+          "body": "It cannot change anything, but it can also read the cluster's security settings (users, roles, certificates). For a stricter account, create a custom role with readonly access to only the REST paths the template reads, plus /api/security/accounts and /api/security/roles so the role can still be checked."
+        }
+      }
+    }
   }
 }
