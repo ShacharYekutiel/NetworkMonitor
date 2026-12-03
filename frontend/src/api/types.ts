@@ -2531,7 +2531,7 @@ export type SyslogCleanupJob = {
   rule_name: string;
   action: SyslogFilterAction;
   keep_n: number;
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'done' | 'failed' | 'cancelled';
   expected: number;
   deleted: number;
   until: string;

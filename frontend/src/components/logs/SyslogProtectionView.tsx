@@ -646,6 +646,8 @@ export function SyslogProtectionView() {
     if (polling && !running && job) {
       if (job.state === 'done')
         toast.push('success', t('syslogFilters.cleanup.done', { n: formatNumber(job.deleted, 0) }));
+      else if (job.state === 'cancelled')
+        toast.push('info', t('syslogFilters.cleanup.cancelled', { n: formatNumber(job.deleted, 0) }));
       else toast.push('error', t('syslogFilters.cleanup.failed', { error: job.error ?? '' }));
       void qc.invalidateQueries({ queryKey: ['syslog'] });
       void qc.invalidateQueries({ queryKey: ['syslog-top-talkers'] });

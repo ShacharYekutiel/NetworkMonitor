@@ -4862,6 +4862,7 @@
       "nothing": "No stored rows match this rule.",
       "running": "Deleting stored rows of “{{name}}”",
       "failed": "The cleanup stopped: {{error}}",
+      "cancelled": "Cleanup cancelled. {{n}} stored rows were deleted before it stopped; the rest are kept.",
       "failedTitle": "The last cleanup stopped",
       "matchDrop": "Stored rows that match “{{name}}”",
       "matchKeep": "Stored rows of “{{name}}” beyond the newest {{keep}} of each source",
