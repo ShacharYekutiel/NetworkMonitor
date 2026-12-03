@@ -91,6 +91,20 @@ def _loopback_targets_allowed() -> None:
     egress.override_loopback(True)
 
 
+@pytest.fixture(autouse=True)
+def _db_mode_restored() -> Any:
+    """[infra-F0] IT-X6 adaptive defaults follow a process-wide DB mode that every
+    `Runtime.start` sets (`services.settings.set_db_mode`). A test that starts a second runtime
+    in the other mode (e.g. a plain-mode fallback runtime in a TimescaleDB suite) must not leave
+    that mode behind for the tests after it: restored after every test."""
+    from netmon.services import settings as settings_svc
+
+    saved = dict(settings_svc._DB_MODE)  # noqa: SLF001
+    yield
+    settings_svc._DB_MODE.clear()  # noqa: SLF001
+    settings_svc._DB_MODE.update(saved)  # noqa: SLF001
+
+
 @pytest.fixture(scope="session")
 def db_names() -> dict[str, str]:
     tag = secrets.token_hex(4)
