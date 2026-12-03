@@ -165,13 +165,11 @@ test('Settings tab "Operations and exports": ranges and defaults as documented, 
 });
 
 test('Settings tab: the owner default of discovery_keep_scans (200) is the one shown', async ({ page }) => {
-  test.fail(true, 'defects.md D5: the help text says "Default 20"');
   await loginViaApi(page, ADMIN, '/settings?tab=operations', { prefs: {} });
   await expect(page.getByTestId('range-discovery_keep_scans')).toContainText(/default\s*200\b/i);
 });
 
 test('Settings tab: every operations setting of this release is editable', async ({ page }) => {
-  test.fail(true, 'defects.md D6: operations_result_details_max has no field');
   await loginViaApi(page, ADMIN, '/settings?tab=operations', { prefs: {} });
   await expect(page.getByTestId('ops-operations_failure_details_max')).toBeVisible();
   await expect(page.getByTestId('ops-operations_result_details_max')).toBeVisible({ timeout: 3_000 });

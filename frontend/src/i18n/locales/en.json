@@ -6289,6 +6289,10 @@
       "exports_assistant_timeout_s": {
         "label": "Assistant tables: time for a background file (seconds)",
         "reason": "Time for re-running the assistant tool of a background data table; the direct download keeps 30 seconds."
+      },
+      "operations_result_details_max": {
+        "label": "Result details kept per operation",
+        "reason": "Per-item results kept per operation (apply template, discovery import), about 300 bytes each; an imported host with skipped sensors up to about 20 KB. 10 000 covers an apply on any switch and a large import in full; above it the count stays exact and the screen says \"showing N of M\". 0 keeps counts only."
       }
     }
   }

@@ -2,6 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../i18n';
 import { DeviceSensorsCard } from '../pages/DevicePage';
+import { BulkDeleteModal } from './SensorBulkDelete';
 import { mkSensor, mockFetch, Wrap } from '../test/v13';
 import { mkOp, opsRoutes } from '../test/opsFixtures';
 
@@ -98,5 +99,28 @@ describe('sensor select all + bulk delete', () => {
     expect(screen.queryByTestId('sensor-select-all')).toBeNull();
     expect(screen.queryByTestId('sensor-select')).toBeNull();
     expect(screen.queryByTestId('sensor-bulk-delete')).toBeNull();
+  });
+});
+
+describe('[ops] D4: the dialog keeps what was confirmed', () => {
+  it('the title still names the confirmed count after the list lost the deleted sensors', async () => {
+    await i18n.changeLanguage('en');
+    mockFetch(opsRoutes(mkOp(62, 'sensors.bulk_delete', { counters: { deleted: 3 } })));
+    const three = sensors.map((s) => ({ id: s.id, name: s.name }));
+    const { rerender } = render(
+      <Wrap>
+        <BulkDeleteModal open onClose={() => undefined} sensors={three} />
+      </Wrap>,
+    );
+    fireEvent.click(screen.getByTestId('bulk-delete-confirm'));
+    await screen.findByTestId('op-progress');
+    // the device's sensor list refetched: the deleted sensors are gone from the selection
+    rerender(
+      <Wrap>
+        <BulkDeleteModal open onClose={() => undefined} sensors={[]} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('3 sensors deleted.')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Delete 3 sensors' })).toBeTruthy();
   });
 });

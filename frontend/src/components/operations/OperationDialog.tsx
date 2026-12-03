@@ -106,3 +106,16 @@ export function DialogProgressFooter({ onClose }: { onClose: () => void }) {
     </Button>
   );
 }
+
+/**
+ * The value the user confirmed, kept while the dialog shows the operation (the screen's data
+ * refetches under it: deleted sensors leave the selection). `freeze()` at the confirm; a new
+ * opening forgets it.
+ */
+export function useConfirmed<T>(open: boolean, current: T): [T, () => void] {
+  const [kept, setKept] = useState<{ v: T } | null>(null);
+  useEffect(() => {
+    if (open) setKept(null);
+  }, [open]);
+  return [kept ? kept.v : current, () => setKept({ v: current })];
+}

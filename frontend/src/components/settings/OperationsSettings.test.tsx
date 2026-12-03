@@ -1,4 +1,6 @@
 // [ops] Settings → Operations and exports: ranges, reasons, save, export disk use.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../i18n';
@@ -27,7 +29,35 @@ const limits = (u: typeof usage | null) => ({
   },
 });
 
+/** SETTINGS_RANGES of the backend: key → [default, min, max] (the one source of these values). */
+function backendRanges(): Record<string, [number, number, number]> {
+  const src = readFileSync(
+    resolve(__dirname, '../../../../backend/netmon/schemas/operations.py'),
+    'utf8',
+  );
+  const block = /SETTINGS_RANGES[^{]*\{([\s\S]*?)\n\}/.exec(src)?.[1] ?? '';
+  const out: Record<string, [number, number, number]> = {};
+  for (const m of block.matchAll(/"(\w+)":\s*\(([\d_]+),\s*([\d_]+),\s*([\d_]+)\)/g))
+    out[m[1]] = [m[2], m[3], m[4]].map((x) => Number(x.replace(/_/g, ''))) as [
+      number,
+      number,
+      number,
+    ];
+  return out;
+}
+
 describe('[ops] operations settings tab', () => {
+  it('ranges and defaults equal the backend SETTINGS_RANGES, every key has a field (D5, D6)', () => {
+    const be = backendRanges();
+    expect(Object.keys(be).length).toBeGreaterThan(20);
+    const fe = Object.fromEntries(
+      Object.values(OPS_SETTINGS)
+        .flat()
+        .map((d) => [d.key, [d.def, d.min, d.max]]),
+    );
+    expect(fe).toEqual(be);
+  });
+
   it('validates the ranges', () => {
     const d = OPS_SETTINGS.operations[0];
     expect(opsValid('30', d)).toBe(true);
@@ -71,7 +101,9 @@ describe('[ops] operations settings tab', () => {
       operations_flush_interval_s: 2,
       operations_frame_interval_ms: 500,
       operations_failure_details_max: 1000,
+      operations_result_details_max: 10000,
     });
+    expect(screen.getByTestId('range-discovery_keep_scans').textContent).toMatch(/default 200$/);
     // export disk use, with the visible "refused" reason
     const u = await screen.findByTestId('ops-export-usage');
     expect(u.textContent).toContain('5,200 / 5,120');

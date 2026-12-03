@@ -8,6 +8,7 @@ import { OptionCard, RADIO } from './kit';
 import {
   DialogProgress,
   DialogProgressFooter,
+  useConfirmed,
   useOperationDialog,
 } from './operations/OperationDialog';
 import { Button, cx, ErrorBox, FieldGroup, Modal, TAG, TAG_TONE } from './ui';
@@ -70,7 +71,7 @@ export function ImpactField({
 export function BulkImpactModal({
   open,
   onClose,
-  sensorIds,
+  sensorIds: currentIds,
   deviceId,
   onDone,
 }: {
@@ -83,6 +84,8 @@ export function BulkImpactModal({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [impact, setImpact] = useState<SensorImpact>('warning');
+  // [ops] the count the user confirmed stays in the title while the operation runs
+  const [sensorIds, freeze] = useConfirmed(open, currentIds);
   // [ops] one sensors.bulk_impact operation (no ceiling); the old onSuccess runs at its finish
   const d = useOperationDialog(open, () => {
     void qc.invalidateQueries({ queryKey: ['sensors'] });
@@ -106,9 +109,10 @@ export function BulkImpactModal({
               variant="primary"
               busy={d.pending}
               disabled={!sensorIds.length}
-              onClick={() =>
-                d.run('sensors.bulk_impact', { sensor_ids: sensorIds, impact: impact })
-              }
+              onClick={() => {
+                freeze();
+                d.run('sensors.bulk_impact', { sensor_ids: currentIds, impact: impact });
+              }}
             >
               {t('impact.apply')}
             </Button>

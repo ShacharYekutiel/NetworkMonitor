@@ -37,6 +37,7 @@ const OPS_SETTINGS_KEYS = {
     'operations_flush_interval_s',
     'operations_frame_interval_ms',
     'operations_failure_details_max',
+    'operations_result_details_max',
   ],
   large: [
     'operations_sensor_batch_size',

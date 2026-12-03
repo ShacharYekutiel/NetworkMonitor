@@ -8,6 +8,7 @@ import type { BulkSeverityInput } from '../../api/severity';
 import {
   DialogProgress,
   DialogProgressFooter,
+  useConfirmed,
   useOperationDialog,
 } from '../operations/OperationDialog';
 import { Button, ErrorBox, Field, Modal } from '../ui';
@@ -16,7 +17,7 @@ import { SeveritySelect, type SeverityChoice } from './Severity';
 export function BulkSeverityModal({
   open,
   onClose,
-  sensorIds,
+  sensorIds: currentIds,
   deviceId,
   onDone,
 }: {
@@ -30,6 +31,8 @@ export function BulkSeverityModal({
   const qc = useQueryClient();
   const [down, setDown] = useState<SeverityChoice>('keep');
   const [warning, setWarning] = useState<SeverityChoice>('keep');
+  // [ops] the count the user confirmed stays in the title while the operation runs
+  const [sensorIds, freeze] = useConfirmed(open, currentIds);
   const count = sensorIds.length;
   const body: BulkSeverityInput = { sensor_ids: sensorIds };
   if (down !== 'keep') body.severity_down = down || null;
@@ -64,7 +67,10 @@ export function BulkSeverityModal({
               variant="primary"
               busy={d.pending}
               disabled={nothing || !count}
-              onClick={() => d.run('sensors.bulk_severity', { ...body })}
+              onClick={() => {
+                freeze();
+                d.run('sensors.bulk_severity', { ...body });
+              }}
             >
               {t('impact.apply')}
             </Button>

@@ -362,7 +362,6 @@ test('Hebrew RTL on a 390 px phone in dark mode: the panel is a sheet', async ({
 });
 
 test('bulk delete dialog keeps its title after the sensors are gone', async ({ page }) => {
-  test.fail(true, 'defects.md D4: the finished dialog says "Delete 0 sensors"');
   const dev = await admin.post('/api/devices', { group_id: groupId, name: uid('qa116-title'), host: '127.0.0.1', auto_sensors: [] });
   try {
     for (let i = 0; i < 3; i++) await admin.post('/api/sensors', { device_id: dev.id, type: 'ping', config: {}, name: `p${i}` });

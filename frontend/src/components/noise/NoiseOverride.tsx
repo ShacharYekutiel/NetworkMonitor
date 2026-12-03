@@ -30,6 +30,7 @@ import { useToast } from '../toast';
 import {
   DialogProgress,
   DialogProgressFooter,
+  useConfirmed,
   useOperationDialog,
 } from '../operations/OperationDialog';
 import { countersLine } from '../../lib/operations';
@@ -360,7 +361,7 @@ function ValueChoiceField({
 export function BulkNoiseModal({
   open,
   onClose,
-  sensorIds,
+  sensorIds: currentIds,
   deviceId,
   onDone,
 }: {
@@ -378,6 +379,8 @@ export function BulkNoiseModal({
   }, [open]);
   const err = bulkNoiseErrors(form);
   const body = bulkNoiseInput(form);
+  // [ops] the count the user confirmed stays in the title while the operation runs
+  const [sensorIds, freeze] = useConfirmed(open, currentIds);
   const count = sensorIds.length;
   // [ops] one sensors.bulk_event_noise operation; the old onSuccess runs at its finish
   const d = useOperationDialog(open, () => {
@@ -404,12 +407,13 @@ export function BulkNoiseModal({
               variant="primary"
               busy={d.pending}
               disabled={!body || !count}
-              onClick={() =>
+              onClick={() => {
+                freeze();
                 d.run('sensors.bulk_event_noise', {
-                  sensor_ids: sensorIds,
+                  sensor_ids: currentIds,
                   event_noise: body ?? {},
-                })
-              }
+                });
+              }}
             >
               {t('impact.apply')}
             </Button>

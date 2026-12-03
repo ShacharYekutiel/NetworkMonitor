@@ -11,13 +11,18 @@ import { Button, Card, ErrorBox, Field, Input } from '../ui';
 
 export type OpsSettingDef = { key: string; min: number; max: number; def: number };
 
-/** The [ops] settings keys with their ranges and defaults (api.md § [ops] Settings keys). */
+/**
+ * The [ops] settings keys with their ranges and defaults (api.md § [ops] Settings keys). They must
+ * equal backend `netmon/schemas/operations.py` SETTINGS_RANGES: OperationsSettings.test.tsx reads
+ * that file and fails on any difference or missing key.
+ */
 export const OPS_SETTINGS: Record<'operations' | 'large' | 'exports', OpsSettingDef[]> = {
   operations: [
     { key: 'operations_retention_days', min: 1, max: 3650, def: 30 },
     { key: 'operations_flush_interval_s', min: 1, max: 60, def: 2 },
     { key: 'operations_frame_interval_ms', min: 100, max: 10000, def: 500 },
     { key: 'operations_failure_details_max', min: 0, max: 1000000, def: 1000 },
+    { key: 'operations_result_details_max', min: 0, max: 1000000, def: 10000 },
   ],
   large: [
     { key: 'operations_sensor_batch_size', min: 10, max: 10000, def: 1000 },
@@ -25,7 +30,7 @@ export const OPS_SETTINGS: Record<'operations' | 'large' | 'exports', OpsSetting
     { key: 'tree_move_sync_max_devices', min: 1, max: 1000000, def: 5000 },
     { key: 'tree_move_sync_max_groups', min: 1, max: 1000000, def: 1000 },
     { key: 'discovery_import_sync_max_items', min: 1, max: 100000, def: 256 },
-    { key: 'discovery_keep_scans', min: 1, max: 100000, def: 20 },
+    { key: 'discovery_keep_scans', min: 1, max: 100000, def: 200 },
     { key: 'existing_problems_notify_max', min: 0, max: 1000000, def: 10000 },
   ],
   exports: [

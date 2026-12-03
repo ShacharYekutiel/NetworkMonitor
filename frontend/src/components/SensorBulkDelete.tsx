@@ -7,6 +7,7 @@ import type { Sensor } from '../api/types';
 import {
   DialogProgress,
   DialogProgressFooter,
+  useConfirmed,
   useOperationDialog,
 } from './operations/OperationDialog';
 import { Button, ErrorBox, Modal } from './ui';
@@ -14,7 +15,7 @@ import { Button, ErrorBox, Modal } from './ui';
 export function BulkDeleteModal({
   open,
   onClose,
-  sensors,
+  sensors: current,
   deviceId,
   onDone,
 }: {
@@ -26,6 +27,9 @@ export function BulkDeleteModal({
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
+  // [ops] the sensors the user confirmed: the list refetches while the operation runs (the deleted
+  // ones leave it), the dialog keeps saying what was asked
+  const [sensors, freeze] = useConfirmed(open, current);
   const count = sensors.length;
   // [ops] one sensors.bulk_delete operation; the old onSuccess runs at its finish
   const d = useOperationDialog(open, () => {
@@ -52,7 +56,10 @@ export function BulkDeleteModal({
               variant="danger"
               busy={d.pending}
               disabled={!count}
-              onClick={() => d.run('sensors.bulk_delete', { sensor_ids: sensors.map((s) => s.id) })}
+              onClick={() => {
+                freeze();
+                d.run('sensors.bulk_delete', { sensor_ids: current.map((s) => s.id) });
+              }}
               data-testid="bulk-delete-confirm"
             >
               {t('sensorBulk.deleteButton', { count })}
