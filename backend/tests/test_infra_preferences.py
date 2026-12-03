@@ -5,6 +5,7 @@ inside the existing 32 KiB cap. Accepted whatever the feature state."""
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -37,6 +38,43 @@ VALID: list[tuple[str, Any]] = [
     ("infra.server.tab", "views"),
     ("infra.server.tab", "a"),
     ("infra.server.tab", "b-1_x" + "y" * 27),
+    # [infra-S1] S1-07b
+    ("infra.vms.view", {}),
+    ("infra.vms.view", {"filters": {}}),
+    ("infra.vms.view", {"filters": {"source": 7}}),
+    ("infra.vms.view", {"filters": {"power": ["on", "suspended"]}}),
+    ("infra.vms.view", {"filters": {"power": []}}),
+    ("infra.vms.view", {"filters": {"condition": "any"}}),
+    ("infra.vms.view", {"filters": {"condition": "snapshot_age"}}),
+    ("infra.vms.view", {"filters": {"status": "warning"}}),
+    ("infra.vms.view", {"filters": {"promoted": False}}),
+    ("infra.vms.view", {"filters": {"removed": "only"}}),
+    ("infra.vms.view", {"filters": {"source": 3, "host": "host-12", "cluster": "domain-c7"}}),
+    ("infra.vms.view", {"filters": {"folder": "Prod/Web", "tag": "backup-daily"}}),
+    ("infra.vms.view", {"filters": {"folder": "f" * 256, "tag": "t" * 128}}),
+    ("infra.vms.view", {"sort": {"field": "snapshot_oldest_age_d", "dir": "desc"}}),
+    ("infra.vms.view", {"sort": {"field": "name", "dir": "asc"}}),
+    ("infra.vms.view", {"hidden": []}),
+    ("infra.vms.view", {"hidden": ["source", "folder", "tags", "first_seen", "deleted_at"]}),
+    (
+        "infra.vms.view",
+        {
+            "filters": {
+                "source": 2**31 - 1,
+                "power": ["on", "off", "suspended"],
+                "condition": "guest_disk_full",
+                "status": "down",
+                "promoted": True,
+                "removed": "include",
+                "host": "h" * 64,
+                "cluster": "c" * 64,
+                "folder": "/a/b",
+                "tag": "x",
+            },
+            "sort": {"field": "deleted_at", "dir": "asc"},
+            "hidden": ["ip", "mem"],
+        },
+    ),
 ]
 
 INVALID: list[tuple[str, Any]] = [
@@ -74,6 +112,46 @@ INVALID: list[tuple[str, Any]] = [
     ("infra.server.tab", 1),
     ("infra.server.tab", ["views"]),
     ("infra.server.tab", True),
+    # [infra-S1] S1-07b: wrong shapes, unknown keys, wrong types, out of range
+    ("infra.vms.view", []),
+    ("infra.vms.view", "view"),
+    ("infra.vms.view", {"columns": ["a"]}),
+    ("infra.vms.view", {"filters": [], "sort": {"field": "name", "dir": "asc"}}),
+    ("infra.vms.view", {"filters": {"q": "web"}}),  # the search text is never stored
+    ("infra.vms.view", {"filters": {"include_removed": True}}),  # renamed: `removed`
+    ("infra.vms.view", {"filters": {"source": 0}}),
+    ("infra.vms.view", {"filters": {"source": "7"}}),
+    ("infra.vms.view", {"filters": {"source": True}}),
+    ("infra.vms.view", {"filters": {"power": "on"}}),
+    ("infra.vms.view", {"filters": {"power": ["on", "on"]}}),
+    ("infra.vms.view", {"filters": {"power": ["standby"]}}),
+    ("infra.vms.view", {"filters": {"condition": "cpu_high"}}),
+    ("infra.vms.view", {"filters": {"condition": ["any"]}}),
+    ("infra.vms.view", {"filters": {"status": "unknown"}}),
+    ("infra.vms.view", {"filters": {"promoted": "true"}}),
+    ("infra.vms.view", {"filters": {"promoted": None}}),
+    ("infra.vms.view", {"filters": {"removed": True}}),
+    ("infra.vms.view", {"filters": {"removed": "all"}}),
+    ("infra.vms.view", {"filters": {"host": "host-12"}}),  # a ref needs its vCenter
+    ("infra.vms.view", {"filters": {"cluster": "domain-c7"}}),
+    ("infra.vms.view", {"filters": {"source": 1, "host": ""}}),
+    ("infra.vms.view", {"filters": {"source": 1, "host": "h" * 65}}),
+    ("infra.vms.view", {"filters": {"source": 1, "cluster": 7}}),
+    ("infra.vms.view", {"filters": {"folder": ""}}),
+    ("infra.vms.view", {"filters": {"folder": "f" * 257}}),
+    ("infra.vms.view", {"filters": {"tag": "t" * 129}}),
+    ("infra.vms.view", {"filters": {"tag": ["a"]}}),
+    ("infra.vms.view", {"sort": "name"}),
+    ("infra.vms.view", {"sort": {"field": "name"}}),
+    ("infra.vms.view", {"sort": {"col": "name", "dir": "asc"}}),  # `field`, not `col`
+    ("infra.vms.view", {"sort": {"field": "annotation", "dir": "asc"}}),
+    ("infra.vms.view", {"sort": {"field": "name", "dir": "up"}}),
+    ("infra.vms.view", {"sort": {"field": ["name"], "dir": "asc"}}),
+    ("infra.vms.view", {"sort": {"field": "name", "dir": "asc", "x": 1}}),
+    ("infra.vms.view", {"hidden": "ip"}),
+    ("infra.vms.view", {"hidden": ["1ip"]}),
+    ("infra.vms.view", {"hidden": [f"c{i}" for i in range(41)]}),
+    ("infra.vms.view", {"hidden": [3]}),
 ]
 
 
@@ -169,3 +247,56 @@ async def test_accepted_with_the_feature_off(rt: Any, admin: httpx.AsyncClient) 
     assert not rt.features.enabled("dashboards")
     r = await _patch(admin, {"dashboard.home": "overview"})
     assert r.status_code == 200
+
+
+# ---------------------------------------------------------------- [infra-S1] S1-07b
+
+
+def test_vms_view_2_kib_cap() -> None:
+    def view(n: int) -> dict[str, Any]:
+        return {"filters": {"source": 1, "folder": "f" * 256, "tag": "t" * 128}, "hidden": [
+            f"c{i:0{n}d}" for i in range(40)]}  # fmt: skip
+
+    fits = view(30)
+    assert len(json.dumps(fits, separators=(",", ":"))) <= prefs.VMS_VIEW_MAX_BYTES
+    assert prefs.validate_patch({"infra.vms.view": fits})
+    big = view(40)
+    assert len(json.dumps(big, separators=(",", ":"))) > prefs.VMS_VIEW_MAX_BYTES
+    with pytest.raises(ValueError, match="2048 bytes"):
+        prefs.validate_patch({"infra.vms.view": big})
+
+
+def test_vms_view_lists_match_the_contract() -> None:
+    from netmon.models.infra_vmware import CONDITIONS
+
+    assert prefs._VM_CONDITIONS == CONDITIONS
+    assert prefs.VM_SORT_FIELDS[0] == "name" and len(set(prefs.VM_SORT_FIELDS)) == 13
+
+
+def test_vms_view_is_one_key() -> None:
+    with pytest.raises(ValueError, match="unknown preference"):
+        prefs.validate_patch({"infra.vms.view2": {}})
+    with pytest.raises(ValueError, match="unknown preference"):
+        prefs.validate_patch({"infra.vms": {}})
+    assert prefs.validate_patch({"infra.vms.view": None}) == {"infra.vms.view": None}
+    # `table.infra-vms` needs nothing new: the existing `table.` family
+    layout = {"order": ["name", "power"], "widths": {"name": 240}}
+    assert prefs.validate_patch({"table.infra-vms": layout})
+
+
+@requires_db
+async def test_vms_view_through_the_api(admin: httpx.AsyncClient) -> None:
+    view = {
+        "filters": {"source": 4, "host": "host-12", "removed": "include"},
+        "sort": {"field": "power", "dir": "desc"},
+        "hidden": ["tags"],
+    }
+    r = await _patch(admin, {"infra.vms.view": view, "table.infra-vms": {"order": ["name"]}})
+    assert r.status_code == 200, r.text
+    assert await _prefs(admin) == {"infra.vms.view": view, "table.infra-vms": {"order": ["name"]}}
+    r = await _patch(admin, {"infra.vms.view": {"filters": {"q": "web"}}})
+    assert r.status_code == 422
+    assert "infra.vms.view" in r.json()["error"]["details"][0]["msg"]
+    assert (await _prefs(admin))["infra.vms.view"] == view
+    assert (await _patch(admin, {"infra.vms.view": None})).status_code == 200
+    assert "infra.vms.view" not in await _prefs(admin)
