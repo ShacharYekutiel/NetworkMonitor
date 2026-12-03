@@ -157,7 +157,7 @@ def _scalar(v: Any, max_chars: int) -> Cell:
 def flatten(v: Any, max_chars: int = CELL_MAX_CHARS) -> Cell:
     """One property value as a cell: enums → their string, morefs → their value, datetimes →
     ISO UTC, booleans and numbers as they are, lists → `,`-joined (≤ 16 items, null items
-    skipped), text ≤ `max_chars`; a data object → null."""
+    skipped; an empty list → null), text ≤ `max_chars`; a data object → null."""
     if isinstance(v, list | tuple):
         items = [_scalar(x, max_chars) for x in v]
         parts = [
@@ -165,7 +165,7 @@ def flatten(v: Any, max_chars: int = CELL_MAX_CHARS) -> Cell:
             for x in items
             if x is not None
         ]
-        return ",".join(parts[:LIST_MAX_ITEMS])[:max_chars]
+        return ",".join(parts[:LIST_MAX_ITEMS])[:max_chars] if parts else None
     return _scalar(v, max_chars)
 
 
@@ -241,3 +241,82 @@ def attributes(obj_type: str, props: Mapping[str, Any]) -> dict[str, Cell]:
         for key, paths in ATTRIBUTES.get(obj_type, {}).items()
         if paths
     }
+
+
+# ------------------------------------------------------------------ [S1-03] derived attributes
+# Property paths the mirror reads besides the attribute table: identity, uuid, the inputs of the
+# derived attributes, and the triggered alarms of every entity (S1-04's `alarms` mode).
+EXTRA_PATHS: dict[str, tuple[str, ...]] = {
+    "vm": ("config.instanceUuid", "snapshot", "guest.disk"),
+    "host": ("hardware.systemInfo.uuid", "config.network.vnic"),
+}
+COMMON_PATHS = ("name", "parent", "triggeredAlarmState")
+SNAPSHOT_MAX_DEPTH = 32
+
+
+def _snapshots(info: Any) -> tuple[int, datetime | None]:
+    """(count, oldest createTime) of `snapshot.rootSnapshotList`, walked to depth ≤ 32."""
+    count, oldest = 0, None
+    roots = _get(info, "rootSnapshotList") if info is not None else None
+    stack = [(t, 1) for t in (roots if isinstance(roots, list | tuple) else [])]
+    while stack:
+        node, depth = stack.pop()
+        count += 1
+        ct = _get(node, "createTime")
+        if isinstance(ct, datetime):
+            ct = ct if ct.tzinfo else ct.replace(tzinfo=UTC)
+            oldest = ct if oldest is None or ct < oldest else oldest
+        if depth < SNAPSHOT_MAX_DEPTH:
+            kids = _get(node, "childSnapshotList")
+            stack.extend((k, depth + 1) for k in (kids if isinstance(kids, list | tuple) else []))
+    return count, oldest
+
+
+def _disk_max_pct(disks: Any) -> float | None:
+    best = None
+    for d in disks if isinstance(disks, list | tuple) else []:
+        cap, free = _get(d, "capacity"), _get(d, "freeSpace")
+        if isinstance(cap, int | float) and isinstance(free, int | float) and cap > 0:
+            pct = round((cap - free) * 100.0 / cap, 1)
+            best = pct if best is None or pct > best else best
+    return best
+
+
+def _is_ip(text: str) -> bool:
+    import ipaddress
+
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _mgmt_ip(props: Mapping[str, Any]) -> str | None:
+    """The first vmknic address (which vmknic is the management one is **unverified** per
+    version), else the host's name when it is an address."""
+    for nic in props.get("config.network.vnic") or []:
+        ip = _read(nic, ["spec", "ip", "ipAddress"])
+        if isinstance(ip, str) and ip:
+            return ip
+    name = props.get("name")
+    return name if isinstance(name, str) and _is_ip(name) else None
+
+
+def own_derived(obj_type: str, props: Mapping[str, Any]) -> dict[str, Cell]:
+    """Derived attributes computed from the object's own properties."""
+    if obj_type == "vm":
+        count, oldest = _snapshots(props.get("snapshot"))
+        return {
+            "snapshot_count": count,
+            "snapshot_oldest": _iso(oldest) if oldest else None,
+            "guest_disk_max_pct": _disk_max_pct(props.get("guest.disk")),
+        }
+    if obj_type == "host":
+        return {"mgmt_ip": _mgmt_ip(props)}
+    return {}
+
+
+def uuid_of(obj_type: str, props: Mapping[str, Any]) -> str | None:
+    v = props.get("config.instanceUuid" if obj_type == "vm" else "hardware.systemInfo.uuid")
+    return v[:64] if isinstance(v, str) and v else None

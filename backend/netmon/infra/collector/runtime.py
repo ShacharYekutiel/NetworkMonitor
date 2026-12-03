@@ -114,6 +114,15 @@ def _settings() -> dict[str, SettingDef]:
 
 
 SETTINGS: dict[str, SettingDef] = _settings()
+# [infra-S1] settings `infra_<key>` passed to the vSphere collector as ExecCtx fields
+VSPHERE_CTX_KEYS = (
+    "vsphere_update_interval_s",
+    "vsphere_resync_interval_s",
+    "vsphere_inventory_max_objects",
+    "vsphere_perf_batch",
+    "vsphere_poweroff_lookback_s",
+    "vsphere_tags_interval_s",
+)
 
 
 async def read_settings(rt: Any) -> dict[str, Any]:
@@ -284,6 +293,7 @@ class InfraCollector:
         # by a test clock does not feed `rt.infra_load`
         self.report_load = clock is time.monotonic
         self.settings: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
+        self.vsphere_ctx: dict[str, Any] = {}  # [infra-S1] ExecCtx vSphere limits (settings)
         self.pool = SessionPool(int(self.settings["infra_sessions_per_target"]))
         self.cache = ResultCache(clock)
         self.flight = SingleFlight()
@@ -372,20 +382,23 @@ class InfraCollector:
                 self.writer.start()
 
     async def _vsphere_threads(self) -> None:
-        """[infra-S1] S1-02: the vSphere thread pool follows `infra_collect_threads_vsphere`
-        (automatic when unset; running calls finish on the old pool)."""
+        """[infra-S1] The vSphere thread pool follows `infra_collect_threads_vsphere`
+        (automatic when unset; running calls finish on the old pool); the vSphere limits go
+        to the collector through `ExecCtx`."""
         from netmon.infra.vsphere.session import THREADS
         from netmon.services import settings as settings_svc
 
         try:
             async with self.rt.sessionmaker() as session:
                 n = await settings_svc.get(session, "infra_collect_threads_vsphere")
+                vs = {k: await settings_svc.get(session, f"infra_{k}") for k in VSPHERE_CTX_KEYS}
         except Exception:  # noqa: BLE001 - the pool keeps its size
             log.warning(
                 "Cannot read infra_collect_threads_vsphere; the vSphere pool keeps its size"
             )
             return
         THREADS.resize(n)
+        self.vsphere_ctx = {k: v for k, v in vs.items() if v is not None}
 
     async def settings_changed(self) -> None:
         """IT-X6: `PUT /api/settings` changed an infra setting: apply it now (no restart)."""
@@ -399,6 +412,7 @@ class InfraCollector:
             response_max_bytes=int(self.settings["infra_response_max_bytes"]),
             query_max_rows=int(self.settings["infra_query_max_rows"]),
             load_harness=synthetic.harness_enabled(),
+            **self.vsphere_ctx,
         )
 
     # ---------------------------------------------------------------- lifecycle

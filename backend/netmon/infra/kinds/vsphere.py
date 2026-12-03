@@ -28,10 +28,12 @@ from typing import Any
 
 from netmon.infra import denylist
 from netmon.infra.collector.interface import (
+    CollectFailure,
     ExecCtx,
     QueryResult,
     ResolvedQuery,
     clip_cell,
+    clip_message,
 )
 from netmon.infra.kinds.base import (
     FIELD_NAME_RE,
@@ -384,12 +386,26 @@ def session_factory() -> Any:
     return VsphereSession()
 
 
+def query_paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The property paths an `objects` query adds to the session's filter, by type."""
+    if fields.get("mode") != "objects":
+        return {}
+    paths = list((fields.get("fields") or {}).values())
+    if fields.get("list"):
+        paths.append(str(fields["list"]))
+    return {str(fields.get("type")): paths}
+
+
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
-    """`about` reads the facts of the session's login (no further call). `objects` /
-    `alarms` (the mirror, S1-03 / S1-04) and `perf` (S1-04) are not built yet."""
+    """Every mode first brings the session's inventory mirror up to date when its update
+    interval has passed (one incremental call; the delta rides on the job's result).
+    `objects` and `about` are then answered from the mirror / the login facts with no remote
+    call. `alarms` and `perf` arrive with S1-04."""
     started = time.perf_counter()
 
     def result(status: str, **kw: Any) -> QueryResult:
+        if "message" in kw:
+            kw["message"] = clip_message(kw["message"])
         return QueryResult(
             q.query_id,
             q.binding_id,
@@ -402,11 +418,33 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         client.import_pyvmomi()
     except client.NotInstalled as exc:
         return result("error", message=str(exc))
-    mode = q.fields.get("mode")
+    if not getattr(session, "is_open", False):
+        return result("error", message="vSphere session not open")
+    f = q.fields
+    mode = f.get("mode")
+    try:
+        session.add_paths(query_paths(f))
+        await session.refresh_inventory(ctx, timeout=q.timeout_s)
+    except CollectFailure as exc:
+        return result("error", message=str(exc))
     if mode == "about":
-        about = getattr(session, "about", None)
-        if not about:
-            return result("error", message="vSphere session not open")
+        about = session.about or {}
         row = {k: clip_cell(about.get(k), ctx.cell_max_chars) for k in ABOUT_ROW_FIELDS}
         return result("ok", rows=[row])
+    if mode == "objects":
+        wsdl = str(f["type"])
+        bad = session.refused(wsdl, query_paths(f).get(wsdl, []))
+        if bad:
+            return result(
+                "error", message=f"property {bad[0]} is not valid for {wsdl} on this server"
+            )
+        rows, truncated = session.mirror.rows(
+            wsdl,
+            f.get("fields") or {},
+            f.get("list"),
+            f.get("item_fields"),
+            ctx.query_max_rows,
+            ctx.cell_max_chars,
+        )
+        return result("ok", rows=rows, truncated=truncated)
     return result("error", message=f"vSphere {mode} queries are not available in this build yet")

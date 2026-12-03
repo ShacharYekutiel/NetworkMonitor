@@ -325,6 +325,13 @@ class ExecCtx:
     query_max_rows: int = 5000  # setting infra_query_max_rows
     cell_max_chars: int = CELL_MAX_CHARS
     load_harness: bool = False  # NETMON_LOAD_HARNESS=1 (kind `synthetic`)
+    # [infra-S1] vSphere limits (data-model § [infra-S1] Settings keys)
+    vsphere_update_interval_s: float = 15.0
+    vsphere_resync_interval_s: float = 86_400.0
+    vsphere_inventory_max_objects: int = 100_000
+    vsphere_perf_batch: int = 250
+    vsphere_poweroff_lookback_s: float = 600.0
+    vsphere_tags_interval_s: float = 600.0
 
 
 class SourceSession(Protocol):

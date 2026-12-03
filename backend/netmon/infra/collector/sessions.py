@@ -135,7 +135,10 @@ class SessionPool:
         source = job.source
         specs = {q.query_id: kinds.get(q.kind) for q in job.queries}
 
+        extra: dict[str, Any] = {}  # [infra-S1] the session's inventory delta
+
         def done(outcome: str, results: list[QueryResult], **kw: Any) -> CollectResult:
+            kw = {**extra, **kw}
             return CollectResult(
                 job_id=job.job_id,
                 source=source,
@@ -242,6 +245,9 @@ class SessionPool:
                         auth_failed = True
             finally:
                 slot.last_used = time.monotonic()
+                take = getattr(sess, "take_inventory", None)
+                if take is not None:  # [infra-S1] InventoryDelta → CollectResult.inventory
+                    extra["inventory"] = take()
                 if keep and not auth_failed:
                     slot.sessions.append(sess)
                 else:

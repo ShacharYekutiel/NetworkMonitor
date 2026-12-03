@@ -22,14 +22,15 @@ import asyncio
 import os
 import ssl
 import threading
+import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
 
 import httpx
 
-from netmon.infra.collector.interface import CollectFailure, DeviceRef
-from netmon.infra.vsphere import client, tls
+from netmon.infra.collector.interface import CollectFailure, DeviceRef, ExecCtx, InventoryDelta
+from netmon.infra.vsphere import client, mirror, tls
 from netmon.util import egress
 
 T = TypeVar("T")
@@ -131,6 +132,14 @@ class VsphereSession:
         self._password = ""
         self._alock = asyncio.Lock()
         self._tlock = threading.Lock()
+        # [S1-03] the inventory mirror and its waiter (one per vCenter session)
+        self.mirror = mirror.Mirror()
+        self.waiter = mirror.Waiter()
+        self.extra_paths: dict[str, set[str]] = {}
+        self.last_update: float | None = None
+        self.inventory_error: CollectFailure | None = None
+        self._pending: InventoryDelta | None = None
+        self._plock = threading.Lock()  # the pending delta (written by the pool thread)
 
     @property
     def content(self) -> Any:
@@ -247,3 +256,66 @@ class VsphereSession:
                 raise f from None
             self.calls += 1
             return await self._run(self._timed, fn, timeout, self._content, *args)
+
+    # ---------------------------------------------------------------- [S1-03] inventory
+    def add_paths(self, extra: Mapping[str, Any]) -> bool:
+        """Property paths of an `objects` query (by managed-object type); True when the union
+        grew (the filter is rebuilt: a full read)."""
+        grew = False
+        for wsdl, paths in extra.items():
+            have = self.extra_paths.setdefault(wsdl, set())
+            for p in paths:
+                if p not in have:
+                    have.add(p)
+                    grew = True
+        return grew
+
+    def refused(self, wsdl: str, paths: Any) -> list[str]:
+        """Paths of a query the server refused (`InvalidProperty`)."""
+        return [p for p in paths if (wsdl, p) in self.waiter.refused]
+
+    async def refresh_inventory(self, ctx: ExecCtx, timeout: float = 60.0) -> None:
+        """Bring the mirror up to date when `infra_vsphere_update_interval_s` has passed (or
+        the path union grew, or a full re-read is due). No remote call otherwise."""
+        now = time.monotonic()
+        grown = self.mirror_paths != self.waiter.paths
+        due = (
+            grown
+            or self.last_update is None
+            or now - self.last_update >= ctx.vsphere_update_interval_s
+        )
+        if not due:
+            if self.inventory_error is not None:
+                raise self.inventory_error
+            return
+        full = (
+            not self.waiter.built
+            or grown
+            or now - self.waiter.last_full >= ctx.vsphere_resync_interval_s
+        )
+        paths = self.mirror_paths
+        limit = int(ctx.vsphere_inventory_max_objects)
+        self.last_update = now
+
+        def work(content: Any) -> None:
+            d = mirror.refresh(content, self._pv, self.waiter, self.mirror, paths, full, limit)
+            if d is not None:
+                with self._plock:
+                    self._pending = mirror.merge(self._pending, d)
+
+        try:
+            await self.call(work, timeout=timeout)
+        except mirror.InventoryTooLarge as exc:
+            self.inventory_error = exc
+            raise
+        self.inventory_error = None
+
+    @property
+    def mirror_paths(self) -> dict[str, tuple[str, ...]]:
+        return mirror.path_union(self.extra_paths)
+
+    def take_inventory(self) -> InventoryDelta | None:
+        """The delta(s) not yet handed to the writer (attached to the job's result)."""
+        with self._plock:
+            d, self._pending = self._pending, None
+        return d
