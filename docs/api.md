@@ -6002,24 +6002,41 @@ type StorageSource = {
   risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null;
           digest: string | null; current: boolean };
   counts: Record<string, number>;            // per set: nodes, aggregates, volumes, luns, disks, svms, ports, lifs, snapmirror
-  capped: string[];                          // sets whose last sync hit their cap
+  capped: SetCap[];                          // sets whose last sync hit a limit ([] when none); reading S2-F3
   stale: boolean;                            // feature OFF, collection not ok, or blocked
   collection: CollectionState };             // the (device, "storage_api") state; may be "blocked"
 type StoragePreview = {                      // bind dry run of netapp_ontap
   about: { product: "ONTAP"; version: string; cluster_name: string; cluster_uuid: string } | null;   // null: no login
+  about_error: { step: "connect" | "tls" | "auth" | "about"; reason: string | null; message_l10n: L10n } | null;
+                                             // why `about` is null — same reasons as the connection test (reading S2-F1)
   account: { scope: "cluster" | "svm" | null; svm: string | null; partial_text: L10n | null };
   privileges: PrivilegeReport;
-  counts: Record<string, { rows: number; with_sensor: number; capped: boolean }> };
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean;
+                            cap: SetCap | null }> };   // cap non-null exactly when capped (reading S2-F2)
+// [infra-S2] reading S2-F2 / S2-F3: which limit was hit and what to raise, so the UI names it.
+// Two limits can cap a set; both are reported, the UI shows `limit` (the one that applied) and its remedy.
+type SetCap = {
+  set: string;                               // template set id, e.g. "volumes"
+  set_id: number | null;                     // infra_instance_sets.id (null in a dry run: nothing stored yet)
+  limit: "set_max" | "query_rows";
+  // set_max: more matching instances than the set's max_instances — rows exist, only sensors are limited
+  //          remedy: raise the set's max (PUT /api/infra/sets/{set_id}, up to `ceiling`), then the setting
+  // query_rows: the array answered more rows than infra_query_max_rows — the list itself is incomplete
+  matching: number | null;                   // set_max: instances matching the auto-add rules; query_rows: null
+  max_instances: number;                     // the set's current max (set_max) / rows read (query_rows)
+  ceiling: number;                           // the value of `setting`
+  setting: "infra_set_max_instances" | "infra_query_max_rows";   // the admin setting to raise (Settings › Limits)
+};
 ```
 
 ### [infra-S2] Endpoints
 
 | Method & path | Role | Request | Response |
 |---|---|---|---|
-| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `storage_api`: `{"device_id" \| "host", "port"?}` | `200 {"ok": true, "kind": "storage_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {product, version, cluster_name, cluster_uuid} \| null, "account": {scope, svm}, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 storage_api_error` with the failing step (`details[0] = {step, steps, certificate_sha256}`). Only GETs are sent; nothing is stored (a test never pins, never accepts). Below ONTAP 9.6 (no REST): `502` at step `about` with "ONTAP REST is available from 9.6" |
+| `POST /api/connection-profiles/test`, `POST /api/connection-profiles/{id}/test` | admin | kind `storage_api`: `{"device_id" \| "host", "port"?}` | `200 {"ok": true, "kind": "storage_api", "host", "port", "ms", "steps": [{"step": "connect" \| "tls" \| "auth" \| "about" \| "privileges", "ok", "detail", "ms"}], "about": {product, version, cluster_name, cluster_uuid} \| null, "account": {scope, svm}, "privileges": PrivilegeReport, "certificate_sha256": "<hex>" \| null}`; `502 storage_api_error` with the failing step (`details[0] = {step, steps, certificate_sha256, reason, message_l10n}`). Only GETs are sent; nothing is stored (a test never pins, never accepts). **`reason`** (reading S2-F1; always present, `null` when none applies): `"rest_unavailable"` — TLS and the connection worked but `GET /api/cluster` answered `404` (or a non-JSON body), i.e. the system has no ONTAP REST API (ONTAP below 9.6); `"not_ontap"` — `/api/cluster` answered JSON without `version.full`; `"auth_failed"` (401), `"denied"` (403), `"tls"`, `"unreachable"`, `"timeout"`. **`message_l10n`**: `{en, he}` text for the reason (`rest_unavailable`: "ONTAP REST is available from ONTAP 9.6; this system cannot be read by NetworkMonitor" / "ממשק REST של ONTAP קיים מגרסה 9.6; לא ניתן לקרוא מערכת זו ב-NetworkMonitor"); `message` stays the English text. The bind dry run reports the same case in `StoragePreview.about_error` (`storage.about = null`) and one English line in `BindingPreview.warnings` |
 | `PUT /api/{groups\|devices}/{id}/node-credentials/storage_api` | admin | [infra-F0] shape | as F0 (`verify_tls: false` without `pinned_sha256` → `422`) |
 | `POST /api/devices/{id}/bindings` (`netapp_ontap`, `dry_run: true`) | admin | as F0 | `200 BindingPreview` with `storage: StoragePreview` (one connection, the privilege check, every query once; nothing stored; ≤ 60 s) |
-| same, `dry_run: false` | admin | F0 body + `"storage"?: {"accept_risk_digest"?: string}` | `201 Binding`; the `infra_storage_sources` row is created in the same transaction. Without a matching digest an `excess` account is bound **blocked**; a digest that is not today's → `409 privileges_changed` (`details: [{"digest"}]`), nothing created; `storage` on another template → `422` at `["body","storage"]`. Audit `binding.create` (+ `infra_storage.risk_accept`) |
+| same, `dry_run: false` | admin | F0 body + `"storage"?: {"accept_risk_digest"?: string}` — `storage` may be omitted, `null` or `{}` (all three mean "no acceptance"; the UI sends `{}` on every `netapp_ontap` apply, as for S1's `vsphere`). There is **no `confirm` literal in the bind body**: the digest is sent only after the dialog's explicit "I accept the risk" step; the literal `confirm: "accept_risk"` belongs to `POST …/privileges/accept` only (reading S2-F2) | `201 Binding`; the `infra_storage_sources` row is created in the same transaction. Without a matching digest an `excess` account is bound **blocked**; a digest that is not today's → `409 privileges_changed` (`details: [{"digest"}]`), nothing created; `storage` on another template → `422` at `["body","storage"]`. Audit `binding.create` (+ `infra_storage.risk_accept`) |
 | `GET /api/infra/storage` | viewer | — | `{"items": StorageSource[]}` (bindings whose device the caller can see) |
 | `GET /api/infra/storage/{binding_id}` | viewer | — | `StorageSource`; `404` invisible; `422 not_storage_binding` for another template |
 | `POST /api/infra/storage/{binding_id}/privileges/check` | admin | — | `200 StorageSource` after a fresh check |
@@ -6050,7 +6067,7 @@ credential's name is logged).
 | type | data | When / who |
 |---|---|---|
 | `infra.collection` | F0 `CollectionState` (source `storage_api`; state may be `blocked`) | as F0 |
-| `config.changed` | entity `"infra_storage_source"` (`ids`: binding ids) | admins; after a check changed the state, an accept / withdraw |
+| `config.changed` | `{"entity": "infra_storage_source", "id": <binding id>, "action": "updated"}` — the shared frame shape with a single `id`, **one frame per binding**, exactly as S1's `infra_vsphere_source` (`api/infra_vsphere.py`); reading S2-F3 | admins; after a check changed the state, an accept / withdraw, the bind (`action: "created"`) and the unbind (`"deleted"`) |
 | `event.created` (existing) | `Event` of kind `infra_vendor_event` | as every event |
 
 ### [infra-S2] Settings
