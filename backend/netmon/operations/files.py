@@ -203,6 +203,13 @@ class ExportWriter:
             self._since_check = 0
             self.check()
 
+    def sync(self) -> None:
+        """Account what another writer (a ZIP / XLSX writer on `file`) wrote since the last
+        call, and check the limits every `CHECK_EVERY` bytes."""
+        pos = self.file.tell()
+        if pos > self.size:
+            self.count(pos - self.size)
+
     def write(self, data: bytes) -> None:
         self.file.write(data)
         self.count(len(data))
