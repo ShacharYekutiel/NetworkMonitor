@@ -4,8 +4,11 @@
   object with its proposal — `existing` (already this vCenter's host device), `link` (exactly
   one device has the same name, case-insensitive, also the short name before the first dot, or
   whose `host` equals the host's `mgmt_ip`), `create` (no match), or `skip` with `ambiguous`
-  (more than one match: never linked automatically, "needs a decision"); `over_cap` for those
-  beyond `infra_vsphere_host_device_cap` (counting host devices already linked to this vCenter).
+  (more than one match, or the one matching device is also the only match of another host:
+  never linked automatically, "needs a decision"; a vCenter's own device is never a
+  candidate); `over_cap` for those beyond `infra_vsphere_host_device_cap` (counting host
+  devices already linked to this vCenter). Confirm re-checks each link target in its
+  transaction (linked meanwhile → skipped), so one device never gets two objects.
 - **Confirm** (`confirm`): nothing is created before it. Per host the override or the
   proposal; creates / links in transactions of at most `BATCH` hosts: device (`name` = host
   name, `host` = `mgmt_ip` or the name, `infra_kind = 'hypervisor'`, the target group), the
@@ -108,14 +111,38 @@ def match_devices(
 
 
 async def _devices(session: Any) -> list[dict[str, Any]]:
-    """Candidate devices: those not already the device of an inventory object."""
+    """Candidate devices: not already the device of an inventory object, not a vCenter's own
+    device (the device a vSphere source binding is on: a host or VM never links to it)."""
     rows = await session.execute(
         text(
             "SELECT d.id, d.name, d.host FROM devices d WHERE NOT EXISTS "
-            "(SELECT 1 FROM infra_objects o WHERE o.device_id = d.id)"
+            "(SELECT 1 FROM infra_objects o WHERE o.device_id = d.id) AND NOT EXISTS "
+            "(SELECT 1 FROM infra_objects o WHERE o.source_device_id = d.id) AND NOT EXISTS "
+            "(SELECT 1 FROM template_bindings b WHERE b.device_id = d.id "
+            "AND b.template_id = 'vmware_vcenter')"
         )
     )
     return [dict(r._mapping) for r in rows]  # noqa: SLF001
+
+
+async def link_target_error(session: Any, device_id: int) -> str | None:
+    """Why `device_id` cannot be linked to an inventory object now (None: it can)."""
+    r = (
+        await session.execute(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM infra_objects WHERE device_id = :d) AS linked, "
+                "(EXISTS (SELECT 1 FROM infra_objects WHERE source_device_id = :d) OR EXISTS "
+                "(SELECT 1 FROM template_bindings WHERE device_id = :d "
+                "AND template_id = 'vmware_vcenter')) AS vcenter"
+            ),
+            {"d": device_id},
+        )
+    ).one()
+    if r.vcenter:
+        return "a vCenter's own device cannot be linked"
+    if r.linked:
+        return "device is already linked to an inventory object"
+    return None
 
 
 async def _host_objects(session: Any, bid: int) -> list[HostItem]:
@@ -158,12 +185,24 @@ async def preview(session: Any, bid: int) -> Plan:
     plan = Plan(items, cap)
     plan.existing = sum(1 for i in items if i.device_id is not None)
     used = plan.existing
+    found_by: dict[int, list[Mapping[str, Any]]] = {}
+    claims: dict[int, int] = {}  # device id -> hosts whose only match it is
+    for i in items:
+        if i.device_id is None:
+            found_by[i.object_id] = match_devices(i.name, i.mgmt_ip, devices)
+            if len(found_by[i.object_id]) == 1:
+                did = int(found_by[i.object_id][0]["id"])
+                claims[did] = claims.get(did, 0) + 1
     for i in items:
         if i.device_id is not None:
             i.proposed = "existing"
             continue
-        found = match_devices(i.name, i.mgmt_ip, devices)
-        if len(found) == 1:
+        found = found_by[i.object_id]
+        if len(found) == 1 and claims[int(found[0]["id"])] > 1:
+            # one device matched by several hosts: never linked automatically
+            i.ambiguous = True
+            i.proposed = "skip"
+        elif len(found) == 1:
             d = found[0]
             i.match = {"device_id": int(d["id"]), "device_name": d["name"], "by": d["_by"]}
             i.proposed = "link"
@@ -330,11 +369,19 @@ async def apply(
             continue
         used += 1
         todo.append((i, how, i.match["device_id"] if how == "link" and i.match else None))
+    linked_now: set[int] = set()
     for start in range(0, max(len(todo), 1), BATCH):
         chunk = todo[start : start + BATCH]
         last = start + BATCH >= len(todo)
         async with session_factory() as session:
             for i, how, did in chunk:
+                if did is not None and (
+                    did in linked_now or await link_target_error(session, did) is not None
+                ):
+                    res.skipped += 1  # linked meanwhile: never two objects on one device
+                    continue
+                if did is not None:
+                    linked_now.add(did)
                 dev_id = await _make_host(session, bid, i, how, group_id, did)
                 (res.linked if how == "link" else res.created).append(dev_id)
                 res.names.append(i.name)

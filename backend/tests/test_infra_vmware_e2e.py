@@ -328,15 +328,6 @@ async def test_part_a_bind_inventory_hosts_list_promote(
 
 
 # ------------------------------------------------------------------ defects found by S1-Q1
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "DEFECT (S1-10): several hosts matching one device are each proposed 'link' to it "
-        "(infra/inventory/hosts.py preview: len(found) == 1 per host, no check that the device is "
-        "already proposed for another host), so confirm hits ux_infra_objects_device -> 500; "
-        "expected: those hosts ambiguous ('needs a decision'), confirm 200"
-    ),
-)
 async def test_hosts_sharing_one_matching_device_are_ambiguous(
     rt: Runtime, virt: httpx.AsyncClient, vcsim_factory: Callable[..., Any]
 ) -> None:

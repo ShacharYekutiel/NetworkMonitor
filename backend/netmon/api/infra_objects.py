@@ -149,11 +149,19 @@ async def promote_objects(body: PromoteIn, user: Admin, rt: RT, session: DB, ctx
     }
     if len(bids) > 1:
         raise validation_error(["body", "object_ids"], "objects of several vCenters")
+    from netmon.infra.inventory.hosts import link_target_error
+
+    seen: set[int] = set()
     for oid, did in body.link.items():
         if oid not in body.object_ids:
             raise validation_error(["body", "link", str(oid)], "not one of object_ids")
         if await session.get(Device, did) is None:
             raise validation_error(["body", "link", str(oid)], "device does not exist")
+        if did in seen:
+            raise validation_error(["body", "link", str(oid)], "device linked twice")
+        seen.add(did)
+        if err := await link_target_error(session, did):
+            raise validation_error(["body", "link", str(oid)], err)
     lang = user.language if user.language in ("en", "he") else "en"
     await session.rollback()
     out = await pm.promote(

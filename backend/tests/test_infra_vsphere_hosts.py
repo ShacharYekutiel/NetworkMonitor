@@ -294,3 +294,57 @@ async def test_unbind_keep_leaves_ordinary_devices(rt: Runtime, virt: httpx.Asyn
     audit = (await admin.get("/api/audit", params={"entity_type": "binding"})).json()["items"]
     entry = next(a for a in audit if a["action"] == "binding.delete")
     assert entry["changes"]["devices"] == [None, "keep"]
+
+
+async def test_hosts_sharing_one_device_are_ambiguous(rt: Runtime, virt: httpx.AsyncClient) -> None:
+    """Two hosts whose only match is one device, and a host whose only match is the vCenter's
+    own device: never proposed `link`; confirm never links one device twice (no 500)."""
+    admin = virt
+    lab = await _vc(rt, admin, "VC-shared")
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE devices SET host = '10.7.0.9' WHERE id = :d"), {"d": lab["vc"]}
+        )
+        await s.commit()
+    gid = await default_group_id(admin)
+    shared = await make_device(admin, name="esx01", host="10.7.0.50")
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    objs = [host("host-a", "esx01.a"), host("host-b", "esx01.b"), host("host-c", "z", "10.7.0.9")]
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=objs, counts={"host": 3}), t0)
+    url = f"/api/infra/vsphere/{lab['binding']}/hosts"
+    by = {i["ref"]: i for i in (await admin.get(f"{url}/preview")).json()["items"]}
+    for ref in ("host-a", "host-b"):
+        assert (by[ref]["proposed"], by[ref]["ambiguous"], by[ref]["match"]) == ("skip", True, None)
+    assert by["host-c"]["proposed"] == "create" and by["host-c"]["match"] is None
+    r = await admin.post(f"{url}/confirm", json={"group_id": gid, "overrides": {"host-a": "link"}})
+    assert r.status_code == 422
+    assert r.json()["error"]["details"][0]["loc"] == ["body", "overrides", "host-a"]
+    r = await admin.post(f"{url}/confirm", json={"group_id": gid})
+    assert r.status_code == 200, r.text
+    assert (r.json()["created"], r.json()["linked"], r.json()["skipped"]) == (1, 0, 2)
+    assert (
+        await _count(rt, "SELECT count(*) FROM infra_objects WHERE device_id = :d", d=shared["id"])
+        == 0
+    )
+    assert (
+        await _count(rt, "SELECT count(*) FROM infra_objects WHERE device_id = :d", d=lab["vc"])
+        == 0
+    )
+    # promote: a link to the vCenter's own device or to one device twice -> 422, not 500
+    vms = [InventoryObject(ref=f"vm-{i}", type="vm", name=f"v{i}", attributes={}) for i in (1, 2)]
+    await feed(rt, lab["vc"], InventoryDelta(full=False, added=vms), t0 + timedelta(seconds=1))
+    async with rt.sessionmaker() as s:
+        ids = {
+            r.ref: int(r.id)
+            for r in await s.execute(
+                text("SELECT id, ref FROM infra_objects WHERE binding_id = :b AND type = 'vm'"),
+                {"b": lab["binding"]},
+            )
+        }
+    body = {"object_ids": [ids["vm-1"], ids["vm-2"]], "group_id": gid}
+    for link in (
+        {str(ids["vm-1"]): lab["vc"]},
+        {str(ids["vm-1"]): shared["id"], str(ids["vm-2"]): shared["id"]},
+    ):
+        r = await admin.post("/api/infra/objects/promote", json={**body, "link": link})
+        assert r.status_code == 422, r.text

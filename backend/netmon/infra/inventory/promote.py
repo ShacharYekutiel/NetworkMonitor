@@ -24,7 +24,12 @@ from typing import Any
 
 from sqlalchemy import text
 
-from netmon.infra.inventory.hosts import ORIGIN_KEY, bind_defaults, match_devices
+from netmon.infra.inventory.hosts import (
+    ORIGIN_KEY,
+    bind_defaults,
+    link_target_error,
+    match_devices,
+)
 
 MAX_OBJECTS = 100
 MAX_TEMPLATES = 10
@@ -157,6 +162,7 @@ async def promote(
     async with rt.sessionmaker() as session:
         objs = await objects(session, req.object_ids)
         candidates = None
+        claims: dict[int, int] = {}  # dry run: device id -> objects whose only match it is
         for oid in req.object_ids:
             o = objs.get(oid)
             reason = skip_reason(o)
@@ -180,6 +186,7 @@ async def promote(
                     "ambiguous": len(found) > 1,
                 }
                 if len(found) == 1:
+                    claims[int(found[0]["id"])] = claims.get(int(found[0]["id"]), 0) + 1
                     item["match"] = {
                         "device_id": int(found[0]["id"]),
                         "device_name": found[0]["name"],
@@ -192,7 +199,8 @@ async def promote(
                 continue
             if oid in req.link:
                 dev = await session.get(Device, req.link[oid])
-                if dev is None:
+                if dev is None or await link_target_error(session, int(dev.id)) is not None:
+                    # gone or linked meanwhile: never two objects on one device
                     skipped.append({"object_id": oid, "reason": "not_found"})
                     continue
                 dev.infra_kind = "vm" if o.type == "vm" else "hypervisor"
@@ -234,6 +242,10 @@ async def promote(
             created.append(
                 {"object_id": oid, "device_id": int(dev.id), "name": o.name, "templates": results}
             )
+        for c in created if req.dry_run else ():
+            m = c.get("match")
+            if m is not None and claims.get(m["device_id"], 0) > 1:
+                c["match"], c["ambiguous"] = None, True  # one device for several VMs
         if bid is not None and not req.dry_run and (created or linked):
             await session.flush()
             await sync_relations(session, bid, vc_id)
