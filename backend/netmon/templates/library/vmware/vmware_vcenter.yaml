@@ -6,7 +6,7 @@
 # secondary source (S1 decisions 6 / 7), unverified at the vendor (F0-14).
 schema: 2
 id: vmware_vcenter
-version: 1
+version: 2
 vendor: vmware
 verified: false
 verified_note: "Checked against vcsim only; not yet against a real vCenter"
@@ -191,6 +191,13 @@ instance_sets:
         - key: accessible
           name: {en: "Accessible", he: "נגיש"}
           compute: {op: value_map, field: accessible, map: {"true": up, "false": down}, default: unknown}
+        # [infra-S1] S1-15 capacity forecast (data-model § Capacity forecast; design § 7.1)
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: capacity, free: free}
+          warning_min: 30
+          down_min: 7
   - id: alarms
     name: {en: "Triggered alarms", he: "התראות שהופעלו"}
     query: alarms
@@ -260,6 +267,7 @@ views:
       - {field: status, title: {en: "Status", he: "מצב"}}
       - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
       - {field: channel.free, title: {en: "Free", he: "פנוי"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
       - {field: attr.ds_type, title: {en: "Type", he: "סוג"}}
     default_sort: [{field: channel.used_pct, dir: desc}]
     card_fields: [status, channel.used_pct]
