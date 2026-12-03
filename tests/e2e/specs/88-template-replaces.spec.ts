@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, request, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid } from '../lib/helpers';
@@ -71,6 +71,19 @@ async function shotPage(browser: Browser, lang: 'en' | 'he'): Promise<Page> {
   const r = await page.request.patch('/api/auth/me', { data: { language: lang } });
   expect(r.status(), await r.text()).toBe(200);
   return page;
+}
+
+/** The account back to English, on a new connection. `page.request` has been idle through the apply
+ * (screenshots, the run): a request on its pooled keep-alive socket can race the server closing it
+ * (uvicorn's 5 s keep-alive timeout) and fail with ECONNRESET before it reaches the server. */
+async function languageEn(page: Page): Promise<void> {
+  const ctx = await request.newContext({ baseURL: BASE_URL, storageState: await page.context().storageState() });
+  try {
+    const r = await ctx.patch('/api/auth/me', { data: { language: 'en' } });
+    expect(r.status(), await r.text()).toBe(200);
+  } finally {
+    await ctx.dispose();
+  }
 }
 
 async function shot(page: Page, name: string) {
@@ -168,7 +181,7 @@ test('UI (Hebrew): the section and the summary in RTL', async ({ browser }) => {
     await expect(done).toContainText('נמחקו 2 חיישנים שהתבנית מחליפה');
     await shot(page, 'apply-summary-replaced--he');
   } finally {
-    await page.request.patch('/api/auth/me', { data: { language: 'en' } });
+    await languageEn(page);
     await page.context().close();
   }
   expect(await names(d.id)).not.toContain('Memory');
