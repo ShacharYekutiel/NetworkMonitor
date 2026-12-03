@@ -49,3 +49,48 @@ describe('[2b-3] LiveSocket topics', () => {
     s.stop();
   });
 });
+
+describe('[ws-burst] resync', () => {
+  function setup(opts: { onResync?: () => void; onReconnect?: () => void }) {
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket ??= FakeWs;
+    const sockets: FakeWs[] = [];
+    const s = new LiveSocket({
+      ...opts,
+      socketFactory: () => {
+        const w = new FakeWs();
+        sockets.push(w);
+        return w as unknown as WebSocket;
+      },
+    });
+    return { s, sockets };
+  }
+
+  it('calls onResync for a resync frame and still delivers it to listeners', () => {
+    let resyncs = 0;
+    const { s, sockets } = setup({ onResync: () => (resyncs += 1) });
+    const seen: string[] = [];
+    s.subscribe((m) => seen.push(m.type));
+    s.start();
+    sockets[0].open();
+    sockets[0].onmessage?.({ data: JSON.stringify({ type: 'event.created', ts: '', data: {} }) });
+    sockets[0].onmessage?.({
+      data: JSON.stringify({ type: 'resync', ts: '', data: { reason: 'overflow', dropped: 3 } }),
+    });
+    expect(resyncs).toBe(1);
+    expect(seen).toEqual(['event.created', 'resync']);
+    expect(s.state).toBe('open'); // the socket stays open
+    s.stop();
+  });
+
+  it('works without onResync (and an older server never sends resync)', () => {
+    let reconnects = 0;
+    const { s, sockets } = setup({ onReconnect: () => (reconnects += 1) });
+    s.start();
+    sockets[0].open();
+    expect(() =>
+      sockets[0].onmessage?.({ data: JSON.stringify({ type: 'resync', ts: '', data: {} }) }),
+    ).not.toThrow();
+    expect(reconnects).toBe(0);
+    s.stop();
+  });
+});

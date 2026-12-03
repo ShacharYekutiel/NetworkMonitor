@@ -58,7 +58,7 @@ async def websocket(ws: WebSocket) -> None:
             except ValueError:
                 continue
             if isinstance(msg, dict) and msg.get("type") == "ping":
-                client.queue.put_nowait(make_message("pong", {}))
+                client.send(make_message("pong", {}))
             elif isinstance(msg, dict) and msg.get("type") in ("subscribe", "unsubscribe"):
                 # [2b-3] live views; unknown topics are ignored
                 topics = msg.get("topics")
@@ -69,9 +69,7 @@ async def websocket(ws: WebSocket) -> None:
                     client.topics |= wanted
                 else:
                     client.topics -= wanted
-                client.queue.put_nowait(
-                    make_message("subscribed", {"topics": sorted(client.topics)})
-                )
+                client.send(make_message("subscribed", {"topics": sorted(client.topics)}))
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001

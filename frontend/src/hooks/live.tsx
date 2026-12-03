@@ -10,56 +10,34 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { LiveSocket, type WsState } from '../api/ws';
 import type { WsMessage } from '../api/types';
-import { qk } from '../api/endpoints';
 import { applyLiveMessage, cancelArpRefetch, InvalidationBatcher } from '../lib/liveCache';
+import { refetchLive, Resyncer } from '../lib/liveResync';
 import { useAuth } from './auth';
 
 const Ctx = createContext<WsState>('closed');
 const SocketCtx = createContext<LiveSocket | null>(null);
+const ResyncCtx = createContext(false);
 /** Tests: provide a socket and a connection state without a real WebSocket. */
-export { Ctx as WsStateContext, SocketCtx as LiveSocketContext };
+export { Ctx as WsStateContext, SocketCtx as LiveSocketContext, ResyncCtx as LiveResyncContext };
 
 export function LiveProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
   const { state: authState, expire, setupRequired } = useAuth();
   const [wsState, setWsState] = useState<WsState>('closed');
+  const [catchingUp, setCatchingUp] = useState(false);
+  const resyncer = useRef<Resyncer | null>(null);
 
   const socket = useMemo(
     () =>
       new LiveSocket({
         onUnauthorized: () => expire(),
         onSetupRequired: () => setupRequired(),
-        onReconnect: () => {
-          void qc.invalidateQueries({ queryKey: qk.tree });
-          void qc.invalidateQueries({ queryKey: qk.dashboard });
-          // Discovery frames may have been missed while disconnected (api.md).
-          void qc.invalidateQueries({ queryKey: ['discoveryScan'] });
-          void qc.invalidateQueries({ queryKey: ['discoveryResults'] });
-          void qc.invalidateQueries({ queryKey: ['discoveryScans'] });
-          // [2b-1] maintenance coverage, acks and the topology may have changed meanwhile.
-          void qc.invalidateQueries({ queryKey: qk.maintenanceActive });
-          void qc.invalidateQueries({ queryKey: ['maintenanceWindows'] });
-          void qc.invalidateQueries({ queryKey: ['topology'] });
-          void qc.invalidateQueries({ queryKey: ['sensors'] });
-          void qc.invalidateQueries({ queryKey: ['sensor'] });
-          void qc.invalidateQueries({ queryKey: ['device'] });
-          // [2b-2] port runs and template reloads may have happened meanwhile.
-          void qc.invalidateQueries({ queryKey: ['device-ports'] });
-          void qc.invalidateQueries({ queryKey: ['port-detail'] });
-          void qc.invalidateQueries({ queryKey: qk.deviceTemplates });
-          // [2b-3] feature toggles, rules, conditions and ingest state may have changed meanwhile.
-          void qc.invalidateQueries({ queryKey: qk.publicSettings });
-          void qc.invalidateQueries({ queryKey: ['event-rules'] });
-          void qc.invalidateQueries({ queryKey: ['conditions'] });
-          void qc.invalidateQueries({ queryKey: qk.ingestStatus });
-          // [3] backups, exporters, new devices and report runs may have changed meanwhile.
-          void qc.invalidateQueries({ queryKey: ['device-config'] });
-          void qc.invalidateQueries({ queryKey: ['config-backups'] });
-          void qc.invalidateQueries({ queryKey: ['flows-exporters'] });
-          void qc.invalidateQueries({ queryKey: ['new-devices'] });
-          void qc.invalidateQueries({ queryKey: ['new-devices-status'] });
-          void qc.invalidateQueries({ queryKey: ['report-runs'] });
-        },
+        // Frames sent while disconnected are not replayed: refetch every live query on screen
+        // (events, incidents, logs, ... included; lib/liveResync lists the few that are not).
+        onReconnect: () => void refetchLive(qc),
+        // [ws-burst] the server dropped frames for this socket: the same refetch, shown as
+        // "Catching up…" next to the connection state until it is done.
+        onResync: () => resyncer.current?.request(),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [qc],
@@ -70,8 +48,13 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     const batch = new InvalidationBatcher(qc);
     const offMsg = socket.subscribe((m) => applyLiveMessage(qc, m, batch));
     const offState = socket.onState(setWsState);
+    const rs = new Resyncer(qc, setCatchingUp);
+    resyncer.current = rs;
     socket.start();
     return () => {
+      rs.dispose();
+      resyncer.current = null;
+      setCatchingUp(false);
       offMsg();
       offState();
       socket.stop();
@@ -82,7 +65,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
 
   return (
     <SocketCtx.Provider value={socket}>
-      <Ctx.Provider value={wsState}>{children}</Ctx.Provider>
+      <Ctx.Provider value={wsState}>
+        <ResyncCtx.Provider value={catchingUp}>{children}</ResyncCtx.Provider>
+      </Ctx.Provider>
     </SocketCtx.Provider>
   );
 }
@@ -116,4 +101,9 @@ export function useLiveMessages(
 
 export function useLiveState(): WsState {
   return useContext(Ctx);
+}
+
+/** [ws-burst] True while the client refetches after a `resync` frame. */
+export function useLiveCatchingUp(): boolean {
+  return useContext(ResyncCtx);
 }

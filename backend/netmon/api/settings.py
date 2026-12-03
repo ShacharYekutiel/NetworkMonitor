@@ -60,6 +60,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.PORT_SENSOR_KEYS,  # [1.8.1]
         *settings_svc.GROUPING_KEYS,  # [grouping]
         *settings_svc.NOTIF_LOG_KEYS,  # [notif-log]
+        *settings_svc.REALTIME_KEYS,  # [ws-burst]
     ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
@@ -118,6 +119,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _apply_3(rt, current, values)
     await flow_settings.after_put(rt, current, values)  # [3] flows
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
+    rt.hub.configure(values)  # [ws-burst] open sockets follow at once
     await _apply_noise(rt, current, values)  # [if-noise]
     if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(
         "alert_grouping_enabled"

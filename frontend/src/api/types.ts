@@ -1137,6 +1137,10 @@ export type Settings = {
   login_user_slowdown_after?: number;
   /** [1.4.1] origins that may embed the app in a frame, besides the app itself */
   frame_ancestors?: string[];
+  /** [ws-burst] frames waiting for one socket before the server sends `resync` (100–100000) */
+  ws_queue_max_frames?: number;
+  /** [ws-burst] a send without progress for this long closes the socket, s (5–600) */
+  ws_send_timeout_s?: number;
   /** [if-noise] sensor event debounce (ON by default) */
   sensor_event_debounce_enabled?: boolean;
   /** [if-noise] 1–10: a change back within (polls + ½) intervals leaves no event row */
@@ -1278,6 +1282,8 @@ export type WsMessage =
       data: { loaded_at: string; count: number; error_count: number };
     }
   | { type: 'pong'; ts: string; data: Record<string, never> }
+  // [ws-burst] frames were dropped for this socket: refetch everything shown
+  | { type: 'resync'; ts: string; data: { reason: 'overflow'; dropped: number } }
   // [2b-3]
   | { type: 'subscribed'; ts: string; data: { topics: string[] } }
   | { type: 'syslog.batch'; ts: string; data: { items: SyslogMessage[]; skipped: number } }

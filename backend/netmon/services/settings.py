@@ -156,6 +156,11 @@ DEFAULTS: dict[str, Any] = {
     # [notif-log] notification send log (netmon.services.notification_log)
     "notification_log_retention_days": 30,
     "notification_log_unmatched": True,
+    # [ws-burst] per-socket WebSocket outbox (netmon.realtime.hub): at most this many frames wait
+    # for one socket before the waiting state frames are replaced by one `resync`; a send that
+    # makes no progress for this long closes the socket
+    "ws_queue_max_frames": 10_000,
+    "ws_send_timeout_s": 30,
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -170,6 +175,7 @@ PORT_SENSOR_KEYS = ("important_port_auto_sensor",)  # [1.8.1] plain keys
 GROUPING_KEYS = tuple(GROUPING_DEFAULTS)  # [grouping] plain keys written by PUT /api/settings
 # [notif-log] plain keys written by PUT /api/settings
 NOTIF_LOG_KEYS = ("notification_log_retention_days", "notification_log_unmatched")
+REALTIME_KEYS = ("ws_queue_max_frames", "ws_send_timeout_s")  # [ws-burst] plain keys
 
 # [3] plain keys written by PUT /api/settings as they come (validated by the schema mixins)
 CONFIG_BACKUP_KEYS = (
@@ -295,6 +301,7 @@ def settings_out(values: dict[str, Any], secret_key: str | None = None) -> dict[
         "egress_allow_loopback_auto": values.get("egress_allow_loopback_auto"),  # [1.8.1]
         **{k: values[k] for k in GROUPING_KEYS},  # [grouping]
         **{k: values[k] for k in NOTIF_LOG_KEYS},  # [notif-log]
+        **{k: values[k] for k in REALTIME_KEYS},  # [ws-burst]
     }
 
 

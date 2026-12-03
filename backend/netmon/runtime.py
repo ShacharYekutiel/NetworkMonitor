@@ -175,6 +175,10 @@ class Runtime:
 
         await security_svc.load(self)  # [1.4.1] egress filter, session lifetime, login cap
         await security_svc.load_revoked(self)
+        async with self.sessionmaker() as session:  # [ws-burst] WebSocket outbox settings
+            self.hub.configure(
+                {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
+            )
         from netmon.services import sessions as sessions_svc
 
         await sessions_svc.prune_all(self)  # [premium] signed-in browsers registry
