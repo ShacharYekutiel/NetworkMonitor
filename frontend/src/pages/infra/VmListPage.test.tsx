@@ -68,15 +68,21 @@ function routes(o: Opts): { route: FetchRoute; prefs: Record<string, unknown> } 
       };
     if (url.startsWith('/api/infra/objects')) {
       const u = new URL(url, 'http://x');
-      // the contract: pickers' limit ≤ infra_object_picker_max (default 50), VM list 25–500
+      // the contract: VM list limit 25–500; a picker's limit ≥ 1, clamped to
+      // infra_object_picker_max (default 50) by the server
       const limit = Number(u.searchParams.get('limit') ?? 100);
       const vms = u.searchParams.get('type') === 'vm';
-      if (u.searchParams.has('include_removed') || (vms ? limit < 25 || limit > 500 : limit > 50))
+      if (u.searchParams.has('include_removed') || (vms ? limit < 25 || limit > 500 : limit < 1))
         return {
           status: 422,
           body: { error: { code: 'validation_error', message: 'q', details: null } },
         };
       const custom = o.objects?.(u);
+      if (custom && !vms && custom.status === 200) {
+        // picker answers are clamped to infra_object_picker_max (default 50)
+        const page = custom.body as ObjectPage;
+        return { status: 200, body: { ...page, items: page.items.slice(0, Math.min(limit, 50)) } };
+      }
       if (custom) return custom;
       if (u.searchParams.get('type') !== 'vm') return { status: 200, body: mkPage([]) };
       const page = o.pages?.[u.searchParams.get('cursor') ?? ''] ?? mkPage([]);
@@ -453,9 +459,9 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
         .find((q) => q.get('q') === 'esx');
     await waitFor(() => expect(typedQuery()).toBeDefined());
     const typed = typedQuery()!;
-    // no vCenter chosen: every visible one; a picker asks a short list (≤ infra_object_picker_max)
+    // no vCenter chosen: every visible one; the picker asks the setting's default (clamped above it)
     expect(typed.get('binding_id')).toBeNull();
-    expect(Number(typed.get('limit'))).toBeLessThanOrEqual(50);
+    expect(typed.get('limit')).toBe('50');
     const opt = await screen.findByTestId('vm-filter-host-option');
     expect(opt).toHaveTextContent('esx1.lab.test');
     fireEvent.mouseDown(opt);

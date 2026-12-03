@@ -23,10 +23,10 @@ import { conditionName } from './VmCells';
 import { hasFilters, type RemovedMode, type VmFilters } from './vmView';
 
 /**
- * Typeahead rows per keystroke. The server bounds `limit` by `infra_object_picker_max` (10–1000,
- * default 50; above it → 422) and the setting is not readable by viewers: 10 is valid at any value.
+ * Typeahead rows per keystroke: the default of `infra_object_picker_max`; the server clamps a larger
+ * `limit` to the setting (api.md [infra-S1] "Typeahead").
  */
-export const PICKER_LIMIT = 10;
+export const PICKER_LIMIT = 50;
 
 const LABEL = 'grid gap-1 text-xs font-medium text-ink-muted';
 
