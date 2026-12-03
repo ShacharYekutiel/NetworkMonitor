@@ -117,15 +117,20 @@ HEADER_VALUE_RE = re.compile(r"^[\t\x20-\x7e\x80-\uffff]*$")
 def safe_headers(headers: list[tuple[str, str]]) -> list[tuple[str, str]]:
     """The forwardable headers: hop-by-hop ones and any with an invalid name / value removed."""
     return [
-        (k, v)
+        (_strip_line_breaks(k), _strip_line_breaks(v))
         for k, v in headers
         if k.lower() not in HOP_BY_HOP and HEADER_NAME_RE.match(k) and HEADER_VALUE_RE.match(v)
     ]
 
 
+def _strip_line_breaks(text: str) -> str:
+    """Belt and braces after the checks above: no CR / LF can reach the response head."""
+    return text.replace("\r", "").replace("\n", "")
+
+
 def safe_reason(reason: str) -> str:
     """A status reason phrase without control characters (else empty)."""
-    return reason if HEADER_VALUE_RE.match(reason or "") else ""
+    return _strip_line_breaks(reason) if HEADER_VALUE_RE.match(reason or "") else ""
 
 
 def _privilege_xml(priv_id: str) -> str:
