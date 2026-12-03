@@ -23,6 +23,7 @@ import { TopologyPage } from './pages/TopologyPage';
 import { FindPage } from './pages/FindPage';
 import { LogsPage } from './pages/LogsPage';
 import { AuditPage } from './pages/AuditPage';
+import { OperationsPage } from './pages/OperationsPage';
 import { TokensPage } from './pages/TokensPage';
 import { ConfigBackupsPage } from './pages/ConfigBackupsPage';
 import { FlowsPage } from './pages/FlowsPage';
@@ -126,6 +127,9 @@ export function AppRoutes() {
         <Route path="find" element={<FindPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="tokens" element={<TokensPage />} />
+        {/* [ops] My operations: every role, own operations only */}
+        <Route path="operations" element={<OperationsPage />} />
+        <Route path="operations/:id" element={<OperationsPage />} />
         {/* [3] */}
         <Route path="config-backups" element={<ConfigBackupsPage />} />
         <Route path="flows" element={<FlowsPage />} />

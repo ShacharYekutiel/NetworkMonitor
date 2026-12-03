@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type { TFunction } from 'i18next';
@@ -10,7 +11,10 @@ import type {
   TemplateLoadError,
 } from '../api/types';
 import { AlertIcon, ChevronIcon, RefreshIcon } from '../components/icons';
-import { TemplateDraftButton } from '../components/assistant/TemplateDraftWizard';
+import { TemplateDraftButton, WalkResult } from '../components/assistant/TemplateDraftWizard';
+import { endpoints3b, qk3b } from '../api/endpoints3b';
+import type { SnmpWalk } from '../api/types3b';
+import { useLiveMessages } from '../hooks/live';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
 import {
   Button,
@@ -20,6 +24,7 @@ import {
   Empty,
   ErrorBox,
   Loading,
+  Modal,
   Notice,
   PageHeader,
   TAG,
@@ -238,6 +243,59 @@ function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) 
   );
 }
 
+/**
+ * [ops] `/templates?walk=:id` (the result route of an assistant.template_walk operation): the walk's
+ * result, live while it runs, with its Cancel; Close drops the parameter.
+ */
+function WalkResultDialog({ id, onClose }: { id: number; onClose: () => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const walk = useQuery({
+    queryKey: qk3b.walk(id),
+    queryFn: () => endpoints3b.walk(id),
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 2000 : false),
+  });
+  useLiveMessages(['walk.update'], (m) => {
+    if (m.type !== 'walk.update' || m.data.walk.id !== id) return;
+    if (m.data.walk.status === 'running')
+      qc.setQueryData<SnmpWalk>(qk3b.walk(id), (old) => ({ ...old, ...m.data.walk }));
+    else void qc.invalidateQueries({ queryKey: qk3b.walk(id) });
+  });
+  const cancel = useMutation({
+    mutationFn: () => endpoints3b.cancelWalk(id),
+    onSuccess: (w) => qc.setQueryData(qk3b.walk(w.id), w),
+  });
+  const w = walk.data;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={t('opsHistory.walkTitle')}
+      testId="walk-result-dialog"
+      wide
+      footer={
+        <>
+          {w?.status === 'running' && (
+            <Button variant="danger" busy={cancel.isPending} onClick={() => cancel.mutate()}>
+              {t('tdraft.cancelWalk')}
+            </Button>
+          )}
+          <Button variant="primary" onClick={onClose}>
+            {t('common.close')}
+          </Button>
+        </>
+      }
+    >
+      {walk.isLoading && <Loading />}
+      <ErrorBox error={walk.error ?? cancel.error} />
+      {w && <WalkResult walk={w} />}
+      {w && w.status !== 'running' && (
+        <p className="mt-3 text-xs text-ink-muted">{t('opsHistory.walkHint')}</p>
+      )}
+    </Modal>
+  );
+}
+
 export function TemplatesPage() {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
@@ -261,6 +319,17 @@ export function TemplatesPage() {
     : [];
   const groups = groupByVendor(items);
   const lib = q.data?.library;
+  // [ops] ?walk=:id reopens a walk's result (from My operations)
+  const [params, setParams] = useSearchParams();
+  const walkId = Number(params.get('walk'));
+  const closeWalk = () =>
+    setParams(
+      (p) => {
+        p.delete('walk');
+        return p;
+      },
+      { replace: true },
+    );
 
   return (
     <div className="space-y-4">
@@ -279,6 +348,9 @@ export function TemplatesPage() {
           )
         }
       />
+      {isAdmin && Number.isInteger(walkId) && walkId > 0 && (
+        <WalkResultDialog id={walkId} onClose={closeWalk} />
+      )}
       {q.isLoading && <Loading />}
       <ErrorBox error={q.error} />
       <ErrorBox error={reload.error} />

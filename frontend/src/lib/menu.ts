@@ -23,7 +23,8 @@ export type MenuIconKey =
   | 'users'
   | 'audit'
   | 'tokens'
-  | 'account';
+  | 'account'
+  | 'myOperations';
 
 export type MenuItem = {
   key: string;
@@ -102,6 +103,8 @@ export function menuSections({ isAdmin, features: f }: Ctx): MenuSection[] {
           label: 'nav.notifications',
           icon: 'notifications',
         },
+        // [ops] every signed-in user (own operations)
+        { key: 'myOperations', to: '/operations', label: 'nav.myOperations', icon: 'myOperations' },
       ],
     },
     {

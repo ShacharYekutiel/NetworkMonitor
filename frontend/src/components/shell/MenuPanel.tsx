@@ -28,6 +28,7 @@ import {
   UsersIcon,
   WrenchIcon,
   XIcon,
+  ActivityIcon,
 } from '../icons';
 import { TreeNav } from '../Tree';
 import { cx, SegmentedControl } from '../ui';
@@ -55,6 +56,7 @@ const ICONS: Record<MenuIconKey, IconC> = {
   audit: AuditIcon,
   tokens: KeyIcon,
   account: UsersIcon,
+  myOperations: ActivityIcon, // [ops]
 };
 
 /**

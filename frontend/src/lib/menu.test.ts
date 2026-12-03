@@ -34,6 +34,7 @@ describe('premium menu', () => {
       'maintenance',
       'reports',
       'notifications',
+      'myOperations',
       'settings',
       'users',
       'audit',
