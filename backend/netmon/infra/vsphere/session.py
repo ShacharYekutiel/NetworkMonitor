@@ -25,12 +25,14 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any, TypeVar
 
 import httpx
 
 from netmon.infra.collector.interface import CollectFailure, DeviceRef, ExecCtx, InventoryDelta
-from netmon.infra.vsphere import client, mirror, tls
+from netmon.infra.vsphere import alarms, client, mirror, perf, poweroff, tags, tls
 from netmon.util import egress
 
 T = TypeVar("T")
@@ -140,6 +142,16 @@ class VsphereSession:
         self.inventory_error: CollectFailure | None = None
         self._pending: InventoryDelta | None = None
         self._plock = threading.Lock()  # the pending delta (written by the pool thread)
+        self._secret: dict[str, Any] = {}
+        self.last_tags: float | None = None
+        # [S1-04] performance counters (resolved once), the job's values, alarm definitions
+        self.counters: dict[str, perf.Counter] | None = None
+        self.perf_values: dict[str, perf.Values] = {}  # interval kind -> values of this job
+        self.perf_since: dict[tuple[str, str], Any] = {}  # (interval, ref) -> newest sample
+        self.perf_last: dict[str, float] = {}  # interval -> monotonic time of the last query
+        self.perf_calls = 0
+        self.perf_error: str | None = None
+        self.alarm_defs: dict[str, dict[str, Any]] = {}
 
     @property
     def content(self) -> Any:
@@ -167,6 +179,7 @@ class VsphereSession:
         self.device = device
         self.port = int(s.get("port") or DEFAULT_PORT)
         self._user, self._password = str(s["username"]), str(s.get("password") or "")
+        self._secret = s  # the tagging REST client uses the same credential and TLS
         self.auth_failed = False
         try:
             addrs = await egress.checked_addresses(
@@ -297,8 +310,24 @@ class VsphereSession:
         limit = int(ctx.vsphere_inventory_max_objects)
         self.last_update = now
 
+        lookback = float(ctx.vsphere_poweroff_lookback_s)
+
         def work(content: Any) -> None:
             d = mirror.refresh(content, self._pv, self.waiter, self.mirror, paths, full, limit)
+            if d is not None and not d.full and self.mirror.powered_off:
+                # [S1-04] explain each on -> off change (tasks / events of the window)
+                refs = list(self.mirror.powered_off)
+                try:
+                    ev = poweroff_evidence(content, self._pv, refs, lookback)
+                except Exception:  # noqa: BLE001 - unexplained = "source unknown"
+                    ev = {}
+                d = replace(
+                    d,
+                    poweroff={
+                        r: poweroff.classify(ev.get(r, []), self.mirror.guest_state_before(r))
+                        for r in refs
+                    },
+                )
             if d is not None:
                 with self._plock:
                     self._pending = mirror.merge(self._pending, d)
@@ -309,6 +338,91 @@ class VsphereSession:
             self.inventory_error = exc
             raise
         self.inventory_error = None
+        await self._refresh_tags(ctx, now)
+
+    async def _refresh_tags(self, ctx: ExecCtx, now: float) -> None:
+        """[S1-04] VM tags every `infra_vsphere_tags_interval_s` (REST); a failure only says
+        `tags_available: false`."""
+        if self.last_tags is not None and now - self.last_tags < ctx.vsphere_tags_interval_s:
+            return
+        self.last_tags = now
+        try:
+            found = await tags.read(self.device.host if self.device else "", self._secret)
+        except tags.TagsUnavailable:
+            d = InventoryDelta(full=False, counts=self.mirror.counts(), tags_available=False)
+        else:
+
+            def apply(_content: Any) -> InventoryDelta:
+                return self.mirror.set_tags(found)
+
+            async with self._alock:
+                d = await self._run(apply, self._content)
+        with self._plock:
+            self._pending = mirror.merge(self._pending, d)
+
+    # ---------------------------------------------------------------- [S1-04] per job
+    async def prepare_job(self, queries: list[Any], ctx: ExecCtx) -> None:
+        """Before a job's queries: the inventory update when due, then one `QueryPerf` per
+        interval kind for every entity of every `perf` query of the job (≤
+        `infra_vsphere_perf_batch` entities per call). Errors are kept for the queries."""
+        self.perf_values = {}
+        self.perf_error = None
+        timeout = max((float(q.timeout_s) for q in queries), default=30.0)
+        for q in queries:
+            if q.kind == "vsphere":
+                self.add_paths(mirror.query_paths(q.fields))
+        try:
+            await self.refresh_inventory(ctx, timeout=timeout)
+        except CollectFailure:
+            return  # every query reports the inventory error
+        wanted = perf.plan(queries, self._refs_of)
+        if not wanted.wants:
+            return
+        try:
+            if self.counters is None:
+                self.counters = await self.call(
+                    lambda c: perf.counter_map(c.perfManager.perfCounter), timeout=timeout
+                )
+            types = {r: o.wsdl for r, o in self.mirror.objects.items()}
+            for interval, by_ref in wanted.wants.items():
+                since = {
+                    r: self.perf_since[(interval, r)]
+                    for r in by_ref
+                    if (interval, r) in self.perf_since
+                }
+                last = self.perf_last.get(interval)
+                elapsed = None if last is None else time.monotonic() - last
+                values, newest, calls = await self.call(
+                    perf.query,
+                    self._pv,
+                    self.counters,
+                    interval,
+                    by_ref,
+                    int(ctx.vsphere_perf_batch),
+                    since,
+                    elapsed,
+                    types,
+                    timeout=timeout,
+                )
+                self.perf_calls += calls
+                self.perf_last[interval] = time.monotonic()
+                for r, t in newest.items():
+                    self.perf_since[(interval, r)] = t
+                self.perf_values[interval] = values
+        except CollectFailure as exc:
+            self.perf_error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - reported by the perf queries
+            self.perf_error = f"QueryPerf failed: {type(exc).__name__}: {exc}"[:300]
+
+    def _refs_of(self, wsdl: str) -> list[str]:
+        return sorted(r for r, o in self.mirror.objects.items() if o.wsdl == wsdl)
+
+    async def alarm_definitions(self, refs: list[str], timeout: float) -> dict[str, Any]:
+        """Alarm definitions, cached per alarm moref (one call for those not cached)."""
+        if refs:
+            got = await self.call(alarms.fetch_definitions, self._pv, refs, timeout=timeout)
+            self.alarm_defs.update(got)
+        return self.alarm_defs
 
     @property
     def mirror_paths(self) -> dict[str, tuple[str, ...]]:
@@ -319,3 +433,55 @@ class VsphereSession:
         with self._plock:
             d, self._pending = self._pending, None
         return d
+
+
+TASK_PAGE = 1000
+TASK_PAGES_MAX = 10
+
+
+def poweroff_evidence(
+    content: Any, pv: Any, refs: list[str], lookback_s: float
+) -> dict[str, list[poweroff.Evidence]]:
+    """Tasks and events of the powered-off VMs within the lookback window (pool thread): one
+    `QueryEvents` for the window (power event types only) and one task collector for the
+    window, filtered locally to the VMs."""
+    vim = pv.vim
+    want = set(refs)
+    begin = datetime.now(UTC) - timedelta(seconds=lookback_s)
+    out: dict[str, list[poweroff.Evidence]] = {r: [] for r in refs}
+    flt = vim.event.EventFilterSpec(
+        eventTypeId=list(poweroff.EVENT_TYPES),
+        time=vim.event.EventFilterSpec.ByTime(beginTime=begin),
+    )
+    for e in content.eventManager.QueryEvents(flt) or []:
+        vm = getattr(getattr(e, "vm", None), "vm", None)
+        ref = getattr(vm, "_moId", None)
+        if ref in want:
+            out[ref].append(
+                poweroff.Evidence("event", e._wsdlName, e.userName, e.createdTime)  # noqa: SLF001
+            )
+    col = content.taskManager.CreateCollectorForTasks(
+        vim.TaskFilterSpec(time=vim.TaskFilterSpec.ByTime(timeType="startedTime", beginTime=begin))
+    )
+    try:
+        for _ in range(TASK_PAGES_MAX):
+            page = col.ReadNextTasks(TASK_PAGE) or []
+            for t in page:
+                ref = getattr(t.entity, "_moId", None)
+                if ref in want:
+                    out[ref].append(
+                        poweroff.Evidence(
+                            "task",
+                            str(t.descriptionId or ""),
+                            getattr(t.reason, "userName", None),
+                            t.startTime,
+                        )
+                    )
+            if len(page) < TASK_PAGE:
+                break
+    finally:
+        try:
+            col.DestroyCollector()
+        except Exception:  # noqa: BLE001, S110
+            pass
+    return out

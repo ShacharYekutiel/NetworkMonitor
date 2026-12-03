@@ -200,6 +200,14 @@ class SessionPool:
                 )
             keep = True
             try:
+                prep = getattr(sess, "prepare_job", None)
+                if prep is not None:  # [infra-S1] e.g. one QueryPerf for the whole job
+                    try:
+                        await asyncio.wait_for(
+                            prep(job.queries, ctx), max(deadline - time.monotonic(), 0.1)
+                        )
+                    except TimeoutError:
+                        pass  # the queries report what is missing
                 for q in job.queries:
                     qspec = specs[q.query_id]
                     remaining = deadline - time.monotonic()

@@ -91,6 +91,16 @@ def path_union(extra: Mapping[str, Iterable[str]]) -> dict[str, tuple[str, ...]]
     return out
 
 
+def query_paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
+    """The property paths an `objects` query adds to the session's filter, by type."""
+    if fields.get("mode") != "objects":
+        return {}
+    paths = list((fields.get("fields") or {}).values())
+    if fields.get("list"):
+        paths.append(str(fields["list"]))
+    return {str(fields.get("type")): paths}
+
+
 # ------------------------------------------------------------------ the mirror (pure)
 @dataclass
 class Entry:
@@ -121,11 +131,16 @@ class Mirror:
         self.objects: dict[str, MObj] = {}
         self.flat: dict[str, InventoryObject] = {}
         self.partial = False  # an array element change was not applied: re-read in full soon
+        self.tags: dict[str, str] = {}  # vm ref -> "a,b" (tags.py)
+        self.prev_guest: dict[str, Any] = {}  # vm ref -> guest state before its last change
+        self.powered_off: list[str] = []  # VMs whose power went on -> off in the last delta
 
     def reset(self) -> None:
         self.objects.clear()
         self.flat.clear()
         self.partial = False
+        self.prev_guest.clear()
+        self.powered_off = []
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -154,6 +169,8 @@ class Mirror:
                     continue
                 if denylist.vsphere_property_denied(name):
                     continue
+                if name == "guest.guestState":  # (c) "shuttingDown seen before off"
+                    self.prev_guest[e.ref] = obj.props.get(name)
                 if op in ("remove", "indirectRemove"):
                     obj.props.pop(name, None)
                 else:
@@ -198,6 +215,7 @@ class Mirror:
         if t == "vm":
             a["cluster_ref"] = self._host_cluster(a.get("host_ref"))
             a["folder_path"] = self._folder_path(parent)
+            a["tags"] = self.tags.get(ref)
         elif t == "host":
             a["cluster_ref"] = parent if self._type(parent) == "ClusterComputeResource" else None
             a["vm_count"] = 0  # counted in `_relations`
@@ -245,6 +263,7 @@ class Mirror:
                 )
         self._relations(new)
         old, self.flat = self.flat, new
+        self.powered_off = []
         if full:
             return InventoryDelta(full=True, added=list(new.values()), counts=self.counts())
         added: list[InventoryObject] = []
@@ -265,9 +284,36 @@ class Mirror:
             parent = o.parent_ref if o.parent_ref != before.parent_ref else None
             if diff or name is not None or parent is not None:
                 changed.append(InventoryChange(r, diff, name, parent))
+            if (
+                o.type == "vm"
+                and diff.get("power") == "off"
+                and before.attributes.get("power") == "on"
+            ):
+                self.powered_off.append(r)
         removed = sorted(r for r in left if r in old)
         return InventoryDelta(
             full=False, added=added, changed=changed, removed=removed, counts=self.counts()
+        )
+
+    def guest_state_before(self, ref: str) -> str | None:
+        v = self.prev_guest.get(ref)
+        return str(v) if v is not None else None
+
+    def set_tags(self, tags: Mapping[str, str]) -> InventoryDelta:
+        """New VM tags (`tags.py`): the changed `tags` attributes as a delta."""
+        self.tags = {r: t for r, t in tags.items() if t}
+        changed: list[InventoryChange] = []
+        for r, o in list(self.flat.items()):
+            if o.type != "vm":
+                continue
+            v = self.tags.get(r)
+            if o.attributes.get("tags") != v:
+                self.flat[r] = InventoryObject(
+                    o.ref, o.type, o.name, o.parent_ref, o.uuid, {**o.attributes, "tags": v}
+                )
+                changed.append(InventoryChange(r, {"tags": v}))
+        return InventoryDelta(
+            full=False, changed=changed, counts=self.counts(), tags_available=True
         )
 
     # ---------------------------------------------------------------- query rows

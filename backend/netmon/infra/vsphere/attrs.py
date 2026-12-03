@@ -247,7 +247,7 @@ def attributes(obj_type: str, props: Mapping[str, Any]) -> dict[str, Cell]:
 # Property paths the mirror reads besides the attribute table: identity, uuid, the inputs of the
 # derived attributes, and the triggered alarms of every entity (S1-04's `alarms` mode).
 EXTRA_PATHS: dict[str, tuple[str, ...]] = {
-    "vm": ("config.instanceUuid", "snapshot", "guest.disk"),
+    "vm": ("config.instanceUuid", "snapshot", "guest.disk", "guest.guestState"),
     "host": ("hardware.systemInfo.uuid", "config.network.vnic"),
 }
 COMMON_PATHS = ("name", "parent", "triggeredAlarmState")

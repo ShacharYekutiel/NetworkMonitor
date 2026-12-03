@@ -386,21 +386,21 @@ def session_factory() -> Any:
     return VsphereSession()
 
 
-def query_paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
-    """The property paths an `objects` query adds to the session's filter, by type."""
-    if fields.get("mode") != "objects":
-        return {}
-    paths = list((fields.get("fields") or {}).values())
-    if fields.get("list"):
-        paths.append(str(fields["list"]))
-    return {str(fields.get("type")): paths}
+def _paths(fields: Mapping[str, Any]) -> dict[str, list[str]]:
+    from netmon.infra.vsphere import mirror
+
+    return mirror.query_paths(fields)
 
 
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     """Every mode first brings the session's inventory mirror up to date when its update
     interval has passed (one incremental call; the delta rides on the job's result).
-    `objects` and `about` are then answered from the mirror / the login facts with no remote
-    call. `alarms` and `perf` arrive with S1-04."""
+    `objects`, `about` and `alarms` are then answered from the mirror / the login facts with no
+    remote call (alarm definitions not yet cached: one call); `perf` from the values the job's
+    `prepare_job` read (one `QueryPerf` per interval kind for the whole job)."""
+    from netmon.infra.vsphere import alarms
+    from netmon.infra.vsphere.perf import rows as perf_rows
+
     started = time.perf_counter()
 
     def result(status: str, **kw: Any) -> QueryResult:
@@ -423,7 +423,7 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     f = q.fields
     mode = f.get("mode")
     try:
-        session.add_paths(query_paths(f))
+        session.add_paths(_paths(f))
         await session.refresh_inventory(ctx, timeout=q.timeout_s)
     except CollectFailure as exc:
         return result("error", message=str(exc))
@@ -433,7 +433,7 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return result("ok", rows=[row])
     if mode == "objects":
         wsdl = str(f["type"])
-        bad = session.refused(wsdl, query_paths(f).get(wsdl, []))
+        bad = session.refused(wsdl, _paths(f).get(wsdl, []))
         if bad:
             return result(
                 "error", message=f"property {bad[0]} is not valid for {wsdl} on this server"
@@ -447,4 +447,39 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
             ctx.cell_max_chars,
         )
         return result("ok", rows=rows, truncated=truncated)
-    return result("error", message=f"vSphere {mode} queries are not available in this build yet")
+    if mode == "perf":
+        if session.perf_error:
+            return result("error", message=session.perf_error)
+        values = session.perf_values.get(str(f.get("interval") or "realtime"))
+        if values is None:
+            return result("error", message="performance values were not read for this job")
+        wsdl = str(f["entity_type"])
+        refs = sorted(r for r, o in session.mirror.objects.items() if o.wsdl == wsdl)
+        names = {r: session.mirror.objects[r].props.get("name") for r in refs}
+        known = session.counters or {}
+        if not any(str(c["counter"]) in known for c in f.get("counters") or []):
+            return result("not_present", message="none of the counters exists on this server")
+        rows = perf_rows(f, refs, names, values)
+        return result(
+            "ok", rows=rows[: ctx.query_max_rows], truncated=len(rows) > ctx.query_max_rows
+        )
+    if mode == "alarms":
+        found = alarms.states(session.mirror.objects)
+        try:
+            defs = await session.alarm_definitions(
+                alarms.missing(found, session.alarm_defs), q.timeout_s
+            )
+        except CollectFailure as exc:
+            return result("error", message=str(exc))
+        exclude = f.get("exclude")
+        rows = alarms.rows(
+            found,
+            defs,
+            exclude if isinstance(exclude, list) else [],
+            session.mirror.objects,
+            ctx.cell_max_chars,
+        )
+        return result(
+            "ok", rows=rows[: ctx.query_max_rows], truncated=len(rows) > ctx.query_max_rows
+        )
+    return result("error", message=f"unknown vSphere query mode: {mode}")
