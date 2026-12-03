@@ -205,3 +205,67 @@ async def test_tree_move_20000_devices(
         ).scalar()
     assert moved == len(ids)
     print(f"\n[ops-qa-perf] tree move {len(ids)} devices: one operation, {wall:.1f}s wall")
+
+
+@needs("export.audit_csv")
+async def test_audit_export_three_million_rows(
+    rt: Runtime, admin: httpx.AsyncClient, prod_intervals: None, feats: Any
+) -> None:
+    """A background audit export far above the direct limit: every row, constant memory; the
+    direct download stays capped with `X-Netmon-Truncated`; the estimate's count is bounded."""
+    import os
+
+    n = int(os.environ.get("QA_AUDIT_ROWS", "3000000"))
+    feats(audit=True)
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO audit_log (time, actor_type, actor_name, action, entity_type, "
+                "entity_id, entity_name, changes) SELECT now() - make_interval(secs => g), "
+                "'user', 'qa', 'device.update', 'device', g, 'dev-' || g, "
+                '\'{"name": ["a", "b"]}\' FROM generate_series(1, :n) g'
+            ),
+            {"n": n},
+        )
+        await s.commit()
+        total = (await s.execute(text("SELECT count(*) FROM audit_log"))).scalar()
+    t0 = time.monotonic()
+    est = await admin.post(
+        "/api/operations/estimate", json={"kind": "export.audit_csv", "params": {}}
+    )
+    t_est = time.monotonic() - t0
+    assert est.status_code == 200, est.text
+    e = est.json()
+    assert e["direct"] is False and e["direct_max"] == 100_000 and e["rows"] > 100_000, e
+    d = await admin.get("/api/audit/export.csv")
+    assert d.headers.get("x-netmon-truncated") == "true"
+    assert d.content.count(b"\n") == 100_000 + 1
+    rss0 = rss_kb()
+    t0 = time.monotonic()
+    r = await admin.post(
+        "/api/operations",
+        json={"kind": "export.audit_csv", "request_id": str(uuid.uuid4()), "params": {}},
+    )
+    assert r.status_code == 202, r.text
+    op_id = r.json()["operation"]["id"]
+    peak = rss0
+    while True:
+        op = (await admin.get(f"/api/operations/{op_id}")).json()
+        peak = max(peak, rss_kb())
+        if op["state"] not in ("queued", "running"):
+            break
+        await asyncio.sleep(0.25)
+    wall = time.monotonic() - t0
+    assert op["state"] == "succeeded", op
+    assert op["counters"]["rows"] == total, (op["counters"], total)
+    f = await admin.get(f"/api/operations/{op_id}/file")
+    assert f.status_code == 200
+    assert f.content.startswith(b"\xef\xbb\xbf")
+    assert f.content.count(b"\n") == total + 1
+    assert f.content[: 200 * 1024].split(b"\n")[0] == d.content.split(b"\n")[0]  # same header
+    size_mb = len(f.content) / 1024 / 1024
+    print(
+        f"\n[ops-qa-perf] audit export {total} rows: {wall:.1f}s wall, {size_mb:.0f} MB file, "
+        f"estimate {t_est * 1000:.0f} ms, RSS peak +{(peak - rss0) // 1024} MB during the export"
+    )
+    assert (peak - rss0) < 150 * 1024  # bounded: the file is not built in memory
