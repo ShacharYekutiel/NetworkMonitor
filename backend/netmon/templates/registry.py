@@ -78,7 +78,10 @@ def build(
         service_by_id={t["id"]: t for t in services},
         errors=errors,
         loaded_at=datetime.now(UTC),
-        builtin_count=len(builtin),
+        # [infra-S1] the shipped service templates (schema 2, library/vmware) are listed as their
+        # own items; `builtin_count` stays the device-template library's, so the network
+        # screen is unchanged by them (OFF is today)
+        builtin_count=sum(1 for t in builtin if t.get("schema") != 2),
         user_count=len(user),
         overridden=sorted(overridden),
         user_dir=str(user_root.resolve()) if user_root is not None else "",

@@ -1,0 +1,187 @@
+# [infra-S1] S1-06 ESXi host (architecture § IT.6.8). Bound to a hypervisor device: a host device
+# created / linked from a vCenter (its queries run on the vCenter's session, restricted to the
+# host: via-binding, S1-10) or a standalone ESXi with its own `vsphere` credential. Kind
+# `vsphere`, typed fields only. Every property path / counter is from the vSphere Web Services API
+# reference; none is known to differ between 7.0 / 8.0 / 9.x, so one variant `>=7.0` each,
+# **unverified** until a real-environment stop. Support dates as vmware_vcenter (S1 decisions 6 / 7).
+schema: 2
+id: vmware_esxi_host
+version: 1
+vendor: vmware
+verified: false
+verified_note: "Checked against vcsim only; not yet against a real ESXi host"
+name: {en: "VMware ESXi host", he: "מארח VMware ESXi"}
+description:
+  en: "ESXi host state, CPU, memory, disk latency, network and hardware health"
+  he: "מצב מארח ESXi, מעבד, זיכרון, השהיית דיסק, רשת ותקינות חומרה"
+priority: 0
+match: []
+requires: {source: vsphere, feature: infra_virtualization}
+applies_to: {infra_kind: [hypervisor]}
+coverage_date: "2026-12-03"
+coverage_note:
+  en: "Dates from a secondary source (endoflife.date, read 2026-12-02); not yet checked at the vendor"
+  he: "התאריכים ממקור משני (endoflife.date, נקרא 2026-12-02); עדיין לא נבדקו מול היצרן"
+supported_versions:
+  - range: ">=7.0,<8.0"
+    phases:
+      - {phase: general, ends: "2025-10-02"}
+      - {phase: technical_guidance, ends: "2027-04-02"}
+  - range: ">=8.0,<9.0"
+    phases: [{phase: general, ends: "2027-10-11"}]
+  - range: ">=9.0,<9.1"
+    phases: [{phase: general, ends: "2027-09-17"}]
+  - range: ">=9.1,<9.2"
+    phases: [{phase: general, ends: "2028-08-12"}]
+best_effort_below: "7.0"
+version_probe: {query: version, field: version, parse: dotted}
+priority_class: availability
+queries:
+  # the host's own product version (via a vCenter the vCenter's `about` is not the host's)
+  - id: version
+    name: {en: "Product version", he: "גרסת המוצר"}
+    interval_s: 3600
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: HostSystem
+        fields:
+          version: summary.config.product.version
+          build: summary.config.product.build
+  - id: state
+    name: {en: "Host state", he: "מצב המארח"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: HostSystem
+        fields:
+          connection: runtime.connectionState
+          power: runtime.powerState
+          maintenance: runtime.inMaintenanceMode
+          overall: overallStatus
+          boot_time: runtime.bootTime
+  - id: perf
+    name: {en: "Performance", he: "ביצועים"}
+    interval_s: 60
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: perf
+        entity_type: HostSystem
+        counters:
+          - cpu.usage.average
+          - mem.usage.average
+          - disk.maxTotalLatency.latest
+          - net.usage.average
+  - id: hardware
+    name: {en: "Hardware sensors", he: "חיישני חומרה"}
+    interval_s: 300
+    variants:
+      - when: {version: ">=7.0"}
+        verified: false
+        kind: vsphere
+        mode: objects
+        type: HostSystem
+        fields: {host: name}
+        list: runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo
+        item_fields:
+          sensor: name
+          health: healthState.label
+          sensor_type: sensorType
+          reading: currentReading
+          unit: baseUnits
+sensors:
+  - id: state
+    name: {en: "Host state", he: "מצב המארח"}
+    query: state
+    availability: true
+    channels:
+      - key: connection
+        name: {en: "Connection", he: "חיבור"}
+        from: connection
+        value_map: {connected: up, disconnected: down, notResponding: down}
+        value_map_default: warning
+        primary: true
+      - key: power
+        name: {en: "Power", he: "הפעלה"}
+        from: power
+        value_map: {poweredOn: up, poweredOff: down, standBy: warning}
+        value_map_default: unknown
+      - key: overall
+        name: {en: "Overall status", he: "מצב כללי"}
+        from: overall
+        value_map: {green: up, yellow: warning, red: down, gray: unknown}
+        value_map_default: unknown
+      - key: maintenance
+        name: {en: "Maintenance mode", he: "מצב תחזוקה"}
+        from: maintenance
+        value_map: {"true": 1, "false": 0}
+        value_map_default: 0
+      - key: uptime
+        name: {en: "Uptime", he: "זמן פעולה"}
+        unit: s
+        compute: {op: age_s, field: boot_time, format: iso}
+  - id: cpu
+    name: {en: "CPU", he: "מעבד"}
+    query: perf
+    channels:
+      - {key: usage, name: {en: "CPU usage", he: "ניצול מעבד"}, unit: "%", from: cpu_usage_average, warning_max: 80, down_max: 95}
+  - id: memory
+    name: {en: "Memory", he: "זיכרון"}
+    query: perf
+    channels:
+      - {key: usage, name: {en: "Memory usage", he: "ניצול זיכרון"}, unit: "%", from: mem_usage_average, warning_max: 85, down_max: 95}
+  - id: disk_latency
+    name: {en: "Disk latency", he: "השהיית דיסק"}
+    query: perf
+    channels:
+      - {key: latency, name: {en: "Highest latency", he: "השהיה מרבית"}, unit: ms, from: disk_max_total_latency_latest, warning_max: 20, down_max: 50}
+  - id: network
+    name: {en: "Network", he: "רשת"}
+    query: perf
+    channels:
+      - {key: usage, name: {en: "Network usage", he: "ניצול רשת"}, unit: KB/s, from: net_usage_average}
+instance_sets:
+  - id: hardware
+    name: {en: "Hardware sensors", he: "חיישני חומרה"}
+    query: hardware
+    key: sensor
+    label: sensor
+    attributes: [health, sensor_type, reading, unit]
+    max: 500
+    missing_policy: warning
+rollups:
+  - id: hardware_not_green
+    name: {en: "Hardware sensors not green", he: "חיישני חומרה שאינם תקינים"}
+    set: hardware
+    list_field: label
+    channels:
+      - key: count
+        compute: {op: count_where, where: {field: health, op: not_in, value: [Green, green, Unknown, unknown]}}
+        warning_max: 0
+views:
+  - id: hardware
+    title: {en: "Hardware sensors", he: "חיישני חומרה"}
+    set: hardware
+    columns:
+      - {field: label, title: {en: "Sensor", he: "חיישן"}}
+      - {field: attr.health, title: {en: "Health", he: "תקינות"}}
+      - {field: attr.sensor_type, title: {en: "Type", he: "סוג"}}
+      - {field: attr.reading, title: {en: "Reading", he: "קריאה"}}
+    card_fields: [attr.health, attr.reading]
+  - id: vms
+    title: {en: "Virtual machines on this host", he: "מכונות וירטואליות במארח הזה"}
+    objects: vm
+    columns:
+      - {field: label, title: {en: "VM", he: "מכונה"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.power, title: {en: "Power", he: "הפעלה"}}
+      - {field: attr.guest_os, title: {en: "Guest OS", he: "מערכת הפעלה"}}
+      - {field: attr.ip, title: {en: "IP address", he: "כתובת IP"}}
+    card_fields: [status, attr.power]

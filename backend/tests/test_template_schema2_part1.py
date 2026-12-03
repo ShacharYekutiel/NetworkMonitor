@@ -20,6 +20,7 @@ from netmon.templates import library, registry, schema2
 from tests.schema2_cases import BASE, DROP, error_of, load, mut
 
 FIXTURES = Path(__file__).parent / "fixtures" / "templates_infra"
+SHIPPED_SCHEMA2 = ("vmware_esxi_host", "vmware_vcenter")  # [infra-S1] S1-06, in registry order
 
 
 def _q(**fields: Any) -> dict[str, Any]:
@@ -789,13 +790,17 @@ def test_registry_keeps_service_templates_apart(tmp_path: Path) -> None:
     builtin_only = registry.build(registry.BUILTIN_DIR, None)
     reg = registry.build(registry.BUILTIN_DIR, tmp_path)
     assert "qa_appliance" in reg.service_by_id
-    assert [t["id"] for t in reg.service_templates] == ["qa_appliance"]
+    assert [t["id"] for t in reg.service_templates] == [
+        "qa_appliance",
+        *SHIPPED_SCHEMA2,
+    ]
     assert "qa_appliance" not in reg.by_id
     assert [t["id"] for t in reg.templates] == [t["id"] for t in builtin_only.templates]
     t = reg.service_by_id["qa_appliance"]
     assert (t["source"], t["file"], t["overrides_builtin"]) == ("user", "qa_appliance.yaml", False)
     assert reg.user_count == 1 and not reg.errors
-    assert builtin_only.service_templates == []  # no shipped schema-2 template in F0
+    # [infra-S1] the first shipped schema-2 templates (S1-06)
+    assert [t["id"] for t in builtin_only.service_templates] == list(SHIPPED_SCHEMA2)
 
 
 def test_registry_reports_broken_schema2(tmp_path: Path) -> None:
@@ -810,7 +815,7 @@ def test_registry_reports_broken_schema2(tmp_path: Path) -> None:
             "message": "invalid version range: ~2",
         }
     ]
-    assert reg.service_templates == []
+    assert [t["id"] for t in reg.service_templates] == list(SHIPPED_SCHEMA2)
 
 
 def test_registry_user_sql_switch(tmp_path: Path, fake_kinds: None) -> None:

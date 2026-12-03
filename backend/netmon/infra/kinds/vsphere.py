@@ -448,9 +448,13 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         )
         return result("ok", rows=rows, truncated=truncated)
     if mode == "perf":
+        interval = str(f.get("interval") or "realtime")
+        if interval not in session.perf_values and not session.perf_error:
+            # run alone (the bind preview runs queries one by one, without `prepare_job`)
+            await session.prepare_job([q], ctx)
         if session.perf_error:
             return result("error", message=session.perf_error)
-        values = session.perf_values.get(str(f.get("interval") or "realtime"))
+        values = session.perf_values.get(interval)
         if values is None:
             return result("error", message="performance values were not read for this job")
         wsdl = str(f["entity_type"])

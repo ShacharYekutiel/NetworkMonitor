@@ -136,9 +136,12 @@ def snapshot() -> dict[str, Any]:
     """Everything the golden fixture pins, computed with the current loader (JSON-normalised)."""
     builtin, errors = library.load_dir(LIB, "builtin")
     assert errors == [], errors
+    # [infra-S1] schema-1 only: the shipped schema-2 templates (library/vmware) have their own
+    # tests; the registry keeps them apart (`service_templates`)
+    builtin = [t for t in builtin if t.get("schema") != 2]
     with tempfile.TemporaryDirectory() as tmp:
         user_root = Path(tmp) / "templates"
-        shutil.copytree(LIB, user_root)
+        shutil.copytree(LIB, user_root, ignore=shutil.ignore_patterns("vmware"))  # schema-1
         reg = registry.build(LIB, user_root)
     user = {
         "templates": reg.templates,
@@ -191,7 +194,8 @@ def test_schema1_constants_unchanged(golden: dict[str, Any], current: dict[str, 
 
 def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
     files = {rel for rel, _ in library.template_files(LIB)}
-    assert {t["file"] for t in golden["builtin"]} == files
+    schema2_files = {"vmware/vmware_vcenter.yaml", "vmware/vmware_esxi_host.yaml"}  # [infra-S1]
+    assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])
 
 
