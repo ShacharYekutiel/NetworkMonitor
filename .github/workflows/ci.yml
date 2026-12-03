@@ -7,8 +7,9 @@ name: CI
 #   already covered by the push run of its head commit: check runs attach to the commit SHA and the main
 #   ruleset's required checks (backend (timescaledb), backend (postgres), frontend, docker, scripts;
 #   app GitHub Actions, any event) are satisfied by them. Such a pull request still starts this workflow
-#   (no trigger filter exists for forks) but every job is skipped and named "... (same-repo PR, see the
-#   push run)", so a skipped run can never stand in for a required check of the push run.
+#   (no trigger filter exists for forks), but every job is skipped. GitHub does not evaluate the name of a
+#   skipped job (it shows the expression text), so the skipped jobs never carry a required check's name and
+#   cannot stand in for a failed required check of the push run (the name expressions below make sure of it).
 # No path filters: these jobs are required status checks, and a required check that never runs on the
 # head commit (a docs-only push) blocks the merge.
 on:

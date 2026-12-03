@@ -121,8 +121,8 @@ Locally run only the targeted tests of what you changed (one pytest file or `-k`
 
 | Workflow | Runs on | Wall time | Artifacts |
 |---|---|---|---|
-| `ci.yml` "CI": `backend (timescaledb)`, `backend (postgres)` (ruff + pytest), `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | ~25-30 min (the `docker` and backend jobs are the longest) | `frontend-dist` (7 days) |
-| `e2e.yml` "E2E": network Playwright suite in 6 shards (below) | same as CI, except pushes that change only `docs/**` or top-level `*.md` | ~20 min | `e2e-spa` (1 day); `e2e-network-shard-N` on failure (5 days) |
+| `ci.yml` "CI": `backend (timescaledb)`, `backend (postgres)` (ruff + pytest), `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | ~19-25 min (`backend (timescaledb)` ~19-25 min, `backend (postgres)` ~15, `docker` ~6, `frontend` ~2, `scripts` <1) | `frontend-dist` (7 days) |
+| `e2e.yml` "E2E": network Playwright suite in 6 shards (below) | same as CI, except pushes that change only `docs/**` or top-level `*.md` | ~20 min (SPA build <1 min, shards 9-19 min; shard 5 is the longest) | `e2e-spa` (1 day); `e2e-network-shard-N` on failure (5 days) |
 | `production.yml` "Production config": `validate` and the db-image jobs | every pull request (all, incl. same-repo: `validate` is required); pushes to `main` touching `deploy/production/**` | ~2 min | none |
 | `image.yml` "Image": publishes `ghcr.io/...:<branch>`, `:sha-*` (no tests) | pushes to `main`, `phase*`, `release-*` | ~3 min | GHCR image |
 | `release.yml` "Release" | `v*` tags | | GitHub release, GHCR image, deploy PR |
@@ -136,8 +136,9 @@ Locally run only the targeted tests of what you changed (one pytest file or `-k`
   commit carries the checks (check runs attach to the commit SHA) and satisfies the `main` ruleset's required
   checks (`backend (timescaledb)`, `backend (postgres)`, `frontend`, `docker`, `scripts` from ci.yml and
   `validate` from production.yml, bound to the GitHub Actions app, not to an event). The `pull_request` event still
-  starts the workflow, but its jobs are skipped and get the name `... (same-repo PR, see the push run)`, so a
-  skipped run never stands in for a failed required check. Pull requests from forks run CI/E2E normally.
+  starts the workflow, but its jobs are skipped (a "CI"/"E2E" run with conclusion `skipped` on the PR). GitHub
+  does not evaluate the name of a skipped job (it shows the name expression as text), so a skipped job never
+  carries a required check's name and never stands in for a failed required check of the push run. Pull requests from forks run CI/E2E normally.
 - Concurrency: one run per workflow and branch; a newer push cancels the older run of the same branch. Runs on
   `main` are never cancelled (each has its own group).
 - ci.yml has no path filter on purpose: its jobs are required checks, and a required check that does not run
