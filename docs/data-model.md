@@ -7086,7 +7086,8 @@ filled every socket's queue (1 000 frames) and the hub dropped every WebSocket o
   edition AND platform) is used; stored in `variant_choice`. No match → that query is skipped with the reason "not
   supported on <version>"; its sensors read `unknown` with that text (never deleted).
 - **`version_status`:** `supported` when the detected version is within `supported_versions` (each entry a range
-  like `">=16.0,<17.0"`); `best_effort` when below every supported range (or below `best_effort_below`); `newer` when
+  like `">=16.0,<17.0"`) **and, for an entry with support phases, today is not past its support end** (S1 decision 6:
+  § [infra-S1] Support phases — the status then changes by date alone, recomputed daily); `best_effort` when below every supported range (or below `best_effort_below`); `newer` when
   above every range (then the newest variant whose lower bound matches is used and only the queries that fail are
   marked "not supported on this version yet"); `unknown` when the probe failed or the template has no probe. The
   binding never fails as a whole because of the version.
@@ -7115,8 +7116,9 @@ The only loader change on the shared path: the schema check accepts `1` or `2`; 
 | `requires` | map | yes | `{"source": <source>, "feature": <infra feature>}` — `unknown source: X`; `the requires.feature X is not an infrastructure feature` (allowed: `infra_servers`, `infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications`) |
 | `applies_to` | map | no | `{"infra_kind": [kinds]}` — `invalid value: unknown infra kind X` |
 | `coverage_date` | string | yes when `supported_versions` is set | `YYYY-MM-DD` — `invalid value: must be a date YYYY-MM-DD` |
-| `supported_versions` | list of strings | no | each a version range (`>=16.0,<17.0`; operators `>=`, `>`, `<`, `<=`, `==`; comma = AND) — `invalid version range: X` |
+| `supported_versions` | list | no | each a version range string (`>=16.0,<17.0`; operators `>=`, `>`, `<`, `<=`, `==`; comma = AND) — `invalid version range: X` — **or** (S1 decision 6) a map `{range, phases}` with support-end dates: § [infra-S1] Support phases |
 | `best_effort_below` | string \| null | no | a version — `invalid version: X` |
+| `coverage_note` | l10n \| null | no | ≤ 300; where the support dates come from (§ [infra-S1] Support phases) |
 | `version_probe` | map | no | `{"query": <query id>, "field": <field>, "parse": "dotted"\|"semver"\|{"regex": RE2 with one group}, "edition_field": str?, "platform_field": str?}` — `version_probe.query must be a query of this template`; `invalid regex: …` |
 | `instance_param` | string \| null | no | the key of a `params` entry of type `string` whose value distinguishes several bindings on one device — `unknown param: X` |
 | `priority_class` | string | no | `availability` (default) \| `performance` \| `capacity` \| `inventory` \| `certificate` — for interval stretching |
@@ -7800,6 +7802,69 @@ memory), which are **excluded by default** through an editable exclude list on t
   `status = yellow` and not excluded (`warning_max: 0`); its status text names the alarms. The `alarms` view lists all
   rows with the `excluded` column.
 
+## [infra-S1] Support phases and support-end dates in template metadata (S1 decision 6, owner, 2026-12-03)
+
+**Decision (owner, 2026-12-03, S1 decision 6), as recorded:** vCenter / ESXi **7.0 is vendor-supported until the end
+of VMware's technical guidance, 2027-04-02** — the owner counts technical guidance / extended vendor support as vendor
+support for product rule (b) "all versions in vendor support". After that date 7.0 becomes best effort
+**automatically, with no code change**; 6.7 and older stay best effort. Dates stay **unverified at the vendor** until
+F0-14. The mechanism is general: every schema-2 template (and schema-1 templates once they gain `version_probe`,
+design § 10.3) uses it.
+
+**File format (schema 2, additive; F0 loader).** A `supported_versions` item is either the F0 string (a range, no end
+date: supported until the template is revised — unchanged meaning) **or** a map:
+
+```yaml
+supported_versions:
+  - range: ">=7.0,<8.0"
+    phases:                                   # the vendor's support phases for this range, in time order
+      - {phase: general, ends: 2025-10-02}
+      - {phase: technical_guidance, ends: 2027-04-02}
+  - range: ">=8.0,<9.0"
+    phases: [{phase: general, ends: 2027-10-11}]
+  - range: ">=9.0,<9.2"
+    phases: [{phase: general, ends: 2027-09-17}]      # 9.0; a 9.1 range carries its own dates
+best_effort_below: "7.0"
+```
+
+- `range`: an F0 version range (`invalid version range: X`). `phases`: 1–6 items, each `{phase, ends}`; `phase` ∈
+  `general`, `mainstream`, `extended`, `technical_guidance`, `limited`, `self_service`, `paid_esu` (`unknown support
+  phase: X`); `ends` a date `YYYY-MM-DD` (the vendor's last day of that phase) or `null` = no announced end (Modern
+  Lifecycle; only the last phase may be open — `only the last phase may have no end date`); dates strictly ascending
+  (`support phases must end in time order`); a map entry needs `coverage_date` (as today). Unknown keys → `unknown key`.
+- **Which phases count as vendor support** (code constant `netmon.infra.bindings.version.COUNTED_PHASES`): `general`,
+  `mainstream`, `extended`, `technical_guidance`, `limited` — per S1 decision 6. **Not counted:** `paid_esu` (paid
+  extended security updates) and `self_service` (documentation / knowledge base only, no vendor engineer) — **both
+  are architect's readings pending the owner** (lead's list, 2026-12-03); counting them later is a one-line change of
+  the constant, no file change. `support_ends` (derived) = the `ends` of the last **counted** phase (null = open).
+- Shipped files: every range of a shipped template **should** carry phases when the vendor publishes dates (the
+  `test_template_coverage.py` warning of IT.3.13 also lists ranges without phases).
+
+**`version_status`** (F0 § Version detection, extended; pure `version_status(meta, version, today)`): `today` = the
+current date in the installation's `timezone` setting.
+- version in a range whose `support_ends` is null or `today ≤ support_ends` → `supported`;
+- version in a range whose `support_ends < today` → `best_effort` ("out of vendor support since <support_ends>");
+- otherwise the F0 rules (below every range or `best_effort_below` → `best_effort`; gap → `best_effort`; above every
+  range → `newer`; no version → `unknown`).
+- **Stored value kept current without a probe:** besides the probe (bind, daily, on failure), a **daily support pass**
+  (00:05 in the installation's time zone, and at start-up) recomputes `version_status` of every binding from its
+  snapshot and `detected_version` — no remote call; a change writes one `infra_binding_version` event (English, stored
+  column): "vCenter 7.0.3 on VC1 is now out of vendor support (technical guidance ended 2027-04-02) — best effort".
+  A support status change never changes variants or sensors (only the label and the event).
+- The API computes the support facts at read time (api.md `Binding.support`), so a page opened at 00:01 is already
+  right.
+
+**What the UI shows.** Next to the detected version: "vendor-supported — general support until 2027-10-11" /
+"vendor-supported — technical guidance until 2027-04-02" (the current counted phase and its end), "out of vendor
+support since 2027-04-02 — best effort", "newer than this template — partial"; when `days_left ≤
+infra_support_end_notice_days` (setting, default **90**, range 0–730, reason: "time to plan an upgrade before a
+version leaves vendor support"; 0 = no notice) a notice "vendor support ends in N days". The Templates page lists per
+range its phases with dates and marks "dates unverified at the vendor" while the template's `coverage_note` says so.
+
+**Template header key `coverage_note`** (optional l10n ≤ 300, additive): free text about the source of the dates
+(e.g. "Dates from a secondary source; not yet checked at the vendor") — shown on the Templates page and in the
+binding's support tooltip.
+
 ## [infra-S1] Settings keys (`GET/PUT /api/settings`, admin; registered as F0 IT-X6)
 
 | Key | Default (range) | Where | Reason / meaning |
@@ -7819,6 +7884,7 @@ memory), which are **excluded by default** through an editable exclude list on t
 | `infra_vm_autopromote_cap` | 200 (0–100 000) | Limits | "a mistaken rule must not create thousands of devices" (D17) |
 | `infra_inventory_removed_retention_days` | 30 (1–3650) | Limits | how long an object deleted in vCenter stays visible as "no longer exists" |
 | `infra_object_change_debounce_s` | 60 (0–3600) | Limits | a change of an inventory object is recorded as an event only when it lasts this long |
+| `infra_support_end_notice_days` | 90 (0–730) | Limits | time to plan an upgrade before a version leaves vendor support; 0 = no notice (S1 decision 6) |
 | `infra_object_picker_max` | 50 (10–1000) | Limits | rows a host / cluster picker returns per keystroke (typeahead); typing narrows the list, a long list would only slow the screen (reading S1-F1) |
 | `infra_maintenance_follow_horizon_s` | 3600 (600–86 400) | Limits | a host-maintenance window ends on its own this long after NetworkMonitor last heard from vCenter |
 

@@ -5441,6 +5441,10 @@ type ServiceTemplateListItem = {                   // GET /api/device-templates,
                                                      //   with a marker); user: any other user-directory / imported file
   requires: { source: string; feature: string }; applies_to: { infra_kind: InfraKind[] } | null;
   coverage_date: string | null; supported_versions: string[]; best_effort_below: string | null;
+  // [infra-S1] S1 decision 6, additive: supported_versions stays the list of range strings; the phases are here
+  support_phases: { range: string; phases: { phase: string; ends: string | null; counted: boolean }[];
+                    support_ends: string | null }[];          // [] when the template has none
+  coverage_note: L10n | null;
   counts: { params: number; queries: number; sensors: number; instance_sets: number; rollups: number;
             views: number; dashboards: number };
   safety: SafetySummary; bound_count: number; upgrade_available_count: number };
@@ -5770,7 +5774,7 @@ sent on sockets.
 | `ConnectionProfile.kind` / `CredentialKind` | gains `"vsphere"` (a new value) |
 | `QueryKindInfo` (`GET /api/infra/kinds`) | the `vsphere` entry; `installed: false` when the `pyvmomi` package cannot be imported (the source then reports "collector not installed", architecture § IT.6.1) |
 | `BindingPreview` | `vsphere: VspherePreview \| null` — present (non-null) for `vmware_vcenter` and standalone `vmware_esxi_host`; always present as `null` for other schema-2 templates (a new key of an infra type: always-present convention) |
-| `Binding` | `via_binding_id: number \| null`, `object_ref: string \| null` (always present, infra type) |
+| `Binding` | `via_binding_id: number \| null`, `object_ref: string \| null` (always present, infra type). **S1 decision 6:** `support: {range: string; phase: string \| null; phase_ends: string \| null; support_ends: string \| null; ended: boolean; days_left: number \| null; notice: boolean} \| null` — computed at read time from the snapshot's support phases, `detected_version` and today's date in the installation time zone (`null` without a detected version or without phases for its range); `version_status` in the answer is computed the same way (equal to the stored value after the daily support pass). `BindingPreview` and `BindingListItem` carry the same `support` |
 | `ViewPage` | rows of an **object view** (`views[].objects`, architecture § IT.6.5) have `instance_id` = the `infra_objects.id`, `present` = `deleted_at IS NULL`; same shape otherwise |
 
 ### [infra-S1] Types

@@ -77,6 +77,12 @@ path beyond one server) and § 5.6 (server-side WebSocket subscription).
 **(b) "All versions that are under vendor support" ("never a specific version").** For every shipped template:
 - it covers **every product version the vendor currently supports** (mainstream and extended support), detected
   automatically, with per-version query variants (§ 4.3.1);
+- **what counts as vendor support (owner, 2026-12-03, S1 decision 6):** every phase in which the vendor still
+  supports the version — general / mainstream, extended, technical guidance, limited support — counts, not only
+  general support. Paid extended security updates (ESU) and self-service-only phases are **not** counted for now:
+  that is the architect's reading, open for the owner (data-model § [infra-S1] Support phases). Each template records
+  the support phases of every version range with their end dates, so a version leaves "supported" on its date with no
+  code change;
 - versions **past vendor support keep working best-effort** and are marked "out of vendor support — best effort";
   they are never blocked;
 - a version **newer than the template knows** reads what it can with the newest variant, marks the rest "not
@@ -267,8 +273,9 @@ WinRM details:
   start with such an account until an admin explicitly accepts the risk for that vCenter ("I accept the risk"),
   which is audited and leaves a permanent warning mark on the vCenter device; the acceptance can be withdrawn. Where
   the privileges cannot be read reliably on a version, the behaviour there is warning-only, and the owner is told.
-- Versions: see § 4.7.1 (**[2.1]** vSphere 8.0 and 9.x supported, 7.0 past end of general support; secondary source,
-  vendor page not reachable); 6.7 and older best effort.
+- Versions: see § 4.7.1 (vSphere 8.0 and 9.x supported; **7.0 supported until the end of technical guidance,
+  2027-04-02 — S1 decision 6 (owner, 2026-12-03)**, then best effort automatically; secondary source, vendor page not
+  reachable); 6.7 and older best effort.
   ESXi free editions restrict the API; reading may be refused depending on the licence — the test says so.
 
 **Microsoft Hyper-V and failover clusters**
@@ -881,8 +888,9 @@ queries:
   `infra_binding_version` event ("SQL Server on DB1 is now 16.0.4135; 3 queries switched variant"). Sensors keep their
   keys, so history continues; a channel that no variant can feed any more stays and shows "not supported on this
   version" (never deleted).
-- Template header keys `supported_versions` (the vendor-supported list as of `coverage_date`) and
-  `best_effort_below`; the binding shows "vendor-supported", "out of vendor support — best effort" or "newer than
+- Template header keys `supported_versions` (the vendor-supported list as of `coverage_date`; **since S1 decision 6
+  each range may carry its support phases with end dates**, so the status changes by date — data-model § [infra-S1]
+  Support phases) and `best_effort_below`; the binding shows "vendor-supported", "out of vendor support — best effort" or "newer than
   this template — partial" next to the detected version. A newer version uses the newest matching variant and only
   the queries that fail are marked; the binding never fails as a whole.
 - `when` takes version ranges (`>=`, `<`, `,` for AND) and optional `edition` / `platform` facts that the probe also
@@ -1119,8 +1127,15 @@ could **not** be read. The secondary source endoflife.date (entries citing Broad
 gives: vSphere/ESXi **9.1** released 2026-05-12, end of general support 2028-08-12; **9.0** 2025-06-17 → 2027-09-17;
 **8.0** 2022-10-11 → 2027-10-11; **7.0** end of general support **2025-10-02** (technical guidance until 2027-04-02);
 6.7 ended 2022-10-15. Until checked at the vendor (task F0-14, architecture § IT.4.3) the template treats 8.0, 9.0
-and 9.1 as vendor-supported and 7.0 as best effort with its own variants (still widely deployed); 6.7 best effort.
-8-only and 9-only properties are always behind a variant. Status **unverified at the vendor**.
+and 9.1 as vendor-supported; **7.0 as vendor-supported until 2027-04-02** (S1 decision 6, below), then best effort;
+6.7 best effort. 8-only and 9-only properties are always behind a variant. Status **unverified at the vendor**.
+
+**Support until the end of technical guidance — decision (owner, 2026-12-03, S1 decision 6):** vCenter / ESXi 7.0
+is **vendor-supported until the end of VMware's technical guidance, 2027-04-02**; the owner counts technical guidance
+/ extended vendor support as vendor support for rule (b). The template records the end-of-support date per version
+range in its metadata, so after 2027-04-02 7.0 becomes best effort automatically, with no code change; 6.7 and older
+stay best effort. The dates stay **unverified at the vendor** until F0-14. Mechanism: data-model § [infra-S1] Support
+phases (architecture § IT.6.8).
 
 **vCenter's own alarms — decision (owner, 2026-12-03, S1 decision 5):** triggered vCenter alarms feed one rollup
 sensor on the vCenter service device that **alerts**, except alarms that duplicate our own sensors (datastore usage,
@@ -1138,7 +1153,10 @@ version-support page (`mysupport.netapp.com/site/info/version-support`) is a scr
 not be read; the secondary source endoflife.date (read 2026-12-02) lists end dates 9.12.1 → 2026-02-28,
 9.13.1 → 2026-06-30, 9.14.1 → 2027-01-31, 9.15.1 → 2027-07-31, 9.16.1 → 2028-02-26, 9.17.1 → 2028-09-30,
 9.18.1 → 2029-01-31, 9.19.1 → 2029-07-31 — which support stage "end" means there (end of limited support, or of
-self-service support) is not stated. So, provisionally, **9.14.1 onward** are treated as supported and older 9.x
+self-service support) is not stated. **After S1 decision 6:** limited support counts as vendor support, self-service
+(documentation only) is the architect's reading "not counted", open for the owner; if these dates are the end of
+limited support nothing changes below, if they are the end of self-service support the limited-support ends (earlier)
+apply and more releases are best effort — F0-14 settles it. So, provisionally, **9.14.1 onward** are treated as supported and older 9.x
 REST releases as best effort; **unverified at the vendor** (task F0-14, architecture § IT.4.3). Variants where endpoints or
 fields were added (version probe `GET /api/cluster` → `version`); older REST-capable releases (9.6 onward) best
 effort; pre-9.6 cannot be read by REST and is not covered. Predefined cluster roles include
@@ -1157,7 +1175,9 @@ classes are listed in § 2.2. **Versions (rule b, as of 2026-12-02; [2.1] verifi
 **2027-01-12** (paid ESU years follow until 2030-01); 2019 extended support ends **2029-01-09**; 2022 mainstream ended
 **2026-10-13**, extended ends **2031-10-14**; 2025 mainstream ends **2029-11-13**, extended **2034-11-14**. 2012 R2 and
 older best effort. (The pages give end times in UTC, e.g. "1/13/2027 6:59:59 AM"; the dates here are the last day of
-support in US time.) The template's `coverage_date` review must move 2016 to best effort after 2027-01-12.
+support in US time.) With support phases (S1 decision 6) 2016 leaves "supported" by itself after 2027-01-12
+(mainstream / extended are both counted, as before); its paid ESU years are not counted unless the owner decides
+otherwise (open, data-model § [infra-S1] Support phases).
 
 #### 4.7.4 Windows Server Failover Clustering
 
@@ -1178,7 +1198,8 @@ General support, never a specific version (rule b). TDS with `python-tds` (pytds
 2017 (extended support until **2027-10-12**), 2019 (mainstream ended 2025-02-28, extended until **2030-01-08**), 2022
 (mainstream until 2028-01-11, extended until **2033-01-11**), 2025 (released **2025-11-18**, mainstream until
 2031-01-06, extended until **2036-01-06**); **2016** reached the end of extended support on **2026-07-14** (paid
-Extended Security Updates run until 2029-07-17; ESU is not counted as vendor support for rule (b)) and is
+Extended Security Updates run until 2029-07-17; ESU is not counted as vendor support for rule (b) — **re-flagged after
+S1 decision 6** as open for the owner: technical guidance counts, paid ESU is the architect's reading "not counted") and is
 best-effort-marked but keeps its variants; 2012 / 2014 best effort. its major version number 17 is recollection (**unverified**). The version probe is
 `SERVERPROPERTY('ProductVersion')`, `'Edition'`, `'EngineEdition'`, `'IsClustered'`, `'IsHadrEnabled'`,
 `'InstanceName'`.
@@ -2211,7 +2232,7 @@ where a slice is tried on real equipment before it is declared done.
 
 | Equipment (owner, 2026-12) | Version | Slice | What is verified there | Notes |
 |---|---|---|---|---|
-| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is past end of general support since 2025-10-02 (§ 4.7.1; secondary source), so the only real test target is a best-effort version; 8.x / 9.x are covered by vcsim only |
+| VMware vCenter | 7.0.3 | S1 | Read-only role at the chosen scope, inventory, perf, snapshots, HA/DRS, maintenance follow | 7.0 is past end of general support since 2025-10-02 but **vendor-supported until the end of technical guidance, 2027-04-02** (S1 decision 6, owner 2026-12-03; secondary source), so the real test target is a supported version until then; 8.x / 9.x are covered by vcsim only |
 | NetApp ONTAP | 9.12 | S2 | `readonly` role over REST, aggregates / volumes / SnapMirror / EMS | REST available on 9.12; ZAPI not used. **[2.1]** 9.12.1 may already be past NetApp's limited support (secondary source: 2026-02-28; § 4.7.2), i.e. this test target too may be a best-effort version |
 | Windows servers | not yet known | S3 | GPO + read ACEs, each WMI class as non-admin, Kerberos | versions unknown; affects only the "verified" marks |
 | Windows Server Failover Clustering | not yet known | S4 | `root\MSCluster` with `Grant-ClusterAccess -ReadOnly` + namespace ACE, as non-admin | confirms the unverified rights claim of § 4.7.4 |
@@ -2258,7 +2279,7 @@ code.
 | **[2.1]** SQL Server lifecycle: 2016 extended end 2026-07-14 (paid ESU to 2029-07-17); 2017 extended end 2027-10-12; 2019 mainstream end 2025-02-28, extended end 2030-01-08; 2022 mainstream end 2028-01-11, extended end 2033-01-11; 2025 start 2025-11-18, mainstream end 2031-01-06, extended end 2036-01-06 | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/lifecycle/products/sql-server-2016` … `sql-server-2025` |
 | **[2.1]** Exchange Server lifecycle: 2016 and 2019 extended end 2025-10-14; Subscription Edition in support since 2025-07-01 (Modern Lifecycle, no fixed end) | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/exchange-server-2016`, `…-2019`, `…/exchange-server-subscription-edition` |
 | **[2.1]** SharePoint Server lifecycle: 2016 and 2019 extended end 2026-07-14; Subscription Edition in support since 2021-11-02 | **verified** 2026-12-02 | Microsoft Lifecycle pages `…/sharepoint-server-2016`, `…-2019`, `…/sharepoint-server-subscription-edition` |
-| **[2.1]** vSphere lifecycle: 7.0 end of general support 2025-10-02 (technical guidance to 2027-04-02); 8.0 to 2027-10-11; 9.0 to 2027-09-17; 9.1 (released 2026-05-12) to 2028-08-12 | **unverified at the vendor** (Broadcom lifecycle page answered HTTP 403); secondary source only | endoflife.date `api/vcenter.json`, `api/esxi.json` (read 2026-12-02); vendor check is F0 task F0-14 |
+| **[2.1]** vSphere lifecycle: 7.0 end of general support 2025-10-02 (technical guidance to 2027-04-02 — **counted as vendor support, S1 decision 6, 2026-12-03**); 8.0 general to 2027-10-11 (technical-guidance end not known); 9.0 to 2027-09-17; 9.1 (released 2026-05-12) to 2028-08-12 | **unverified at the vendor** (Broadcom lifecycle page answered HTTP 403); secondary source only | endoflife.date `api/vcenter.json`, `api/esxi.json` (read 2026-12-02); vendor check is F0 task F0-14 |
 | **[2.1]** ONTAP release support windows (9.12.1 → 2026-02-28 … 9.19.1 → 2029-07-31; meaning of the end date not stated) | **unverified at the vendor** (NetApp support page is script-rendered, not readable); secondary source only | endoflife.date `api/netapp-ontap.json` (read 2026-12-02); vendor check is F0 task F0-14 |
 | Design target "≈ 20 000 sensors / ≈ 250 rows/s on one 8-vCPU server" | estimate, not measured | F0 load harness |
 | Library licences (pyVmomi Apache-2.0, pypsrp / pyspnego MIT, python-tds MIT, …) | unverified in this round (recollection, revision 1) | checked when pinned; list in architecture § IT.5 |
