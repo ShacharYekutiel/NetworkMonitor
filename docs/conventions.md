@@ -114,6 +114,35 @@ npm run lint && npm test -- --run && npm run build      # build → frontend/dis
 - `tests/integration`: pytest against a running instance (`BASE_URL`, `DATABASE_URL`).
 - `tests/sim`: snmpsim recordings (`.snmprec`) and helper targets (HTTP, TCP, DNS).
 
+### E2E in CI
+- Workflow `.github/workflows/e2e.yml` ("E2E"; triggers as CI: pull requests, pushes to `main`,
+  `workflow_dispatch`). It runs every numbered spec of `tests/e2e/specs` (the network line; the
+  infrastructure line's `i*` specs have their own job) in 6 parallel shards, ~20 minutes wall time instead of
+  ~90 minutes in one local run. Not a required check.
+- Job `e2e-spa` checks the shard plan and builds the SPA once (artifact `e2e-spa`). Each shard job
+  `e2e network (shard N/6)` gets that SPA in `backend/netmon/static` and runs one `tests/e2e/run.sh` process
+  (`SKIP_BUILD=1`, `--trace off`) on its own `ubuntu-latest` runner: TimescaleDB service
+  (`timescale/timescaledb:latest-pg16`, `PG_ADMIN_URL`), Python 3.14 with `.[dev,kerberos]`, the MIT krb5
+  packages (so the KDC simulator and spec 56 run), Node 26, Playwright Chromium. The runner user is not
+  root, so the job lowers `net.ipv4.ip_unprivileged_port_start` to 0 (the discovery lab binds 22, 80, 443, …
+  on 127.0.0.x), opens `ping_group_range`, stops the runner's sshd (port 22) and puts an `iptables`
+  wrapper (`sudo -n iptables`) first on `PATH` for the 1.8.0 grouping specs. The same setup as the
+  infrastructure line's `e2e-infra` job.
+- The shard plan is `.github/scripts/e2e-shards.sh`: contiguous ranges of spec numbers (01-22, 23-50,
+  51-70, 71-100, 101-105, 106-), not Playwright's `--shard`, because the specs of one process share a backend
+  and some depend on earlier ones (23-34 must run together) and because the durations per file differ
+  widely. A new spec lands in the shard whose range holds its number; `e2e-shards.sh check` (first step of
+  the workflow) fails when a spec is in no shard or in two. Move a boundary when a shard grows past ~17
+  minutes of Playwright time.
+- On failure a shard uploads `tests/e2e/test-results` (Playwright HTML report, failure screenshots, the
+  backend and simulator logs in `logs/`; not the owner screenshots) as artifact `e2e-network-shard-N`.
+- Reproduce one shard locally (same files, same order, fresh database):
+  ```bash
+  tests/e2e/run.sh $(.github/scripts/e2e-shards.sh list 3) --trace off
+  ```
+  `.github/scripts/e2e-shards.sh list N` prints the files of shard N. As root locally no sysctl or iptables
+  wrapper is needed; only one lab can run per machine (fixed 127.0.0.x addresses).
+
 ## Phase 2a notes
 - Backend: keep `netmon.discovery.targets`, `netmon.discovery.classify` and `netmon.templates.builtin` pure
   (no I/O) so they are unit-tested exhaustively (every classification rule and every target form has a test).
