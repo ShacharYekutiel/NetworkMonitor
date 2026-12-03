@@ -4650,7 +4650,7 @@
     "subline": "{{sensors}} ב-{{devices}}",
     "restOk": "הכול אחר תקין",
     "problemsShown": "מוצגים {{shown}} מתוך {{total}}",
-    "problemsMore": "השאר מופיעים בעץ ההתקנים ובדף האירועים.",
+    "problemsMore": "השאר מופיעים <tree>בעץ ההתקנים</tree> ו<events>בדף האירועים</events>.",
     "site": "אתר",
     "allSites": "כל האתרים",
     "network": "הרשת",
