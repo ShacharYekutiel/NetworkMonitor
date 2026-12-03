@@ -69,6 +69,22 @@ async def send_email(
         )
     except (aiosmtplib.SMTPException, OSError, TimeoutError) as exc:
         sock.close()
-        raise SmtpError(str(exc) or type(exc).__name__) from exc
+        raise SmtpError(_describe_failure(exc, port, security)) from exc
     note_transport("250")  # [notif-log] the server accepted the message (2xx after DATA)
     return str(msg["Message-ID"])
+
+
+def _describe_failure(exc: BaseException, port: int, security: str) -> str:
+    """[1.8.1] The socket is connected before aiosmtplib sees it (egress filter), so its
+    messages say "port None"; name the real port, and explain a TLS mode mismatch."""
+    text = (str(exc) or type(exc).__name__).replace("port None", f"port {port}")
+    if "WRONG_VERSION_NUMBER" in text or "wrong version number" in text:
+        if security == "ssl":
+            hint = (
+                "the server does not speak SSL/TLS on this port; use STARTTLS or None "
+                "for ports 25/587, or SSL/TLS with port 465"
+            )
+        else:
+            hint = "unexpected TLS mode on this port; check the security setting"
+        text = f"{text} ({hint})"
+    return text

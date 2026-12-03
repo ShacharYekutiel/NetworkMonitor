@@ -234,3 +234,16 @@ async def test_startup_report_names_blocked_integrations(
         await session.commit()
     found = await security_svc.warn_blocked_targets(rt)
     assert "SMTP server" in found and "SIEM target 'loop'" in found
+
+
+def test_smtp_failure_names_the_real_port_and_tls_mismatch():
+    from netmon.alerts.email import _describe_failure
+
+    exc = OSError(
+        "Error connecting to mail.example.net on port None: "
+        "[SSL: WRONG_VERSION_NUMBER] wrong version number"
+    )
+    text = _describe_failure(exc, 25, "ssl")
+    assert "port None" not in text and "port 25" in text
+    assert "465" in text and "STARTTLS" in text
+    assert _describe_failure(OSError("timed out"), 587, "starttls") == "timed out"
