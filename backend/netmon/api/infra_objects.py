@@ -20,7 +20,6 @@ from netmon.infra.bindings import service as svc
 from netmon.infra.inventory.sources import require_vsphere
 from netmon.infra.views import objects as ob
 from netmon.models.infra import TemplateBinding
-from netmon.models.infra_vmware import InfraVsphereSource
 
 router = APIRouter(dependencies=[Depends(vsphere_gate)])  # 409 before any 422
 
@@ -30,13 +29,16 @@ def _not_vsphere() -> ApiError:
 
 
 async def _scope(session: Any, binding_id: int | None, source_device_id: int | None) -> list[int]:
-    stmt = select(InfraVsphereSource.binding_id)
+    """The vCenter / standalone ESXi bindings in scope — by the binding itself, not its source
+    row: a source with no inventory yet answers an empty (stale) page, never 422 (QA defect)."""
+    from netmon.infra.inventory.sources import VSPHERE_TEMPLATES
+
+    B = TemplateBinding  # noqa: N806
+    stmt = select(B.id).where(B.template_id.in_(VSPHERE_TEMPLATES), B.via_binding_id.is_(None))
     if binding_id is not None:
-        stmt = stmt.where(InfraVsphereSource.binding_id == binding_id)
+        stmt = stmt.where(B.id == binding_id)
     if source_device_id is not None:
-        stmt = stmt.join(
-            TemplateBinding, TemplateBinding.id == InfraVsphereSource.binding_id
-        ).where(TemplateBinding.device_id == source_device_id)
+        stmt = stmt.where(B.device_id == source_device_id)
     ids = [int(r) for r in (await session.execute(stmt)).scalars()]
     if binding_id is not None and not ids:
         raise _not_vsphere()

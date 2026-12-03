@@ -247,6 +247,33 @@ async def test_feature_off_and_validation(rt: Runtime, admin: httpx.AsyncClient)
         rt.features.values.pop("infra_virtualization", None)
 
 
+async def test_source_without_inventory_is_an_empty_stale_page(
+    rt: Runtime, virt: httpx.AsyncClient
+) -> None:
+    """QA defect: a vSphere binding before its first collection (no `infra_vsphere_sources`
+    row, no objects) answers an empty, stale page — not 422 not_vsphere_binding."""
+    d = await make_device(virt, name="vc-new")
+    async with rt.sessionmaker() as s:
+        bid = (
+            await s.execute(
+                text(
+                    "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                    "template_source, resolved, resolved_digest) VALUES (:d, 'vmware_vcenter', "
+                    "1, 'builtin', '{}', repeat('a', 64)) RETURNING id"
+                ),
+                {"d": d["id"]},
+            )
+        ).scalar_one()
+        await s.commit()
+    for params in ({"binding_id": bid}, {"source_device_id": d["id"]}):
+        r = await virt.get("/api/infra/objects", params={**params, "facets": "true"})
+        assert r.status_code == 200, r.text
+        page = r.json()
+        assert page["items"] == [] and page["total"] == 0 and page["stale"] is True, page
+    r = await virt.get("/api/infra/objects", params={"type": "host", "binding_id": bid})
+    assert r.status_code == 200 and r.json()["items"] == []
+
+
 async def test_filters_shape_and_facets(rt: Runtime, virt: httpx.AsyncClient) -> None:
     lab = await _lab(rt, virt)
     p = await _get(virt)
@@ -450,6 +477,6 @@ async def test_fixed_statements_at_50_and_5000(rt: Runtime, virt: httpx.AsyncCli
     big, page = await _statements(rt, virt, params)
     assert page["total"] == 1000 and len(page["items"]) == 100
     assert page["items"][0]["host"]["name"] == "esx-a1"  # names joined, not per row
-    # page, count, facets, names, sources — the same whatever the size (the scope reads
-    # infra_vsphere_sources only)
-    assert small == big == 5, (small, big)
+    # scope, page, count, facets, names, sources — the same whatever the size (the scope
+    # reads template_bindings since the QA defect fix, so it is counted here)
+    assert small == big == 6, (small, big)
