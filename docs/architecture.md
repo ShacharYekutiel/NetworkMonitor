@@ -5928,17 +5928,29 @@ tests (secret fields `password`, `keytab`, `client_key_pem`).
 
 | auth | How | Rules |
 |---|---|---|
-| `kerberos` (**default**) | Linux / container: raw `gssapi` (the existing `kerberos` extra, ISC, MIT krb5 — in the image and built by the native Linux installer), a SPNEGO context restricted to the krb5 mech; native Windows: pyspnego's SSPI provider (no gssapi there) — IT.8.12 | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV (`dns_lookup_kdc = true` in the composed config) |
+| `kerberos` (**default**) | Linux / container: raw `gssapi` (the existing `kerberos` extra, ISC, MIT krb5 — in the image and built by the native Linux installer), a SPNEGO context restricted to the krb5 mech; native Windows: pyspnego's SSPI provider (no gssapi there) — IT.8.12 | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV — **only while SSO Kerberos is off** (see the composed configuration below: with SSO on, DNS KDC lookup is off for the whole process and the KDC must be entered in the credential) |
 | `ntlm` | pyspnego NTLM (pure Python; never touches pyspnego's Kerberos provider, so the `krb5` package is not needed) | only while `infra_ntlm_allowed` (protection OFF = NTLM refused; design § 8.8) |
 | `basic` | HTTP Basic | HTTPS only; local accounts; needs Basic enabled on the server's WinRM service by its admin (the guide says so) |
 | `certificate` | TLS client certificate mapped to a local account on the server | HTTPS only; the key is a sealed secret, held in memory |
 | `service_identity` | native Windows install only: SSPI with the NetworkMonitor service's own identity (a gMSA) — no stored password | elsewhere `422 not_available_here` |
 
-**One `krb5.conf` for the process** (`netmon/kerberos_conf.py`): MIT krb5 reads one configuration per process
-(`KRB5_CONFIG`, set by the SSO acceptor today). The composer writes `<run>/krb5.conf` with the SSO realm (as today)
-plus a `[realms]` / `[domain_realm]` entry per WinRM realm that names KDCs, `dns_lookup_kdc = true`, `rdns = false`,
-`dns_canonicalize_hostname = false` (the SPN is the configured name), `udp_preference_limit = 0`; rewritten on a
-credential or SSO change (MIT re-reads a changed profile for new contexts — **unverified** per krb5 version, tested
+**One `krb5.conf` for the process** (`netmon/kerberos_conf.py`, as built in 97c0950, network lead agreed): MIT krb5 reads
+one configuration per process (`KRB5_CONFIG`, set by the SSO acceptor today), and `dns_lookup_kdc`, `rdns`,
+`dns_canonicalize_hostname`, `dns_lookup_realm` and `udp_preference_limit` exist **only in `[libdefaults]`** (one value
+for the process), so:
+- **SSO Kerberos ON:** SSO's `[libdefaults]` are kept **unchanged** (byte-identical to today's file, including its
+  `dns_lookup_kdc = false` and `default_realm`); the composer only appends a `[realms]` / `[domain_realm]` entry per
+  WinRM realm. **Limitation:** KDCs are then **not** found through DNS for WinRM realms — a `kerberos` credential must
+  name its KDC(s) (`kdc`); without one the credential save answers with a non-blocking warning
+  (`warnings: ["kdc_required_with_sso"]` on the credential response) and the connection test / collection fail at step
+  `auth` with reason **`kdc_required_with_sso`** ("Kerberos sign-in for the NetworkMonitor web login is on, so domain
+  controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential"). Documented in
+  `docs/setup/windows-read-access.md`.
+- **SSO Kerberos OFF:** a WinRM-only file with its own `[libdefaults]`: `dns_lookup_kdc = true`, `dns_lookup_realm =
+  false`, `rdns = false`, `dns_canonicalize_hostname = false` (the SPN is the configured name),
+  `udp_preference_limit = 0`, **no `default_realm`**; plus the realms entries (KDCs named in a credential are listed
+  there, DNS SRV otherwise).
+- Rewritten on a credential or SSO change (MIT re-reads a changed profile for new contexts — **unverified** per krb5 version, tested
 against `tests/sim/kdc`). Clock skew → test reason `clock_skew` ("time differs by more than 5 minutes"). No
 credential cache, keytab or password is ever logged; `KRB5_TRACE` is never set by the product.
 
@@ -6109,7 +6121,7 @@ Steps `resolve`, `connect`, `tls`, `auth`, `identify` (authenticated WS-Man `Ide
 `query` (one `Win32_OperatingSystem` enumerate), `privileges`. `200` with the steps, `about` (`Caption`, `Version`,
 `ProductType`), `privileges: PrivilegeReport`, `certificate_sha256`; `502 winrm_error` with `details[0] = {step,
 steps, certificate_sha256, reason, message_l10n}` (the S2 shape). Reasons: `ip_address_kerberos`, `kdc_unreachable`,
-`clock_skew`, `spn_unknown` (KDC: server not found in database), `realm_unknown`, `ntlm_disabled`,
+`clock_skew`, `kdc_required_with_sso` (IT.8.3), `spn_unknown` (KDC: server not found in database), `realm_unknown`, `ntlm_disabled`,
 `http_not_allowed`, `basic_needs_https`, `auth_failed`, `access_denied` (WinRM refused: not in Remote Management Users),
 `wmi_access_denied` (namespace ACL), `envelope_too_large`, `tls`, `unreachable`, `timeout`, or `null`. Nothing is
 stored; the stored-secret rule applies.
