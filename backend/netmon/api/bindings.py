@@ -27,6 +27,7 @@ from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
+from netmon.infra.servers import bind as server_bind  # [infra-S3] S3-09
 from netmon.infra.servers import hosts as server_hosts  # [infra-S3] S3-08
 from netmon.infra.storage import bind as storage_bind  # [infra-S2] S2-09
 from netmon.models import Device, Sensor
@@ -105,6 +106,7 @@ async def _preview(
         support=await _support_ctx(session, session.info.get("rt")),  # [infra-S1] S1-17
         vsphere=await vsphere_bind.preview_hook(session, device, snapshot),  # [infra-S1] S1-14
         storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
+        winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
     )
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
@@ -198,11 +200,15 @@ async def create_binding(
     # privilege check, before anything is created
     await vsphere_bind.check_body(session, template["id"], body.vsphere)
     storage_bind.check_body(template["id"], body.storage)  # [infra-S2] S2-09
+    server_bind.check_body(template, body.winrm)  # [infra-S3] S3-09
     risk_report = await vsphere_bind.before_bind(session, device, body.vsphere)
     if risk_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     storage_report = await storage_bind.before_bind(session, device, body.storage)
     if storage_report is not None:  # its own transaction ended before the remote call
+        device = await svc.device_or_404(session, device_id)
+    winrm_report = await server_bind.before_bind(session, device, body.winrm)  # [infra-S3]
+    if winrm_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, device, snapshot)
     # the session's transaction ended before the remote call: read the device again
@@ -249,6 +255,7 @@ async def create_binding(
     await vsphere_bind.after_bind(session, rt, b, device, body.vsphere, risk_report, actx, lang)
     await storage_bind.after_bind(session, rt, b, device, storage_report, actx)  # [infra-S2]
     await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
+    await server_bind.after_bind(session, rt, b, device, winrm_report, actx)  # [infra-S3] S3-09
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()

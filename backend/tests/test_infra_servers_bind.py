@@ -1,0 +1,166 @@
+"""[infra-S3] S3-09 the bind of a winrm template: the dry run's `winrm` block (`WinrmPreview`:
+about / about_error, privileges, the live services list of windows_app_generic capped at
+`infra_query_max_rows`, set counts; nothing stored) and the apply body `winrm`
+(`accept_risk_digest`: a fresh check, a stale digest → 409 and nothing created; an acceptance is
+stored with its audit row)."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+from collections.abc import AsyncIterator
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from netmon.infra.collector.interface import QueryResult
+from netmon.infra.servers import bind as sb
+from tests.conftest import make_device, requires_db
+
+D1 = "c" * 64
+EXCESS = {"state": "excess", "method": "check_access", "excess": [{"privilege": "Administrators"}],
+          "digest": D1, "notes": ["uac_filtered"]}  # fmt: skip
+
+
+def _ok(rows: list[dict[str, Any]], truncated: bool = False) -> QueryResult:
+    return QueryResult("q", 0, "ok", rows=rows, truncated=truncated)
+
+
+def test_about_and_services() -> None:
+    about, err = sb.about_of(_ok([{"Caption": "Microsoft Windows Server 2022 Standard",
+                                    "Version": "10.0.20348", "ProductType": "3"}]))  # fmt: skip
+    assert err is None and about == {"caption": "Microsoft Windows Server 2022 Standard",
+                                     "version": "10.0.20348", "product_type": 3}  # fmt: skip
+    about, err = sb.about_of(QueryResult("os", 0, "denied", message="access denied"))
+    assert about is None and err is not None and err["reason"] == "denied"
+    assert sb.about_of(None)[1]["step"] == "connect"  # type: ignore[index]
+    rows = [{"Name": n, "DisplayName": n.upper(), "StartMode": "Auto", "State": "Running"}
+            for n in ("w3svc", "Spooler", "bits")]  # fmt: skip
+    svcs, capped = sb.services_of(_ok(rows), 2)
+    assert [s["name"] for s in svcs or []] == ["bits", "Spooler"] and capped is True
+    assert sb.services_of(_ok(rows, truncated=True), 10)[1] is True
+    assert sb.services_of(_ok(rows), 10)[1] is False
+    assert sb.services_of(QueryResult("s", 0, "failed"), 10) == (None, False)
+
+
+class _Runner:
+    def __init__(self, services: QueryResult) -> None:
+        self.sessions = {"winrm": SimpleNamespace()}
+        self.ctx = SimpleNamespace(query_max_rows=2)
+        self.services = services
+        self.ran: list[Any] = []
+
+    async def run(self, q: Any, timeout_s: float) -> QueryResult:
+        self.ran.append(q)
+        return self.services
+
+
+def test_preview_block(monkeypatch: pytest.MonkeyPatch) -> None:
+    from netmon.infra.privileges import check
+
+    async def checker(_s: Any) -> dict[str, Any]:
+        return dict(EXCESS)
+
+    monkeypatch.setattr(check, "winrm_checker", lambda: checker)
+    snap = {"template": {"id": "windows_app_generic", "requires": {"source": "winrm"}},
+            "instance_sets": []}  # fmt: skip
+    facts = sb.PreviewFacts("windows_app_generic", True, 500, snap)
+    rows = [{"Name": f"s{i}", "DisplayName": "x", "StartMode": "Auto", "State": "Running"}
+            for i in range(3)]  # fmt: skip
+    runner = _Runner(_ok(rows))
+    os_row = _ok([{"Caption": "Windows", "Version": "10.0.20348", "ProductType": 3}])
+
+    async def go(results: dict[str, Any], tid: str = "windows_app_generic") -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        f = sb.PreviewFacts(tid, True, 500, snap)
+        return await sb.preview_block(f, runner, loop.time() + 30, results)
+
+    out = asyncio.run(go({"os": os_row}))
+    assert out["about"]["version"] == "10.0.20348" and out["about_error"] is None
+    assert out["privileges"]["state"] == "excess" and out["privileges"]["blocking"] is True
+    assert out["privileges"]["notes"] == ["uac_filtered"]
+    assert len(out["services"]) == 2 and out["services_capped"] is True
+    assert runner.ran[0].kind == "service_state" and runner.ran[0].fields == {}  # unfiltered
+    assert out["counts"] == {} and "warnings" not in out
+    # windows_server: no picker; an unreadable server: about_error + warning, nothing checked
+    out = asyncio.run(go({"os": os_row}, "windows_server"))
+    assert out["services"] is None
+    out = asyncio.run(go({"os": QueryResult("os", 0, "timeout", message="no answer")}))
+    assert out["about"] is None and out["privileges"]["state"] == "not_checked"
+    assert out["warnings"][0].startswith("The Windows server could not be read")
+    assert facts.template_id == "windows_app_generic"
+
+
+@pytest.fixture
+async def servers(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.AsyncClient]:
+    await admin.put("/api/settings", json={"feature_audit_enabled": True})
+    rt.features.values["infra_servers"] = True
+    try:
+        yield admin
+    finally:
+        rt.features.values.pop("infra_servers", None)
+
+
+@requires_db
+async def test_apply_body(
+    rt: Any, servers: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netmon.infra import kinds
+    from netmon.infra.privileges import check
+
+    admin = servers
+    d = await make_device(admin, name="srv-bind", host="192.0.2.50", infra_kind="server")
+    url = f"/api/devices/{d['id']}/bindings"
+    # the dry run carries a winrm block (the server does not answer: about_error); stores nothing
+    r = await admin.post(url, json={"template_id": "windows_server", "dry_run": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["winrm"]["about"] is None and r.json()["winrm"]["about_error"] is not None
+    async with rt.sessionmaker() as s:
+        assert (await s.execute(text("SELECT count(*) FROM infra_winrm_hosts"))).scalar_one() == 0
+    # `winrm` on a template of another source
+    rt.features.values["infra_storage"] = True
+    try:
+        r = await admin.post(url, json={"template_id": "netapp_ontap", "winrm": {}})
+    finally:
+        rt.features.values.pop("infra_storage", None)
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["body", "winrm"]
+
+    class Sess:
+        async def open(self, ref: Any, secret: Any) -> None:
+            pass
+
+        async def close(self) -> None:
+            pass
+
+    report = dict(EXCESS)
+
+    async def checker(_s: Any) -> dict[str, Any]:
+        return dict(report)
+
+    real_get = kinds.get
+    monkeypatch.setattr(
+        kinds, "get",
+        lambda k: dataclasses.replace(real_get(k), session_factory=Sess)
+        if k == "wmi_class" else real_get(k),
+    )  # fmt: skip
+    monkeypatch.setattr(check, "winrm_checker", lambda: checker)
+    body = {"template_id": "windows_server", "winrm": {"accept_risk_digest": "d" * 64}}
+    r = await admin.post(url, json=body)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "privileges_changed"
+    async with rt.sessionmaker() as s:
+        assert (await s.execute(text("SELECT count(*) FROM template_bindings"))).scalar_one() == 0
+    r = await admin.post(url, json={**body, "winrm": {"accept_risk_digest": D1}})
+    assert r.status_code == 201, r.text
+    h = (await admin.get(f"/api/infra/servers/{d['id']}")).json()
+    assert h["risk"]["accepted"] is True and h["risk"]["digest"] == D1
+    assert h["privileges"]["blocking"] is False
+    async with rt.sessionmaker() as s:
+        n = (
+            await s.execute(
+                text("SELECT count(*) FROM audit_log WHERE action = 'infra_servers.risk_accept'")
+            )
+        ).scalar_one()
+    assert n == 1

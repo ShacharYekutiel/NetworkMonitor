@@ -702,24 +702,28 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         fc_settings: Any = None  # [infra-S1] S1-15 forecast settings, read once per batch
         # [infra-S2] S2-06 stored cursors (one upsert per batch) and the vendor-event
         # declarations (one SELECT, only while infra_storage is ON and a result has rows)
-        from netmon.infra.storage import events as st_events
+        # [infra-S3] S3-09: Windows event logs too (`winrm`, while infra_servers is ON)
+        from netmon.infra import vendor_events as st_events
+        from netmon.infra.servers import servers_on
         from netmon.infra.storage import storage_on
 
-        st_on = storage_on(rt)
-        advanced = await st_events.store_cursors(  # OFF: a storage_api cursor never advances
+        gated = {"storage_api": storage_on(rt), "winrm": servers_on(rt)}
+        ev_on = {src for src, on in gated.items() if on}
+        advanced = await st_events.store_cursors(  # OFF: a gated source's cursor never advances
             session,
             [
                 q
                 for it in batch
-                if st_on or it.result.source != "storage_api"
+                if gated.get(it.result.source, True)
                 for q in it.result.results or []
             ],
         )
         decls: dict[tuple[int, str], Any] = {}
         ev_max = 0
-        if st_on and any(q.rows for it in batch for q in it.result.results or []):
+        ev_batch = [it for it in batch if it.result.source in ev_on]
+        if any(q.rows for it in ev_batch for q in it.result.results or []):
             decls = await st_events.declarations(
-                session, [q.binding_id for it in batch for q in it.result.results or []]
+                session, [q.binding_id for it in ev_batch for q in it.result.results or []]
             )
             if decls:
                 from netmon.services import settings as settings_svc
@@ -877,7 +881,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                     }
                 )
         if decls:  # [infra-S2] S2-06 vendor events (published with the batch's events)
-            for item in batch:
+            for item in ev_batch:
                 dev = devices.get(item.result.device_id)
                 if dev is not None and item.result.outcome != "failed":
                     events.extend(

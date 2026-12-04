@@ -41,6 +41,13 @@ class StorageBindIn(_In):
     accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class WinrmBindIn(_In):
+    """[infra-S3] S3-09 `winrm` of the bind body (templates of source winrm): omitted, `null` or
+    `{}` mean "no acceptance"; the digest only after the dialog's explicit accept step."""
+
+    accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class BindingCreate(_In):
     template_id: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
@@ -49,6 +56,7 @@ class BindingCreate(_In):
     infra_kind: InfraKind | None = None
     vsphere: VsphereBindIn | None = None  # [infra-S1] S1-14
     storage: StorageBindIn | None = None  # [infra-S2] S2-09
+    winrm: WinrmBindIn | None = None  # [infra-S3] S3-09
 
 
 class BindingPatch(_In):
