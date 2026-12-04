@@ -35,6 +35,7 @@ from sqlalchemy import text
 from netmon.util import egress
 from tests.conftest import make_device, requires_db
 from tests.conftest_psrp import PsrpKdc, PsrpStub
+from tests.test_infra_windows_e2e import guard  # noqa: F401 - the log-capture fixture by name
 
 pytest.importorskip("psrpcore")
 
@@ -82,10 +83,13 @@ class Lab:
         return [self.kdc.password, self.ad_password]
 
     def psrp_credentials(self, **kw: Any) -> dict[str, Any]:
+        # the KDC is named, as an installation must: with the collector running, the product's
+        # own process-wide krb5.conf (kerberos_conf.refresh) is composed from its credentials
         return {
             "username": f"{self.kdc.user}@EXAMPLE.TEST",
             "password": self.kdc.password,
             "realm": "EXAMPLE.TEST",
+            "kdc": [f"127.0.0.1:{self.kdc.port}"],
             "transport": "https",
             "port": self.stub.https_port,
             "verify_tls": True,
@@ -372,3 +376,338 @@ async def test_organisation_members_conn_tests_and_option_b_against_the_simulato
     ]
     _no_leak(lab, audit, org_api, creds, lt, pt, prev, [r.getMessage() for r in caplog.records])
     assert lab.kdc.password not in caplog.text and lab.ad_password not in caplog.text
+
+
+# ----------------------------------------------------------- part 2a: the exchange_org template
+@pytest.fixture
+async def col(rt: Any, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Any]:
+    """The collector driven by hand (S3's `WinLab`: a cycle waits for its jobs and the writer)."""
+    from tests.test_infra_windows_e2e import WinLab
+
+    lb = WinLab(rt, monkeypatch)
+    await lb.start()
+    try:
+        yield lb
+    finally:
+        await lb.end()
+
+
+async def _set_rows(rt: Any, binding: int, key: str) -> dict[str, dict[str, Any]]:
+    """label → attributes of the binding's instance set `key`."""
+    async with rt.sessionmaker() as s:
+        rows = (
+            await s.execute(
+                text(
+                    "SELECT i.label, i.attributes FROM infra_instances i "
+                    "JOIN infra_instance_sets t ON t.id = i.set_id "
+                    "WHERE t.binding_id = :b AND t.set_key = :k"
+                ),
+                {"b": binding, "k": key},
+            )
+        ).all()
+    return {str(r.label): dict(r.attributes or {}) for r in rows}
+
+
+async def _org_device(admin: httpx.AsyncClient, lab: Lab) -> int:
+    org = await make_device(
+        admin, name="exchange-org", host="qa-exorg.example.test", infra_kind="service"
+    )
+    r = await admin.put(
+        f"/api/devices/{org['id']}/node-credentials/ldap",
+        json={"credentials": lab.ldap_credentials()},
+    )
+    assert r.status_code == 200, r.text
+    return int(org["id"])
+
+
+async def _bound_org(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, *, opt_in: bool
+) -> tuple[int, int]:
+    """The organisation bound from the template, collected, its two SE members confirmed, the
+    psrp credential set and (opt_in) option B ON; returns (device id, binding id)."""
+    from tests.test_infra_windows_e2e import bind
+
+    oid = await _org_device(admin, lab)
+    bid = int((await bind(admin, oid, "exchange_org"))["id"])
+    await col.cycle(2)
+    r = await admin.post(
+        f"/api/infra/exchange/{bid}/members",
+        json={"items": [{"server": n, "action": "create"} for n in ADDRS]},
+    )
+    assert r.status_code == 200, r.text
+    r = await admin.put(
+        f"/api/devices/{oid}/node-credentials/psrp", json={"credentials": lab.psrp_credentials()}
+    )
+    assert r.status_code == 200, r.text
+    if opt_in:
+        r = await admin.put(
+            f"/api/infra/exchange/{bid}/cmdlets",
+            json={"enabled": True, "confirm": "enable_cmdlets"},
+        )
+        assert r.status_code == 200, r.text
+    return oid, bid
+
+
+def _cmdlet_runs(lab: Lab) -> list[str]:
+    """The cmdlets the stub ran (the excess check's Get-Command apart)."""
+    return [
+        p["commands"][0]["name"]
+        for p in lab.stub.pipelines()
+        if p["commands"][0]["name"] != "Get-Command"
+    ]
+
+
+CMDLET_FED = ("Servers in maintenance", "Database copies not healthy")
+
+
+@requires_db
+async def test_exchange_org_template_option_a_then_b(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    lab: Lab,
+    col: Any,
+    guard: Any,  # noqa: F811
+) -> None:
+    from tests.test_infra_windows_e2e import assert_no_secret, bind, sensors
+
+    oid = await _org_device(admin, lab)
+    devices_before = len(
+        (await admin.get("/api/devices", params={"page_size": 500})).json()["items"]
+    )
+    # ---- bind preview: organisation, servers, versions, DAGs, databases; nothing created
+    p = await bind(admin, oid, "exchange_org", dry_run=True)
+    assert [
+        (q["id"], q["status"])
+        for q in p["queries"]
+        if q["kind"] == "ldap_read" and q["status"] != "ok"
+    ] == []
+    ex = p["exchange"]
+    assert ex["org"]["name"] == O.ORG and ex["org_error"] is None
+    assert {s["name"]: (s["dns_name"], s["version"], s["action"]) for s in ex["servers"]} == {
+        s.name: (s.fqdn, O.build_string(s.version), "create") for s in O.ORGANISATION.servers
+    }
+    assert [d["name"] for d in ex["dags"]] == ["QA-DAG-19", "QA-DAG-SE"] and ex["databases"] == 5
+    assert {v["version"]: v["servers"] for v in ex["versions"]} == {
+        "15.2.2562.17": 2,
+        "15.2.1748.10": 2,
+        "15.1.2507.6": 1,
+    }
+    assert ex["counts"]["copies"]["rows"] == 9
+    assert (
+        len((await admin.get("/api/devices", params={"page_size": 500})).json()["items"])
+        == devices_before
+    )
+    assert lab.stub.log() == []  # option B is never part of a preview
+
+    # ---- bind, collect (option A only: LDAP)
+    bid = int((await bind(admin, oid, "exchange_org"))["id"])
+    await col.cycle(2)
+    sens = await sensors(rt, oid)
+    assert sens["Exchange organisation"].status == "up" and sens["LDAP collection"].status == "up"
+    for name in CMDLET_FED:
+        assert (sens[name].status, sens[name].status_message) == (
+            "unknown",
+            "Management cmdlets are off",
+        )
+    servers = await _set_rows(rt, bid, "servers")
+    assert {n: (a["dns_name"], a["version"], a.get("dag")) for n, a in servers.items()} == {
+        s.name: (s.fqdn, O.build_string(s.version), s.dag) for s in O.ORGANISATION.servers
+    }
+    dags = await _set_rows(rt, bid, "dags")
+    assert dags == {"QA-DAG-SE": {"ipv4": "192.0.2.50", "servers": 2}, "QA-DAG-19": {"servers": 2}}
+    dbs = await _set_rows(rt, bid, "databases")
+    assert {n: a["preferred_server"] for n, a in dbs.items()} == {
+        d.name: d.preferred for d in O.ORGANISATION.databases
+    }
+    assert (
+        len(await _set_rows(rt, bid, "copies")) == 5
+    )  # labelled by database: 9 copies of 5 databases
+    assert lab.stub.log() == []  # option B is OFF: no PSRP connection at all
+    assert {s["scope"] for s in lab.ad.searches} <= {
+        0,
+        1,
+        2,
+    }  # searches only (the fake AD refuses writes)
+
+    # ---- members, credential, option B ON: one pass on the first member, every cmdlet, closed
+    r = await admin.post(
+        f"/api/infra/exchange/{bid}/members",
+        json={"items": [{"server": n, "action": "create"} for n in ADDRS]},
+    )
+    assert r.status_code == 200, r.text
+    r = await admin.put(
+        f"/api/devices/{oid}/node-credentials/psrp", json={"credentials": lab.psrp_credentials()}
+    )
+    assert r.status_code == 200, r.text
+    r = await admin.put(
+        f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": True, "confirm": "enable_cmdlets"}
+    )
+    assert r.status_code == 200 and r.json()["privileges"]["state"] == "read_only", r.text
+    await col.cycle(3)
+    lab.assert_clean()
+    assert {e["server"] for e in lab.stub.log() if e["op"] == "create"} == {"QA-EXSE-01"}
+    runs = lab.stub.pipelines()
+    per_member = {
+        (
+            p["commands"][0]["name"],
+            tuple((x["name"], x["value"]) for x in p["commands"][0]["parameters"]),
+        )
+        for p in runs
+    }
+    for cmdlet, param in (
+        ("Get-MailboxDatabaseCopyStatus", "Server"),
+        ("Get-ServerComponentState", "Identity"),
+        ("Get-Queue", "Server"),
+        ("Get-ExchangeCertificate", "Server"),
+    ):
+        assert {(cmdlet, ((param, n),)) for n in ADDRS} <= per_member, cmdlet
+    assert ("Get-MailboxDatabase", (("Status", True),)) in per_member and (
+        "Get-DatabaseAvailabilityGroup",
+        (True,),
+    ) not in per_member
+    sens = await sensors(rt, oid)
+    assert sens["PowerShell collection"].status == "up"
+    assert sens["Servers in maintenance"].status == "warning"
+    assert "QA-EXSE-02" in sens["Servers in maintenance"].status_message
+    assert (
+        sens["Databases not on their preferred server"].status == "warning"
+    )  # owner item 26 default
+    assert "DB-SE-02" in sens["Databases not on their preferred server"].status_message
+    assert sens["Database copies not healthy"].status == "up"
+    copies = {k: v for k, v in sens.items() if k.startswith("Copy ")}
+    assert set(copies) == {f"Copy {d}\\{n}" for d in ("DB-SE-01", "DB-SE-02") for n in ADDRS}
+    assert {v.status for v in copies.values()} == {"up"}
+    # the tracked `mounted_on` lands one pass after `on_preferred` (reported as an observation)
+    await col.cycle(1)
+    dbs = await _set_rows(rt, bid, "databases")
+    assert {
+        n: (a.get("mounted_on"), a.get("on_preferred"))
+        for n, a in dbs.items()
+        if n.startswith("DB-SE")
+    } == {"DB-SE-01": ("qa-exse-01", 1), "DB-SE-02": ("qa-exse-01", 0)}
+
+    # ---- a copy fails on the stub → its sensor down, the rollup counts it
+    assert (
+        lab.stub.set_objects(
+            "Get-MailboxDatabaseCopyStatus", {"Name": "DB-SE-02\\QA-EXSE-02"}, Status="Failed"
+        )
+        == 1
+    )
+    await col.cycle(2)
+    sens = await sensors(rt, oid)
+    assert sens["Copy DB-SE-02\\QA-EXSE-02"].status == "down"
+    assert sens["Database copies not healthy"].status == "warning"
+    assert "DB-SE-02\\QA-EXSE-02" in sens["Database copies not healthy"].status_message
+
+    # ---- excess rights: blocked, no cmdlet runs until accepted; then they resume
+    lab.stub.set_profile("excess")
+    r = await admin.post(f"/api/infra/exchange/{bid}/privileges/check")
+    assert r.status_code == 200 and r.json()["privileges"]["blocking"] is True, r.text
+    digest = r.json()["privileges"]["digest"]
+    lab.stub.clear_log()
+    await col.cycle(2)
+    assert _cmdlet_runs(lab) == []
+    r = await admin.post(
+        f"/api/infra/exchange/{bid}/privileges/accept",
+        json={"digest": digest, "confirm": "accept_risk"},
+    )
+    assert r.status_code == 200, r.text
+    await col.cycle(2)
+    assert "Get-MailboxDatabase" in _cmdlet_runs(lab)
+    lab.assert_clean()
+
+    # ---- NL-3: no password, no dropped property (the leak marker) in anything stored or logged
+    async with rt.sessionmaker() as s:
+        stored = (
+            (
+                await s.execute(
+                    text(
+                        "SELECT CAST(i.attributes AS text) FROM infra_instances i "
+                        "JOIN infra_instance_sets t ON t.id = i.set_id "
+                        "WHERE t.binding_id = :b"
+                    ),
+                    {"b": bid},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert stored and not any(LEAK in x for x in stored)
+    await assert_no_secret(rt, guard, lab.kdc.password, lab.ad_password)
+    assert LEAK not in "\n".join(guard.lines)
+
+
+@requires_db
+@pytest.mark.xfail(
+    strict=True,
+    reason="product defect (reported): the bind preview's server rows read `dag` only, "
+    "not msExchMDBAvailabilityGroupLink, so every server shows dag null and every DAG 0 servers "
+    "(netmon/infra/exchange/org.py server_rows / dag_rows)",
+)
+async def test_bind_preview_names_each_servers_dag(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab
+) -> None:
+    from tests.test_infra_windows_e2e import bind
+
+    oid = await _org_device(admin, lab)
+    ex = (await bind(admin, oid, "exchange_org", dry_run=True))["exchange"]
+    assert {s["name"]: s["dag"] for s in ex["servers"]} == {
+        s.name: s.dag for s in O.ORGANISATION.servers
+    }
+    assert {d["name"]: d["servers"] for d in ex["dags"]} == {"QA-DAG-SE": 2, "QA-DAG-19": 2}
+
+
+@requires_db
+async def test_option_b_off_three_ways_sends_nothing_and_resumes(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any
+) -> None:
+    """A real collection cycle of a bound exchange_org with (1) the opt-in OFF, (2)
+    infra_mgmt_cmdlets OFF, (3) infra_applications OFF sends nothing to any PSRP server; the LDAP
+    collection goes on in (1) and (2) and stops in (3) (the binding is inactive). Turning
+    applications back ON resumes both (the network lead's round-trip condition)."""
+    from tests.test_infra_windows_e2e import sensors
+
+    oid, bid = await _bound_org(rt, admin, lab, col, opt_in=True)
+    await col.cycle(2)
+    assert "Get-MailboxDatabase" in _cmdlet_runs(lab)  # option B runs
+
+    async def cycle_and_count() -> tuple[int, int]:
+        lab.stub.clear_log()
+        before = len(lab.ad.searches)
+        await col.cycle(2)
+        return len(lab.stub.log()), len(lab.ad.searches) - before
+
+    async def setting(**kw: bool) -> None:
+        r = await admin.put(
+            "/api/settings", json={f"feature_{k}_enabled": v for k, v in kw.items()}
+        )
+        assert r.status_code == 200, r.text
+
+    # (1) the organisation's opt-in OFF
+    r = await admin.put(f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    stub_ops, ldap_searches = await cycle_and_count()
+    assert stub_ops == 0 and ldap_searches > 0
+    sens = await sensors(rt, oid)
+    assert all(sens[n].status_message == "Management cmdlets are off" for n in CMDLET_FED)
+    # (2) opt-in ON again, the infra_mgmt_cmdlets toggle OFF
+    r = await admin.put(
+        f"/api/infra/exchange/{bid}/cmdlets", json={"enabled": True, "confirm": "enable_cmdlets"}
+    )
+    assert r.status_code == 200, r.text
+    await setting(infra_mgmt_cmdlets=False)
+    stub_ops, ldap_searches = await cycle_and_count()
+    assert stub_ops == 0 and ldap_searches > 0
+    # (3) the cmdlets toggle back ON, infra_applications OFF: the binding is inactive
+    await setting(infra_mgmt_cmdlets=True)
+    await setting(infra_applications=False)
+    stub_ops, ldap_searches = await cycle_and_count()
+    assert stub_ops == 0 and ldap_searches == 0
+    # applications back ON: the LDAP collection and the cmdlet runs resume
+    await setting(infra_applications=True, infra_mgmt_cmdlets=True)
+    lab.stub.clear_log()
+    before = len(lab.ad.searches)
+    await col.cycle(3)
+    assert len(lab.ad.searches) > before
+    assert "Get-MailboxDatabase" in _cmdlet_runs(lab), lab.stub.log()[-5:]
+    lab.assert_clean()
