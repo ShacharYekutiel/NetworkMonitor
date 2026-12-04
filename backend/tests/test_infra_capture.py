@@ -790,11 +790,39 @@ def test_cli_help_names_winrm_and_the_free_text_switch(capsys: pytest.CaptureFix
 
 
 @requires_db
-async def test_capture_binding_of_a_winrm_binding(rt: Any) -> None:
-    """The database path on a real winrm binding (credential → bind → capture) needs the `winrm`
-    credential kind (B2's S3-06), not committed yet; the S3-Q1 end-to-end test binds one."""
+async def test_capture_binding_of_a_winrm_binding(rt: Any, admin: Any, winrm_sim: WinrmSim) -> None:
+    """The database path (`netmon infra-capture --binding`): a windows_server binding on the
+    simulator with its winrm credential → the capture document (the device's name / host and the
+    credential's user name masked, no password); refused while infra_servers is OFF."""
     from netmon.services import conn_profiles
+    from tests.test_infra_windows_e2e import basic_cred, bind, server_device
 
     if "winrm" not in getattr(conn_profiles, "NODE_KINDS", ()):
         pytest.skip("pending S3-06: credential kind winrm (NODE_KINDS) not in this build")
-    pytest.skip("pending: written with S3-Q1's winrm bind helper once S3-06 / S3-08 land")
+    r = await admin.put("/api/settings", json={"feature_infra_servers_enabled": True})
+    assert r.status_code == 200, r.text
+    rt.features.values["infra_servers"] = True
+    try:
+        _add_events(winrm_sim)
+        dev = await server_device(admin, winrm_sim, "qa-capture-srv", basic_cred(winrm_sim))
+        b = await bind(admin, dev)
+        doc = await cap.capture_binding(rt.sessionmaker, int(b["id"]), today="2026-12-04")
+        assert doc["source"] == "winrm" and doc["template"]["id"] == "windows_server"
+        assert all(q["status"] == "ok" for q in doc["queries"]), doc["queries"]
+        text = json.dumps(doc)
+        for o in (
+            winrm_sim.password,
+            winrm_sim.username(),
+            "qa-capture-srv",
+            "QA-WIN-01",
+            "EXAMPLE",
+        ):
+            assert o not in text, o
+        assert "Win32_OperatingSystem" in doc["classes"]["root/cimv2"]
+        r = await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
+        assert r.status_code == 200, r.text
+        with pytest.raises(cap.CaptureError, match="the feature infra_servers is turned off"):
+            await cap.capture_binding(rt.sessionmaker, int(b["id"]))
+    finally:
+        await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
+        rt.features.values.pop("infra_servers", None)
