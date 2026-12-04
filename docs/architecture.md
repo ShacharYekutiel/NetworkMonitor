@@ -7813,9 +7813,11 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     compare with `run.sha256`, and `execve("/proc/self/fd/<memfd>")` with the memfd inherited (`pass_fds`). No window:
     what runs is exactly what was hashed. **The memfd is named exactly the script's basename** (e.g. `check_disk`),
     truncated to the 249-byte memfd name limit (at a UTF-8 character boundary): a program that checks its own
-    executable name (`/proc/self/exe` → `/memfd:<name> (deleted)`) then still sees its own name — Ubuntu 26.04's Rust
-    coreutils (an Ubuntu patch) refuse to run otherwise, as CI showed with the name `netmon-script`; whether the
-    basename is accepted is confirmed by CI. Blocked only by `vm.memfd_noexec = 2`; `hello` reads
+    executable name (`/proc/self/exe` → `/memfd:<name> (deleted)`) sees at least its own name in it. **CI answer
+    (e1f0325, ubuntu-26.04):** this is not enough for Ubuntu 26.04's Rust coreutils (an Ubuntu patch): they compare
+    the whole file name (`memfd:echo (deleted)`) and refuse to run from the sealed copy whatever the memfd is named.
+    Such programs get the `sealed_exec_suspect` hint below and run through the `#!` wrapper route; the CI test checks
+    exactly that (refused + hint + no fallback, then success through the wrapper). Blocked only by `vm.memfd_noexec = 2`; `hello` reads
     `/proc/sys/vm/memfd_noexec` and does one sealed exec of a two-line `#!/bin/sh` test script → `sealed_copy_available`.
   - **`open_fd` (fallback):** hash the opened descriptor and `execve("/proc/self/fd/<n>")` with it inherited (not
     close-on-exec). An **in-place write to the same inode** after the hash still gets in. Used only when

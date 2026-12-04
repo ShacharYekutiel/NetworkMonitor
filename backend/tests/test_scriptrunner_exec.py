@@ -178,9 +178,13 @@ def test_multi_call_binary_dispatches_on_argv0(
 
 
 # System binaries from the sealed copy and the open-fd fallback: never skipped. On ubuntu-26.04
-# /bin/echo (the Rust coreutils 0.8) exited 1 with no output under the runner; if a system
-# binary fails here, the message says why (exit, stderr, the real path, `file`, and whether
-# the same binary works when started by its real path).
+# /bin/echo (the Rust coreutils, an Ubuntu patch) refuses to run when its executable's file name
+# is not the utility's name, and from the sealed copy that name is `/memfd:echo (deleted)` even
+# with the memfd named after the script (CI, e1f0325). For such a binary the sealed variant
+# checks the documented behaviour (IT.13.4: the run as it ended, the `sealed_exec_suspect` note,
+# no fallback) and that the guide's `#!` wrapper runs it. If a system binary fails here, the
+# message says why (exit, stderr, the real path, `file`, and whether the same binary works when
+# started by its real path).
 SYSTEM_BINARIES = [("/bin/echo", ["OK - echo | a=1"], "OK - echo | a=1\n")] + [
     (path, argv, out)
     for path, argv, out in (
@@ -227,6 +231,7 @@ def test_system_binary_runs_under_the_runner(
     argv: list[str],
     expected: str,
     sealed: bool,
+    tmp_path: Path,
 ) -> None:
     name = os.path.basename(binary)
     shutil.copy2(os.path.realpath(binary), cfg.scripts_dir / name)
@@ -237,9 +242,36 @@ def test_system_binary_runs_under_the_runner(
             raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
 
         monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
-    resp = run(cfg, name, argv=argv, require_sealed_copy=sealed)
+    checks_name = sealed and _checks_its_executable_name(binary, tmp_path)
+    extra = {"limits": {"sealed_suspect_ms": 5000}} if checks_name else {}
+    resp = run(cfg, name, argv=argv, require_sealed_copy=sealed, **extra)
+    if checks_name:
+        # IT.13.4: reported as it ended, with the hint; never run again from the open fd
+        refused = (resp.get("result"), resp.get("stdout")) == ("ran", "") and resp.get(
+            "exit_code"
+        ) not in (0, None)
+        assert refused, _diagnose(binary, argv, resp)
+        assert "sealed_exec_suspect" in _notes(resp), _diagnose(binary, argv, resp)
+        # the remedy in the setup guide: an approved `#!` wrapper, the program from its own path
+        wrapper = f"{name}-wrapper"
+        write_exec(cfg.scripts_dir / wrapper, f'#!/bin/sh\nexec {binary} "$@"\n')
+        resp = run(cfg, wrapper, argv=argv, require_sealed_copy=True)
     ok = resp.get("exit_code") == 0 and resp.get("stdout") == expected
     assert ok, _diagnose(binary, argv, resp)
+
+
+def _checks_its_executable_name(binary: str, tmp_path: Path) -> bool:
+    """True when `binary` refuses to run if its executable's file name is not the utility's
+    name (the Rust coreutils patch on ubuntu-26.04). Probed apart from the runner: a copy under
+    another file name, started with argv[0] = the utility's name."""
+    probe = tmp_path / "exe-name-probe" / "not-the-utility"
+    probe.parent.mkdir(exist_ok=True)
+    shutil.copy2(os.path.realpath(binary), probe)
+    out = subprocess.run(
+        [os.path.basename(binary), "--version"], executable=probe, capture_output=True,
+        text=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, check=False,
+    )  # fmt: skip
+    return out.returncode != 0 and "does not match executable name" in out.stderr
 
 
 EXE_PROBE_C = r"""
