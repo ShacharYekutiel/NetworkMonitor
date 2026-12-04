@@ -135,9 +135,15 @@ def test_loads(source: str) -> None:
         ws["best_effort_below"],
     )
     for q in t["queries"]:
-        assert q["source"] == "winrm" and [v["when"]["version"] for v in q["variants"]] == [
-            ">=6.3"
-        ], q["id"]
+        # `cluster` has a 2012 R2 variant without ClusterFunctionalLevel (that property came in 2016)
+        want = [">=6.3", ">=10.0"] if q["id"] == "cluster" else [">=6.3"]
+        assert q["source"] == "winrm" and [v["when"]["version"] for v in q["variants"]] == want, q[
+            "id"
+        ]
+    cl = next(q for q in t["queries"] if q["id"] == "cluster")
+    props = [v["fields"]["properties"] for v in cl["variants"]]
+    assert "ClusterFunctionalLevel" not in props[0] and "ClusterFunctionalLevel" in props[1]
+    assert set(props[1]) - set(props[0]) == {"ClusterFunctionalLevel"}
 
 
 def test_shipped_registry_and_dashboard() -> None:

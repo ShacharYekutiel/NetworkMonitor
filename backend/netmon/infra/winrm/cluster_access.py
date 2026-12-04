@@ -11,7 +11,8 @@
   `Domain` + `Name` filter): a full ACE for the account itself → excess `cluster full access`;
   a full ACE for any other SID (a group: nested membership cannot be resolved without the token)
   → note `cluster_access_via_group_unknown` (BUILTIN\\Administrators and SYSTEM are left out: the
-  node check already covers Administrators membership); unreadable → note
+  node check already covers Administrators membership; so are SIDs that can contain no account:
+  service SIDs, LOCAL / NETWORK SERVICE, CREATOR OWNER); unreadable → note
   `cluster_access_unknown`. Notes never block."""
 
 from __future__ import annotations
@@ -39,6 +40,12 @@ GENERIC_ALL = 0x10000000
 GENERIC_WRITE = 0x40000000
 FULL_BITS = CLUSAPI_CHANGE_ACCESS | GENERIC_ALL | GENERIC_WRITE
 COVERED_BY_NODE_CHECK = frozenset({"S-1-5-32-544", "S-1-5-18"})  # Administrators, SYSTEM
+# SIDs that can never have our account as a member, so a full ACE for them says nothing about our
+# access: LOCAL SERVICE, NETWORK SERVICE, CREATOR OWNER (a placeholder), and every service SID
+# (NT SERVICE\\<name>, S-1-5-80-...; e.g. the cluster service's own). Without this, a full ACE for
+# NT SERVICE\\ClusSvc would put the via-group note on every cluster.
+NOT_A_GROUP = frozenset({"S-1-5-19", "S-1-5-20", "S-1-3-0"})
+SERVICE_SID_PREFIX = "S-1-5-80-"
 SD_MAX = 65_536
 
 
@@ -133,7 +140,12 @@ def classify(aces: list[Ace], account_sid: str | None) -> tuple[list[str], list[
         if a.sid == account_sid:
             if not denied:
                 excess = [EXCESS]
-        elif a.sid not in COVERED_BY_NODE_CHECK and NOTE_VIA_GROUP not in notes:
+        elif (
+            a.sid not in COVERED_BY_NODE_CHECK
+            and a.sid not in NOT_A_GROUP
+            and not a.sid.startswith(SERVICE_SID_PREFIX)
+            and NOTE_VIA_GROUP not in notes
+        ):
             notes.append(NOTE_VIA_GROUP)
     return excess, notes
 

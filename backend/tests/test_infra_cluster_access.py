@@ -72,6 +72,22 @@ FULL, READ = ca.CLUSAPI_READ_ACCESS | ca.CLUSAPI_CHANGE_ACCESS, ca.CLUSAPI_READ_
         ),
         (sd(ace(DENY, ca.CLUSAPI_CHANGE_ACCESS, ACCOUNT), ace(ALLOW, FULL, ACCOUNT)), [], []),
         (sd(dacl=False), [], []),
+        (  # a service SID (NT SERVICE\\ClusSvc) and LOCAL / NETWORK SERVICE hold no accounts
+            sd(
+                ace(ALLOW, FULL, "S-1-5-80-1-2-3-4-5"),
+                ace(ALLOW, FULL, "S-1-5-19"),
+                ace(ALLOW, FULL, "S-1-5-20"),
+                ace(ALLOW, FULL, "S-1-3-0"),
+                ace(ALLOW, READ, ACCOUNT),
+            ),
+            [],
+            [],
+        ),
+        (  # ...but a real group next to them still gets the note
+            sd(ace(ALLOW, FULL, "S-1-5-80-1-2-3-4-5"), ace(ALLOW, FULL, GROUP)),
+            [],
+            ["cluster_access_via_group_unknown"],
+        ),
     ],
     ids=[
         "direct-full",
@@ -82,6 +98,8 @@ FULL, READ = ca.CLUSAPI_READ_ACCESS | ca.CLUSAPI_CHANGE_ACCESS, ca.CLUSAPI_READ_
         "admins-system",
         "deny-wins",
         "no-dacl",
+        "service-sids",
+        "service-sid-and-group",
     ],
 )
 def test_vectors(desc: bytes, excess: list[str], notes: list[str]) -> None:

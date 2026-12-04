@@ -64,7 +64,15 @@ queries:
     interval_s: 300
     timeout_s: 60
     variants:
+      # 2012 R2: no ClusterFunctionalLevel (it came with rolling upgrades in 2016). Asking for a
+      # property a class lacks fails the whole query, which would turn the quorum sensor red.
       - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        namespace: root/MSCluster
+        class: MSCluster_Cluster
+        properties: [Name, Fqdn, QuorumType, QuorumTypeValue, QuorumPath, DynamicQuorumEnabled, WitnessDynamicWeight]
+      - when: {version: ">=10.0"}
         verified: false
         kind: wmi_class
         namespace: root/MSCluster
