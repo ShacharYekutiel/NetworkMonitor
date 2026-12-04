@@ -334,6 +334,13 @@ class _Conn:
                 self.conn.unbind()
 
 
+# Public names for other read-only LDAP users (e.g. the infra AD computer import): one LDAP
+# stack, the same targets, TLS and egress checks as the login code.
+LdapConn = _Conn
+LdapTarget = _Target
+LdapUnavailable = _Unavailable
+
+
 def _short(exc: BaseException) -> str:
     text = str(exc) or type(exc).__name__
     return text[:300]
