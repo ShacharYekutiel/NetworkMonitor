@@ -571,22 +571,28 @@ async def test_exchange_org_template_option_a_then_b(
     assert sens["PowerShell collection"].status == "up"
     assert sens["Servers in maintenance"].status == "warning"
     assert "QA-EXSE-02" in sens["Servers in maintenance"].status_message
-    assert (
-        sens["Databases not on their preferred server"].status == "warning"
-    )  # owner item 26 default
-    assert "DB-SE-02" in sens["Databases not on their preferred server"].status_message
     assert sens["Database copies not healthy"].status == "up"
     copies = {k: v for k, v in sens.items() if k.startswith("Copy ")}
     assert set(copies) == {f"Copy {d}\\{n}" for d in ("DB-SE-01", "DB-SE-02") for n in ADDRS}
     assert {v.status for v in copies.values()} == {"up"}
-    # the tracked `mounted_on` lands one pass after `on_preferred` (reported as an observation)
-    await col.cycle(1)
-    dbs = await _set_rows(rt, bid, "databases")
+    # `mounted_on` is tracked (stored once a second collection confirms it); `on_preferred` waits
+    # for it (72d3561): at no pass may a row say "not on preferred" without its mounting server
+    for _ in range(6):
+        dbs = await _set_rows(rt, bid, "databases")
+        for n, a in dbs.items():
+            assert a.get("on_preferred") is None or a.get("mounted_on"), (n, a)
+        if dbs["DB-SE-02"].get("on_preferred") == 0:
+            break
+        await col.cycle(1)
     assert {
         n: (a.get("mounted_on"), a.get("on_preferred"))
         for n, a in dbs.items()
         if n.startswith("DB-SE")
     } == {"DB-SE-01": ("qa-exse-01", 1), "DB-SE-02": ("qa-exse-01", 0)}
+    await col.cycle(1)  # the rollup reads the stored rows
+    sens = await sensors(rt, oid)
+    not_pref = sens["Databases not on their preferred server"]
+    assert not_pref.status == "warning" and "DB-SE-02" in not_pref.status_message  # item 26
 
     # ---- a copy fails on the stub → its sensor down, the rollup counts it
     assert (
@@ -640,13 +646,7 @@ async def test_exchange_org_template_option_a_then_b(
 
 
 @requires_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="product defect (reported): the bind preview's server rows read `dag` only, "
-    "not msExchMDBAvailabilityGroupLink, so every server shows dag null and every DAG 0 servers "
-    "(netmon/infra/exchange/org.py server_rows / dag_rows); the fix's commit removes this marker",
-)
-async def test_bind_preview_names_each_servers_dag(
+async def test_bind_preview_names_each_servers_dag(  # the defect fixed by d6d136a
     rt: Any, admin: httpx.AsyncClient, lab: Lab
 ) -> None:
     from tests.test_infra_windows_e2e import bind
