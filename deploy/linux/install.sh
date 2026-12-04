@@ -671,6 +671,9 @@ fi
 # [infra-S5] python-tds (SQL Server client, pure Python) and pyOpenSSL (its TLS layer) likewise.
 "${VENV}/bin/python" -c 'import pytds, OpenSSL.SSL' >/dev/null 2>&1 \
   || die "python-tds / pyOpenSSL (SQL Server monitoring) were not installed into ${VENV}."
+# [infra-S6] psrpcore (Exchange management cmdlets over PSRP, pure Python) likewise.
+"${VENV}/bin/python" -c 'import psrpcore' >/dev/null 2>&1 \
+  || die "psrpcore (Exchange monitoring) was not installed into ${VENV}."
 
 # Make sure the SPA sits next to the installed package (NETMON_FRONTEND_DIST default),
 # even if the package data configuration did not pick it up.
