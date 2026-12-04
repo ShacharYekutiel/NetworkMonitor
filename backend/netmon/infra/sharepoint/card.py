@@ -18,8 +18,9 @@ Sources (nothing is read from a server):
   the `web_app_servers` rows of that item with `alive = 0` (reader-visible members only);
   `sp_version` is null (a sensor stores numbers only).
 - **sql_instances / content_dbs**: the `sql_instances` param's `mssql_instance` bindings and
-  their stored `databases` rows matching `content_db_pattern` (RE2), sizes against
-  `infra_sharepoint_content_db_warning_gb` / `_down_gb` (0 = no red).
+  their stored `databases` rows, counted by the rules of the farm template's foreign view
+  `content_dbs` (S7-05): its `row_filter` pattern and its `cell_bounds` on `attr.size_mb`
+  (`foreign.cell_status`; the size settings, 0 = no red).
 - **problems**: members' `services` rows (auto-start, not running), `app_pools` rows not running
   (state values **unverified**), web applications down, failing member checks, certificates in
   warning / down.
@@ -146,24 +147,72 @@ def _attr(row: Any, name: str) -> Any:
     return low.get(name.lower())
 
 
+# the foreign view the farm template shows its content databases with (S7-05); the card
+# counts by the same rules: its `row_filter` pattern and its `cell_bounds` on `attr.size_mb`
+CONTENT_VIEW = "content_dbs"
+DEFAULT_SIZE_BOUND = {
+    "field": "attr.size_mb",
+    "divide_by": 1024,
+    "warning_max": {"setting": "infra_sharepoint_content_db_warning_gb"},
+    "down_max": {"setting": "infra_sharepoint_content_db_down_gb"},
+}
+
+
+def content_view(snap: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The farm snapshot's foreign view over the S5 `databases` set (else a stand-in with the
+    contract's defaults: the `content_db_pattern` param and the two size settings)."""
+    for v in snap.get("views") or []:
+        f = v.get("foreign") if isinstance(v, Mapping) else None
+        if isinstance(f, Mapping) and f.get("set") == spfarm.DATABASES_SET:
+            return v
+    rf = {"field": "label", "regex": {"param": "content_db_pattern"}}
+    return {"id": CONTENT_VIEW, "row_filter": rf, "cell_bounds": [DEFAULT_SIZE_BOUND]}
+
+
+def view_settings_keys(view: Mapping[str, Any]) -> set[str]:
+    from netmon.infra.views import foreign
+
+    return {
+        str(b["setting"])
+        for e in view.get("cell_bounds") or []
+        for b in (e.get(k) for k in foreign.BOUNDS)
+        if isinstance(b, Mapping) and b.get("setting")
+    }
+
+
 def content_dbs_out(
     sql_bids: Sequence[int],
     dbs: Sequence[Any],
-    pattern: str | None,
+    view: Mapping[str, Any],
+    params: Mapping[str, Any],
     groups: frozenset[int] | None,
-    warn_gb: int,
-    down_gb: int,
+    settings: Mapping[str, Any],
 ) -> dict[str, Any]:
+    """`content_dbs` of one farm: the rows of its SQL instances that pass the view's
+    `row_filter` (RE2 of the safe subset, as the view's PostgreSQL `~`), sized by its
+    `cell_bounds` (`foreign.cell_status`: a `down` setting of 0 = no red); rows of devices the
+    reader may not see are counted in `hidden`, never named."""
+    from netmon.infra.views import foreign
     from netmon.util.saferegex import compile_safe
 
-    rx = compile_safe(pattern or "", ignorecase=False)
+    rf = view.get("row_filter") if isinstance(view.get("row_filter"), Mapping) else {}
+    pattern = rf.get("regex") if rf else None
+    if isinstance(pattern, Mapping):
+        pattern = params.get(str(pattern.get("param")))
+    field = str((rf or {}).get("field") or "label")
+    rx = compile_safe(pattern, ignorecase=False) if isinstance(pattern, str) and pattern else None
+    bound = next(
+        (e for e in view.get("cell_bounds") or [] if e.get("field") == "attr.size_mb"), None
+    )
     count = hidden = over_w = over_d = 0
     largest: dict[str, Any] | None = None
     for r in dbs:
         if int(r.binding_id) not in sql_bids:
             continue
-        if pattern and (rx is None or not rx.search(str(r.label))):
-            continue
+        if isinstance(pattern, str) and pattern:
+            subject = r.label if field == "label" else _attr(r, field[len("attr.") :])
+            if rx is None or subject is None or not rx.search(str(subject)):
+                continue
         if not _visible(groups, r.group_id):
             hidden += 1
             continue
@@ -171,10 +220,9 @@ def content_dbs_out(
         size = _num(_attr(r, "size_mb"))
         if size is None:
             continue
-        if size > warn_gb * 1024:
-            over_w += 1
-        if down_gb > 0 and size > down_gb * 1024:
-            over_d += 1
+        st = foreign.cell_status(size, bound, settings) if bound is not None else None
+        over_w += int(st in ("warning", "down"))
+        over_d += int(st == "down")
         if largest is None or size > largest["size_mb"]:
             largest = {"name": str(r.label), "size_mb": size}
     return {"count": count, "hidden": hidden, "over_warning": over_w, "over_down": over_d,
@@ -182,7 +230,7 @@ def content_dbs_out(
 
 
 PAGE_SQL = """
-SELECT b.id AS binding_id, b.device_id, b.params, d.name AS device_name, d.group_id,
+SELECT b.id AS binding_id, b.device_id, b.params, b.resolved, d.name AS device_name, d.group_id,
        f.binding_id AS f_id, f.farm_id, f.member_notices, f.builds_seen
 FROM template_bindings b
 JOIN devices d ON d.id = b.device_id
@@ -314,8 +362,9 @@ async def page(
     labels = await cr.credential_labels(
         session, {st.credential_ref for st in states.values()} - {None}
     )
-    warn_gb = int(await settings_svc.get(session, "infra_sharepoint_content_db_warning_gb"))
-    down_gb = int(await settings_svc.get(session, "infra_sharepoint_content_db_down_gb"))
+    views = {int(r.binding_id): content_view(r.resolved or {}) for r in rows}
+    keys = set().union(*(view_settings_keys(v) for v in views.values()))
+    bound_values = {k: await settings_svc.get(session, k) for k in sorted(keys)}
     now = rt.clock.now()
     sctx = await ver.support_ctx(session, now)
     on = rt.features.enabled(AREA_FEATURE)
@@ -395,10 +444,10 @@ async def page(
                 "content_dbs": content_dbs_out(
                     [i for i in own_sql if i in sql_by],
                     dbs,
-                    prm.get("content_db_pattern"),
+                    views[bid],
+                    prm,
                     groups,
-                    warn_gb,
-                    down_gb,
+                    bound_values,
                 ),  # fmt: skip
                 "problems": problems_out(
                     web_apps,
@@ -459,7 +508,7 @@ def problems_out(
 
 async def _version(session: Any, rt: Any, build: str | None, sctx: Any) -> dict[str, Any]:
     session.info.setdefault("rt", rt)
-    return await spfarm.version_view(session, build)
+    return await spfarm.version_view(session, build, sctx)
 
 
 async def one(session: Any, rt: Any, binding_id: int, groups: frozenset[int] | None = None) -> Any:

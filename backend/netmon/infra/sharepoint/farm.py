@@ -350,7 +350,7 @@ def server_rows(
     return out
 
 
-async def version_view(session: Any, build: str | None) -> dict[str, Any]:
+async def version_view(session: Any, build: str | None, sctx: Any = None) -> dict[str, Any]:
     """The lowest member build → product, `version_status`, `support` (the `sharepoint_server`
     template's ranges and phases when it is in the registry; else `unknown`)."""
     from netmon.infra.bindings import service as svc
@@ -364,7 +364,8 @@ async def version_view(session: Any, build: str | None) -> dict[str, Any]:
     rt = session.info.get("rt")
     if tpl is None or parsed is None or rt is None:
         return out
-    sctx = await ver.support_ctx(session, rt.clock.now())
+    if sctx is None:  # (the farm card reads it once per page)
+        sctx = await ver.support_ctx(session, rt.clock.now())
     phases = ver.phases_of(tpl)
     out["version_status"] = ver.version_status(tpl, parsed, sctx.today, phases)
     out["support"] = ver.support(phases, parsed, sctx.today, sctx.notice_days)
