@@ -71,6 +71,15 @@ export function factText(
   return v;
 }
 
+/** A boolean fact: true / false as stored; absent (or not a boolean) → null (not determined yet). */
+export function factBool(
+  facts: Record<string, string | boolean> | null | undefined,
+  key: string,
+): boolean | null {
+  const v = facts?.[key];
+  return typeof v === 'boolean' ? v : null;
+}
+
 export function useBindings(deviceId: number) {
   return useQuery({
     queryKey: qkInfra.bindings(deviceId),

@@ -35,7 +35,9 @@ const host = (cm: WinrmHost['cluster_member']): WinrmHost =>
     collection: null,
   }) as unknown as WinrmHost;
 
-function setup(o: { viewer?: boolean; lang?: 'en' | 'he'; collecting?: boolean } = {}) {
+function setup(
+  o: { viewer?: boolean; lang?: 'en' | 'he'; collecting?: boolean; fact?: boolean | null } = {},
+) {
   return mockFetch((m, url, body) => {
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
@@ -48,6 +50,21 @@ function setup(o: { viewer?: boolean; lang?: 'en' | 'he'; collecting?: boolean }
       return {
         status: 200,
         body: { default_language: o.lang ?? 'en', features: { infra_servers: true } },
+      };
+    if (url.startsWith('/api/devices/21/bindings'))
+      return {
+        status: 200,
+        body: {
+          items: [
+            {
+              id: 5,
+              device_id: 21,
+              template_id: 'windows_server',
+              detected_facts:
+                o.fact === undefined || o.fact === null ? {} : { cluster_member: o.fact },
+            },
+          ],
+        },
       };
     if (url === '/api/infra/clusters')
       return {
@@ -264,6 +281,34 @@ describe('[infra-S4] S4-F3 node strip and banner', () => {
     );
     await waitFor(() => expect(screen.queryByTestId('cluster-setup-left')).toBeNull());
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('the fact (detected_facts.cluster_member === true) alone shows the banner', async () => {
+    setup({ fact: true });
+    show(host(null));
+    expect(await screen.findByTestId('cluster-setup-banner')).toBeInTheDocument();
+  });
+
+  it('fact true but a cluster binding already binds the server: no banner', async () => {
+    setup({ fact: true });
+    show(host({ cluster_device_id: 90, cluster_name: 'CL1' }));
+    await screen.findByTestId('cluster-member-strip');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByTestId('cluster-setup-banner')).toBeNull();
+  });
+
+  it('fact false or absent, no host signal: no banner', async () => {
+    for (const fact of [false, null]) {
+      const calls = setup({ fact });
+      const { unmount } = show(host(null));
+      await waitFor(() =>
+        expect(calls.some((c) => c.url.startsWith('/api/devices/21/bindings'))).toBe(true),
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      expect(screen.queryByTestId('cluster-setup-banner')).toBeNull();
+      unmount();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('viewer: the banner text, no action', async () => {

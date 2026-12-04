@@ -12,7 +12,13 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { endpoints, qk, type DeviceInput } from '../../../api/endpoints';
-import { CLUSTER_TEMPLATE, clustersApi, qkClusters } from '../../../api/infraClusters';
+import {
+  CLUSTER_NODE_TEMPLATE,
+  CLUSTER_TEMPLATE,
+  clustersApi,
+  qkClusters,
+} from '../../../api/infraClusters';
+import { factBool, useBindings } from './ServerStrips';
 import type { WinrmHost } from '../../../api/infraServers';
 import { useAuth } from '../../../hooks/auth';
 import { useInfraT } from '../../../i18n/infra';
@@ -238,7 +244,17 @@ export function SetupClusterBanner({ host }: { host: WinrmHost }) {
   const { isAdmin } = useAuth();
   const [open, setOpen] = useState(false);
   const cm = host.cluster_member;
-  if (!cm || cm.cluster_device_id !== null) return null;
+  // the S4-04 fact of the server's windows_server binding (1547a29), or the host's own reading of it
+  const bindings = useBindings(host.device_id);
+  const fact = (bindings.data?.items ?? []).some(
+    (b) =>
+      b.template_id === CLUSTER_NODE_TEMPLATE &&
+      factBool(b.detected_facts, 'cluster_member') === true,
+  );
+  const inCluster = fact || (!!cm && cm.cluster_device_id === null && cm.cluster_name === null);
+  // a cluster binding already binds this server (its member_of cluster device) → no banner
+  const bound = !!cm && cm.cluster_device_id !== null;
+  if (!inCluster || bound) return null;
   return (
     <>
       <Banner
