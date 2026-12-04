@@ -357,6 +357,7 @@ async def create_binding(
             exchange_org.server_rows(
                 exchange_org.rows_of(exchange_read, exchange_org.SERVERS_QUERY)
             ),
+            exchange_org.rows_of(exchange_read, exchange_org.SERVERS_QUERY),  # the set's seed
         )
     if seed is not None:  # [infra-S4] S4-07 the cluster source row, the bind-time node choice
         await cluster_bind.after_bind(session, b, seed, about, body.cluster, actx)

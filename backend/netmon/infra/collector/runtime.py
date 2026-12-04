@@ -179,6 +179,7 @@ EXCH_CTX_KEYS = {
 # [infra-S6] S6-09 the text of a cmdlet-fed sensor while option B is off (api.md `Sensor`)
 CMDLETS_OFF_MESSAGE = "Management cmdlets are off"
 PSRP_SOURCE = "psrp"
+PROBE_NOW_CONCURRENCY = 4  # [infra-S6] first probes of a confirm's new bindings at once
 
 VSPHERE_CTX_KEYS = (
     "vsphere_update_interval_s",
@@ -1093,6 +1094,33 @@ class InfraCollector:
         while self._first_starts and self._first_starts[0] < now - spread:
             self._first_starts.popleft()
         return len(self._first_starts) < int(self.settings.get("infra_first_collection_burst", 10))
+
+    def probe_and_run_soon(self, binding_ids: list[int]) -> None:
+        """[infra-S6] QA8 DEFECT_CONFIRM_BIND (`svc.first_run`): bindings a confirm created with
+        defaults get what a bind gives — the version probe at once (not the daily pass; their
+        variants are chosen by it), then their first collection (`run_binding_soon`)."""
+        if not self.running or not binding_ids:
+            return
+        task = asyncio.create_task(self._probe_then_soon(list(binding_ids)))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _probe_then_soon(self, binding_ids: list[int]) -> None:
+        await self.reload()  # the new bindings in the plan (their probes in `plan.probes`)
+        sem = asyncio.Semaphore(PROBE_NOW_CONCURRENCY)
+
+        async def one(bid: int) -> None:
+            if bid in self.plan.probes and bid not in self._first_probed:
+                self._first_probed.add(bid)
+                self._first_probe.discard(bid)
+                async with sem:
+                    try:
+                        await self.probe_binding(bid)
+                    except Exception:  # noqa: BLE001 - the daily pass retries
+                        log.warning("The first version probe of binding %s failed", bid)
+            await self._soon(bid, True)
+
+        await asyncio.gather(*(one(b) for b in binding_ids))
 
     def run_binding_soon(self, binding_id: int, first: bool = True) -> None:
         """The binding's collection soon (api.md `run_soon`). `first` (a bind / resume): at once

@@ -11,7 +11,8 @@
   never connects to the device's host).
 - **Apply** (`before_bind` / `after_bind`): one `exchange_org` binding per organisation GUID
   (`409 exchange_org_bound` naming the existing device); the `infra_exchange_orgs` row in the
-  bind's transaction.
+  bind's transaction, and the `servers` rows it read stored in the binding's `servers` set
+  (`seed_servers`: the members preview / confirm work before the first collection).
 - **Members** (`confirm`): link / create the server devices (`infra_kind = server`),
   `member_of` → the organisation device (source `ldap`), optional `exchange_server` /
   `exchange_endpoints` bindings with defaults and no per-device dry run (the AD-import rule);
@@ -404,11 +405,19 @@ async def check_org(session: Any, org: Mapping[str, str] | None) -> None:
 
 
 async def after_bind(
-    session: Any, b: Any, org: Mapping[str, str] | None, servers: Sequence[Mapping[str, Any]]
+    session: Any,
+    b: Any,
+    org: Mapping[str, str] | None,
+    servers: Sequence[Mapping[str, Any]],
+    seed_rows: Sequence[Mapping[str, Any]] | None = None,
 ) -> None:
     """The `infra_exchange_orgs` row in the bind's transaction (org, versions seen, the server
-    order empty until members exist)."""
+    order empty until members exist); with `seed_rows` (the apply's own `servers` read) the
+    binding's `servers` set is seeded (`seed_servers`)."""
     import json
+
+    if seed_rows:
+        await seed_servers(session, b, seed_rows)
 
     await session.execute(
         text(
@@ -422,6 +431,58 @@ async def after_bind(
             "v": json.dumps(versions_seen(servers)),
         },
     )
+
+
+async def seed_servers(session: Any, b: Any, raw_rows: Sequence[Mapping[str, Any]]) -> int:
+    """[infra-S6] QA8 DEFECT_BIND_MEMBERS: the `servers` rows the apply read, stored in the new
+    binding's `servers` set in the bind's transaction, exactly as a collection stores them (the
+    join's `derive_servers`, the set's classification, key, label and attributes) — so the
+    members preview / confirm (`stored_servers`) work right after the bind, before the first
+    collection. The set's `last_sync_at` stays NULL: the first collection still runs its full
+    sync (these rows are then existing instances, their attributes refreshed). Returns the
+    number of rows stored."""
+    import json
+
+    from netmon.infra.sets import attrs, plan
+
+    spec = next(
+        (s for s in (b.resolved or {}).get("instance_sets") or [] if s["id"] == SERVERS_QUERY),
+        None,
+    )
+    if spec is None:
+        return 0
+    row = (
+        await session.execute(
+            text(
+                "SELECT id, max_instances FROM infra_instance_sets "
+                "WHERE binding_id = :b AND set_key = :k"
+            ),
+            {"b": int(b.id), "k": SERVERS_QUERY},
+        )
+    ).first()
+    if row is None:
+        return 0
+    rows = [dict(r) for r in raw_rows]
+    join.derive_servers(rows)
+    _, kept = plan.classify(spec, rows)
+    kept = [c for c in kept if c.match][: int(row.max_instances)]
+    if not kept:
+        return 0
+    dumps = [
+        json.dumps(attrs.attributes_of(spec, c.row), ensure_ascii=False, sort_keys=True)
+        for c in kept
+    ]
+    await session.execute(
+        text(
+            "INSERT INTO infra_instances (set_id, key, label, attributes, present, first_seen, "
+            "last_seen) SELECT :s, v.key, v.label, CAST(v.attrs AS jsonb), true, now(), now() "
+            "FROM unnest(CAST(:keys AS text[]), CAST(:labels AS text[]), CAST(:attrs AS text[])) "
+            "AS v(key, label, attrs) ON CONFLICT (set_id, key) DO NOTHING"
+        ),
+        {"s": int(row.id), "keys": [c.key for c in kept], "labels": [c.label for c in kept],
+         "attrs": dumps},
+    )  # fmt: skip
+    return len(kept)
 
 
 # ------------------------------------------------------------------ one read (apply, members)

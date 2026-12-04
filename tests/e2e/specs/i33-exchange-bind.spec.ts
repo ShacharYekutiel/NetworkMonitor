@@ -21,7 +21,6 @@ import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, 
 import { expectReadOnly as expectWinrmReadOnly, startWinrmSim, winrmCredentials, type WinrmSim } from '../lib/winrmSim';
 import {
   ORG,
-  collectNow,
   deleteExchangeDevice,
   expectLdapReadOnly,
   ldapCredentials,
@@ -182,29 +181,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
 
     const bs = await bindings(org);
     expect(bs.map((b) => b.template_id)).toEqual(['exchange_org']);
-    // DEFECT_BIND_MEMBERS (reported): the confirm right after the apply is checked against the stored `servers` set,
-    // which the first collection writes, so it is refused (422 unknown_server; the dialog's toast says the servers
-    // were not linked). Until fixed, the same choices are confirmed again from the card ("Review servers…") after the
-    // first collection; the defect itself is the known-defect test at the end of this file.
-    if ((await admin.get(`/api/infra/exchange/${bs[0].id}`)).members.length === 0) {
-      await expect(page.getByText(tr('infra.s6.bind.membersFailed', { reason: '' }, lang).split(':')[0])).toBeVisible();
-      await collectNow(admin, org, 'ldap');
-      await page.goto(`/devices/${org}`);
-      await page.locator(`[data-testid="ex-card"][data-binding="${bs[0].id}"]`).getByTestId('ex-members-open').click();
-      const md = page.getByTestId('ex-members-dialog');
-      const mrow = (n: string) => md.locator(`[data-testid="exchange-server"][data-server="${n}"]`);
-      await expect(md.getByTestId('exchange-server')).toHaveCount(5);
-      await mrow('QA-EX19-02').getByTestId('exchange-action').selectOption('link');
-      await mrow('QA-EX19-02').getByTestId('exchange-candidate').selectOption(String(amb[0]));
-      await mrow('QA-EX16-01').getByTestId('exchange-action').selectOption('skip');
-      await mrow('QA-EXSE-02').getByRole('checkbox', { name: tr('infra.s6.bind.bindEndpoints', {}, lang) }).uncheck();
-      await mrow('QA-EX19-01').getByRole('checkbox', { name: tr('infra.s6.bind.bindServer', {}, lang) }).uncheck();
-      const again = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/infra\/exchange\/\d+\/members$/.test(new URL(r.url()).pathname));
-      await md.getByTestId('ex-members-do').click();
-      const body = (await again).postDataJSON();
-      expect(body.items.map((i: any) => [i.server, i.action, i.bind])).toEqual(members.items.map((i: any) => [i.server, i.action, i.bind]));
-      await expect(md).toHaveCount(0);
-    }
+    // DEFECT_BIND_MEMBERS fixed (B13): the apply seeds the `servers` set, so the dialog's confirm right after it links
     const o = await admin.get(`/api/infra/exchange/${bs[0].id}`);
     for (const m of o.members) devices.add(m.device_id);
     const ids = Object.fromEntries(o.members.map((m: any) => [m.device_id, m.name]));
@@ -280,11 +257,10 @@ for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
 
 
 // ------------------------------------------------------------------------------------------------ known defect
-// DEFECT_BIND_MEMBERS (reported, S6-Q2): `POST …/members` right after the `exchange_org` binding is created (what the
-// bind dialog's apply does) answers 422 unknown_server: the "current preview" is the stored `servers` set, empty until
-// the first collection. Expected to fail until fixed (then remove `test.fail` and the card path above).
-test('known defect: the members confirm right after the apply links the servers', async () => {
-  test.fail(true, 'DEFECT_BIND_MEMBERS: members confirm checked against a set the first collection writes');
+// DEFECT_BIND_MEMBERS (reported, S6-Q2; fixed by B13): `POST …/members` right after the `exchange_org` binding is
+// created (what the bind dialog's apply does) answered 422 unknown_server; the apply now stores the servers it read in
+// the binding's `servers` set, so the confirm is checked against them before the first collection.
+test('the members confirm right after the apply links the servers (DEFECT_BIND_MEMBERS fixed)', async () => {
   const org = await orgDevice();
   try {
     const b = await admin.post(`/api/devices/${org}/bindings`, { template_id: 'exchange_org', dry_run: false });

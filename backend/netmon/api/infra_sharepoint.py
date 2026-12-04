@@ -100,6 +100,9 @@ async def sharepoint_members(
         {k: [None, v] for k, v in counts.items()} | {"binding_id": [None, bid]},
     )
     await session.commit()
+    from netmon.infra.bindings import service as svc  # [infra-S6] the bindings it created
+
+    svc.first_run(rt, svc.take_new_bindings(session))
     rt.config_changed("device", did, "updated")
     card.frame(rt, bid)
     return counts

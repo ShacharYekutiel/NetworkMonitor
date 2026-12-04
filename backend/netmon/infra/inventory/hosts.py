@@ -322,6 +322,10 @@ async def bind_defaults(
         if await svc.status_sensor(session, dev.id, src) is None:
             sensors.append(svc.build_status_sensor(dev.id, src, dev.enabled))
     session.add_all(sensors)
+    # [infra-S6] QA8 DEFECT_CONFIRM_BIND: its instance sets, as POST …/bindings creates them,
+    # and the binding noted for the caller's first run after the commit (svc.first_run)
+    session.add_all(svc.set_rows(b, snap, await svc.setting(session, "infra_set_max_instances")))
+    svc.note_new_binding(session, int(b.id))
     return None
 
 

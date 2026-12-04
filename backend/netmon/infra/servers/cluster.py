@@ -276,6 +276,7 @@ async def confirm(
             res.skipped += 1
             continue
         todo.append((it, how))
+    new_bindings: list[int] = []  # [infra-S6] their first probe and collection after the commit
     for start in range(0, max(len(todo), 1), BATCH):
         chunk = todo[start : start + BATCH]
         last = start + BATCH >= len(todo)
@@ -350,9 +351,11 @@ async def confirm(
                     },
                 )
             await session.commit()
+            new_bindings += svc.take_new_bindings(session)
     _changed(rt, bid, res.created + res.linked)
     if res.created + res.linked:
         svc.collector_changed(rt, bid)
+    svc.first_run(rt, new_bindings)
     return res
 
 

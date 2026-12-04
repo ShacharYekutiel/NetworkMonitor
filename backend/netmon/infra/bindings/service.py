@@ -510,6 +510,30 @@ def collector_changed(rt: Any, binding_id: int) -> None:
         fn(binding_id)
 
 
+NEW_BINDINGS = "infra_new_bindings"  # session.info key
+
+
+def note_new_binding(session: Any, binding_id: int) -> None:
+    """[infra-S6] A binding created with defaults (`hosts.bind_defaults`: the members / nodes
+    confirms, the AD import): noted on the session for `take_new_bindings` after the commit."""
+    session.info.setdefault(NEW_BINDINGS, []).append(binding_id)
+
+
+def take_new_bindings(session: Any) -> list[int]:
+    return list(session.info.pop(NEW_BINDINGS, None) or [])
+
+
+def first_run(rt: Any, binding_ids: list[int]) -> None:
+    """[infra-S6] QA8 DEFECT_CONFIRM_BIND: what POST …/bindings gives a new binding, for the
+    bindings a confirm created with defaults (after its commit): the version probe at once
+    (its variants are chosen by it), then the first collection and sync (`run_soon`); without
+    a collector runtime nothing happens (as `run_soon`)."""
+    runtime = getattr(rt, "infra_collector", None)
+    fn = getattr(runtime, "probe_and_run_soon", None)
+    if fn is not None and binding_ids:
+        fn(list(binding_ids))
+
+
 def run_soon(rt: Any, binding_id: int, first: bool = True) -> None:
     """The first collection and sync at once (api.md `run_soon`): handed to the collector
     runtime when it runs (F0-03 / F0-05). `first` = a bind / resume (joins the first-collection

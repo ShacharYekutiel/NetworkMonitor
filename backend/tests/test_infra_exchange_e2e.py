@@ -19,10 +19,12 @@ collection, rollups, DAG via the S4 cluster, cmdlet sensors) is added when the t
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import secrets
 import sys
+import types
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -643,6 +645,117 @@ async def test_exchange_org_template_option_a_then_b(
     assert stored and not any(LEAK in x for x in stored)
     await assert_no_secret(rt, guard, lab.kdc.password, lab.ad_password)
     assert LEAK not in "\n".join(guard.lines)
+
+
+@requires_db
+async def test_members_confirm_right_after_the_apply(
+    rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any
+) -> None:
+    """QA8 DEFECT_BIND_MEMBERS: the bind dialog confirms the members right after the apply,
+    before any collection. The apply stores the `servers` rows it read in the binding's
+    `servers` set (as a collection stores them), so the preview lists the servers and the
+    confirm links / creates; the first collection then finds the same rows (no attribute
+    change, nothing new or missing)."""
+    from tests.test_infra_windows_e2e import bind
+
+    oid = await _org_device(admin, lab)
+    bid = int((await bind(admin, oid, "exchange_org"))["id"])
+    seeded = await _set_rows(rt, bid, "servers")
+    assert {n: (a["dns_name"], a["version"], a.get("dag")) for n, a in seeded.items()} == {
+        s.name: (s.fqdn, O.build_string(s.version), s.dag) for s in O.ORGANISATION.servers
+    }
+    url = f"/api/infra/exchange/{bid}/members"
+    prev = (await admin.get(f"{url}/preview")).json()["items"]
+    assert sorted(i["name"] for i in prev) == sorted(s.name for s in O.ORGANISATION.servers)
+    r = await admin.post(url, json={"items": [{"server": n, "action": "create"} for n in ADDRS]})
+    assert r.status_code == 200 and r.json()["created"] == 2, r.text
+    members = (await admin.get(f"/api/infra/exchange/{bid}")).json()["members"]
+    assert {m["name"] for m in members} == set(ADDRS)
+    await col.cycle(2)
+    assert await _set_rows(rt, bid, "servers") == seeded  # the collection wrote the same rows
+    async with rt.sessionmaker() as s:
+        kinds = (
+            await s.execute(
+                text("SELECT kind, message FROM events WHERE device_id = :d"), {"d": oid}
+            )
+        ).all()
+    assert [k for k in kinds if k.kind == "infra_attr_change"] == []
+    assert lab.stub.log() == []
+
+
+@requires_db
+async def test_confirm_bindings_get_sets_and_a_first_run(
+    rt: Any, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """QA8 DEFECT_CONFIRM_BIND: the bindings the members confirm creates with defaults
+    (`bind_defaults`, shared by the S3 AD import, the S4 nodes and S7 members confirms) get
+    their instance sets, as POST …/bindings creates them, and after the commit the collector's
+    first run for exactly those bindings: the version probe at once, then the first
+    collection (`probe_and_run_soon`; the runtime order is tested in
+    test_probe_and_run_soon_probes_first)."""
+    o = await _organisation(rt, admin)
+    calls: list[list[int]] = []
+    fake = types.SimpleNamespace(probe_and_run_soon=calls.append)
+    monkeypatch.setattr(rt, "infra_collector", fake, raising=False)
+    monkeypatch.setitem(rt.features.values, "infra_applications", True)
+    url = f"/api/infra/exchange/{o['binding']}/members"
+    both = ["exchange_server", "exchange_endpoints"]
+    r = await admin.post(url, json={"items": [
+        {"server": "QA-EXSE-01", "action": "create", "bind": both},
+        {"server": "QA-EXSE-02", "action": "create", "bind": []},
+    ]})  # fmt: skip
+    assert r.status_code == 200 and r.json()["bound"] == 2, r.text
+    async with rt.sessionmaker() as s:
+        rows = (
+            await s.execute(
+                text(
+                    "SELECT b.id, b.template_id, b.detected_at, "
+                    "(SELECT count(*) FROM infra_instance_sets t WHERE t.binding_id = b.id) AS n "
+                    "FROM template_bindings b JOIN devices d ON d.id = b.device_id "
+                    "WHERE d.name = 'QA-EXSE-01' ORDER BY b.id"
+                )
+            )
+        ).all()
+    by = {r.template_id: r for r in rows}
+    want_sets = {t: len(_tpl_sets(t)) for t in ("exchange_server", "exchange_endpoints")}
+    assert {t: int(by[t].n) for t in by} == want_sets and want_sets["exchange_endpoints"] == 3
+    assert calls == [[int(r.id) for r in rows]]
+
+
+def _tpl_sets(tid: str) -> list[Any]:
+    from netmon.templates import registry
+
+    return list(registry.current().service_by_id[tid].get("instance_sets") or [])
+
+
+async def test_probe_and_run_soon_probes_first(rt: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime side of the first run: each new binding with a version probe is probed
+    once (not left for the daily pass), then its first collection is asked (`_soon`), in that
+    order; a binding without a probe only gets its collection."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    c = InfraCollector(rt)
+    c.running = True
+    log: list[tuple[str, int]] = []
+
+    async def reload() -> None:
+        c.plan.probes = {1, 2}
+
+    async def probe(bid: int) -> bool:
+        log.append(("probe", bid))
+        return True
+
+    async def soon(bid: int, first: bool = True) -> None:
+        log.append(("soon", bid))
+
+    monkeypatch.setattr(c, "reload", reload)
+    monkeypatch.setattr(c, "probe_binding", probe)
+    monkeypatch.setattr(c, "_soon", soon)
+    c.probe_and_run_soon([1, 3])
+    await asyncio.gather(*list(c._tasks))  # noqa: SLF001
+    assert log.index(("probe", 1)) < log.index(("soon", 1))
+    assert ("probe", 3) not in log and ("soon", 3) in log
+    assert 1 in c._first_probed  # noqa: SLF001 - never probed again as "first"
 
 
 @requires_db

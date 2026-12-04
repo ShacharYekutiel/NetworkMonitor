@@ -438,7 +438,7 @@ async def ad_import(
         rt.request_rollup()
         for bid in res.binding_ids:  # the collector reads the new bindings at once
             svc.collector_changed(rt, bid)
-            svc.run_soon(rt, bid)
+        svc.first_run(rt, res.binding_ids)  # [infra-S6] version probe, then run_soon
     return {
         "created": len(res.created),
         "linked": len(res.linked),

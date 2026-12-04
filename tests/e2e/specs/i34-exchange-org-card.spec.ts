@@ -421,9 +421,8 @@ test('the organisation\'s versions carry their support (SE supported, 2019 / 201
 // DEFECT_CONFIRM_BIND (reported, S6-Q2): a member's `exchange_server` / `exchange_endpoints` bound by the members
 // confirm (`bind_defaults`, no dry run) gets no version until the daily version probe, so every query but the version
 // probe stays unsupported (no services, queues, mounted databases, events), and its instance sets (`cert_*`) are never
-// created (the card's certificate CN stays empty). Expected to fail until fixed (then remove `test.fail`).
-test('known defect: a member bound by the confirm collects its queries and keeps its certificate sets', async () => {
-  test.fail(true, 'DEFECT_CONFIRM_BIND: bindings of the members confirm wait for the daily version probe, no sets');
+// created (the card's certificate CN stays empty). Fixed by B13 (sets at bind, version probe then first collection).
+test('a member bound by the confirm collects its queries and keeps its certificate sets (DEFECT_CONFIRM_BIND fixed)', async () => {
   test.setTimeout(240_000);
   const g = await defaultGroupId(admin);
   const dev = (await admin.post('/api/devices', { group_id: g, name: 'QA-EX19-01', host: 'localhost', auto_sensors: [], infra_kind: 'server' })).id;
