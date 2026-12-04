@@ -437,7 +437,9 @@ async def test_bind_creates_previewed_sensors(
         "view_ids",
         "created_at",
         "updated_at",
+        "warnings",  # [infra-S6] the bind's 201 only (kerberos_short_hostname)
     }
+    assert b["warnings"] == []
     assert (b["template_id"], b["template_version"], b["template_source"]) == (TID, 1, "user")
     assert b["template_name"] == {"en": "QA appliance", "he": "מכשיר בדיקה"}
     assert (b["state"], b["feature_on"], b["instance_key"]) == ("active", True, "")

@@ -21,9 +21,9 @@ from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
+from netmon.infra.bindings import kerberos_hosts, resolve, vhost_guard
 from netmon.infra.bindings import params as binding_params  # [infra-S7] binding_list
 from netmon.infra.bindings import preview as pv
-from netmon.infra.bindings import resolve, vhost_guard
 from netmon.infra.bindings import service as svc
 from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
@@ -122,6 +122,8 @@ async def _preview(
     ctx = await _exec_ctx(session)
     cap = await svc.setting(session, "infra_set_max_instances")
     new_sources = await _new_status_sources(session, device.id, snapshot)
+    # [infra-S6] Kerberos to a short host name: a non-blocking warning code (kerberos_hosts.py)
+    krb_warnings = await kerberos_hosts.short_host_warnings(session, via or device, snapshot)
     inp = pv.PreviewInput(
         snapshot=snapshot,
         device=_device_ref(device),
@@ -148,6 +150,7 @@ async def _preview(
         runner = sharepoint_farm.preview_runner(runner, bool(getattr(sharepoint, "probe", False)))
     await session.rollback()  # no transaction stays open while the target answers
     out = await pv.run_preview(inp, runner)
+    out["warnings"] = list(out.get("warnings") or []) + krb_warnings  # [infra-S6]
     out.setdefault("companions", [])  # [infra-S3] S3-12: always present
     if template is not None and params is not None:  # [infra-S3] the items' notes (B1 ed25a2b)
         out["warnings"] = list(out.get("warnings") or []) + resolve.item_warnings(template, params)
@@ -370,6 +373,8 @@ async def create_binding(
         for (ct, cparams, ckey, csnap), cprobe in zip(comps, comp_probes, strict=True)
     ]
     out = await svc.binding_out(session, rt, b)
+    # [infra-S6] the 201 also says it (non-blocking; `[]` when none)
+    out["warnings"] = await kerberos_hosts.short_host_warnings(session, seed or device, snapshot)
     await session.commit()
     for bid in [b.id, *comp_ids]:
         rt.config_changed("binding", bid, "created")
