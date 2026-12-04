@@ -193,6 +193,8 @@ class _State:
     owns_env: bool = False  # KRB5_CONFIG set for a WinRM-only file (SSO sets its own)
     warned: tuple[str, ...] = ()
     pending_warnings: tuple[str, ...] = ()
+    started: int = 0  # refresh() generations: the DB read of a newer refresh ...
+    applied: int = 0  # ... is never overwritten by an older one finishing later
 
 
 _state = _State()
@@ -288,6 +290,9 @@ async def refresh(rt: Any) -> Path | None:
 
     from netmon.infra.servers import servers_on
 
+    with _state.lock:  # this refresh's generation, taken before its database read
+        _state.started += 1
+        gen = _state.started
     realms: list[WinrmRealm] = []
     warnings: list[str] = []
     if servers_on(rt):
@@ -298,6 +303,9 @@ async def refresh(rt: Any) -> Path | None:
 
     def apply() -> tuple[Path | None, tuple[str, ...]]:
         with _state.lock:
+            if gen < _state.applied:  # a newer refresh already applied its (newer) read
+                return (run_dir / CONF_NAME if _state.text is not None else None), ()
+            _state.applied = gen
             unchanged = _state.winrm == realms and _state.winrm_warnings == warnings
             _state.winrm, _state.winrm_warnings = realms, warnings
             if unchanged or (_state.sso_realms is None and not realms and not _state.owns_env):

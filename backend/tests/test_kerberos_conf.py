@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -28,6 +29,13 @@ from netmon.auth import kerberos_pure as kp
 from tests.conftest import requires_db
 
 # today's SSO file (auth/kerberos.py before S3-07: `kerberos_pure.krb5_conf(realm)`), verbatim
+
+
+def _names_realm(text: str, realm: str) -> bool:
+    """The warning names `realm` as a whole token (not a substring of another name)."""
+    return realm in re.findall(r"[A-Za-z0-9.-]+", text)
+
+
 GOLDEN_SSO = (
     "[libdefaults]\n"
     "    default_realm = EXAMPLE.NET\n"
@@ -93,7 +101,11 @@ def test_sso_wins_on_a_conflict_with_a_warning() -> None:
     assert "EXAMPLE.NET = {" not in c.text and "dc9.example.net" not in c.text
     assert ".example.net" not in c.text  # no mapping of the SSO realm's domain either
     assert c.text.startswith(GOLDEN_SSO)
-    assert len(c.warnings) == 1 and "EXAMPLE.NET" in c.warnings[0] and "SSO" in c.warnings[0]
+    assert (
+        len(c.warnings) == 1
+        and _names_realm(c.warnings[0], "EXAMPLE.NET")
+        and "SSO" in c.warnings[0]
+    )
     # only the conflicting realm: the file stays SSO's exactly, still with the warning
     c = kc.compose(["EXAMPLE.NET"], [same])
     assert c is not None and c.text == GOLDEN_SSO and len(c.warnings) == 1
@@ -230,7 +242,7 @@ async def test_conflict_raises_one_event(stub: SimpleNamespace, tmp_path: Path) 
     stub.rows = [{"auth": "kerberos", "username": "svc@EXAMPLE.NET", "kdc": ["dc9.example.net"]}]
     await kc.refresh(stub.rt)
     assert conf.read_text() == GOLDEN_SSO  # nothing silently overridden
-    assert len(stub.events) == 1 and "EXAMPLE.NET" in stub.events[0]
+    assert len(stub.events) == 1 and _names_realm(stub.events[0], "EXAMPLE.NET")
     await kc.refresh(stub.rt)  # same state: no second event
     stub.rows.append({"auth": "kerberos", "realm": "CORP.EXAMPLE", "kdc": ["dc1.corp.example"]})
     await kc.refresh(stub.rt)
@@ -256,8 +268,9 @@ async def test_winrm_only_sets_and_restores_env(stub: SimpleNamespace, tmp_path:
 
 # ---------------------------------------------------------------- SSO sign-in, infra ON
 @requires_db
+@pytest.mark.parametrize(("realm", "kdc"), [("CORP.EXAMPLE", "dc1.corp.example")])
 async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
-    app: Any, admin: httpx.AsyncClient, rt: Any, feats: Any, fake_ad: Any
+    app: Any, admin: httpx.AsyncClient, rt: Any, feats: Any, fake_ad: Any, realm: str, kdc: str
 ) -> None:
     from netmon.auth.kerberos import KerberosManager, gss_accept
     from tests.fixtures_2b3_auth import ldap_settings
@@ -280,9 +293,9 @@ async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
                 "kind": "winrm",
                 "name": "corp",
                 "credentials": {
-                    "username": "svc@CORP.EXAMPLE",
+                    "username": f"svc@{realm}",
                     "password": "winrm-test-only",
-                    "kdc": ["dc1.corp.example"],
+                    "kdc": [kdc],
                 },
             },
         )
@@ -293,14 +306,14 @@ async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
         await kc.refresh(rt)
         text = _read(conf)
         assert text.startswith(kp.krb5_conf("EXAMPLE.NET"))  # SSO's part untouched
-        assert "CORP.EXAMPLE = {" in text and "kdc = dc1.corp.example" in text
+        assert f"    {realm} = {{" in text and f"kdc = {kdc}" in text
         assert "winrm-test-only" not in text
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
             r = await c.get("/api/auth/sso/kerberos", headers=neg("jdoe@EXAMPLE.NET"))
             assert r.status_code == 200, r.text
             assert r.json()["user"]["username"] == "jdoe"
-            r = await c.get("/api/auth/sso/kerberos", headers=neg("jdoe@CORP.EXAMPLE"))
+            r = await c.get("/api/auth/sso/kerberos", headers=neg(f"jdoe@{realm}"))
             assert r.status_code == 401  # a WinRM realm is never an SSO realm
         # infra OFF: back to SSO's file exactly
         feats(infra_servers=False)
@@ -368,3 +381,37 @@ def test_winrm_ticket_after_a_rewrite(winrm_kdc: Any, tmp_path: Path) -> None:
     finally:
         p.kill()
         p.wait(timeout=10)
+
+
+# ---------------------------------------------------------------- network lead follow-ups (97c0950)
+async def test_concurrent_refreshes_newer_wins(stub: SimpleNamespace, tmp_path: Path) -> None:
+    """Two refreshes overlap: the older one's database read finishes last and must not
+    overwrite the newer one's (generation counter)."""
+    import asyncio
+
+    calls = 0
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def rows(_s: Any) -> list[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:  # the older refresh: its read is slow
+            started.set()
+            await release.wait()
+            return [{"auth": "kerberos", "realm": "OLD.TEST", "kdc": ["dc.old.test"]}]
+        return [{"auth": "kerberos", "realm": "NEW.TEST", "kdc": ["dc.new.test"]}]
+
+    kc.winrm_rows = rows  # type: ignore[assignment]  # (restored by the stub's monkeypatch)
+    conf = tmp_path / "run" / "krb5.conf"
+    older = asyncio.create_task(kc.refresh(stub.rt))
+    await started.wait()
+    await kc.refresh(stub.rt)  # the newer one finishes first
+    release.set()
+    await older
+    text = _read(conf)
+    assert "NEW.TEST = {" in text and "OLD.TEST" not in text
+    # sequential refreshes still apply in order
+    calls = 1
+    await kc.refresh(stub.rt)
+    assert "NEW.TEST = {" in _read(conf)
