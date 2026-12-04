@@ -24,7 +24,19 @@ deny-list (`denylist.rest_strip`), then sanitised:
 Placeholders are stable within one capture (the same original → the same placeholder). The file
 holds no request header, no credential, no URL query string and no host; a `_comment` names the
 release and the date. Refused: a binding whose template's feature is OFF, or that has no
-`rest_get` query. `tests/sim/ontap/server.py --capture FILE` serves a capture.
+`rest_get` or WinRM query. `tests/sim/ontap/server.py --capture FILE` serves a capture.
+
+[infra-S3] S3-Q4 — **`winrm` bindings** (Windows): the binding's WinRM queries run once on the
+device's `WinrmSession` (the kinds' executors, `prepare_job` first, the read-only WS-Man client
+only); every enumerate / invoke answer is recorded after the client's parsing and written as
+WS-Man simulator fixtures (`classes` per namespace, `registry` of the StdRegProv reads; served by
+`tests/sim/winrm/server.py --capture FILE`), sanitised by `WinrmSanitizer`, safe by default:
+computer names → `HOST-n` (DNS names → `host-n.example.invalid`), domains → `DOMAIN-n`, account
+names → `user-n` (built-in accounts and groups kept), domain SIDs → `S-1-5-21-0-0-n-<rid>`,
+GUIDs, IPs, MACs, serials, e-mails as above, volume labels / mount paths / renamed adapters →
+placeholders; event messages, descriptions and registry strings → their length class unless
+`--keep-free-text`. Software names (services, processes, event sources, adapter models) are
+kept, with any of the names above replaced inside them.
 """
 
 from __future__ import annotations
@@ -36,7 +48,7 @@ import ipaddress
 import json
 import re
 import sys
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +56,14 @@ from typing import Any
 from urllib.parse import urlsplit
 
 FORMAT = "netmon-capture/1"
+WINRM_KINDS = (
+    "wmi_class",
+    "perf_counter",
+    "event_log",
+    "wmi_method_read",
+    "service_state",
+    "process",
+)
 KEYS = ("uuid", "name", "index")  # how records of the same path are merged
 
 
@@ -60,12 +80,21 @@ def refusal(snapshot: Mapping[str, Any], features: Mapping[str, bool]) -> str | 
         return f"template {meta.get('id')} declares no feature: nothing to capture"
     if not features.get(feature):
         return f"the feature {feature} is turned off"
+    if source_of(snapshot) is None:
+        return f"template {meta.get('id')} has no rest_get or winrm query"
+    return None
+
+
+def source_of(snapshot: Mapping[str, Any]) -> str | None:
+    """ "winrm" when the binding has a query of a WinRM kind, "rest" for `rest_get`, else None."""
     kinds = set()
     for q in snapshot.get("queries") or []:
         for v in q.get("variants") or [q]:
             kinds.add(v.get("kind"))
-    if "rest_get" not in kinds:
-        return f"template {meta.get('id')} has no rest_get query"
+    if kinds & set(WINRM_KINDS):
+        return "winrm"
+    if "rest_get" in kinds:
+        return "rest"
     return None
 
 
@@ -78,8 +107,27 @@ class Page:
 
 
 @dataclass
+class WsmanCall:
+    """One WS-Man exchange as the kind saw it (after the client's parsing): an `enumerate`
+    (namespace, WQL text, rows) or an `invoke` (namespace, class, method, arguments, output);
+    `error` is the WsmanError status and `wmi_code` its WMI code when it failed."""
+
+    op: str
+    namespace: str
+    query: str | None = None
+    cls: str | None = None
+    method: str | None = None
+    args: dict[str, Any] = field(default_factory=dict)
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    out: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+    wmi_code: int | None = None
+
+
+@dataclass
 class Recorder:
     pages: list[Page] = field(default_factory=list)
+    calls: list[WsmanCall] = field(default_factory=list)
 
 
 class _RecordingResponse:
@@ -115,8 +163,62 @@ class RecordingClient:
             yield _RecordingResponse(resp, self._rec, urlsplit(str(url)).path)
 
 
+class RecordingWsman:
+    """Wraps a session's read-only `WsmanClient`: every enumerate / invoke the kinds make is
+    kept with its parsed answer (no envelope, header or credential)."""
+
+    def __init__(self, client: Any, rec: Recorder) -> None:
+        self._client = client
+        self._rec = rec
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
+
+    async def _call(self, call: WsmanCall, coro: Any) -> Any:
+        from netmon.infra.winrm import wsman
+
+        try:
+            res = await coro
+        except wsman.WsmanError as exc:
+            call.error, call.wmi_code = exc.status, exc.wmi_code
+            self._rec.calls.append(call)
+            raise
+        self._rec.calls.append(call)
+        return res
+
+    async def enumerate(self, namespace: str, query: str, limits: Any) -> Any:
+        call = WsmanCall("enumerate", namespace, query=query)
+        rows, truncated = await self._call(call, self._client.enumerate(namespace, query, limits))
+        call.rows = [dict(r) for r in rows]
+        return rows, truncated
+
+    async def invoke(
+        self, namespace: str, cls: str, method: str, args: Mapping[str, Any], limits: Any
+    ) -> Any:
+        call = WsmanCall("invoke", namespace, cls=cls, method=method, args=dict(args))
+        out = await self._call(call, self._client.invoke(namespace, cls, method, args, limits))
+        call.out = dict(out)
+        return out
+
+
+def record_winrm(sess: Any, rec: Recorder) -> Any:
+    """Makes a `WinrmSession` hand out a recording client (`ensure(ctx)` is how every WinRM kind
+    reaches its client); idempotent."""
+    if getattr(sess, "_capture_recorder", None) is rec:
+        return sess
+    orig = sess.ensure
+
+    async def ensure(ctx: Any) -> Any:
+        return RecordingWsman(await orig(ctx), rec)
+
+    sess.ensure = ensure
+    sess._capture_recorder = rec
+    return sess
+
+
 def recording_runner(runner_cls: type) -> type:
-    """A `preview.Runner` subclass whose sessions record what their httpx client reads."""
+    """A `preview.Runner` subclass whose sessions record what their client reads (the httpx
+    pages of `rest_get`, the WS-Man answers of the WinRM kinds)."""
 
     class _Recording(runner_cls):  # type: ignore[misc, valid-type]
         def __init__(self, *a: Any, **kw: Any) -> None:
@@ -125,6 +227,8 @@ def recording_runner(runner_cls: type) -> type:
 
         async def _session(self, source: str, spec: Any) -> Any:
             sess = await super()._session(source, spec)
+            if source == "winrm":
+                return record_winrm(sess, self.recorder)
             client = getattr(sess, "client", None)
             if client is not None and not isinstance(client, RecordingClient):
                 sess.client = RecordingClient(client, self.recorder)
@@ -497,6 +601,609 @@ def document(
     }
 
 
+# ------------------------------------------------------------------ [infra-S3] S3-Q4 WinRM (pure)
+# What the WS-Man simulator (tests/sim/winrm/server.py --capture FILE) serves: per namespace and
+# class `{"properties": [...], "instances": [...]}` and the StdRegProv keys
+# `{"<subkey of HKLM>": {"subkeys": [...], "values": {name: {"type", "value"}}}}`.
+HKLM = 0x80000002
+_WQL_RE = re.compile(
+    r"^SELECT (?P<props>.+?) FROM (?P<cls>[A-Za-z_][A-Za-z0-9_]*)(?: WHERE (?P<where>.*))?$", re.S
+)
+_IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
+_LIT = r'"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?|TRUE|FALSE'
+_EQ_RE = re.compile(rf"^(?P<p>{_IDENT}) = (?P<v>{_LIT})$")
+_OR_RE = re.compile(rf"^\((?P<p>{_IDENT}) = (?P<v>{_LIT})(?: OR (?P=p) = (?:{_LIT}))*\)$")
+_NULL_RE = re.compile(rf"^(?P<p>{_IDENT}) IS (?:NOT )?NULL$")
+_TERM_PROP_RE = re.compile(rf"^\(?(?P<p>{_IDENT}) ")
+# merge rows of one class from several queries: the first key both rows carry (non-null)
+MERGE_KEYS = (("Logfile", "RecordNumber"), ("DeviceID",), ("ProcessId",), ("SID",), ("Name",))
+_REG_TYPES = {"GetDWORDValue": ("dword", "uValue"), "GetStringValue": ("string", "sValue"),
+              "GetMultiStringValue": ("multi_string", "sValue")}  # fmt: skip
+
+
+def _lit(v: str) -> Any:
+    if v.startswith('"'):
+        return re.sub(r"\\(.)", r"\1", v[1:-1])
+    if v in ("TRUE", "FALSE"):
+        return v == "TRUE"
+    return float(v) if "." in v else int(v)
+
+
+def _split_and(where: str) -> list[str]:
+    """Top-level AND terms of our builder's WHERE text (strings may hold " AND ")."""
+    out, depth, cur, i, q = [], 0, "", 0, False
+    while i < len(where):
+        c = where[i]
+        if q:
+            cur += c
+            if c == "\\" and i + 1 < len(where):
+                cur += where[i + 1]
+                i += 1
+            elif c == '"':
+                q = False
+        elif c == '"':
+            q, cur = True, cur + c
+        elif c == "(":
+            depth, cur = depth + 1, cur + c
+        elif c == ")":
+            depth, cur = depth - 1, cur + c
+        elif depth == 0 and where.startswith(" AND ", i):
+            out.append(cur)
+            cur, i = "", i + 5
+            continue
+        else:
+            cur += c
+        i += 1
+    return [*out, cur] if cur else out
+
+
+def parse_wql(text: str) -> tuple[str, list[str], dict[str, Any], list[str]] | None:
+    """Our builder's WQL → (class, selected properties, {property: a value every row has}
+    for the `=` / OR-list / IS NULL terms, every property the WHERE names). None: not ours."""
+    m = _WQL_RE.match(text.strip())
+    if not m:
+        return None
+    props = [p.strip() for p in m["props"].split(",")]
+    fixed: dict[str, Any] = {}
+    named: list[str] = []
+    for t in _split_and(m["where"] or ""):
+        t = t.strip()
+        if mm := _EQ_RE.match(t) or _OR_RE.match(t):
+            fixed.setdefault(mm["p"], _lit(mm["v"]))
+        elif mm := _NULL_RE.match(t):
+            if " NOT " not in t:
+                fixed.setdefault(mm["p"], None)
+        mp = _TERM_PROP_RE.match(t)
+        if mp:
+            named.append(mp["p"])
+    return m["cls"], props, fixed, named
+
+
+def _same_object(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """The first key of `MERGE_KEYS` both rows carry decides; with none in common, the rows
+    are one object when every property they share has the same value (a singleton such as
+    `Win32_OperatingSystem` read by two queries with different properties)."""
+    for keys in MERGE_KEYS:
+        va, vb = [a.get(k) for k in keys], [b.get(k) for k in keys]
+        if None not in va and None not in vb:
+            return va == vb
+    return all(a[k] == b[k] for k in a.keys() & b.keys())
+
+
+def wmi_value(v: Any) -> Any:
+    """WMI answers are text: plain decimals and true / false become JSON numbers / booleans (the
+    product's own reading, `winrm.run.value`), so the simulator compares them as the server did."""
+    from netmon.infra.winrm import run
+
+    return run.value(v)
+
+
+def winrm_fixtures(calls: list[WsmanCall]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(classes, registry) in the simulator's fixture format from the recorded calls.
+
+    - a class is written only from successful enumerations; its properties are the union of
+      what those asked for (so a property a version refused stays refused) and what their WHERE
+      named; each row gets the values its `=` / OR-list terms fixed (e.g. `Logfile`); values
+      typed as the product reads them (`wmi_value`);
+    - rows of one class from several queries merge by `MERGE_KEYS` (else by equality);
+    - a class whose enumeration failed `not_present` is left out (the simulator answers
+      "invalid class" for it, as the server did);
+    - registry keys from `StdRegProv` reads of HKLM: EnumKey → subkeys, Get*Value → values;
+      a key or value the server did not have is left out. `CheckAccess` answers are not data
+      (the simulator's profiles answer them)."""
+    classes: dict[str, dict[str, Any]] = {}
+    seen: dict[int, set[int]] = {}  # id(instance) → the calls merged into it
+    for n, c in enumerate(calls):
+        if c.op != "enumerate" or c.error is not None or c.query is None:
+            continue
+        parsed = parse_wql(c.query)
+        if parsed is None:
+            continue
+        cls, props, fixed, named = parsed
+        entry = classes.setdefault(c.namespace, {}).setdefault(
+            cls, {"properties": [], "instances": []}
+        )
+        for p in [*props, *named]:
+            if p != "*" and p not in entry["properties"]:
+                entry["properties"].append(p)
+        for raw in c.rows:
+            r = {k: wmi_value(v) for k, v in raw.items()}
+            row = {**{k: v for k, v in fixed.items() if k not in r}, **r}
+            for k in row:
+                if k not in entry["properties"]:
+                    entry["properties"].append(k)
+            for i, old in enumerate(entry["instances"]):
+                # two rows of one answer are two objects, whatever they hold
+                if n not in seen.get(id(old), set()) and _same_object(old, row):
+                    merged = entry["instances"][i] = {**old, **row}
+                    seen[id(merged)] = {*seen.pop(id(old), set()), n}
+                    break
+            else:
+                entry["instances"].append(row)
+                seen[id(row)] = {n}
+    registry: dict[str, dict[str, Any]] = {}
+    for c in calls:
+        if c.op != "invoke" or c.error is not None or c.cls != "StdRegProv":
+            continue
+        try:
+            hive = int(str(c.args.get("hDefKey")))
+            rv = int(str(c.out.get("ReturnValue")))
+        except ValueError:
+            continue
+        sub = str(c.args.get("sSubKeyName") or "")
+        if hive != HKLM or rv != 0 or not sub:
+            continue
+        if c.method == "EnumKey":
+            names = c.out.get("sNames")
+            names = names if isinstance(names, list) else ([] if names in (None, "") else [names])
+            registry.setdefault(sub, {"subkeys": [], "values": {}})["subkeys"] = [
+                str(n) for n in names
+            ]
+        elif c.method in _REG_TYPES:
+            typ, field_ = _REG_TYPES[c.method]
+            v = c.out.get(field_)
+            if typ == "dword":
+                try:
+                    v = int(str(v))
+                except ValueError:
+                    continue
+            elif typ == "multi_string":
+                v = v if isinstance(v, list) else ([] if v is None else [v])
+            name = str(c.args.get("sValueName") or "")
+            registry.setdefault(sub, {"subkeys": [], "values": {}})["values"][name] = {
+                "type": typ,
+                "value": v,
+            }
+    return classes, registry
+
+
+# Which WMI properties hold what (by property name, any class).
+WMI_HOST_PROPS = {
+    "CSName",
+    "ComputerName",
+    "SystemName",
+    "DNSHostName",
+    "PSComputerName",
+    "__SERVER",
+    "MachineName",
+    "Server",
+}
+WMI_DOMAIN_PROPS = {"Domain", "DNSDomain", "Workgroup", "DomainName"}
+WMI_USER_PROPS = {"StartName", "User", "UserName", "Owner", "AccountName"}
+WMI_REF_PROPS = {"GroupComponent", "PartComponent", "Antecedent", "Dependent"}
+WMI_FREE_TEXT = {
+    "Message",
+    "Description",
+    "InsertionStrings",
+    "Comment",
+    "Data",
+    "Status",
+    "StatusInfo",
+    "PathName",
+    "CommandLine",
+    "ExecutablePath",
+    "InstallLocation",
+    "Notes",
+}
+WMI_SERIAL_RE = re.compile(r"serial|^uuid$|^IdentifyingNumber$|^ProcessorId$|^SMBIOS", re.I)
+# kept as they are (after names / addresses / GUIDs / SIDs in them are replaced): enumerations,
+# versions, codes, software and service names, times; everything else that is text is free text
+WMI_SAFE = {
+    "Name",
+    "DisplayName",
+    "Caption",
+    "Version",
+    "BuildNumber",
+    "State",
+    "StartMode",
+    "SourceName",
+    "Logfile",
+    "Type",
+    "FileSystem",
+    "DeviceID",
+    "MACAddress",
+    "OSArchitecture",
+    "SID",
+    "Label",
+    "NetConnectionID",
+    "ServiceName",
+    "Manufacturer",
+    "AdapterType",
+    "ProductName",
+    "Started",
+    "ServiceType",
+    "ErrorControl",
+    "EventType",
+    "Category",
+    "CategoryString",
+    "SIDType",
+    "DriveLetter",
+    "VolumeName",
+    *WMI_HOST_PROPS,
+    *WMI_DOMAIN_PROPS,
+    *WMI_USER_PROPS,
+    *WMI_REF_PROPS,
+}
+WMI_TIME_RE = re.compile(r"(Time|Date|UpTime|_Perf\w*|_Sys100NS)$")
+BUILTIN_DOMAINS = {
+    "nt authority",
+    "nt service",
+    "builtin",
+    "window manager",
+    "font driver host",
+    "nt virtual machine",
+    "iis apppool",
+    ".",
+}
+BUILTIN_USERS = {
+    "localsystem",
+    "localservice",
+    "networkservice",
+    "system",
+    "local service",
+    "network service",
+    "administrator",
+    "guest",
+    "defaultaccount",
+    "wdagutilityaccount",
+    "krbtgt",
+    "administrators",
+    "users",
+    "guests",
+    "domain admins",
+    "domain users",
+    "remote management users",
+    "performance monitor users",
+    "event log readers",
+    "backup operators",
+    "server operators",
+    "print operators",
+    "account operators",
+    "hyper-v administrators",
+}
+PLAIN_VALUE_RE = re.compile(r"^(?:-?\d{1,20}(?:\.\d{1,17})?|true|false|TRUE|FALSE)$")
+FILE_NAME_RE = re.compile(
+    r"(?<![\w.-])[\w$-]+(?:\.[\w$-]+)*\.(?:exe|dll|sys|msi|msu|cab|ps1|psm1|bat|cmd|vbs|log|txt|"
+    r"ini|inf|xml|json|config|cpl|drv|ocx|efi|evtx|etl|dat|tmp|bak|vhdx?|iso|mui|cat|manifest)"
+    r"(?![\w-])",
+    re.I,
+)
+SID_RE = re.compile(r"\bS-1-5-21-(\d+)-(\d+)-(\d+)((?:-\d+)?)\b")
+REF_PART_RE = re.compile(r"(?:\\\\(?P<host>[^\\]+)\\)?[^:]*:(?P<cls>\w+)\.(?P<keys>.*)$")
+REF_KEY_RE = re.compile(r'(\w+)="((?:\\.|[^"\\])*)"')
+DRIVE_RE = re.compile(r"^[A-Za-z]:\\?$|^[A-Za-z]:\\$")
+MOUNT_RE = re.compile(r"^([A-Za-z]):\\(.+)$")
+DEFAULT_NIC_RE = re.compile(
+    r"^(?:Ethernet|Local Area Connection|vEthernet \(.*\)|Wi-Fi|NIC)(?: ?#?\d+)?$"
+)
+
+
+@dataclass
+class WinrmSanitizer:
+    """Stable placeholders for one capture: computers → `HOST-n` (FQDNs `host-n.example.invalid`),
+    domains → `DOMAIN-n`, accounts → `user-n`, domain SIDs → `S-1-5-21-0-0-n-<rid>` (the RID
+    and well-known SIDs kept), GUIDs, IPs, MACs, serials, e-mails as the S2 sanitiser; volume
+    labels → `label-n`, mount paths → `<letter>:\\mount-n\\`, renamed NICs → `nic-n`; free text
+    (event messages, descriptions, …) → its length class unless `keep_text`."""
+
+    keep_text: bool = False
+    base: Sanitizer = field(default_factory=Sanitizer)
+    hosts: dict[str, str] = field(default_factory=dict)
+    domains: dict[str, str] = field(default_factory=dict)
+    users: dict[str, str] = field(default_factory=dict)
+    sids: dict[str, str] = field(default_factory=dict)
+    labels: dict[str, str] = field(default_factory=dict)
+    _table: dict[str, str] = field(default_factory=dict)
+    _re: re.Pattern[str] | None = None
+
+    def __post_init__(self) -> None:
+        self.base.keep_text = self.keep_text
+
+    # ---- pass 1
+    def _add(self, table: dict[str, str], v: Any, make: Callable[[int], str], prefix: str) -> None:
+        if not isinstance(v, str) or not v.strip():
+            return
+        v = v.strip()
+        low = v.lower()
+        if low in BUILTIN_DOMAINS or low in BUILTIN_USERS or low.endswith(".invalid"):
+            return
+        if re.match(r"^(?:HOST|DOMAIN)-\d+$|^user-\d+$", v):
+            return
+        if prefix == "computer" and "." in v and FQDN_RE.fullmatch(v):  # a DNS name
+            self.base._host(v)
+            v = v.split(".", 1)[0]
+            low = v.lower()
+        if low not in table:
+            n = self.base._next(prefix)
+            table[low] = make(n)
+
+    def _account(self, v: Any) -> None:
+        if not isinstance(v, str) or not v:
+            return
+        if "\\" in v:
+            dom, _, user = v.partition("\\")
+            self._add(self.domains, dom, lambda n: f"DOMAIN-{n}", "domain")
+            self._add(self.users, user, lambda n: f"user-{n}", "user")
+        elif "@" in v:
+            user, _, realm = v.partition("@")
+            self._add(self.users, user, lambda n: f"user-{n}", "user")
+            self._add(self.domains, realm, lambda n: f"DOMAIN-{n}", "domain")
+        else:
+            self._add(self.users, v, lambda n: f"user-{n}", "user")
+
+    def collect(self, classes: Mapping[str, Any]) -> None:
+        rows = [(cls, r) for ns in sorted(classes) for cls in sorted(classes[ns])
+                for r in classes[ns][cls]["instances"]]  # fmt: skip
+        for _cls, r in rows:  # computers first: a group's Domain is often the computer
+            for k, v in r.items():
+                if k in WMI_HOST_PROPS:
+                    self._add(self.hosts, v, lambda n: f"HOST-{n}", "computer")
+        for cls, r in rows:
+            for k, v in r.items():
+                if k in WMI_DOMAIN_PROPS and isinstance(v, str) and v.lower() not in self.hosts:
+                    self._add(self.domains, v, lambda n: f"DOMAIN-{n}", "domain")
+                elif k in WMI_USER_PROPS:
+                    self._account(v)
+                elif k in WMI_REF_PROPS and isinstance(v, str):
+                    self._ref(v)
+            if cls in ("Win32_UserAccount", "Win32_Account", "Win32_SystemAccount"):
+                self._add(self.users, r.get("Name"), lambda n: f"user-{n}", "user")
+
+    def _ref(self, v: str) -> None:
+        m = REF_PART_RE.match(v)
+        if not m:
+            return
+        self._add(self.hosts, m["host"], lambda n: f"HOST-{n}", "computer")
+        keys = dict(REF_KEY_RE.findall(m["keys"]))
+        dom = keys.get("Domain")
+        if dom and dom.lower() not in self.hosts:
+            self._add(self.domains, dom, lambda n: f"DOMAIN-{n}", "domain")
+        if m["cls"] in ("Win32_UserAccount", "Win32_Account") and keys.get("Name"):
+            self._add(self.users, keys["Name"], lambda n: f"user-{n}", "user")
+
+    # ---- pass 2
+    def compile(self) -> None:
+        table = {**self.users, **self.domains, **self.hosts}  # hosts win a name in two tables
+        names = sorted(table, key=len, reverse=True)
+        self._table = table
+        self._re = (
+            re.compile(
+                "|".join(rf"(?<![A-Za-z0-9_-]){re.escape(n)}(?![A-Za-z0-9_-])" for n in names), re.I
+            )
+            if names
+            else None
+        )
+
+    def text(self, s: str) -> str:
+        s = SID_RE.sub(self._sid, s)
+        if self._re is not None:
+            s = self._re.sub(lambda m: self._table[m.group(0).lower()], s)
+        files: list[str] = []  # `lsass.exe`, `qa-app.dll` are file names, not DNS names
+
+        def keep(m: re.Match[str]) -> str:
+            files.append(IPV4_RE.sub(self.base._v4, UUID_RE.sub(self.base._uuid, m.group(0))))
+            return f"\x00{len(files) - 1}\x00"
+
+        s = self.base.text(FILE_NAME_RE.sub(keep, s))
+        return re.sub("\x00(\\d+)\x00", lambda m: files[int(m.group(1))], s) if files else s
+
+    def _sid(self, m: re.Match[str]) -> str:
+        dom = "-".join(m.groups()[:3])
+        if dom not in self.sids:
+            self.sids[dom] = f"0-0-{self.base._next('sid')}"
+        return f"S-1-5-21-{self.sids[dom]}{m.group(4)}"
+
+    def _label(self, v: str, prefix: str) -> str:
+        if v not in self.labels:
+            self.labels[v] = f"{prefix}-{self.base._next(prefix)}"
+        return self.labels[v]
+
+    def value(self, cls: str, k: str, v: Any) -> Any:
+        if isinstance(v, list):
+            return [self.value(cls, k, x) for x in v]
+        if WMI_SERIAL_RE.search(k) and v not in (None, "") and not isinstance(v, bool):
+            v = str(v)
+            if v.startswith("SERIAL-"):
+                return v
+            return self.base._map(self.base.serials, v, lambda n: f"SERIAL-{n:04d}", "serial")
+        if not isinstance(v, str) or not v:
+            return v
+        if PLAIN_VALUE_RE.match(v):  # a number or a boolean as WMI sends it: not text
+            return v
+        if k in WMI_FREE_TEXT:
+            return self.text(v) if self.keep_text else _redacted(v)
+        if k == "Label" and cls == "Win32_Volume":
+            return v if re.match(r"^label-\d+$", v) else self._label(v, "label")
+        if k == "NetConnectionID" and not DEFAULT_NIC_RE.match(v):
+            return v if re.match(r"^nic-\d+$", v) else self._label(v, "nic")
+        if k == "Name" and cls == "Win32_Volume" and not DRIVE_RE.match(v):
+            mm = MOUNT_RE.match(v)
+            if mm and not re.match(r"^mount-\d+\\?$", mm[2]):
+                return f"{mm[1]}:\\{self._label(v, 'mount')}\\"
+        if k in WMI_SAFE or WMI_TIME_RE.search(k):
+            return self.text(v)
+        return self.text(v) if self.keep_text else _redacted(v)
+
+    def apply(self, classes: Mapping[str, Any]) -> dict[str, Any]:
+        self.compile()
+        out: dict[str, Any] = {}
+        for ns, by_cls in classes.items():
+            out[ns] = {}
+            for cls, entry in by_cls.items():
+                out[ns][cls] = {
+                    "properties": list(entry["properties"]),
+                    "instances": [
+                        {k: self.value(cls, k, v) for k, v in r.items()} for r in entry["instances"]
+                    ],
+                }
+        return out
+
+    def registry(self, reg: Mapping[str, Any]) -> dict[str, Any]:
+        """Key and subkey names keep their text (system names) with names replaced; string
+        values are free text (a pending file rename names user paths)."""
+        if self._re is None:
+            self.compile()
+        out: dict[str, Any] = {}
+        for key, e in reg.items():
+            vals = {}
+            for name, val in e.get("values", {}).items():
+                v = val["value"]
+                if val["type"] in ("string", "multi_string"):
+                    v = [self._reg_text(x) for x in v] if isinstance(v, list) else self._reg_text(v)
+                vals[self.text(name)] = {"type": val["type"], "value": v}
+            out[self.text(key)] = {
+                "subkeys": [self.text(x) for x in e.get("subkeys", [])],
+                "values": vals,
+            }
+        return out
+
+    def _reg_text(self, x: Any) -> Any:
+        if not isinstance(x, str) or not x:
+            return x
+        return self.text(x) if self.keep_text else _redacted(x)
+
+    def originals(self) -> list[str]:
+        return [*self.hosts, *self.domains, *self.users, *(f"S-1-5-21-{d}" for d in self.sids),
+                *self.labels, *self.base.originals()]  # fmt: skip
+
+
+def sanitize_winrm(
+    classes: Mapping[str, Any],
+    registry: Mapping[str, Any],
+    *,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    accounts: Iterable[str] = (),
+) -> tuple[dict[str, Any], dict[str, Any], WinrmSanitizer]:
+    """`hosts` / `accounts`: names known besides the answers (the device's name and host, the
+    credential's user name) — masked wherever they appear, also in kept free text."""
+    s = WinrmSanitizer(keep_text=keep_text)
+    for h in hosts:
+        if h and not _is_addr(h):
+            s._add(s.hosts, h, lambda n: f"HOST-{n}", "computer")
+    for a in accounts:
+        s._account(a)
+    s.collect(classes)
+    return s.apply(classes), s.registry(registry), s
+
+
+def winrm_document(
+    calls: list[WsmanCall],
+    queries: list[dict[str, Any]],
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    release: str | None = None,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    accounts: Iterable[str] = (),
+) -> dict[str, Any]:
+    """The capture file of a `winrm` binding (served by tests/sim/winrm/server.py --capture)."""
+    classes, registry = winrm_fixtures(calls)
+    clean, reg, _ = sanitize_winrm(
+        classes, registry, keep_text=keep_text, hosts=hosts, accounts=accounts
+    )
+    os_rows = clean.get("root/cimv2", {}).get("Win32_OperatingSystem", {}).get("instances") or [{}]
+    about = {k: os_rows[0].get(k) for k in ("Caption", "Version", "ProductType")}
+    text_note = (
+        "FREE TEXT KEPT (--keep-free-text): review it before the file leaves the site"
+        if keep_text
+        else "free text (event messages, descriptions, registry strings) is replaced by its "
+        "length class"
+    )
+    return {
+        "_comment": (
+            f"NetworkMonitor infra-capture of a {template.get('id')} binding (WinRM), Windows "
+            f"{about.get('Version') or release or 'unknown'}, captured {today}. Computer, domain "
+            "and account names, SIDs, GUIDs, addresses, MAC addresses and serial numbers are "
+            f"replaced by placeholders; {text_note}; no request, header, credential or host. "
+            "Serve it with tests/sim/winrm/server.py --capture FILE."
+        ),
+        "format": FORMAT,
+        "source": "winrm",
+        "free_text": "kept" if keep_text else "redacted",
+        "release": about.get("Version") or release,
+        "about": about,
+        "captured_at": today,
+        "template": {"id": template.get("id"), "version": template.get("version")},
+        "queries": [{k: q.get(k) for k in ("id", "kind", "status", "rows")} for q in queries],
+        "classes": clean,
+        "registry": reg,
+    }
+
+
+async def server_names(session: Any, ctx: Any) -> list[str]:
+    """The computer's own name (`Win32_OperatingSystem.CSName`, one read-only enumeration that
+    is not recorded): the templates do not read it, yet it appears in event messages and
+    registry paths, so the sanitiser must know it. [] when it cannot be read."""
+    from netmon.infra.winrm import session as ws
+    from netmon.infra.winrm import wql, wsman
+
+    try:
+        client = await session.ensure(ctx)
+        rows, _t = await client.enumerate(
+            "root/cimv2", wql.select("Win32_OperatingSystem", ["CSName"]), ws.limits(ctx, 30)
+        )
+    except (wsman.WsmanError, AttributeError):
+        return []
+    return [str(r["CSName"]) for r in rows if r.get("CSName")]
+
+
+async def capture_winrm(
+    session: Any,
+    queries: list[Any],
+    ctx: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    accounts: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Runs each WinRM `ResolvedQuery` once on an open `WinrmSession` (the kinds' executors,
+    the session's `prepare_job` first, as a collection) and returns the capture document.
+    `hosts` / `accounts`: the device's name / host and the credential's user name (masked
+    everywhere; the password is never handed in). The session is not closed here."""
+    from netmon.infra import kinds
+
+    names = [*hosts, *await server_names(session, ctx)]
+    rec = Recorder()
+    record_winrm(session, rec)
+    prep = getattr(session, "prepare_job", None)
+    if prep is not None:
+        await prep(queries, ctx)
+    out = []
+    for q in queries:
+        spec = kinds.get(q.kind)
+        res = await spec.execute(session, q, ctx)  # type: ignore[union-attr]
+        out.append({"id": q.query_id, "kind": q.kind, "status": res.status,
+                    "rows": len(res.rows) if res.status == "ok" else 0})  # fmt: skip
+    return winrm_document(
+        rec.calls, out, template=template, today=today, keep_text=keep_text, hosts=names,
+        accounts=accounts,
+    )  # fmt: skip
+
+
 # ------------------------------------------------------------------ the binding (database)
 async def capture_binding(
     sessionmaker: Any,
@@ -506,7 +1213,8 @@ async def capture_binding(
     runner_factory: Callable[..., Any] | None = None,
     keep_text: bool = False,
 ) -> dict[str, Any]:
-    """Runs the binding's `rest_get` queries once and returns the capture document."""
+    """Runs the binding's `rest_get` queries (or, for a `winrm` binding, its WinRM queries) once
+    and returns the capture document."""
 
     from netmon.infra import credentials as cr
     from netmon.infra.bindings import preview as pv
@@ -531,31 +1239,45 @@ async def capture_binding(
         dev = await session.get(Device, b.device_id)
         if dev is None:
             raise CaptureError(f"device {b.device_id} of binding {binding_id} not found")
-        ctx = ExecCtx(
-            response_max_bytes=await svc.setting(session, "infra_response_max_bytes"),
-            query_max_rows=await svc.setting(session, "infra_query_max_rows"),
-        )
+        source = source_of(snap)
+        lim = {
+            "response_max_bytes": "infra_response_max_bytes",
+            "query_max_rows": "infra_query_max_rows",
+        }
+        if source == "winrm":
+            lim.update(
+                winrm_max_envelope_bytes="infra_winrm_max_envelope_bytes",
+                winrm_max_elements="infra_winrm_max_elements",
+                eventlog_lookback_s="infra_eventlog_lookback_s",
+                winrm_https_only="infra_winrm_https_only",
+                winrm_ntlm_allowed="infra_ntlm_allowed",
+            )
+        ctx = ExecCtx(**{k: await svc.setting(session, key) for k, key in lim.items()})
         handles, blocked = await cr.runner_credentials(session, dev, resolve.sources(snap))
         device = DeviceRef(id=dev.id, name=dev.name, host=dev.host, infra_kind=dev.infra_kind)
         choice = dict(b.variant_choice or {})
         release = b.detected_version
+    wanted = set(WINRM_KINDS) if source == "winrm" else {"rest_get"}
     queries = []
     for q in snap.get("queries") or []:
         eff = resolve.effective(q, choice.get(q["id"]) if q.get("variants") else None)
-        if eff is None or eff["kind"] != "rest_get":
+        if eff is None or eff["kind"] not in wanted:
             continue
         queries.append(
             ResolvedQuery(
                 binding_id=binding_id,
                 query_id=q["id"],
-                kind="rest_get",
+                kind=eff["kind"],
                 fields=dict(eff["fields"] or {}),
                 variant=choice.get(q["id"]) if q.get("variants") else None,
                 timeout_s=float(q.get("timeout_s") or 30),
             )
         )
     if not queries:
-        raise CaptureError("no rest_get query applies to the binding's detected version")
+        raise CaptureError(
+            f"no {'winrm' if source == 'winrm' else 'rest_get'} query applies to the binding's "
+            "detected version"
+        )
 
     class _Rt:  # `credentials.opener` needs only a sessionmaker
         pass
@@ -564,6 +1286,28 @@ async def capture_binding(
     rt.sessionmaker = sessionmaker  # type: ignore[attr-defined]
     make = runner_factory or recording_runner(pv.Runner)
     runner = make(device, ctx, credentials=handles, open_credential=cr.opener(rt), blocked=blocked)
+    if source == "winrm":
+        from netmon.infra import kinds
+
+        if "winrm" in runner.blocked:
+            await runner.close()
+            raise CaptureError(f"the WinRM credential is paused: {runner.blocked['winrm']}")
+        try:
+            sess = await runner._session("winrm", kinds.get(queries[0].kind))  # noqa: SLF001
+            user = str(getattr(sess, "_secret", {}).get("username") or "")  # never the password
+            doc = await capture_winrm(
+                sess, queries, ctx, template=snap.get("template") or {},
+                today=today or datetime.now(UTC).strftime("%Y-%m-%d"), keep_text=keep_text,
+                hosts=[device.name, device.host], accounts=[user] if user else [],
+            )  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 - the CLI reports it
+            raise CaptureError(f"the WinRM capture failed: {type(exc).__name__}: {exc}") from None
+        finally:
+            await runner.close()
+        if not doc["classes"] and not doc["registry"]:
+            detail = "; ".join(f"{r['id']}: {r['status']}" for r in doc["queries"])
+            raise CaptureError(f"no answer could be captured ({detail})")
+        return doc
     results = await run_queries(queries, runner)
     endpoints = endpoints_of(runner.recorder.pages)
     if not endpoints:
@@ -583,20 +1327,23 @@ async def capture_binding(
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "infra-capture",
-        help="[infra-S2] sanitised capture of a binding's REST answers as ONTAP-mock fixtures",
-        description="Runs the binding's rest_get queries once through the normal collector path "
-        "and writes the answers as one JSON file for tests/sim/ontap/server.py --capture, with "
-        "names, addresses, serial numbers and UUIDs replaced by placeholders. Refused when the "
-        "template's feature is off.",
+        help="[infra-S2/S3] sanitised capture of a binding's REST or WinRM answers as simulator "
+        "fixtures",
+        description="Runs the binding's rest_get queries (NetApp) or WinRM queries (Windows) once "
+        "through the normal collector path and writes the answers as one JSON file for "
+        "tests/sim/ontap/server.py --capture or tests/sim/winrm/server.py --capture, with names "
+        "(computers, domains, accounts), SIDs, addresses, serial numbers and UUIDs / GUIDs "
+        "replaced by placeholders and free text (event messages, descriptions) replaced by its "
+        "length. Refused when the template's feature is off.",
     )
     p.add_argument("--binding", type=int, required=True, help="the binding id")
     p.add_argument("--out", required=True, help="the file to write (not overwritten)")
     p.add_argument(
         "--keep-free-text",
         action="store_true",
-        help="keep free text (event messages, comments, descriptions) instead of its length "
-        "class; only known names and addresses are replaced in it. Review the file before it "
-        "leaves the site.",
+        help="keep free text (event messages, comments, descriptions, registry strings) instead "
+        "of its length class; only known names, SIDs and addresses are replaced in it. Review "
+        "the file before it leaves the site.",
     )
 
 
@@ -639,6 +1386,13 @@ async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
     except FileExistsError:
         print(f"error: {out} exists (not overwritten)", file=sys.stderr)
         return 1
+    if doc.get("source") == "winrm":
+        n = sum(len(c["instances"]) for ns in doc["classes"].values() for c in ns.values())
+        nc = sum(len(ns) for ns in doc["classes"].values())
+        print(
+            f"captured {nc} classes, {n} instances, {len(doc['registry'])} registry keys -> {out}"
+        )
+        return 0
     n = sum(len(d.get("records", [None])) for d in doc["endpoints"].values())
     print(f"captured {len(doc['endpoints'])} paths, {n} records -> {out}")
     return 0

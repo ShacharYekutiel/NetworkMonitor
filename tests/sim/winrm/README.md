@@ -25,7 +25,7 @@ and GUIDs are uuid5 values of the names. `backend/tests/test_infra_winrm_sim.py`
 
     PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
     printf '%s\n' "$PW" | backend/.venv/bin/python tests/sim/winrm/server.py --password-stdin --version 2022 \
-        [--kdc-dir DIR] [--kerberos-user svc-read=nonadmin] [--host 127.0.0.1] [--state-dir DIR]
+        [--kdc-dir DIR] [--kerberos-user svc-read=nonadmin] [--host 127.0.0.1] [--state-dir DIR] [--capture FILE]
 
 **No password is stored in the repository.** The caller generates one per run and pipes it in on stdin (one line,
 at least 12 characters). Every Basic / NTLM account accepts it.
@@ -34,6 +34,11 @@ at least 12 characters). Every Basic / NTLM account accepts it.
 - The READY line, the request log and the logs never hold the password.
 - The pytest fixture generates the password with `secrets.token_urlsafe` and hands it to the tests as
   `WinrmSim.password`.
+
+`--capture FILE` serves a `netmon infra-capture` file of a `winrm` binding (S3-Q4,
+`backend/netmon/infra/harness/capture.py`) instead of the fixtures: its `classes` and `registry` have the fixtures'
+format, its `about` is the READY line's, and the version is `capture`. The profiles, faults and control API work as
+with the fixtures.
 
 `READY {"https_url", "http_url", "host", "https_port", "http_port", "server_name": "winrm.example.test", "ca_file",
 "cert_sha256", "client_certs": {profile: {cert_file, key_file}}, "version", "about", "profiles", "domain",

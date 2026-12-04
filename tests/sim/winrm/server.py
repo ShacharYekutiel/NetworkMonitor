@@ -130,10 +130,16 @@ def make_certs(cert_dir: Path, hosts: list[str]) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------------------------ state
 class State:
-    def __init__(self, version: str, fixtures: Path, password: str, kerberos: dict[str, str]) -> None:
+    def __init__(self, version: str, fixtures: Path, password: str, kerberos: dict[str, str],
+                 capture: dict[str, Any] | None = None) -> None:  # fmt: skip
         self.version = version
-        self.classes: dict[str, dict[str, Any]] = json.loads((fixtures / version / "classes.json").read_text())
-        self.registry: dict[str, Any] = json.loads((fixtures / version / "registry.json").read_text())
+        self.about_version = str(((capture or {}).get("about") or {}).get("Version") or "0.0")
+        if capture is not None:  # `netmon infra-capture` of a winrm binding (S3-Q4)
+            self.classes: dict[str, dict[str, Any]] = capture["classes"]
+            self.registry: dict[str, Any] = capture["registry"]
+        else:
+            self.classes = json.loads((fixtures / version / "classes.json").read_text())
+            self.registry = json.loads((fixtures / version / "registry.json").read_text())
         self.password = password
         self.kerberos = kerberos
         self.lock = threading.Lock()
@@ -332,7 +338,7 @@ def handle_soap(st: State, raw: bytes, profile: str, entry: dict[str, Any]) -> t
         entry["op"] = "identify"
         if profile == "no_rmu":
             raise Fault(fault("AccessDenied", "Access is denied."), "AccessDenied")
-        ver = bf.VERSIONS[st.version][1]
+        ver = bf.VERSIONS[st.version][1] if st.version in bf.VERSIONS else st.about_version
         resp = (f'<s:Envelope xmlns:s="{NS_SOAP}" xmlns:wsmid="{NS_IDENTITY}"><s:Header/><s:Body>'
                 "<wsmid:IdentifyResponse><wsmid:ProtocolVersion>http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd"
                 "</wsmid:ProtocolVersion><wsmid:ProductVendor>Microsoft Corporation</wsmid:ProductVendor>"
@@ -900,7 +906,15 @@ def main() -> int:
     ap.add_argument("--fixtures", type=Path, default=HERE / "fixtures")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--state-dir", type=Path, default=None)
+    ap.add_argument("--capture", type=Path, default=None,
+                    help="serve a `netmon infra-capture` file of a winrm binding instead of the fixtures")  # fmt: skip
     a = ap.parse_args()
+    capture = None
+    if a.capture is not None:
+        capture = json.loads(a.capture.read_text(encoding="utf-8"))
+        if capture.get("format") != "netmon-capture/1" or capture.get("source") != "winrm":
+            ap.error("--capture: not a netmon-capture/1 file of a winrm binding")
+        a.version = "capture"
     if not a.password_stdin:
         ap.error("--password-stdin is required (generate a password per run and pipe it in)")
     password = sys.stdin.readline().rstrip("\r\n")
@@ -937,7 +951,7 @@ def main() -> int:
     ctx.load_cert_chain(certs["cert_file"], certs["key_file"])
     ctx.load_verify_locations(certs["ca_file"])
     ctx.verify_mode = ssl.CERT_OPTIONAL  # a client certificate is used only by the certificate auth
-    Handler.st = State(a.version, a.fixtures, password, kerberos)
+    Handler.st = State(a.version, a.fixtures, password, kerberos, capture)
     Handler.kdc = a.kdc_dir is not None
     https = TLSServer((a.host, 0), ctx)
     http = TLSServer((a.host, 0), None)
@@ -959,8 +973,9 @@ def main() -> int:
         "cert_sha256": certs["cert_sha256"],
         "client_certs": certs["clients"],
         "version": a.version,
-        "about": {"Caption": bf.VERSIONS[a.version][0], "Version": bf.VERSIONS[a.version][1],
-                  "ProductType": bf.VERSIONS[a.version][2]},
+        "about": dict(capture["about"]) if capture is not None else {
+            "Caption": bf.VERSIONS[a.version][0], "Version": bf.VERSIONS[a.version][1],
+            "ProductType": bf.VERSIONS[a.version][2]},
         "profiles": PROFILES,
         "domain": DOMAIN,
         "kerberos": {"enabled": a.kdc_dir is not None, "spn": f"HTTP/{SERVER_NAME}", "users": kerberos},

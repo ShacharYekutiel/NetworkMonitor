@@ -1,14 +1,26 @@
+# ruff: noqa: E501  (table-like fixtures read best one case per line)
 """[infra-S2] S2-Q4 — `netmon infra-capture`: sanitised capture of a binding's REST answers as
 ONTAP-mock fixtures (netmon/infra/harness/capture.py).
 
 Done criteria of the plan: a capture of the mock round-trips through the mock unchanged except
 the placeholders; no original name / address / serial / password string in the output
 (asserted); a binding whose feature is OFF is refused.
+
+[infra-S3] S3-Q4 — the same for `winrm` bindings: WS-Man answers → WS-Man simulator fixtures
+(tests/sim/winrm/server.py --capture). Pure: the WQL reading, the fixture builder (WHERE values,
+merging, registry), the sanitiser (computer / domain / account names, SIDs, GUIDs, addresses,
+MACs, serials, labels, mount paths; event messages and registry strings redacted unless
+--keep-free-text). Against the simulator: every query of windows_server and windows_app_generic
+captured, no original identifying value or password in the file, served by the simulator and
+captured again → the same file and the same query results; the request log holds only the
+read-only operations. The database path (`capture_binding` on a winrm binding) waits for the
+`winrm` credential kind (S3-06).
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,6 +30,7 @@ import pytest
 from netmon.infra.harness import capture as cap
 from tests.conftest import requires_db
 from tests.conftest_ontap import ONTAP_DIR, OntapMock
+from tests.conftest_winrm import WINRM_DIR, WinrmSim
 
 FIX = ONTAP_DIR / "fixtures" / "9.12.1"
 
@@ -194,7 +207,13 @@ def test_refusal_rules() -> None:
     assert cap.refusal(snap, {"infra_storage": True}) is None
     snap2 = {"template": {"id": "x", "requires": {"feature": "infra_storage"}}}
     snap2["queries"] = [{"id": "q", "variants": [{"kind": "http_get"}]}]
-    assert "no rest_get query" in str(cap.refusal(snap2, {"infra_storage": True}))
+    assert "no rest_get or winrm query" in str(cap.refusal(snap2, {"infra_storage": True}))
+    # [infra-S3] S3-Q4: a winrm binding is capturable, under its own feature
+    snap3 = {"template": {"id": "windows_server", "requires": {"feature": "infra_servers"}}}
+    snap3["queries"] = [{"id": "os", "variants": [{"kind": "wmi_class"}]}]
+    assert cap.refusal(snap3, {"infra_servers": False}) == "the feature infra_servers is turned off"
+    assert cap.refusal(snap3, {"infra_servers": True}) is None
+    assert cap.source_of(snap3) == "winrm" and cap.source_of(snap) == "rest"
     assert "declares no feature" in str(cap.refusal({"template": {"id": "y"}}, {}))
 
 
@@ -368,3 +387,412 @@ async def test_capture_of_the_mock_is_sanitised_and_round_trips(
 async def test_capture_binding_refuses_unknown_binding(rt: Any) -> None:
     with pytest.raises(cap.CaptureError, match="binding 987654 not found"):
         await cap.capture_binding(rt.sessionmaker, 987654)
+
+
+# ------------------------------------------------------------------ [infra-S3] S3-Q4 WinRM (pure)
+def test_parse_wql_of_the_product_builder() -> None:
+    from netmon.infra.winrm import wql
+
+    text = wql.select("Win32_NTLogEvent", ["RecordNumber", "Message"], [
+        {"property": "Logfile", "op": "eq", "value": 'Sys "AND" x'},
+        {"property": "EventType", "op": "in", "value": [1, 2]},
+        {"property": "RecordNumber", "op": "gt", "value": 7},
+        {"property": "SourceName", "op": "prefix", "value": "a_b"},
+        {"property": "DriveType", "op": "eq", "value": None},
+        {"property": "NetEnabled", "op": "eq", "value": True},
+    ])  # fmt: skip
+    cls, props, fixed, named = cap.parse_wql(text)  # type: ignore[misc]
+    assert cls == "Win32_NTLogEvent" and props == ["RecordNumber", "Message"]
+    assert fixed == {
+        "Logfile": 'Sys "AND" x',
+        "EventType": 1,
+        "DriveType": None,
+        "NetEnabled": True,
+    }
+    assert named == [
+        "Logfile",
+        "EventType",
+        "RecordNumber",
+        "SourceName",
+        "DriveType",
+        "NetEnabled",
+    ]
+    assert cap.parse_wql("DELETE FROM x") is None
+
+
+def _call(query: str, rows: list[dict[str, Any]], **kw: Any) -> cap.WsmanCall:
+    return cap.WsmanCall("enumerate", "root/cimv2", query=query, rows=rows, **kw)
+
+
+def test_fixtures_merge_rows_fix_where_values_and_build_the_registry() -> None:
+    calls = [
+        _call('SELECT Name, State FROM Win32_Service WHERE StartMode = "Auto"',
+              [{"Name": "a", "State": "Running"}]),
+        _call("SELECT Name, ProcessId FROM Win32_Service", [{"Name": "a", "ProcessId": 4}, {"Name": "b", "ProcessId": 0}]),
+        _call('SELECT RecordNumber FROM Win32_NTLogEvent WHERE Logfile = "System" AND RecordNumber > 3',
+              [{"RecordNumber": 5}]),
+        _call('SELECT RecordNumber, Message FROM Win32_NTLogEvent WHERE Logfile = "System"',
+              [{"RecordNumber": 5, "Message": "m"}]),
+        _call("SELECT Name, DelayedAutoStart FROM Win32_Service", [], error="error", wmi_code=0x80041017),
+        _call("SELECT Name FROM Win32_Missing", [], error="not_present"),
+        cap.WsmanCall("invoke", "root/default", cls="StdRegProv", method="EnumKey",
+                      args={"hDefKey": str(cap.HKLM), "sSubKeyName": "SOFTWARE\\K"},
+                      out={"sNames": ["RebootPending"], "ReturnValue": "0"}),
+        cap.WsmanCall("invoke", "root/default", cls="StdRegProv", method="GetMultiStringValue",
+                      args={"hDefKey": str(cap.HKLM), "sSubKeyName": "SYSTEM\\S", "sValueName": "P"},
+                      out={"sValue": "\\??\\C:\\x", "ReturnValue": "0"}),
+        cap.WsmanCall("invoke", "root/default", cls="StdRegProv", method="GetDWORDValue",
+                      args={"hDefKey": str(cap.HKLM), "sSubKeyName": "SOFTWARE\\Gone", "sValueName": "x"},
+                      out={"ReturnValue": "2"}),
+    ]  # fmt: skip
+    classes, reg = cap.winrm_fixtures(calls)
+    svc = classes["root/cimv2"]["Win32_Service"]
+    assert svc["properties"] == [
+        "Name",
+        "State",
+        "StartMode",
+        "ProcessId",
+    ]  # never DelayedAutoStart
+    assert svc["instances"] == [
+        {"StartMode": "Auto", "Name": "a", "State": "Running", "ProcessId": 4},
+        {"Name": "b", "ProcessId": 0},
+    ]
+    assert classes["root/cimv2"]["Win32_NTLogEvent"]["instances"] == [
+        {"Logfile": "System", "RecordNumber": 5, "Message": "m"}
+    ]
+    assert "Win32_Missing" not in classes["root/cimv2"]
+    assert reg == {
+        "SOFTWARE\\K": {"subkeys": ["RebootPending"], "values": {}},
+        "SYSTEM\\S": {"subkeys": [], "values": {"P": {"type": "multi_string", "value": ["\\??\\C:\\x"]}}},
+    }  # fmt: skip
+
+
+WIN_SAMPLE: dict[str, Any] = {
+    "root/cimv2": {
+        "Win32_OperatingSystem": {"properties": [], "instances": [
+            {"CSName": "FIN-SQL-07", "Caption": "Microsoft Windows Server 2022 Standard", "Version": "10.0.20348",
+             "ProductType": 3, "LastBootUpTime": "2026-11-28T04:45:00Z", "Organization": "Acme Finance Ltd"}]},
+        "Win32_Group": {"properties": [], "instances": [
+            {"Caption": "FIN-SQL-07\\Administrators", "Domain": "FIN-SQL-07", "Name": "Administrators",
+             "SID": "S-1-5-32-544"},
+            {"Caption": "ACMECORP\\SQL Admins", "Domain": "ACMECORP", "Name": "SQL Admins",
+             "SID": "S-1-5-21-1111111111-2222222222-3333333333-1105"}]},
+        "Win32_GroupUser": {"properties": [], "instances": [
+            {"GroupComponent": '\\\\FIN-SQL-07\\root\\cimv2:Win32_Group.Domain="FIN-SQL-07",Name="Administrators"',
+             "PartComponent": '\\\\FIN-SQL-07\\root\\cimv2:Win32_UserAccount.Domain="ACMECORP",Name="jdoe.admin"'}]},
+        "Win32_Service": {"properties": [], "instances": [
+            {"Name": "MSSQL$PAYROLL", "DisplayName": "SQL Server (PAYROLL)", "StartName": "ACMECORP\\svc-sql",
+             "State": "Running", "Description": "Provides storage for payroll of Acme"},
+            {"Name": "W32Time", "DisplayName": "Windows Time", "StartName": "LocalSystem", "State": "Running"}]},
+        "Win32_Volume": {"properties": [], "instances": [
+            {"DeviceID": "\\\\?\\Volume{1b2c3d4e-0000-4000-8000-00000000abcd}\\", "Name": "E:\\Mount\\PayrollLogs\\",
+             "Label": "Payroll-Logs", "SerialNumber": 123456789},
+            {"DeviceID": "\\\\?\\Volume{9f9f9f9f-0000-4000-8000-00000000abcd}\\", "Name": "C:\\", "Label": "System",
+             "SerialNumber": "A1B2C3"}]},
+        "Win32_NetworkAdapter": {"properties": [], "instances": [
+            {"Name": "Intel(R) Ethernet X710", "NetConnectionID": "Payroll-VLAN", "MACAddress": "3C:FD:FE:12:34:56"},
+            {"Name": "Intel(R) Ethernet X710 #2", "NetConnectionID": "Ethernet 2", "MACAddress": "3C:FD:FE:12:34:57"}]},
+        "Win32_NTLogEvent": {"properties": [], "instances": [
+            {"Logfile": "System", "RecordNumber": 9, "ComputerName": "fin-sql-07.corp.acme.example",
+             "User": "ACMECORP\\jdoe.admin", "SourceName": "Service Control Manager", "EventCode": 7031,
+             "Message": "The SQL service of FIN-SQL-07 (10.20.30.40) stopped; logon jdoe.admin@acme.example",
+             "InsertionStrings": ["FIN-SQL-07", "10.20.30.40"]}]},
+    }
+}  # fmt: skip
+WIN_REG = {
+    "SYSTEM\\CurrentControlSet\\Control\\Session Manager": {"subkeys": [], "values": {
+        "PendingFileRenameOperations": {"type": "multi_string", "value": ["\\??\\C:\\Users\\jdoe.admin\\a.dll", ""]}}},
+    "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing": {
+        "subkeys": ["RebootPending", "Packages"], "values": {}},
+}  # fmt: skip
+WIN_ORIGINALS = ["FIN-SQL-07", "fin-sql-07", "ACMECORP", "jdoe.admin", "svc-sql", "1111111111", "corp.acme",
+                 "1b2c3d4e-0000", "9f9f9f9f-0000", "10.20.30.40", "3C:FD:FE", "3c:fd:fe", "Payroll-Logs",
+                 "PayrollLogs", "Payroll-VLAN", "123456789", "A1B2C3", "Acme"]  # fmt: skip
+
+
+def test_winrm_sanitiser_masks_identities_and_redacts_free_text() -> None:
+    clean, reg, s = cap.sanitize_winrm(WIN_SAMPLE, WIN_REG)
+    text = json.dumps([clean, reg])
+    for o in WIN_ORIGINALS:
+        assert o not in text, o
+    c = clean["root/cimv2"]
+    os_ = c["Win32_OperatingSystem"]["instances"][0]
+    assert os_["CSName"] == "HOST-1" and os_["Caption"] == "Microsoft Windows Server 2022 Standard"
+    assert os_["Version"] == "10.0.20348" and os_["LastBootUpTime"] == "2026-11-28T04:45:00Z"
+    assert os_["Organization"].startswith("[text: ")  # not a known-safe property: free text
+    g = c["Win32_Group"]["instances"]
+    assert (g[0]["Caption"], g[0]["Domain"], g[0]["SID"]) == (
+        "HOST-1\\Administrators",
+        "HOST-1",
+        "S-1-5-32-544",
+    )
+    assert (
+        g[1]["Domain"].startswith("DOMAIN-") and g[1]["Caption"] == f"{g[1]['Domain']}\\SQL Admins"
+    )
+    assert g[1]["SID"] == "S-1-5-21-0-0-1-1105"  # domain part masked, RID kept
+    gu = c["Win32_GroupUser"]["instances"][0]
+    assert (
+        gu["GroupComponent"]
+        == '\\\\HOST-1\\root\\cimv2:Win32_Group.Domain="HOST-1",Name="Administrators"'
+    )
+    assert 'Name="user-' in gu["PartComponent"]
+    sv = c["Win32_Service"]["instances"]
+    assert sv[0]["StartName"].startswith("DOMAIN-") and "\\user-" in sv[0]["StartName"]
+    assert sv[0]["Description"].startswith("[text: ") and sv[1]["StartName"] == "LocalSystem"
+    assert sv[0]["Name"] == "MSSQL$PAYROLL"  # software / instance names are kept (documented)
+    vol = c["Win32_Volume"]["instances"]
+    assert vol[0]["Name"] == "E:\\mount-1\\" and vol[1]["Name"] == "C:\\"
+    assert vol[0]["Label"].startswith("label-") and vol[0]["DeviceID"].startswith(
+        "\\\\?\\Volume{00000000-0000-4000-8000-"
+    )
+    assert vol[0]["SerialNumber"] == 123456789 or vol[0]["SerialNumber"].startswith("SERIAL-")
+    assert vol[1]["SerialNumber"].startswith("SERIAL-")
+    nic = c["Win32_NetworkAdapter"]["instances"]
+    assert (
+        nic[0]["NetConnectionID"].startswith("nic-") and nic[1]["NetConnectionID"] == "Ethernet 2"
+    )
+    assert nic[0]["MACAddress"].startswith("02:00:00:00:")
+    ev = c["Win32_NTLogEvent"]["instances"][0]
+    assert ev["Message"].startswith("[text: ") and all(
+        x.startswith("[text: ") for x in ev["InsertionStrings"]
+    )
+    assert ev["ComputerName"].endswith(".example.invalid") and ev["User"].startswith("DOMAIN-")
+    assert ev["SourceName"] == "Service Control Manager" and ev["EventCode"] == 7031
+    k = "SYSTEM\\CurrentControlSet\\Control\\Session Manager"
+    assert reg[k]["values"]["PendingFileRenameOperations"]["value"][0].startswith("[text: ")
+    assert (
+        reg[k]["values"]["PendingFileRenameOperations"]["value"][1] == ""
+    )  # emptiness kept (pending = non-empty)
+    assert (
+        reg["SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing"]["subkeys"][0]
+        == "RebootPending"
+    )
+    # stable: the same input → the same placeholders; a sanitised capture sanitised again is unchanged
+    assert cap.sanitize_winrm(WIN_SAMPLE, WIN_REG)[:2] == (clean, reg)
+    assert cap.sanitize_winrm(clean, reg)[:2] == (clean, reg)
+    assert set(WIN_ORIGINALS[:3]) <= {o.upper() for o in s.originals()} | set(s.originals())
+
+
+def test_winrm_keep_free_text_still_masks_names_sids_and_addresses() -> None:
+    clean, reg, _ = cap.sanitize_winrm(WIN_SAMPLE, WIN_REG, keep_text=True)
+    ev = clean["root/cimv2"]["Win32_NTLogEvent"]["instances"][0]
+    assert ev["Message"].startswith("The SQL service of HOST-1 (192.0.2.")
+    assert "user@example.invalid" in ev["Message"]  # the e-mail rule
+    assert "jdoe" not in ev["Message"] and "acme" not in ev["Message"]
+    assert ev["InsertionStrings"][0] == "HOST-1"
+    text = json.dumps([clean, reg])
+    for o in ("FIN-SQL-07", "ACMECORP", "jdoe.admin", "10.20.30.40", "1111111111"):
+        assert o not in text, o
+    assert "Provides storage for payroll" in text  # free text kept on request
+
+
+# ------------------------------------------------------------------ [infra-S3] S3-Q4 against the simulator
+def _win_queries() -> list[tuple[str, Any]]:
+    """Every query of both Windows templates, resolved with default params (as a binding would)."""
+    from netmon.infra.collector.interface import ResolvedQuery
+    from netmon.templates import schema2
+    from tests.test_infra_windows_templates import _defaults, _tpl
+
+    out = []
+    for tid in ("windows_server", "windows_app_generic"):
+        t = _tpl(tid)
+        params = _defaults(t)
+        if tid == "windows_app_generic":
+            params.update(services=["W32Time"], processes=["lsass.exe"])
+        for q in t["queries"]:
+            var = q["variants"][0] if q.get("variants") else q
+            fields = schema2.substitute_refs(var["fields"], params)
+            out.append(
+                (tid, ResolvedQuery(1, f"{tid}.{q['id']}", var["kind"], fields, timeout_s=30))
+            )
+    return out
+
+
+def _add_events(sim: WinrmSim) -> None:
+    """Two event-log records inside the look-back (the fixture's are older)."""
+    sim.eventlog_add(
+        "System",
+        {
+            "type": 1,
+            "code": 7031,
+            "source": "Service Control Manager",
+            "message": f"The service on {sim.info['server_name']} stopped (QA-WIN-01)",
+        },
+    )
+    sim.eventlog_add("Application", {"type": 1, "code": 1000, "source": "Application Error",
+                                     "message": "Faulting application qa-app.exe"})  # fmt: skip
+
+
+async def _win_capture(
+    sim: WinrmSim, keep_text: bool = False, add_events: bool = True
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(capture document, {query id: (status, rows)}) of one collection of every query, then a
+    second collection (what the product reads from this server). `add_events`: `_add_events`
+    first (not for a served capture, which already holds them)."""
+    from urllib.parse import urlsplit
+
+    from netmon.infra import kinds
+    from netmon.infra.collector.interface import DeviceRef, ExecCtx
+    from netmon.infra.winrm.session import WinrmSession
+
+    if add_events:
+        _add_events(sim)
+    s = WinrmSession()
+    secret = {"auth": "basic", "username": sim.username(), "password": sim.password,
+              "port": urlsplit(sim.https_url).port, "ca_pem": sim.ca_pem}  # fmt: skip
+    await s.open(DeviceRef(1, "srv", sim.host), secret)
+    qs = [q for _t, q in _win_queries()]
+    try:
+        doc = await cap.capture_winrm(s, qs, ExecCtx(), template={"id": "windows_server", "version": 1},
+                                      today="2026-12-04", keep_text=keep_text, hosts=["srv", sim.host],
+                                      accounts=[sim.username()])  # fmt: skip
+        results = {}
+        for q in qs:
+            res = await kinds.get(q.kind).execute(s, q, ExecCtx())  # type: ignore[union-attr]
+            results[q.query_id] = (res.status, res.rows)
+    finally:
+        await s.close()
+    return doc, results
+
+
+def _fixture_originals(version: str) -> list[str]:
+    """The identifying values of the simulator's fixture: computer, domain, accounts, GUIDs, SIDs, MACs."""
+    sys_path = str(WINRM_DIR)
+    import sys
+
+    sys.path.insert(0, sys_path)
+    try:
+        from profiles import COMPUTER, DOMAIN, PROFILES  # tests/sim/winrm/profiles.py
+    finally:
+        sys.path.remove(sys_path)
+    classes = json.loads((WINRM_DIR / "fixtures" / version / "classes.json").read_text())[
+        "root/cimv2"
+    ]
+    out = [COMPUTER, DOMAIN, *PROFILES.values()]
+    out += [v["DeviceID"].split("{")[1].rstrip("}\\") for v in classes["Win32_Volume"]["instances"]]
+    out += [
+        n["MACAddress"] for n in classes["Win32_NetworkAdapter"]["instances"] if n.get("MACAddress")
+    ]
+    out += [e["Message"] for e in classes["Win32_NTLogEvent"]["instances"] if e.get("Message")]
+    return out
+
+
+def _mask(v: Any) -> Any:
+    """Row values with identity placeholders / redactions normalised (to compare two captures)."""
+    return json.loads(re.sub(r"\[text: [^\]]+\]", "[text]", json.dumps(v)))
+
+
+async def test_winrm_capture_of_the_simulator_is_sanitised_and_round_trips(
+    winrm_sim_factory: Callable[..., WinrmSim], tmp_path: Path
+) -> None:
+    sim1 = winrm_sim_factory(version="2022")
+    doc, res1 = await _win_capture(sim1)
+    assert all(q["status"] == "ok" for q in doc["queries"]), doc["queries"]
+    text = json.dumps(doc)
+    for o in _fixture_originals("2022"):
+        assert o not in text, o
+    assert sim1.password not in text and sim1.host not in text and "Authorization" not in text
+    assert str(urlsplit_port(sim1.https_url)) not in json.dumps(doc["classes"])
+    assert (
+        doc["source"] == "winrm" and doc["format"] == cap.FORMAT and doc["free_text"] == "redacted"
+    )
+    assert doc["about"] == {
+        "Caption": "Microsoft Windows Server 2022 Standard",
+        "Version": "10.0.20348",
+        "ProductType": 3,
+    }  # fmt: skip  (WMI answers are text)
+    assert doc["_comment"].startswith(
+        "NetworkMonitor infra-capture of a windows_server binding (WinRM)"
+    )
+    c = doc["classes"]["root/cimv2"]
+    assert {"Win32_OperatingSystem", "Win32_Volume", "Win32_Service", "Win32_NTLogEvent",
+            "Win32_PerfFormattedData_PerfOS_Processor", "Win32_Process"} <= set(c)  # fmt: skip
+    assert all(
+        e["Message"].startswith("[text: ")
+        for e in c["Win32_NTLogEvent"]["instances"]
+        if e.get("Message")
+    )
+    assert "CommandLine" not in c["Win32_Process"]["properties"]  # never asked, never captured
+    assert doc["registry"]  # the pending-reboot reads
+    log = sim1.log()
+    assert {e.get("op") for e in log} <= {"enumerate", "pull", "release", "invoke"}, {
+        e.get("op") for e in log
+    }
+    assert {e["wmi_method"] for e in log if e.get("op") == "invoke"} <= {
+        "EnumKey",
+        "GetMultiStringValue",
+    }
+
+    # served by the simulator, collected and captured again: the same results, the same file
+    f = tmp_path / "capture.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    sim2 = winrm_sim_factory(capture=f)
+    assert sim2.info["about"] == doc["about"]
+    doc2, res2 = await _win_capture(sim2, add_events=False)
+    assert doc2["queries"] == doc["queries"]
+    assert doc2["classes"] == doc["classes"] and doc2["registry"] == doc["registry"]
+    assert set(res2) == set(res1)
+    for qid, (status, rows) in res1.items():
+        assert res2[qid][0] == status, qid
+        assert len(res2[qid][1]) == len(rows), qid
+        if not qid.split(".")[1].startswith("eventlog") and "event" not in qid:
+            # numbers and enumerations are unchanged by the capture
+            assert _numbers(res2[qid][1]) == _numbers(rows), qid
+    assert {e.get("op") for e in sim2.log()} <= {"enumerate", "pull", "release", "invoke"}
+
+
+def _numbers(rows: list[dict[str, Any]]) -> list[str]:
+    return sorted(
+        json.dumps({k: v for k, v in r.items() if not isinstance(v, str)}, sort_keys=True)
+        for r in rows
+    )
+
+
+def urlsplit_port(url: str) -> int | None:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).port
+
+
+async def test_winrm_capture_keeps_free_text_on_request_and_refuses_the_2012r2_property(
+    winrm_sim_factory: Callable[..., WinrmSim], tmp_path: Path
+) -> None:
+    sim = winrm_sim_factory(version="2012r2")
+    doc, res = await _win_capture(sim, keep_text=True)
+    assert doc["free_text"] == "kept" and "FREE TEXT KEPT" in doc["_comment"]
+    ev = [
+        e for e in doc["classes"]["root/cimv2"]["Win32_NTLogEvent"]["instances"] if e.get("Message")
+    ]
+    assert ev and not any(e["Message"].startswith("[text: ") for e in ev)
+    text = json.dumps(doc)
+    assert "QA-WIN-01" not in text and sim.password not in text and sim.username() not in text
+    # kept free text: the computer name (read by the tool) masked, file names left as they are
+    msgs = " ".join(e["Message"] for e in ev)
+    assert "The service on" in msgs and re.search(r"\(HOST-\d\)", msgs) and "qa-app.exe" in msgs
+    # 2012 R2 has no DelayedAutoStart: the capture does not invent it, so its replay refuses it too
+    assert "DelayedAutoStart" not in doc["classes"]["root/cimv2"]["Win32_Service"]["properties"]
+    f = tmp_path / "c.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    _doc2, res2 = await _win_capture(winrm_sim_factory(capture=f), add_events=False)
+    svc = [k for k in res if k.endswith(".services")]
+    assert svc and all(res2[k][0] == "ok" for k in svc)
+
+
+def test_cli_help_names_winrm_and_the_free_text_switch(capsys: pytest.CaptureFixture[str]) -> None:
+    from netmon import cli
+
+    with pytest.raises(SystemExit):
+        cli.main(["infra-capture", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "tests/sim/winrm/server.py --capture" in out and "--keep-free-text" in out
+
+
+@requires_db
+async def test_capture_binding_of_a_winrm_binding(rt: Any) -> None:
+    """The database path on a real winrm binding (credential → bind → capture) needs the `winrm`
+    credential kind (B2's S3-06), not committed yet; the S3-Q1 end-to-end test binds one."""
+    from netmon.services import conn_profiles
+
+    if "winrm" not in getattr(conn_profiles, "NODE_KINDS", ()):
+        pytest.skip("pending S3-06: credential kind winrm (NODE_KINDS) not in this build")
+    pytest.skip("pending: written with S3-Q1's winrm bind helper once S3-06 / S3-08 land")
