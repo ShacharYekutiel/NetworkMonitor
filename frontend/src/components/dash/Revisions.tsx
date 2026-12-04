@@ -22,7 +22,8 @@ export function Revisions({ d, onClose }: { d: Dashboard; onClose: () => void })
       timeStyle: 'short',
     });
   const restore = useMutation({
-    mutationFn: (n: number) => dashApi.restore(d.id, n, d.revision),
+    // the revision on screen at the click (the dashboard is refreshed live): passed, not read here
+    mutationFn: (a: { n: number; revision: number }) => dashApi.restore(d.id, a.n, a.revision),
     onSuccess: (saved) => {
       qc.setQueryData(qkDash.one(d.id), saved);
       void qc.invalidateQueries({ queryKey: qkDash.revisions(d.id) });
@@ -88,7 +89,7 @@ export function Revisions({ d, onClose }: { d: Dashboard; onClose: () => void })
         confirmLabel={ti('dash.rev.restore')}
         busy={restore.isPending}
         error={restore.error}
-        onConfirm={() => pick && restore.mutate(pick.revision)}
+        onConfirm={() => pick && restore.mutate({ n: pick.revision, revision: d.revision })}
         onClose={() => setPick(null)}
       />
     </>

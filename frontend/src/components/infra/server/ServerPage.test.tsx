@@ -12,6 +12,7 @@ import { DevicePage } from '../../../pages/DevicePage';
 import { DeviceFormModal } from '../../EntityForms';
 import { adminUser, mockFetch } from '../../../test/v13';
 import { stubViewport } from '../../../test/dash';
+import { clickWhenReady } from '../../../test/race';
 import type { Binding, BindingPreview } from '../../../api/infra';
 import type { Device } from '../../../api/types';
 
@@ -440,6 +441,39 @@ describe('[infra-F0] F0-F1 server layout', () => {
     expect(calls.find((c) => c.method === 'POST' && c.url === '/api/bindings/31/upgrade')?.body).toEqual({
       to_version: 4, digest: 'abc', take_new_defaults: false, params: { instance: 'SQL01' },
     });
+  });
+
+  // stale-closure regression (see src/test/race.ts): Apply right after the preview arrives sends the
+  // new parameters' defaults (they used to be filled in by an effect one render later)
+  const upgradePreview = {
+    binding_id: 31, from_version: 3, to_version: 4, digest: 'abc', only_adds: false,
+    queries_changed: [], sensors_added: [], sensors_unfed: [], thresholds_changed: [],
+    sets_added: [], sets_changed: [], views_changed: [], dashboards_changed: [],
+    params_added: [
+      { key: 'port', label: { en: 'Port', he: 'פורט' }, help: null, type: 'integer', required: false,
+        default: 1433, min: 1, max: 65535, unit: null, values: null, needs_value: false },
+    ],
+    params_removed: [],
+    params_changed: [],
+  };
+  it.each([
+    ['upgrade-apply', '/api/bindings/31/upgrade', { to_version: 4, digest: 'abc', take_new_defaults: false, params: { port: 1433 } }],
+  ])('%s right after the upgrade preview arrives sends that preview', async (button, path, body) => {
+    const calls = mockFetch(
+      routes(ON, device(), (m, url) => {
+        if (m === 'GET' && url === '/api/bindings/31/upgrade') return { status: 200, body: upgradePreview };
+        if (m === 'POST' && url === path) return { status: 200, body: binding({ upgrade_available: null }) };
+        return undefined;
+      }),
+    );
+    wrap(<DevicePage />, '/devices/7?tab=bindings');
+    const open = await screen.findByTestId('upgrade-open');
+    const btn = () => screen.getByTestId(button) as HTMLButtonElement;
+    const clicked = clickWhenReady(() => !!screen.queryByTestId(button) && !btn().disabled, btn);
+    fireEvent.click(open);
+    await clicked;
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === path)).toBe(true));
+    expect(calls.find((c) => c.method === 'POST' && c.url === path)?.body).toEqual(body);
   });
 
   it('upgrade: 404 means no newer version any more', async () => {

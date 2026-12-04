@@ -75,7 +75,8 @@ function AcceptDialog({
   const [sure, setSure] = useState(false);
   const [changed, setChanged] = useState(false);
   const accept = useMutation({
-    mutationFn: () => vcenterApi.acceptRisk(source.binding_id, source.privileges.digest!),
+    // the digest shown when the button is clicked (the source can be re-read at any time)
+    mutationFn: (digest: string) => vcenterApi.acceptRisk(source.binding_id, digest),
     onSuccess: onDone,
     onError: (e) => {
       if (isApiError(e) && e.code === 'privileges_changed') {
@@ -98,7 +99,7 @@ function AcceptDialog({
             variant="danger"
             disabled={!sure || !source.privileges.digest}
             busy={accept.isPending}
-            onClick={() => accept.mutate()}
+            onClick={() => source.privileges.digest && accept.mutate(source.privileges.digest)}
             data-testid="vc-accept-do"
           >
             {ti('s1.card.acceptDo')}
@@ -184,20 +185,10 @@ function HostsConfirmDialog({
     autoAdd: source.hosts.auto_add,
     overrides: {},
   });
+  // the body is built by the click handler from the preview and choices on screen
   const confirm = useMutation({
-    mutationFn: () => {
-      const items = pv.data?.items ?? [];
-      const overrides = Object.fromEntries(
-        Object.entries(v.overrides).filter(([ref, c]) =>
-          items.some((h) => h.ref === ref && h.proposed !== c),
-        ),
-      );
-      return vcenterApi.hostsConfirm(source.binding_id, {
-        group_id: v.groupId!,
-        auto_add: v.autoAdd,
-        ...(Object.keys(overrides).length ? { overrides } : {}),
-      });
-    },
+    mutationFn: (body: Parameters<typeof vcenterApi.hostsConfirm>[1]) =>
+      vcenterApi.hostsConfirm(source.binding_id, body),
     onSuccess: (r) => {
       toast.push(
         'success',
@@ -220,7 +211,19 @@ function HostsConfirmDialog({
             variant="primary"
             disabled={!pv.data || v.groupId === null}
             busy={confirm.isPending}
-            onClick={() => confirm.mutate()}
+            onClick={() => {
+              if (!pv.data || v.groupId === null) return;
+              const overrides = Object.fromEntries(
+                Object.entries(v.overrides).filter(([ref, c]) =>
+                  pv.data.items.some((h) => h.ref === ref && h.proposed !== c),
+                ),
+              );
+              confirm.mutate({
+                group_id: v.groupId,
+                auto_add: v.autoAdd,
+                ...(Object.keys(overrides).length ? { overrides } : {}),
+              });
+            }}
             data-testid="vc-hosts-do"
           >
             {ti('s1.hostsCard.confirmDo')}

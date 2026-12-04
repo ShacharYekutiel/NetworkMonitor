@@ -10,6 +10,7 @@ import type { PromoteResult } from '../../../api/infraVsphere';
 import type { Device } from '../../../api/types';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
+import { clickWhenReady } from '../../../test/race';
 import { mkVm } from './__fixtures__/vms';
 import { InfraWarningIcon, InfraWarningLine } from './InfraWarningMark';
 import { defaultLinks, PromoteDialog, promoteBody } from './PromoteDialog';
@@ -206,6 +207,30 @@ describe('[infra-S1] S1-F4 Promote dialog', () => {
     fireEvent.click(within(dlg).getByRole('checkbox', { name: 'Add a ping sensor' }));
     expect(within(dlg).queryByTestId('vm-promote-result')).toBeNull();
     expect((within(dlg).getByTestId('vm-promote-apply') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // stale-closure regression (see src/test/race.ts): Apply right after the dry run answers
+  it('Apply right after the dry run answers sends its suggested links', async () => {
+    const { calls, dlg } = await open((_m, url, body) =>
+      url === '/api/infra/objects/promote'
+        ? (body as { dry_run: boolean }).dry_run
+          ? { status: 200, body: dry }
+          : {
+              status: 201,
+              body: { ...dry, created: [], linked: [{ object_id: 1, device_id: 40 }] },
+            }
+        : undefined,
+    );
+    await within(within(dlg).getByTestId('vm-promote-group')).findByRole('option', { name: 'VMs' });
+    fireEvent.change(within(within(dlg).getByTestId('vm-promote-group')).getByRole('combobox'), {
+      target: { value: '5' },
+    });
+    const apply = () => within(dlg).getByTestId('vm-promote-apply') as HTMLButtonElement;
+    const clicked = clickWhenReady(() => !apply().disabled, apply);
+    fireEvent.click(within(dlg).getByTestId('vm-promote-preview'));
+    await clicked;
+    await waitFor(() => expect(promoteCalls(calls)).toHaveLength(2));
+    expect((promoteCalls(calls)[1].body as { link?: unknown }).link).toEqual({ '1': 40 });
   });
 
   it('Hebrew', async () => {

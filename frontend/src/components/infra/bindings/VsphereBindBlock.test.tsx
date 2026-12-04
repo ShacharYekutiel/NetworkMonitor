@@ -10,6 +10,7 @@ import type { BindingPreview } from '../../../api/infra';
 import type { HostPreviewItem, PrivilegeReport, VspherePreview } from '../../../api/infraVsphere';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
+import { clickWhenReady } from '../../../test/race';
 import { BindingsTab } from './BindingsTab';
 import { initialVsphereChoice, vsphereBindBody } from './VsphereBindBlock';
 
@@ -433,6 +434,63 @@ describe('[infra-S1] S1-F2 bind dialog', () => {
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await waitFor(() => expect(applyCalls(calls)).toHaveLength(1));
     expect((applyCalls(calls)[0].body as { vsphere: unknown }).vsphere).toEqual({});
+  });
+
+  // stale-closure regressions (see src/test/race.ts): clicks right after asynchronous answers
+  it('Preview right after the template parameters arrive sends their defaults', async () => {
+    const calls = mockFetch(
+      routes((m, url, body) =>
+        m === 'POST' && url === '/api/devices/7/bindings' && (body as { dry_run: boolean }).dry_run
+          ? { status: 200, body: bindPreview(vsPreview()) }
+          : undefined,
+      ),
+    );
+    await render();
+    fireEvent.click(await screen.findByTestId('bind-open'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBe(2));
+    const run = () => within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement;
+    const clicked = clickWhenReady(() => !run().disabled, run);
+    fireEvent.change(sel, { target: { value: 'vmware_vcenter' } });
+    await clicked;
+    await waitFor(() => expect(dryCalls(calls)).toHaveLength(1));
+    expect((dryCalls(calls)[0].body as { params: unknown }).params).toEqual({
+      alarm_exclude: ['alarm.HostCPUUsageAlarm'],
+    });
+  });
+
+  it('Apply right after the preview arrives sends the preview-based body', async () => {
+    const calls = mockFetch(
+      routes((m, url, body) =>
+        m === 'POST' && url === '/api/devices/7/bindings'
+          ? (body as { dry_run: boolean }).dry_run
+            ? { status: 200, body: bindPreview(vsPreview({ hosts: null })) }
+            : { status: 201, body: { id: 1 } }
+          : undefined,
+      ),
+    );
+    await render();
+    fireEvent.click(await screen.findByTestId('bind-open'));
+    const dlg = await screen.findByTestId('bind-dialog');
+    const sel = within(dlg).getByTestId('bind-template') as HTMLSelectElement;
+    await waitFor(() => expect(sel.options.length).toBe(2));
+    fireEvent.change(sel, { target: { value: 'vmware_vcenter' } });
+    await within(dlg).findByText(/Alarms not alerted/);
+    await waitFor(() =>
+      expect((within(dlg).getByTestId('bind-preview-run') as HTMLButtonElement).disabled).toBe(
+        false,
+      ),
+    );
+    const clicked = clickWhenReady(
+      () => !!within(dlg).queryByTestId('bind-apply'),
+      () => within(dlg).getByTestId('bind-apply'),
+    );
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await clicked;
+    await waitFor(() => expect(applyCalls(calls)).toHaveLength(1));
+    // the standalone-ESXi preview's body: `vsphere: {}` (no hosts key), from the preview just shown
+    expect((applyCalls(calls)[0].body as { vsphere?: unknown }).vsphere).toEqual({});
   });
 
   it('Hebrew at phone width: the block in Hebrew, addresses isolated', async () => {

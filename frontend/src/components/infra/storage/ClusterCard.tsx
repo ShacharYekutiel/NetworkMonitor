@@ -67,7 +67,8 @@ function AcceptDialog({
   const [sure, setSure] = useState(false);
   const [changed, setChanged] = useState(false);
   const accept = useMutation({
-    mutationFn: () => storageApi.acceptRisk(source.binding_id, source.privileges.digest!),
+    // the digest shown when the button is clicked (the source can be re-read at any time)
+    mutationFn: (digest: string) => storageApi.acceptRisk(source.binding_id, digest),
     onSuccess: onDone,
     onError: (e) => {
       // the rights changed (or are no longer beyond read): show the current ones, accept again
@@ -94,7 +95,7 @@ function AcceptDialog({
             variant="danger"
             disabled={!sure || !source.privileges.digest || source.privileges.state !== 'excess'}
             busy={accept.isPending}
-            onClick={() => accept.mutate()}
+            onClick={() => source.privileges.digest && accept.mutate(source.privileges.digest)}
             data-testid="sto-accept-do"
           >
             {ti('s2.card.acceptDo')}

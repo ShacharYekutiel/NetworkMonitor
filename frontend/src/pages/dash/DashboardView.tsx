@@ -135,12 +135,11 @@ export function DashboardBody({
     refetchWidgets,
   });
 
+  // the dashboard on screen at the click is sent (it is refreshed live; `useMutation` takes a new
+  // `mutationFn` only in a passive effect, so reading `d` here could send the previous revision)
   const remove = useMutation({
-    mutationFn: (wid: string) =>
-      dashApi.save(d.id, d.revision, {
-        name: d.name,
-        definition: withoutWidget(d.definition, wid),
-      }),
+    mutationFn: (a: { revision: number; name: string; definition: typeof d.definition }) =>
+      dashApi.save(d.id, a.revision, { name: a.name, definition: a.definition }),
     onSuccess: (saved) => {
       qc.setQueryData(qkDash.one(d.id), saved);
       toast.push('success', ti('dash.removed'));
@@ -219,7 +218,14 @@ export function DashboardBody({
         confirmLabel={ti('dash.w.remove')}
         busy={remove.isPending}
         error={remove.error}
-        onConfirm={() => removing && remove.mutate(removing)}
+        onConfirm={() =>
+          removing &&
+          remove.mutate({
+            revision: d.revision,
+            name: d.name,
+            definition: withoutWidget(d.definition, removing),
+          })
+        }
         onClose={() => setRemoving(null)}
       />
     </>
@@ -262,7 +268,7 @@ function DashHeader({ d, locked = false }: { d: Dashboard; locked?: boolean }) {
   const isHome = builtin ? home === 'overview' : home === d.id;
   const [revs, setRevs] = useState(false);
   const dup = useMutation({
-    mutationFn: () => dashApi.duplicate(d.id, { name: ti('dash.copyName', { name }) }),
+    mutationFn: (copyName: string) => dashApi.duplicate(d.id, { name: copyName }),
     onSuccess: (c) => {
       toast.push('success', ti('dash.duplicated', { name: c.name }));
       navigate(`/dashboards/${c.id}/edit`);
@@ -294,7 +300,7 @@ function DashHeader({ d, locked = false }: { d: Dashboard; locked?: boolean }) {
               busy={dup.isPending}
               disabled={locked}
               title={locked ? ti('dash.view.infraLocked') : undefined}
-              onClick={() => dup.mutate()}
+              onClick={() => dup.mutate(ti('dash.copyName', { name }))}
               data-testid="dash-duplicate"
             >
               {builtin ? ti('dash.duplicateToEdit') : ti('dash.duplicate')}

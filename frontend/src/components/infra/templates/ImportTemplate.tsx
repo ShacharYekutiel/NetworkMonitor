@@ -34,7 +34,10 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
     },
   });
   const save = useMutation({
-    mutationFn: () => infraApi.importApply(file!.name, file!.content, preview!.digest, replace),
+    // the request is built by the click handler (see ImportWizard: `useMutation` takes a new
+    // `mutationFn` only in a passive effect, so one reading state could send the previous render's)
+    mutationFn: (a: { file: Picked; digest: string; replace: boolean }) =>
+      infraApi.importApply(a.file.name, a.file.content, a.digest, a.replace),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.deviceTemplates });
       void qc.invalidateQueries({ queryKey: ['deviceTemplate'] });
@@ -89,7 +92,9 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
             variant="primary"
             disabled={!canSave}
             busy={save.isPending}
-            onClick={() => save.mutate()}
+            onClick={() =>
+              file && preview && save.mutate({ file, digest: preview.digest, replace })
+            }
             data-testid="tpl-import-save"
           >
             {ti('f0.tpl.imp.save')}

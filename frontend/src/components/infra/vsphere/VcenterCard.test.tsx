@@ -15,6 +15,7 @@ import type {
 } from '../../../api/infraVsphere';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, stubViewport, viewerUser } from '../../../test/dash';
+import { clickWhenReady } from '../../../test/race';
 import { mkSource } from './__fixtures__/vms';
 import { sourceWarning, VcenterCard, VcenterCards } from './VcenterCard';
 import { conditionErrors } from './ConditionsSettings';
@@ -700,6 +701,60 @@ describe('[infra-S1] S1-F3 promotion rules', () => {
     expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'PATCH')[0].body).toMatchObject({
       name: 'Web 2',
       match: { folder: ['/Prod/Web', '/Prod/App'], power: ['on'] },
+      preview_digest: D2,
+    });
+  });
+
+  // stale-closure regressions (see src/test/race.ts): a click right after the preview arrives
+  it('Enable right after the rule preview arrives sends that preview digest', async () => {
+    const calls = mockFetch(
+      routes({ rules: [rule()] }, (m, url) => {
+        if (m === 'POST' && url === '/api/infra/vsphere/7/promotion-rules/3/preview')
+          return { status: 200, body: rulePreview(D1) };
+        if (m === 'PATCH' && url === '/api/infra/vsphere/7/promotion-rules/3')
+          return { status: 200, body: rule({ enabled: true }) };
+        return undefined;
+      }),
+    );
+    renderCard();
+    const row = await screen.findByTestId('vc-rule');
+    const enable = () => within(row).getByTestId('vc-rule-enable') as HTMLButtonElement;
+    const clicked = clickWhenReady(() => !enable().disabled, enable);
+    fireEvent.click(within(row).getByTestId('vc-rule-preview-run'));
+    await clicked;
+    await waitFor(() =>
+      expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'PATCH')).toHaveLength(1),
+    );
+    expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'PATCH')[0].body).toEqual({
+      enabled: true,
+      preview_digest: D1,
+    });
+  });
+
+  it('Save right after the edited definition’s preview arrives sends its digest', async () => {
+    const calls = mockFetch(
+      routes({ rules: [rule({ enabled: true, previewed: true })] }, (m, url) => {
+        if (m === 'POST' && url === '/api/infra/vsphere/7/promotion-rules/preview')
+          return { status: 200, body: rulePreview(D2) };
+        if (m === 'PATCH') return { status: 200, body: rule({ enabled: true }) };
+        return undefined;
+      }),
+    );
+    renderCard();
+    fireEvent.click(await screen.findByTestId('vc-rule-edit'));
+    const dlg = await screen.findByTestId('vc-rule-form');
+    fireEvent.change(within(dlg).getByTestId('vc-rule-folders'), {
+      target: { value: '/Prod/Web\n/Prod/App' },
+    });
+    const save = () => within(dlg).getByTestId('vc-rule-form-save') as HTMLButtonElement;
+    expect(save().disabled).toBe(true);
+    const clicked = clickWhenReady(() => !save().disabled, save);
+    fireEvent.click(within(dlg).getByTestId('vc-rule-form-preview'));
+    await clicked;
+    await waitFor(() =>
+      expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'PATCH')).toHaveLength(1),
+    );
+    expect(posts(calls, '/api/infra/vsphere/7/promotion-rules/3', 'PATCH')[0].body).toMatchObject({
       preview_digest: D2,
     });
   });

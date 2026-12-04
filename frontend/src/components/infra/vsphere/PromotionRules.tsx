@@ -173,14 +173,16 @@ function RuleForm({
     onSuccess: (p) => setPv({ key: defKey, p }),
   });
   const fresh = pv && pv.key === defKey ? pv : null;
+  // the request is built by the click handler: the preview (and its digest) arrives asynchronously,
+  // and `useMutation` takes a new `mutationFn` only in a passive effect
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (b: { body: RuleBody; previewDigest: string | null }) =>
       rule
         ? vcenterApi.patchRule(bindingId, rule.id, {
-            ...body!,
-            ...(needsPreview && fresh ? { preview_digest: fresh.p.digest } : {}),
+            ...b.body,
+            ...(b.previewDigest ? { preview_digest: b.previewDigest } : {}),
           })
-        : vcenterApi.createRule(bindingId, body!),
+        : vcenterApi.createRule(bindingId, b.body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qkVcenter.rules(bindingId) });
       if (!rule) toast.push('success', ti('s1.rules.form.savedOff'));
@@ -223,7 +225,10 @@ function RuleForm({
             variant="primary"
             disabled={!body || (needsPreview && !fresh)}
             busy={save.isPending}
-            onClick={() => save.mutate()}
+            onClick={() =>
+              body &&
+              save.mutate({ body, previewDigest: needsPreview && fresh ? fresh.p.digest : null })
+            }
             data-testid="vc-rule-form-save"
           >
             {ti('s1.rules.form.save')}
@@ -407,12 +412,14 @@ function RuleRow({
       setStalePreview(false);
     },
   });
+  // enabling sends the digest of the preview on screen (it arrives asynchronously; passed by the
+  // click handler, never read from a closure)
   const toggle = useMutation({
-    mutationFn: (on: boolean) =>
+    mutationFn: (digest: string | null) =>
       vcenterApi.patchRule(
         bindingId,
         r.id,
-        on ? { enabled: true, preview_digest: pv!.digest } : { enabled: false },
+        digest ? { enabled: true, preview_digest: digest } : { enabled: false },
       ),
     onSuccess: () => {
       setPv(null);
@@ -487,7 +494,7 @@ function RuleRow({
                 disabled={!canEnable}
                 busy={toggle.isPending}
                 title={canEnable ? undefined : ti('s1.rules.enableHint')}
-                onClick={() => toggle.mutate(true)}
+                onClick={() => pv && toggle.mutate(pv.digest)}
                 data-testid="vc-rule-enable"
               >
                 {ti('s1.rules.enable')}
@@ -498,7 +505,7 @@ function RuleRow({
             <Button
               size="sm"
               busy={toggle.isPending}
-              onClick={() => toggle.mutate(false)}
+              onClick={() => toggle.mutate(null)}
               data-testid="vc-rule-disable"
             >
               {ti('s1.rules.disable')}

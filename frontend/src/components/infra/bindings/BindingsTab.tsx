@@ -2,7 +2,7 @@
 // templates with their version badge, queries and state; bind (dry-run preview against the device,
 // then apply, with the infra-kind question), update (preview, apply or skip), pause / resume, and
 // unbind with the three choices of api.md § Unbind choices.
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../../api/client';
@@ -43,11 +43,12 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     enabled: !!template,
   });
   const params = detail.data?.params ?? [];
-  const [values, setValues] = useState<ParamValues>({});
-  // the defaults pre-filled when the template's parameters arrive
-  useEffect(() => {
-    if (detail.data) setValues(initialParamValues(detail.data.params ?? []));
-  }, [detail.data]);
+  // the defaults of the template's parameters until the user edits them — derived in render, not set
+  // in an effect, so a click right after the parameters arrive already sends the defaults
+  const [edited, setEdited] = useState<{ template: string; v: ParamValues } | null>(null);
+  const values: ParamValues =
+    edited && edited.template === template ? edited.v : initialParamValues(params);
+  const setValues = (v: ParamValues) => setEdited({ template, v });
   const [preview, setPreview] = useState<BindingPreview | null>(null);
   const [kind, setKind] = useState<'change' | 'keep'>('change');
   // [infra-S1] the vSphere block's choices (reset with every preview) and the 409 privileges_changed note
@@ -55,29 +56,34 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   // [infra-S2] the storage block's choice (reset with every preview)
   const [sto, setSto] = useState<StorageBindChoice>(initialStorageChoice());
   const [privChanged, setPrivChanged] = useState(false);
+  // The request bodies are built by the click handlers from what is on screen and passed to
+  // `mutate`: `useMutation` takes a new `mutationFn` only in a passive effect, so a `mutationFn`
+  // reading state could send the previous render's (e.g. Apply right after the preview arrived).
+  type BindBody = Parameters<typeof infraApi.createBinding>[1];
   const body = () => ({ template_id: template, params: paramsBody(params, values) });
   const dry = useMutation({
-    mutationFn: () => infraApi.previewBinding(deviceId, body()),
+    mutationFn: (b: { template_id: string; params: Record<string, unknown> }) =>
+      infraApi.previewBinding(deviceId, b),
     onSuccess: (p) => {
       setPreview(p);
       setVs(initialVsphereChoice(p.vsphere));
       setSto(initialStorageChoice());
     },
   });
+  const applyBody = (p: BindingPreview): BindBody => ({
+    ...body(),
+    // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
+    ...(p.infra_kind_change && kind === 'change' ? { infra_kind: p.infra_kind_change.to } : {}),
+    ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
+    ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
+  });
   const apply = useMutation({
-    mutationFn: () =>
-      infraApi.createBinding(deviceId, {
-        ...body(),
-        // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
-        ...(preview?.infra_kind_change && kind === 'change' ? { infra_kind: preview.infra_kind_change.to } : {}),
-        ...(preview?.vsphere ? { vsphere: vsphereBindBody(preview.vsphere, vs) } : {}),
-        ...(preview?.storage ? { storage: storageBindBody(preview.storage, sto) } : {}),
-      }),
-    onError: (e) => {
+    mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
+    onError: (e, b) => {
       // [infra-S1] [infra-S2] the account's privileges changed since the preview: read it again, accept again
       if (isApiError(e) && e.code === 'privileges_changed') {
         setPrivChanged(true);
-        dry.mutate();
+        dry.mutate({ template_id: b.template_id, params: b.params });
       }
     },
     onSuccess: () => {
@@ -112,7 +118,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
               variant="primary"
               disabled={!template || !detail.data || invalid}
               busy={dry.isPending}
-              onClick={() => dry.mutate()}
+              onClick={() => dry.mutate(body())}
               data-testid="bind-preview-run"
             >
               {ti('f0.bind.preview')}
@@ -122,7 +128,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
               variant="primary"
               busy={apply.isPending || dry.isPending}
               disabled={vsphereBindInvalid(preview.vsphere, vs)}
-              onClick={() => apply.mutate()}
+              onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"
             >
               {ti('f0.bind.apply')}
@@ -138,6 +144,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             value={template}
             onChange={(e) => {
               setTemplate(e.target.value);
+              setEdited(null);
               setPreview(null);
               setPrivChanged(false);
               dry.reset();
@@ -223,25 +230,20 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
     .filter((x): x is TemplateParam => !!x)
     .map((x) => ({ ...x, default: b.params[x.key] ?? x.default }));
   const fields = [...added, ...changed];
-  const [values, setValues] = useState<ParamValues>({});
+  // the fields' defaults until the user edits them (derived in render: see the bind dialog)
   const fieldsKey = fields.map((f) => f.key).join(',');
-  useEffect(() => {
-    setValues(initialParamValues(fields));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per set of fields
-  }, [fieldsKey]);
+  const [edited, setEdited] = useState<{ key: string; v: ParamValues } | null>(null);
+  const values: ParamValues =
+    edited && edited.key === fieldsKey ? edited.v : initialParamValues(fields);
+  const setValues = (v: ParamValues) => setEdited({ key: fieldsKey, v });
   const invalid = Object.keys(paramErrors(fields, values)).length > 0;
   const done = () => {
     void qc.invalidateQueries({ queryKey: qkInfra.bindings(b.device_id) });
     onClose();
   };
+  // bodies built by the click handlers from the preview on screen (it arrives asynchronously)
   const apply = useMutation({
-    mutationFn: () =>
-      infraApi.upgrade(b.id, {
-        to_version: pv.data!.to_version,
-        digest: pv.data!.digest,
-        take_new_defaults: takeNew,
-        ...(fields.length ? { params: paramsBody(fields, values) } : {}),
-      }),
+    mutationFn: (body: Parameters<typeof infraApi.upgrade>[1]) => infraApi.upgrade(b.id, body),
     onSuccess: () => {
       toast.push('success', ti('f0.upg.done'));
       done();
@@ -250,7 +252,7 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
       if (isApiError(e) && e.code === 'upgrade_stale') void pv.refetch();
     },
   });
-  const skip = useMutation({ mutationFn: () => infraApi.skipUpgrade(b.id, pv.data!.to_version), onSuccess: done });
+  const skip = useMutation({ mutationFn: (toVersion: number) => infraApi.skipUpgrade(b.id, toVersion), onSuccess: done });
   const p = pv.data;
   const list = (label: string, items: string[]) =>
     items.length > 0 && (
@@ -267,10 +269,18 @@ function UpgradeDialog({ b, onClose }: { b: Binding; onClose: () => void }) {
       testId="upgrade-dialog"
       footer={
         <>
-          <Button onClick={() => skip.mutate()} disabled={!p} busy={skip.isPending} data-testid="upgrade-skip">
+          <Button onClick={() => p && skip.mutate(p.to_version)} disabled={!p} busy={skip.isPending} data-testid="upgrade-skip">
             {ti('f0.upg.skip')}
           </Button>
-          <Button variant="primary" disabled={!p || invalid} busy={apply.isPending} onClick={() => apply.mutate()} data-testid="upgrade-apply">
+          <Button variant="primary" disabled={!p || invalid} busy={apply.isPending} onClick={() =>
+              p &&
+              apply.mutate({
+                to_version: p.to_version,
+                digest: p.digest,
+                take_new_defaults: takeNew,
+                ...(fields.length ? { params: paramsBody(fields, values) } : {}),
+              })
+            } data-testid="upgrade-apply">
             {ti('f0.upg.apply')}
           </Button>
         </>

@@ -178,8 +178,9 @@ export function PromoteDialog({
       setLinks(defaultLinks(r));
     },
   });
+  // the body is built by the click handler: `links` come with the dry run's answer (asynchronous)
   const apply = useMutation({
-    mutationFn: () => vsphereApi.promote(promoteBody(targets, f, links, false)),
+    mutationFn: (body: PromoteRequest) => vsphereApi.promote(body),
     onSuccess: (r) => {
       toast.push(
         'success',
@@ -215,7 +216,7 @@ export function PromoteDialog({
             variant="primary"
             disabled={f.groupId === null || !dry}
             busy={apply.isPending}
-            onClick={() => apply.mutate()}
+            onClick={() => apply.mutate(promoteBody(targets, f, links, false))}
             data-testid="vm-promote-apply"
           >
             {ti('s1.promoteDlg.promote')}
