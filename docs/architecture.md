@@ -7704,7 +7704,8 @@ deploy/windows/install.ps1 (service `NetMonScriptRunner`)            [needs NL a
 tests/sim/scripts/ (fixtures), tests/sim/script_runner.py (fake runner)
 ```
 
-**Import rules** (`tests/test_infra_import_rules.py` gains both):
+**Import rules** (in their own file `tests/test_scriptrunner_import_rules.py`, as built by B1 — not in the shared
+`tests/test_infra_import_rules.py`, so no shared-file change; B2 adds the `netmon.infra.scripts.*` half there):
 - `netmon.scriptrunner.*` must not import anything from `netmon` outside `netmon.scriptrunner`, nor `sqlalchemy`,
   `asyncpg`, `httpx`, `cryptography`: the runner cannot reach the database, the sealing key or the app's
   configuration even by mistake.
@@ -7719,7 +7720,7 @@ named-pipe security), `json`, `struct`.
 | Platform | Runner | Identity | Scripts directory | Socket | Started |
 |---|---|---|---|---|---|
 | Docker | service `script-runner`, same image, command `netmon script-runner` | `user: 10002:10002` (app: 10001); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
-| native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
+| native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `Delegate=yes`, `KillMode=control-group`, `RuntimeDirectory=netmon-runner` (state dir, IT.13.5), `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; in its delegated cgroup the runner first **moves itself into a `runner` leaf** (cgroup v2 no-internal-process rule), enables `pids` / `memory` in the root's `cgroup.subtree_control`, and creates per-run siblings `run-<run_id>` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
 | native Windows | service `NetMonScriptRunner`: **NSSM for the process** (`netmon.exe script-runner`) | virtual account `NT SERVICE\NetMonScriptRunner`, set with **`sc.exe`**: `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (NSSM 2.24 cannot set a virtual account — it passes an empty password instead of NULL; verified on `windows-latest`, IT.13.13 (5)); fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, then CIM `Win32_Service.Change`; verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
 
 The app finds the runner at `NETMON_SCRIPT_RUNNER_SOCKET` (default per platform as above); an absent socket =
@@ -7729,8 +7730,9 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 #### IT.13.3 Runner protocol (normative)
 
 - Transport: the socket / pipe of IT.13.2; **one request per connection**; frame = 4-byte big-endian length + UTF-8
-  JSON object; request ≤ 1 MiB, response ≤ `custom_scripts_stdout_max_bytes` + `custom_scripts_stderr_max_bytes` +
-  64 KiB; anything larger closes the connection (`protocol_error`).
+  JSON object; request ≤ 1 MiB; in a `run` reply **each stream is cut to its cap + 16 KiB** (room for JSON escaping)
+  and flagged `*_truncated` when cut, so a reply is ≤ `stdout_max` + `stderr_max` + 2 × 16 KiB + 64 KiB; anything
+  larger closes the connection (`protocol_error`).
 - Every request carries `{"protocol": 1, "op": …}`; a runner of another major protocol answers
   `{"error": "protocol_mismatch", "protocol": n}` and the app shows it on the runner card.
 - **Peer check, both directions:**
@@ -7749,15 +7751,19 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 
 | op | Request | Response |
 |---|---|---|
-| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
+| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{details: {<check>: "<short reason, no secret, no path outside scripts_dir>"}, lost_runs: [{run_id, cause: "runner_restarted", swept, survivors}], protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
 exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "job_object", process_limit_mode: "cgroup" \| "rlimit" \| "job_object", memory_limit_mode: "cgroup" \| "rlimit_data" \| "job_object"}` — probes in IT.13.9 |
-| `list` | `{max_files, max_depth, max_file_bytes, follow_symlinks, require_admin_owned, windows_powershell}` | `{files: [{path, sha256 \| null, size, mtime, kind: "exec" \| "py" \| "ps1", state: "ok" \| "not_executable" \| "not_admin_owned" \| "writable_by_others" \| "symlink" \| "too_large" \| "unsupported_type", detail}], more: n}` — `path` is relative, `/`-separated, ≤ 512; hidden entries skipped; never content |
-| `read` | `{path, sha256, max_bytes}` — only sent while `custom_scripts_show_content` is ON (owner item 51) | `{text, truncated, binary: bool}` (binary → no text); never stored by the app |
-| `run` | `{path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes}, mask: [str]}` | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes", survivors: n, duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
+| `list` | `{max_files, max_depth, max_file_bytes, follow_symlinks, require_admin_owned, windows_powershell}` | `{error: "scripts_dir_missing"}` when the directory is absent, else `{files: [{path, sha256 \| null, size, mtime, kind: "exec" \| "py" \| "ps1", state: "ok" \| "not_executable" \| "not_admin_owned" \| "writable_by_others" \| "symlink" \| "too_large" \| "unsupported_type", detail}], more: n}` — `path` is relative, `/`-separated; hidden entries skipped; never content. Depth: a file directly in `scripts_dir` is level 1. An unreadable file → `not_executable` with a detail; a path over 512 characters → `unsupported_type`, `path` cut to 512 with detail `path_too_long` (the app stores no row for it — the `path` column is ≤ 512 and unique — and shows the count "N files with paths over 512 characters" on the files list) |
+| `read` | `{path, sha256, max_bytes, follow_symlinks, require_admin_owned}` — only sent while `custom_scripts_show_content` is ON (owner item 51) | `{text, truncated, binary: bool}` (binary → no text); never stored by the app |
+| `run` | `{run_id: "<uuid4 hex, from the app>", path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes, concurrency, kill_grace_s, kill_deadline_s, max_file_bytes}, require_sealed_copy, require_admin_owned, follow_symlinks, windows_powershell, mask: [str]}` — the four policy flags are the settings of IT.13.11 sent per run; **absent = the safe side** (`true`, `true`, `false`, `false`) | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes" \| "supervisor_lost", survivors: n, leftover_killed: n, orphans_killed: n, notes: [{code, n, run_id}], duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
 
 - `stdout` / `stderr` are decoded UTF-8 with replacement and **already masked** (IT.13.6). Concurrency is the app's
   semaphore (`custom_scripts_concurrency`, the app is the only client); `run.limits` carries it as `concurrency` and the
   runner answers `busy` when more runs than that are open at once (a second line of defence, no ceiling of its own).
+- **Policy per request:** `list`, `read` and `run` carry the policy settings they depend on; the runner holds no
+  settings of its own, and a missing flag is read as the protective value.
+- **`hello.details`** maps each failing (or informative) check to a short reason for the runner card (e.g.
+  `sealed_copy_available: "vm.memfd_noexec = 2"`); never a secret or a path outside `scripts_dir`.
 - **Peer-check failure** (either direction) is handled as an isolation failure (IT.13.9): a visible system event and
   every script sensor `unknown` with the reason. **Never** a fallback to running a script in the app's own process:
   the app contains no executor (static test: no `os.execve`, `subprocess`, `asyncio.create_subprocess_*`,
@@ -7845,12 +7851,57 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
   - **Per-run supervisor (POSIX):** the runner forks one supervisor per run; it sets
     `prctl(PR_SET_CHILD_SUBREAPER)` (unprivileged; **per run**, never shared), applies the limits, and forks the script
     with `setsid()`. Readers stop storing at the caps but keep draining so the child never blocks.
+  - **Leftovers after a normal end:** when the script's main process exits, every process it left running is killed
+    with the same mechanism as a timeout (`cgroup.kill` or the sweep); the count is reported (`leftover_killed`) and
+    shown as the run note "N processes left running by the script were stopped" — never silent.
+  - **Supervisor death — every layer, never silent (network lead, 2026-12-04):** a supervisor can itself be killed
+    (OOM killer, a stray signal), and its run's processes would re-parent upward. All of these apply together:
+    1. **`cgroup.kill`** of the run's cgroup wherever a delegated cgroup exists;
+    2. **the runner server is a subreaper too** (`PR_SET_CHILD_SUBREAPER` at start) — the fallback that is always
+       present. The server forks only supervisors, so any other child it acquires is an orphan of a dead supervisor.
+       When `waitpid` reports a supervisor ended without delivering its result (by a signal, or with no result frame),
+       the server runs the sweep (TERM, `kill_grace_s`, SIGKILL loop over `/proc/self/task/*/children` minus live
+       supervisors, until none is left, bounded by `kill_deadline_s`) and attributes the count to the run(s) whose
+       supervisor died since the last sweep;
+    3. **`PR_SET_PDEATHSIG(SIGKILL)`** on each process the supervisor forks (set in the child before `exec`, followed
+       by a `getppid()` check so a parent that died first is caught), and on the supervisor itself with respect to the
+       server — an extra layer, not relied upon alone (it covers direct children only).
+    The server still answers that run's request: `result: "ran"`, `killed_reason: "supervisor_lost"`, the output so
+    far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
+    a failure (`custom_scripts_failure_status`) with the message "the run's supervisor stopped unexpectedly (signal N);
+    M processes of run <run_id> were stopped" (+ survivors, if any). **Every orphan sweep writes a visible run note with
+    the count and the run id**; the runner log records it too.
+  - **Runner server restart:** each run is recorded **before** the script starts in a runner-owned state directory
+    (native Linux `RuntimeDirectory=netmon-runner`; Docker `/tmp/runner-state` in the runner container's own tmpfs — **not** the socket volume shared with the app; mode 0700, runner identity only): `run_id`,
+    supervisor pid + its start time (field 22 of `/proc/<pid>/stat`, against pid reuse), the script's session id,
+    the cgroup path if any; the record is removed when the run's reply is sent. At **server start**, before accepting
+    connections, every remaining record is swept: `cgroup.kill` + `rmdir` of `run-<run_id>` if it exists, then a scan
+    of `/proc` for processes of the runner's UID with the recorded session id and a start time ≥ the recorded one
+    (SIGKILL, loop until none, bounded by `kill_deadline_s`); leftover `run-*` cgroups without a record are killed and
+    removed too. The results are kept in `lost_runs` (state file) until the next `hello` delivers them to the app.
+    Beyond that: on native Linux `KillMode=control-group` already kills the whole unit cgroup when the server stops or
+    crashes; in Docker the server is PID 1, so its exit ends every process of the container; on Windows each run's Job
+    Object has `KILL_ON_JOB_CLOSE` and its handle is held by the server, so the server's exit kills the run (no
+    supervisor process on Windows).
+    **Reporting to the app:** the app's connection for an in-flight run breaks → that run is a failure with the message
+    "script runner restarted during the run" (`killed_reason: "runner_restarted"`), the runner verdict goes
+    `not_reachable` → `ok` (two `custom_script_runner` events); the next `hello`'s `lost_runs` adds the note "N
+    processes of run <run_id> were stopped after a runner restart" (+ survivors) to that sensor's last run.
+  - **Tests (all POSIX tests in both kill modes, cgroup and subreaper):** SIGKILL the supervisor mid-run with a
+    `setsid` grandchild ignoring TERM → no process of the run left, reply `supervisor_lost` with `orphans_killed ≥ 1`
+    and the note carrying the run id; a script that leaves a background process at a normal end → killed,
+    `leftover_killed = 1`, note; PDEATHSIG: SIGKILL the supervisor while the sweep is disabled in the test → the
+    direct child dies; server restart: kill the server (SIGKILL) mid-run, start it again → the run's processes are gone
+    before the first connection is accepted, the next `hello` lists the run in `lost_runs`, the app shows the failure
+    and the note; a recycled pid with a different start time is not killed.
   - **Memory (S8-D1 (3), lead's condition 4):** `custom_scripts_memory_mb` sets **`RLIMIT_DATA`**; `RLIMIT_AS` stays
     unlimited (512 MiB of address space breaks Go, ~1.7 GiB, and Java, ~4.3 GiB by default; `RLIMIT_DATA` lets them
     start and still stops a 1 GiB allocation). With a delegated cgroup the run's `memory.max` is set too. **The hard
     total for all runs together comes from the container or the service:** Docker `mem_limit`, systemd `MemoryMax=`
     (IT.13.2); the docs say so.
-  - **Processes (S8-D1 (4)):** `RLIMIT_NPROC` counts every task of the UID system-wide, threads included, so it is a
+  - **Processes (S8-D1 (4)):** with `RLIMIT_NPROC` a refused `fork` is visible only to the script (`EAGAIN`), not to
+    the runner, so `killed_reason: "processes"` comes **only** from cgroup `pids` events (`pids.events` `max`); in
+    `rlimit` mode the runner card says "process-limit refusals are not reported in this mode". `RLIMIT_NPROC` counts every task of the UID system-wide, threads included, so it is a
     budget shared by concurrent runs. With a **delegated cgroup v2** (systemd `Delegate=yes`): one cgroup per run with
     `pids.max = custom_scripts_max_processes` (exact per run). Otherwise `RLIMIT_NPROC = max_processes × concurrency +
     the runner's own tasks`, with Docker `pids_limit` / `TasksMax=` as the hard total (in Docker the per-UID count
@@ -7906,8 +7957,10 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
 - **Redaction (NL-3, NL-7):** `mask` = every secret value passed to the run; the runner replaces, in stdout and
   stderr **before returning them** (so before any parse, store, log, event or display; the perf data and long text are
   part of stdout), every
-  occurrence of each value and of its URL-encoded, JSON-escaped and base64 forms, and the base64 of `user:password`
-  when both are present, with `********` (longest first). The app masks the returned text again before parsing /
+  occurrence of each value and of its URL-encoded, JSON-escaped and base64 forms; for a credential with a user name
+  and a password the **app** adds the string `user:password` to `mask` (so the runner masks it and its base64, the
+  HTTP Basic form); a user name alone is not a secret and is not added. Every match is replaced with `********`
+  (longest first). The app masks the returned text again before parsing /
   storing, and the parser runs only on the masked text, so a perf label or message holding a secret is stored masked.
   Test (`tests/test_infra_scripts_redaction.py`): a fixture prints the marker secret in the message, in a perf label,
   in long text, on stderr, as base64 and URL-encoded; the marker is absent from the sensor, channels, events, audit,

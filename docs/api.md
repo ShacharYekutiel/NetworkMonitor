@@ -6663,7 +6663,9 @@ type ScriptSensor = Sensor & { custom_script: NonNullable<Sensor["custom_script"
   notes: L10n[] };                          // floor raised, timeout clamped, skipped runs, channel cap, cut output
 type ScriptLastRun = {
   at: string | null; sha256: string | null; exit_code: number | null; signal: number | null; timed_out: boolean;
-  killed_reason: "timeout" | "cpu" | "memory" | "processes" | null; duration_ms: number | null;
+  killed_reason: "timeout" | "cpu" | "memory" | "processes" | "supervisor_lost" | "runner_restarted" | null;
+  duration_ms: number | null; leftover_killed: number; orphans_killed: number;
+  notes: L10n[];                            // every sweep / kill / cut note, with counts and the run id
   format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
   long_text: string | null;                 // masked; admin only (owner item 49); never stderr
   stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number;
