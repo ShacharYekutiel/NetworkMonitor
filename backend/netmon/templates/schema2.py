@@ -1646,7 +1646,18 @@ def _rollups(
 
 
 # ------------------------------------------------------------------ views
-def _view_field(v: Any, path: str, s: Mapping[str, Any], other: Mapping[str, Any] | None) -> str:
+# [infra-S2] S2-15 `backed_by.*` column fields (architecture § IT.7.12a): only in a view with
+# `backed_by`; the target template is another file, so `backed_by.attr.<a>` checks the name only
+BACKED_BY_FIXED_FIELDS = ("backed_by.label", "backed_by.device", "backed_by.status")
+
+
+def _view_field(
+    v: Any,
+    path: str,
+    s: Mapping[str, Any],
+    other: Mapping[str, Any] | None,
+    backed: bool = False,
+) -> str:
     ok = False
     if isinstance(v, str):
         if v in VIEW_FIXED_FIELDS:
@@ -1659,6 +1670,10 @@ def _view_field(v: Any, path: str, s: Mapping[str, Any], other: Mapping[str, Any
             ok = other is not None
         elif v.startswith("lookup.attr."):
             ok = other is not None and v[12:] in other["attributes"]
+        elif v in BACKED_BY_FIXED_FIELDS:
+            ok = backed
+        elif v.startswith("backed_by.attr."):
+            ok = backed and bool(FIELD_NAME_RE.match(v[15:]))
     if not ok:
         raise TemplateError(path, f"unknown field: {v}")
     return str(v)
@@ -1702,6 +1717,8 @@ def _object_view(d: Mapping[str, Any], path: str, vid: str, source: str) -> dict
         raise TemplateError(join(path, "objects"), "object views need a vsphere template")
     if d.get("lookup") is not None:
         raise TemplateError(join(path, "lookup"), "lookup is not allowed on object views")
+    if d.get("backed_by") is not None:
+        raise TemplateError(join(path, "backed_by"), "backed_by is not allowed on object views")
     t = d["objects"]
     if t not in OBJECT_VIEW_TYPES:
         raise TemplateError(
@@ -1770,7 +1787,17 @@ OBJECT_ADDRESS_FIELDS = ("attr.ip", "attr.ips", "attr.mgmt_ip", "attr.hostname")
 def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list[dict[str, Any]]:
     out = []
     seen: set[str] = set()
-    keys = ("id", "title", "set", "objects", "lookup", "columns", "default_sort", "card_fields")
+    keys = (
+        "id",
+        "title",
+        "set",
+        "objects",
+        "lookup",
+        "backed_by",
+        "columns",
+        "default_sort",
+        "card_fields",
+    )
     for i, w in enumerate(_items(v, "views", "views", MAX_VIEWS)):
         path = join("views", i)
         d = lib._mapping(w, path)
@@ -1803,6 +1830,8 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
             if ld["on"] != "key" and ld["on"] not in other["attributes"]:
                 raise TemplateError(join(lpath, "on"), f"unknown field: {ld['on']}")
             lookup = {"set": ld["set"], "key": ld["key"], "on": ld["on"]}
+        backed_by = _backed_by(d.get("backed_by"), join(path, "backed_by"), s, sk)
+        backed = backed_by is not None
         cpath = join(path, "columns")
         cols = d["columns"]
         if not isinstance(cols, list) or not 1 <= len(cols) <= MAX_VIEW_COLUMNS:
@@ -1816,7 +1845,7 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
             lib._keys(cd, p, ("field", "title", "address"), ("field", "title"))
             columns.append(
                 {
-                    "field": _view_field(cd["field"], join(p, "field"), s, other),
+                    "field": _view_field(cd["field"], join(p, "field"), s, other, backed),
                     "title": _text(cd["title"], join(p, "title"), 1, 64),
                     "address": lib._bool(cd.get("address", False), join(p, "address")),
                 }
@@ -1836,7 +1865,7 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
                     raise TemplateError(join(p, "dir"), "invalid value: must be asc or desc")
                 sort.append(
                     {
-                        "field": _view_field(ed["field"], join(p, "field"), s, other),
+                        "field": _view_field(ed["field"], join(p, "field"), s, other, backed),
                         "dir": direction,
                     }
                 )
@@ -1848,19 +1877,41 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
                 raise TemplateError(
                     kpath, f"invalid value: must be a list of 1-{MAX_CARD_FIELDS} items"
                 )
-            cards = [_view_field(f, join(kpath, j), s, other) for j, f in enumerate(kv)]
-        out.append(
-            {
-                "id": vid,
-                "title": _text(d["title"], join(path, "title"), 1, 128),
-                "set": sk,
-                "lookup": lookup,
-                "columns": columns,
-                "default_sort": sort,
-                "card_fields": cards,
-            }
-        )
+            cards = [_view_field(f, join(kpath, j), s, other, backed) for j, f in enumerate(kv)]
+        item: dict[str, Any] = {
+            "id": vid,
+            "title": _text(d["title"], join(path, "title"), 1, 128),
+            "set": sk,
+            "lookup": lookup,
+            "columns": columns,
+            "default_sort": sort,
+            "card_fields": cards,
+        }
+        if backed_by is not None:  # present only when declared (existing digests unchanged)
+            item["backed_by"] = backed_by
+        out.append(item)
     return out
+
+
+def _backed_by(v: Any, path: str, s: Mapping[str, Any], set_id: str) -> dict[str, str] | None:
+    """[infra-S2] S2-15 `views[].backed_by: {template, match}` (architecture § IT.7.12a): the
+    template id's syntax and the matcher's source attributes on this view's set; the target
+    template is another file and is not checked here (a missing target reads as null cells)."""
+    if v is None:
+        return None
+    from netmon.infra.views import backed_by as bb
+
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("template", "match"), ("template", "match"))
+    if not isinstance(d["template"], str) or not lib.ID_RE.match(d["template"]):
+        raise TemplateError(join(path, "template"), ID_MESSAGE)
+    match = d["match"]
+    if not isinstance(match, str) or match not in bb.MATCHERS:
+        raise TemplateError(join(path, "match"), f"unknown matcher: {match}")
+    problem = bb.source_problem(match, s["attributes"], set_id)
+    if problem is not None:
+        raise TemplateError(path, problem)
+    return {"template": d["template"], "match": match}
 
 
 # ------------------------------------------------------------------ dashboards

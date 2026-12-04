@@ -90,3 +90,165 @@ def test_pick_first_and_loader_message() -> None:
         bb.source_problem("nfs", ["nas_host"], "datastores")
         == "backed_by nfs needs attributes nas_host, nas_path on set datastores"
     )
+
+
+# ------------------------------------------------------------------ part 2: the loader key
+# data-model § [infra-S2] Schema-2 additions `views[].backed_by`
+from tests.schema2_cases import BASE, error_of, load, mut  # noqa: E402
+
+
+def _nas_base() -> dict[str, Any]:
+    """BASE whose `items` set declares the nfs and vmfs_naa source attributes."""
+    d = mut({})
+    q = d["queries"][1]["variants"]
+    for v in q:
+        v["extract"] += [
+            {"field": "nas_host", "json_pointer": "/h"},
+            {"field": "nas_path", "json_pointer": "/p"},
+            {"field": "naa", "json_pointer": "/n"},
+        ]
+    d["instance_sets"][0]["attributes"] += ["nas_host", "nas_path", "naa"]
+    return d
+
+
+def _bb_view(**kw: Any) -> dict[str, Any]:
+    v: dict[str, Any] = {
+        "id": "items",
+        "title": {"en": "Items", "he": "Items (he)"},
+        "set": "items",
+        "backed_by": {"template": "netapp_ontap", "match": "nfs"},
+        "columns": [
+            {"field": "label", "title": {"en": "Name", "he": "x"}},
+            {"field": "attr.nas_host", "title": {"en": "Host", "he": "x"}, "address": True},
+            {"field": "backed_by.label", "title": {"en": "Volume", "he": "x"}},
+            {"field": "backed_by.device", "title": {"en": "Cluster", "he": "x"}},
+            {"field": "backed_by.status", "title": {"en": "Status", "he": "x"}},
+            {"field": "backed_by.attr.svm", "title": {"en": "SVM", "he": "x"}},
+        ],
+    }
+    v.update(kw)
+    return {k: x for k, x in v.items() if x is not None}
+
+
+def test_loader_backed_by_normalised_only_when_declared() -> None:
+    d = _nas_base()
+    d["views"] = [_bb_view()]
+    v = load(d)["views"][0]
+    assert v["backed_by"] == {"template": "netapp_ontap", "match": "nfs"}
+    assert [c["field"] for c in v["columns"]][2:] == [
+        "backed_by.label",
+        "backed_by.device",
+        "backed_by.status",
+        "backed_by.attr.svm",
+    ]
+    assert "backed_by" not in load(mut({}))["views"][0]  # existing digests unchanged
+    assert "backed_by" not in load(BASE)["views"][0]
+
+
+def test_loader_backed_by_vmfs_and_lookup_coexist() -> None:
+    d = _nas_base()
+    d["views"] = [
+        _bb_view(
+            backed_by={"template": "netapp_ontap", "match": "vmfs_naa"},
+            lookup={"set": "others", "key": "state", "on": "key"},
+            default_sort=[{"field": "label"}],
+            card_fields=["backed_by.label"],
+        )
+    ]
+    v = load(d)["views"][0]
+    assert v["backed_by"]["match"] == "vmfs_naa" and v["lookup"]["set"] == "others"
+    assert v["card_fields"] == ["backed_by.label"]
+
+
+@pytest.mark.parametrize(
+    ("name", "view", "path", "message"),
+    [
+        (
+            "unknown_matcher",
+            _bb_view(backed_by={"template": "netapp_ontap", "match": "iscsi"}),
+            "views[0].backed_by.match",
+            "unknown matcher: iscsi",
+        ),
+        (
+            "matcher_not_text",
+            _bb_view(backed_by={"template": "netapp_ontap", "match": ["nfs"]}),
+            "views[0].backed_by.match",
+            "unknown matcher: ['nfs']",
+        ),
+        (
+            "bad_template_id",
+            _bb_view(backed_by={"template": "Net App", "match": "nfs"}),
+            "views[0].backed_by.template",
+            "invalid value: id must match ^[a-z][a-z0-9_]{1,31}$",
+        ),
+        (
+            "missing_match",
+            _bb_view(backed_by={"template": "netapp_ontap"}),
+            "views[0].backed_by",
+            None,
+        ),
+        (
+            "extra_key",
+            _bb_view(backed_by={"template": "netapp_ontap", "match": "nfs", "x": 1}),
+            "views[0].backed_by",
+            None,
+        ),
+        (
+            "not_a_mapping",
+            _bb_view(backed_by="netapp_ontap"),
+            "views[0].backed_by",
+            None,
+        ),
+    ],
+)
+def test_loader_backed_by_errors(
+    name: str, view: dict[str, Any], path: str, message: str | None
+) -> None:
+    d = _nas_base()
+    d["views"] = [view]
+    got = error_of(d)
+    assert got[0] == path, name
+    if message is not None:
+        assert got[1] == message, name
+
+
+def test_loader_backed_by_needs_the_source_attributes() -> None:
+    d = mut({})  # `items` declares neither nas_host / nas_path nor naa
+    d["views"] = [_bb_view(columns=[{"field": "label", "title": {"en": "N", "he": "x"}}])]
+    assert error_of(d) == (
+        "views[0].backed_by",
+        "backed_by nfs needs attributes nas_host, nas_path on set items",
+    )
+    d["views"][0]["backed_by"]["match"] = "vmfs_naa"
+    assert error_of(d) == (
+        "views[0].backed_by",
+        "backed_by vmfs_naa needs attributes naa on set items",
+    )
+
+
+@pytest.mark.parametrize(
+    "fld", ["backed_by.label", "backed_by.device", "backed_by.status", "backed_by.attr.svm"]
+)
+def test_loader_backed_by_fields_need_the_key(fld: str) -> None:
+    d = _nas_base()
+    d["views"] = [
+        _bb_view(backed_by=None, columns=[{"field": fld, "title": {"en": "N", "he": "x"}}])
+    ]
+    assert error_of(d) == ("views[0].columns[0].field", f"unknown field: {fld}")
+
+
+@pytest.mark.parametrize("fld", ["backed_by.nope", "backed_by.attr.", "backed_by.attr.Bad-Name"])
+def test_loader_backed_by_unknown_fields(fld: str) -> None:
+    d = _nas_base()
+    d["views"] = [_bb_view(columns=[{"field": fld, "title": {"en": "N", "he": "x"}}])]
+    assert error_of(d) == ("views[0].columns[0].field", f"unknown field: {fld}")
+
+
+def test_loader_backed_by_refused_on_object_views() -> None:
+    from tests.test_infra_object_views import _view, _vs
+
+    d = _vs(views=[_view(backed_by={"template": "netapp_ontap", "match": "vmfs_naa"})])
+    assert error_of(d, "shipped") == (
+        "views[0].backed_by",
+        "backed_by is not allowed on object views",
+    )
