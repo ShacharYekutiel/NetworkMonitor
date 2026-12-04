@@ -7886,7 +7886,7 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
        server — an extra layer, not relied upon alone (it covers direct children only).
     The server still answers that run's request: `result: "ran"`, `killed_reason: "supervisor_lost"`,
     **`supervisor_signal`** (the signal that ended the supervisor, from `waitpid`; null if it exited without a result
-    frame), the output so far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
+    frame). The field is in **every** run reply: null whenever the supervisor delivered the reply itself, the output so far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
     a failure (`custom_scripts_failure_status`) with the message "the run's supervisor stopped unexpectedly (signal N);
     M processes of run <run_id> were stopped" (+ survivors, if any). **Every orphan sweep writes a visible run note with
     the count and the run id**; the runner log records it too.
@@ -7900,8 +7900,9 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     removed too. The results are kept in `lost_runs` (state file) until the next `hello` delivers them to the app.
   - **UID sweep at start (subreaper mode gap; network lead, 2026-12-04):** a `setsid` grandchild of a run is in no
     recorded session, so the record sweep cannot attribute it. Because the runner's account is **dedicated**, every
-    process of the runner UID at start — other than the server's own PID and its threads (`/proc/self/task`) — is an
-    orphan of a script. Order at start, all **before `accept()`**:
+    process of the runner UID at start — other than the server's own PID, its threads (`/proc/self/task`) and **its
+    ancestors** (walked through `PPid` in `/proc/<pid>/status`; in Docker the init, tini as PID 1, runs as the runner
+    UID) — is an orphan of a script. Order at start, all **before `accept()`**:
     1. the `uid_dedicated` check (below). **Not dedicated → no sweep at all** (never kill a foreign process); the
        server still starts so `hello` can report `not_isolated: uid_not_dedicated` with the reason in `details`, and
        every `run` is refused;
