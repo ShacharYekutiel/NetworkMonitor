@@ -141,7 +141,8 @@ def snapshot() -> dict[str, Any]:
     builtin = [t for t in builtin if t.get("schema") != 2]
     with tempfile.TemporaryDirectory() as tmp:
         user_root = Path(tmp) / "templates"
-        shutil.copytree(LIB, user_root, ignore=shutil.ignore_patterns("vmware"))  # schema-1
+        # schema-1 only: the schema-2 folders stay out
+        shutil.copytree(LIB, user_root, ignore=shutil.ignore_patterns("vmware", "netapp"))
         reg = registry.build(LIB, user_root)
     user = {
         "templates": reg.templates,
@@ -194,7 +195,11 @@ def test_schema1_constants_unchanged(golden: dict[str, Any], current: dict[str, 
 
 def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
     files = {rel for rel, _ in library.template_files(LIB)}
-    schema2_files = {"vmware/vmware_vcenter.yaml", "vmware/vmware_esxi_host.yaml"}  # [infra-S1]
+    schema2_files = {  # [infra-S1] / [infra-S2] S2-08
+        "vmware/vmware_vcenter.yaml",
+        "vmware/vmware_esxi_host.yaml",
+        "netapp/netapp_ontap.yaml",
+    }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])
 

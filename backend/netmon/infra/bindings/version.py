@@ -225,7 +225,10 @@ def support_view(
     probe = meta.get("version_probe") or {}
     parsed = None
     if detected_text:
-        parsed, _ = parse_detected(detected_text, probe.get("parse", "dotted"))
+        # the stored text is what the probe extracted (a regex parse stored its group), so it
+        # is read as dotted again, not with the regex ([infra-S2] S2-08: `NetApp Release …`)
+        parse = probe.get("parse", "dotted")
+        parsed, _ = parse_detected(detected_text, "semver" if parse == "semver" else "dotted")
     phases = phases_of(snapshot)
     if parsed is None:
         return stored_status, None

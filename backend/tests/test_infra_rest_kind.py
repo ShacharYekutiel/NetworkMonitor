@@ -493,3 +493,30 @@ def test_https_only_and_no_redirects() -> None:
     assert s.port == 443
     c = tlspin.client({}, follow_redirects=False, trust_env=False)
     assert c.follow_redirects is False
+
+
+async def test_400_on_the_field_list_is_not_present() -> None:
+    """IT.7.4: a field a release does not know (ONTAP answers 400 with `"target": "fields"`)
+    makes only that query `not_present` ("not supported on this version"); any other 400 is an
+    error."""
+
+    def unknown_field(req: httpx.Request) -> httpx.Response:
+        body = {
+            "error": {
+                "message": 'The value "x" is invalid for field "fields"',
+                "code": "262197",
+                "target": "fields",
+            }
+        }
+        return httpx.Response(400, json=body)
+
+    s = await _session(unknown_field)
+    r = await rest_get.execute(s, _q(), ExecCtx())
+    assert r.status == "not_present" and r.message.startswith("HTTP 400: a field is not known"), r
+
+    def bad_param(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"message": "bad parameter", "target": "state"}})
+
+    s = await _session(bad_param)
+    r = await rest_get.execute(s, _q(), ExecCtx())
+    assert (r.status, r.message) == ("error", "HTTP 400: bad parameter")

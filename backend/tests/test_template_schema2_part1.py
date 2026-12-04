@@ -20,7 +20,8 @@ from netmon.templates import library, registry, schema2
 from tests.schema2_cases import BASE, DROP, error_of, load, mut
 
 FIXTURES = Path(__file__).parent / "fixtures" / "templates_infra"
-SHIPPED_SCHEMA2 = ("vmware_esxi_host", "vmware_vcenter")  # [infra-S1] S1-06, in registry order
+# [infra-S1] S1-06 / [infra-S2] S2-08, in registry order
+SHIPPED_SCHEMA2 = ("netapp_ontap", "vmware_esxi_host", "vmware_vcenter")
 
 
 def _q(**fields: Any) -> dict[str, Any]:
@@ -790,10 +791,7 @@ def test_registry_keeps_service_templates_apart(tmp_path: Path) -> None:
     builtin_only = registry.build(registry.BUILTIN_DIR, None)
     reg = registry.build(registry.BUILTIN_DIR, tmp_path)
     assert "qa_appliance" in reg.service_by_id
-    assert [t["id"] for t in reg.service_templates] == [
-        "qa_appliance",
-        *SHIPPED_SCHEMA2,
-    ]
+    assert [t["id"] for t in reg.service_templates] == sorted(["qa_appliance", *SHIPPED_SCHEMA2])
     assert "qa_appliance" not in reg.by_id
     assert [t["id"] for t in reg.templates] == [t["id"] for t in builtin_only.templates]
     t = reg.service_by_id["qa_appliance"]

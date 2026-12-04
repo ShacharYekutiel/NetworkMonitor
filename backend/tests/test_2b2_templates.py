@@ -133,6 +133,7 @@ def test_library_files_style() -> None:
         "apc",
         "dell",
         "vmware",  # [infra-S1] schema-2 service templates (S1-06)
+        "netapp",  # [infra-S2] schema-2 service template (S2-08)
     }
     for path in LIB.rglob("*.yaml"):
         text = path.read_text(encoding="utf-8")

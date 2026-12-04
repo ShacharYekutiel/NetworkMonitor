@@ -505,6 +505,8 @@ async def get_page(
                     raise PageError("not_present", "HTTP 404")
                 if 300 <= status < 400:
                     raise PageError("error", f"HTTP {status}: redirect not followed")
+                if status == 400:  # a field this release does not know → not_present (IT.7.4)
+                    raise await _bad_request(resp, str(f.get("select_param") or "fields"))
                 raise PageError("error", f"unexpected HTTP status {status}")
             body = bytearray()
             async for chunk in resp.aiter_bytes():
@@ -525,6 +527,25 @@ async def get_page(
     except ValueError:
         raise PageError("error", "response is not JSON") from None
     return denylist.rest_strip(doc)
+
+
+async def _bad_request(resp: httpx.Response, select_param: str) -> PageError:
+    """A `400` whose error names the field list (ONTAP: `"target": "fields"`) means a field this
+    release does not know: `not_present` ("not supported on this version", F0) — only this query
+    is affected. Any other `400` is an error. At most 64 KiB of the answer are read."""
+    body = bytearray()
+    async for chunk in resp.aiter_bytes():
+        body += chunk
+        if len(body) > 65536:
+            break
+    try:
+        err = json.loads(bytes(body).decode("utf-8", errors="replace")).get("error") or {}
+    except (ValueError, AttributeError):
+        err = {}
+    msg = clip_message(str(err.get("message") or ""))
+    if isinstance(err, dict) and err.get("target") == select_param:
+        return PageError("not_present", f"HTTP 400: a field is not known to this release ({msg})")
+    return PageError("error", f"HTTP 400: {msg}" if msg else "HTTP 400")
 
 
 def records_of(doc: Any, rows_ptr: str | None) -> list[Any] | None:
