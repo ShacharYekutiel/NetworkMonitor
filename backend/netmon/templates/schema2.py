@@ -95,6 +95,7 @@ COVERAGE_NOTE_MAX = 300
 # which of them count as vendor support (S1 decisions 6 / 7); `paid_esu` and `self_service`
 # do not. `netmon.infra.bindings.version.COUNTED_PHASES` is this constant.
 SUPPORT_PHASES = (
+    "full",  # [infra-S2] NetApp's "full support" (counted)
     "general",
     "mainstream",
     "extended",
@@ -103,7 +104,9 @@ SUPPORT_PHASES = (
     "self_service",
     "paid_esu",
 )
-COUNTED_PHASES = frozenset({"general", "mainstream", "extended", "technical_guidance", "limited"})
+COUNTED_PHASES = frozenset(
+    {"full", "general", "mainstream", "extended", "technical_guidance", "limited"}
+)
 STRING_MAX_LEN = 1024
 STRING_DEFAULT_LEN = 128
 LIST_MAX_ITEMS = 500
@@ -615,7 +618,59 @@ def _check_param(
 
 
 # ------------------------------------------------------------------ queries
-QUERY_VARIANT_KEYS = ("id", "name", "description", "grant", "interval_s", "timeout_s", "variants")
+QUERY_VARIANT_KEYS = (
+    "id",
+    "name",
+    "description",
+    "grant",
+    "interval_s",
+    "timeout_s",
+    "variants",
+    "events",  # [infra-S2] a query-level key (never in a variant)
+)
+EVENT_LEVELS = ("info", "warning", "critical")
+EVENT_KEYS = ("time", "level", "level_map", "name", "text", "subject", "prefix")
+MAX_LEVEL_MAP = 16
+
+
+def _events(
+    v: Any, path: str, qid: str, row_fields: list[str] | None, variants: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """[infra-S2] `queries[].events` (data-model § Schema-2 additions): each named field a row
+    field of the query; `level_map` 1–16 entries to info / warning / critical; `prefix` 1–16
+    characters (default: the writer uses the query id upper-cased); the query (every variant)
+    must keep a `cursor` — else every collection would write the same events again."""
+    d = lib._mapping(v, path)
+    lib._keys(d, path, EVENT_KEYS, ("time", "level", "level_map", "name", "text"))
+    out: dict[str, Any] = {}
+    for k in ("time", "level", "name", "text", "subject"):
+        if k == "subject" and d.get(k) is None:
+            continue
+        out[k] = _field_ref(d[k], join(path, k), row_fields, True)
+    mpath = join(path, "level_map")
+    lm = lib._mapping(d["level_map"], mpath)
+    if not 1 <= len(lm) <= MAX_LEVEL_MAP:
+        raise TemplateError(mpath, f"invalid value: must have 1-{MAX_LEVEL_MAP} entries")
+    level_map: dict[str, str] = {}
+    for raw, level in lm.items():
+        if not isinstance(raw, str | int) or isinstance(raw, bool) or str(raw) == "":
+            raise TemplateError(mpath, "invalid value: keys must be vendor values")
+        if level not in EVENT_LEVELS:
+            raise TemplateError(
+                join(mpath, str(raw)),
+                f"invalid value: must be one of {', '.join(EVENT_LEVELS)}",
+            )
+        level_map[str(raw)] = level
+    out["level_map"] = level_map
+    if d.get("prefix") is not None:
+        p = d["prefix"]
+        ppath = join(path, "prefix")
+        if not isinstance(p, str) or not 1 <= len(p) <= 16 or any(ord(c) < 32 for c in p):
+            raise TemplateError(ppath, "invalid value: must be 1-16 characters")
+        out["prefix"] = p
+    if not variants or any(not (var.get("fields") or {}).get("cursor") for var in variants):
+        raise TemplateError(path, f"events need a cursor on query {qid}")
+    return out
 
 
 def _kind_part(
@@ -727,6 +782,14 @@ def _queries(
                     raise TemplateError(path, f"unknown key: {k}")
             item.update(_kind_part(d, path, ctx, params))
             item["variants"] = None
+        if d.get("events") is not None:  # [infra-S2] present only when declared
+            item["events"] = _events(
+                d["events"],
+                join(path, "events"),
+                qid,
+                item["row_fields"],
+                item["variants"] or [item],
+            )
         out.append(item)
     return out
 
@@ -1033,6 +1096,7 @@ SET_KEYS = (
     "missing_days",
     "sync_interval_s",
     "sensor",
+    "purge_missing",  # [infra-S2] data-model § Schema-2 additions
 )
 
 
@@ -1137,6 +1201,9 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
                 "sensor": sensor,
             }
         )
+        if d.get("purge_missing") is not None:  # [infra-S2] present only when true
+            if lib._bool(d["purge_missing"], join(path, "purge_missing")):
+                out[-1]["purge_missing"] = True
     return out
 
 

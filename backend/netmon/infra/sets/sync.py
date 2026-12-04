@@ -23,6 +23,10 @@ Rules:
    automatically. A result with **zero rows** while present instances are stored is a
    collection failure (the set is left as it is, the result's `error` says so), not "all
    instances missing" — flood protection.
+   [infra-S2] Exception, opted into by `purge_missing: true` on the set: a row **without a
+   sensor** missing longer than `infra_inventory_removed_retention_days` is deleted
+   (`purge`, counted in `last_sync_result.purged`); rows with a sensor never; nothing is
+   purged from a truncated answer.
 5. A changed label (written by the attribute refresh at every collection) renames the
    instance sensor only when the sensor still has the name the template gave it for the old
    label (the user did not rename it) — `sensor_name`, applied by the executor.
@@ -53,6 +57,7 @@ class SyncPolicy:
     missing_days: int
     event_threshold: int = 5
     was_capped: int = 0  # the previous sync's `capped` count
+    purge_after_days: int | None = None  # [infra-S2] `purge_missing`: the retention, else None
 
 
 @dataclass
@@ -74,6 +79,8 @@ class SyncPlan:
     rows: int = 0
     whole_set_gone: bool = False
     truncated: bool = False
+    purge: list[int] = field(default_factory=list)  # [infra-S2] stored ids deleted now
+    purge_on: bool = False
 
     @property
     def added(self) -> int:
@@ -84,11 +91,11 @@ class SyncPlan:
         return sum(1 for n in self.insert if n.sensor) + len(self.sensors_for)
 
     def changed(self) -> bool:
-        return bool(self.insert or self.sensors_for or self.missing or self.pause)
+        return bool(self.insert or self.sensors_for or self.missing or self.pause or self.purge)
 
     def result(self) -> dict[str, Any]:
-        """`infra_instance_sets.last_sync_result`."""
-        return {
+        """`infra_instance_sets.last_sync_result` (`purged` only for a `purge_missing` set)."""
+        out = {
             "added": self.added,
             "removed": len(self.missing),
             "paused": len(self.pause),
@@ -103,6 +110,9 @@ class SyncPlan:
                 else None
             ),
         }
+        if self.purge_on:
+            out["purged"] = len(self.purge)
+        return out
 
 
 def sensor_name(set_spec: Mapping[str, Any], label: str, lang: str) -> str:
@@ -128,7 +138,9 @@ def plan_sync(
     """See the module docstring. `stored`: by key; `truncated`: the query's answer was cut at
     `infra_query_max_rows`, so absent keys may still exist — none is marked missing;
     `sensor_paused`: sensor id → already paused (so `pause_after_days` pauses once)."""
-    plan = SyncPlan(rows=len(result_rows), truncated=truncated)
+    plan = SyncPlan(
+        rows=len(result_rows), truncated=truncated, purge_on=policy.purge_after_days is not None
+    )
     dropped, kept = classify(
         set_spec, result_rows, exclude=policy.exclude, auto_add=policy.auto_add
     )
@@ -147,6 +159,14 @@ def plan_sync(
             missing_since = now
         else:
             missing_since = st.missing_since or now
+            if (
+                policy.purge_after_days is not None
+                and not truncated
+                and st.sensor_id is None
+                and now - missing_since > timedelta(days=policy.purge_after_days)
+            ):
+                plan.purge.append(st.id)  # [infra-S2] purge_missing
+                continue
         if (
             policy.missing_policy == "pause_after_days"
             and st.sensor_id is not None

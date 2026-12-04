@@ -202,6 +202,11 @@ _MARK_MISSING = """
 UPDATE infra_instances SET present = false, missing_since = :now
 WHERE id = ANY(CAST(:ids AS bigint[])) AND present
 """
+# [infra-S2] `purge_missing`: rows without a sensor, missing past the retention (one statement)
+_PURGE = """
+DELETE FROM infra_instances WHERE id = ANY(CAST(:ids AS bigint[])) AND sensor_id IS NULL
+AND NOT present
+"""
 
 
 def _dumps(d: Mapping[str, Any]) -> str:
@@ -506,6 +511,11 @@ async def _syncs(
             missing_days=int(sr.missing_days),
             event_threshold=int(threshold),
             was_capped=int(prev.get("capped") or 0) if sr.capped else 0,
+            purge_after_days=(  # [infra-S2] S2-03 purge_missing (B1)
+                int(await setting(session, "infra_inventory_removed_retention_days"))
+                if spec.get("purge_missing")
+                else None
+            ),
         )
         plan = sync_plan.plan_sync(
             spec,
@@ -562,6 +572,10 @@ async def _syncs(
             for s in st.values():
                 if s.id in plan.missing:
                     s.present, s.missing_since = False, now
+        if plan.purge:  # [infra-S2] S2-03 purge_missing (B1)
+            await session.execute(text(_PURGE), {"ids": plan.purge})
+            for k in [k for k, s in st.items() if s.id in plan.purge]:
+                del st[k]
         for iid in plan.pause:
             inst = by_id.get(iid)
             sensor = paused_sensors.get(inst.sensor_id) if inst and inst.sensor_id else None
@@ -599,6 +613,7 @@ async def _syncs(
                     "removed": [None, len(plan.missing)],
                     "paused": [None, len(plan.pause)],
                     "capped": [None, plan.capped],
+                    **({"purged": [None, len(plan.purge)]} if plan.purge else {}),
                 },
                 time=now,
             )

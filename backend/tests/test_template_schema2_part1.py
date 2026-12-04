@@ -1030,6 +1030,7 @@ def test_support_ends_rules() -> None:
         == "2025-01-01"
     )
     assert schema2.COUNTED_PHASES == {
+        "full",  # [infra-S2] NetApp's "full support"
         "general",
         "mainstream",
         "extended",
@@ -1062,3 +1063,211 @@ def test_string_items_unchanged_digest_and_keys() -> None:
     assert schema2.template_digest(with_phases) != schema2.template_digest(
         {**with_phases, "support_phases": []}
     )
+
+
+# ------------------------------------------------------------------ [infra-S2] S2-03 additions
+def _ems(**over: Any) -> dict[str, Any]:
+    q: dict[str, Any] = {
+        "id": "ems",
+        "kind": "rest_get",
+        "interval_s": 300,
+        "path": "/api/support/ems/events",
+        "select": ["time", "message.name", "message.severity", "log_message", "node.name"],
+        "rows": "/records",
+        "extract": [
+            {"field": "time", "json_pointer": "/time"},
+            {"field": "name", "json_pointer": "/message/name"},
+            {"field": "severity", "json_pointer": "/message/severity"},
+            {"field": "text", "json_pointer": "/log_message"},
+            {"field": "node", "json_pointer": "/node/name"},
+        ],
+        "login": "basic",
+        "cursor": {"param": "time", "field": "time"},
+        "events": {
+            "time": "time",
+            "level": "severity",
+            "level_map": {"emergency": "critical", "error": "warning", "notice": "info"},
+            "name": "name",
+            "text": "text",
+            "subject": "node",
+        },
+    }
+    q.update(over)
+    return {k: v for k, v in q.items() if v is not DROP}
+
+
+def _storage(*queries: dict[str, Any], **top: Any) -> dict[str, Any]:
+    vols = {
+        "id": "vols",
+        "kind": "rest_get",
+        "interval_s": 300,
+        "path": "/api/storage/volumes",
+        "select": ["uuid", "name", "state"],
+        "rows": "/records",
+        "extract": [
+            {"field": "uuid", "json_pointer": "/uuid"},
+            {"field": "name", "json_pointer": "/name"},
+            {"field": "state", "json_pointer": "/state"},
+        ],
+        "login": "basic",
+    }
+    t: dict[str, Any] = {
+        "schema": 2,
+        "id": "t_st",
+        "version": 1,
+        "name": {"en": "Storage", "he": "אחסון"},
+        "priority": 0,
+        "match": [],
+        "requires": {"source": "storage_api", "feature": "infra_storage"},
+        "queries": [*(queries or (_ems(),)), vols],
+        "instance_sets": [
+            {
+                "id": "vols",
+                "name": {"en": "Volumes", "he": "Volumes"},
+                "query": "vols",
+                "key": "uuid",
+                "label": "name",
+                "attributes": ["state"],
+                "max": 100,
+                "missing_policy": "warning",
+            }
+        ],
+    }
+    t.update(top)
+    return t
+
+
+def test_s2_loads_events_and_purge_missing() -> None:
+    sets = _storage()["instance_sets"]
+    sets[0]["purge_missing"] = True
+    t = load(_storage(instance_sets=sets))
+    ems, vols = t["queries"]
+    assert ems["events"] == {
+        "time": "time",
+        "level": "severity",
+        "name": "name",
+        "text": "text",
+        "subject": "node",
+        "level_map": {"emergency": "critical", "error": "warning", "notice": "info"},
+    }
+    assert "events" not in vols  # present only when declared
+    assert t["instance_sets"][0]["purge_missing"] is True
+    ev = _ems()
+    ev["events"] = {**ev["events"], "prefix": "EMS"}
+    del ev["events"]["subject"]
+    t = load(_storage(ev))
+    assert t["queries"][0]["events"]["prefix"] == "EMS"
+    assert "subject" not in t["queries"][0]["events"]
+    # false / absent: not in the normalised form (existing digests unchanged)
+    sets = _storage()["instance_sets"]
+    sets[0]["purge_missing"] = False
+    assert "purge_missing" not in load(_storage(instance_sets=sets))["instance_sets"][0]
+    base = load(copy.deepcopy(BASE))
+    assert all("events" not in q for q in base["queries"])
+    assert all("purge_missing" not in s for s in base["instance_sets"])
+
+
+def _ev(**changes: Any) -> dict[str, Any]:
+    q = _ems()
+    q["events"] = {k: v for k, v in {**q["events"], **changes}.items() if v is not DROP}
+    return q
+
+
+S2_CASES: list[tuple[str, dict[str, Any], str, str]] = [
+    ("events_no_cursor", _ems(cursor=DROP), "queries[0].events",
+     "events need a cursor on query ems"),
+    ("events_missing_level", _ev(level=DROP), "queries[0].events", "missing key: level"),
+    ("events_unknown_key", _ev(colour="x"), "queries[0].events", "unknown key: colour"),
+    ("events_unknown_field", _ev(text="msg"), "queries[0].events.text",
+     "unknown field: msg (not in the query's fields)"),
+    ("events_subject_field", _ev(subject="svm"), "queries[0].events.subject",
+     "unknown field: svm (not in the query's fields)"),
+    ("events_level_map_empty", _ev(level_map={}), "queries[0].events.level_map",
+     "invalid value: must have 1-16 entries"),
+    ("events_level_map_big", _ev(level_map={f"v{i}": "info" for i in range(17)}),
+     "queries[0].events.level_map", "invalid value: must have 1-16 entries"),
+    ("events_level_value", _ev(level_map={"error": "major"}), "queries[0].events.level_map.error",
+     "invalid value: must be one of info, warning, critical"),
+    ("events_prefix_long", _ev(prefix="P" * 17), "queries[0].events.prefix",
+     "invalid value: must be 1-16 characters"),
+    ("events_not_map", _ems(events=["x"]), "queries[0].events", "invalid value: must be a mapping"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("query", "path", "message"), [pytest.param(q, p, m, id=n) for n, q, p, m in S2_CASES]
+)
+def test_s2_events_errors(query: dict[str, Any], path: str, message: str) -> None:
+    with pytest.raises(library.TemplateError) as e:
+        load(_storage(query))
+    assert (e.value.path, e.value.message) == (path, message)
+
+
+def test_s2_events_in_a_variant_and_on_variants() -> None:
+    # a query-level key: never inside a variant
+    ems = _ems()
+    var = {k: v for k, v in ems.items() if k not in ("id", "interval_s", "events")}
+    q = {"id": "ems", "interval_s": 300, "variants": [{"when": {"version": ">=9.6"}, **var,
+                                                         "events": ems["events"]}]}  # fmt: skip
+    with pytest.raises(library.TemplateError) as e:
+        load(_storage(q))
+    assert (e.value.path, e.value.message) == ("queries[0].variants[0]", "unknown key: events")
+    # declared on the query: every variant needs the cursor
+    no_cur = {k: v for k, v in var.items() if k != "cursor"}
+    q = {
+        "id": "ems",
+        "interval_s": 300,
+        "events": ems["events"],
+        "variants": [
+            {"when": {"version": ">=9.8"}, **var},
+            {"when": {"version": ">=9.6,<9.8"}, **no_cur},
+        ],
+    }
+    with pytest.raises(library.TemplateError) as e:
+        load(_storage(q))
+    assert (e.value.path, e.value.message) == (
+        "queries[0].events",
+        "events need a cursor on query ems",
+    )
+    q["variants"][1] = {"when": {"version": ">=9.6,<9.8"}, **var}
+    assert load(_storage(q))["queries"][0]["events"]["level"] == "severity"
+
+
+def test_s2_purge_missing_must_be_bool() -> None:
+    sets = _storage()["instance_sets"]
+    sets[0]["purge_missing"] = "yes"
+    with pytest.raises(library.TemplateError) as e:
+        load(_storage(instance_sets=sets))
+    assert (e.value.path, e.value.message) == (
+        "instance_sets[0].purge_missing",
+        "invalid value: must be true or false",
+    )
+
+
+def test_s2_phase_full_is_counted() -> None:
+    """`full` is a known, counted phase: a range ending in `full` then `limited` is supported
+    until the limited end."""
+    from datetime import date
+
+    from netmon.infra.bindings import version as ver
+
+    assert "full" in schema2.SUPPORT_PHASES and "full" in schema2.COUNTED_PHASES
+    assert ver.COUNTED_PHASES is schema2.COUNTED_PHASES
+    t = load(
+        _sv(
+            [
+                {
+                    "range": ">=9.12,<9.13",
+                    "phases": [
+                        {"phase": "full", "ends": "2026-02-28"},
+                        {"phase": "limited", "ends": "2028-02-28"},
+                        {"phase": "self_service", "ends": None},
+                    ],
+                }
+            ]
+        )
+    )
+    phases = ver.phases_of(t)
+    v = ver.parse_detected("9.12.1", "dotted")[0]
+    assert ver.version_status(t, v, date(2027, 6, 1), phases) == "supported"
+    assert ver.version_status(t, v, date(2028, 3, 1), phases) == "best_effort"

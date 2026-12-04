@@ -34,6 +34,7 @@ COMMON_QUERY_KEYS = (
     "variants",
     "when",
     "verified",
+    "events",  # [infra-S2] the vendor-events declaration (the loader validates it)
 )
 
 REGISTRY: dict[str, KindSpec] = {
