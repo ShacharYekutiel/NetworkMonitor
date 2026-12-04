@@ -657,9 +657,13 @@ async def _winrm_device_form(session: DB, body: ProfileTestNewIn) -> dict[str, A
     if not from_store:
         return None  # every secret typed: the unsaved form alone, as any other target
     merged = cr.prepare_winrm(incoming, eff, loc)  # type: ignore[arg-type]
-    changed = [
-        k for k in cr.WINRM_PLAIN if merged.get(k) != eff.get(k) and k not in WINRM_TEST_MAY_DIFFER
-    ]
+
+    def same(k: str) -> bool:  # PEM text: one spelling (a stored value may predate normalising)
+        if k in ("ca_pem", "client_cert_pem"):
+            return cr.normalise_pem(merged.get(k)) == cr.normalise_pem(eff.get(k))
+        return merged.get(k) == eff.get(k)
+
+    changed = [k for k in cr.WINRM_PLAIN if not same(k) and k not in WINRM_TEST_MAY_DIFFER]
     if changed:
         raise ApiError(
             422,

@@ -139,12 +139,23 @@ def _err(loc: tuple[str, ...], field: str, msg: str) -> Exception:
     )
 
 
+def normalise_pem(text: Any) -> Any:
+    """PEM text compared and stored one way: CRLF / CR as LF, surrounding whitespace stripped,
+    exactly one final newline (a file read with its last newline and the same text pasted
+    without it are the same certificate). Anything but a non-empty string is returned as is."""
+    if not isinstance(text, str) or not text.strip():
+        return text
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip() + "\n"
+
+
 def _tls(out: dict[str, Any], loc: tuple[str, ...]) -> None:
     """The TLS rules shared by `http_api` and `vsphere` (normalises `ca_pem` / the pin)."""
     if out["ca_pem"] in ("", None):
         out["ca_pem"] = None
     elif not _ca_ok(out["ca_pem"]):
         raise _err(loc, "ca_pem", "not a PEM certificate")
+    else:
+        out["ca_pem"] = normalise_pem(out["ca_pem"])
     if out["pinned_sha256"] in ("", None):
         out["pinned_sha256"] = None
     else:
@@ -344,6 +355,7 @@ def prepare_winrm(
     for k in ("username", "realm", "spn_host", "client_cert_pem"):
         if out[k] == "":
             out[k] = None
+    out["client_cert_pem"] = normalise_pem(out["client_cert_pem"])
     out["kdc"] = [h.strip() for h in out["kdc"] or [] if str(h).strip()] or None
     auth = out["auth"]
     if auth in ("basic", "certificate") and out["transport"] == "http":
