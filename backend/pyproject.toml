@@ -12,6 +12,10 @@ dependencies = [
     # [1.5.0] floors = the latest releases when 1.5.0 was prepared (every release ships on the
     # latest packages that break nothing; see the 1.5.0 dependency-upgrade commits).
     "fastapi>=0.165",
+    # [next] opentelemetry-api 1.46.0 made get_logger() keyword-only (name, *, version=, ...), but
+    # fastapi 0.165.x (fastapi/telemetry/_asgi.py) still calls it positionally -> TypeError on every
+    # request. Upper bound until a fastapi release calls it with keywords; then drop this line.
+    "opentelemetry-api<1.46",
     "uvicorn[standard]>=0.54",
     "sqlalchemy[asyncio]>=2.1.9",
     "asyncpg>=0.32",
