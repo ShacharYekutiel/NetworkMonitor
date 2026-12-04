@@ -37,6 +37,7 @@ import tempfile
 import textwrap
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -66,29 +67,92 @@ def windows_test(f: Callable[..., None]) -> Callable[..., None]:
 # helpers (POSIX)
 
 
-def _alive(pid: int) -> bool:
-    """True while `pid` exists and is not a zombie."""
+# A pid read from a test's output names that process only while it lives: once it is gone the
+# number is reused (pid_max 32768, parallel runs), and a blind SIGKILL as root hits whatever got
+# it. Processes a test may kill by pid are therefore tracked by identity: the pid, its start time
+# (/proc/<pid>/stat field 22) and a random token the test put in the process's environment
+# (inherited by every descendant). Kills go through a pidfd opened BEFORE the identity check, so
+# the process checked is the process signalled.
+SPIKE_TOKEN_ENV = "NETMON_SPIKE_TOKEN"
+
+
+@dataclass(frozen=True)
+class Tracked:
+    pid: int
+    start: int  # clock ticks since boot (stat field 22)
+    token: str
+
+
+def _stat_fields(pid: int) -> list[str] | None:
+    """Fields after the command name: [0] state, [1] ppid, ..., [19] starttime."""
     try:
         with open(f"/proc/{pid}/stat") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+            return f.read().rsplit(")", 1)[1].split()
     except (FileNotFoundError, ProcessLookupError):
+        return None
+
+
+def _has_token(pid: int, token: str) -> bool:
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:  # gone, or not ours to read: never ours to kill
         return False
+    return f"{SPIKE_TOKEN_ENV}={token}".encode() in env
 
 
-def _gone_within(pid: int, seconds: float = 3.0) -> bool:
+def _is_ours(t: Tracked) -> bool:
+    st = _stat_fields(t.pid)
+    return st is not None and int(st[19]) == t.start and _has_token(t.pid, t.token)
+
+
+def _track(pid: int, token: str) -> Tracked:
+    """Identify a process the test started (it carries the test's token) right after its pid
+    was read; fails if that pid is not, or no longer, the test's process."""
+    st = _stat_fields(pid)
+    assert st is not None and _has_token(pid, token), f"pid {pid} is not this test's process"
+    return Tracked(pid, int(st[19]), token)
+
+
+def _spike_env(token: str) -> dict[str, str]:
+    return {**os.environ, SPIKE_TOKEN_ENV: token}
+
+
+def _alive(t: Tracked) -> bool:
+    """True while the tracked process exists (same start time, same token) and is no zombie
+    (a zombie's environ is empty, so it fails the token check as well)."""
+    st = _stat_fields(t.pid)
+    return st is not None and st[0] != "Z" and _is_ours(t)
+
+
+def _gone_within(t: Tracked, seconds: float = 3.0) -> bool:
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        if not _alive(pid):
+        if not _alive(t):
             return True
         time.sleep(0.02)
     return False
 
 
-def _force_kill(pid: int) -> None:
+def _kill_if(pid: int, belongs: Callable[[], bool]) -> bool:
+    """SIGKILL `pid` only if `belongs()` holds for the process a pidfd pins; True if signalled."""
     try:
-        os.kill(pid, signal.SIGKILL)
+        fd = os.pidfd_open(pid)
     except ProcessLookupError:
-        pass
+        return False
+    try:
+        if not belongs():
+            return False
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        return True
+    except ProcessLookupError:  # exited after the check: the pidfd does not follow a reused pid
+        return False
+    finally:
+        os.close(fd)
+
+
+def _force_kill(t: Tracked) -> bool:
+    return _kill_if(t.pid, lambda: _is_ours(t))
 
 
 def _unused_uid() -> int:
@@ -142,6 +206,53 @@ if LINUX:
     F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
     F_GET_SEALS = getattr(fcntl, "F_GET_SEALS", 1034)
     F_SEAL_SEAL, F_SEAL_SHRINK, F_SEAL_GROW, F_SEAL_WRITE = 1, 2, 4, 8
+
+
+@needs_linux
+def test_cleanup_kill_spares_a_process_that_reused_a_tracked_pid() -> None:
+    """The cleanup kill only signals the test's own process: a foreign process holding the pid
+    (no token: reused by another run) or a process with the token but another start time (an
+    earlier process of the same test, pid reused) survives; the tracked process itself dies."""
+    sleeper = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+    token = secrets.token_hex(8)
+    foreign = subprocess.Popen(sleeper)  # what a reused pid points at: someone else's process
+    same_token = subprocess.Popen(sleeper, env=_spike_env(token))
+    ours = subprocess.Popen(sleeper, env=_spike_env(token))
+    try:
+        st = _stat_fields(foreign.pid)
+        assert st is not None
+        stale = Tracked(foreign.pid, int(st[19]), token)  # same pid and start, but not ours
+        assert _force_kill(stale) is False
+        st = _stat_fields(same_token.pid)
+        assert st is not None
+        earlier = Tracked(same_token.pid, int(st[19]) - 1, token)  # token right, start wrong
+        assert _force_kill(earlier) is False
+        with pytest.raises(AssertionError):
+            _track(foreign.pid, token)
+        tracked = _track(ours.pid, token)
+        assert _force_kill(tracked) is True
+        assert ours.wait(10) == -signal.SIGKILL
+        time.sleep(0.2)
+        assert foreign.poll() is None and same_token.poll() is None
+        assert not _alive(stale) and not _alive(earlier)
+    finally:
+        for p in (foreign, same_token, ours):
+            p.kill()
+            p.wait()
+
+
+@needs_linux
+def test_cleanup_kill_of_a_cgroup_member_checks_membership() -> None:
+    """The v1 cgroup cleanup only kills a pid whose /proc/<pid>/cgroup still names the
+    throwaway cgroup; a foreign process is spared."""
+    foreign = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
+    try:
+        cg = Path(f"/sys/fs/cgroup/pids/netmon-spike-{secrets.token_hex(6)}")  # never created
+        assert _kill_if(foreign.pid, lambda: _in_cgroup(foreign.pid, cg)) is False
+        assert foreign.poll() is None
+    finally:
+        foreign.kill()
+        foreign.wait()
 
 
 # --------------------------------------------------------------------------------------------
@@ -777,14 +888,25 @@ def run_cgroup(request: pytest.FixtureRequest) -> Iterator[Callable[[str], Path]
     yield make
     for cg in made:
         for _ in range(100):
-            pids = (cg / "cgroup.procs").read_text().split()
-            for p in pids:
-                _force_kill(int(p))
+            if (cg / "cgroup.kill").exists():  # v2: the kernel kills the members, no pids
+                (cg / "cgroup.kill").write_text("1")
+            else:  # v1: a pid counts only while /proc/<pid>/cgroup still names this cgroup
+                for p in (cg / "cgroup.procs").read_text().split():
+                    _kill_if(int(p), lambda p=int(p), cg=cg: _in_cgroup(p, cg))
             try:
                 cg.rmdir()
                 break
             except OSError:
                 time.sleep(0.05)
+
+
+def _in_cgroup(pid: int, cg: Path) -> bool:
+    try:
+        lines = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+    except OSError:
+        return False
+    return any(cg.as_posix().endswith(ln.split(":", 2)[2]) for ln in lines if ln.count(":") >= 2
+               and ln.split(":", 2)[2] not in ("", "/"))  # fmt: skip
 
 
 def _join(cg: Path) -> Callable[[], None]:
@@ -824,12 +946,17 @@ ESCAPER = textwrap.dedent(
 )
 
 
-def _start_escaper(**kw: object) -> tuple[subprocess.Popen, int]:
+def _start_escaper(**kw: object) -> tuple[subprocess.Popen, Tracked]:
+    token = secrets.token_hex(8)
     p = subprocess.Popen(
-        [sys.executable, "-I", "-c", ESCAPER], stdout=subprocess.PIPE, text=True, **kw
+        [sys.executable, "-I", "-c", ESCAPER],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=_spike_env(token),
+        **kw,
     )
     assert p.stdout is not None
-    return p, int(p.stdout.readline())
+    return p, _track(int(p.stdout.readline()), token)
 
 
 @needs_linux
@@ -916,18 +1043,22 @@ def test_spike7_subreaper_supervisor_reaps_an_escaped_grandchild() -> None:
     """Unprivileged and container-friendly: orphans re-parent to the nearest subreaper, i.e.
     the run's own supervisor, so it can find (via /proc/<pid>/task/*/children) and kill them.
     The supervisor must be per run: a runner-wide subreaper could not tell runs apart."""
+    token = secrets.token_hex(8)
     sup = subprocess.Popen(
         [sys.executable, "-I", "-c", SUPERVISOR, ESCAPER],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
+        env=_spike_env(token),
     )
     assert sup.stdin is not None and sup.stdout is not None
-    grandchild = int(sup.stdout.readline())
+    grandchild = _track(int(sup.stdout.readline()), token)
     try:
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:  # the middle process has exited: re-parented to sup
-            ppid = int(Path(f"/proc/{grandchild}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            st = _stat_fields(grandchild.pid)
+            assert st is not None and _is_ours(grandchild)
+            ppid = int(st[1])
             if ppid == sup.pid:
                 break
             time.sleep(0.02)
