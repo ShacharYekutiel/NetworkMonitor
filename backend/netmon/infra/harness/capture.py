@@ -50,6 +50,18 @@ same placeholder on every node: cluster and node names → `HOST-n`, roles → `
 share → placeholders. The cluster's security descriptor: which property answers and its ACEs
 (type, mask, SID with domain SIDs replaced) for IT.9.9-4; its bytes are dropped (the property is
 kept, null). Served by `tests/sim/winrm/cluster/cluster_sim.py --capture FILE`.
+
+[infra-S6] S6-Q4 — **Exchange organisation bindings** (`exchange_org`, source `ldap`): the
+`ldap_read` rows through the organisation's LDAP session and, only while both toggles and the
+organisation's opt-in are ON, the `mgmt_cmdlet` rows through the PSRP session on its member
+servers (one pass, always closed). Rows are kept per query id as the kinds return them (the
+deny-list and the CLIXML reduction already applied); queries are named by id and cmdlets by
+allow-list ref. One `ExchangeSanitizer` for both parts: organisation → `org-n`, servers →
+`HOST-n` / `host-n.example.invalid`, DAGs → `dag-n`, databases → `db-n`, sites → `site-n`,
+users → `user-n`, certificate subjects → `CN=cert-n`, thumbprints, GUIDs, addresses, DNS names
+and the domain DN → placeholders. Served by `tests/sim/ldap/fake_ad.py --capture FILE` (the
+`directory`) and `tests/sim/psrp/stub.py --capture FILE` (the `cmdlets`). An `exchange_server`
+binding is a `winrm` capture; its Exchange counter instances (database names) → `db-n`.
 """
 
 from __future__ import annotations
@@ -94,13 +106,16 @@ def refusal(snapshot: Mapping[str, Any], features: Mapping[str, bool]) -> str | 
     if not features.get(feature):
         return f"the feature {feature} is turned off"
     if source_of(snapshot) is None:
-        return f"template {meta.get('id')} has no rest_get or winrm query or sql_query statement"
+        return (
+            f"template {meta.get('id')} has no rest_get or winrm query or sql_query statement "
+            "or ldap_read / mgmt_cmdlet query"
+        )
     return None
 
 
 def source_of(snapshot: Mapping[str, Any]) -> str | None:
     """ "winrm" when the binding has a query of a WinRM kind, "db" for `sql_query` ([infra-S5]),
-    "rest" for `rest_get`, else None."""
+    "ldap" for `ldap_read` / `mgmt_cmdlet` ([infra-S6]), "rest" for `rest_get`, else None."""
     kinds = set()
     for q in snapshot.get("queries") or []:
         for v in q.get("variants") or [q]:
@@ -109,6 +124,8 @@ def source_of(snapshot: Mapping[str, Any]) -> str | None:
         return "winrm"
     if "sql_query" in kinds:
         return DB_SOURCE
+    if kinds & set(LDAP_KINDS):  # [infra-S6] an Exchange organisation (LDAP, option-B cmdlets)
+        return LDAP_SOURCE
     if "rest_get" in kinds:
         return "rest"
     return None
@@ -914,6 +931,14 @@ DEFAULT_NIC_RE = re.compile(
 )
 
 
+# [infra-S6] S6-Q4 Exchange counter classes whose instances are mailbox databases (`exchange_server`
+# `replication` / `mounted`): an instance name → `db-n` (`_total` kept)
+EXCH_DB_PERF_RE = re.compile(
+    r"^Win32_Perf(?:Formatted|Raw)Data_MSExchange(?:Replication_MSExchangeReplication|"
+    r"ActiveManager_MSExchangeActiveManager|IS_MSExchangeISStore)$"
+)
+
+
 @dataclass
 class WinrmSanitizer:
     """Stable placeholders for one capture: computers → `HOST-n` (FQDNs `host-n.example.invalid`),
@@ -929,6 +954,7 @@ class WinrmSanitizer:
     users: dict[str, str] = field(default_factory=dict)
     sids: dict[str, str] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    databases: dict[str, str] = field(default_factory=dict)  # [infra-S6] Exchange counter instances
     _table: dict[str, str] = field(default_factory=dict)
     _re: re.Pattern[str] | None = None
 
@@ -943,7 +969,7 @@ class WinrmSanitizer:
         low = v.lower()
         if low in BUILTIN_DOMAINS or low in BUILTIN_USERS or low.endswith(".invalid"):
             return
-        if re.match(r"^(?:HOST|DOMAIN)-\d+$|^user-\d+$", v):
+        if re.match(r"^(?:HOST|DOMAIN)-\d+$|^(?:user|db)-\d+$", v):
             return
         if prefix == "computer" and "." in v and FQDN_RE.fullmatch(v):  # a DNS name
             self.base._host(v)
@@ -984,6 +1010,10 @@ class WinrmSanitizer:
                     self._ref(v)
             if cls in ("Win32_UserAccount", "Win32_Account", "Win32_SystemAccount"):
                 self._add(self.users, r.get("Name"), lambda n: f"user-{n}", "user")
+            if EXCH_DB_PERF_RE.match(cls):  # [infra-S6] instances are database names
+                name = r.get("Name")
+                if isinstance(name, str) and name.strip() and name.lower() != "_total":
+                    self._add(self.databases, name, lambda n: f"db-{n}", "database")
 
     def _ref(self, v: str) -> None:
         m = REF_PART_RE.match(v)
@@ -999,7 +1029,8 @@ class WinrmSanitizer:
 
     # ---- pass 2
     def compile(self) -> None:
-        table = {**self.users, **self.domains, **self.hosts}  # hosts win a name in two tables
+        # hosts win a name in two tables
+        table = {**self.databases, **self.users, **self.domains, **self.hosts}
         names = sorted(table, key=len, reverse=True)
         self._table = table
         self._re = (
@@ -1100,7 +1131,7 @@ class WinrmSanitizer:
 
     def originals(self) -> list[str]:
         return [*self.hosts, *self.domains, *self.users, *(f"S-1-5-21-{d}" for d in self.sids),
-                *self.labels, *self.base.originals()]  # fmt: skip
+                *self.labels, *self.databases, *self.base.originals()]  # fmt: skip
 
 
 def sanitize_winrm(
@@ -1817,6 +1848,463 @@ async def capture_db(
     )  # fmt: skip
 
 
+# ------------------------------------------------------------------ [infra-S6] S6-Q4 Exchange
+# An `ldap` binding (`exchange_org`): each `ldap_read` query runs once through the normal LDAP
+# session (the credential's own DCs, LDAPS / StartTLS, search only) and each option-B `mgmt_cmdlet`
+# query — only while both toggles and the organisation's opt-in are ON — once through the normal
+# PSRP session (one runspace pool on the first answering member server, closed after the pass).
+# The rows are kept per query id exactly as the kinds return them (LDAP: the attributes and the
+# relative `dn`, the deny-list already applied; PSRP: the allow-listed properties of the reduced
+# CLIXML, plus `server` for a per-member query). NL-3: queries are named by id, a cmdlet by its
+# allow-list ref; no filter text, no credential, no host, no address of a DC. Names are replaced
+# consistently across both parts: the organisation → `org-n`, Exchange servers → `HOST-n` (DNS
+# names `host-n.example.invalid`), DAGs → `dag-n`, databases → `db-n`, users → `user-n`, AD sites
+# → `site-n`, certificate subjects / issuers → `CN=cert-n`, thumbprints, GUIDs, addresses,
+# other DNS names and the domain's DN as the S2 sanitiser; text with no known meaning → its
+# length class unless `--keep-free-text`. Served by the fake AD (`directory`: fake_ad.py
+# `--capture FILE`) and the PSRP stub (`cmdlets`: stub.py `--capture FILE`).
+LDAP_SOURCE = "ldap"
+LDAP_KINDS = ("ldap_read", "mgmt_cmdlet")
+# LDAP object class → the name class of its `name` / `cn` and of the first RDN of its `dn`
+EXCH_LDAP_CLASS = {
+    "msexchorganizationcontainer": "org",
+    "msexchexchangeserver": "server",
+    "server": "server",
+    "computer": "server",
+    "msexchmdbavailabilitygroup": "dag",
+    "msexchprivatemdb": "db",
+    "msexchpublicmdb": "db",
+    "msexchmdb": "db",
+    "msexchmdbcopy": "server",
+}
+# allow-list ref (or "*") → property → name class; `server+` = a server's DNS name
+EXCH_PSRP_NAME_COLS: dict[tuple[str, str], str] = {
+    ("exchange.servers", "Name"): "server",
+    ("exchange.servers", "Fqdn"): "server+",
+    ("exchange.database_status", "Name"): "db",
+    ("exchange.database_status", "Server"): "server",
+    ("exchange.database_status", "MountedOnServer"): "server+",
+    ("exchange.database_status", "MasterServerOrAvailabilityGroup"): "dag_or_server",
+    ("exchange.dag_status", "Name"): "dag",
+    ("exchange.dag_status", "Servers"): "server",
+    ("exchange.dag_status", "OperationalServers"): "server",
+    ("exchange.dag_status", "PrimaryActiveManager"): "server",
+    ("exchange.copy_status", "DatabaseName"): "db",
+    ("exchange.copy_status", "MailboxServer"): "server",
+    ("exchange.copy_status", "ActiveDatabaseCopy"): "server",
+    ("exchange.certificates", "Subject"): "cert",
+    ("exchange.certificates", "Issuer"): "cert",
+    ("exchange.certificates", "Thumbprint"): "thumb",
+    ("*", "server"): "server",
+}
+# kept as they are (enumerations, versions, counts, times, component names)
+EXCH_SAFE_COLS = {
+    "serialnumber", "msexchcurrentserverroles", "msexchactivationpreference", "objectclass",
+    "admindisplayversion", "edition", "serverrole", "status", "state", "component",
+    "contentindexstate", "deliverytype", "witnessshareinuse", "services", "mounted",
+    "isselfsigned", "activationpreference", "messagecount", "copyqueuelength",
+    "replayqueuelength", "databasesize", "availablenewmailboxspace",
+}  # fmt: skip
+# the configuration NC's own container names (Exchange's and AD's): never replaced
+EXCH_BUILTIN_RDNS = {
+    "configuration", "services", "microsoft exchange", "administrative groups",
+    "exchange administrative group (fydibohf23spdlt)", "servers", "databases",
+    "database availability groups", "sites", "default-first-site-name", "schema",
+    "microsoft exchange autodiscover", "information store", "protocols",
+}  # fmt: skip
+# an RDN's class by its parent container (the configuration NC's Exchange layout)
+_EXCH_DN_NAMES = [
+    (cls, re.compile(rf"CN=((?:\\.|[^,])+),\s*CN={parent}(?=,|$)", re.I))
+    for cls, parent in (
+        ("org", r"Microsoft Exchange,\s*CN=Services"),
+        ("server", r"Servers,\s*CN=Exchange Administrative Group"),
+        ("db", r"Databases"),
+        ("dag", r"Database Availability Groups"),
+    )
+]
+_EXCH_BUILTIN_IN = re.compile(
+    "|".join(re.escape(r) for r in sorted(EXCH_BUILTIN_RDNS, key=len, reverse=True)), re.I
+)
+EXCH_PLACEHOLDER_RE = re.compile(
+    r"^(?:(?:org|dag|db|site|user|name|cert)-\d+|HOST-\d+|host-\d+\.example\.invalid|CN=cert-\d+|"
+    r"0{32}[0-9A-F]{8})$"
+)
+_EXCH_PLACEHOLDER_IN = re.compile(
+    r"(?:org|dag|db|site|user|name)-\d+|HOST-\d+|host-\d+\.example\.invalid|cert-\d+|"
+    r"domain-\d+\.invalid|DC=example|DC=invalid"
+)
+_DC_SUFFIX_RE = re.compile(r"(?:(?<=,)|^)\s*DC=[^,]+(?:\s*,\s*DC=[^,]+)*\s*$", re.I)
+# what may remain of a value once its names are placeholders: DN / address syntax, the queue
+# words Exchange uses, Exchange's container names, version text
+_EXCH_COMPOSITE_REST = re.compile(
+    r"^(?:CN=|OU=|DC=|ncacn_ip_tcp:|ncacn_np:|ncacn_spx:|ncacn_vns_spp:|ncalrpc:|netbios:|"
+    r"Version|Build|Submission|Poison|Message|Shadow|Unreachable|Domain|Configuration|Sites?|"
+    r"Services|Microsoft|Exchange|Administrative|Groups?|FYDIBOHF23SPDLT|Servers|Databases|"
+    r"Database|Availability|Default-First-Site-Name|[\s,\\/:._()\[\]\d-])*$",
+    re.I,
+)
+EXCH_DOMAIN = "example.invalid"
+EXCH_BASE_DN = "DC=example,DC=invalid"
+NC_RELATIVE = {"configuration": "CN=Configuration", "schema": "CN=Schema,CN=Configuration",
+               "domain": "", "rootdse": ""}  # fmt: skip
+
+
+@dataclass
+class ExchangeSanitizer:
+    """Name maps shared by the LDAP rows and the cmdlet rows of one capture."""
+
+    keep_text: bool = False
+    base: Sanitizer = field(default_factory=Sanitizer)
+    maps: dict[str, dict[str, str]] = field(
+        default_factory=lambda: {
+            k: {} for k in ("org", "server", "dag", "db", "user", "site", "cert", "thumb", "domain")
+        }
+    )
+    _re: re.Pattern[str] | None = None
+    _table: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.base.keep_text = self.keep_text
+
+    # ---- pass 1
+    def add(self, cls: str, v: Any) -> None:
+        if not isinstance(v, str) or not v.strip():
+            return
+        v = v.strip()
+        if EXCH_PLACEHOLDER_RE.match(v) or PLAIN_VALUE_RE.match(v) or _is_addr(v):
+            return
+        if cls == "dag_or_server":
+            cls = "server" if v.lower() in self.maps["server"] else "dag"
+        if cls == "server+" or (cls == "server" and "." in v and FQDN_RE.fullmatch(v)):
+            short, _, dom = v.partition(".")
+            if dom:
+                self.add("domain", dom)
+            self.add("server", short)
+            if dom:  # the whole DNS name → the server's DNS placeholder
+                self.maps["server"][v.lower()] = self._fqdn(short)
+            return
+        if cls == "cert":
+            cn = re.match(r"^\s*CN=([^,]+)", v, re.I)
+            key = v.lower()
+            if key not in self.maps["cert"]:
+                self.maps["cert"][key] = f"CN=cert-{self.base._next('cert')}"
+            if cn and cn.group(1).lower() not in self.maps["cert"] and "." in cn.group(1):
+                self.add("domain", cn.group(1).split(".", 1)[1])
+            return
+        if cls == "thumb":
+            if v.lower() not in self.maps["thumb"]:
+                self.maps["thumb"][v.lower()] = f"{self.base._next('thumb'):040X}"
+            return
+        if cls == "user":
+            user, _, realm = v.partition("@")
+            if "\\" in user:
+                user = user.split("\\")[-1]
+            if realm:
+                self.add("domain", realm.lower())
+            v = user
+        if cls == "domain":
+            v = v.lower().rstrip(".")
+            if v.endswith(".invalid") or "." not in v:
+                return
+        table = self.maps[cls]
+        if v.lower() not in table:
+            n = self.base._next(cls)
+            table[v.lower()] = {
+                "org": f"org-{n}", "server": f"HOST-{n}", "dag": f"dag-{n}", "db": f"db-{n}",
+                "user": f"user-{n}", "site": f"site-{n}", "domain": f"domain-{n}.invalid",
+            }[cls]  # fmt: skip
+
+    def _fqdn(self, short: str) -> str:
+        return f"{self.maps['server'][short.lower()].lower()}.{EXCH_DOMAIN}"
+
+    def collect_ldap(self, queries: Mapping[str, Any]) -> None:
+        for t in queries.values():
+            cls = EXCH_LDAP_CLASS.get(str(t.get("object_class") or "").lower())
+            for row in t["rows"]:
+                if cls:
+                    for col in ("name", "cn"):
+                        self.add(cls, row.get(col))
+                    rdn = re.match(r"^\s*CN=((?:\\.|[^,])+)", str(row.get("dn") or ""), re.I)
+                    if rdn:
+                        self.add(cls, rdn.group(1))
+                for v in _items(row.get("networkAddress")):
+                    m = re.match(r"^ncacn_ip_tcp:(.+)$", str(v))
+                    if m:
+                        self.add("server+", m.group(1))
+                for v in row.values():  # names by their place in any DN (dn, links)
+                    for x in _items(v):
+                        if isinstance(x, str) and "CN=" in x.upper():
+                            for cls, rx in _EXCH_DN_NAMES:
+                                for m in rx.finditer(x):
+                                    self.add(cls, m.group(1))
+
+    def collect_psrp(self, queries: Mapping[str, Any]) -> None:
+        for t in queries.values():
+            ref = t.get("ref") or ""
+            for row in t["rows"]:
+                for col, v in row.items():
+                    cls = EXCH_PSRP_NAME_COLS.get((ref, col)) or EXCH_PSRP_NAME_COLS.get(("*", col))
+                    if not cls:
+                        continue
+                    for x in _items(v):
+                        self.add(cls, x)
+                site = row.get("Site")
+                if isinstance(site, str) and "/" in site:
+                    dom, *_, last = site.split("/")
+                    self.add("domain", dom)
+                    if last.lower() not in EXCH_BUILTIN_RDNS:
+                        self.add("site", last)
+                for x in _items(row.get("CertificateDomains")):
+                    if isinstance(x, str) and "." in x:
+                        self.base._host(x)
+
+    # ---- pass 2
+    def compile(self) -> None:
+        table: dict[str, str] = {}
+        for cls in ("site", "user", "cert", "thumb", "dag", "db", "org", "domain", "server"):
+            table.update({k: v for k, v in self.maps[cls].items() if v})
+        self._table = table
+        # certificate subjects / thumbprints match whole values only (a subject `CN=EX01` is not
+        # the server's RDN inside a DN)
+        whole_only = {*self.maps["cert"], *self.maps["thumb"]}
+        names = sorted((n for n in table if len(n) >= MIN_NAME and n not in whole_only),
+                       key=len, reverse=True)  # fmt: skip
+        self._re = (
+            re.compile(
+                "|".join(rf"(?<![A-Za-z0-9_-]){re.escape(n)}(?![A-Za-z0-9_-])" for n in names),
+                re.I,
+            )
+            if names
+            else None
+        )
+
+    def text(self, s: str) -> str:
+        if self._re is not None:
+            s = self._re.sub(lambda m: self._table[m.group(0).lower()], s)
+        s = _DC_SUFFIX_RE.sub(EXCH_BASE_DN, s)
+        return self.base.text(s)
+
+    def value(self, col: str, v: Any) -> Any:
+        if v is None or isinstance(v, bool | int | float):
+            return v
+        if not isinstance(v, str):
+            return v
+        if v.startswith("[") and v.endswith("]"):
+            try:
+                items = json.loads(v)
+            except ValueError:
+                items = None
+            if isinstance(items, list):
+                return json.dumps([self.value(col, x) for x in items], ensure_ascii=False)
+        key = v.strip().lower()
+        if key in self._table:
+            return self._table[key]
+        if UUID_RE.fullmatch(v.strip()):
+            return self.base.text(v)
+        if _is_addr(v.strip()):
+            return self.base.text(v)
+        if FQDN_RE.fullmatch(v.strip()) and not v.strip().lower().endswith(".invalid"):
+            return self.base._host(v.strip())  # a whole DNS name → one host placeholder
+        low = col.lower()
+        if ISO_TIME_RE.match(v) or PLAIN_VALUE_RE.match(v):
+            return v
+        out = self.text(v)
+        if low in EXCH_SAFE_COLS:  # an enumeration / version / count: kept, names in it replaced
+            return out
+        rest = _EXCH_BUILTIN_IN.sub("", _EXCH_PLACEHOLDER_IN.sub("", out))
+        if _EXCH_COMPOSITE_REST.match(rest):
+            return out  # a composite of names (a DN, `db-1\\HOST-2`, `ncacn_ip_tcp:host-…`)
+        if self.keep_text:
+            return out
+        return _redacted(v)
+
+    def rows(self, rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        return [{c: self.value(c, v) for c, v in r.items()} for r in rows]
+
+    def originals(self) -> list[str]:
+        return [k for t in self.maps.values() for k in t] + self.base.originals()
+
+
+def _items(v: Any) -> list[Any]:
+    """A cell's values: a JSON list (multi-valued attribute, list property) or one value."""
+    if isinstance(v, str) and v.startswith("[") and v.endswith("]"):
+        try:
+            items = json.loads(v)
+        except ValueError:
+            return [v]
+        return items if isinstance(items, list) else [v]
+    return [] if v is None else [v]
+
+
+def exchange_directory(ldap: Mapping[str, Any]) -> dict[str, Any]:
+    """The sanitised LDAP rows as a fake-AD directory (`tests/sim/ldap/fake_ad.py` `objects:`):
+    each row an object under its naming context, its query's object class added, GUIDs binary,
+    multi-valued cells as lists. The bind user is the test's own."""
+    objects: dict[str, dict[str, Any]] = {}
+    for t in ldap.values():
+        nc = NC_RELATIVE.get(str(t.get("naming_context") or ""), "")
+        oc = t.get("object_class")
+        for row in t["rows"]:
+            dn = str(row.get("dn") or "")
+            rel = ",".join(x for x in (dn, nc) if x)
+            if not rel:
+                continue
+            o = objects.setdefault(rel.lower(), {"dn": rel, "attrs": {}})
+            attrs = o["attrs"]
+            classes = attrs.setdefault("objectClass", ["top"])
+            if oc and oc not in classes:
+                classes.append(oc)
+            for col, v in row.items():
+                if col == "dn" or v is None:
+                    continue
+                vals = _items(v)
+                if col.lower().endswith("guid"):
+                    vals = [
+                        {"guid": x} for x in vals if isinstance(x, str) and UUID_RE.fullmatch(x)
+                    ]
+                elif col.lower() == "objectclass":
+                    for x in vals:
+                        if x not in classes:
+                            classes.append(x)
+                    continue
+                else:
+                    vals = [("TRUE" if x else "FALSE") if isinstance(x, bool) else x for x in vals]
+                attrs[col] = vals if len(vals) != 1 else vals[0]
+    return {"domain": EXCH_DOMAIN, "base_dn": EXCH_BASE_DN, "objects": list(objects.values())}
+
+
+def exchange_document(
+    ldap: Mapping[str, Any],
+    cmdlets: Mapping[str, Any],
+    queries: list[dict[str, Any]],
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    users: Iterable[str] = (),
+) -> dict[str, Any]:
+    """The capture file of an `ldap` binding (served by tests/sim/ldap/fake_ad.py --capture and
+    tests/sim/psrp/stub.py --capture)."""
+    s = ExchangeSanitizer(keep_text=keep_text)
+    for u in users:
+        s.add("user", u)
+    s.collect_ldap(ldap)
+    s.collect_psrp(cmdlets)
+    for h in hosts:  # the organisation device's own name / host
+        if h and not _is_addr(h):
+            s.add("server+" if "." in h else "org", h)
+    s.compile()
+    clean_ldap = {qid: {**t, "base": [[a, s.value("base", v)] for a, v in t.get("base") or []],
+                        "rows": s.rows(t["rows"])} for qid, t in ldap.items()}  # fmt: skip
+    clean_psrp = {qid: {**t, "rows": s.rows(t["rows"])} for qid, t in cmdlets.items()}
+    versions = sorted(
+        {str(r.get("serialNumber")) for t in clean_ldap.values() for r in t["rows"]
+         if r.get("serialNumber")}
+        | {str(r.get("AdminDisplayVersion")) for t in clean_psrp.values() for r in t["rows"]
+           if r.get("AdminDisplayVersion")}
+    )  # fmt: skip
+    text_note = (
+        "FREE TEXT KEPT (--keep-free-text): review it before the file leaves the site"
+        if keep_text
+        else "text with no known meaning is replaced by its length class"
+    )
+    return {
+        "_comment": (
+            f"NetworkMonitor infra-capture of a {template.get('id')} binding (Exchange "
+            f"organisation: LDAP{' and management cmdlets' if clean_psrp else ''}), captured "
+            f"{today}. Organisation, server, DAG, database, site and user names, certificate "
+            f"subjects, thumbprints, GUIDs, addresses and the domain are replaced by placeholders; "
+            f"{text_note}; queries are named by id and cmdlets by allow-list ref only; no filter, "
+            "credential, host or directory server. Serve it with tests/sim/ldap/fake_ad.py "
+            "--capture FILE (and tests/sim/psrp/stub.py --capture FILE)."
+        ),
+        "format": FORMAT,
+        "source": LDAP_SOURCE,
+        "free_text": "kept" if keep_text else "redacted",
+        "release": versions[-1] if versions else None,
+        "versions": versions,
+        "captured_at": today,
+        "template": {"id": template.get("id"), "version": template.get("version")},
+        "queries": [{k: q.get(k) for k in ("id", "kind", "status", "rows")} for q in queries],
+        "ldap": clean_ldap,
+        "cmdlets": clean_psrp,
+        "directory": exchange_directory(clean_ldap),
+    }
+
+
+async def capture_exchange(
+    ldap_session: Any,
+    psrp_session: Any | None,
+    queries: list[Any],
+    ctx: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    users: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Runs each `ldap_read` `ResolvedQuery` once on an open `LdapSession` and, with a
+    `psrp_session` (its member servers already bound, `bind_job`), each `mgmt_cmdlet` query once
+    in one pass; returns the capture document. The PSRP pass is always closed here; the sessions
+    themselves are not."""
+    from netmon.infra import kinds
+    from netmon.infra.psrp import catalog
+
+    by_kind = {
+        k: [q for q in queries if q.kind == k] for k in LDAP_KINDS
+    }  # ldap_read first: the cmdlets' identifiers come from the same organisation
+    ldap: dict[str, Any] = {}
+    cmdlets: dict[str, Any] = {}
+    out: list[dict[str, Any]] = []
+    for kind, session in (("ldap_read", ldap_session), ("mgmt_cmdlet", psrp_session)):
+        qs = by_kind[kind]
+        if not qs:
+            continue
+        if session is None:
+            out += [{"id": q.query_id, "kind": kind, "status": "skipped", "rows": 0} for q in qs]
+            continue
+        try:
+            prep = getattr(session, "prepare_job", None)
+            if prep is not None:
+                await prep(qs, ctx)
+            spec = kinds.get(kind)
+            for q in qs:
+                res = await spec.execute(session, q, ctx)  # type: ignore[union-attr]
+                out.append({"id": q.query_id, "kind": kind, "status": res.status,
+                            "rows": len(res.rows) if res.status == "ok" else 0})  # fmt: skip
+                if res.status != "ok":
+                    continue
+                if kind == "ldap_read":
+                    f = q.fields
+                    ldap[q.query_id] = {
+                        "naming_context": f.get("naming_context"),
+                        "base": [list(x) for x in f.get("base") or []],
+                        "scope": f.get("scope"),
+                        "object_class": f.get("object_class"),
+                        "attributes": list(f.get("attributes") or []),
+                        "rows": [dict(r) for r in res.rows],
+                    }
+                else:
+                    ref = str(q.fields.get("ref"))
+                    entry = catalog.CATALOG.get(ref)
+                    cmdlets[q.query_id] = {
+                        "ref": ref,
+                        "cmdlet": entry.cmdlet if entry is not None else None,
+                        "for_each_member": bool(q.fields.get("for_each_member")),
+                        "rows": [dict(r) for r in res.rows],
+                    }
+        finally:
+            end = getattr(session, "end_pass", None) if kind == "mgmt_cmdlet" else None
+            if end is not None:
+                await end()  # the runspace pool is closed after the pass, also on error
+    return exchange_document(
+        ldap, cmdlets, out, template=template, today=today, keep_text=keep_text, hosts=hosts,
+        users=users,
+    )  # fmt: skip
+
+
 # ------------------------------------------------------------------ the binding (database)
 async def capture_binding(
     sessionmaker: Any,
@@ -1864,6 +2352,38 @@ async def capture_binding(
                 sql_privilege_db_batch="infra_sql_privilege_db_batch",
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
+        cmdlets_on = False
+        psrp_servers: list[dict[str, Any]] = []
+        if source == LDAP_SOURCE:  # [infra-S6] the LDAP / PSRP session limits (ExecCtx fields)
+            lim.update(
+                ldap_page_size="infra_ldap_page_size",
+                ldap_timeout_s="infra_ldap_timeout_s",
+                psrp_operation_timeout_s="infra_psrp_operation_timeout_s",
+                psrp_max_objects="infra_psrp_max_objects",
+                exchange_psrp_https_only="infra_exchange_psrp_https_only",
+            )
+            # option B only as the runtime runs it: both toggles and the organisation's opt-in ON
+            if features.get("infra_mgmt_cmdlets"):
+                from sqlalchemy import text as sa_text
+
+                cmdlets_on = bool(
+                    (
+                        await session.execute(
+                            sa_text(
+                                "SELECT cmdlets_opt_in FROM infra_exchange_orgs "
+                                "WHERE binding_id = :b"
+                            ),
+                            {"b": binding_id},
+                        )
+                    ).scalar_one_or_none()
+                )
+            if cmdlets_on:  # NL-1: the organisation's enabled member servers, in its order
+                rows = await cr.psrp_members(session, dev.id)
+                psrp_servers = [
+                    {"device_id": int(m.id), "name": m.name, "host": m.host}
+                    for m in rows
+                    if getattr(await session.get(Device, int(m.id)), "enabled", False)
+                ]
         if source == "winrm":
             lim.update(
                 winrm_max_envelope_bytes="infra_winrm_max_envelope_bytes",
@@ -1891,6 +2411,8 @@ async def capture_binding(
         if source == "winrm"
         else {"sql_query"}
         if source == DB_SOURCE
+        else ({"ldap_read", "mgmt_cmdlet"} if cmdlets_on else {"ldap_read"})
+        if source == LDAP_SOURCE
         else {"rest_get"}
     )
     queries = []
@@ -1909,7 +2431,9 @@ async def capture_binding(
             )
         )
     if not queries:
-        kind = {"winrm": "winrm", DB_SOURCE: "sql_query"}.get(source or "", "rest_get")
+        kind = {"winrm": "winrm", DB_SOURCE: "sql_query", LDAP_SOURCE: "ldap_read"}.get(
+            source or "", "rest_get"
+        )
         raise CaptureError(f"no {kind} query applies to the binding's detected version")
 
     class _Rt:  # `credentials.opener` needs only a sessionmaker
@@ -1950,6 +2474,13 @@ async def capture_binding(
             detail = "; ".join(f"{r['id']}: {r['status']}" for r in doc["queries"])
             raise CaptureError(f"no answer could be captured ({detail})")
         return doc
+    if source == LDAP_SOURCE:  # [infra-S6] the Exchange organisation
+        return await _capture_ldap_binding(
+            runner, queries, ctx, psrp_servers if cmdlets_on else None,
+            template=snap.get("template") or {},
+            today=today or datetime.now(UTC).strftime("%Y-%m-%d"), keep_text=keep_text,
+            hosts=[device.name, device.host],
+        )  # fmt: skip
     if source == "winrm":
         from netmon.infra import kinds
 
@@ -1985,6 +2516,56 @@ async def capture_binding(
         today=today or datetime.now(UTC).strftime("%Y-%m-%d"),
         keep_text=keep_text,
     )
+
+
+async def _capture_ldap_binding(
+    runner: Any,
+    queries: list[Any],
+    ctx: Any,
+    psrp_servers: list[dict[str, Any]] | None,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool,
+    hosts: list[str],
+) -> dict[str, Any]:
+    """[infra-S6] the LDAP session (the organisation's `ldap` credential) and, with option B ON,
+    the PSRP session on the member servers (`psrp_servers`, as the runtime binds them)."""
+    from netmon.infra import kinds
+
+    try:
+        if LDAP_SOURCE in runner.blocked:
+            raise CaptureError(f"the LDAP credential is paused: {runner.blocked[LDAP_SOURCE]}")
+        try:
+            ldap_sess = await runner._session(LDAP_SOURCE, kinds.get("ldap_read"))  # noqa: SLF001
+            psrp_sess = None
+            if psrp_servers is not None and any(q.kind == "mgmt_cmdlet" for q in queries):
+                if "psrp" in runner.blocked:
+                    raise CaptureError(f"the PSRP credential is paused: {runner.blocked['psrp']}")
+                psrp_sess = await runner._session("psrp", kinds.get("mgmt_cmdlet"))  # noqa: SLF001
+                job = type("Job", (), {})()
+                job.previous_facts = {"psrp": {"servers": psrp_servers}}
+                job.queries = [q for q in queries if q.kind == "mgmt_cmdlet"]
+                psrp_sess.bind_job(job)
+            users = [
+                str(getattr(s, "_secret", {}).get("username") or "")
+                for s in (ldap_sess, psrp_sess)
+                if s is not None
+            ]  # the account names, never a password
+            doc = await capture_exchange(
+                ldap_sess, psrp_sess, queries, ctx, template=template, today=today,
+                keep_text=keep_text, hosts=hosts, users=[u for u in users if u],
+            )  # fmt: skip
+        except CaptureError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the CLI reports it (no secret in it, NL-3)
+            raise CaptureError(f"the Exchange capture failed: {type(exc).__name__}") from None
+    finally:
+        await runner.close()
+    if not doc["ldap"] and not doc["cmdlets"]:
+        detail = "; ".join(f"{r['id']}: {r['status']}" for r in doc["queries"])
+        raise CaptureError(f"no answer could be captured ({detail})")
+    return doc
 
 
 async def _capture_cluster_binding(
@@ -2050,14 +2631,16 @@ async def _capture_cluster_binding(
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
         "infra-capture",
-        help="[infra-S2/S3/S5] sanitised capture of a binding's REST, WinRM or SQL Server "
-        "answers as simulator fixtures",
+        help="[infra-S2/S3/S5/S6] sanitised capture of a binding's REST, WinRM, SQL Server or "
+        "Exchange organisation (LDAP, management cmdlets) answers as simulator fixtures",
         description="Runs the binding's rest_get queries (NetApp), WinRM queries (Windows) or "
         "sql_query statements (SQL Server) once through the normal collector path and writes the "
         "answers as one JSON file for tests/sim/ontap/server.py --capture, "
         "tests/sim/winrm/server.py --capture (a failover cluster: through its member nodes, for "
         "tests/sim/winrm/cluster/cluster_sim.py --capture) or tests/sim/tds/tds_stub.py "
-        "--capture (statements named by query id only, never their text), with names "
+        "--capture (statements named by query id only, never their text) or, for an Exchange "
+        "organisation, tests/sim/ldap/fake_ad.py --capture and tests/sim/psrp/stub.py --capture "
+        "(cmdlets named by allow-list ref only), with names "
         "(computers, domains, accounts, databases, jobs, availability groups, logins), SIDs, "
         "addresses, serial numbers and UUIDs / GUIDs "
         "replaced by placeholders and free text (event messages, descriptions) replaced by its "
@@ -2117,6 +2700,12 @@ async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
         n = sum(len(c["instances"]) for nd in doc["nodes"] for ns in nd["classes"].values()
                 for c in ns.values())  # fmt: skip
         print(f"captured {len(doc['nodes'])} cluster nodes, {n} instances -> {out}")
+        return 0
+    if doc.get("source") == LDAP_SOURCE:
+        n = sum(len(t["rows"]) for t in doc["ldap"].values())
+        m = sum(len(t["rows"]) for t in doc["cmdlets"].values())
+        print(f"captured {len(doc['ldap'])} LDAP queries ({n} entries), {len(doc['cmdlets'])} "
+              f"cmdlet queries ({m} objects) -> {out}")  # fmt: skip
         return 0
     if doc.get("source") == DB_SOURCE:
         n = sum(len(t["rows"]) for t in doc["tables"].values())

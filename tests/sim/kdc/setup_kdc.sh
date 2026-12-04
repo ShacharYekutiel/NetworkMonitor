@@ -14,7 +14,8 @@
 #
 #   tests/sim/kdc/setup_kdc.sh psrp DIR [USER...] < password   [infra-S6] S6-Q5, additive: the Exchange PSRP set
 #       (after `start`): services HTTP/<fqdn> of the organisation's servers (tests/sim/psrp/org.py; keytab
-#       DIR/psrp.keytab, aes256 + aes128) and the users (default svc-exch) with the password from stdin, as `winrm`.
+#       DIR/psrp.keytab, aes256 + aes128), HTTP/host-1..8.example.invalid (a served capture's placeholders) and the
+#       users (default svc-exch) with the password from stdin, as `winrm`.
 # Principals: HTTP/localhost, HTTP/127.0.0.1, HTTP/netmon.test (service; keytab DIR/http.keytab, aes256 + aes128),
 # users jdoe, asmith, nogroup, olduser (the 2b-3 fake-AD fixture names; password "Kerb-pass-1"), and a second
 # keytab DIR/rc4.keytab (rc4-hmac only, for the rc4_only warning). Wrong-realm test: configure
@@ -68,6 +69,8 @@ start)
   # [infra-S3] the WinRM service names (winrm.example.test)
   example.test = $REALM
   .example.test = $REALM
+  # [infra-S6] the placeholder hosts of a served capture
+  .example.invalid = $REALM
 CONF
   cat >"$DIR/kdc.conf" <<CONF
 [kdcdefaults]
@@ -160,6 +163,8 @@ psrp)
   exists() { "$(bin kadmin.local)" -r "$REALM" -q "getprinc $1" 2>/dev/null | grep -q '^Principal:'; }
   SPNS=()
   for h in qa-exse-01 qa-exse-02 qa-ex19-01 qa-ex19-02 qa-ex16-01; do SPNS+=("HTTP/$h.example.test"); done
+  # [infra-S6] S6-Q4 the placeholder names of a capture served back (HOST-n → host-n.example.invalid)
+  for n in 1 2 3 4 5 6 7 8; do SPNS+=("HTTP/host-$n.example.invalid"); done
   for s in "${SPNS[@]}"; do exists "$s" || kq "addprinc -randkey $s"; done
   rm -f "$DIR/psrp.keytab"
   kq "ktadd -k $DIR/psrp.keytab -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal ${SPNS[*]}"

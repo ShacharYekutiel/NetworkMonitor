@@ -158,6 +158,18 @@ live ones, and the client adds `Deserialized.`. Enums are an `<Obj>` with `<ToSt
 | `pipeline` | `commands: [{name, is_script, use_local_scope, parameters: [{name, type (string / switch / int / …), value}]}]`, `no_input`, `is_nested` |
 | `violation`, `psrp_error`, `note` | — |
 
+## Serving a capture ([infra-S6] S6-Q4)
+
+`--capture FILE` serves the cmdlet rows (`cmdlets`) of a `netmon infra-capture` file of an Exchange
+organisation binding instead of the fixtures. Each row becomes one CLIXML object whose cells are typed
+(`S` / `I64` / `Db` / `B` / `Nil`, a JSON list → `LST`), so the client reduces it back to the same values.
+A per-member query's rows keep their `server` for the `-Server` / `-Identity` filter.
+
+`--server` then takes the capture's placeholder names (`HOST-1=127.0.0.151`, DNS name
+`host-1.example.invalid`). `setup_kdc.sh psrp` adds `HTTP/host-1…8.example.invalid` for them.
+`Get-Command` still answers from the profile fixtures. The fake AD serves the same file's `directory`
+(`fake_ad.py --capture FILE`, or `fake_ad.load_capture(doc, accounts)`).
+
 ## Notes for client authors
 
 - **Known enums are shared objects.** psrpcore rehydrates an enum type it knows (e.g.

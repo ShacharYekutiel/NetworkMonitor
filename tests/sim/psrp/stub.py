@@ -105,6 +105,12 @@ def _strip_ns(el: ET.Element) -> ET.Element:
     return el
 
 
+def fqdn_of(name: str) -> str:
+    """An organisation server's DNS name; a captured placeholder (`HOST-1`) → `host-1.example.invalid`."""
+    known = {s.name.lower(): s for s in O.ORGANISATION.servers}
+    return known[name.lower()].fqdn if name.lower() in known else f"{name.lower()}.example.invalid"
+
+
 def load_clixml(path: Path) -> list[ET.Element]:
     """A fixture `<Objs>` file → its top-level `<Obj>` elements (namespace stripped, as PSRP messages carry them).
     Parsed by the WS-Man sim's expat parser that refuses any DOCTYPE / entity."""
@@ -146,6 +152,9 @@ def set_text(el: ET.Element, value: Any) -> None:
 
 def server_of(cmdlet: str, obj: ET.Element) -> str | None:
     """The member server an object belongs to (the filter of `-Server` / `-Identity` / the local server)."""
+    member = text_of(prop(obj, "server"))  # a captured per-member row (`--capture`)
+    if member:
+        return member
     if cmdlet == "Get-MailboxDatabaseCopyStatus":
         return text_of(prop(obj, "MailboxServer"))
     if cmdlet == "Get-ServerComponentState":
@@ -155,6 +164,69 @@ def server_of(cmdlet: str, obj: ET.Element) -> str | None:
         ident = text_of(prop(obj, "Identity")) or ""
         return ident.split("\\", 1)[0]
     return None
+
+
+CAPTURE_FORMAT = "netmon-capture/1"
+
+
+def _clixml_value(name: str | None, v: object, ref: list[int]) -> ET.Element:
+    """One captured cell as the CLIXML element the client reduces back to the same value: str →
+    `<S>`, int → `<I64>`, float → `<Db>`, bool → `<B>`, None → `<Nil>`, a JSON list → `<LST>`."""
+    attrs = {"N": name} if name is not None else {}
+    if isinstance(v, str) and v.startswith("[") and v.endswith("]"):
+        try:
+            items = json.loads(v)
+        except ValueError:
+            items = None
+        if isinstance(items, list):
+            ref[0] += 1
+            o = ET.Element("Obj", {**attrs, "RefId": str(ref[0])})
+            tn = ET.SubElement(o, "TN", {"RefId": str(ref[0])})
+            ET.SubElement(tn, "T").text = "System.Collections.ArrayList"
+            ET.SubElement(tn, "T").text = "System.Object"
+            lst = ET.SubElement(o, "LST")
+            for x in items:
+                lst.append(_clixml_value(None, x, ref))
+            return o
+    if v is None:
+        return ET.Element("Nil", attrs)
+    if isinstance(v, bool):
+        e = ET.Element("B", attrs)
+        e.text = "true" if v else "false"
+    elif isinstance(v, int):
+        e = ET.Element("I64", attrs)
+        e.text = str(v)
+    elif isinstance(v, float):
+        e = ET.Element("Db", attrs)
+        e.text = repr(v)
+    else:
+        e = ET.Element("S", attrs)
+        e.text = str(v)
+    return e
+
+
+def capture_objects(doc: dict[str, Any]) -> dict[str, list[ET.Element]]:
+    """[infra-S6] S6-Q4 the cmdlet rows of a `netmon infra-capture` file of an `ldap` binding as
+    CLIXML objects per cmdlet (a per-member query's rows keep their `server` for the filter)."""
+    if doc.get("format") != CAPTURE_FORMAT or doc.get("source") != "ldap":
+        raise ValueError("not a netmon-capture/1 file of an ldap binding")
+    out: dict[str, list[ET.Element]] = {c: [] for c in bf.ALLOWED}
+    for t in (doc.get("cmdlets") or {}).values():
+        cmdlet = t.get("cmdlet")
+        if cmdlet not in out:
+            continue
+        for row in t.get("rows") or []:
+            ref = [0]
+            o = ET.Element("Obj", {"RefId": "0"})
+            tn = ET.SubElement(o, "TN", {"RefId": "0"})
+            ET.SubElement(tn, "T").text = f"QA.Capture.{cmdlet.replace('-', '')}"
+            ET.SubElement(tn, "T").text = "System.Object"
+            ET.SubElement(o, "ToString").text = str(row.get("Name") or row.get("Identity") or cmdlet)
+            props = ET.SubElement(o, "Props")
+            for k, v in row.items():
+                props.append(_clixml_value(k, v, ref))
+            out[cmdlet].append(o)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ state
@@ -180,11 +252,13 @@ class Shell:
 
 class State:
     def __init__(self, version: str, fixtures: Path, password: str, profile: str, kerberos_users: list[str],
-                 allow_basic: bool, servers: list[tuple[str, str]]) -> None:  # fmt: skip
+                 allow_basic: bool, servers: list[tuple[str, str]],
+                 capture: dict[str, Any] | None = None) -> None:  # fmt: skip
         self.version = version
-        self.objects: dict[str, list[ET.Element]] = {
-            c: load_clixml(fixtures / version / f"{c}.xml") for c in bf.ALLOWED
-        }
+        self.objects: dict[str, list[ET.Element]] = (
+            capture_objects(capture) if capture is not None
+            else {c: load_clixml(fixtures / version / f"{c}.xml") for c in bf.ALLOWED}
+        )  # fmt: skip
         self.get_command = {
             p: load_clixml(fixtures / "get-command" / f"{p}.xml") for p in bf.PROFILES
         }
@@ -1189,7 +1263,17 @@ def main() -> int:
     ap.add_argument("--fixtures", type=Path, default=HERE / "fixtures")
     ap.add_argument("--control-host", default="127.0.0.1")
     ap.add_argument("--state-dir", type=Path, default=None)
+    ap.add_argument("--capture", type=Path, default=None,
+                    help="[infra-S6] serve the cmdlet rows of a `netmon infra-capture` file of an ldap binding; "
+                         "--server then takes its placeholder names (HOST-n)")  # fmt: skip
     a = ap.parse_args()
+    capture = None
+    if a.capture is not None:
+        capture = json.loads(a.capture.read_text(encoding="utf-8"))
+        try:
+            capture_objects(capture)
+        except ValueError as exc:
+            ap.error(f"--capture: {exc}")
     if not a.password_stdin:
         ap.error("--password-stdin is required (generate a password per run and pipe it in)")
     password = sys.stdin.readline().rstrip("\r\n")
@@ -1199,6 +1283,8 @@ def main() -> int:
     servers: list[tuple[str, str]] = []
     for spec in a.server or ["QA-EXSE-01" if a.version == "se" else "QA-EX19-01"]:
         name, _, addr = spec.partition("=")
+        if capture is not None and SERVER_RE.match(name):
+            known.setdefault(name.lower(), name)  # a captured organisation: its placeholder names
         if name.lower() not in known:
             ap.error(
                 f"--server {spec}: not a server of the organisation ({', '.join(known.values())})"
@@ -1212,7 +1298,7 @@ def main() -> int:
     created = a.state_dir is None
     state = Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-psrp-"))
     state.mkdir(parents=True, exist_ok=True)
-    fqdns = [O.ORGANISATION.server(n).fqdn for n, _ in servers]
+    fqdns = [fqdn_of(n) for n, _ in servers]
     certs = ws.make_certs(state / "certs", [*fqdns, *{addr for _, addr in servers}])
     if a.kdc_dir is not None:
         os.environ["KRB5_CONFIG"] = str(a.kdc_dir / "krb5.conf")
@@ -1221,7 +1307,7 @@ def main() -> int:
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(certs["cert_file"], certs["key_file"])
     st = State(a.version, a.fixtures, password, a.profile, a.kerberos_user or list(DEFAULT_KERBEROS_USERS),
-               a.allow_basic, servers)  # fmt: skip
+               a.allow_basic, servers, capture)  # fmt: skip
     Handler.st = st
     Handler.kdc = a.kdc_dir is not None
     ControlHandler.st = st
@@ -1240,7 +1326,7 @@ def main() -> int:
         "servers": [
             {
                 "name": n,
-                "fqdn": O.ORGANISATION.server(n).fqdn,
+                "fqdn": fqdn_of(n),
                 "host": addr,
                 "https_url": url("https", addr, hp),
                 "http_url": url("http", addr, p),

@@ -6,8 +6,10 @@ CLI; without openssl or psrpcore the fixtures skip.
 
 Fixtures:
   ``psrp_stub_factory``  ``start(version="se", servers=None, kdc=None, kerberos_users=None,
-                         allow_basic=False, profile="exact")`` → :class:`PsrpStub`; everything
-                         started is stopped at teardown. ``servers``: ``["QA-EXSE-01=127.0.0.151",
+                         allow_basic=False, profile="exact", capture=None)`` → :class:`PsrpStub`;
+                         everything started is stopped at teardown. ``capture``: [infra-S6] a
+                         `netmon infra-capture` file whose cmdlet rows it serves (``servers`` then
+                         take its placeholder names). ``servers``: ``["QA-EXSE-01=127.0.0.151",
                          "QA-EXSE-02=127.0.0.152"]`` (names of tests/sim/psrp/org.py; one process,
                          one CA, the same ports on every address). ``kdc``: a :class:`PsrpKdc`.
   ``psrp_stub``          one SE server (QA-EXSE-01 on 127.0.0.1) with Basic allowed (no KDC needed)
@@ -240,6 +242,7 @@ def start_psrp_stub(
     kerberos_users: list[str] | None = None,
     allow_basic: bool = False,
     profile: str = "exact",
+    capture: Path | None = None,
 ) -> PsrpStub:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
@@ -262,6 +265,8 @@ def start_psrp_stub(
         cmd += ["--kerberos-user", u]
     if allow_basic:
         cmd.append("--allow-basic")
+    if capture is not None:  # [infra-S6] S6-Q4 serve a `netmon infra-capture` file's cmdlet rows
+        cmd += ["--capture", str(capture)]
     err = open(state_dir / "stub.err", "wb")  # noqa: SIM115 - closed by PsrpStub.stop
     t0 = time.monotonic()
     proc = subprocess.Popen(

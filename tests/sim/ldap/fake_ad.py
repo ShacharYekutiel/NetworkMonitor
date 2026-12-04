@@ -377,6 +377,19 @@ def load_directory(path: str | Path | dict) -> Directory:
     return Directory(domain=domain, netbios=netbios, base_dn=base, entries=entries)
 
 
+def load_capture(doc: dict, accounts: dict | None = None) -> Directory:
+    """[infra-S6] S6-Q4 a `netmon infra-capture` file of an `ldap` binding (an Exchange
+    organisation): its sanitised `directory` (base `DC=example,DC=invalid`) plus the test's own
+    bind accounts (`accounts`: `users` / `groups` / `default_password` of a data file)."""
+    if doc.get("format") != "netmon-capture/1" or doc.get("source") != "ldap":
+        raise ValueError("not a netmon-capture/1 file of an ldap binding")
+    data = dict(doc["directory"])
+    for k in ("users", "groups", "default_password", "users_ou", "groups_ou"):
+        if accounts and k in accounts:
+            data[k] = accounts[k]
+    return load_directory(data)
+
+
 # ---------------------------------------------------------------------------------------------- filters
 def _s(v: Any) -> str:
     if isinstance(v, bytes):
@@ -982,6 +995,9 @@ def main() -> None:
     p.add_argument("--record", default="", help="append bind records (JSON lines) to this file")
     p.add_argument("--password-stdin", action="store_true",
                    help="[infra-S3] read the users' default password (one line) from stdin instead of the data file")
+    p.add_argument("--capture", default="",
+                   help="[infra-S6] serve the directory of a `netmon infra-capture` file of an ldap binding "
+                        "(the bind accounts still come from --data)")
     a = p.parse_args()
     if a.password_stdin:
         pw = sys.stdin.readline().rstrip("\r\n")
@@ -990,6 +1006,15 @@ def main() -> None:
         data = yaml.safe_load(Path(a.data).read_text())
         data["default_password"] = pw
         a.data = data
+    if a.capture:
+        accounts = a.data if isinstance(a.data, dict) else yaml.safe_load(Path(a.data).read_text())
+        doc = json.loads(Path(a.capture).read_text(encoding="utf-8"))
+        try:
+            load_capture(doc)
+        except ValueError as exc:
+            p.error(f"--capture: {exc}")
+        a.data = {**doc["directory"], **{k: accounts[k] for k in ("users", "groups", "default_password",
+                                                                  "users_ou", "groups_ou") if k in accounts}}
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_main(a))
 
