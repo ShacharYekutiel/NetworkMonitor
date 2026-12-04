@@ -118,7 +118,7 @@ function Phase3Lines({ name, on }: { name: FeatureName; on: boolean }) {
 }
 
 /** Dialog after turning Event alerts on: enable the (seeded, disabled) built-in rules in one click. */
-function BuiltinRulesDialog({
+export function BuiltinRulesDialog({
   rules,
   onClose,
   backup,
@@ -131,10 +131,20 @@ function BuiltinRulesDialog({
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
+  // The dialog is mounted before the rules are known (rules = []) and gets them later: every rule
+  // is preselected when a new set of rules arrives. Done while rendering (not in an effect, which
+  // would leave a frame with nothing ticked); the operator's later changes stay, also when the
+  // parent passes the same rules again.
+  const ruleKey = rules.map((r) => r.id).join(',');
   const [sel, setSel] = useState<number[]>(() => rules.map((r) => r.id));
+  const [selFor, setSelFor] = useState(ruleKey);
+  if (selFor !== ruleKey) {
+    setSelFor(ruleKey);
+    setSel(rules.map((r) => r.id));
+  }
   const m = useMutation({
-    mutationFn: async () => {
-      for (const id of sel) await endpoints.updateEventRule(id, { enabled: true });
+    mutationFn: async (ids: number[]) => {
+      for (const id of ids) await endpoints.updateEventRule(id, { enabled: true });
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['event-rules'] });
@@ -154,7 +164,7 @@ function BuiltinRulesDialog({
             variant="primary"
             busy={m.isPending}
             disabled={!sel.length}
-            onClick={() => m.mutate()}
+            onClick={() => m.mutate(sel)}
           >
             {t('features.builtinEnable')}
           </Button>
