@@ -647,7 +647,7 @@ def test_http_get_contains_and_expect_status() -> None:
         v = kinds.validate_query_fields("http_get", f, "q")
         assert v.fields["expect_status"] == want and v.fields["extract"][0]["contains"] == ""
     with pytest.raises(
-        kinds.KindFieldError, match="exactly one of json_pointer, regex and contains"
+        kinds.KindFieldError, match="exactly one of json_pointer, regex, contains and header"
     ):
         kinds.validate_query_fields(
             "http_get", {**base, "extract": [{"field": "k", "contains": "a", "regex": "a"}]}, "q"

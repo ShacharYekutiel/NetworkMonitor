@@ -42,10 +42,10 @@ from netmon.infra.kinds.base import (
 
 SOURCE = "http"
 MODES = ("tcp", "tls_cert", "smtp", "ldap_rootdse", "dns")
-KEYS = ("mode", "port", "starttls", "security", "name", "rtype")
+KEYS = ("mode", "port", "starttls", "security", "name", "rtype", "vhost")
 MODE_KEYS: dict[str, tuple[str, ...]] = {
     "tcp": ("port",),
-    "tls_cert": ("port", "starttls"),
+    "tls_cert": ("port", "starttls", "vhost"),  # [infra-S7] vhost: SNI + name check only
     "smtp": ("port", "starttls"),
     "ldap_rootdse": ("port", "security"),
     "dns": ("name", "rtype"),
@@ -123,7 +123,10 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     else:
         if "port" not in d:
             raise KindFieldError(path, "missing key: port")
-        out["port"] = _port(d["port"], join(path, "port"), params)
+        port = d["port"]
+        if port is None and mode == "tls_cert" and d.get("vhost") is not None:
+            port = 443  # [infra-S7] an empty item port (a web application's) = https's
+        out["port"] = _port(port, join(path, "port"), params)
         if mode == "tls_cert":
             st = d.get("starttls", "none")
             if st not in ("none", "smtp"):
@@ -131,6 +134,12 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
                     join(path, "starttls"), "invalid value: must be one of none, smtp"
                 )
             out["starttls"] = st
+            if d.get("vhost") is not None:  # [infra-S7] present only when set
+                from netmon.infra.kinds import http_get
+
+                if st != "none":
+                    raise KindFieldError(join(path, "vhost"), "vhost needs starttls: none")
+                out["vhost"] = http_get._vhost(d["vhost"], join(path, "vhost"), params)  # noqa: SLF001
         elif mode == "smtp":
             st = d.get("starttls", True)
             if not isinstance(st, bool):
@@ -175,15 +184,18 @@ async def _run(host: str, f: Mapping[str, Any], timeout: float, max_bytes: int) 
     if mode == "ldap_rootdse":
         return await rootdse.probe(host, port, str(f.get("security") or "ldaps"), timeout)
     # tls_cert
+    # [infra-S7] `vhost`: the SNI and the name the certificate is checked against; the
+    # connection still goes only to the device's own (checked) address, the vhost is never resolved
+    name = str(f.get("vhost") or host)
     if f.get("starttls") == "smtp":
         chain = await smtp.starttls_chain(host, port, timeout=timeout, max_bytes=max_bytes)
     else:
         conn = await tcp.connect(host, port, timeout)
         try:
-            chain = await tls_cert.handshake(conn, host, timeout)
+            chain = await tls_cert.handshake(conn, name, timeout)
         finally:
             await conn.close()
-    return await tls_cert.fields_async(chain, host)
+    return await tls_cert.fields_async(chain, name)
 
 
 def _resolved(f: Mapping[str, Any]) -> str | None:
@@ -198,6 +210,13 @@ def _resolved(f: Mapping[str, Any]) -> str | None:
     port = f.get("port")
     if not is_int(port) or not 1 <= int(port) <= 65535:
         return "unresolved or invalid port"
+    if f.get("vhost") is not None:  # [infra-S7]
+        from netmon.infra.kinds import http_get
+
+        try:
+            http_get.check_vhost(f.get("vhost"))
+        except KindFieldError:
+            return "unresolved or invalid vhost"
     return None
 
 

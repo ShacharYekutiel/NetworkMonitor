@@ -497,12 +497,12 @@ def test_http_get_defaults() -> None:
         (
             _f(extract=[{"field": "a"}]),
             "queries[2].extract[0]",
-            "invalid value: exactly one of json_pointer, regex and contains",
+            "invalid value: exactly one of json_pointer, regex, contains and header",
         ),
         (
             _f(extract=[{"field": "a", "regex": "x", "json_pointer": "/a"}]),
             "queries[2].extract[0]",
-            "invalid value: exactly one of json_pointer, regex and contains",
+            "invalid value: exactly one of json_pointer, regex, contains and header",
         ),
         (
             _f(extract=[{"field": "a", "json_pointer": "a"}]),

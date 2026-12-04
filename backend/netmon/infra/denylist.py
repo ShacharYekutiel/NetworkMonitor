@@ -118,6 +118,25 @@ def http_header_denied(name: str) -> bool:
     return http_header_is_credential(name) or name.casefold() not in _HTTP_ALLOWED
 
 
+# [infra-S7] IT.12.2 the only response headers an `http_get` extract may read (`{field, header}`);
+# a file can add no name. `Set-Cookie`, `WWW-Authenticate`, `Location` and every other header are
+# never read (NL-3).
+HTTP_RESPONSE_HEADERS_READABLE = (
+    "Server",
+    "Content-Type",
+    "MicrosoftSharePointTeamServices",
+    "SPRequestDuration",
+    "SPIisLatency",
+    "X-SharePointHealthScore",
+)
+_HTTP_READABLE = {h.casefold(): h for h in HTTP_RESPONSE_HEADERS_READABLE}
+
+
+def http_response_header(name: str) -> str | None:
+    """The allow-listed response header's canonical name (case-insensitive), or None."""
+    return _HTTP_READABLE.get(name.casefold()) if isinstance(name, str) else None
+
+
 def vsphere_property_denied(path: str) -> bool:
     """[infra-S1] A vSphere property path (`config.extraConfig`, `guest.net[].ipAddress`) is
     denied when it is, or lies below, a listed path, or when one of its segments contains

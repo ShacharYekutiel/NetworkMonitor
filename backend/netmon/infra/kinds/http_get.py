@@ -21,8 +21,10 @@ come from the session's secret (connection profile), never from the template."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import re
+import ssl
 import time
 from collections.abc import AsyncIterator, Mapping
 from typing import Any
@@ -59,7 +61,10 @@ from netmon.infra.kinds.base import (
 from netmon.util.egress import EgressBlocked
 from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
 
-KEYS = ("scheme", "port", "path", "headers", "extract", "rows", "expect_status", "http_auth")
+KEYS = (
+    "scheme", "port", "path", "headers", "extract", "rows", "expect_status", "http_auth",
+    "vhost",  # [infra-S7] IT.12.2
+)  # fmt: skip
 MAX_HEADERS = 10
 MAX_EXTRACT = 32
 MAX_REGEX = 200
@@ -67,6 +72,15 @@ MAX_PATH = 512
 MAX_HEADER_VALUE = 256
 MAX_EXPECT = 20
 MAX_CONTAINS = 256
+MAX_VHOST = 253
+MAX_HEADER_CELL = 256  # [infra-S7] a response header value kept in a row
+VHOST_MESSAGE = "vhost must be a host name"
+VHOST_AUTH_MESSAGE = "http_auth cannot be true with vhost"
+TLS_ERRORS = ("chain", "name", "expired", "pin")
+# [infra-S7] the row fields an `http_get` with a vhost adds (the answer is a row, not a failure)
+VHOST_ROW_FIELDS = ("alive", "status_code", "ms", "tls_ok", "tls_error")
+_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
 
 # Unambiguous (as the S3-11 {item} patterns): a non-empty key, so the whitespace runs never compete;
 # a key never holds `{` (a scan stops at the next placeholder); an empty key is `_EMPTY_PLACEHOLDER`
@@ -109,6 +123,31 @@ def check_path(v: Any) -> str:
     return p
 
 
+def check_vhost(v: Any, path: str = "vhost") -> str:
+    """[infra-S7] NL-V (1): an RFC 1123 host name (≤ 253, labels of letters, digits and inner
+    hyphens), lower-cased; never an IP literal, a scheme, a port, a path, userinfo, whitespace
+    or a line break."""
+    if not isinstance(v, str) or not 1 <= len(v) <= MAX_VHOST:
+        raise KindFieldError(path, VHOST_MESSAGE)
+    name = v.lower()
+    labels = name.split(".")
+    if not all(_LABEL.match(x) for x in labels):
+        raise KindFieldError(path, VHOST_MESSAGE)
+    if labels[-1].isdigit():  # 10.0.0.1, 10.1 and other numeric forms read as addresses
+        raise KindFieldError(path, VHOST_MESSAGE)
+    return name
+
+
+def _vhost(v: Any, path: str, param_fields: list[Any]) -> str | dict[str, str]:
+    ref = param_ref(v)
+    if ref is not None:  # {param: key} / {item: field} (the loader turned it into a param)
+        if not PARAM_KEY_RE.match(ref):
+            raise KindFieldError(path, f"invalid value: invalid parameter name: {ref}")
+        param_fields.append(("vhost", ref, ("string",)))
+        return {"param": ref}
+    return check_vhost(v, path)
+
+
 def _headers(v: Any, path: str) -> dict[str, str]:
     d = mapping(v, path)
     if len(d) > MAX_HEADERS:
@@ -129,7 +168,7 @@ def _extract(v: Any, path: str, param_fields: list[Any] | None = None) -> list[d
     for i, e in enumerate(v):
         p = join(path, i)
         d = mapping(e, p)
-        known_keys(d, p, ("field", "json_pointer", "regex", "contains"))
+        known_keys(d, p, ("field", "json_pointer", "regex", "contains", "header"))
         if "field" not in d:
             raise KindFieldError(p, "missing key: field")
         name = field_name(d["field"], join(p, "field"))
@@ -137,11 +176,19 @@ def _extract(v: Any, path: str, param_fields: list[Any] | None = None) -> list[d
             raise KindFieldError(join(p, "field"), f"duplicate field: {name}")
         seen.add(name)
         has_ptr, has_rx, has_in = "json_pointer" in d, "regex" in d, "contains" in d
-        if has_ptr + has_rx + has_in != 1:
+        has_hdr = "header" in d
+        if has_ptr + has_rx + has_in + has_hdr != 1:
             raise KindFieldError(
-                p, "invalid value: exactly one of json_pointer, regex and contains"
+                p, "invalid value: exactly one of json_pointer, regex, contains and header"
             )
-        if has_in:  # [infra-S3] a literal text (a keyword), never a pattern
+        if has_hdr:  # [infra-S7] an allow-listed response header (NL-3)
+            canon = denylist.http_response_header(d["header"])
+            if canon is None:
+                raise KindFieldError(
+                    join(p, "header"), f"response header {d['header']} is not readable"
+                )
+            out.append({"field": name, "header": canon})
+        elif has_in:  # [infra-S3] a literal text (a keyword), never a pattern
             ref = param_ref(d["contains"])
             if ref is not None:
                 if not PARAM_KEY_RE.match(ref):
@@ -178,6 +225,8 @@ def _expect(v: Any, path: str) -> list[int]:
         return [200]
     if isinstance(v, int) and not isinstance(v, bool):
         v = [v]
+    if isinstance(v, list):  # [infra-S7] a string_list item's values ("200", "302")
+        v = [int(x) if isinstance(x, str) and x.strip().isdigit() else x for x in v]
     if not isinstance(v, list) or not 1 <= len(v) <= MAX_EXPECT:
         raise KindFieldError(path, f"invalid value: must be a list of 1-{MAX_EXPECT} items")
     return sorted({int_in(s, join(path, i), 100, 599) for i, s in enumerate(v)})
@@ -245,9 +294,16 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
                 f"invalid value: invalid parameter name: {expect_param}",
             )
         expect = {"param": expect_param}
-        param_fields.append(("expect_status", expect_param, ("integer",)))
+        # [infra-S7] or a list of status codes from a string_list item field (`{item: f}`)
+        param_fields.append(("expect_status", expect_param, ("integer", "string_list")))
     else:
         expect = _expect(expect, join(path, "expect_status"))
+    vhost: Any = None
+    if d.get("vhost") is not None:  # [infra-S7] SNI / name check / Host; destination unchanged
+        vhost = _vhost(d["vhost"], join(path, "vhost"), param_fields)
+        if d.get("http_auth") is True:
+            raise KindFieldError(join(path, "http_auth"), VHOST_AUTH_MESSAGE)
+        http_auth = False  # NL-1: never a credential with a vhost
     params = tuple(dict.fromkeys((*params, *(k for _, k, _ in param_fields))))
     out = {
         "scheme": scheme,
@@ -260,9 +316,13 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     }
     if http_auth is False:  # present only when false: digests of other templates unchanged
         out["http_auth"] = False
+    row_fields = tuple(e["field"] for e in extract)
+    if vhost is not None:  # present only when set; rows gain the answer's fields
+        out["vhost"] = vhost
+        row_fields = tuple(dict.fromkeys((*row_fields, *VHOST_ROW_FIELDS)))
     return ValidatedFields(
         fields=out,
-        row_fields=tuple(e["field"] for e in extract),
+        row_fields=row_fields,
         params_used=params,
         param_fields=tuple(param_fields),
     )
@@ -334,9 +394,12 @@ class HttpSession:
         # a 401 with credentials: an authentication failure the runtime reports as
         # `auth_failed` (back-off); without credentials a 401 is only the query status `denied`
         self.auth_failed = False
+        # [infra-S7] the credential's trust only (verify / CA / pin): a vhost request's own client
+        self.trust: dict[str, Any] = {}
 
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
         s = dict(secret or {})
+        self.trust = {k: s[k] for k in ("verify_tls", "ca_pem", "pinned_sha256") if k in s}
         auth: httpx.Auth | None = None
         headers = {"User-Agent": f"NetworkMonitor/{__version__}"}
         if s.get("username") is not None:
@@ -399,14 +462,39 @@ def _regex_value(rx_text: str, subject: str, max_chars: int) -> Any:
     return clip_cell(m.group(1) if rx.groups else m.group(0), max_chars)
 
 
-def _row(item: Any, item_text: str, extract: list[dict[str, str]], max_chars: int) -> Row:
+def header_value(headers: Any, name: str) -> str | None:
+    """[infra-S7] An allow-listed response header's first value (≤ 256 characters, control
+    characters stripped); None when absent or not allow-listed (NL-3: nothing else is read)."""
+    canon = denylist.http_response_header(name)
+    if canon is None or headers is None:
+        return None
+    values = headers.get_list(canon) if hasattr(headers, "get_list") else []
+    if not values:
+        return None
+    return _CTRL.sub("", str(values[0]))[:MAX_HEADER_CELL]
+
+
+def _row(
+    item: Any,
+    item_text: str,
+    extract: list[dict[str, str]],
+    max_chars: int,
+    headers: Any = None,
+    body_fields: bool = True,
+) -> Row:
+    """`body_fields` false ([infra-S7] a vhost answer outside `expect_status`, or no answer):
+    the JSON / regex fields are null; `contains` and the headers are still read."""
     row: Row = {}
     for e in extract:
-        if "contains" in e:
+        if "header" in e:  # [infra-S7]
+            row[e["field"]] = header_value(headers, e["header"])
+        elif "contains" in e:
             needle = e["contains"]
             row[e["field"]] = (
                 (1 if needle in item_text else 0) if isinstance(needle, str) and needle else None
             )
+        elif not body_fields:
+            row[e["field"]] = None
         elif "json_pointer" in e:
             row[e["field"]] = _cell(resolve_pointer(item, e["json_pointer"]), max_chars)
         else:
@@ -474,6 +562,8 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     except KindFieldError:
         return _result(q, started, "error", message="unresolved or invalid expect_status")
     limit = ctx.response_max_bytes
+    if f.get("vhost") is not None:  # [infra-S7] IT.12.2: SNI / name check / Host only
+        return await _execute_vhost(session, q, ctx, url, headers, expect, started)
     try:
         no_auth = scheme == "http" and f.get("http_auth") is False
         async with _get(session.client, url, headers, q.timeout_s, no_auth) as resp:
@@ -499,6 +589,7 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
                         q, started, "error", message=f"response larger than {limit} bytes"
                     )
             encoding = resp.encoding or "utf-8"
+            resp_headers = resp.headers
     except EgressBlocked as exc:
         return _result(q, started, "error", message=str(exc))
     except httpx.TimeoutException:
@@ -517,7 +608,7 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     max_chars = ctx.cell_max_chars
     rows_ptr = f.get("rows")
     if rows_ptr is None:
-        rows = [_row(doc, text_body, extract, max_chars)]
+        rows = [_row(doc, text_body, extract, max_chars, resp_headers)]
     else:
         items = resolve_pointer(doc, rows_ptr)
         if not isinstance(items, list):
@@ -525,7 +616,189 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
         rows = []
         for item in items[: ctx.query_max_rows]:
             item_text = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
-            rows.append(_row(item, item_text, extract, max_chars))
+            rows.append(_row(item, item_text, extract, max_chars, resp_headers))
         if len(items) > ctx.query_max_rows:
             return _result(q, started, "ok", rows=rows, truncated=True)
     return _result(q, started, "ok", rows=rows)
+
+
+# ------------------------------------------------------------------ [infra-S7] vhost
+@dataclasses.dataclass
+class _Answer:
+    status: int
+    headers: httpx.Headers
+    body: bytes
+    encoding: str
+    too_large: bool
+
+
+def tls_failure(exc: BaseException) -> str | None:
+    """A certificate failure of the handshake → `chain` | `name` | `expired` | `pin`; None for
+    anything else (a refused connection, a protocol error, a timeout)."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if tlspin.PIN_MISMATCH in str(cur):
+            return "pin"
+        if isinstance(cur, ssl.SSLCertVerificationError):
+            code = getattr(cur, "verify_code", None)
+            words = f"{getattr(cur, 'verify_message', '')} {cur}".lower()
+            if code == 62 or "hostname mismatch" in words or "ip address mismatch" in words:
+                return "name"
+            if code == 10 or "expired" in words:
+                return "expired"
+            return "chain"
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
+async def _send(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    extensions: dict[str, Any],
+    timeout: float,
+    limit: int,
+) -> _Answer:
+    """One GET without a credential (no client auth, no Authorization / Cookie header) and
+    without following a redirect: a 3xx is the answer (NL-V 4). The body is read up to
+    `limit`."""
+    req = client.build_request("GET", url, headers=headers, timeout=timeout, extensions=extensions)
+    req.headers.pop("Authorization", None)
+    req.headers.pop("Cookie", None)
+    resp = await client.send(req, stream=True, auth=None, follow_redirects=False)
+    try:
+        body = bytearray()
+        too_large = False
+        async for chunk in resp.aiter_bytes():
+            body += chunk
+            if len(body) > limit:
+                too_large = True
+                break
+        return _Answer(resp.status_code, resp.headers, bytes(body), resp.encoding or "utf-8",
+                       too_large)  # fmt: skip
+    finally:
+        await resp.aclose()
+
+
+async def _execute_vhost(
+    session: HttpSession,
+    q: ResolvedQuery,
+    ctx: ExecCtx,
+    url: str,
+    headers: dict[str, str],
+    expect: list[int],
+    started: float,
+) -> QueryResult:
+    """[infra-S7] IT.12.2 a GET whose TLS SNI, certificate name check and `Host` header are the
+    vhost; the connection goes only to the device's own egress-checked address (the URL host
+    stays the device's; the vhost is never resolved, NL-V 2). Never a credential (NL-1 /
+    NL-V 5). TLS verification runs exactly as configured and is never relaxed (NL-V 3): a
+    certificate failure is **reported** as the row (`tls_ok: 0`, `tls_error`, `alive: 0`, no
+    status) instead of failing the query, and no GET is sent over an unverified connection.
+    Any HTTP answer — a redirect included, never followed (NL-V 4) — is the row, `alive` 1 / 0
+    by `expect_status`."""
+    f = q.fields
+    try:
+        vhost = check_vhost(f.get("vhost"))
+    except KindFieldError:
+        return _result(q, started, "error", message="unresolved or invalid vhost")
+    port = f.get("port")
+    https = (f.get("scheme") or "https") == "https"
+    hdrs = {**headers, "Host": f"{vhost}:{int(port)}" if port else vhost}
+    ext: dict[str, Any] = {"sni_hostname": vhost} if https else {}
+    limit = ctx.response_max_bytes
+    extract = list(f.get("extract") or [])
+    t0 = time.perf_counter()
+    try:
+        # a client of its own per request: a pooled connection verified for another vhost (or for
+        # the device's name) is never reused, and the client holds no credential at all (NL-1)
+        async with tlspin.client(
+            session.trust, follow_redirects=False, trust_env=False,
+            headers={"User-Agent": f"NetworkMonitor/{__version__}"},
+        ) as client:  # fmt: skip
+            ans = await _send(client, url, hdrs, ext, q.timeout_s, limit)
+    except httpx.ConnectError as exc:
+        kind = tls_failure(exc) if https else None
+        if kind is None:
+            return _result(q, started, "error", message=f"ConnectError: {exc}"[:300])
+        row = _row(None, "", extract, ctx.cell_max_chars, None, body_fields=False)
+        for e in extract:  # no answer: no keyword either
+            row[e["field"]] = None
+        row.update(alive=0, status_code=None, ms=int((time.perf_counter() - t0) * 1000),
+                   tls_ok=0, tls_error=kind)  # fmt: skip
+        return _result(
+            q, started, "ok", rows=[row], message=f"TLS certificate check failed: {kind}"
+        )
+    except EgressBlocked as exc:
+        return _result(q, started, "error", message=str(exc))
+    except httpx.TimeoutException:
+        return _result(q, started, "timeout", message=f"timed out after {q.timeout_s:g} s")
+    except httpx.HTTPError as exc:
+        return _result(q, started, "error", message=f"{type(exc).__name__}: {exc}"[:300])
+    ms = int((time.perf_counter() - t0) * 1000)
+    if ans.too_large:
+        return _result(q, started, "error", message=f"response larger than {limit} bytes")
+    alive = ans.status in expect
+    text_body = ans.body.decode(ans.encoding, errors="replace")
+    doc: Any = None
+    if alive and any("json_pointer" in e for e in extract):
+        try:
+            doc = json.loads(text_body)
+        except ValueError:
+            doc = None
+    row = _row(doc, text_body, extract, ctx.cell_max_chars, ans.headers, body_fields=alive)
+    row.update(alive=int(alive), status_code=ans.status, ms=ms, tls_ok=1 if https else None,
+               tls_error=None)  # fmt: skip
+    note = None
+    if 300 <= ans.status < 400:
+        note = f"HTTP {ans.status}: redirect not followed"
+    elif not alive:
+        note = f"HTTP {ans.status}"
+    return _result(q, started, "ok", rows=[row], **({"message": note} if note else {}))
+
+
+# ------------------------------------------------------------------ [infra-S7] NL-V 5 at save
+VHOST_CREDENTIAL_MESSAGE = (
+    "a check with vhost never sends a credential: remove the user name / password / token of "
+    "this device's http_api credential (its CA and pin may stay)"
+)
+
+
+def snapshot_has_vhost(snapshot: Mapping[str, Any]) -> bool:
+    """Whether any query (or variant) of a binding snapshot is an `http_get` with a `vhost`."""
+    for q in snapshot.get("queries") or []:
+        for part in q.get("variants") or [q]:
+            if part.get("kind") == "http_get" and (part.get("fields") or {}).get("vhost"):
+                return True
+    return False
+
+
+def secret_conflicts_with_vhost(plain: Mapping[str, Any] | None) -> bool:
+    """An `http_api` credential that would authenticate (basic / bearer, or a stored user name /
+    password / token): not allowed beside a vhost check (NL-V 5). Trust only (`ca_pem`, pin,
+    `verify_tls`) is allowed."""
+    p = dict(plain or {})
+    return p.get("auth", "none") != "none" or any(
+        p.get(k) for k in ("username", "password", "token")
+    )
+
+
+async def check_vhost_credential(session: Any, device: Any, snapshot: Mapping[str, Any]) -> None:
+    """[infra-S7] NL-V 5: binding (or changing the params of) a template whose snapshot has a
+    vhost check on a device whose effective `http_api` credential (profile or stored) would
+    authenticate → `422` at `["body", "template_id"]`; never silently dropped. Reads the
+    credential only when the snapshot has a vhost check."""
+    if not snapshot_has_vhost(snapshot):
+        return
+    from netmon.api.errors import validation_error
+    from netmon.infra import credentials as cr
+
+    res = await cr.resolve_device(session, device, cr.HTTP_API)
+    if res.handle is None:
+        return
+    plain = await cr.open_handle(session, res.handle)
+    if plain is None or secret_conflicts_with_vhost(plain):
+        # an unreadable stored secret is refused too: it cannot be shown to hold no credential
+        raise validation_error(["body", "template_id"], VHOST_CREDENTIAL_MESSAGE)

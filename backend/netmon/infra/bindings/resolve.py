@@ -298,6 +298,19 @@ def item_warnings(template: Mapping[str, Any], params: Mapping[str, Any]) -> lis
     return [f"{r['query']}: {r['note']}" for r in item_results(template, params) if r["note"]]
 
 
+def _expect_item(
+    template: Mapping[str, Any], q: Mapping[str, Any], part: Mapping[str, Any]
+) -> str | None:
+    """[infra-S7] The item field an `http_get` copy's `expect_status` came from, or None."""
+    for tq in template.get("queries") or []:
+        if str(q["id"]).startswith(f"{tq['id']}__") and tq.get("for_each"):
+            for tp in tq.get("variants") or [tq]:
+                ref = schema2.item_ref((tp.get("fields") or {}).get("expect_status"))
+                if ref and tp.get("kind") == part.get("kind"):
+                    return ref
+    return None
+
+
 def item_results(template: Mapping[str, Any], params: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Per expanded query: `{param, id, index, query, ok, message, note}` — every copy checked by
     its kind's field schema (and an event log against `event_logs`); the dry run lists them."""
@@ -319,6 +332,9 @@ def item_results(template: Mapping[str, Any], params: Mapping[str, Any]) -> list
                 kinds.validate_query_fields(part["kind"], fields, f"queries.{q['id']}")
             except KindFieldError as exc:
                 msg = exc.message
+                field = _expect_item(template, q, part)
+                if field is not None and ".expect_status" in exc.path:  # [infra-S7]
+                    msg = f"expect_status item {field} holds a value that is not a status code"
                 break
             except KeyError as exc:
                 msg = f"unknown param: {exc.args[0]}"
