@@ -37,6 +37,7 @@ SRC = pstate.SQL
 TEMPLATES = ("mssql_instance",)
 SOURCE = "db"
 ABOUT_QUERY = "about"
+HOST_QUERY = "host"
 AG_REPLICAS_QUERY = "ag_replicas"
 AG_LISTENERS_QUERY = "ag_listeners"
 TOPOLOGIES = ("standalone", "fci", "ag_replica", "fci_ag")
@@ -106,6 +107,41 @@ def about_of(row: Mapping[str, Any] | None, encryption: str = "mandatory") -> di
         # not part of SqlAbout: kept for the FCI `cluster_role` match (dropped by `about_out`)
         "_machine_name": _str(_get(row, "machine_name"), 256),
     }
+
+
+def host_os_of(res: Any) -> str | None:
+    """[QA4 S5-Q1] The host OS from the `host` query's result (`sys.dm_os_host_info`,
+    `host_platform`), as the connection test reads it (conntest): rows → Windows / Linux; a
+    query this version lacks (before 2017: `unsupported_version` / `not_present`) → Windows (only
+    Windows existed); not run or failed → None (the stored value stays)."""
+    if res is None:
+        return None
+    status = getattr(res, "status", None)
+    if status == "ok" and res.rows:
+        v = _str(_get(res.rows[0], "host_platform", "host_os"), 16)
+        if v is None:
+            return None
+        return "Linux" if "linux" in v.lower() else "Windows"
+    if status in ("unsupported_version", "not_present"):
+        return "Windows"
+    return None
+
+
+def with_host(about: dict[str, Any] | None, host_res: Any) -> dict[str, Any] | None:
+    """`about` with the `host` result's OS merged (conntest's rule); a version before 14.0
+    without a `host` result reads Windows (the query has no variant there and never runs)."""
+    if about is None:
+        return None
+    host = host_os_of(host_res)
+    if host is not None:
+        about["host_os"] = host
+    elif about.get("host_os") is None:
+        from netmon.templates import schema2
+
+        v = schema2.parse_version(about.get("product_version"))
+        if v is not None and v < (14,):
+            about["host_os"] = "Windows"
+    return about
 
 
 def about_out(about: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -206,6 +242,13 @@ def privileges_out(rep: Mapping[str, Any], blocking_now: bool, admin: bool) -> d
 
 
 # ------------------------------------------------------------------ collector results
+def _result(res: Any, binding_id: int, query_id: str) -> Any:
+    for r in getattr(res, "results", None) or []:
+        if r.binding_id == binding_id and r.query_id == query_id:
+            return r
+    return None
+
+
 def _first_rows(res: Any, binding_id: int, query_id: str) -> list[Mapping[str, Any]] | None:
     """The rows of one query of one binding in a collection result (None: not run / failed)."""
     for r in getattr(res, "results", None) or []:
@@ -290,10 +333,16 @@ async def apply_result(session: Any, rt: Any, dev: Any, res: Any) -> bool:
         rep = report_for(b.params or {}, facts)
         ran = bool(rep.pop("checked", False))
         about_rows = _first_rows(res, bid, ABOUT_QUERY)
-        about = about_of(about_rows[0] if about_rows else None)
+        host_res = _result(res, bid, HOST_QUERY)
+        about = with_host(about_of(about_rows[0] if about_rows else None), host_res)
         if about is not None:
             ag_rows = _first_rows(res, bid, AG_REPLICAS_QUERY)
-            await store_facts(session, bid, columns_of(about, topology_of(about, ag_rows)))
+            cols = columns_of(about, topology_of(about, ag_rows))
+            if cols.get("host_os") is None:
+                cols.pop("host_os", None)  # not read in this job: the stored value stays
+            await store_facts(session, bid, cols)
+        elif (host := host_os_of(host_res)) is not None:  # `host` ran without `about`
+            await store_facts(session, bid, {"host_os": host})
         listeners = _first_rows(res, bid, AG_LISTENERS_QUERY)
         if listeners is not None:
             from netmon.infra.sql import ag
@@ -639,7 +688,10 @@ async def preview_block(
     loop = asyncio.get_running_loop()
     warnings: list[str] = []
     res = results.get(ABOUT_QUERY)
-    about = about_of(res.rows[0] if res is not None and res.status == "ok" and res.rows else None)
+    about = with_host(
+        about_of(res.rows[0] if res is not None and res.status == "ok" and res.rows else None),
+        results.get(HOST_QUERY),
+    )
     about_error = None
     if about is None:
         about_error = (

@@ -7,7 +7,7 @@
 # nightly containers 2017-2025 and the owner's stop check each).
 schema: 2
 id: mssql_instance
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the TDS stub's synthetic fixtures only; not yet a real SQL Server"
@@ -99,6 +99,12 @@ supported_versions:
       - {phase: paid_esu, ends: "2029-07-17"}
 best_effort_below: "13.0"
 version_probe: {query: about, field: product_version, parse: dotted, edition_field: edition, platform_field: engine_edition}
+# v2 (QA4, S5-Q1 defect): `host` and `ag_listeners` feed no sensor or set; declared as facts so
+# the collector runs them (every 3600 s). Their rows also give the instance's host OS and the
+# Always On AG offers / AG device links (the db writer hook, infra/sql/store.py).
+facts:
+  - {fact: sql_host_info, query: host, op: rows}
+  - {fact: sql_ag_listeners, query: ag_listeners, op: rows}
 priority_class: availability
 queries:
   - id: about

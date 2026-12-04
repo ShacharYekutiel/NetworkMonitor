@@ -345,18 +345,6 @@ async def test_bind_and_first_collections(
     await assert_nothing_leaked(rt, guard, answers, st)
 
 
-HOST_AG_DEFECT = (
-    "product defect (QA4, S5-Q1): mssql_instance.yaml declares no `facts` entry and no set for the "
-    "`host` and `ag_listeners` queries, and the collector runs only queries that feed a sensor, a "
-    "set or `facts` (infra/collector/runtime.py plan_binding, 249-290): after the bind neither "
-    "query ever runs, so SqlSource.ag / ag_offers stay empty (no offer, no automatic AG device, a "
-    "replica bound later never joins) and host_os is never stored. Also infra/sql/store.py builds "
-    "SqlAbout from the `about` row only (store.py:292-296 and the preview, 642) without the "
-    "`host` row's host_platform (conntest.py:178-186 merges it). Remove the marker with the fix."
-)
-
-
-@pytest.mark.xfail(strict=True, reason=HOST_AG_DEFECT)
 async def test_host_os_from_the_host_query(
     rt: Runtime,
     apps: httpx.AsyncClient,
@@ -563,7 +551,6 @@ async def test_always_on_replica_sets_and_offer_in_preview(
     await assert_nothing_leaked(rt, guard, answers, st)
 
 
-@pytest.mark.xfail(strict=True, reason=HOST_AG_DEFECT)
 async def test_ag_offer_after_collection_and_ag_device(
     rt: Runtime,
     apps: httpx.AsyncClient,

@@ -2455,7 +2455,9 @@ def support_phases_out(template: Mapping[str, Any]) -> list[dict[str, Any]]:
 MEMBERS_MATCH = ("name",)
 # [infra-S4] S4-04 the facts a template may derive (code-known: a template never writes an
 # arbitrary fact that drives behaviour) and how
-FACT_NAMES = ("cluster_member",)
+# [infra-S5] QA4 S5-Q1: mssql_instance's `host` (sys.dm_os_host_info answered) and
+# `ag_listeners` (the replica has AG listeners) — their rows feed the db writer hook
+FACT_NAMES = ("cluster_member", "sql_host_info", "sql_ag_listeners")
 FACT_OPS = ("rows",)  # true when the query returned at least one row, false when none
 MAX_FACTS = len(FACT_NAMES)
 
