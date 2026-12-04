@@ -248,9 +248,13 @@ export type AdImportRequest = {
   credential: AdCredentialRef;
   /** the stored-secret rule: typed again unless the DC is a device using this credential; never stored */
   password?: string;
-  base_dn: string;
+  /** omitted / null / "" = the domain root (the RootDSE's defaultNamingContext; answers carry `root_dn`) */
+  base_dn?: string | null;
   filter: AdImportFilter;
+  /** default true; false only with a pin (no unverified mode) */
   verify_tls?: boolean;
+  /** the DC's issuing CA for this request only; omitted → the credential's own CA, else the system store */
+  ca_pem?: string | null;
   pinned_sha256?: string | null;
 };
 export type AdOu = { dn: string; name: string; children: boolean };
@@ -268,6 +272,8 @@ export type AdImportItem = {
   proposed: AdAction | 'existing';
 };
 export type AdImportPreview = {
+  /** the resolved base DN (the typed one, or the domain root) */
+  root_dn: string;
   items: AdImportItem[];
   total: number;
   capped: boolean;
@@ -290,14 +296,16 @@ export type AdImportResult = {
 };
 /** `details[0]` of a `502 ldap_error`. */
 export type AdLdapFailure = {
-  step?: 'connect' | 'tls' | 'bind' | 'search' | string;
+  step?: 'connect' | 'tls' | 'rootdse' | 'bind' | 'search' | string;
   reason?: string | null;
   message_l10n?: L10n | null;
+  /** the DC's certificate on a `tls` failure (the pin offer) */
+  certificate_sha256?: string | null;
 };
 
 export const adImportApi = {
   ouTree: (body: Omit<AdImportRequest, 'filter'> & { parent_dn?: string }) =>
-    api.post<{ items: AdOu[] }>('/discovery/ad-import/ou-tree', body),
+    api.post<{ root_dn: string; items: AdOu[] }>('/discovery/ad-import/ou-tree', body),
   preview: (body: AdImportRequest) =>
     api.post<AdImportPreview>('/discovery/ad-import/preview', body),
   apply: (body: AdImportApply) => api.post<AdImportResult>('/discovery/ad-import', body),

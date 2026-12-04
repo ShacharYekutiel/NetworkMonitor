@@ -22,11 +22,17 @@ import {
   adImportBody,
   adOverrides,
   adRequest,
+  adScopeErrors,
+  adSecretRequired,
+  adSource,
   adSourceErrors,
   type AdForm,
 } from './adImport';
+import { ApiError } from '../../../api/client';
 
 const PW = 'Ad-Secret#7';
+const CA = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----';
+const SHA = 'ab'.repeat(32);
 const item = (x: Partial<AdImportItem> & { guid: string; name: string }): AdImportItem => ({
   dns_host_name: `${x.name.toLowerCase()}.example.test`,
   os: 'Windows Server 2022 Standard',
@@ -61,6 +67,7 @@ const ITEMS: AdImportItem[] = [
   }),
 ];
 const PREVIEW: AdImportPreview = {
+  root_dn: 'DC=example,DC=test',
   items: ITEMS,
   total: 4,
   capped: false,
@@ -71,6 +78,16 @@ const PREVIEW: AdImportPreview = {
 const PROFILES = {
   items: [
     { id: 5, kind: 'winrm', name: 'Win ro', description: '', credentials: { auth: 'kerberos' } },
+    {
+      id: 7,
+      kind: 'winrm',
+      name: 'Win CA',
+      description: '',
+      credentials: {
+        auth: 'ntlm',
+        ca_pem: '-----BEGIN CERTIFICATE-----\nX\n-----END CERTIFICATE-----',
+      },
+    },
     { id: 6, kind: 'winrm', name: 'Cert', description: '', credentials: { auth: 'certificate' } },
   ],
   total: 2,
@@ -118,7 +135,10 @@ function setup(
       };
     if (m === 'POST' && url === '/api/discovery/ad-import/ou-tree') {
       const parent = (body as { parent_dn?: string }).parent_dn;
-      return { status: 200, body: { items: parent ? CHILD_OUS : ROOT_OUS } };
+      return {
+        status: 200,
+        body: { root_dn: 'DC=example,DC=test', items: parent ? CHILD_OUS : ROOT_OUS },
+      };
     }
     if (m === 'POST' && url === '/api/discovery/ad-import/preview')
       return { status: 200, body: o.preview ?? PREVIEW };
@@ -199,6 +219,24 @@ describe('[infra-S3] S3-F5 AD import, pure', () => {
     expect(r.filter).toMatchObject({ stale_days: null, name_regex: '^SRV' });
   });
 
+  it('base DN optional (omitted = the domain root); the CA only when pasted; the tree never sends a base', () => {
+    const r = adRequest(f({ baseDn: '  ', caPem: CA }), null);
+    expect('base_dn' in r).toBe(false);
+    expect(r.ca_pem).toBe(CA);
+    expect('ca_pem' in adRequest(f(), null)).toBe(false);
+    expect('base_dn' in adSource(f(), null, false)).toBe(false);
+    expect(adScopeErrors(f({ baseDn: '' }))).toEqual([]);
+    expect(adSourceErrors(f({ caPem: 'not a pem' }))).toEqual(['caFormat']);
+  });
+
+  it('secret_required asks for the password only when it names ["body","password"]', () => {
+    const e = (loc: unknown[]) =>
+      new ApiError(422, 'secret_required', 'x', [{ loc, msg: 'x' }] as never);
+    expect(adSecretRequired(e(['body', 'password']))).toBe(true);
+    expect(adSecretRequired(e(['body', 'credentials', 'password']))).toBe(false);
+    expect(adSecretRequired(new ApiError(422, 'secret_required', 'x', null))).toBe(false);
+  });
+
   it('source errors: DC, credential, pin required with the check off', () => {
     expect(adSourceErrors({ ...AD_FORM_DEFAULT })).toEqual(['dcHost', 'credential']);
     expect(adSourceErrors(f({ verifyTls: false }))).toEqual(['pinRequired']);
@@ -254,10 +292,13 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
       dc_host: 'dc01.example.test',
       tls: 'ldaps',
       credential: { profile_id: 5 },
-      base_dn: '',
       verify_tls: true,
       pinned_sha256: null,
     });
+    // the domain root the server resolved (RootDSE), shown with the optional base DN
+    expect(await screen.findByTestId('ad-root-dn')).toHaveTextContent(
+      'Domain root: DC=example,DC=test',
+    );
     const ous = await screen.findAllByTestId('ad-ou');
     fireEvent.click(within(ous[0]).getByTestId('ad-ou-toggle'));
     await waitFor(() => expect(posts(calls, '/api/discovery/ad-import/ou-tree')).toHaveLength(2));
@@ -278,6 +319,9 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
       '4 computers found · left out: 2 disabled, 1 stale, 3 not servers',
     );
     expect(screen.queryByTestId('ad-capped')).toBeNull();
+    expect(screen.getByTestId('ad-preview-base')).toHaveTextContent(
+      'Searched under: OU=SQL,OU=Servers,DC=example,DC=test',
+    );
     const rows = screen.getAllByTestId('ad-row');
     // ambiguous: no link option, the warning shown
     const amb = rows.find((r) => r.dataset.guid === 'g3')!;
@@ -436,6 +480,112 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
         'Computers to add or link: 3',
       ),
     );
+  });
+
+  it('tls failure: the reason, the FQDN hint and the pin offer; pinning turns the check off for the retry', async () => {
+    let fail = true;
+    const calls = setup({}, (m, url, body) => {
+      if (m === 'POST' && url === '/api/discovery/ad-import/ou-tree' && fail) {
+        if ((body as { pinned_sha256?: string | null }).pinned_sha256) {
+          fail = false;
+          return undefined;
+        }
+        return {
+          status: 502,
+          body: {
+            error: {
+              code: 'ldap_error',
+              message: 'tls',
+              details: [
+                {
+                  step: 'tls',
+                  reason: 'tls',
+                  message_l10n: {
+                    en: 'The certificate was not trusted.',
+                    he: 'התעודה אינה מהימנה.',
+                  },
+                  certificate_sha256: SHA,
+                },
+              ],
+            },
+          },
+        };
+      }
+      return undefined;
+    });
+    show();
+    await toScope();
+    const err = await screen.findByTestId('ad-ldap-error');
+    expect(err).toHaveAttribute('data-step', 'tls');
+    expect(err).toHaveTextContent(
+      "Encryption: The certificate was not trusted. Connect by the domain controller's full DNS name",
+    );
+    expect(screen.getByTestId('ad-cert')).toHaveTextContent(SHA);
+    fireEvent.click(screen.getByTestId('ad-pin'));
+    expect(screen.getByTestId('ad-pinned-retry')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ad-ou-reload'));
+    await screen.findByTestId('ad-ou-tree');
+    expect(posts(calls, '/api/discovery/ad-import/ou-tree').at(-1)!.body).toMatchObject({
+      verify_tls: false,
+      pinned_sha256: SHA,
+    });
+  });
+
+  it('rootdse step is named; another secret_required location does not ask for the password', async () => {
+    setup({}, (m, url) =>
+      m === 'POST' && url === '/api/discovery/ad-import/ou-tree'
+        ? {
+            status: 502,
+            body: {
+              error: {
+                code: 'ldap_error',
+                message: 'rootdse',
+                details: [{ step: 'rootdse', reason: 'no_naming_context', message_l10n: null }],
+              },
+            },
+          }
+        : m === 'POST' && url === '/api/discovery/ad-import/preview'
+          ? {
+              status: 422,
+              body: {
+                error: {
+                  code: 'secret_required',
+                  message: 'secret required',
+                  details: [{ loc: ['body', 'credentials', 'password'], msg: 'x' }],
+                },
+              },
+            }
+          : undefined,
+    );
+    show();
+    await toScope();
+    const err = await screen.findByTestId('ad-ldap-error');
+    expect(err).toHaveTextContent('Domain root: The directory could not be read.');
+    fireEvent.click(screen.getByTestId('ad-preview-run'));
+    await waitFor(() => expect(screen.queryByTestId('ad-ldap-error')).toBeInTheDocument());
+    await act(async () => {});
+    expect(screen.queryByTestId('ad-password')).toBeNull();
+  });
+
+  it('CA: the inherited hint for a credential with its own CA; a pasted CA goes with the request', async () => {
+    const calls = setup();
+    show();
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    fireEvent.change(screen.getByTestId('ad-dc-host'), { target: { value: 'dc01.example.test' } });
+    const profile = screen.getByTestId('ad-profile');
+    await waitFor(() =>
+      expect(within(profile).getByRole('option', { name: 'Win CA' })).toBeInTheDocument(),
+    );
+    fireEvent.change(profile, { target: { value: '7' } });
+    expect(screen.getByTestId('ad-ca-inherited')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('ad-ca'), { target: { value: CA } });
+    expect(screen.queryByTestId('ad-ca-inherited')).toBeNull();
+    fireEvent.click(screen.getByTestId('ad-next'));
+    await waitFor(() => expect(posts(calls, '/api/discovery/ad-import/ou-tree')).toHaveLength(1));
+    expect(posts(calls, '/api/discovery/ad-import/ou-tree')[0].body).toMatchObject({
+      credential: { profile_id: 7 },
+      ca_pem: CA,
+    });
   });
 
   it('Hebrew at phone width: the wizard in Hebrew, names and DNs LTR', async () => {

@@ -1747,7 +1747,7 @@
       "password": "Password",
       "passwordHint": "Used for this import only; never stored or shown.",
       "baseDn": "Search under (OU)",
-      "baseDnHint": "Pick an OU below or type its distinguished name.",
+      "baseDnHint": "Pick an OU below or type its distinguished name. Empty = the whole domain.",
       "ouTree": "Organizational units",
       "ouRead": "Read the OU list",
       "ouEmpty": "No OUs here.",
@@ -1807,8 +1807,41 @@
         "connect": "Connect",
         "tls": "Encryption",
         "bind": "Sign-in",
-        "search": "Search"
+        "search": "Search",
+        "rootdse": "Domain root"
+      },
+      "tlsHint": "Connect by the domain controller's full DNS name (the certificate names it), add the issuing CA, or pin the certificate below.",
+      "pinnedRetry": "Pinned (the certificate check is off for this pinned certificate). Read again to use it.",
+      "caPem": "Issuing CA of the domain controller (PEM, optional)",
+      "caHint": "For an internal enterprise CA. Empty = the credential's own CA if it has one, else the system's trusted CAs. Used for this import only, never stored.",
+      "caInherited": "The chosen credential has its own CA; it is used while this field is empty.",
+      "rootDn": "Domain root:",
+      "searchedUnder": "Searched under:"
+    },
+    "bind": {
+      "title": "Windows server (WinRM)",
+      "noLogin": "Could not sign in to the server over WinRM, so nothing was read. Check the WinRM credentials with the connection test.",
+      "workstation": "This is a Windows client (workstation), not a server: it is monitored on a best-effort basis.",
+      "servicesTitle": "Services to monitor",
+      "servicesHint": "The server's services, read now. The ones you tick become the template's “services” parameter.",
+      "servicesFilter": "Filter by name",
+      "servicesChosen": "{{n}} of {{total}} chosen",
+      "servicesCapped": "Only the first {{n}} services were read (the row limit per query); the list is incomplete.",
+      "servicesOther": "Also in the parameter (not in this list):",
+      "servicesNone": "No service matches.",
+      "accept": {
+        "title": "This account can change the server",
+        "body": "NetworkMonitor only reads (read-only WS-Management requests), but an account that can change the server is a risk if its password leaks. Without your acceptance the binding is created and collects nothing on this server until an administrator accepts the risk.",
+        "check": "I accept the risk: collect with this account anyway",
+        "blockedNote": "Not accepted: the binding is created blocked.",
+        "warnNote": "Not accepted: the binding collects (the protection is off) and the server keeps a warning mark.",
+        "changed": "The account's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
       }
+    },
+    "set": {
+      "volumes": "Volumes",
+      "services": "Services",
+      "nics": "Network adapters"
     }
   }
 }

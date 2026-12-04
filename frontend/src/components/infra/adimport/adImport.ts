@@ -24,6 +24,9 @@ export type AdForm = {
   deviceId: number | null;
   verifyTls: boolean;
   pin: string;
+  /** the DC's issuing CA (PEM), optional */
+  caPem: string;
+  /** empty = the domain root */
   baseDn: string;
   serverOsOnly: boolean;
   skipDisabled: boolean;
@@ -42,6 +45,7 @@ export const AD_FORM_DEFAULT: AdForm = {
   deviceId: null,
   verifyTls: true,
   pin: '',
+  caPem: '',
   baseDn: '',
   serverOsOnly: true,
   skipDisabled: true,
@@ -52,8 +56,11 @@ export const AD_FORM_DEFAULT: AdForm = {
 export const AD_STALE_DAYS_MAX = 36_500;
 export const AD_NAME_REGEX_MAX = 256;
 
-export type AdSourceError = 'dcHost' | 'port' | 'credential' | 'pinRequired' | 'pinFormat';
+export type AdSourceError =
+  'dcHost' | 'port' | 'credential' | 'pinRequired' | 'pinFormat' | 'caFormat';
 export type AdScopeError = 'baseDn' | 'staleDays' | 'nameRegex';
+export const AD_BASE_DN_MAX = 1024;
+export const AD_CA_MAX = 65_536;
 
 /** What blocks reading the directory (the source step). */
 export function adSourceErrors(f: AdForm): AdSourceError[] {
@@ -65,13 +72,16 @@ export function adSourceErrors(f: AdForm): AdSourceError[] {
   const pin = normalisePin(f.pin);
   if (pin && !PIN_RE.test(pin)) e.push('pinFormat');
   else if (!f.verifyTls && !pin) e.push('pinRequired');
+  const ca = f.caPem.trim();
+  if (ca && (!/-----BEGIN CERTIFICATE-----/.test(ca) || ca.length > AD_CA_MAX)) e.push('caFormat');
   return e;
 }
 
 /** What blocks the preview (the scope step). */
 export function adScopeErrors(f: AdForm): AdScopeError[] {
   const e: AdScopeError[] = [];
-  if (!f.baseDn.trim()) e.push('baseDn');
+  // optional: empty = the domain root (the server reads the RootDSE)
+  if (f.baseDn.trim().length > AD_BASE_DN_MAX) e.push('baseDn');
   if (f.staleOn) {
     const n = Number(f.staleDays.trim());
     if (!f.staleDays.trim() || !Number.isInteger(n) || n < 1 || n > AD_STALE_DAYS_MAX)
@@ -81,10 +91,21 @@ export function adScopeErrors(f: AdForm): AdScopeError[] {
   return e;
 }
 
-/** The connection part shared by the three calls (no filter). */
-export function adSource(f: AdForm, password: string | null): Omit<AdImportRequest, 'filter'> {
+/**
+ * The connection part shared by the three calls (no filter). `base_dn` only when typed / picked
+ * (omitted = the domain root); `ca_pem` only when pasted (omitted = the credential's CA, else the
+ * system store). `withBase: false` for the OU tree, which always starts at the domain root and
+ * goes down with `parent_dn`.
+ */
+export function adSource(
+  f: AdForm,
+  password: string | null,
+  withBase = true,
+): Omit<AdImportRequest, 'filter'> {
   const port = parsePort(f.port);
   const pin = normalisePin(f.pin);
+  const base = f.baseDn.trim();
+  const ca = f.caPem.trim();
   return {
     dc_host: f.dcHost.trim(),
     ...(typeof port === 'number' ? { port } : {}),
@@ -92,8 +113,9 @@ export function adSource(f: AdForm, password: string | null): Omit<AdImportReque
     credential:
       f.credKind === 'profile' ? { profile_id: f.profileId! } : { device_id: f.deviceId! },
     ...(password ? { password } : {}),
-    base_dn: f.baseDn.trim(),
+    ...(withBase && base ? { base_dn: base } : {}),
     verify_tls: f.verifyTls,
+    ...(ca ? { ca_pem: ca } : {}),
     pinned_sha256: pin || null,
   };
 }
@@ -162,9 +184,16 @@ export function adImportBody(
   };
 }
 
-/** `422 secret_required`: the credential's stored password may not go to this DC. */
+/**
+ * `422 secret_required` naming `["body","password"]` (api.md § [infra-S3], 8ea4947): the credential's
+ * stored password may not go to this DC. Another location is not this field: not asked for.
+ */
 export function adSecretRequired(e: unknown): boolean {
-  return isApiError(e) && e.code === 'secret_required';
+  if (!isApiError(e) || e.code !== 'secret_required') return false;
+  return ((e.details ?? []) as { loc?: unknown }[]).some(
+    (d) =>
+      Array.isArray(d.loc) && d.loc.length === 2 && d.loc[0] === 'body' && d.loc[1] === 'password',
+  );
 }
 
 /** `details[0]` of a `502 ldap_error`, else null. */

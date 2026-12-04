@@ -5,7 +5,11 @@
 //    or pin; the password only when the server asks for it (`422 secret_required`: the stored one
 //    goes only to a DC that is a device using that credential). Typed for this wizard only: held in
 //    memory while it is open, cleared when the DC or the credential changes, never stored or shown.
-// 2. Scope — the OU (read one level at a time from the OU tree, or typed) and the filter terms.
+// 2. Scope — the OU (read one level at a time from the OU tree, or typed; empty = the domain root the
+//    server reads from the RootDSE, shown as `root_dn`) and the filter terms.
+// TLS (8ea4947): the system store, an optional DC CA (else the credential's own CA), or a pin with
+//    the check off (no unverified mode); a `tls` failure offers the pin of the DC's certificate.
+//    The password is asked only when `secret_required` names ["body","password"].
 // 3. Preview — nothing stored: each computer with its match and the proposed action, changeable per
 //    row (an ambiguous match is never linked; an existing device is not offered again); a capped
 //    result says so and names the setting to raise (`infra_ad_import_max`), never cut silently.
@@ -37,7 +41,20 @@ import { l10n } from '../../dash/widgetUtil';
 import { GroupSelect } from '../../EntityForms';
 import { ToggleChip } from '../../kit';
 import { StatusGlyph } from '../../Status';
-import { Button, Checkbox, cx, ErrorBox, Field, Input, Modal, Notice, Select } from '../../ui';
+import {
+  Button,
+  Checkbox,
+  cx,
+  ErrorBox,
+  Field,
+  Input,
+  Modal,
+  Notice,
+  Select,
+  Textarea,
+} from '../../ui';
+import { PinOffer } from '../credentials/HttpApiTestDialog';
+import { normalisePin } from '../credentials/httpApiForm';
 import { useWinrmProfiles } from '../credentials/profiles';
 import { limitAnchor } from '../settings/InfraLimits';
 import {
@@ -60,21 +77,49 @@ const STEPS: Step[] = ['source', 'scope', 'preview', 'import'];
 const BIND_AUTHS = ['kerberos', 'ntlm', 'basic'];
 
 /** A failed directory call: the server's reason in the viewer's language, else the error box. */
-function LdapError({ error }: { error: unknown }) {
+/**
+ * A failed directory call: the step (connect / tls / rootdse / bind / search) and the server's reason
+ * in the viewer's language, else the error box. A certificate check failure (`tls`) with the DC's
+ * fingerprint offers the pin (it sets the pin and turns the check off: no unverified mode) and the
+ * hint to use the DC's FQDN.
+ */
+function LdapError({
+  error,
+  pinned,
+  onPin,
+}: {
+  error: unknown;
+  /** the form's current pin (normalised) */
+  pinned: string;
+  onPin: (sha: string) => void;
+}) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   if (!error || adSecretRequired(error)) return null;
   const f = adLdapFailureOf(error);
   const text = f?.message_l10n ? serverText('', f.message_l10n, i18n.language) : '';
-  if (f && (text || f.step))
+  if (f && (text || f.step)) {
+    const sha = f.step === 'tls' ? (f.certificate_sha256 ?? null) : null;
     return (
-      <Notice tone="warning" className="text-[13px]">
-        <span data-testid="ad-ldap-error" data-step={f.step ?? ''} data-reason={f.reason ?? ''}>
-          {f.step && <strong>{ti(`s3.ad.ldapStep.${f.step}`, { defaultValue: f.step })}: </strong>}
-          {text || ti('s3.ad.ldapFailed')}
-        </span>
-      </Notice>
+      <div className="grid gap-2">
+        <Notice tone="warning" className="text-[13px]">
+          <span data-testid="ad-ldap-error" data-step={f.step ?? ''} data-reason={f.reason ?? ''}>
+            {f.step && (
+              <strong>{ti(`s3.ad.ldapStep.${f.step}`, { defaultValue: f.step })}: </strong>
+            )}
+            {text || ti('s3.ad.ldapFailed')}
+            {f.step === 'tls' && <> {ti('s3.ad.tlsHint')}</>}
+          </span>
+        </Notice>
+        {sha && <PinOffer sha={sha} pinned={pinned === sha} onPin={onPin} testIdPrefix="ad" />}
+        {sha && pinned === sha && (
+          <span className="text-xs text-ink-muted" data-testid="ad-pinned-retry">
+            {ti('s3.ad.pinnedRetry')}
+          </span>
+        )}
+      </div>
     );
+  }
   return <ErrorBox error={error} />;
 }
 
@@ -362,6 +407,8 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
   const [needPassword, setNeedPassword] = useState(false);
   const [password, setPassword] = useState('');
   const [tree, setTree] = useState<Record<string, AdOu[]>>({});
+  // the domain root as the server resolved it (RootDSE), from the OU tree or the preview
+  const [rootDn, setRootDn] = useState<string | null>(null);
   const [openOus, setOpenOus] = useState<Set<string>>(new Set());
   const [ouLoading, setOuLoading] = useState<string | null>(null);
   const [ouError, setOuError] = useState<unknown>(null);
@@ -375,6 +422,13 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
   const usable = (profiles.data?.items ?? []).filter((p) =>
     BIND_AUTHS.includes(p.credentials?.auth ?? ''),
   );
+  const chosenHasCa =
+    f.credKind === 'profile' &&
+    !!usable.find((p) => p.id === f.profileId)?.credentials?.ca_pem &&
+    !f.caPem.trim();
+  const pinNow = normalisePin(f.pin);
+  // the pin offer of a tls failure: pin this certificate and turn the check off (only with a pin)
+  const pinIt = (sha: string) => setF((v) => ({ ...v, pin: sha, verifyTls: false }));
   const tpl = useQuery({
     queryKey: ['infra', 'templates'],
     queryFn: infraApi.templates,
@@ -387,6 +441,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
     setPassword('');
     setNeedPassword(false);
     setTree({});
+    setRootDn(null);
     setOpenOus(new Set());
     setOuError(null);
     setPreview(null);
@@ -409,10 +464,11 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
     setOuError(null);
     try {
       const r = await adImportApi.ouTree({
-        ...adSource(f, pw),
+        ...adSource(f, pw, false),
         ...(parent ? { parent_dn: parent } : {}),
       });
       setTree((x) => ({ ...x, [parent ?? '']: r.items }));
+      if (!parent && r.root_dn) setRootDn(r.root_dn);
       if (parent) setOpenOus((o) => new Set(o).add(parent));
     } catch (e) {
       onSecret(e);
@@ -436,6 +492,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
     mutationFn: (body: AdImportRequest) => adImportApi.preview(body),
     onSuccess: (r) => {
       setPreview(r);
+      if (r.root_dn && !f.baseDn.trim()) setRootDn(r.root_dn);
       setChoices({});
       setStep('preview');
     },
@@ -694,6 +751,36 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
                     />
                   </Field>
                 )}
+                <Field
+                  label={ti('s3.ad.caPem')}
+                  hint={
+                    srcErrs.includes('caFormat') ? (
+                      <span className="text-status-down">{ti('s3.cred.err.caFormat')}</span>
+                    ) : (
+                      <>
+                        {ti('s3.ad.caHint')}
+                        {chosenHasCa && (
+                          <span className="block" data-testid="ad-ca-inherited">
+                            {ti('s3.ad.caInherited')}
+                          </span>
+                        )}
+                      </>
+                    )
+                  }
+                >
+                  <Textarea
+                    rows={3}
+                    value={f.caPem}
+                    onChange={(e) => edit({ caPem: e.target.value })}
+                    dir="ltr"
+                    spellCheck={false}
+                    maxLength={65536}
+                    placeholder="-----BEGIN CERTIFICATE-----"
+                    className="font-mono text-[12px]"
+                    aria-invalid={srcErrs.includes('caFormat')}
+                    data-testid="ad-ca"
+                  />
+                </Field>
               </div>
             </div>
             {passwordBlock}
@@ -703,13 +790,25 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
         {step === 'scope' && (
           <Section title={ti('s3.ad.step.scope')}>
             {passwordBlock}
-            <Field label={ti('s3.ad.baseDn')} hint={ti('s3.ad.baseDnHint')} required>
+            <Field
+              label={ti('s3.ad.baseDn')}
+              hint={
+                <>
+                  {ti('s3.ad.baseDnHint')}
+                  {rootDn && (
+                    <span className="block" data-testid="ad-root-dn">
+                      {ti('s3.ad.rootDn')} <bdi dir="ltr">{rootDn}</bdi>
+                    </span>
+                  )}
+                </>
+              }
+            >
               <Input
                 value={f.baseDn}
                 onChange={(e) => edit({ baseDn: e.target.value })}
                 dir="ltr"
                 maxLength={1024}
-                placeholder="OU=Servers,DC=example,DC=test"
+                placeholder={rootDn ?? 'OU=Servers,DC=example,DC=test'}
                 className="font-mono text-[12.5px]"
                 data-testid="ad-base-dn"
               />
@@ -728,7 +827,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
                   {ti('s3.ad.ouRead')}
                 </Button>
               </div>
-              <LdapError error={ouError} />
+              <LdapError error={ouError} pinned={pinNow} onPin={pinIt} />
               {tree[''] && (
                 <ul
                   className="m-0 max-h-56 list-none overflow-auto rounded-lg border border-line p-1.5 text-[13px]"
@@ -804,13 +903,21 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
                 />
               </Field>
             </div>
-            <LdapError error={runPreview.error} />
+            <LdapError error={runPreview.error} pinned={pinNow} onPin={pinIt} />
           </Section>
         )}
 
         {step === 'preview' && preview && (
           <Section title={ti('s3.ad.step.preview')}>
             <p className="m-0 text-xs text-ink-muted">{ti('s3.ad.previewHint')}</p>
+            {preview.root_dn && (
+              <p className="m-0 text-[13px]" data-testid="ad-preview-base">
+                {ti('s3.ad.searchedUnder')}{' '}
+                <bdi dir="ltr" className="font-mono text-[12.5px]">
+                  {f.baseDn.trim() || preview.root_dn}
+                </bdi>
+              </p>
+            )}
             <PreviewTable
               p={preview}
               choices={choices}
@@ -860,7 +967,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
             <p className="m-0 text-[13px]" data-testid="ad-import-summary">
               {ti('s3.ad.importSummary', { n: formatNumber(importable, 0) })}
             </p>
-            <LdapError error={runImport.error} />
+            <LdapError error={runImport.error} pinned={pinNow} onPin={pinIt} />
           </Section>
         )}
 
