@@ -170,8 +170,9 @@ export const S6_LIMITS: Limit[] = [
   { key: 'infra_exchange_poison_warning', def: 0, min: 0, max: 1_000_000, since: 'S6' },
   { key: 'infra_exchange_cert_warning_days', def: 60, min: 1, max: 3650, unit: 'd', since: 'S6' },
   { key: 'infra_exchange_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S6' },
-  // f6edc6b: newly bound servers whose first version check and collection run at the same time
-  { key: 'infra_first_run_concurrency', def: 4, min: 1, max: 64, since: 'S6' },
+  // f6edc6b: newly bound servers whose first version check and collection run at the same time;
+  // shown with any area whose flows create first runs (FIRST_RUN_KEY in limitShown)
+  { key: 'infra_first_run_concurrency', def: 4, min: 1, max: 1024, since: 'S6' },
 ];
 
 /**
@@ -220,12 +221,20 @@ export function limitsOf(auto: Automatic | null): Limit[] {
  * the Windows line reuses); their defaults are protective, so nothing needs setting before the
  * toggle is turned on.
  */
+/** The cap of new bindings' first runs (f6edc6b), shown with any area that creates bindings. */
+export const FIRST_RUN_KEY = 'infra_first_run_concurrency';
+
 export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
   if (l.since && !(l.key in s)) return false;
   const virt = s.feature_infra_virtualization_enabled === true;
   const storage = s.feature_infra_storage_enabled === true;
   const servers = s.feature_infra_servers_enabled === true;
   const shared = servers && SERVERS_SHARED_KEYS.has(l.key);
+  // the first-run cap applies to every flow that creates bindings: the S3 AD import and S4 cluster
+  // nodes confirm (servers), the host / VM promote (virtualization), the S6 / S7 member confirms
+  // (applications); storage creates none
+  if (l.key === FIRST_RUN_KEY)
+    return virt || servers || s.feature_infra_applications_enabled === true;
   if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key)) || shared;
   if (l.since === 'S2') return storage || shared;
   if (l.since === 'S3') return servers;

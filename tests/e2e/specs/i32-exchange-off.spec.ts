@@ -36,10 +36,12 @@ const S6_LIMITS = [
   'infra_exchange_poison_warning',
   'infra_exchange_cert_warning_days',
   'infra_exchange_cert_down_days',
-  'infra_first_run_concurrency',
   'infra_exchange_db_not_preferred_status',
   'infra_exchange_maintenance_status',
 ];
+// f6edc6b: the first-run cap of new bindings is not Exchange-only — it shows with any area whose flows create
+// bindings (servers / virtualization / applications), so it is absent with every area OFF and present with servers ON
+const FIRST_RUN = '[data-limit="infra_first_run_concurrency"]';
 const TEMPLATES = ['exchange_server', 'exchange_endpoints', 'exchange_org'];
 // the shipped Exchange templates' names (templates/library/*/exchange_*.yaml), both languages
 const EXCHANGE_TEMPLATES = /Exchange server|Exchange endpoints|Exchange organisation|שרת Exchange|נקודות קצה של Exchange|ארגון Exchange/;
@@ -225,6 +227,9 @@ for (const [lang, width] of COMBOS) {
   test(`UI: no S6 entry point anywhere, the cmdlets switch needs Applications — ${lang}, ${width} px`, async ({ browser }) => {
     const { page, s6, errors } = await open(browser, lang, width);
     await noExchangeAnywhere(page, lang);
+    await page.goto('/settings?tab=features');
+    await expect(page.getByTestId('infra-features')).toBeVisible();
+    await expect(page.locator(FIRST_RUN), 'every area OFF: no first-run row').toHaveCount(0);
     expect(s6, 'no Exchange request from any page while OFF').toEqual([]);
     expect(errors).toEqual([]);
     await page.context().close();
@@ -240,6 +245,10 @@ for (const [lang, width] of [['en', 390], ['he', 1280]] as const) {
       await expect(page.getByTestId('infra-protections')).toBeVisible();
       await expect(page.locator('[data-protection="infra_winrm_block_excess_privileges"]')).toHaveCount(1);
       await noExchangeAnywhere(page, lang);
+      // the first-run cap covers the AD import / cluster nodes confirm too: shown with servers ON
+      await page.goto('/settings?tab=features');
+      await expect(page.locator(FIRST_RUN)).toHaveCount(1);
+      await expect(page.locator(FIRST_RUN)).toContainText(tr('infra.limits.name.infra_first_run_concurrency', {}, lang));
       expect(s6).toEqual([]);
       expect(errors).toEqual([]);
       await page.context().close();

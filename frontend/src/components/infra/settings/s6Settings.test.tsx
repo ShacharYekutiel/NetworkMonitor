@@ -10,7 +10,7 @@ import type { Settings } from '../../../api/types';
 import { mockFetch } from '../../../test/v13';
 import { DashWrap, dashRoutes, stubViewport } from '../../../test/dash';
 import { InfraFeatureSection } from './InfraFeatureSection';
-import { limitErrors, S6_LIMITS } from './InfraLimits';
+import { FIRST_RUN_KEY, limitErrors, limitShown, S6_LIMITS } from './InfraLimits';
 
 function setup(lang: 'en' | 'he' = 'en') {
   return mockFetch(
@@ -71,7 +71,8 @@ describe('[infra-S6] S6-F4 settings rows', () => {
     setup();
     show({ feature_infra_servers_enabled: true, ...S6_KEYS });
     expect(document.querySelector('[data-protection="infra_exchange_psrp_https_only"]')).toBeNull();
-    for (const l of S6_LIMITS) expect(limitRow(l.key)).toBeNull();
+    // (the first-run cap is not Exchange-only: shown with servers ON, see its own block)
+    for (const l of S6_LIMITS) if (l.key !== FIRST_RUN_KEY) expect(limitRow(l.key)).toBeNull();
     expect(screen.queryByTestId('exchange-settings')).toBeNull();
   });
 
@@ -102,7 +103,7 @@ describe('[infra-S6] S6-F4 settings rows', () => {
       ['infra_exchange_poison_warning', '0–1,000,000', 'default 0'],
       ['infra_exchange_cert_warning_days', '1–3,650', 'default 60'],
       ['infra_exchange_cert_down_days', '0–3,650', 'default 14'],
-      ['infra_first_run_concurrency', '1–64', 'default 4'],
+      ['infra_first_run_concurrency', '1–1,024', 'default 4'],
     ];
     for (const [k, range, def] of want) {
       const r = limitRow(k)!;
@@ -189,7 +190,7 @@ describe('[infra-S6] f6edc6b infra_first_run_concurrency', () => {
   const KEY = 'infra_first_run_concurrency';
   const withoutKey = Object.fromEntries(Object.entries(ON).filter(([k]) => k !== KEY));
 
-  it('en: label, reason with "the others wait", range 1–64 and default 4', () => {
+  it('en: label, reason with "the others wait", range 1–1,024 and default 4', () => {
     setup();
     show(ON);
     const r = limitRow(KEY)!;
@@ -197,27 +198,48 @@ describe('[infra-S6] f6edc6b infra_first_run_concurrency', () => {
     expect(r).toHaveTextContent(
       'How many newly bound servers get their first version check and collection at the same time; the others wait.',
     );
-    expect(r).toHaveTextContent('1–64');
+    expect(r).toHaveTextContent('1–1,024');
     expect(r).toHaveTextContent('default 4');
     expect(field(KEY)).toHaveValue(4);
   });
 
-  it('an older server without the key: no row; another area only (applications OFF): no row', () => {
+  it('an older server without the key: no row', () => {
     setup();
-    const { unmount } = show(withoutKey);
+    show(withoutKey);
     expect(limitRow(KEY)).toBeNull();
+  });
+
+  it('shown with ANY area whose flows create bindings: servers, virtualization, applications', () => {
+    setup();
+    const { unmount } = show({ feature_infra_servers_enabled: true, ...S6_KEYS });
+    expect(limitRow(KEY)).toHaveTextContent('First runs at a time');
+    // the Exchange rows stay hidden with applications OFF
+    expect(limitRow('infra_exchange_queue_warning')).toBeNull();
     unmount();
-    show({ feature_infra_servers_enabled: true, ...S6_KEYS });
+    const row = S6_LIMITS.find((l) => l.key === KEY)!;
+    for (const area of ['virtualization', 'servers', 'applications'])
+      expect(limitShown(row, { [`feature_infra_${area}_enabled`]: true, ...S6_KEYS }), area).toBe(true);
+  });
+
+  it('hidden with every area OFF (storage alone creates no bindings)', () => {
+    const row = S6_LIMITS.find((l) => l.key === KEY)!;
+    expect(limitShown(row, { ...S6_KEYS })).toBe(false);
+    expect(limitShown(row, { feature_infra_storage_enabled: true, ...S6_KEYS })).toBe(false);
+    setup();
+    show({ ...S6_KEYS });
     expect(limitRow(KEY)).toBeNull();
   });
 
   it('out of range refused in the form; a valid value is sent alone', async () => {
     const calls = setup();
     show(ON);
-    fireEvent.change(field(KEY), { target: { value: '65' } });
+    fireEvent.change(field(KEY), { target: { value: '1025' } });
     expect(within(limitRow(KEY)!).getByTestId('limit-error')).toBeInTheDocument();
     expect(screen.getByTestId('limits-save')).toBeDisabled();
+    fireEvent.change(field(KEY), { target: { value: '1024' } });
+    expect(within(limitRow(KEY)!).queryByTestId('limit-error')).toBeNull();
     fireEvent.change(field(KEY), { target: { value: '0' } });
+    expect(within(limitRow(KEY)!).getByTestId('limit-error')).toBeInTheDocument();
     expect(screen.getByTestId('limits-save')).toBeDisabled();
     fireEvent.change(field(KEY), { target: { value: '8' } });
     fireEvent.click(screen.getByTestId('limits-save'));
