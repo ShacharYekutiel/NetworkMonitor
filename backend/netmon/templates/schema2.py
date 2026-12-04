@@ -852,8 +852,11 @@ def _events(
 
 
 # ------------------------------------------------------------------ [infra-S3] {item: field}
-_ITEM_TEXT_RE = re.compile(r"\{\s*item\s*:\s*([A-Za-z0-9_]*)\s*\}")
-_ITEM_PARAM_TEXT_RE = re.compile(r"\{\s*param\s*:\s*" + ITEM_PARAM_PREFIX + r"([A-Za-z0-9_]*)\s*\}")
+# Unambiguous (CodeQL polynomial-regex): the field is non-empty, so the whitespace runs on either
+# side of it never compete; an empty field is the separate `_ITEM_EMPTY_RE` (one `\s*` run).
+_ITEM_TEXT_RE = re.compile(r"\{\s*item\s*:\s*([A-Za-z0-9_]+)\s*\}")
+_ITEM_EMPTY_RE = re.compile(r"\{\s*item\s*:\s*\}")
+_ITEM_PARAM_TEXT_RE = re.compile(r"\{\s*param\s*:\s*" + ITEM_PARAM_PREFIX + r"([A-Za-z0-9_]+)\s*\}")
 _ITEM_NAME_RE = re.compile(r"\{item\.([A-Za-z0-9_]+)\}")
 TYPE_WORDS = {
     "string": "a string", "integer": "an integer", "number": "a number", "boolean": "a boolean",
@@ -882,6 +885,8 @@ def _items_to_params(obj: Any, fields: Mapping[str, Any] | None, path: str, used
         return {k: _items_to_params(v, fields, join(path, str(k)), used) for k, v in obj.items()}
     if isinstance(obj, list):
         return [_items_to_params(v, fields, join(path, i), used) for i, v in enumerate(obj)]
+    if isinstance(obj, str) and _ITEM_EMPTY_RE.search(obj):
+        _items_to_params({"item": ""}, fields, path, used)  # the same message as {item: ""}
     if isinstance(obj, str) and _ITEM_TEXT_RE.search(obj):
         for m in _ITEM_TEXT_RE.finditer(obj):
             _items_to_params({"item": m.group(1)}, fields, path, used)
