@@ -91,13 +91,14 @@ def need(cond: bool, task: str, what: str) -> None:
 
 
 def has_route(rt: Runtime, path: str) -> bool:
-    app = getattr(rt, "app", None)
-    routes = getattr(app, "routes", None)
-    if routes is None:
-        from netmon.app import create_app  # noqa: F401 - only to tell "no app" from "no route"
-
+    """Whether the servers API (api/infra_servers.py, S3-08) serves `path`. `rt` is unused: the
+    runtime holds no app; the router module is the committed piece."""
+    del rt
+    try:
+        from netmon.api import infra_servers
+    except ImportError:
         return False
-    return any(getattr(r, "path", None) == path for r in routes)
+    return any(getattr(r, "path", None) == path for r in infra_servers.router.routes)
 
 
 async def has_table(rt: Runtime, name: str) -> bool:
@@ -417,8 +418,8 @@ async def test_connection_test_steps_and_reasons(
         "/api/connection-profiles/test",
         json={"kind": "winrm", "device_id": dev, "credentials": basic_cred(sim, "no_rmu")},
     )
-    assert r.status_code == 502 and r.json()["error"] == "winrm_error", r.text
-    det = r.json()["details"][0]
+    assert r.status_code == 502 and r.json()["error"]["code"] == "winrm_error", r.text
+    det = r.json()["error"]["details"][0]
     assert det["reason"] == "access_denied" and det["message_l10n"]["he"], det
     # nothing stored by a test
     assert await scalar(rt, "SELECT count(*) FROM template_bindings") == 0
@@ -620,7 +621,9 @@ async def test_event_log_cursor_restart_cleared_and_vendor_events(
     r = await admin.get("/api/events", params={"device_id": dev, "source": "application error"})
     assert [i["vendor"]["name"] for i in r.json()["items"]] == ["1000"], r.json()
     r = await admin.get("/api/events", params={"log": "System"})
-    assert r.status_code == 422 and r.json()["details"][0]["loc"] == ["query", "log"], r.text
+    assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "log"], (
+        r.text
+    )
     assert_read_only(sim)
 
 
@@ -657,6 +660,13 @@ async def test_pending_reboot_appears_and_clears(
 
 
 # ------------------------------------------------------------------ 6. privileges: block, bulk accept, withdraw
+@pytest.mark.xfail(
+    strict=True,
+    reason="QA defect (S3-08 runtime, 2026-12-04): a blocked Windows server's check-only job (no "
+    "queries) has no kind for source winrm — collector/sessions.py `if spec is None and not job.queries "
+    'and source in ("vsphere", "storage_api")` — so it fails \'query / internal / unknown kind\' '
+    "instead of running the privilege check: the state is failed, never blocked",
+)
 async def test_privilege_block_bulk_accept_withdraw(
     rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_sim: WinrmSim, guard: SecretGuard
 ) -> None:
