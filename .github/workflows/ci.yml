@@ -968,10 +968,13 @@ jobs:
       # Every skip needs a reason that holds in CI (network lead). This job provides vcsim (where a
       # spec needs it) and the MIT KDC, so a skip for either fails the shard, as the vsphere-sim
       # job fails on a vcsim-marked backend test skipped for a missing simulator; local runs
-      # without them still skip with the reason. Every other skip is listed with its reason in the
-      # job summary. Tests that "did not run" after a failure carry no skip reason and are not
-      # listed (the failure already fails the shard).
-      - name: Skip reasons hold in CI (vcsim, KDC)
+      # without them still skip with the reason. On this branch the backend has every infra
+      # feature and every S2 / S3 endpoint, so the specs' "backend does not register" / "backend
+      # not complete" / "pending S3-NN" skips (i14-i39, i19-i25; texts from the specs and from
+      # lib/ontapMock.ts / lib/winrmSim.ts) mean a regression and fail the shard too. Every other
+      # skip is listed with its reason in the job summary. Tests that "did not run" after a
+      # failure carry no skip reason and are not listed (the failure already fails the shard).
+      - name: Skip reasons hold in CI (vcsim, KDC, backend features)
         if: always()
         env:
           RESULTS: ${{ runner.temp }}/e2e-infra-results.json
@@ -982,34 +985,43 @@ jobs:
           if not os.path.exists(path):
               sys.exit("::error::no Playwright JSON results (the run did not get that far)")
           data = json.load(open(path, encoding="utf-8"))
-          skips = collections.Counter()
+          skips = collections.defaultdict(list)  # (spec file, reason) -> test titles
 
           def walk(suite):
               for spec in suite.get("specs", []):
                   for t in spec.get("tests", []):
                       notes = [a for a in t.get("annotations", []) if a.get("type") in ("skip", "fixme")]
                       if t.get("status") == "skipped" and notes:
-                          skips[(spec["file"], notes[0].get("description") or "(no reason)")] += 1
+                          project = t.get("projectName") or ""
+                          title = spec["title"] + (f" [{project}]" if project else "")
+                          skips[(spec["file"], notes[0].get("description") or "(no reason)")].append(title)
               for child in suite.get("suites", []):
                   walk(child)
 
           for s in data.get("suites", []):
               walk(s)
-          unreal = re.compile(r"vcsim|fetch\.sh|VCSIM_BIN|no KDC|krb5kdc", re.I)
+          # reasons that never hold in this job: (name, pattern over the spec's skip text)
+          unreal = [
+              ("vcsim missing", re.compile(r"vcsim binary not found|tests/sim/vcsim/fetch\.sh|VCSIM_BIN")),
+              ("KDC missing", re.compile(r"^no KDC \(krb5kdc not installed\)")),
+              ("infra feature not registered", re.compile(r"^the backend does not register infra_\w+$")),
+              ("S2 / S3 backend incomplete", re.compile(r"^S[23] backend not complete: ")),
+              ("S3 step pending", re.compile(r"^pending S3-\d+\b")),
+          ]
           rows = ["### Skipped tests and their reasons", "", "| spec | tests | reason | holds in CI |", "|---|---:|---|---|"]
           bad = []
-          for (spec, why), n in sorted(skips.items()):
-              ok = not unreal.search(why)
-              rows.append(f"| `{spec}` | {n} | {why.replace('|', '/')} | {'yes' if ok else '**no**'} |")
-              if not ok:
-                  bad.append(f"{spec} ({n}): {why}")
+          for (spec, why), titles in sorted(skips.items()):
+              hit = next((name for name, rx in unreal if rx.search(why)), None)
+              rows.append(f"| `{spec}` | {len(titles)} | {why.replace('|', '/')} | {'yes' if hit is None else f'**no** ({hit})'} |")
+              if hit is not None:
+                  bad += [f"[{hit}] {spec} › {title}: {why}" for title in titles]
           if not skips:
               rows.append("| (none) | | | |")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write("\n".join(rows) + "\n")
           print("\n".join(rows))
           if bad:
-              print("::error::tests skipped for a prerequisite this job provides:\n" + "\n".join(bad))
+              print("::error::tests skipped for a reason that does not hold in CI:\n" + "\n".join(bad))
               sys.exit(1)
           EOF
 
