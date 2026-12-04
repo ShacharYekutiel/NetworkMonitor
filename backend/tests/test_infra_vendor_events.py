@@ -179,7 +179,11 @@ async def test_cap_summary_and_no_duplicates(rt: Any, storage: httpx.AsyncClient
     # redaction through the writer
     await storage.put("/api/settings", json={"infra_vendor_events_max_per_poll": 100})
     await _feed(rt, ids, [_row(400, msg="auth failed password=xyz token=abc123")], "c3")
-    last = (await _vendor(rt, ids["device"]))[-1]["message"]
+    # found by its name, not as the last by time: the row keeps its own (past) vendor time, older
+    # than the c2 summary stored at the collection time (the wall clock passed the fixed row times)
+    got = await _vendor(rt, ids["device"])
+    assert len(got) == 103
+    last = next(g["message"] for g in got if "disk.fail.400" in g["message"])
     assert "xyz" not in last and "abc123" not in last and last.startswith("EMS warning")
 
 
