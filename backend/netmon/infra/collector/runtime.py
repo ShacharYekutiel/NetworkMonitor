@@ -143,6 +143,19 @@ def _settings() -> dict[str, SettingDef]:
 SETTINGS: dict[str, SettingDef] = _settings()
 # [infra-S1] settings `infra_<key>` passed to the vSphere collector as ExecCtx fields
 PRIVILEGE_CHECK_DEADLINE_S = 120.0  # [infra-S1] S1-09 login + check + logout
+# [infra-S2] / [infra-S3] ExecCtx field -> its setting (the vendor REST and WinRM limits and the
+# WinRM protections), read with the other collector settings
+SOURCE_CTX_KEYS = {
+    "rest_page_size": "infra_rest_page_size",
+    "rest_server_timeout_s": "infra_rest_server_timeout_s",
+    "rest_cursor_lookback_s": "infra_rest_cursor_lookback_s",
+    "winrm_max_envelope_bytes": "infra_winrm_max_envelope_bytes",
+    "winrm_max_elements": "infra_winrm_max_elements",
+    "eventlog_lookback_s": "infra_eventlog_lookback_s",
+    "winrm_https_only": "infra_winrm_https_only",
+    "winrm_ntlm_allowed": "infra_ntlm_allowed",
+}
+
 VSPHERE_CTX_KEYS = (
     "vsphere_update_interval_s",
     "vsphere_resync_interval_s",
@@ -374,6 +387,7 @@ class InfraCollector:
         self.report_load = clock is time.monotonic
         self.settings: dict[str, Any] = {k: d.default(rt) for k, d in SETTINGS.items()}
         self.vsphere_ctx: dict[str, Any] = {}  # [infra-S1] ExecCtx vSphere limits (settings)
+        self.source_ctx: dict[str, Any] = {}  # [infra-S2] / [infra-S3] REST and WinRM fields
         self.pool = SessionPool(int(self.settings["infra_sessions_per_target"]))
         self.cache = ResultCache(clock)
         self.flight = SingleFlight()
@@ -455,6 +469,7 @@ class InfraCollector:
             self._sem = asyncio.Semaphore(int(new["infra_collect_concurrency"]))
         self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
         await self._vsphere_threads()
+        await self._source_ctx()  # [infra-S2] / [infra-S3]
         # a new queue size needs an empty queue: until then the old size stays and the change
         # is applied at a later reload (every RELOAD_S)
         if (
@@ -486,6 +501,30 @@ class InfraCollector:
         THREADS.resize(n)
         self.vsphere_ctx = {k: v for k, v in vs.items() if v is not None}
 
+    async def _source_ctx(self) -> None:
+        """[infra-S2] / [infra-S3] The vendor REST and WinRM limits and protections for
+        `ExecCtx` (`SOURCE_CTX_KEYS`), and the WinRM auth thread count
+        (`infra_collect_threads_winrm`, automatic when unset). A failed read keeps the values in
+        force."""
+        from netmon.services import settings as settings_svc
+
+        try:
+            async with self.rt.sessionmaker() as session:
+                vals = {
+                    f: await settings_svc.get(session, key) for f, key in SOURCE_CTX_KEYS.items()
+                }
+                threads = await settings_svc.get(session, "infra_collect_threads_winrm")
+        except Exception:  # noqa: BLE001 - the previous values stay in force
+            log.warning("Cannot read the REST / WinRM collector settings; the previous ones stay")
+            return
+        self.source_ctx = {f: v for f, v in vals.items() if v is not None}
+        try:
+            from netmon.infra.winrm import auth as winrm_auth
+
+            winrm_auth.set_threads(int(threads))
+        except ImportError:  # the WinRM collector is not in this installation
+            pass
+
     async def settings_changed(self) -> None:
         """IT-X6: `PUT /api/settings` changed an infra setting: apply it now (no restart)."""
         try:
@@ -499,6 +538,7 @@ class InfraCollector:
             query_max_rows=int(self.settings["infra_query_max_rows"]),
             load_harness=synthetic.harness_enabled(),
             **self.vsphere_ctx,
+            **self.source_ctx,
         )
 
     # ---------------------------------------------------------------- lifecycle

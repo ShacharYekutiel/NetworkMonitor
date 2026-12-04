@@ -310,6 +310,8 @@ async def _run_test(
 ) -> dict[str, Any]:
     """`stored`: the profile's stored data (`profile_id` set) or, for unsaved values, the
     pending form (SNMP plaintext, `profile_id` None). `entity_id`: the audited profile."""
+    if kind == "winrm":  # [infra-S3] the winrm connection test is S3-04's; never the SSH test
+        raise ApiError(422, "not_implemented", "The winrm connection test is not available yet")
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
@@ -552,7 +554,9 @@ def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
     entered in the request's `credentials` (a value or "" counts as entered, as 1.8.1)."""
     from netmon.infra import credentials as cr
 
-    fields = cr.HTTP_API_FIELDS if p.kind == cr.HTTP_API else ("password",)
+    fields = {cr.HTTP_API: cr.HTTP_API_FIELDS, cr.WINRM: cr.WINRM_FIELDS}.get(  # [infra-S3]
+        p.kind, ("password",)
+    )
     entered = {k for k, v in (given if isinstance(given, dict) else {}).items() if v is not None}
     plain = cr.open_data(p.data, cr.profile_owner(p.id))[0] if p.data else {}
     return [f for f in fields if plain.get(f) and f not in entered]

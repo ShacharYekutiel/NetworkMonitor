@@ -73,6 +73,7 @@ ADAPTIVE: dict[str, Any] = {
     "infra_write_batch_max": lambda: 500 if _DB_MODE["timescale"] else 250,
     # [infra-S1] threads that run the synchronous pyVmomi calls
     "infra_collect_threads_vsphere": lambda: min(8, max(2, _cpus())),
+    "infra_collect_threads_winrm": lambda: min(8, max(2, _cpus())),  # [infra-S3]
 }
 ADAPTIVE_KEYS = frozenset(ADAPTIVE)
 
@@ -164,6 +165,43 @@ VSPHERE_REASONS: dict[str, str] = {
     "narrows the list, a long list would only slow the screen",
     "infra_maintenance_follow_horizon_s": "a host-maintenance window ends on its own this long "
     "after NetworkMonitor last heard from vCenter",
+}
+# [infra-S3] data-model § [infra-S3] Settings keys (append-only): protections -> default ...
+SERVERS_FLAGS: dict[str, bool] = {
+    "infra_winrm_https_only": True,  # protection, ON
+    "infra_ntlm_allowed": False,  # protection: NTLM refused while OFF
+    "infra_winrm_block_excess_privileges": True,  # protection, ON (S1 decision 4 on Windows)
+}
+# ... and limits -> (default, minimum, maximum); `infra_collect_threads_winrm` is automatic
+SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_collect_threads_winrm": (min(8, max(2, _cpus())), 1, 64),
+    "infra_winrm_max_envelope_bytes": (512_000, 153_600, 8_388_608),
+    "infra_winrm_max_elements": (100, 1, 10_000),
+    "infra_winrm_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_eventlog_lookback_s": (900, 60, 86_400),
+    "infra_ad_import_page_size": (500, 50, 5000),
+    "infra_ad_import_max": (5000, 100, 1_000_000),
+}
+SERVERS_REASONS: dict[str, str] = {
+    "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
+    "message encryption, never Basic or certificate over HTTP (protection, ON)",
+    "infra_ntlm_allowed": "NTLM is weaker than Kerberos; ON allows auth ntlm (protection, OFF)",
+    "infra_winrm_block_excess_privileges": "a Windows account that can change the server "
+    "collects nothing there until an admin accepts the risk; OFF = warning only (protection, ON)",
+    "infra_collect_threads_winrm": "threads for the synchronous Kerberos / GSSAPI calls; "
+    "automatic: CPUs, 2 to 8",
+    "infra_winrm_max_envelope_bytes": "largest WS-Man answer asked for; must not exceed the "
+    "servers' MaxEnvelopeSizekb (Windows default 500 KB)",
+    "infra_winrm_max_elements": "items per WS-Man page; fewer keeps each answer under the "
+    "envelope size",
+    "infra_winrm_privilege_check_interval_s": "how often the Windows account's rights are "
+    "re-checked per server",
+    "infra_eventlog_lookback_s": "how far back an event-log query reads at its first collection "
+    "or after the log was cleared",
+    "infra_ad_import_page_size": "LDAP page size of the AD computer import; AD's own MaxPageSize "
+    "is 1000 by default",
+    "infra_ad_import_max": "computer objects shown in one import preview; more asks to narrow "
+    "the OU or filter, never cut silently",
 }
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {
@@ -368,6 +406,8 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in VSPHERE_LIMITS.items()},  # [infra-S1]
     **STORAGE_FLAGS,  # [infra-S2]
     **{k: v[0] for k, v in STORAGE_LIMITS.items()},  # [infra-S2]
+    **SERVERS_FLAGS,  # [infra-S3]
+    **{k: v[0] for k, v in SERVERS_LIMITS.items()},  # [infra-S3]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -540,6 +580,8 @@ def settings_out(
         **{k: values[k] for k in VSPHERE_LIMITS},  # [infra-S1]
         **{k: bool(values[k]) for k in STORAGE_FLAGS},  # [infra-S2]
         **{k: values[k] for k in STORAGE_LIMITS},  # [infra-S2]
+        **{k: bool(values[k]) for k in SERVERS_FLAGS},  # [infra-S3]
+        **{k: values[k] for k in SERVERS_LIMITS},  # [infra-S3]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

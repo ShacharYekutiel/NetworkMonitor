@@ -56,6 +56,7 @@ NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
     "http_api": ("password", "token"),
     "vsphere": ("password",),  # [infra-S1]
     "storage_api": ("password",),  # [infra-S2]
+    "winrm": ("password", "keytab", "client_key_pem"),  # [infra-S3]
 }
 
 _KEY: str | None = None

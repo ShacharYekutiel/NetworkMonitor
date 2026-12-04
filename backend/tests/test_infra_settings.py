@@ -132,7 +132,7 @@ def _automatic(rt: Runtime, key: str) -> int:
 
     if key == "infra_collect_concurrency":
         return min(64, 8 * max(1, os.cpu_count() or 1))
-    if key == "infra_collect_threads_vsphere":  # [infra-S1]
+    if key in ("infra_collect_threads_vsphere", "infra_collect_threads_winrm"):  # [infra-S1/S3]
         return min(8, max(2, os.cpu_count() or 1))
     return 500 if rt.timescale_enabled else 250
 
@@ -145,7 +145,8 @@ def test_registry_matches_the_contract() -> None:
     }
     assert s.INFRA_FLAGS == INFRA_FLAGS_CONTRACT
     assert set(s.ADAPTIVE_KEYS) == {k for k, v in INFRA_KEYS_CONTRACT.items() if v[0] is None} | {
-        "infra_collect_threads_vsphere"  # [infra-S1] (tests/test_infra_vsphere_settings.py)
+        "infra_collect_threads_vsphere",  # [infra-S1] (tests/test_infra_vsphere_settings.py)
+        "infra_collect_threads_winrm",  # [infra-S3] (tests/test_infra_servers_settings.py)
     }
     # every key has its one-line reason
     assert set(s.INFRA_REASONS) == set(s.INFRA_LIMITS) | set(s.INFRA_FLAGS)
@@ -292,6 +293,7 @@ async def test_settings_automatic_signal(rt: Runtime, admin: httpx.AsyncClient) 
         "infra_collect_concurrency",
         "infra_write_batch_max",
         "infra_collect_threads_vsphere",  # [infra-S1]
+        "infra_collect_threads_winrm",  # [infra-S3]
     }
     for key, e in auto.items():  # fresh database: automatic, value = the top-level key
         assert e == {"value": _automatic(rt, key), "active": True}

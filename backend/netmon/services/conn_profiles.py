@@ -348,10 +348,30 @@ def _storage_spec() -> KindSpec:
     )
 
 
+def _winrm_spec() -> KindSpec:
+    """[infra-S3] kind `winrm`: as `storage_api` (node table, sealing, write-only `password`,
+    `keytab`, `client_key_pem`); data-specific parts dispatch on the input model / the stored
+    `transport`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.WinrmIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "winrm",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.WINRM_FIELDS),
+        }
+    )
+
+
 NODE_KINDS: dict[str, KindSpec] = {
     "http_api": _http_api_spec(),
     "vsphere": _vsphere_spec(),  # [infra-S1]
     "storage_api": _storage_spec(),  # [infra-S2]
+    "winrm": _winrm_spec(),  # [infra-S3]
 }
 ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
 

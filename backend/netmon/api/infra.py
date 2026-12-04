@@ -352,7 +352,7 @@ async def retry(device_id: int, source: str, _: Admin, rt: RT, session: DB, ctx:
 
 # ---------------------------------------------------------------- query kinds
 @router.get("/api/infra/kinds")
-async def infra_kinds(_: Viewer, rt: RT) -> dict[str, Any]:
+async def infra_kinds(user: Viewer, rt: RT) -> dict[str, Any]:
     """api.md § [infra-F0] `GET /api/infra/kinds` → `{"items": QueryKindInfo[]}`. [infra-S1]
     `installed: false` when a kind's library is missing (the `vsphere` kind without pyvmomi).
     Harness-only kinds are listed only while the harness is loaded."""
@@ -382,7 +382,15 @@ async def infra_kinds(_: Viewer, rt: RT) -> dict[str, Any]:
                 ],
             }
         )
-    return {"items": items}
+    # [infra-S3] api.md § [infra-S3] Type changes: always present (`{}` when none applies)
+    capabilities: dict[str, Any] = {}
+    from netmon.infra.servers import servers_on
+
+    if servers_on(rt):
+        from netmon.infra.servers import capabilities as caps
+
+        capabilities = caps.capabilities_out(admin=user.role == "admin")
+    return {"items": items, "capabilities": capabilities}
 
 
 # ---------------------------------------------------------------- F0-09 monitoring load

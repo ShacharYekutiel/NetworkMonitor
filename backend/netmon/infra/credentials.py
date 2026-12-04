@@ -54,18 +54,25 @@ VSPHERE_DEFAULT_PORT = 443
 STORAGE_API = "storage_api"  # [infra-S2]
 STORAGE_API_FIELDS = ("password",)
 STORAGE_DEFAULT_PORT = 443
+WINRM = "winrm"  # [infra-S3]
+WINRM_FIELDS = ("password", "keytab", "client_key_pem")
+# every secret field of the node-table kinds: sealing / opening is kind-free (absent = skipped)
+SECRET_FIELDS = ("password", "token", "keytab", "client_key_pem")
+KEYTAB_B64_MAX = 87_400  # 64 KiB of keytab, base64
 NODE_CREDENTIAL = "node_credential"
 # collector source -> credential kind (sources without an entry need no credential)
 SOURCE_KIND: dict[str, str] = {
     "http": HTTP_API,
     "vsphere": VSPHERE,
     "storage_api": STORAGE_API,  # [infra-S2]
+    "winrm": WINRM,  # [infra-S3]
 }
 # [infra-S2] lead ruling (QA S2-05 defect): a node-table kind gated on its own area (profiles and
 # node credentials alike); a kind without an entry (F0's `http_api`) on any infra area
 KIND_FEATURE: dict[str, str] = {
     VSPHERE: "infra_virtualization",
     STORAGE_API: "infra_storage",
+    WINRM: "infra_servers",  # [infra-S3]
 }
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
@@ -160,6 +167,8 @@ def prepare(
         return prepare_vsphere(incoming, plain_stored, loc)
     if isinstance(incoming, StorageApiIn):  # [infra-S2]
         return prepare_storage(incoming, plain_stored, loc)
+    if isinstance(incoming, WinrmIn):  # [infra-S3]
+        return prepare_winrm(incoming, plain_stored, loc)
 
     stored = dict(plain_stored or {})
     given = incoming.model_fields_set
@@ -270,7 +279,138 @@ def prepare_storage(
 
 
 def is_storage_data(plain: Mapping[str, Any]) -> bool:
-    return "port" in plain and "auth" in plain
+    return "port" in plain and "auth" in plain and "transport" not in plain
+
+
+# ====================================================================== [infra-S3] winrm data
+class WinrmIn(BaseModel):
+    """API object of kind `winrm` (architecture § IT.8.3; secrets `password`, `keytab`,
+    `client_key_pem` write-only: omitted / null keep, "" clears)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auth: Literal["kerberos", "ntlm", "basic", "certificate", "service_identity"] = "kerberos"
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    realm: str | None = Field(default=None, max_length=255)
+    kdc: list[str] | None = Field(default=None, max_length=4)
+    spn_host: str | None = Field(default=None, max_length=253)
+    keytab: str | None = Field(default=None, max_length=KEYTAB_B64_MAX)
+    client_cert_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    client_key_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    transport: Literal["https", "http"] = "https"
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+WINRM_PLAIN = (
+    "auth", "username", "realm", "kdc", "spn_host", "client_cert_pem", "transport", "port",
+    "verify_tls", "ca_pem", "pinned_sha256",
+)  # fmt: skip
+
+
+def keytab_principals(b64: str | None) -> list[str]:
+    """Principal names of a base64 keytab (names only); [] when absent or unreadable."""
+    if not b64:
+        return []
+    from netmon.auth.kerberos_pure import KeytabError, parse_keytab
+
+    try:
+        entries = parse_keytab(base64.b64decode(b64, validate=True))
+    except (KeytabError, ValueError, TypeError):
+        return []
+    return sorted({str(e.principal) for e in entries})
+
+
+def prepare_winrm(
+    incoming: WinrmIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `winrm` (data-model § Credential kind `winrm`): every `422` with its
+    `loc`; `basic_needs_https`; `not_available_here` for `service_identity` elsewhere than a
+    native Windows install with a domain service account."""
+    from netmon.api.common import merge_secret
+    from netmon.api.errors import ApiError
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (getattr(incoming, k) if k in given else stored.get(k, WinrmIn.model_fields[k].default))
+        for k in WINRM_PLAIN
+    }
+    for f in WINRM_FIELDS:
+        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
+    for k in ("username", "realm", "spn_host", "client_cert_pem"):
+        if out[k] == "":
+            out[k] = None
+    out["kdc"] = [h.strip() for h in out["kdc"] or [] if str(h).strip()] or None
+    auth = out["auth"]
+    if auth in ("basic", "certificate") and out["transport"] == "http":
+        raise ApiError(
+            422,
+            "basic_needs_https",
+            f"{auth} authentication needs HTTPS",
+            [{"loc": [*loc, "transport"], "msg": f"{auth} authentication needs HTTPS"}],
+        )
+    if auth == "service_identity":
+        from netmon.infra.servers.capabilities import require_service_identity
+
+        require_service_identity()
+    elif auth == "certificate":
+        if not out["client_cert_pem"]:
+            raise _err(loc, "client_cert_pem", "certificate authentication needs a certificate")
+        if not out["client_key_pem"]:
+            raise _err(loc, "client_key_pem", "certificate authentication needs its key")
+    else:
+        if not out["username"]:
+            raise _err(loc, "username", f"{auth} authentication needs a username")
+        if auth == "kerberos" and not (out["password"] or out["keytab"]):
+            raise _err(loc, "password", "kerberos authentication needs a password or a keytab")
+        if auth in ("ntlm", "basic") and not out["password"]:
+            raise _err(loc, "password", f"{auth} authentication needs a password")
+    if out["keytab"]:
+        _check_keytab(out["keytab"], loc)
+    for i, host in enumerate(out["kdc"] or []):
+        _check_kdc(host, [*loc, "kdc", i])
+    _tls(out, loc)
+    return out
+
+
+def _check_keytab(b64: str, loc: tuple[str, ...]) -> None:
+    from netmon.auth.kerberos_pure import KeytabError, parse_keytab
+
+    try:
+        data = base64.b64decode(b64, validate=True)
+    except (ValueError, TypeError):
+        raise _err(loc, "keytab", "not base64") from None
+    if len(data) > 65_536:
+        raise _err(loc, "keytab", "larger than 64 KiB")
+    try:
+        parse_keytab(data)
+    except KeytabError as exc:
+        raise _err(loc, "keytab", str(exc)) from None
+
+
+def _check_kdc(host: str, loc: list[Any]) -> None:
+    from netmon.api.errors import ApiError
+    from netmon.util import egress
+
+    try:
+        egress.check_names(host.split(":", 1)[0] if host.count(":") == 1 else host)
+    except egress.EgressBlocked as exc:
+        raise ApiError(
+            422, "validation_error", "Request validation failed", [{"loc": loc, "msg": str(exc)}]
+        ) from None
+
+
+def is_winrm_data(plain: Mapping[str, Any]) -> bool:
+    return "transport" in plain
+
+
+def winrm_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S3] What the WinRM session receives (`infra.winrm.auth.plan`)."""
+    return {k: plain.get(k) for k in (*WINRM_PLAIN, *WINRM_FIELDS)}
 
 
 def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
@@ -279,7 +419,7 @@ def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
     if not key:
         raise RuntimeError("secret.key is not configured")
     out: dict[str, Any] = secretbox.seal_with(
-        key, dict(plain), HTTP_API_FIELDS, owner, keep_plaintext=False
+        key, dict(plain), SECRET_FIELDS, owner, keep_plaintext=False
     )
     return out
 
@@ -288,7 +428,7 @@ def open_data(stored: Any, owner: str) -> tuple[dict[str, Any], bool]:
     """(plaintext, unreadable)."""
     if not isinstance(stored, dict):
         return {}, False
-    plain, bad = secretbox.open_ex(stored, HTTP_API_FIELDS, owner)
+    plain, bad = secretbox.open_ex(stored, SECRET_FIELDS, owner)
     return dict(plain), bad
 
 
@@ -297,6 +437,21 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain, bad = open_data(stored, owner)
+    if is_winrm_data(stored):  # [infra-S3] `transport` stored in clear
+        return {
+            **{k: plain.get(k) for k in WINRM_PLAIN},
+            "auth": plain.get("auth") or "kerberos",
+            "kdc": list(plain.get("kdc") or []),
+            "verify_tls": bool(plain.get("verify_tls", True)),
+            "password": None,
+            "password_set": bool(plain.get("password")),
+            "keytab": None,
+            "keytab_set": bool(plain.get("keytab")),
+            "keytab_principals": keytab_principals(plain.get("keytab")),
+            "client_key_pem": None,
+            "client_key_set": bool(plain.get("client_key_pem")),
+            "credentials_unreadable": bad,
+        }
     if is_storage_data(stored):  # [infra-S2] `auth` / `port` stored in clear
         return {
             "auth": "basic",
@@ -339,10 +494,15 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain = open_data(stored, owner)[0]
-    if (is_vsphere_data(plain) or is_storage_data(plain)) and "username" in plain:
+    if (
+        is_vsphere_data(plain) or is_storage_data(plain) or is_winrm_data(plain)
+    ) and "username" in plain:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
         plain["username_enc"] = plain.pop("username")
+    for f in ("keytab", "client_key_pem"):  # [infra-S3] secrets the audit's names do not cover
+        if f in plain:
+            plain[f"{f}_enc"] = plain.pop(f)
     return plain
 
 
@@ -415,6 +575,8 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
         return vsphere_session_secret(plain)
     if handle.kind == STORAGE_API:  # [infra-S2]
         return storage_session_secret(plain)
+    if handle.kind == WINRM:  # [infra-S3]
+        return winrm_session_secret(plain)
     return session_secret(plain)
 
 

@@ -158,11 +158,27 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_rest_server_timeout_s": 15,
     "infra_rest_cursor_lookback_s": 900,
     "infra_vendor_events_max_per_poll": 100,
+    # [infra-S3] S3-06 (data-model § [infra-S3] Settings keys; threads: automatic)
+    "infra_winrm_https_only": True,
+    "infra_ntlm_allowed": False,
+    "infra_winrm_block_excess_privileges": True,
+    "infra_collect_threads_winrm": lambda v: type(v) is int and 2 <= v <= 8,
+    "infra_winrm_max_envelope_bytes": 512_000,
+    "infra_winrm_max_elements": 100,
+    "infra_winrm_privilege_check_interval_s": 86_400,
+    "infra_eventlog_lookback_s": 900,
+    "infra_ad_import_page_size": 500,
+    "infra_ad_import_max": 5000,
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (
         set(v)
-        == {"infra_collect_concurrency", "infra_write_batch_max", "infra_collect_threads_vsphere"}
+        == {
+            "infra_collect_concurrency",
+            "infra_write_batch_max",
+            "infra_collect_threads_vsphere",
+            "infra_collect_threads_winrm",  # [infra-S3]
+        }
         and all(e["active"] is True and type(e["value"]) is int for e in v.values())
     ),
 }
