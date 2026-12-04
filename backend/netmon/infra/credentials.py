@@ -495,7 +495,9 @@ def prepare_db(
     """`prepare` of kind `db` (data-model § Credential kind `db`): every `422` with its `loc`
     (`strict_not_supported`, `not_available_here`, required fields per auth, the TLS rule, KDC
     hosts through the egress rules, the instance name). `ntlm` while `infra_ntlm_allowed` is OFF
-    is refused by `check_policy` (it reads a setting)."""
+    is refused by `check_policy` (it reads a setting; save time only: a credential saved while
+    NTLM was allowed is kept, and its collection is refused with the named reason
+    `ntlm_disabled` while the protection is OFF)."""
     from netmon.api.common import merge_secret
     from netmon.api.errors import ApiError
 
@@ -541,6 +543,15 @@ def prepare_db(
     return out
 
 
+# [infra-S5] network lead (b): the refusal names the setting and where it is turned on
+NTLM_DISABLED_L10N = {
+    "en": "NTLM is turned off: allow it under Settings › Features › Protections (“Allow NTLM”, "
+    "infra_ntlm_allowed), or use SQL or Kerberos authentication",
+    "he": "‏NTLM כבוי: יש להפעיל אותו בהגדרות › תכונות › הגנות („אפשר NTLM”, "
+    "infra_ntlm_allowed), או להשתמש באימות SQL או Kerberos",
+}
+
+
 async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> None:
     """[infra-S5] The save-time rules that read a setting (called after `prepare` by the profile
     and node-credential writes): a `db` credential with `auth: ntlm` while `infra_ntlm_allowed`
@@ -551,10 +562,14 @@ async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> Non
     from netmon.services import settings as settings_svc
 
     if not bool(await settings_svc.get(session, "infra_ntlm_allowed")):
-        msg = "NTLM is turned off (setting infra_ntlm_allowed): use SQL or Kerberos authentication"
+        l10n = NTLM_DISABLED_L10N
         raise ApiError(
-            422, "ntlm_disabled", msg, [{"loc": ["body", "credentials", "auth"], "msg": msg}]
-        )
+            422,
+            "ntlm_disabled",
+            l10n["en"],
+            [{"loc": ["body", "credentials", "auth"], "msg": l10n["en"], "message_l10n": l10n,
+              "setting": "infra_ntlm_allowed"}],
+        )  # fmt: skip
 
 
 def is_db_data(plain: Mapping[str, Any]) -> bool:

@@ -30,6 +30,7 @@ from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
 from netmon.infra.servers import bind as server_bind  # [infra-S3] S3-09
 from netmon.infra.servers import hosts as server_hosts  # [infra-S3] S3-08
+from netmon.infra.sql import store as sql_store  # [infra-S5] S5-08
 from netmon.infra.storage import bind as storage_bind  # [infra-S2] S2-09
 from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
@@ -44,12 +45,13 @@ router = APIRouter()
 
 # ---------------------------------------------------------------- helpers
 async def _exec_ctx(session: Any) -> ExecCtx:
-    from netmon.infra.collector.runtime import SOURCE_CTX_KEYS
+    from netmon.infra.collector.runtime import SOURCE_CTX_KEYS, SQL_CTX_KEYS
     from netmon.services import settings as settings_svc
 
     # [infra-S3] QA2 S3-02 defect: the preview collects under the installation's WinRM
     # protections and limits too (unset → the ExecCtx defaults: HTTPS only, no NTLM)
-    vals = {f: await settings_svc.get(session, key) for f, key in SOURCE_CTX_KEYS.items()}
+    keys = SOURCE_CTX_KEYS | SQL_CTX_KEYS  # [infra-S5] the SQL session limits too
+    vals = {f: await settings_svc.get(session, key) for f, key in keys.items()}
     return ExecCtx(
         response_max_bytes=await svc.setting(session, "infra_response_max_bytes"),
         query_max_rows=await svc.setting(session, "infra_query_max_rows"),
@@ -117,6 +119,7 @@ async def _preview(
         vsphere=await vsphere_bind.preview_hook(session, device, snapshot),  # [infra-S1] S1-14
         storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
         winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
+        sql=await sql_store.preview_hook(session, device, snapshot),  # [infra-S5] S5-08
         cluster=(  # [infra-S4] S4-07
             await cluster_bind.preview_hook(session, device.id, via.id, snapshot)
             if via is not None
@@ -240,6 +243,8 @@ async def create_binding(
     await vsphere_bind.check_body(session, template["id"], body.vsphere)
     storage_bind.check_body(template["id"], body.storage)  # [infra-S2] S2-09
     server_bind.check_body(template, body.winrm)  # [infra-S3] S3-09
+    sql_store.check_body(template["id"], body.sql)  # [infra-S5] S5-08
+    await sql_store.check_instance_gate(session, device, params)  # [infra-S5] NL-1
     risk_report = await vsphere_bind.before_bind(session, device, body.vsphere)
     if risk_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
@@ -248,6 +253,9 @@ async def create_binding(
         device = await svc.device_or_404(session, device_id)
     winrm_report = await server_bind.before_bind(session, device, body.winrm)  # [infra-S3]
     if winrm_report is not None:  # its own transaction ended before the remote call
+        device = await svc.device_or_404(session, device_id)
+    sql_report = await sql_store.before_bind(session, device, body.sql)  # [infra-S5] S5-08
+    if sql_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, seed or device, snapshot)
     about = None
@@ -304,6 +312,7 @@ async def create_binding(
     await storage_bind.after_bind(session, rt, b, device, storage_report, actx)  # [infra-S2]
     await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
     await server_bind.after_bind(session, rt, b, device, winrm_report, actx)  # [infra-S3] S3-09
+    await sql_store.after_bind(session, rt, b, device, sql_report, actx)  # [infra-S5] S5-08
     if seed is not None:  # [infra-S4] S4-07 the cluster source row, the bind-time node choice
         await cluster_bind.after_bind(session, b, seed, about, body.cluster, actx)
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
@@ -319,6 +328,7 @@ async def create_binding(
         svc.run_soon(rt, bid)
     rt.config_changed("device", device.id, "updated")
     storage_bind.frame(rt, b.template_id, b.id, "created")  # [infra-S2] S2-09
+    sql_store.frame(rt, b.template_id, b.id, "created")  # [infra-S5] S5-08
     return JSONResponse(out, status_code=201)
 
 
@@ -746,6 +756,7 @@ async def delete_binding(
     rt.config_changed("binding", binding_id, "deleted")
     rt.config_changed("device", device.id, "updated")
     storage_bind.frame(rt, template_id, binding_id, "deleted")  # [infra-S2] S2-09
+    sql_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S5] S5-08
     return Response(status_code=204)
 
 

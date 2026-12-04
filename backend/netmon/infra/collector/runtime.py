@@ -156,6 +156,13 @@ SOURCE_CTX_KEYS = {
     "winrm_https_only": "infra_winrm_https_only",
     "winrm_ntlm_allowed": "infra_ntlm_allowed",
 }
+# [infra-S5] S5-08 the SQL Server session limits (architecture § IT.10.11), read with them
+SQL_CTX_KEYS = {
+    "sql_statement_timeout_s": "infra_sql_statement_timeout_s",
+    "sql_lock_timeout_ms": "infra_sql_lock_timeout_ms",
+    "sql_browser_timeout_ms": "infra_sql_browser_timeout_ms",
+    "sql_privilege_db_batch": "infra_sql_privilege_db_batch",
+}
 
 VSPHERE_CTX_KEYS = (
     "vsphere_update_interval_s",
@@ -543,7 +550,8 @@ class InfraCollector:
         try:
             async with self.rt.sessionmaker() as session:
                 vals = {
-                    f: await settings_svc.get(session, key) for f, key in SOURCE_CTX_KEYS.items()
+                    f: await settings_svc.get(session, key)
+                    for f, key in (SOURCE_CTX_KEYS | SQL_CTX_KEYS).items()  # [infra-S5] + SQL
                 }
                 threads = await settings_svc.get(session, "infra_collect_threads_winrm")
         except Exception:  # noqa: BLE001 - the previous values stay in force

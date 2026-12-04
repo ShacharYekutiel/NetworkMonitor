@@ -73,7 +73,17 @@ WINRM = PrivilegeSource(  # [infra-S3] S3-08
     key_column="device_id",
     session_kind="wmi_class",
 )
-SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE, WINRM)}
+SQL = PrivilegeSource(  # [infra-S5] S5-08 (one row per mssql_instance binding)
+    source="db",
+    table="infra_sql_sources",
+    feature="infra_applications",
+    protection_key="infra_sql_block_excess_privileges",
+    interval_key="infra_sql_privilege_check_interval_s",
+    audit_prefix="infra_sql",
+    system_name="SQL Server",
+    session_kind="sql_query",
+)
+SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE, WINRM, SQL)}
 
 
 def excess_ids(rep: Mapping[str, Any] | None) -> list[str]:

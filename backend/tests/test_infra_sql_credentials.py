@@ -401,3 +401,120 @@ async def test_settings_backup_pairs(admin: httpx.AsyncClient) -> None:
             assert (got[warn], got[down]) == (30, 30)  # nothing applied by the refusals
     finally:
         await admin.put("/api/settings", json={k: v[0] for k, v in LIMITS_CONTRACT.items()})
+
+
+@requires_db
+async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None:
+    """The SQL session limits reach the collector's `ExecCtx` after a settings change (no
+    restart), and the bind preview's `ExecCtx` reads them too."""
+    from netmon.api import bindings as api_bindings
+    from netmon.infra.collector.runtime import SQL_CTX_KEYS, InfraCollector
+
+    vals = {
+        "infra_sql_statement_timeout_s": 45,
+        "infra_sql_lock_timeout_ms": 0,
+        "infra_sql_browser_timeout_ms": 700,
+        "infra_sql_privilege_db_batch": 7,
+    }
+    assert set(SQL_CTX_KEYS.values()) == set(vals)
+    c = InfraCollector(rt, clock=lambda: 1000.0)
+    try:
+        await c.load_settings()
+        before = c.exec_ctx()
+        assert (before.sql_statement_timeout_s, before.sql_lock_timeout_ms) == (30, 5000)
+        r = await admin.put("/api/settings", json=vals)
+        assert r.status_code == 200, r.text
+        await c.load_settings()
+        ctx = c.exec_ctx()
+        for field, key in SQL_CTX_KEYS.items():
+            assert getattr(ctx, field) == vals[key], field
+        async with rt.sessionmaker() as s:
+            pctx = await api_bindings._exec_ctx(s)  # noqa: SLF001
+        for field, key in SQL_CTX_KEYS.items():
+            assert getattr(pctx, field) == vals[key], field
+    finally:
+        await c.end()
+        await admin.put("/api/settings", json={k: LIMITS_CONTRACT[k][0] for k in vals})
+
+
+# ---------------------------------------------------------------- NTLM (network lead a / b)
+@requires_db
+async def test_ntlm_disabled_names_the_setting(infra: httpx.AsyncClient) -> None:
+    """(b) the 422 names the setting and where to turn it on (en / he), `loc` at `auth`."""
+    r = await infra.post(
+        "/api/connection-profiles",
+        json={"kind": "db", "name": "N", "credentials": {"auth": "ntlm", "username": USER,
+                                                         "password": PW}},
+    )  # fmt: skip
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "ntlm_disabled" and "infra_ntlm_allowed" in err["message"]
+    d = err["details"][0]
+    assert d["loc"] == ["body", "credentials", "auth"] and d["setting"] == "infra_ntlm_allowed"
+    assert "Protections" in d["message_l10n"]["en"] and "Allow NTLM" in d["message_l10n"]["en"]
+    assert "הגנות" in d["message_l10n"]["he"] and "אפשר NTLM" in d["message_l10n"]["he"]
+    assert PW not in r.text
+
+
+@requires_db
+async def test_ntlm_saved_while_allowed_is_kept_and_refused_visibly(
+    rt: Any, infra: httpx.AsyncClient
+) -> None:
+    """(a) the check is at save only: a db / winrm credential saved with NTLM while it was
+    allowed stays stored and unchanged after the protection goes OFF. Collection while OFF is
+    refused at connect with the named reason `ntlm_disabled` (never a silent stop): the db and
+    WinRM auth layers refuse before anything is sent, and the collection state shows it."""
+    from netmon.infra.collector import writer as fw
+    from netmon.infra.collector.interface import CollectError, CollectResult
+    from netmon.infra.sql import auth as sql_auth
+    from netmon.infra.sql.client import SqlError
+    from netmon.infra.winrm import auth as winrm_auth
+
+    rt.features.values["infra_servers"] = True
+    d = await make_device(infra, name="sqlntlm", host="192.0.2.60")
+    url = f"/api/devices/{d['id']}/node-credentials"
+    creds = {"auth": "ntlm", "username": USER, "password": PW}
+    try:
+        assert (
+            await infra.put("/api/settings", json={"infra_ntlm_allowed": True})
+        ).status_code == 200
+        for kind in ("db", "winrm"):
+            r = await infra.put(f"{url}/{kind}", json={"credentials": creds})
+            assert r.status_code == 200, (kind, r.text)
+        assert (
+            await infra.put("/api/settings", json={"infra_ntlm_allowed": False})
+        ).status_code == 200
+        items = {i["kind"]: i for i in (await infra.get(url)).json()["items"]}
+        for kind in ("db", "winrm"):
+            c = items[kind]["credentials"]
+            assert items[kind]["mode"] == "manual" and c["auth"] == "ntlm" and c["password_set"]
+        # poll time while OFF: refused with the named reason, nothing sent
+        with pytest.raises(SqlError) as e:
+            sql_auth.plugin("sql1.corp.test", creds, port=1433, ntlm_allowed=False)
+        assert e.value.reason == "ntlm_disabled" and "infra_ntlm_allowed" in str(e.value)
+        with pytest.raises(winrm_auth.AuthRefused) as w:
+            winrm_auth.plan(dict(creds), "srv1.corp.test", winrm_auth.Policy(ntlm_allowed=False))
+        assert w.value.reason == "ntlm_disabled" and "infra_ntlm_allowed" in str(w.value)
+        # the collection state carries the reason (the device's status, not a silent stop)
+        at = "2026-12-04T10:00:00Z"
+        res = CollectResult(
+            "j", "db", d["id"], at, at, "failed",
+            error=CollectError("login", "ntlm_disabled", str(e.value)),
+        )  # fmt: skip
+        await fw.apply_batch(rt, [fw.WriteItem(result=res, targets=[])])
+        await rt.drain()
+        async with rt.sessionmaker() as s:
+            st = (
+                await s.execute(
+                    text(
+                        "SELECT state, error_class, error FROM infra_collection_state "
+                        "WHERE device_id = :d AND source = 'db'"
+                    ),
+                    {"d": d["id"]},
+                )
+            ).one()
+        assert st.state == "failed" and st.error_class == "ntlm_disabled"
+        assert "infra_ntlm_allowed" in st.error
+    finally:
+        rt.features.values.pop("infra_servers", None)
+        await infra.put("/api/settings", json={"infra_ntlm_allowed": False})

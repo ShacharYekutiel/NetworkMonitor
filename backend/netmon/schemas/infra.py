@@ -67,6 +67,7 @@ class BindingCreate(_In):
     winrm: WinrmBindIn | None = None  # [infra-S3] S3-09
     companions: list[CompanionIn] | None = Field(default=None, max_length=4)  # [infra-S3] S3-12
     cluster: ClusterBindIn | None = None  # [infra-S4] S4-07 (windows_failover_cluster)
+    sql: WinrmBindIn | None = None  # [infra-S5] S5-08 (mssql_instance): same shape
 
 
 class BindingPatch(_In):

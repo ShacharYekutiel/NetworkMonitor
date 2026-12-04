@@ -79,7 +79,10 @@ def test_decide() -> None:
 
 
 def test_sources() -> None:
-    assert set(state.SOURCES) == {"vsphere", "storage_api", "winrm"}  # [infra-S3] S3-08
+    assert set(state.SOURCES) == {"vsphere", "storage_api", "winrm", "db"}  # [infra-S5] + db
+    assert state.SQL.table == "infra_sql_sources" and state.SQL.key_column == "binding_id"
+    assert state.SQL.protection_key == "infra_sql_block_excess_privileges"
+    assert state.SQL.interval_key == "infra_sql_privilege_check_interval_s"
     assert state.STORAGE.table == "infra_storage_sources" and not state.STORAGE.via
     assert state.VSPHERE.table == "infra_vsphere_sources" and state.VSPHERE.via
     assert state.STORAGE.protection_key == "infra_storage_block_excess_privileges"

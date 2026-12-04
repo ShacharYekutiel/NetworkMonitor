@@ -63,6 +63,7 @@ def test_check_only_job_runs_the_check(source: str, monkeypatch: pytest.MonkeyPa
     )
     monkeypatch.setattr(check, "winrm_checker", lambda: checker)
     monkeypatch.setattr(check, "storage_checker", lambda: checker)
+    monkeypatch.setattr(check, "sql_checker", lambda: checker)  # [infra-S5]
     if source == "vsphere":
         from netmon.infra.collector import sessions as cs
 

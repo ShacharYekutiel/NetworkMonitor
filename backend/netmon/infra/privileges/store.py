@@ -32,6 +32,18 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
         "os_version",
         "product_type",
     ),
+    "infra_sql_sources": (  # [infra-S5] S5-08 (the instance facts read with the check)
+        "privilege_notes",
+        "product_version",
+        "product_level",
+        "edition",
+        "engine_edition",
+        "host_os",
+        "instance_name",
+        "machine_name",
+        "topology",
+        "encryption",
+    ),
 }
 JSON_COLUMNS = ("privileges_excess", "privilege_notes")
 

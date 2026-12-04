@@ -775,6 +775,11 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
 
                 if await server_hosts.apply_result(session, rt, dev, res):
                     marks_changed.append(dev.id)
+            elif res.source == "db":  # [infra-S5] S5-08 instance facts, privileges, AG offers
+                from netmon.infra.sql import store as sql_store
+
+                if await sql_store.apply_result(session, rt, dev, res):
+                    marks_changed.append(dev.id)
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
@@ -919,6 +924,10 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     sets_exec.after_commit(rt, sets_out)
     for did in marks_changed:  # [infra-S1] the tree reloads: the mark is not in live frames
         rt.config_changed("device", did, "updated")
+    if getattr(rt, "_infra_sql_pending", None):  # [infra-S5] S5-09 AG events / frames
+        from netmon.infra.sql import ag as sql_ag
+
+        sql_ag.flush_events(rt)
     if inv_outcomes:  # [infra-S1]
         from netmon.infra.inventory import writer as inv_writer
 

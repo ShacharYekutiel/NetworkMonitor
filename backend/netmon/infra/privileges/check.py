@@ -59,8 +59,27 @@ def winrm_checker() -> Checker:
     return winrm_privileges.check  # type: ignore[no-any-return]
 
 
+def sql_checker() -> Checker:
+    """[infra-S5] S5-08 the SQL Server reader is B1's S5-04 (`netmon.infra.sql.privileges.check(
+    session) -> report`, IT.10.7); until it is installed a check reports `unknown` (warning
+    only, never blocking)."""
+    try:
+        from netmon.infra.sql import privileges as sql_privileges  # type: ignore[attr-defined]
+
+        reader = sql_privileges.check
+    except (ImportError, AttributeError):
+
+        async def missing(_sess: Any) -> dict[str, Any]:
+            return unknown_report()
+
+        return missing
+    return reader  # type: ignore[no-any-return]
+
+
 def checker_for(source: str) -> Checker:
     """The collector-side reader of a source with a privilege state (not vSphere: S1's own)."""
+    if source == "db":  # [infra-S5]
+        return sql_checker()
     return winrm_checker() if source == "winrm" else storage_checker()
 
 
