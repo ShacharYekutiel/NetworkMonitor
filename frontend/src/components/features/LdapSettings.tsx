@@ -256,8 +256,11 @@ export function LdapCard({ settings }: { settings: Settings }) {
     stored,
     verifiedKey: verified,
   });
+  // the request comes from the submit handler: a mutationFn reading `f` would run the previous
+  // render's closure for a click right after the stored settings refilled the form
   const testU = useMutation({
-    mutationFn: () => endpoints.ldapTestUser(testUser.trim(), testPw, ldapInput(f)),
+    mutationFn: (r: { username: string; password: string; ldap: LdapSettingsInput }) =>
+      endpoints.ldapTestUser(r.username, r.password, r.ldap),
     onSettled: () => setTestPw(''),
   });
   // [1.8.1] a test against other servers / domain / TLS settings than the saved ones needs the
@@ -448,7 +451,8 @@ export function LdapCard({ settings }: { settings: Settings }) {
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (testUser.trim() && testPw) testU.mutate();
+            if (testUser.trim() && testPw)
+              testU.mutate({ username: testUser.trim(), password: testPw, ldap: ldapInput(f) });
           }}
         >
           <p className="text-xs text-ink-muted">{t('ldap.testUserHint')}</p>

@@ -7,6 +7,7 @@ import type {
   KerberosSettings,
   OidcRoleSource,
   OidcSettings,
+  OidcSettingsInput,
   OidcTestResult,
 } from '../../api/types3';
 import { formatDateTime } from '../../lib/format';
@@ -69,8 +70,11 @@ function KerberosCard({ settings }: { settings: Settings }) {
     setAuto(q.data.auto_login);
   }, [q.data]);
   const set = (k: KerberosSettings) => qc.setQueryData(qk3.kerberos, k);
+  // the body comes from the submit handler: a mutationFn reading `realms` / `auto` would run the
+  // previous render's closure for a click right after the stored values were filled in (empty)
   const save = useMutation({
-    mutationFn: () => endpoints3.updateKerberos({ realms: parseRealms(realms), auto_login: auto }),
+    mutationFn: (body: { realms: string[]; auto_login: boolean }) =>
+      endpoints3.updateKerberos(body),
     onSuccess: (k) => {
       set(k);
       void qc.invalidateQueries({ queryKey: ['publicSettings'] });
@@ -96,7 +100,7 @@ function KerberosCard({ settings }: { settings: Settings }) {
   const realmErr = realmsError(parseRealms(realms));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!realmErr) save.mutate();
+    if (!realmErr) save.mutate({ realms: parseRealms(realms), auto_login: auto });
   };
   const k = q.data;
   const kGate = kerberosEnableState({
@@ -274,18 +278,19 @@ function OidcCard({ settings }: { settings: Settings }) {
   useEffect(() => {
     if (q.data) fill(q.data);
   }, [q.data]);
+  // the body is built in the submit handler (see KerberosCard)
+  const input = (): OidcSettingsInput => ({
+    tenant_id: tenant.trim(),
+    client_id: client.trim(),
+    ...(clearSecret ? { client_secret: '' } : secret ? { client_secret: secret } : {}),
+    client_secret_expires_at: expires || null,
+    role_source: source,
+    admin_values: parseValues(admins),
+    viewer_values: parseValues(viewers),
+    button_label: label.trim() || null,
+  });
   const save = useMutation({
-    mutationFn: () =>
-      endpoints3.updateOidc({
-        tenant_id: tenant.trim(),
-        client_id: client.trim(),
-        ...(clearSecret ? { client_secret: '' } : secret ? { client_secret: secret } : {}),
-        client_secret_expires_at: expires || null,
-        role_source: source,
-        admin_values: parseValues(admins),
-        viewer_values: parseValues(viewers),
-        button_label: label.trim() || null,
-      }),
+    mutationFn: (body: OidcSettingsInput) => endpoints3.updateOidc(body),
     onSuccess: (o) => {
       qc.setQueryData(qk3.oidc, o);
       void qc.invalidateQueries({ queryKey: ['publicSettings'] });
@@ -331,7 +336,7 @@ function OidcCard({ settings }: { settings: Settings }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate();
+            save.mutate(input());
           }}
           className="space-y-3"
         >
