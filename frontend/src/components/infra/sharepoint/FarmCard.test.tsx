@@ -109,6 +109,7 @@ const farm = (extra: Partial<SharePointFarm> = {}): SharePointFarm => ({
     web_apps_down: 1,
     member_checks_failing: 1,
     certs_expiring: 2,
+    certs_invalid: 1,
   },
   member_checks_capped: null,
   stale: false,
@@ -215,6 +216,7 @@ describe('[infra-S7] S7-F2 farm card', () => {
       ['web_apps_down', '1 web application down'],
       ['member_checks_failing', '1 check failing on a server'],
       ['certs_expiring', '2 certificates expiring'],
+      ['certs_invalid', '1 certificate failing (wrong name, untrusted or expired)'],
       ['services_stopped', '1 service stopped'],
       ['app_pools_not_running', '0 application pools not running'],
     ]);
@@ -445,7 +447,35 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(screen.getByText('חוות SharePoint: sp-farm')).toBeInTheDocument();
     expect(within(card).getByTestId('sp-build-month')).toHaveTextContent('2024');
     expect(within(card).getByTestId('sp-cdb-count')).toHaveTextContent('12 מסדי תוכן');
+    const invalid = within(card)
+      .getAllByTestId('sp-problem')
+      .find((x) => x.getAttribute('data-problem') === 'certs_invalid')!;
+    expect(invalid).toHaveTextContent('תעודה 1 פסולה (שם שגוי, לא מהימנה או שפג תוקפה)');
+    expect(invalid).toHaveClass('text-status-down');
     expect(within(card).getAllByTestId('sp-member')[0].querySelector('bdi')).toHaveAttribute('dir', 'ltr');
     expect(within(card).getByTestId('sp-version').querySelector('bdi')).toHaveAttribute('dir', 'ltr');
+  });
+
+  // 47f919a: certs_invalid (wrong name, untrusted chain or expired) is always shown — muted at 0, red above
+  it.each([
+    ['en', 0, '0 certificates failing (wrong name, untrusted or expired)'],
+    ['en', 3, '3 certificates failing (wrong name, untrusted or expired)'],
+    ['he', 0, '0 תעודות פסולות (שם שגוי, לא מהימנות או שפג תוקפן)'],
+    ['he', 3, '3 תעודות פסולות (שם שגוי, לא מהימנות או שפג תוקפן)'],
+  ] as const)('certs_invalid %s = %i: shown with its word and glyph', async (lang, n, text) => {
+    const f = farm();
+    routes({ lang, f: { ...f, problems: { ...f.problems, certs_invalid: n } } });
+    mount();
+    await waitFor(() => expect(i18n.language).toBe(lang));
+    const card = await screen.findByTestId('sp-card');
+    const row = within(card)
+      .getAllByTestId('sp-problem')
+      .find((x) => x.getAttribute('data-problem') === 'certs_invalid');
+    expect(row).toBeDefined();
+    expect(row).toHaveAttribute('data-n', String(n));
+    expect(row).toHaveTextContent(text);
+    expect(row!.querySelector('svg')).not.toBeNull();
+    if (n > 0) expect(row).toHaveClass('text-status-down');
+    else expect(row).toHaveClass('text-ink-muted');
   });
 });

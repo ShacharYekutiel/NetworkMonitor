@@ -154,6 +154,8 @@ export type SharePointFarm = {
     web_apps_down: number;
     member_checks_failing: number;
     certs_expiring: number;
+    /** 47f919a: certificates with a wrong name, an untrusted chain, or expired */
+    certs_invalid: number;
   };
   member_checks_capped: { checked: number; skipped: number } | null;
   stale: boolean;

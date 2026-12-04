@@ -2886,6 +2886,8 @@
         "member_checks_failing_other": "{{n}} בדיקות נכשלות בשרתים",
         "certs_expiring_one": "תעודה {{n}} עומדת לפוג",
         "certs_expiring_other": "{{n}} תעודות עומדות לפוג",
+        "certs_invalid_one": "תעודה {{n}} פסולה (שם שגוי, לא מהימנה או שפג תוקפה)",
+        "certs_invalid_other": "{{n}} תעודות פסולות (שם שגוי, לא מהימנות או שפג תוקפן)",
         "services_stopped_one": "שירות {{n}} נעצר",
         "services_stopped_other": "{{n}} שירותים נעצרו",
         "app_pools_not_running_one": "מאגר יישומים {{n}} אינו פועל",

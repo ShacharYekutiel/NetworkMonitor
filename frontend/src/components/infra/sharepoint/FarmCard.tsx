@@ -305,6 +305,7 @@ export function FarmCard({ farm }: { farm: SharePointFarm }) {
     ['web_apps_down', 'down'],
     ['member_checks_failing', 'warning'],
     ['certs_expiring', 'warning'],
+    ['certs_invalid', 'down'],
     ['services_stopped', 'warning'],
     ['app_pools_not_running', 'down'],
   ];

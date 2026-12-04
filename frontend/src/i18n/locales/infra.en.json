@@ -2832,6 +2832,8 @@
         "member_checks_failing_other": "{{n}} checks failing on servers",
         "certs_expiring_one": "{{n}} certificate expiring",
         "certs_expiring_other": "{{n}} certificates expiring",
+        "certs_invalid_one": "{{n}} certificate failing (wrong name, untrusted or expired)",
+        "certs_invalid_other": "{{n}} certificates failing (wrong name, untrusted or expired)",
         "services_stopped_one": "{{n}} service stopped",
         "services_stopped_other": "{{n}} services stopped",
         "app_pools_not_running_one": "{{n}} application pool not running",
