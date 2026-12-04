@@ -117,7 +117,7 @@ def _winrm_libdefaults() -> list[str]:
     ]
 
 
-def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[str] = ()) -> list[str]:
+def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[tuple[str, str]] = ()) -> list[str]:
     """`sso_maps`: SSO realms whose domain lies under an added WinRM realm's domain — their own
     (more specific) mapping is written too, derived from the SSO realm, so a host of the SSO
     domain keeps its realm (MIT takes the longest matching `[domain_realm]` suffix)."""
@@ -130,17 +130,27 @@ def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[str] = ()) -> lis
     for r in realms:
         domain = r.name.lower()
         lines += [f"    .{domain} = {r.name}", f"    {domain} = {r.name}"]
-    for name in sso_maps:
+    for name, parent in sso_maps:
         domain = name.lower()
-        lines += [f"    .{domain} = {name}", f"    {domain} = {name}"]
+        lines += [
+            f"    # keeps {domain} on {name}: added because WinRM realm {parent} is a parent "
+            "domain",
+            f"    .{domain} = {name}",
+            f"    {domain} = {name}",
+        ]
     lines.append("")
     return lines
 
 
-def sso_under_winrm(sso: Iterable[str], added: Sequence[WinrmRealm]) -> list[str]:
-    """The SSO realms whose domain is a sub-domain of an added WinRM realm's domain."""
-    parents = [r.name.lower() for r in added]
-    return sorted(r for r in sso if any(r.lower().endswith("." + p) for p in parents))
+def sso_under_winrm(sso: Iterable[str], added: Sequence[WinrmRealm]) -> list[tuple[str, str]]:
+    """(SSO realm, the WinRM realm whose domain is its parent) for each SSO realm whose domain
+    is a sub-domain of an added WinRM realm's domain (the closest parent named)."""
+    out = []
+    for r in sorted(sso):
+        parents = [w.name for w in added if r.lower().endswith("." + w.name.lower())]
+        if parents:
+            out.append((r, max(parents, key=len)))
+    return out
 
 
 def compose(

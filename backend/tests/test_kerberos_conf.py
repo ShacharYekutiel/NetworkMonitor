@@ -435,15 +435,22 @@ def test_parent_domain_keeps_sso_domain_mapping() -> None:
         "[domain_realm]\n"
         "    .example.com = EXAMPLE.COM\n"
         "    example.com = EXAMPLE.COM\n"
+        "    # keeps corp.example.com on CORP.EXAMPLE.COM: added because WinRM realm EXAMPLE.COM"
+        " is a parent domain\n"
         "    .corp.example.com = CORP.EXAMPLE.COM\n"
         "    corp.example.com = CORP.EXAMPLE.COM\n"
     )
-    # unrelated domains add no SSO mapping (the earlier outputs are unchanged)
+    assert c.text.count("# keeps") == 1
+    # unrelated domains add no SSO mapping nor comment (the earlier outputs are unchanged)
     c = kc.compose(["EXAMPLE.NET"], [CORP])
-    assert ".example.net" not in c.text  # type: ignore[union-attr]
+    assert ".example.net" not in c.text and "#" not in c.text  # type: ignore[union-attr]
     # a child of the SSO domain needs none either (its own entry is the longer match)
     c = kc.compose(["EXAMPLE.COM"], [kc.WinrmRealm("CORP.EXAMPLE.COM", ("dc.corp.example.com",))])
     assert "    .example.com = EXAMPLE.COM" not in c.text  # type: ignore[union-attr]
+    assert "#" not in c.text  # type: ignore[union-attr]
+    for sso in (["EXAMPLE.NET"], None):  # SSO alone / WinRM alone: never a comment
+        c = kc.compose(sso, [] if sso else [CORP])
+        assert c is not None and "#" not in c.text
 
 
 HOST_REALM = r"""
