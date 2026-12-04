@@ -4,8 +4,9 @@ api.md § [infra-S3] Endpoints, `WinrmPreview`; the bind body's `winrm`).
 - **Dry run** (`preview_hook`): run on the preview's open `winrm` session after every query ran
   once — `about` from the `os` query's row (else `about_error`), the privilege check
   (`PrivilegeReport` with `notes`), for `windows_app_generic` the live services list for the
-  picker (one unfiltered `service_state` read, at most `infra_query_max_rows`, `services_capped`
-  when cut), and the per-set `counts` with `cap: SetCap | null`. Nothing stored.
+  picker (one unfiltered `service_state` read, at most `infra_query_max_rows`; a cut list is
+  `counts.services.cap`, the S2 `SetCap` with `limit: "query_rows"`), and the per-set
+  `counts` with `cap: SetCap | null`. Nothing stored.
 - **Apply**: `check_body` (`winrm` on a template of another source → `422` at
   `["body","winrm"]`; omitted / `null` / `{}` mean "no acceptance"), `before_bind` (with
   `accept_risk_digest`: a fresh check on its own short session; another digest → `409
@@ -129,8 +130,8 @@ async def preview_block(
         "about_error": about_error,
         "privileges": _not_checked(),
         "services": None,
-        "services_capped": False,
     }
+    services_cut = False
     sess = runner.sessions.get(SOURCE)
     if sess is not None and about is not None:
         remaining = deadline - loop.time()
@@ -163,7 +164,7 @@ async def preview_block(
             )
             res = await runner.run(q, min(60.0, remaining))
             cap = int(runner.ctx.query_max_rows)
-            out["services"], out["services_capped"] = services_of(res, cap)
+            out["services"], services_cut = services_of(res, cap)
             if out["services"] is None:
                 warnings.append("The list of services could not be read.")
     sets = []
@@ -171,7 +172,18 @@ async def preview_block(
         res = results.get(s["query"])
         rows = res.rows if res is not None and res.status == "ok" else []
         sets.append(preview_counts(s, rows, max_setting=facts.set_max))
-    out["counts"] = counts_of(sets, results, facts.set_max, int(runner.ctx.query_max_rows))
+    query_rows = int(runner.ctx.query_max_rows)
+    out["counts"] = counts_of(sets, results, facts.set_max, query_rows)
+    if out["services"] is not None:  # the picker's cut: the S2 per-set shape (lead ruling)
+        entry = out["counts"].setdefault(
+            "services",
+            {"rows": len(out["services"]), "with_sensor": 0, "capped": False, "cap": None},
+        )
+        if services_cut:
+            entry["capped"] = True
+            entry["cap"] = {"set": "services", "set_id": None, "limit": "query_rows",
+                            "matching": None, "max_instances": len(out["services"]),
+                            "ceiling": query_rows, "setting": "infra_query_max_rows"}  # fmt: skip
     if warnings:
         out["warnings"] = warnings  # moved into the preview's `warnings` by the caller
     return out

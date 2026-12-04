@@ -82,9 +82,13 @@ def test_preview_block(monkeypatch: pytest.MonkeyPatch) -> None:
     assert out["about"]["version"] == "10.0.20348" and out["about_error"] is None
     assert out["privileges"]["state"] == "excess" and out["privileges"]["blocking"] is True
     assert out["privileges"]["notes"] == ["uac_filtered"]
-    assert len(out["services"]) == 2 and out["services_capped"] is True
+    assert len(out["services"]) == 2 and "services_capped" not in out
+    assert out["counts"]["services"] == {
+        "rows": 2, "with_sensor": 0, "capped": True,
+        "cap": {"set": "services", "set_id": None, "limit": "query_rows", "matching": None,
+                "max_instances": 2, "ceiling": 2, "setting": "infra_query_max_rows"}}  # fmt: skip
     assert runner.ran[0].kind == "service_state" and runner.ran[0].fields == {}  # unfiltered
-    assert out["counts"] == {} and "warnings" not in out
+    assert "warnings" not in out
     # windows_server: no picker; an unreadable server: about_error + warning, nothing checked
     out = asyncio.run(go({"os": os_row}, "windows_server"))
     assert out["services"] is None
