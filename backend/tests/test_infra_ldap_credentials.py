@@ -424,14 +424,14 @@ async def test_nl1_psrp_connection_test(
 
 
 @requires_db
-async def test_psrp_not_installed_without_the_collector(
+async def test_psrp_not_installed_without_the_library(
     rt: Any, infra: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Until S6-08's `infra/psrp/conntest.run` exists the test answers `502 psrp_error`
-    `not_installed` (nothing sent)."""
-    import sys
+    """Without the PSRP library (psrpcore) the test answers `502 psrp_error` `not_installed`
+    before anything is resolved or sent (B7's `conntest.run` checks it first)."""
+    from netmon.infra.psrp import client as psrp_client
 
-    monkeypatch.setitem(sys.modules, "netmon.infra.psrp.conntest", None)  # absent: ImportError
+    monkeypatch.setattr(psrp_client, "installed", lambda: False)
     org = await make_device(infra, name="org-ni")
     ex = await make_device(infra, name="ex-ni")
     await infra.put(
