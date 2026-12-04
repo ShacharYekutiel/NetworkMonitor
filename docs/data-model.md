@@ -8731,7 +8731,7 @@ correction: `infra_relations` has no `attributes` column, so the "removed" mark 
 |---|---|---|---|---|---|
 | `exchange_server` | `services` | `Name` | `DisplayName` | `State`, `StartMode` | attributes-only; rollup `services_stopped` (auto-start services not running) |
 | `exchange_server` | `copy_queues` | `Name` (counter instance = database) | same | `CopyQueueLength`, `ReplayQueueLength` (as built) | per passive copy: channels `copy_queue`, `replay_queue` (no default thresholds) |
-| `exchange_server` | `mounted_databases` | `Name` (counter instance = database) | same | `DatabaseMounted` (SE / 2019), `ActiveMailboxes` (2016 variant: `MSExchangeIS Store` instances) | attributes-only (read by the org join) |
+| `exchange_server` | `mounted_databases` | `Name` (counter instance = database) | same | `DatabaseMounted` (SE / 2019), `ActiveMailboxes` (2016 variant: `MSExchangeIS Store` instances) | attributes-only (read by the org join); v2: the counter's `_total` instance excluded |
 | `exchange_endpoints` (v2) | `cert_smtp_25`, `cert_smtp_587`, `cert_tls_443` (one per certificate probe: `smtp_25`, `smtp_587`, `tls_443`) | `sha256` | `sha256` | `subject_cn` only (as the probe reports it; never the full subject, issuer, SAN or dates) | attributes-only; `ExchangeOrg.certificates_expiring[].subject_cn` (item 25) |
 | `exchange_org` | `servers` | `objectGUID` | `name` | `dns_name`, `version`, `roles`, `dag` | attributes-only; view with `exchange_queue` |
 | `exchange_org` | `dags` | `objectGUID` | `name` | `servers` (count), `ipv4` | attributes-only; view with `dag_cluster` |

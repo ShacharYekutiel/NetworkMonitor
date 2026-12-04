@@ -849,12 +849,7 @@ async def test_option_a_mounted_on_join_from_the_server_bindings(
 
 
 @requires_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="template defect (reported): mounted_databases keeps the Store fallback's "
-    "_total instance as a database (copy_queues excludes it with auto_add)",
-)
-async def test_store_fallback_has_no_total_database(
+async def test_store_fallback_has_no_total_database(  # the defect fixed by exchange_server v2
     rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, winrm_sim_factory: Any
 ) -> None:
     from tests.test_infra_windows_e2e import bind, server_device

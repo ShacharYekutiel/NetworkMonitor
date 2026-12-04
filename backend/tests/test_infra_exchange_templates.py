@@ -108,6 +108,37 @@ def test_every_query_feeds_something() -> None:
         assert {q["id"] for q in t["queries"]} == fed, tid
 
 
+def test_server_v2_mounted_databases_leave_out_total() -> None:
+    """[infra-S6] QA6's f48078e defect (B11): with the 2016 `MSExchangeIS Store` fallback the
+    counter's `_total` instance was kept as a mounted database; v2 excludes it (as copy_queues
+    does for its sensors). v1 → v2 changes only that set's `exclude`."""
+    from netmon.infra.sets import plan
+
+    prev = (
+        Path(__file__).resolve().parent
+        / "fixtures/templates_infra/previous/exchange_server-v1.yaml"
+    )
+    v1 = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")  # never git show
+    v2 = _tpl("exchange_server")
+    assert (v1["version"], v2["version"]) == (1, 2)
+    s1 = next(x for x in v1["instance_sets"] if x["id"] == "mounted_databases")
+    s2 = next(x for x in v2["instance_sets"] if x["id"] == "mounted_databases")
+    assert {k: v for k, v in s2.items() if k != "exclude"} == {
+        k: v for k, v in s1.items() if k != "exclude"
+    }
+    strip = {"version", "instance_sets"}
+    assert {k: v for k, v in v1.items() if k not in strip} == {
+        k: v for k, v in v2.items() if k not in strip
+    }
+    assert [x for x in v1["instance_sets"] if x["id"] != "mounted_databases"] == [
+        x for x in v2["instance_sets"] if x["id"] != "mounted_databases"
+    ]
+    rows = [{"Name": "_total", "ActiveMailboxes": 9}, {"Name": "_Total"},
+            {"Name": "DB16-01", "ActiveMailboxes": 4}]  # fmt: skip
+    dropped, kept = plan.classify(s2, rows)
+    assert [c.key for c in kept] == ["DB16-01"] and dropped["excluded"] == 2
+
+
 def test_endpoints_v2_adds_only_the_cn_sets() -> None:
     """[infra-S6] B11: `exchange_endpoints` v2 keeps the CN of each certificate probe (owner item
     25, `ExchangeOrg.certificates_expiring[].subject_cn`) in one attributes-only set per probe;

@@ -6,9 +6,11 @@
 # warnings of Exchange sources (vendor events, prefix "Exchange"). Every service, counter class /
 # property and event source is **unverified** per version (design § 4.7.6): the WS-Man simulator's
 # synthetic overlays per version, then the owner's stop.
+# v2: mounted_databases leaves out the counter's `_total` instance (the 2016 Store fallback
+# reported it as a database; copy_queues already excludes it).
 schema: 2
 id: exchange_server
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the WS-Man simulator's synthetic Exchange overlays only; not yet a real Exchange server"
@@ -231,6 +233,7 @@ instance_sets:
     key: Name  # the counter instance: the database (read by the organisation's mounted-on join)
     label: Name
     attributes: [DatabaseMounted, ActiveMailboxes]
+    exclude: [{field: Name, op: equals, value: _total}]  # the counter's total, not a database
     max: 200
     missing_policy: warning
     purge_missing: true
