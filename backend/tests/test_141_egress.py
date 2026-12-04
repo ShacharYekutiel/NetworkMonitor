@@ -522,3 +522,32 @@ async def test_loopback_setting_and_sensor_api(
     ]
     assert "blocked by the egress filter" in caplog.text and "local hook" in caplog.text
     await asyncio.sleep(0)
+
+
+async def test_pinned_request_keeps_a_callers_sni_hostname(
+    production_filter: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The guard sets SNI to the original host, but a caller's own sni_hostname (http_get vhost)
+    is kept; the connection still goes only to the checked address."""
+    seen: list[tuple[str, str | None]] = []
+
+    class Inner(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            seen.append((request.url.host, request.extensions.get("sni_hostname")))
+            return httpx.Response(200)
+
+    looked_up = fake_dns(monkeypatch, {"farm1.example.test": ["93.184.216.34"]})
+    t = egress.GuardedTransport(Inner())
+    await t.handle_async_request(httpx.Request("GET", "https://farm1.example.test/"))
+    await t.handle_async_request(
+        httpx.Request(
+            "GET",
+            "https://farm1.example.test/",
+            extensions={"sni_hostname": "portal.example.test"},
+        )
+    )
+    assert seen == [
+        ("93.184.216.34", "farm1.example.test"),
+        ("93.184.216.34", "portal.example.test"),
+    ]
+    assert looked_up == ["farm1.example.test", "farm1.example.test"]  # the vhost is never resolved

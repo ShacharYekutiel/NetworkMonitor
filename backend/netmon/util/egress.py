@@ -220,7 +220,8 @@ class GuardedTransport(httpx.AsyncBaseTransport):
     """Wraps a transport: check the target of every request (so also every redirect hop).
 
     `PIN` (direct connections): connect to the checked IP address, keeping the original host
-    for the ``Host`` header and for TLS (SNI and certificate name check).
+    for the ``Host`` header and for TLS (SNI and certificate name check), unless the request
+    already carries its own ``sni_hostname`` extension.
     `CHECK` (the inner transport is an outbound proxy, which resolves and connects): check.
     `NAMES`: only the rules that need no DNS."""
 
@@ -252,7 +253,12 @@ class GuardedTransport(httpx.AsyncBaseTransport):
                 url.copy_with(host=addr.split("%", 1)[0]),
                 headers=request.headers,  # Host: the original host (set when the request was built)
                 stream=request.stream,
-                extensions={**request.extensions, "sni_hostname": host.rstrip(".")},
+                # TLS name: the original host, unless the caller set its own (http_get vhost);
+                # the connection still goes only to the checked address above
+                extensions={
+                    **request.extensions,
+                    "sni_hostname": request.extensions.get("sni_hostname") or host.rstrip("."),
+                },
             )
             try:
                 return await self.inner.handle_async_request(pinned)
