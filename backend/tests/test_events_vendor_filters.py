@@ -203,3 +203,60 @@ async def test_explain_same_events_plan(rt: Any, admin: httpx.AsyncClient, dev: 
 
     assert "Seq Scan on infra_vendor_event_fields" not in on, on
     assert events_paths(on) == events_paths(off), (off, on)
+
+
+async def test_vendor_filter_across_pages(rt: Any, admin: httpx.AsyncClient, dev: int) -> None:
+    """A vendor filter matching rows spread over several pages: the filter is applied before
+    LIMIT (every page full, total = matches), page order is time/id (and severity when sorted)
+    exactly as with the areas OFF, and no row is lost or repeated between pages."""
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text(
+                "INSERT INTO events (time, kind, device_id, device_name, message, severity) "
+                "SELECT now() - make_interval(secs => 1000 + g), CASE WHEN g % 2 = 0 THEN "
+                "'infra_vendor_event' ELSE 'status_change' END, :d, 'win-log', 'p' || g, "
+                "CASE WHEN g % 5 = 0 THEN 'critical' WHEN g % 3 = 0 THEN 'warning' END "
+                "FROM generate_series(1, 60) g"
+            ),
+            {"d": dev},
+        )
+        await s.execute(
+            text(
+                "INSERT INTO infra_vendor_event_fields (event_id, device_id, time, channel, level) "
+                "SELECT id, device_id, time, CASE WHEN substr(message, 2)::int % 4 = 0 "
+                "THEN 'System' ELSE 'Application' END, 'info' FROM events "
+                "WHERE kind = 'infra_vendor_event' AND message LIKE 'p%' ON CONFLICT DO NOTHING"
+            )
+        )
+        await s.commit()
+
+    async def walk(**p: Any) -> tuple[list[int], int]:
+        ids: list[int] = []
+        total, page_no = -1, 1
+        while True:
+            r = await admin.get(
+                "/api/events", params={"device_id": dev, "page_size": 4, "page": page_no, **p}
+            )
+            assert r.status_code == 200, r.text
+            body = r.json()
+            total = body["total"]
+            ids += [e["id"] for e in body["items"]]
+            if page_no * 4 >= total:
+                assert len(body["items"]) == total - (page_no - 1) * 4
+                return ids, total
+            assert len(body["items"]) == 4  # filtered before LIMIT: every page full
+            page_no += 1
+
+    _areas(rt, True)
+    try:
+        ids, total = await walk(log=["System"])
+        # g % 4 == 0 in 1..60 (15) + the fixture's two System rows
+        assert total == 17 and len(ids) == len(set(ids)) == 17
+        on_all, _ = await walk()
+        on_sev, _ = await walk(sort="severity")
+    finally:
+        _areas(rt, False)
+    off_all, _ = await walk()
+    off_sev, _ = await walk(sort="severity")
+    assert on_all == off_all and on_sev == off_sev  # the order survives the outer JOIN
+    assert [i for i in on_all if i in set(ids)] == ids  # filtered pages keep time / id order
