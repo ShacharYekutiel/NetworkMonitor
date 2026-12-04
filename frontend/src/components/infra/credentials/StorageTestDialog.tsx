@@ -24,7 +24,12 @@ import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
 import { PinOffer, TestSteps } from './HttpApiTestDialog';
 import { parsePort } from './httpApiForm';
-import { secretRequiredFields, TestSecretInputs, useTestSecrets } from './testSecrets';
+import {
+  secretRequiredFields,
+  TestSecretInputs,
+  usePredictedSecrets,
+  useTestSecrets,
+} from './testSecrets';
 import { storageFailureOf } from './storageForm';
 
 /** "Cluster account" / "SVM account (svm1)". */
@@ -121,7 +126,8 @@ export function StorageTestDialog({
   const [port, setPort] = useState('');
   const [pinned, setPinned] = useState<string | null>(null);
   // [1.8.1] secrets typed for this test after a 422 secret_required (saved profile only)
-  const secrets = useTestSecrets();
+  const predicted = usePredictedSecrets(profileId, open, targetKind, credentials);
+  const secrets = useTestSecrets(predicted);
   const { clear } = secrets;
   // the request is built by the click (target, port, the typed secrets) and passed to `mutate`
   const run = useMutation({

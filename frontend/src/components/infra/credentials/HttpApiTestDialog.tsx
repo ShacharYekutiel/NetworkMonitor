@@ -18,7 +18,12 @@ import { StatusGlyph } from '../../Status';
 import { testTarget } from '../../profiles/ProfileTestDialog';
 import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { failureOf, parsePort, portRefused } from './httpApiForm';
-import { secretRequiredFields, TestSecretInputs, useTestSecrets } from './testSecrets';
+import {
+  secretRequiredFields,
+  TestSecretInputs,
+  usePredictedSecrets,
+  useTestSecrets,
+} from './testSecrets';
 
 export function TestSteps({
   steps,
@@ -130,7 +135,8 @@ export function HttpApiTestDialog({
   const [port, setPort] = useState('');
   const [pinned, setPinned] = useState<string | null>(null);
   // [1.8.1] secrets typed for this test after a 422 secret_required (saved profile only)
-  const secrets = useTestSecrets();
+  const predicted = usePredictedSecrets(profileId, open, targetKind, credentials);
+  const secrets = useTestSecrets(predicted);
   const { clear } = secrets;
   // the request is built by the click (target, path, port, the typed secrets) and passed to `mutate`
   const run = useMutation({

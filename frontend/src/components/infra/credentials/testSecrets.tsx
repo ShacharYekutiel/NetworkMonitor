@@ -6,6 +6,8 @@
 // merged over the unsaved values. Pattern and wording as the network line's ProfileTestDialog
 // (rel-1.8.1): never prefilled, never stored, never echoed; cleared with the target and on close.
 import { useCallback, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { profilesApi, qkp } from '../../../api/profiles';
 import { isApiError } from '../../../api/client';
 import { useInfraT } from '../../../i18n/infra';
 import { Field, Input, Notice } from '../../ui';
@@ -24,10 +26,55 @@ export function secretRequiredFields(e: unknown): TestSecretField[] | null {
 }
 
 /**
- * The secrets of one test target: what the server named, what was typed. `clear()` on open, on
- * close and when the target changes, so a secret typed for one target never goes to another.
+ * [1.8.1 parity] The stored secrets a test of a saved profile would take from storage, so a typed
+ * address (which never gets them: the server always answers 422) is asked for them up front. Same
+ * rule as rel-1.8.1's `storedSecretsUsed`: set in the profile (`<field>_set`), relevant to its sign-in
+ * (http_api: `basic` → password, `bearer` → token, the unsaved `auth` wins), and not entered in the
+ * unsaved values.
  */
-export function useTestSecrets() {
+export function storedSecretsUsed(
+  stored: { credentials?: unknown } | undefined,
+  given?: object,
+): TestSecretField[] {
+  const c = (stored?.credentials ?? null) as Record<string, unknown> | null;
+  if (!c) return [];
+  const g = (given ?? {}) as Record<string, unknown>;
+  const entered = (f: string) => typeof g[f] === 'string';
+  const auth = (g.auth ?? c.auth) as string | undefined;
+  const relevant: TestSecretField[] =
+    auth === undefined
+      ? ['password']
+      : auth === 'basic'
+        ? ['password']
+        : auth === 'bearer'
+          ? ['token']
+          : [];
+  return relevant.filter((f) => c[`${f}_set`] === true && !entered(f));
+}
+
+/** The predicted fields of a typed address with a saved profile (none for a device target). */
+export function usePredictedSecrets(
+  profileId: number | undefined,
+  open: boolean,
+  targetKind: 'device' | 'host',
+  given?: object,
+): TestSecretField[] {
+  const stored = useQuery({
+    queryKey: qkp.one(profileId ?? 0),
+    queryFn: () => profilesApi.get(profileId!),
+    enabled: open && profileId !== undefined,
+  });
+  return profileId !== undefined && targetKind === 'host'
+    ? storedSecretsUsed(stored.data, given)
+    : [];
+}
+
+/**
+ * The secrets of one test target: what is predicted (a typed address), what the server named, what
+ * was typed. `clear()` on open, on close and when the target changes, so a secret typed for one
+ * target never goes to another.
+ */
+export function useTestSecrets(predicted: TestSecretField[] = []) {
   const [named, setNamed] = useState<TestSecretField[]>([]);
   const [values, setValues] = useState<Partial<Record<TestSecretField, string>>>({});
   // stable functions: the dialogs clear in effects keyed on them
@@ -44,20 +91,24 @@ export function useTestSecrets() {
     setNamed((n) => (n.length ? [] : n));
     setValues((x) => (Object.keys(x).length ? {} : x));
   }, []);
+  const fields = TEST_SECRET_FIELDS.filter((f) => predicted.includes(f) || named.includes(f));
   return {
     named,
+    predicted,
+    fields,
     values,
     onError,
     set,
     clear,
-    /** the typed secrets of the named fields (empty ones left out), for the request */
+    /** the typed secrets of the asked fields (empty ones left out), for the request */
     entered: (): Partial<Record<TestSecretField, string>> =>
-      Object.fromEntries(named.filter((f) => values[f]).map((f) => [f, values[f]!])),
+      Object.fromEntries(fields.filter((f) => values[f]).map((f) => [f, values[f]!])),
   };
 }
 export type TestSecrets = ReturnType<typeof useTestSecrets>;
 
-/** The explanation (after a 422 secret_required) and one write-only input per named field. */
+/** The explanation (up front for a typed address, or after a 422 secret_required) and one
+ * write-only input per asked field. */
 export function TestSecretInputs({
   secrets,
   error,
@@ -73,9 +124,18 @@ export function TestSecretInputs({
 }) {
   const ti = useInfraT();
   const gate = secretRequiredFields(error) !== null;
-  if (!secrets.named.length) return null;
+  if (!secrets.fields.length) return null;
   return (
     <>
+      {/* a typed address with a stored secret: asked up front, before any request */}
+      {!gate && secrets.predicted.length > 0 && (
+        <p
+          className="m-0 rounded-lg bg-chip px-3 py-2 text-[13px] text-ink-muted"
+          data-testid={`${prefix}-secret-upfront`}
+        >
+          {ti('f0.secret.modeHost')}
+        </p>
+      )}
       {gate && (
         <Notice tone="warning" className="text-[13px]">
           <span data-testid={`${prefix}-secret-required`}>
@@ -90,7 +150,7 @@ export function TestSecretInputs({
         <legend className="px-1 text-xs font-semibold text-ink-muted">
           {ti('f0.secret.forTest')}
         </legend>
-        {secrets.named.map((f) => {
+        {secrets.fields.map((f) => {
           const bad = gate && !secrets.values[f];
           return (
             <Field

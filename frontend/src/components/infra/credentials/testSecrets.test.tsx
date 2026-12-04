@@ -38,6 +38,9 @@ const KINDS: {
   kind: Kind;
   prefix: string;
   fields: string[];
+  /** the saved profile with a stored secret (the field the up-front path asks for) */
+  stored: Record<string, unknown>;
+  upfront: string[];
   ok: unknown;
   dialog: (open: boolean, onClose: () => void) => ReactNode;
 }[] = [
@@ -45,6 +48,16 @@ const KINDS: {
     kind: 'vsphere',
     prefix: 'vsphere-test',
     fields: ['password'],
+    stored: {
+      username: 'm',
+      password: null,
+      password_set: true,
+      port: 443,
+      verify_tls: true,
+      ca_pem: null,
+      pinned_sha256: null,
+    },
+    upfront: ['password'],
     ok: {
       ok: true,
       kind: 'vsphere',
@@ -64,6 +77,17 @@ const KINDS: {
     kind: 'storage',
     prefix: 'storage-test',
     fields: ['password'],
+    stored: {
+      auth: 'basic',
+      username: 'm',
+      password: null,
+      password_set: true,
+      port: 443,
+      verify_tls: true,
+      ca_pem: null,
+      pinned_sha256: null,
+    },
+    upfront: ['password'],
     ok: {
       ok: true,
       kind: 'storage_api',
@@ -84,6 +108,19 @@ const KINDS: {
     kind: 'http',
     prefix: 'http-test',
     fields: ['password', 'token'],
+    // bearer: only the token is asked (the stored password does not apply to this sign-in)
+    stored: {
+      auth: 'bearer',
+      username: null,
+      password: null,
+      password_set: true,
+      token: null,
+      token_set: true,
+      verify_tls: true,
+      ca_pem: null,
+      pinned_sha256: null,
+    },
+    upfront: ['token'],
     ok: {
       ok: true,
       kind: 'http_api',
@@ -114,9 +151,20 @@ const gate = (fields: string[]) => ({
   },
 });
 
-/** First test → 422 naming `fields`; a test carrying every field → 200 `ok`. */
-function routes(fields: string[], ok: unknown, lang: 'en' | 'he') {
+/** First test → 422 naming `fields`; a test carrying every field → 200 `ok`. `stored`: the saved
+ * profile's credentials as `GET /api/connection-profiles/9` answers them (write-only `*_set`). */
+function routes(
+  fields: string[],
+  ok: unknown,
+  lang: 'en' | 'he',
+  stored?: Record<string, unknown>,
+) {
   return (m: string, url: string, body: unknown) => {
+    if (stored && m === 'GET' && url === '/api/connection-profiles/9')
+      return {
+        status: 200,
+        body: { id: 9, kind: 'x', name: 'p', description: '', credentials: stored },
+      };
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
@@ -292,6 +340,59 @@ describe.each(KINDS)('[1.8.1] stored-secret gate: $kind test dialog', (k) => {
     );
   });
 
+  it('typed address with a stored secret: asked up front, the first request carries it', async () => {
+    // the server answers 422 unless every field the up-front path asks for is sent
+    const calls = mockFetch(routes(k.upfront, k.ok, 'en', k.stored));
+    wrap(<Harness k={k} />);
+    await screen.findByTestId(`${k.prefix}-run`);
+    // device mode: nothing asked before the server says so
+    expect(screen.queryByTestId(`${k.prefix}-secrets`)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'An address' }));
+    const box = await screen.findByTestId(`${k.prefix}-secrets`);
+    expect(screen.getByTestId(`${k.prefix}-secret-upfront`)).toHaveTextContent(
+      'The stored secret is never sent to a typed address',
+    );
+    expect(screen.queryByTestId(`${k.prefix}-secret-required`)).toBeNull();
+    expect(
+      within(box)
+        .getAllByTestId(new RegExp(`^${k.prefix}-secret-`))
+        .map((x) => x.getAttribute('data-testid')),
+    ).toEqual(k.upfront.map((f) => `${k.prefix}-secret-${f}`));
+    const typed: Record<string, string> = { password: SECRET, token: TOKEN };
+    for (const f of k.upfront) {
+      const input = within(box).getByTestId(`${k.prefix}-secret-${f}`) as HTMLInputElement;
+      expect(input.type).toBe('password');
+      expect(input.value).toBe('');
+      fireEvent.change(input, { target: { value: typed[f] } });
+    }
+    fireEvent.change(screen.getByTestId(`${k.prefix}-host`), {
+      target: { value: 'other.example.test' },
+    });
+    fireEvent.click(screen.getByTestId(`${k.prefix}-run`));
+    await screen.findByTestId(`${k.prefix}-result`);
+    // one request, no failed round-trip first
+    expect(tests(calls)).toHaveLength(1);
+    expect((tests(calls)[0].body as { credentials: unknown }).credentials).toEqual(
+      Object.fromEntries(k.upfront.map((f) => [f, typed[f]])),
+    );
+  });
+
+  it('typed address, profile without a stored secret: nothing asked up front', async () => {
+    const none = Object.fromEntries(
+      Object.entries(k.stored).map(([key, v]) => [key, key.endsWith('_set') ? false : v]),
+    );
+    const calls = mockFetch(routes(k.upfront, k.ok, 'en', none));
+    wrap(<Harness k={k} />);
+    fireEvent.click(await screen.findByRole('radio', { name: 'An address' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'GET' && c.url === '/api/connection-profiles/9')).toBe(
+        true,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByTestId(`${k.prefix}-secrets`)).toBeNull();
+  });
+
   it('Hebrew: the explanation and the field labels in Hebrew', async () => {
     await i18n.changeLanguage('he');
     mockFetch(routes(k.fields, k.ok, 'he'));
@@ -305,5 +406,16 @@ describe.each(KINDS)('[1.8.1] stored-secret gate: $kind test dialog', (k) => {
     expect(box).toHaveTextContent('סיסמה');
     if (k.fields.includes('token')) expect(box).toHaveTextContent('אסימון');
     expect(box).toHaveTextContent('משמש לבדיקה הזו בלבד; דבר לא נשמר.');
+  });
+
+  it('Hebrew: the up-front line for a typed address', async () => {
+    await i18n.changeLanguage('he');
+    mockFetch(routes(k.upfront, k.ok, 'he', k.stored));
+    wrap(<Harness k={k} />);
+    await screen.findByTestId(`${k.prefix}-run`);
+    fireEvent.click(screen.getAllByRole('radio')[1]);
+    expect(await screen.findByTestId(`${k.prefix}-secret-upfront`)).toHaveTextContent(
+      'הסוד השמור אף פעם לא נשלח לכתובת שהוקלדה ידנית',
+    );
   });
 });
