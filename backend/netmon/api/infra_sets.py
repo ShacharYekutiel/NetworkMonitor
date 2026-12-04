@@ -238,6 +238,33 @@ async def sync_now(binding_id: int, _: Admin, rt: RT, session: DB) -> Response:
     return Response(status_code=202)
 
 
+def _refuse_max_from(sr: Any, b: Any) -> None:
+    """[infra-S5] A set whose `max` follows a setting (`max_from`, owner item 20) reads it at
+    each sync: a PATCH of its max would be overwritten silently, so it is refused (422
+    `set_max_follows_setting` naming the setting; nothing changed)."""
+    from netmon.api.errors import ApiError
+    from netmon.infra.collector import bounds
+
+    spec = next(
+        (s for s in (b.resolved or {}).get("instance_sets") or [] if s.get("id") == sr.set_key),
+        {},
+    )
+    key = bounds.max_setting(spec)
+    if key is None:
+        return
+    l10n = {
+        "en": f"This set's maximum follows the setting {key}: change it in Settings › Limits",
+        "he": f"המקסימום של קבוצה זו נקבע לפי ההגדרה {key}: יש לשנות אותה בהגדרות › מגבלות",
+    }
+    raise ApiError(
+        422,
+        "set_max_follows_setting",
+        l10n["en"],
+        [{"loc": ["body", "max_instances"], "msg": l10n["en"], "message_l10n": l10n,
+          "setting": key}],
+    )  # fmt: skip
+
+
 @router.patch("/api/infra/sets/{set_id}")
 async def patch_set(
     set_id: int, body: SetPatch, _: Admin, rt: RT, session: DB, actx: Audit
@@ -259,6 +286,7 @@ async def patch_set(
     if "max_instances" in given:
         if body.max_instances is None:
             raise validation_error(["body", "max_instances"], "must not be null")
+        _refuse_max_from(sr, b)  # [infra-S5] a max that follows a setting: change the setting
         cap = await sets_exec.setting(session, "infra_set_max_instances")
         if body.max_instances > cap:
             raise validation_error(

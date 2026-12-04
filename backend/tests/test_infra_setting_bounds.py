@@ -434,3 +434,50 @@ async def test_setting_forms_through_sync_and_writer(
             "infra_sql_job_failed_status": "warning",
         }
         await admin.put("/api/settings", json=back)
+
+
+@requires_db
+async def test_patch_of_a_setting_backed_max_is_refused(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    sets_template: None,  # noqa: F811 (the fixture)
+    coll: Any,  # noqa: F811 (the fixture)
+) -> None:
+    """A set whose max follows a setting refuses a PATCH of its max (422, nothing changed,
+    the setting named); a set without `max_from` accepts it as before."""
+    from tests.test_infra_sets import _bind, _q, _sets
+
+    b = await _bind(admin, "sqlpatch1")
+    snap = (await _q(rt, "SELECT resolved FROM template_bindings WHERE id = :b", b=b["id"]))[0][
+        "resolved"
+    ]
+    svc = next(s for s in snap["instance_sets"] if s["id"] == "svc")
+    svc["max_from"] = {"setting": "infra_sql_database_sensor_max"}
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE template_bindings SET resolved = CAST(:r AS jsonb) WHERE id = :b"),
+            {"r": json.dumps(snap), "b": b["id"]},
+        )
+        await s.commit()
+    sets = await _sets(admin, b)
+    before = sets["svc"]["max_instances"]
+    r = await admin.patch(f"/api/infra/sets/{sets['svc']['id']}",
+                          json={"max_instances": 2, "sync_interval_s": 600})  # fmt: skip
+    assert r.status_code == 422, r.text
+    err = r.json()["error"]
+    assert err["code"] == "set_max_follows_setting"
+    d = err["details"][0]
+    assert d["loc"] == ["body", "max_instances"]
+    assert d["setting"] == "infra_sql_database_sensor_max"
+    assert "infra_sql_database_sensor_max" in d["message_l10n"]["en"]
+    assert "infra_sql_database_sensor_max" in d["message_l10n"]["he"]
+    after = (await _sets(admin, b))["svc"]
+    assert (
+        after["max_instances"] == before
+        and after["sync_interval_s"] == sets["svc"]["sync_interval_s"]
+    )  # nothing changed
+    # other fields of that set still change; a set without max_from takes a max as today
+    r = await admin.patch(f"/api/infra/sets/{sets['svc']['id']}", json={"sync_interval_s": 600})
+    assert r.status_code == 200 and r.json()["sync_interval_s"] == 600
+    r = await admin.patch(f"/api/infra/sets/{sets['inv']['id']}", json={"max_instances": 4})
+    assert r.status_code == 200 and r.json()["max_instances"] == 4
