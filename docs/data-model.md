@@ -8372,3 +8372,73 @@ idempotent: tables `infra_winrm_hosts`, `infra_vendor_event_fields` (+ its two i
 Upgrade changes no row. `downgrade()`: drops both tables (vendor events keep their message text); `infra_collection_state` rows of source `winrm` with `state =
 'blocked'` become `failed` (as S1's downgrade does); `winrm` credentials kept (as `vsphere` / `storage_api`). ORM:
 `models/infra_windows.py`.
+
+# **[infra-S4]** Windows Server Failover Clustering (infrastructure line, slice S4)
+
+Design: infra-monitoring.md § 2.4, § 3.5, § 4.2, § 4.7.4, § 10.1 (S4). API: [api.md § [infra-S4]](api.md#infra-s4-windows-server-failover-clustering).
+Architecture: § IT.9; tasks `docs/dev/infra-s4-plan.md`. Migration `0035_infra_cluster` (provisional). Owner items
+14–17 (reversible provisional defaults).
+
+**OFF is today.** Gated by **`feature_infra_servers_enabled`** (OFF by default). OFF: no cluster read, no node
+matching, no relation written, no cluster event; stored rows kept; every [infra-S4] endpoint `409 feature_disabled`.
+Upgrading changes no row (new table empty, widened CHECK and column accept every old value). Test: S4-Q2.
+
+## [infra-S4] `infra_cluster_sources` (one per `windows_failover_cluster` binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| cluster_name | varchar(256) | NULL — `MSCluster_Cluster.Name` |
+| cluster_fqdn | varchar(256) | NULL |
+| functional_level | integer | NULL |
+| quorum_type | varchar(64) | NULL |
+| node_order | jsonb | NOT NULL DEFAULT '[]' — device ids in the preferred collection order (≤ the cluster's node count; ids that are no longer members are skipped) |
+| collection_device_id | integer | NULL FK `devices.id` ON DELETE SET NULL — the node that served the last collection |
+| node_failures | jsonb | NOT NULL DEFAULT '{}' — `{"<device id>": {"at": iso, "step": str, "class": str}}` (the retry clock of `infra_cluster_node_retry_s`; sanitised, no secret) |
+| nodes_confirmed_at | timestamptz | NULL — NULL = the node preview was not confirmed: no node device created or linked |
+| pending_nodes | jsonb | NULL — the bind dialog's node choice until applied after the first collection (the S1 `pending_hosts` pattern: `{"group_id", "templates", "overrides", "actor"}`) |
+| last_update_at | timestamptz | NULL |
+
+Created with the binding (bind transaction), deleted with it.
+
+## [infra-S4] Relations, cursors, follow windows (shared-table changes)
+
+- `infra_relations.source` CHECK gains **`winrm`** (`member_of` node device → cluster device, `binding_id` = the
+  cluster binding). A node evicted from the cluster keeps its relation row; "no longer a member" is read from the
+  `nodes` set's instance row (`present = false`, F0); the relation is deleted only when the user unlinks the node,
+  deletes the device or unbinds the cluster.
+- `infra_query_cursors.query_id` widened to **varchar(64)** (per-node cursors `<query id>@<device id>`).
+- **Owner item 17 (paused / drained node):** provisional default = the paused node reads `warning`, **no maintenance
+  window**. If the owner chooses "pause = maintenance", `maintenance_windows.infra_follow` gains `cluster_node`
+  (a network-line table: cleared with the network lead first, as S1's `host` value was) in a follow-up to `0035` before
+  release — not in `0035` now.
+
+## [infra-S4] Schema-2 additions
+
+`queries[].each_node: bool` and `template.members: {query, key, match: "name"}` — architecture § IT.9.3 (messages
+`each_node needs a cluster template`, `members.query must be a query of this template`, `members needs exactly one
+row-set query`). Present in the normalised form only when used (digests unchanged).
+
+## [infra-S4] Sets of `windows_failover_cluster`
+
+| Set | key | label | attributes | sensor |
+|---|---|---|---|---|
+| `nodes` | `Name` | `Name` | `state`, `drain_status`, `node_weight`, `dynamic_weight`, `highest_version` | per node: state (up up; down down; paused warning (owner item 17); joining warning; unknown warning) |
+| `roles` | `Name` | `Name` | `state`, `owner_node` (`track: event`), `group_type`, `is_core`, `priority` | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
+| `resources` | `Name` | `Name` | `type`, `state`, `owner_group`, `owner_node`, `is_core` | attributes-only (rollups) |
+| `networks` | `Name` | `Name` | `state`, `role` | attributes-only; rollup `networks_not_up` |
+| `interfaces` | `Name` | `Name` | `node`, `network`, `state` | attributes-only; rollup `interfaces_failed` |
+| `disks` | `VolumeGuid` (else `Path`) | `VolumeLabel` / `Path` | `total_mb`, `free_mb`, `used_pct` | per disk: `used_pct` 85 / 95, `free`, `days_to_full` |
+
+## [infra-S4] Settings keys
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_cluster_node_retry_s` | 300 (60–86 400) | Limits | a node that failed to serve the cluster's queries is tried again after this time; meanwhile the next node in the order collects |
+
+## [infra-S4] Migration (`0035_infra_cluster`, provisional)
+
+`revision = "0035"`, `down_revision = "0034"` (`revision_of("infra_cluster")`). Plain DDL, both modes, idempotent:
+table `infra_cluster_sources`; `infra_relations_source_check` + `winrm`; `infra_query_cursors.query_id` →
+`varchar(64)`. `downgrade()`: deletes `infra_relations` rows with `source = 'winrm'`, deletes cursors whose
+`query_id` is longer than 32, restores the CHECK and the column, drops the table. ORM: `models/infra_cluster.py`.

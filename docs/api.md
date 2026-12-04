@@ -6200,3 +6200,68 @@ no credential, no username). WebSocket: `config.changed` `{"entity": "infra_winr
 "action"}` (one frame per device, the S1 / S2 shape); devices created by an import use the existing `device` entity.
 Settings: data-model § [infra-S3] Settings keys as top-level `Settings` keys; `infra_collect_threads_winrm` in
 `settings_automatic`; QA's OFF golden gains the keys.
+
+## [infra-S4] Windows Server Failover Clustering
+
+Slice S4: template `windows_failover_cluster`, the cluster service device read through its member nodes, node ↔
+device matching (`member_of`), cluster events from each node. Data model: [data-model.md § [infra-S4]](data-model.md#infra-s4-windows-server-failover-clustering-infrastructure-line-slice-s4);
+architecture § IT.9. **Feature:** `infra_servers`; OFF → `409 feature_disabled`. No secret anywhere (the cluster has no
+credential of its own; nodes use theirs).
+
+### [infra-S4] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `BindingPreview` | **`cluster: ClusterPreview \| null`** — non-null for `windows_failover_cluster`; always present (`null`) for other schema-2 templates |
+| `Device` / `TreeDevice` | a node device's `infra_source`-like mark is **not** added; the cluster membership is visible through `GET /api/infra/relations?device_id=` (F0) and the cluster card |
+| `CollectionState` of the cluster device | `via_device_id: number \| null`, `via_device_name: string \| null` — the node that served (present only on cluster devices) |
+| `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access` |
+| Event list | `infra_vendor_event` rows with prefix `Cluster` carry `vendor.subject` = the node name |
+
+### [infra-S4] Types
+
+```ts
+type ClusterNodeItem = { name: string; state: "up" | "down" | "paused" | "joining" | "unknown";
+  device_id: number | null;                  // already a member device of this cluster
+  match: { device_id: number; device_name: string; by: "dns" | "name" | "address" } | null;   // unique match only
+  ambiguous: boolean; proposed: "link" | "create" | "skip" | "existing";
+  collecting: boolean | null;                // can serve the cluster's queries now (null in a dry run)
+  privilege_state: PrivilegeReport["state"] | null; os_version: string | null };
+type ClusterPreview = {
+  about: { name: string; fqdn: string | null; functional_level: number | null; quorum_type: string | null;
+           os_version: string; node_count: number } | null;
+  about_error: { step: string; reason: string | null; message_l10n: L10n } | null;   // S3 reasons + "not_cluster_node"
+  seed_device_id: number;
+  nodes: ClusterNodeItem[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type ClusterSource = {
+  binding_id: number; device_id: number; device_name: string;
+  cluster: { name: string | null; fqdn: string | null; functional_level: number | null; quorum_type: string | null };
+  version_status: Binding["version_status"]; support: Binding["support"];
+  nodes: ClusterNodeItem[];                  // proposed: "existing" | "link" | "create" | "skip" for not-yet-member nodes
+  node_order: number[]; collection_device: { id: number; name: string } | null;
+  node_failures: { device_id: number; at: string; step: string; class: string }[];
+  new_nodes: number; evicted_with_device: number;
+  stale: boolean; collection: CollectionState | null };
+```
+
+### [infra-S4] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/devices/{id}/bindings` (`windows_failover_cluster`, `dry_run`) | admin | F0 body + **`"cluster": {"seed_device_id": int, "nodes"?: {"group_id": int, "templates"?: [id] (≤ 10), "overrides"?: {"<node name>": "link" \| "create" \| "skip"}} \| null}`** (required for this template; `422` at `["body","cluster"]` otherwise; `cluster` on another template → `422`) | dry run `200 BindingPreview` with `cluster: ClusterPreview` (read through the seed only; nothing stored); a seed that is not a member → `422 seed_not_cluster_node`; apply `201 Binding` — `nodes` given → node devices created / linked after the first collection (`pending_nodes`, survives a restart), else confirm later. Audit `binding.create` (+ `infra_cluster.nodes_confirm`) |
+| `GET /api/infra/clusters` | viewer | — | `{"items": ClusterSource[]}` (visible cluster devices) |
+| `GET /api/infra/clusters/{binding_id}` | viewer | — | `ClusterSource`; `404` invisible; `422 not_cluster_binding` |
+| `GET /api/infra/clusters/{binding_id}/nodes/preview` | admin | — | `200 {"items": ClusterNodeItem[]}` from the stored `nodes` set (no remote call) |
+| `POST /api/infra/clusters/{binding_id}/nodes/confirm` | admin | `{"group_id", "templates"?, "overrides"?}` | `200 {"created", "linked", "skipped", "source": ClusterSource}`; ambiguous / missing link target → `422` at `["body","overrides","<name>"]`; repeatable; audit `infra_cluster.nodes_confirm` |
+| `POST /api/infra/clusters/{binding_id}/nodes/{device_id}/unlink` | admin | — | `200 ClusterSource` (the `member_of` row deleted; the device untouched); audit `infra_cluster.node_unlink` |
+| `PUT /api/infra/clusters/{binding_id}/node-order` | admin | `{"device_ids": [int]}` (a permutation of the member devices; else `422`) | `200 ClusterSource`; audit `infra_cluster.node_order` |
+| `DELETE /api/bindings/{id}` (`windows_failover_cluster`) | admin | F0 `sensors` + `devices` = `keep` \| `pause` \| `delete` (only for node devices **this cluster created**; linked ones are only unlinked — S1 rule) | `204` |
+
+### [infra-S4] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `422 not_cluster_binding`, `422 seed_not_cluster_node`. Audit:
+`infra_cluster.nodes_confirm`, `.node_unlink`, `.node_order`; actor `system`: `infra_cluster.node_added` (a new node
+listed), `infra_cluster.node_evicted`. WebSocket: `config.changed` `{"entity": "infra_cluster_source", "id": <binding
+id>, "action"}` (one frame per binding); created / linked node devices use the existing `device` entity. Settings:
+`infra_cluster_node_retry_s` (top-level `Settings` key; OFF golden gains it).

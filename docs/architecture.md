@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8). Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -6263,3 +6263,159 @@ dependency).
 `docs/dev/infra-s3-plan.md` (S3-M, S3-01 … S3-12, S3-F1 … F5, S3-Q0 … Q4, S3-D1, S3-AR). Migration **`0034_infra_windows`**
 (provisional, after `0033_infra_netapp`). Done criteria: IT.4 + S1 / S2 additions; nothing under `netmon/infra/winrm/`
 imports the database layer; the WS-Man request log of every test shows only the allowed actions.
+
+### IT.9 [infra-S4] Windows Server Failover Clustering
+
+Tag **[infra-S4]**. Design: infra-monitoring.md § 2.4 (Hyper-V and failover clusters), § 3.5 (`member_of`), § 4.2
+(service device), § 4.5 ("collected once"), § 4.7 (Failover Cluster row), § 4.7.4, § 6.1, § 7.5, § 8, § 10.1 row S4,
+§ 11 / § 12 (cluster rows); S1 decisions 2 and 4 (applied by analogy, see owner items), S3 (IT.8). Data model:
+data-model.md § [infra-S4]; API: api.md § [infra-S4]; tasks: `docs/dev/infra-s4-plan.md`; owner items 14–17 of
+`docs/dev/infra-pending-owner.md` (reversible provisional defaults).
+
+**Feature toggle:** **`infra_servers`** (the WinRM area, OFF by default; the cluster is read with S3's collector and
+credentials, so it cannot run without that area). Design § 9.1 listed "cluster" under virtualization when the cluster
+was part of Hyper-V; revision 2 made it its own template, independent of Hyper-V, so it follows its collector. OFF =
+exactly today; every [infra-S4] endpoint `409 feature_disabled` (`details: [{"feature": "infra_servers"}]`).
+
+**Reuse:**
+
+| Built by | S4 use |
+|---|---|
+| S3 WinRM stack (WS-Man client, auth, `wmi_class`, `event_log`, `infra_winrm_hosts` privilege state, capture tool, simulator) | every cluster read; no new kind, no new library |
+| F0 service device (`infra_kind = service`), bindings, instance sets, rollups, views (`scope=service` = the device and its `member_of` members), `track: event` | the cluster device, its sets, "role moved to another node" events |
+| S1 `infra_relations` `member_of`, the host-device preview rules (match by name / address, ambiguous never linked, create / link / skip), "source object no longer exists" | cluster nodes ↔ server devices |
+| S1-15 forecast | CSV / cluster disk `days_to_full` |
+| S2 / S3 vendor events + `infra_query_cursors` | cluster events from each node's System log |
+| shared privilege state (`infra/privileges`, per device since S3) | each node's own state decides whether it may serve the cluster's queries |
+
+#### IT.9.1 How a cluster is reached: through its member nodes (never the cluster name)
+
+- **Why not the cluster name.** WinRM to the cluster's network name lands on whichever node owns the core group, and
+  a Kerberos ticket for `HTTP/<cluster name>` is encrypted for the cluster name object, which the node's WinRM
+  service cannot decrypt (**unverified**, widely reported — and clusters without an administrative access point, such
+  as many Exchange DAGs, have no name at all). The `root\MSCluster` provider answers the **whole** cluster's state on
+  any member node, so the cluster is read through its nodes.
+- **The cluster device** (`infra_kind = service`) keeps the cluster name (or an address) as its host for display and
+  an optional `ping` sensor; **no WinRM connection is ever made to it**, and it needs no credential of its own.
+- **Collection node.** The binding's ordinary queries run in **one member node's** WinRM job: the first node in the
+  binding's **node order** (default: the preview's order, editable) whose (device, `winrm`) collection is usable — not
+  blocked by its privilege state, not in back-off, reachable. On a connect / TLS / auth / timeout failure the job
+  moves to the next node at once (same job deadline); a failed node is skipped for `infra_cluster_node_retry_s`. All
+  nodes unusable → the cluster's collection fails with each node's reason listed ("node1: authentication failed (paused
+  1 h); node2: unreachable …"). The node's own credential, back-off pair and privilege state apply — a node blocked for
+  excess rights never serves cluster queries (S1 decision 4 holds per node). The cluster device's collection state
+  mirrors the serving node's with "via node <name>" (the S1 via-binding pattern).
+- **`each_node` queries** (new schema-2 key, IT.9.3): run in **every** member node's own job (each node's own
+  session); used for what exists per node only — the node-local System log (cluster events) and the cluster service
+  state. Rows gain the field `node` (the node device's name); cursors are kept per node.
+- **Planner** (`collector/runtime.py`): a cluster binding contributes its ordinary queries to the collection node's
+  job and its `each_node` queries to every member node's job (the S1 rule "queries of one target ride one job", in the
+  other direction); results carry the cluster `binding_id`, so the writer attributes them to the cluster.
+
+#### IT.9.2 What is read (`root\MSCluster`; every class / property **unverified** per Windows version — simulator fixtures per version + the stop)
+
+| Query | Class / source | Fields (headline) | Becomes |
+|---|---|---|---|
+| `os` | `Win32_OperatingSystem` on the collection node | `Version`, `ProductType`, `Caption` | version probe (S3 ranges, IT.8.5) |
+| `cluster` | `MSCluster_Cluster` | `Name`, `Fqdn`, `QuorumType`, `QuorumTypeValue`, `QuorumPath`, `DynamicQuorumEnabled`, `ClusterFunctionalLevel`, `WitnessDynamicWeight` | facts (`infra_cluster_sources`), sensor `quorum` |
+| `nodes` | `MSCluster_Node` | `Name`, `State` (−1 unknown, 0 up, 1 down, 2 paused, 3 joining), `NodeWeight`, `DynamicWeight`, `NodeDrainStatus`, `NodeHighestVersion` | set `nodes` (sensor per node), member matching |
+| `groups` | `MSCluster_ResourceGroup` | `Name`, `State` (0 online, 1 offline, 2 failed, 3 partial online, 4 pending), `OwnerNode`, `GroupType`, `IsCore`, `Priority` | set `roles` (sensor per role by the auto-add rules, owner item 16), `track: event` on `OwnerNode` → "role SQL01 moved from node1 to node2" |
+| `resources` | `MSCluster_Resource` | `Name`, `Type`, `State` (2 online, 3 offline, 4 failed, 129–131 pending), `OwnerGroup`, `OwnerNode`, `IsCoreResource` | set `resources` attributes-only; rollups `resources_failed`, `witness_not_online` (core resources of a witness type) |
+| `networks` | `MSCluster_Network` | `Name`, `State` (−1, 0 unavailable, 1 down, 2 partitioned, 3 up), `Role` | set `networks`; rollup `networks_not_up` (role ≠ 0) |
+| `interfaces` | `MSCluster_NetworkInterface` | `Name`, `Node`, `Network`, `State` (0 unavailable, 1 failed, 2 unreachable, 3 up) | set `interfaces`; rollup `interfaces_failed` |
+| `disks` | `MSCluster_DiskPartition` | `Path`, `VolumeLabel`, `TotalSize`, `FreeSpace` (MB), `VolumeGuid` | set `disks` (sensor per disk / CSV: `used_pct` 85 / 95, `free`, `days_to_full`) |
+| `csv_state` | `MSCluster_ClusterSharedVolume` (`Name`, scalar state properties only; the embedded `SharedVolumeInfo` is a data object our kind never flattens) | **unverified** which scalar properties carry the redirected / fault state; a version without them answers `not_present` for this query only | rollup `csv_redirected` where readable |
+| `cluster_service` (`each_node`) | `service_state` `ClusSvc` | `State`, `StartMode` | rollup `cluster_service_stopped` |
+| `cluster_events` (`each_node`) | `event_log` **System**, `sources: [Microsoft-Windows-FailoverClustering]`, types error + warning | — | sensor `cluster_events` + vendor events (prefix `Cluster`, subject = node) |
+
+**Cluster events — decided (read-only).** The operational channel `Microsoft-Windows-FailoverClustering/Operational`
+is **not** read: `Win32_NTLogEvent` covers classic logs only, and the other ways (WS-Man `Subscribe` to the
+`MSCluster_Event*` notification classes, `Get-WinEvent` through PowerShell) are a subscription or a shell — both
+outside the read-only operation set of IT.8.2. The cluster service writes its significant events (resource failures,
+node removal, quorum loss, network loss) to the classic **System** log with source
+`Microsoft-Windows-FailoverClustering` on the node where they happen (**unverified** that every event of interest is
+mirrored there — the stop compares both); so S4 reads System on **every** node (`each_node`), filtered to that source.
+
+#### IT.9.3 Schema-2 additions (additive; S4-01)
+
+- `queries[].each_node: true` — only in templates with `applies_to: [service]` and `requires.source: winrm`
+  (`each_node needs a cluster template`); run per member node (IT.9.1); rows gain `node`; a `cursor` is stored per node
+  as `query_id` `<query id>@<node device id>` (`infra_query_cursors.query_id` widened to 64).
+- `template.members: {query: <query id>, key: <field>, match: name}` — names the query whose rows are the member nodes
+  (S4: `nodes`, field `Name`), so the runtime and the node preview know them; at most one per template.
+- Nothing else; per-class numeric states use the existing `value_map`.
+
+#### IT.9.4 Nodes ↔ devices (`member_of`)
+
+- **Bind preview** (`cluster` block): the admin picks a **seed node** — a device with a usable `winrm` credential that
+  is a member (`MSCluster_Cluster` readable there; else `422 seed_not_cluster_node`). The preview reads the cluster
+  once through it and lists every node with its match to an existing device (S1 rules: by DNS name, then name, then
+  address; ambiguous never linked), proposed `link` / `create` / `skip`. Created node devices get `infra_kind =
+  server`, the chosen group, and **optionally** a `windows_server` binding (dry-run first) — their WinRM credential is
+  inherited from the group as usual (nothing copied).
+- **Relations:** each linked / created node device gets `member_of` → the cluster device (`to_device_id`; source
+  **`winrm`** — the `infra_relations.source` CHECK gains it). `scope=service` views of the cluster show its members.
+- **Later changes:** a node added to the cluster later → one `infra_sync` event and a "new node" line on the cluster
+  card with "add / link" (owner item 14 provisional default: **not** created automatically); a node evicted → the
+  `member_of` row is kept with the node marked "no longer a member" (the device is never deleted or paused
+  automatically; keep / unlink is the user's choice), mirroring S1's "source object no longer exists".
+- **No dependency change:** nodes do not depend on the cluster device; a cluster role does not get a parent.
+
+#### IT.9.5 Excess rights for a cluster account
+
+Per node, the S3 check stands (registry write access, privileged local groups). **In addition** (S4-02), the
+collection node reads the cluster's security descriptor (`MSCluster_Cluster.Security_Descriptor`, a byte array —
+**unverified** property name per version) and parses it in pure code: an ACE granting the account (by its SID, read
+once from `Win32_UserAccount` with an exact `Domain` + `Name` filter) **full** cluster access → an excess entry
+`cluster full access` on the **collection node's** privilege state (so it blocks there and, by the rule of IT.9.1, the
+cluster is read only by a node whose state allows it — with full cluster access granted cluster-wide, every node then
+blocks until accepted; acceptance per node, S3 bulk accept). Nested group grants are not resolved (no token there):
+read-only access granted through a group is the expected setup; full access through a group is reported only as the
+note `cluster_access_via_group_unknown`. Unreadable → note `cluster_access_unknown` (warning-free: the node-level
+check already decided).
+
+#### IT.9.6 Template `windows_failover_cluster` (`templates/library/microsoft/`)
+
+`schema: 2`, `requires: {source: winrm, feature: infra_servers}`, `applies_to: {infra_kind: [service]}`, `members:
+{query: nodes, key: Name, match: name}`, `version_probe` and `supported_versions` exactly as `windows_server`
+(IT.8.5; the cluster feature follows the OS lifecycle), plus attribute `functional_level` (mixed-version clusters
+during a rolling upgrade show it; the version is the **collection node's** — the cluster card lists each node's OS
+version from its own `windows_server` binding when present). Variants `>=6.3` (classes since 2012 R2, best effort
+there). Sensors: `quorum` (`availability: true`; quorum type, witness state, dynamic quorum), `cluster_events`
+(counts per collection: warning ≥ 1 by default, owner item 15). Sets / rollups as IT.9.2. Views: `nodes`, `roles`
+(sorted by status), `resources`, `networks`, `interfaces`, `disks`. Dashboard **"Failover cluster"**: values (nodes
+not up, roles failed, witness, resources failed), tables (nodes, roles with owner node, disks with days to full,
+networks), last cluster events.
+
+#### IT.9.7 Settings (every limit a setting with a reason)
+
+`infra_cluster_node_retry_s` (300, 60–86 400): "a node that failed to serve the cluster's queries is tried again after
+this time; meanwhile the next node in the order collects". No node cap: Windows limits a cluster to 64 nodes
+(**verified**: Microsoft's failover-clustering scale limits — recollection, marked **unverified** until re-read), and
+the preview creates only what the admin confirms; the existing set ceilings apply to roles / resources.
+
+#### IT.9.8 Simulator, capture
+
+- **WS-Man simulator** (S4-Q0, additive to S3-Q0): namespace `root/MSCluster` with the classes of IT.9.2, **one
+  cluster model shared by N simulator instances** (one per node, each on its own 127.0.0.x address and port, a JSON
+  state file) so a failover (`groups[].OwnerNode` change), a node down (that instance refuses connections), a
+  paused node, a failed resource and a lost witness can be scripted; each node's own System log with
+  FailoverClustering events; profiles: cluster read granted, no cluster access (`0x80041003` on `root\MSCluster`
+  only), full cluster access in the security descriptor; fixtures per OS version (2016 / 2019 / 2022 / 2025, plus a
+  2012 R2 best-effort one), synthetic and marked so.
+- **Capture** (S4-Q4): `netmon infra-capture` on a cluster binding captures every node's answers (per node), with the
+  S3 sanitising (node, cluster, domain, role and resource names, SIDs, GUIDs, paths, addresses replaced consistently
+  across nodes) and the security-descriptor bytes dropped.
+
+#### IT.9.9 Open technical questions
+
+1. Kerberos to the cluster name (CNO) — confirms the "through the nodes" choice; tried at the stop for information.
+2. Which scalar `MSCluster_ClusterSharedVolume` properties carry the redirected / fault state per version.
+3. Whether every significant operational-channel event has a System-log counterpart.
+4. `Security_Descriptor` property name and format per version; whether a read-only cluster user may read it.
+5. `ClusterFunctionalLevel` values per version (rolling upgrade).
+
+#### IT.9.10 Work breakdown
+
+`docs/dev/infra-s4-plan.md` (S4-M, S4-01 … S4-08, S4-F1 … F4, S4-Q0 … Q4, S4-AR). Migration **`0035_infra_cluster`**
+(provisional, after `0034_infra_windows`).
