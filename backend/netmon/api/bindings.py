@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
+from netmon.infra.bindings import params as binding_params  # [infra-S7] binding_list
 from netmon.infra.bindings import preview as pv
 from netmon.infra.bindings import resolve
 from netmon.infra.bindings import service as svc
@@ -230,6 +231,7 @@ async def create_binding(
         params = resolve.validate_params(template, body.params, list_max_items=list_cap)
     except resolve.ParamError as exc:
         raise svc.params_error(exc, list_cap) from None
+    await binding_params.check(session, template, params)  # [infra-S7] binding_list values
     ikey = resolve.instance_key(template, params)
     if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
         raise svc.binding_exists()
@@ -501,6 +503,7 @@ async def patch_binding(
             )
         except resolve.ParamError as exc:
             raise svc.params_error(exc, list_cap) from None
+        await binding_params.check(session, source_template, new_params)  # [infra-S7]
         # [infra-S3] S3-12 added / removed list items; removed items with sensors need a choice
         item_diff = _item_diff(source_template, b.params, new_params)
         removed = {(k, i) for k, (_a, r) in item_diff.items() for i in r}

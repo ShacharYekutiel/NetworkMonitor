@@ -6543,7 +6543,7 @@ of devices the reader may not see, never names.
 | `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
 | `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
 | `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices; **no remote call**; `404`; `422 not_sharepoint_binding` |
-| `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); audit `infra_sharepoint.members` (counts) |
+| `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}], "add_by_name"?: string[] (≤ 50, the typed names of the preview)}` (≤ 100 items) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); audit `infra_sharepoint.members` (counts) |
 | `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
 
 Web applications and SQL instances are **binding params** (`web_apps`, `sql_instances`): changed through the F0 params

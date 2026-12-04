@@ -129,6 +129,27 @@ def merge(
     return QueryResult(qid, bid, "ok", rows=rows, message=message, duration_ms=duration)
 
 
+def note_caps(
+    collector: Any,
+    keys: Sequence[tuple[int, str]],
+    per_member: Mapping[int, Sequence[tuple[int, str]]],
+    skipped: Mapping[tuple[int, str], int],
+) -> None:
+    """The last pass's member requests per binding, `{checked, skipped}` (in memory, for the farm
+    card's `member_checks_capped`; null when nothing was skipped)."""
+    caps = getattr(collector, "member_caps", None)
+    if caps is None:
+        caps = {}
+        try:
+            collector.member_caps = caps
+        except AttributeError:
+            return
+    for bid in {k[0] for k in keys}:
+        checked = sum(1 for ks in per_member.values() for k in ks if k[0] == bid)
+        sk = sum(n for k, n in skipped.items() if k[0] == bid)
+        caps[bid] = {"checked": checked, "skipped": sk} if sk else None
+
+
 async def members_of(session: Any, binding_device: Mapping[int, int]) -> dict[int, list[Member]]:
     """binding id → its member devices (enabled, `member_of` the binding's device through this
     binding), by name. One statement."""
@@ -207,6 +228,7 @@ async def run_pass(collector: Any, gk: tuple[int, str], units: Sequence[Any]) ->
 
     done = await asyncio.gather(*(one(mid) for mid in per_member))
     results = dict(done)
+    note_caps(collector, keys, per_member, skipped)
     return [
         merge(k, members.get(k[0], []), results, per_member, skipped.get(k, 0), cap) for k in keys
     ]
