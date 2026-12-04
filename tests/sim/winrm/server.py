@@ -142,12 +142,34 @@ class State:
             self.registry = json.loads((fixtures / version / "registry.json").read_text())
         self.password = password
         self.kerberos = kerberos
+        self.exchange: dict[str, Any] | None = None
         self.lock = threading.Lock()
         self.log: list[dict[str, Any]] = []
         self.seq = 0
         self.faults: list[dict[str, Any]] = []
         self.contexts: dict[str, dict[str, Any]] = {}
         self.accounts = {u.lower(): p for p, u in PROFILES.items()}
+
+    def apply_exchange(self, overlay: dict[str, Any]) -> None:
+        """[infra-S6] S6-Q0 an Exchange-server overlay (tests/sim/winrm/exchange/<SERVER>.json): its services
+        appended to Win32_Service, its performance classes added, its Application records appended with the
+        next RecordNumber, its registry keys added. Everything else stays the OS fixture's."""
+        self.exchange = overlay
+        cimv2 = self.classes.setdefault("root/cimv2", {})
+        svc = cimv2["Win32_Service"]
+        svc["instances"] += [{p: row.get(p) for p in svc["properties"]} for row in overlay["services"]]
+        for ns, classes in overlay["classes"].items():
+            self.classes.setdefault(ns, {}).update(copy.deepcopy(classes))
+        log = cimv2["Win32_NTLogEvent"]
+        for e in overlay["events"]:
+            nums = [r["RecordNumber"] for r in log["instances"] if r["Logfile"] == e["log"]]
+            et = int(e["type"])
+            log["instances"].append({
+                "Logfile": e["log"], "RecordNumber": max(nums, default=0) + 1, "EventCode": int(e["code"]),
+                "EventType": et, "Type": bf.EVENT_TYPE.get(et, "Error"), "SourceName": e["source"],
+                "TimeWritten": e["time"], "TimeGenerated": e["time"], "Message": e["message"],
+                "ComputerName": overlay["server"]})  # fmt: skip
+        self.registry.update(copy.deepcopy(overlay["registry"]))
 
     def record(self, **kw: Any) -> None:
         with self.lock:
@@ -908,7 +930,15 @@ def main() -> int:
     ap.add_argument("--state-dir", type=Path, default=None)
     ap.add_argument("--capture", type=Path, default=None,
                     help="serve a `netmon infra-capture` file of a winrm binding instead of the fixtures")  # fmt: skip
+    ap.add_argument("--exchange", default=None, metavar="SERVER",
+                    help="[infra-S6] merge the Exchange overlay tests/sim/winrm/exchange/<SERVER>.json")  # fmt: skip
     a = ap.parse_args()
+    exchange = None
+    if a.exchange is not None:
+        names = {p.stem.lower(): p for p in (HERE / "exchange").glob("*.json")}
+        if a.exchange.lower() not in names:
+            ap.error(f"--exchange: unknown server (one of {', '.join(sorted(p.stem for p in names.values()))})")
+        exchange = json.loads(names[a.exchange.lower()].read_text(encoding="utf-8"))
     capture = None
     if a.capture is not None:
         capture = json.loads(a.capture.read_text(encoding="utf-8"))
@@ -952,6 +982,8 @@ def main() -> int:
     ctx.load_verify_locations(certs["ca_file"])
     ctx.verify_mode = ssl.CERT_OPTIONAL  # a client certificate is used only by the certificate auth
     Handler.st = State(a.version, a.fixtures, password, kerberos, capture)
+    if exchange is not None:
+        Handler.st.apply_exchange(exchange)
     Handler.kdc = a.kdc_dir is not None
     https = TLSServer((a.host, 0), ctx)
     http = TLSServer((a.host, 0), None)
@@ -977,6 +1009,7 @@ def main() -> int:
             "Caption": bf.VERSIONS[a.version][0], "Version": bf.VERSIONS[a.version][1],
             "ProductType": bf.VERSIONS[a.version][2]},
         "profiles": PROFILES,
+        "exchange": None if exchange is None else {k: exchange[k] for k in ("server", "fqdn", "version", "build")},
         "domain": DOMAIN,
         "kerberos": {"enabled": a.kdc_dir is not None, "spn": f"HTTP/{SERVER_NAME}", "users": kerberos},
         "login": "per_run",

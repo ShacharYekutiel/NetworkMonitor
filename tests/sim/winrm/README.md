@@ -121,6 +121,26 @@ gives the service principal `HTTP/winrm.example.test` and the user `svc-read` (p
 | `POST eventlog` | `{"log", "add": [{type, code, source, message, time?}]}` appends records with the next RecordNumber; `{"log", "clear": true}` empties the log, and numbering restarts at 1 |
 | `POST registry` | `{"key", "value": {"subkeys", "values"}}` replaces a `StdRegProv` key |
 
+## Exchange servers ([infra-S6] S6-Q0)
+
+`--exchange SERVER` (pytest: `winrm_sim_factory(version=..., exchange="QA-EXSE-01")`) merges the overlay
+`exchange/<SERVER>.json` into the OS fixtures. One overlay per server of the synthetic organisation
+(`tests/sim/psrp/org.py`, shared with the LDAP sim's `exchange.yaml` and the PSRP stub). `exchange/build_exchange.py`
+generates the overlays (`--check`). Use the overlay's `os_fixture` as `--version`: SE → 2025, 2019 → 2022,
+2016 → 2016. READY gains `"exchange": {server, fqdn, version, build}`, or `null` without the option.
+
+| Part | Content (SYNTHETIC; unverified per version) |
+|---|---|
+| `Win32_Service` | `MSExchange*` services appended. IMAP4 / POP3 are Manual and stopped. QA-EX19-02's `MSExchangeFastSearch` is automatic and stopped. 2016 has `MSExchangeUM` / `MSExchangeUMCR`; 2019 / SE have `MSExchangeNotificationsBroker`, `MSComplianceAudit`, `MSExchangeHMRecovery` |
+| `…_MSExchangeTransportQueues_MSExchangeTransportQueues` | one `_total` row: `AggregateDeliveryQueueLengthAllQueues`, `SubmissionQueueLength`, `UnreachableQueueLength`, `RetryMailboxDeliveryQueueLength`, `PoisonQueueLength` (2 on QA-EX19-01), `LargestDeliveryQueueLength` |
+| `…_MSExchangeReplication_MSExchangeReplication` | one row per passive copy on the server (`Name` = lower-case database): `CopyQueueLength`, `ReplayQueueLength` (db19-02 on QA-EX19-01: 12 / 140) |
+| `…_MSExchangeActiveManager_MSExchangeActiveManager` | per database with a copy here: `DatabaseMounted`, `DatabaseCopyRoleActive`. **Absent on 2016** (→ `0x80041010`), so the `MSExchangeIS Store` fallback is exercised |
+| `…_MSExchangeIS_MSExchangeISStore` | `_total` + one instance per mounted database |
+| Application log | Exchange errors / warnings with the server as `ComputerName`, an informational `MSExchange ADAccess` record and a non-Exchange `Application Error` record, appended with the next RecordNumber |
+| Registry | `SOFTWARE\Microsoft\ExchangeServer\v15\Setup`: `MsiProductMajor`, `MsiProductMinor`, `MsiBuildMajor`, `MsiBuildMinor` (dword), `MsiInstallPath` |
+
+The OS fixture's own data (computer name `QA-WIN-01`, volumes, …) is unchanged.
+
 ## Tests
 
 `backend/tests/test_infra_winrm_sim.py` (no database) covers:

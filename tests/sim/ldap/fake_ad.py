@@ -343,6 +343,37 @@ def load_directory(path: str | Path | dict) -> Directory:
         if c.get("last_logon_days", 1) is not None:
             e.set("lastLogonTimestamp", [str(now_ft - int(c.get("last_logon_days", 1)) * 864_000_000_000)])
         e.set("objectGUID", [_guid("computer:" + c["name"].lower())])
+
+    # [infra-S6] S6-Q0 generic objects (additive; e.g. the configuration-NC Exchange objects of
+    # tests/sim/ldap/exchange.yaml): {dn (relative to base_dn), attrs: {name: value | [values]}}. A value
+    # {guid: "<uuid>"} becomes the 16 binary bytes AD returns (little-endian GUID); numbers become strings.
+    # Missing ancestors are created as containers, so a search base of any level exists.
+    def ancestors(rel: str) -> None:
+        rdns = [x.strip() for x in rel.split(",") if x.strip()]
+        for i in range(len(rdns) - 1, 0, -1):
+            dn = ",".join(rdns[i:] + [base])
+            if norm_dn(dn) in entries:
+                continue
+            ce = add(Entry(dn))
+            ce.set("objectClass", ["top", "container"])
+            ce.set("distinguishedName", [dn])
+            ce.set("cn", [rdns[i].split("=", 1)[1]])
+            ce.set("name", [rdns[i].split("=", 1)[1]])
+
+    def value(v: Any) -> Any:
+        if isinstance(v, dict) and "guid" in v:
+            import uuid
+
+            return uuid.UUID(str(v["guid"])).bytes_le
+        return v if isinstance(v, bytes) else str(v)
+
+    for o in data.get("objects", []):
+        ancestors(o["dn"])
+        dn = f"{o['dn']},{base}"
+        e = entries.get(norm_dn(dn)) or add(Entry(dn))
+        e.set("distinguishedName", [dn])
+        for k, v in (o.get("attrs") or {}).items():
+            e.set(k, [value(x) for x in (v if isinstance(v, list) else [v])])
     return Directory(domain=domain, netbios=netbios, base_dn=base, entries=entries)
 
 

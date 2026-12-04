@@ -6,10 +6,12 @@ Loaded from ``tests/conftest.py`` (``pytest_plugins``). ``server.py`` runs with 
 CLI; without openssl the fixtures skip.
 
 Fixtures:
-  ``winrm_sim_factory``  ``start(version="2022", kdc=None, kerberos_users=None, capture=None)`` →
-                         :class:`WinrmSim`; everything started is stopped at teardown. ``kdc``: a
-                         ``tests/sim/kdc`` directory after ``setup_kdc.sh winrm`` (the Kerberos
-                         acceptor with its ``winrm.keytab``).
+  ``winrm_sim_factory``  ``start(version="2022", kdc=None, kerberos_users=None, capture=None,
+                         exchange=None)`` → :class:`WinrmSim`; everything started is stopped at
+                         teardown. ``kdc``: a ``tests/sim/kdc`` directory after ``setup_kdc.sh
+                         winrm`` (the Kerberos acceptor with its ``winrm.keytab``). ``exchange``:
+                         [infra-S6] an organisation server name (``"QA-EXSE-01"``): its
+                         tests/sim/winrm/exchange overlay is merged into the OS fixtures.
   ``winrm_sim``          one 2022 instance, no Kerberos
   ``winrm_kdc``          (module) a KDC with the WinRM principal set; skips when krb5kdc / gssapi
                          are missing. ``.password`` is its svc-read password (generated per run).
@@ -166,6 +168,7 @@ def start_winrm_sim(
     kdc: Path | None = None,
     kerberos_users: dict[str, str] | None = None,
     capture: Path | None = None,
+    exchange: str | None = None,
 ) -> WinrmSim:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
@@ -182,6 +185,8 @@ def start_winrm_sim(
         cmd += ["--kdc-dir", str(kdc)]
     if capture is not None:  # an `netmon infra-capture` file of a winrm binding (S3-Q4)
         cmd += ["--capture", str(capture)]
+    if exchange is not None:  # [infra-S6] an Exchange-server overlay (tests/sim/winrm/exchange)
+        cmd += ["--exchange", exchange]
     for name, profile in (kerberos_users or {}).items():
         cmd += ["--kerberos-user", f"{name}={profile}"]
     err = open(state_dir / "server.err", "wb")  # noqa: SIM115 - closed by WinrmSim.stop
