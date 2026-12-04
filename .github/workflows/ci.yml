@@ -137,6 +137,8 @@ jobs:
           python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))"
           # [infra-S3] pyspnego is a main dependency (WinRM auth, imported lazily)
           python -c "import spnego, importlib.metadata as m; print('pyspnego', m.version('pyspnego'))"
+          # [infra-S5] SQL Server client: python-tds and the pyOpenSSL its TLS layer needs (main deps, lazy)
+          python -c "import pytds, OpenSSL.SSL, importlib.metadata as m; print('python-tds', m.version('python-tds'), '/ pyOpenSSL', m.version('pyOpenSSL'))"
           # [3b] botocore is a TEST-ONLY dependency: the Bedrock mock (tests/sim/bedrock) checks
           # every request with botocore's SigV4Auth as an independent implementation. The app
           # itself signs with its own SigV4 code (httpx) and the image never contains botocore.
@@ -416,6 +418,8 @@ jobs:
           $COMPOSE exec -T netmon python -c 'import pyVmomi, importlib.metadata as m; print("pyvmomi", m.version("pyvmomi"))'
           # [infra-S3] WinRM auth (pyspnego, main dependency) is in the image
           $COMPOSE exec -T netmon python -c 'import spnego, importlib.metadata as m; print("pyspnego", m.version("pyspnego"))'
+          # [infra-S5] the SQL Server client (python-tds + pyOpenSSL for its TLS) is in the image
+          $COMPOSE exec -T netmon python -c 'import pytds, OpenSSL.SSL; print("python-tds ok")'
           for p in 2055 4739 6343; do $COMPOSE port --protocol udp netmon "$p"; done
           curl -fsS -b cookies.txt http://localhost:8080/api/health/details -o health.json
           python3 - <<'EOF'
