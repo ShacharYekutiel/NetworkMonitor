@@ -679,3 +679,15 @@ def test_only_infra_ldap_imports_ldap3_for_monitoring() -> None:
 
 def test_deny_list_family_declared() -> None:
     assert kinds.REGISTRY["ldap_read"].deny_checks == (denylist.LDAP,)
+
+
+@pytest.mark.parametrize("address", ["127.0.0.1", "::1", "2001:db8::5", "fe80::1%eth0"])
+def test_ldap3_server_accepts_every_checked_address(address: str) -> None:
+    """An IPv6 address (a DC resolved over AAAA, `localhost` on a dual-stack host) builds an
+    ldap3 Server: the bracketed form was refused with LDAPInvalidServerError before connect."""
+    from ldap3 import Server
+
+    from netmon.infra.ldap.connect import _ldap3_host
+
+    server = Server(_ldap3_host(address), port=636, use_ssl=True)
+    assert server.host == address.split("%", 1)[0]

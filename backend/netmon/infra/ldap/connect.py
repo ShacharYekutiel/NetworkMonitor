@@ -279,8 +279,9 @@ def _connect_error(exc: BaseException) -> LdapError:
 
 
 def _ldap3_host(address: str) -> str:
-    a = address.split("%", 1)[0]
-    return f"[{a}]" if ":" in a else a
+    """The address as ldap3's `Server` takes it: bare (it brackets an IPv6 address itself and
+    refuses a bracketed one with LDAPInvalidServerError), without an IPv6 zone id."""
+    return address.split("%", 1)[0]
 
 
 def open_one(
