@@ -1,5 +1,10 @@
 // [infra-S3] S3-F5: the AD computer import wizard under Discovery (api.md § [infra-S3]
 // `/api/discovery/ad-import/*`, architecture § IT.8.8, design § 6.5 item 2). Steps:
+// 0. [18fe6ab] Connection: a winrm credential (below), or the AD login settings' own connection
+//    (`GET /api/discovery/ad-import/sources`; offered disabled with its reason when not available):
+//    then no DC / TLS / credential / password field — the domain and servers are shown read-only, a
+//    TLS failure (`login_settings_tls`) points to Settings › Active Directory, and a `409
+//    login_settings_unavailable` says why.
 // 1. Source — domain controller, LDAPS or StartTLS (plain LDAP is never offered), port, the `winrm`
 //    credential (a profile, or a device's effective one: its UPN is the bind name), certificate check
 //    or pin; the password only when the server asks for it (`422 secret_required`: the stored one
@@ -28,7 +33,8 @@ import {
   type AdImportApply,
   type AdImportItem,
   type AdImportPreview,
-  type AdImportRequest,
+  type AdAnyRequest,
+  type AdImportSources,
   type AdImportResult,
   type AdOu,
   type AdTls,
@@ -39,7 +45,7 @@ import { ModeRadios } from '../../CredentialModePicker';
 import { DevicePicker } from '../../Dependency';
 import { l10n } from '../../dash/widgetUtil';
 import { GroupSelect } from '../../EntityForms';
-import { ToggleChip } from '../../kit';
+import { RADIO, ToggleChip } from '../../kit';
 import { StatusGlyph } from '../../Status';
 import {
   Button,
@@ -63,6 +69,7 @@ import {
   adChosen,
   adImportBody,
   adLdapFailureOf,
+  adLoginSettingsUnavailable,
   adRequest,
   adScopeErrors,
   adSecretRequired,
@@ -96,7 +103,37 @@ function LdapError({
   const ti = useInfraT();
   const { i18n } = useTranslation();
   if (!error || adSecretRequired(error)) return null;
+  const unavailable = adLoginSettingsUnavailable(error);
+  if (unavailable)
+    return (
+      <Notice tone="warning" className="text-[13px]">
+        <span data-testid="ad-login-unavailable" data-reason={unavailable}>
+          {ti('s3.ad.ls.unavailable', {
+            reason: ti(`s3.ad.ls.reason.${unavailable}`, { defaultValue: unavailable }),
+          })}{' '}
+          <Link to="/settings?tab=ldap" className="text-accent-ink underline underline-offset-2">
+            {ti('s3.ad.ls.settingsLink')}
+          </Link>
+        </span>
+      </Notice>
+    );
   const f = adLdapFailureOf(error);
+  if (f?.reason === 'login_settings_tls')
+    return (
+      <Notice tone="warning" className="text-[13px]">
+        <span data-testid="ad-ldap-error" data-step={f.step ?? ''} data-reason={f.reason}>
+          <strong>{ti('s3.ad.ldapStep.tls')}: </strong>
+          {ti('s3.ad.ls.tls')}{' '}
+          <Link
+            to="/settings?tab=ldap"
+            className="text-accent-ink underline underline-offset-2"
+            data-testid="ad-ls-settings-link"
+          >
+            {ti('s3.ad.ls.settingsLink')}
+          </Link>
+        </span>
+      </Notice>
+    );
   const text = f?.message_l10n ? serverText('', f.message_l10n, i18n.language) : '';
   if (f && (text || f.step)) {
     const sha = f.step === 'tls' ? (f.certificate_sha256 ?? null) : null;
@@ -121,6 +158,102 @@ function LdapError({
     );
   }
   return <ErrorBox error={error} />;
+}
+
+/** [18fe6ab] the connection: a winrm credential, or the AD login settings' own (when available). */
+function SourceChoice({
+  value,
+  onChange,
+  sources,
+  loading,
+}: {
+  value: AdForm['source'];
+  onChange: (v: AdForm['source']) => void;
+  sources: AdImportSources | undefined;
+  loading: boolean;
+}) {
+  const ti = useInfraT();
+  const ls = sources?.login_settings;
+  const lsOk = ls?.available === true;
+  return (
+    <div
+      role="radiogroup"
+      aria-label={ti('s3.ad.ls.choose')}
+      className="grid gap-1.5 text-[14px]"
+      data-testid="ad-source"
+    >
+      <span className="text-[13.5px] text-ink-muted">{ti('s3.ad.ls.choose')}</span>
+      <label className="flex items-start gap-2">
+        <input
+          type="radio"
+          className={RADIO}
+          name="ad-source"
+          checked={value === 'winrm_credential'}
+          onChange={() => onChange('winrm_credential')}
+          data-testid="ad-source-credential"
+        />
+        <span>{ti('s3.ad.ls.credential')}</span>
+      </label>
+      <label className={cx('flex items-start gap-2', !lsOk && 'opacity-60')}>
+        <input
+          type="radio"
+          className={RADIO}
+          name="ad-source"
+          disabled={!lsOk}
+          checked={value === 'login_settings'}
+          onChange={() => onChange('login_settings')}
+          data-testid="ad-source-login"
+        />
+        <span>
+          {ti('s3.ad.ls.login')}
+          {!loading && ls && !lsOk && (
+            <span
+              className="block text-xs text-ink-muted"
+              data-testid="ad-source-login-reason"
+              data-reason={ls.reason ?? ''}
+            >
+              {ti('s3.ad.ls.notAvailable', {
+                reason: ti(`s3.ad.ls.reason.${ls.reason ?? 'not_configured'}`, {
+                  defaultValue: ls.reason ?? '',
+                }),
+              })}
+            </span>
+          )}
+        </span>
+      </label>
+    </div>
+  );
+}
+
+/** The login settings' connection, read-only (never the bind DN or the password). */
+function LoginSettingsInfo({ ls }: { ls: AdImportSources['login_settings'] }) {
+  const ti = useInfraT();
+  return (
+    <dl
+      className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13.5px]"
+      data-testid="ad-ls-info"
+    >
+      <dt className="text-ink-muted">{ti('s3.ad.ls.domain')}</dt>
+      <dd className="m-0">
+        <bdi dir="ltr">{ls.domain ?? '—'}</bdi>
+      </dd>
+      <dt className="text-ink-muted">{ti('s3.ad.ls.servers')}</dt>
+      <dd className="m-0" data-testid="ad-ls-servers">
+        {ls.servers_from_dns || ls.servers.length === 0 ? (
+          ti('s3.ad.ls.fromDns', { domain: ls.domain ?? '' })
+        ) : (
+          <bdi dir="ltr">{ls.servers.join(', ')}</bdi>
+        )}
+      </dd>
+      <dt className="text-ink-muted">{ti('s3.ad.tls')}</dt>
+      <dd className="m-0">
+        {ti(`s3.ad.${ls.security}`, { port: AD_PORT[ls.security] })}
+        {' · '}
+        {ls.tls_verify ? ti('s3.ad.ls.verifyOn') : ti('s3.ad.ls.verifyOff')}
+      </dd>
+      <dd className="col-span-2 m-0 text-xs text-ink-subtle">{ti('s3.ad.ls.hint')}</dd>
+    </dl>
+  );
 }
 
 function StepBar({ step }: { step: Step }) {
@@ -418,6 +551,11 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
   const [templates, setTemplates] = useState<string[]>([]);
   const [result, setResult] = useState<AdImportResult | null>(null);
 
+  // [18fe6ab] whether the AD login settings' connection can be used (asked while the dialog is open)
+  const sources = useQuery({
+    queryKey: ['infra', 'adImportSources'],
+    queryFn: adImportApi.sources,
+  });
   const profiles = useWinrmProfiles(true);
   const usable = (profiles.data?.items ?? []).filter((p) =>
     BIND_AUTHS.includes(p.credentials?.auth ?? ''),
@@ -436,7 +574,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
   });
 
   // another DC or credential: a typed password never goes to it, and what was read no longer applies
-  const sourceKey = `${f.dcHost.trim()}|${f.tls}|${f.port}|${f.credKind}|${f.profileId}|${f.deviceId}`;
+  const sourceKey = `${f.source}|${f.dcHost.trim()}|${f.tls}|${f.port}|${f.credKind}|${f.profileId}|${f.deviceId}`;
   useEffect(() => {
     setPassword('');
     setNeedPassword(false);
@@ -489,7 +627,7 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
   };
 
   const runPreview = useMutation({
-    mutationFn: (body: AdImportRequest) => adImportApi.preview(body),
+    mutationFn: (body: AdAnyRequest) => adImportApi.preview(body),
     onSuccess: (r) => {
       setPreview(r);
       if (r.root_dn && !f.baseDn.trim()) setRootDn(r.root_dn);
@@ -550,7 +688,11 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
             {cancel}
             <Button
               variant="primary"
-              disabled={srcErrs.length > 0 || passwordMissing}
+              disabled={
+                srcErrs.length > 0 ||
+                passwordMissing ||
+                (f.source === 'login_settings' && sources.data?.login_settings.available !== true)
+              }
               onClick={() => {
                 setStep('scope');
                 if (!tree['']) void loadOu();
@@ -628,162 +770,180 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
         <StepBar step={step} />
         {step === 'source' && (
           <Section title={ti('s3.ad.step.source')}>
-            <p className="m-0 text-xs text-ink-muted">{ti('s3.ad.sourceHint')}</p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label={ti('s3.ad.dcHost')} hint={ti('s3.ad.dcHostHint')} required>
-                <Input
-                  value={f.dcHost}
-                  onChange={(e) => edit({ dcHost: e.target.value })}
-                  dir="ltr"
-                  maxLength={255}
-                  placeholder="dc01.example.test"
-                  className="font-mono"
-                  aria-invalid={f.dcHost !== '' && srcErrs.includes('dcHost')}
-                  data-testid="ad-dc-host"
-                />
-              </Field>
-              <Field
-                label={ti('s3.ad.port')}
-                hint={
-                  srcErrs.includes('port') ? (
-                    <span className="text-status-down">{ti('s3.cred.err.port')}</span>
-                  ) : (
-                    ti('s3.ad.portHint', { port: AD_PORT[f.tls] })
-                  )
-                }
-              >
-                <Input
-                  value={f.port}
-                  onChange={(e) => edit({ port: e.target.value })}
-                  inputMode="numeric"
-                  dir="ltr"
-                  maxLength={5}
-                  className="max-w-[10rem]"
-                  aria-invalid={srcErrs.includes('port')}
-                  data-testid="ad-port"
-                />
-              </Field>
-              <div className="grid gap-1 sm:col-span-2">
-                <ModeRadios
-                  label={ti('s3.ad.tls')}
-                  value={f.tls}
-                  onChange={(v) => edit({ tls: v as AdTls })}
-                  options={[
-                    { value: 'ldaps', label: ti('s3.ad.ldaps', { port: AD_PORT.ldaps }) },
-                    { value: 'starttls', label: ti('s3.ad.starttls', { port: AD_PORT.starttls }) },
-                  ]}
-                  testId="ad-tls"
-                  wrap
-                />
-                <span className="text-xs text-ink-subtle">{ti('s3.ad.noPlain')}</span>
-              </div>
-              <div className="grid gap-2 sm:col-span-2">
-                <ModeRadios
-                  label={ti('s3.ad.credential')}
-                  value={f.credKind}
-                  onChange={(v) => edit({ credKind: v as AdForm['credKind'] })}
-                  options={[
-                    { value: 'profile', label: ti('s3.ad.credProfile') },
-                    { value: 'device', label: ti('s3.ad.credDevice') },
-                  ]}
-                  testId="ad-cred-kind"
-                  wrap
-                />
-                {f.credKind === 'profile' ? (
-                  <Field label={ti('s3.ad.profile')} hint={ti('s3.ad.credHint')}>
-                    <Select
-                      value={f.profileId ?? ''}
-                      onChange={(e) =>
-                        edit({ profileId: e.target.value ? Number(e.target.value) : null })
-                      }
-                      className="sm:max-w-sm"
-                      data-testid="ad-profile"
-                    >
-                      <option value="">{ti('s3.ad.chooseProfile')}</option>
-                      {usable.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                ) : (
-                  <Field label={ti('s3.ad.device')} hint={ti('s3.ad.credDeviceHint')}>
-                    <DevicePicker
-                      value={f.deviceId}
-                      onChange={(d) => edit({ deviceId: d })}
-                      label={ti('s3.ad.device')}
+            <SourceChoice
+              value={f.source}
+              onChange={(v) => edit({ source: v })}
+              sources={sources.data}
+              loading={sources.isLoading}
+            />
+            {f.source === 'login_settings' && sources.data && (
+              <LoginSettingsInfo ls={sources.data.login_settings} />
+            )}
+            {f.source === 'winrm_credential' && (
+              <>
+                <p className="m-0 text-xs text-ink-muted">{ti('s3.ad.sourceHint')}</p>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label={ti('s3.ad.dcHost')} hint={ti('s3.ad.dcHostHint')} required>
+                    <Input
+                      value={f.dcHost}
+                      onChange={(e) => edit({ dcHost: e.target.value })}
+                      dir="ltr"
+                      maxLength={255}
+                      placeholder="dc01.example.test"
+                      className="font-mono"
+                      aria-invalid={f.dcHost !== '' && srcErrs.includes('dcHost')}
+                      data-testid="ad-dc-host"
                     />
                   </Field>
-                )}
-                {f.credKind === 'profile' && profiles.isSuccess && usable.length === 0 && (
-                  <span className="text-xs text-status-warning" data-testid="ad-no-profile">
-                    {ti('s3.ad.noProfile')}
-                  </span>
-                )}
-              </div>
-              <div className="grid gap-2 sm:col-span-2">
-                <Checkbox
-                  label={ti('s3.ad.verifyTls')}
-                  checked={f.verifyTls}
-                  onChange={(v) => edit({ verifyTls: v })}
-                />
-                {(!f.verifyTls || f.pin) && (
                   <Field
-                    label={ti('s3.ad.pin')}
+                    label={ti('s3.ad.port')}
                     hint={
-                      srcErrs.includes('pinRequired') ? (
-                        <span className="text-status-down">{ti('s3.cred.err.pinRequired')}</span>
-                      ) : srcErrs.includes('pinFormat') ? (
-                        <span className="text-status-down">{ti('s3.cred.err.pinFormat')}</span>
+                      srcErrs.includes('port') ? (
+                        <span className="text-status-down">{ti('s3.cred.err.port')}</span>
                       ) : (
-                        ti('s3.ad.pinHint')
+                        ti('s3.ad.portHint', { port: AD_PORT[f.tls] })
                       )
                     }
                   >
                     <Input
-                      value={f.pin}
-                      onChange={(e) => edit({ pin: e.target.value })}
+                      value={f.port}
+                      onChange={(e) => edit({ port: e.target.value })}
+                      inputMode="numeric"
                       dir="ltr"
-                      maxLength={100}
-                      className="font-mono text-[12px]"
-                      data-testid="ad-pin"
+                      maxLength={5}
+                      className="max-w-[10rem]"
+                      aria-invalid={srcErrs.includes('port')}
+                      data-testid="ad-port"
                     />
                   </Field>
-                )}
-                <Field
-                  label={ti('s3.ad.caPem')}
-                  hint={
-                    srcErrs.includes('caFormat') ? (
-                      <span className="text-status-down">{ti('s3.cred.err.caFormat')}</span>
+                  <div className="grid gap-1 sm:col-span-2">
+                    <ModeRadios
+                      label={ti('s3.ad.tls')}
+                      value={f.tls}
+                      onChange={(v) => edit({ tls: v as AdTls })}
+                      options={[
+                        { value: 'ldaps', label: ti('s3.ad.ldaps', { port: AD_PORT.ldaps }) },
+                        {
+                          value: 'starttls',
+                          label: ti('s3.ad.starttls', { port: AD_PORT.starttls }),
+                        },
+                      ]}
+                      testId="ad-tls"
+                      wrap
+                    />
+                    <span className="text-xs text-ink-subtle">{ti('s3.ad.noPlain')}</span>
+                  </div>
+                  <div className="grid gap-2 sm:col-span-2">
+                    <ModeRadios
+                      label={ti('s3.ad.credential')}
+                      value={f.credKind}
+                      onChange={(v) => edit({ credKind: v as AdForm['credKind'] })}
+                      options={[
+                        { value: 'profile', label: ti('s3.ad.credProfile') },
+                        { value: 'device', label: ti('s3.ad.credDevice') },
+                      ]}
+                      testId="ad-cred-kind"
+                      wrap
+                    />
+                    {f.credKind === 'profile' ? (
+                      <Field label={ti('s3.ad.profile')} hint={ti('s3.ad.credHint')}>
+                        <Select
+                          value={f.profileId ?? ''}
+                          onChange={(e) =>
+                            edit({ profileId: e.target.value ? Number(e.target.value) : null })
+                          }
+                          className="sm:max-w-sm"
+                          data-testid="ad-profile"
+                        >
+                          <option value="">{ti('s3.ad.chooseProfile')}</option>
+                          {usable.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
                     ) : (
-                      <>
-                        {ti('s3.ad.caHint')}
-                        {chosenHasCa && (
-                          <span className="block" data-testid="ad-ca-inherited">
-                            {ti('s3.ad.caInherited')}
-                          </span>
-                        )}
-                      </>
-                    )
-                  }
-                >
-                  <Textarea
-                    rows={3}
-                    value={f.caPem}
-                    onChange={(e) => edit({ caPem: e.target.value })}
-                    dir="ltr"
-                    spellCheck={false}
-                    maxLength={65536}
-                    placeholder="-----BEGIN CERTIFICATE-----"
-                    className="font-mono text-[12px]"
-                    aria-invalid={srcErrs.includes('caFormat')}
-                    data-testid="ad-ca"
-                  />
-                </Field>
-              </div>
-            </div>
-            {passwordBlock}
+                      <Field label={ti('s3.ad.device')} hint={ti('s3.ad.credDeviceHint')}>
+                        <DevicePicker
+                          value={f.deviceId}
+                          onChange={(d) => edit({ deviceId: d })}
+                          label={ti('s3.ad.device')}
+                        />
+                      </Field>
+                    )}
+                    {f.credKind === 'profile' && profiles.isSuccess && usable.length === 0 && (
+                      <span className="text-xs text-status-warning" data-testid="ad-no-profile">
+                        {ti('s3.ad.noProfile')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid gap-2 sm:col-span-2">
+                    <Checkbox
+                      label={ti('s3.ad.verifyTls')}
+                      checked={f.verifyTls}
+                      onChange={(v) => edit({ verifyTls: v })}
+                    />
+                    {(!f.verifyTls || f.pin) && (
+                      <Field
+                        label={ti('s3.ad.pin')}
+                        hint={
+                          srcErrs.includes('pinRequired') ? (
+                            <span className="text-status-down">
+                              {ti('s3.cred.err.pinRequired')}
+                            </span>
+                          ) : srcErrs.includes('pinFormat') ? (
+                            <span className="text-status-down">{ti('s3.cred.err.pinFormat')}</span>
+                          ) : (
+                            ti('s3.ad.pinHint')
+                          )
+                        }
+                      >
+                        <Input
+                          value={f.pin}
+                          onChange={(e) => edit({ pin: e.target.value })}
+                          dir="ltr"
+                          maxLength={100}
+                          className="font-mono text-[12px]"
+                          data-testid="ad-pin"
+                        />
+                      </Field>
+                    )}
+                    <Field
+                      label={ti('s3.ad.caPem')}
+                      hint={
+                        srcErrs.includes('caFormat') ? (
+                          <span className="text-status-down">{ti('s3.cred.err.caFormat')}</span>
+                        ) : (
+                          <>
+                            {ti('s3.ad.caHint')}
+                            {chosenHasCa && (
+                              <span className="block" data-testid="ad-ca-inherited">
+                                {ti('s3.ad.caInherited')}
+                              </span>
+                            )}
+                          </>
+                        )
+                      }
+                    >
+                      <Textarea
+                        rows={3}
+                        value={f.caPem}
+                        onChange={(e) => edit({ caPem: e.target.value })}
+                        dir="ltr"
+                        spellCheck={false}
+                        maxLength={65536}
+                        placeholder="-----BEGIN CERTIFICATE-----"
+                        className="font-mono text-[12px]"
+                        aria-invalid={srcErrs.includes('caFormat')}
+                        data-testid="ad-ca"
+                      />
+                    </Field>
+                  </div>
+                </div>
+                {passwordBlock}
+              </>
+            )}
           </Section>
         )}
 

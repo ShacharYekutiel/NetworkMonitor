@@ -1820,7 +1820,26 @@
       "caHint": "For an internal enterprise CA. Empty = the credential's own CA if it has one, else the system's trusted CAs. Used for this import only, never stored.",
       "caInherited": "The chosen credential has its own CA; it is used while this field is empty.",
       "rootDn": "Domain root:",
-      "searchedUnder": "Searched under:"
+      "searchedUnder": "Searched under:",
+      "ls": {
+        "choose": "Connect with",
+        "credential": "A WinRM credential (domain controller, encryption and account below)",
+        "login": "The AD login settings' connection",
+        "reason": {
+          "not_configured": "the AD login settings are not complete (servers or domain, bind account, password).",
+          "password_unreadable": "the stored password of the AD login settings cannot be read; enter it again in Settings › Active Directory."
+        },
+        "domain": "Domain",
+        "servers": "Servers",
+        "fromDns": "Domain controllers of {{domain}} (from DNS)",
+        "verifyOn": "certificate checked",
+        "verifyOff": "certificate not checked",
+        "hint": "Uses the AD login settings' own servers, encryption and bind account; their password is sent only to those servers.",
+        "tls": "The secure connection with the AD login settings failed: fix their TLS settings.",
+        "settingsLink": "Settings › Active Directory",
+        "unavailable": "The AD login settings cannot be used: {{reason}}",
+        "notAvailable": "Not available: {{reason}}"
+      }
     },
     "bind": {
       "title": "Windows server (WinRM)",

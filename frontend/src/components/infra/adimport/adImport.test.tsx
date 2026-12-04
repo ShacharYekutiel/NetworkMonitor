@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../../i18n';
 import type { Settings } from '../../../api/types';
-import type { AdImportItem, AdImportPreview } from '../../../api/infraServers';
+import type {
+  AdImportItem,
+  AdImportPreview,
+  AdImportRequest,
+  AdImportSources,
+} from '../../../api/infraServers';
 import { mockFetch, type Call } from '../../../test/v13';
 import { DashWrap, dashRoutes, stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
@@ -115,12 +120,29 @@ function setup(
     role?: 'admin' | 'viewer';
     on?: boolean;
     preview?: AdImportPreview;
+    login?: Partial<AdImportSources['login_settings']>;
   } = {},
   over?: Over,
 ): Call[] {
   const base = dashRoutes({ lang: o.lang, role: o.role }, (m, url, body) => {
     const x = over?.(m, url, body);
     if (x) return x;
+    if (url === '/api/discovery/ad-import/sources')
+      return {
+        status: 200,
+        body: {
+          login_settings: {
+            available: false,
+            reason: 'not_configured',
+            domain: null,
+            servers: [],
+            servers_from_dns: false,
+            security: 'ldaps',
+            tls_verify: true,
+            ...o.login,
+          },
+        },
+      };
     if (url.startsWith('/api/connection-profiles?')) return { status: 200, body: PROFILES };
     if (url.startsWith('/api/tree')) return { status: 200, body: TREE };
     if (url === '/api/device-templates')
@@ -212,7 +234,7 @@ describe('[infra-S3] S3-F5 AD import, pure', () => {
     const r = adRequest(
       f({ credKind: 'device', deviceId: 8, port: '3269', staleOn: false, nameRegex: ' ^SRV ' }),
       PW,
-    );
+    ) as AdImportRequest;
     expect(r.credential).toEqual({ device_id: 8 });
     expect(r.port).toBe(3269);
     expect(r.password).toBe(PW);
@@ -220,7 +242,7 @@ describe('[infra-S3] S3-F5 AD import, pure', () => {
   });
 
   it('base DN optional (omitted = the domain root); the CA only when pasted; the tree never sends a base', () => {
-    const r = adRequest(f({ baseDn: '  ', caPem: CA }), null);
+    const r = adRequest(f({ baseDn: '  ', caPem: CA }), null) as AdImportRequest;
     expect('base_dn' in r).toBe(false);
     expect(r.ca_pem).toBe(CA);
     expect('ca_pem' in adRequest(f(), null)).toBe(false);
@@ -598,6 +620,151 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
     expect(screen.getByTestId('ad-steps')).toHaveTextContent('בקר תחום');
     expect(screen.getByTestId('ad-dc-host')).toHaveAttribute('dir', 'ltr');
     expect(screen.getByText('LDAP לא מוצפן אינו בשימוש לעולם.')).toBeInTheDocument();
+  });
+});
+
+describe('[infra-S3] S3-F5 AD login settings as the source (18fe6ab)', () => {
+  const LOGIN = {
+    available: true,
+    reason: null,
+    domain: 'example.test',
+    servers: ['dc01.example.test', 'dc02.example.test'],
+    security: 'ldaps' as const,
+    tls_verify: true,
+  };
+  async function toScopeLogin() {
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    const radio = (await screen.findByTestId('ad-source-login')) as HTMLInputElement;
+    await waitFor(() => expect(radio.disabled).toBe(false));
+    fireEvent.click(radio);
+  }
+
+  it('pure: only base_dn and filter are sent; nothing of the connection; no source errors', () => {
+    const f = {
+      ...AD_FORM_DEFAULT,
+      source: 'login_settings' as const,
+      baseDn: 'OU=S,DC=x',
+      dcHost: 'typed',
+      profileId: 5,
+      caPem: CA,
+    };
+    expect(adSource(f, PW)).toEqual({ source: 'login_settings', base_dn: 'OU=S,DC=x' });
+    expect(adSource(f, PW, false)).toEqual({ source: 'login_settings' });
+    expect(adSourceErrors({ ...f, dcHost: '' })).toEqual([]);
+    expect(adRequest(f, PW)).toEqual({
+      source: 'login_settings',
+      base_dn: 'OU=S,DC=x',
+      filter: { server_os_only: true, skip_disabled: true, stale_days: 90, name_regex: null },
+    });
+  });
+
+  it('unavailable: the choice is disabled with its reason', async () => {
+    setup({ login: { available: false, reason: 'password_unreadable' } });
+    show();
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    const reason = await screen.findByTestId('ad-source-login-reason');
+    expect(reason).toHaveAttribute('data-reason', 'password_unreadable');
+    expect(reason).toHaveTextContent(
+      'Not available: the stored password of the AD login settings cannot be read',
+    );
+    expect((screen.getByTestId('ad-source-login') as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it('available: no connection fields, the domain and servers read-only; the bodies carry only source / base / filter', async () => {
+    const calls = setup({ login: LOGIN });
+    show();
+    await toScopeLogin();
+    for (const id of ['ad-dc-host', 'ad-port', 'ad-profile', 'ad-pin', 'ad-ca', 'ad-password'])
+      expect(screen.queryByTestId(id)).toBeNull();
+    const info = screen.getByTestId('ad-ls-info');
+    expect(info).toHaveTextContent('example.test');
+    expect(within(info).getByTestId('ad-ls-servers')).toHaveTextContent(
+      'dc01.example.test, dc02.example.test',
+    );
+    fireEvent.click(screen.getByTestId('ad-next'));
+    await waitFor(() => expect(posts(calls, '/api/discovery/ad-import/ou-tree')).toHaveLength(1));
+    expect(posts(calls, '/api/discovery/ad-import/ou-tree')[0].body).toEqual({
+      source: 'login_settings',
+    });
+    fireEvent.change(screen.getByTestId('ad-base-dn'), {
+      target: { value: 'OU=Servers,DC=example,DC=test' },
+    });
+    fireEvent.click(screen.getByTestId('ad-preview-run'));
+    await screen.findByTestId('ad-preview');
+    expect(posts(calls, '/api/discovery/ad-import/preview')[0].body).toEqual({
+      source: 'login_settings',
+      base_dn: 'OU=Servers,DC=example,DC=test',
+      filter: { server_os_only: true, skip_disabled: true, stale_days: 90, name_regex: null },
+    });
+  });
+
+  it('servers from DNS are said so', async () => {
+    setup({ login: { ...LOGIN, servers: [], servers_from_dns: true } });
+    show();
+    await toScopeLogin();
+    expect(screen.getByTestId('ad-ls-servers')).toHaveTextContent(
+      'Domain controllers of example.test (from DNS)',
+    );
+  });
+
+  it('a TLS failure (login_settings_tls) points to Settings › Active Directory; no pin offer', async () => {
+    setup({ login: LOGIN }, (m, url) =>
+      m === 'POST' && url === '/api/discovery/ad-import/ou-tree'
+        ? {
+            status: 502,
+            body: {
+              error: {
+                code: 'ldap_error',
+                message: 'tls',
+                details: [
+                  {
+                    step: 'tls',
+                    reason: 'login_settings_tls',
+                    message_l10n: null,
+                    certificate_sha256: SHA,
+                  },
+                ],
+              },
+            },
+          }
+        : undefined,
+    );
+    show();
+    await toScopeLogin();
+    fireEvent.click(screen.getByTestId('ad-next'));
+    const err = await screen.findByTestId('ad-ldap-error');
+    expect(err).toHaveAttribute('data-reason', 'login_settings_tls');
+    expect(within(err).getByTestId('ad-ls-settings-link')).toHaveAttribute(
+      'href',
+      '/settings?tab=ldap',
+    );
+    expect(screen.queryByTestId('ad-cert')).toBeNull();
+  });
+
+  it('409 login_settings_unavailable shows its reason (Hebrew)', async () => {
+    setup({ lang: 'he', login: LOGIN }, (m, url) =>
+      m === 'POST' && url === '/api/discovery/ad-import/ou-tree'
+        ? {
+            status: 409,
+            body: {
+              error: {
+                code: 'login_settings_unavailable',
+                message: 'unavailable',
+                details: [{ reason: 'not_configured' }],
+              },
+            },
+          }
+        : undefined,
+    );
+    show();
+    await waitFor(() => expect(i18n.language).toBe('he'));
+    await toScopeLogin();
+    fireEvent.click(screen.getByTestId('ad-next'));
+    const u = await screen.findByTestId('ad-login-unavailable');
+    expect(u).toHaveAttribute('data-reason', 'not_configured');
+    expect(u).toHaveTextContent(
+      'לא ניתן להשתמש בהגדרות הכניסה ל-AD: הגדרות הכניסה ל-AD אינן שלמות',
+    );
   });
 });
 

@@ -9,13 +9,17 @@ import {
   type AdAction,
   type AdImportApply,
   type AdImportItem,
+  type AdImportByLoginSettings,
   type AdImportRequest,
+  type AdSourceKind,
   type AdLdapFailure,
   type AdTls,
 } from '../../../api/infraServers';
 import { normalisePin, parsePort, PIN_RE } from '../credentials/httpApiForm';
 
 export type AdForm = {
+  /** [18fe6ab] the connection: a winrm credential, or the AD login settings' own */
+  source: AdSourceKind;
   dcHost: string;
   tls: AdTls;
   port: string;
@@ -37,6 +41,7 @@ export type AdForm = {
 
 /** The contract's filter defaults: OS contains "Server", skip disabled, stale after 90 days. */
 export const AD_FORM_DEFAULT: AdForm = {
+  source: 'winrm_credential',
   dcHost: '',
   tls: 'ldaps',
   port: '',
@@ -65,6 +70,8 @@ export const AD_CA_MAX = 65_536;
 /** What blocks reading the directory (the source step). */
 export function adSourceErrors(f: AdForm): AdSourceError[] {
   const e: AdSourceError[] = [];
+  // the login settings' connection: nothing of it is entered here
+  if (f.source === 'login_settings') return e;
   const host = f.dcHost.trim();
   if (!host || /\s/.test(host) || host.length > 255) e.push('dcHost');
   if (parsePort(f.port) === 'invalid') e.push('port');
@@ -101,7 +108,12 @@ export function adSource(
   f: AdForm,
   password: string | null,
   withBase = true,
-): Omit<AdImportRequest, 'filter'> {
+): Omit<AdImportRequest, 'filter'> | Omit<AdImportByLoginSettings, 'filter'> {
+  // [18fe6ab] no connection field may be sent with the login settings' connection (422)
+  if (f.source === 'login_settings') {
+    const b = f.baseDn.trim();
+    return { source: 'login_settings', ...(withBase && b ? { base_dn: b } : {}) };
+  }
   const port = parsePort(f.port);
   const pin = normalisePin(f.pin);
   const base = f.baseDn.trim();
@@ -120,7 +132,10 @@ export function adSource(
   };
 }
 
-export function adRequest(f: AdForm, password: string | null): AdImportRequest {
+export function adRequest(
+  f: AdForm,
+  password: string | null,
+): AdImportRequest | AdImportByLoginSettings {
   const re = f.nameRegex.trim();
   return {
     ...adSource(f, password),
@@ -194,6 +209,13 @@ export function adSecretRequired(e: unknown): boolean {
     (d) =>
       Array.isArray(d.loc) && d.loc.length === 2 && d.loc[0] === 'body' && d.loc[1] === 'password',
   );
+}
+
+/** `409 login_settings_unavailable`: its reason (`details[0].reason`), else null. */
+export function adLoginSettingsUnavailable(e: unknown): string | null {
+  if (!isApiError(e) || e.code !== 'login_settings_unavailable') return null;
+  const d = (e.details ?? [])[0] as { reason?: string } | undefined;
+  return d?.reason ?? 'not_configured';
 }
 
 /** `details[0]` of a `502 ldap_error`, else null. */

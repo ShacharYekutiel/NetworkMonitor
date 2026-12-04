@@ -259,7 +259,10 @@ export type AdImportFilter = {
   stale_days: number | null;
   name_regex: string | null;
 };
+/** [18fe6ab] absent / "winrm_credential" = the shape below; "login_settings" = the AD login's connection */
+export type AdSourceKind = 'winrm_credential' | 'login_settings';
 export type AdImportRequest = {
+  source?: AdSourceKind;
   dc_host: string;
   port?: number;
   tls: AdTls;
@@ -274,6 +277,24 @@ export type AdImportRequest = {
   /** the DC's issuing CA for this request only; omitted → the credential's own CA, else the system store */
   ca_pem?: string | null;
   pinned_sha256?: string | null;
+};
+/** The login-settings connection: nothing of it may be given (422); base_dn and filter only. */
+export type AdImportByLoginSettings = {
+  source: 'login_settings';
+  base_dn?: string | null;
+  filter: AdImportFilter;
+};
+/** `GET /api/discovery/ad-import/sources` (never the bind DN, the password or `*_set` flags) */
+export type AdImportSources = {
+  login_settings: {
+    available: boolean;
+    reason: 'not_configured' | 'password_unreadable' | string | null;
+    domain: string | null;
+    servers: string[];
+    servers_from_dns: boolean;
+    security: 'ldaps' | 'starttls';
+    tls_verify: boolean;
+  };
 };
 export type AdOu = { dn: string; name: string; children: boolean };
 export type AdAction = 'create' | 'link' | 'skip';
@@ -299,7 +320,7 @@ export type AdImportPreview = {
   setting: 'infra_ad_import_max';
   skipped: { disabled: number; stale: number; not_server: number };
 };
-export type AdImportApply = AdImportRequest & {
+export type AdImportApply = AdAnyRequest & {
   group_id: number;
   /** ≤ AD_IMPORT_TEMPLATES_MAX */
   templates: string[];
@@ -321,10 +342,14 @@ export type AdLdapFailure = {
   certificate_sha256?: string | null;
 };
 
+export type AdAnyRequest = AdImportRequest | AdImportByLoginSettings;
 export const adImportApi = {
-  ouTree: (body: Omit<AdImportRequest, 'filter'> & { parent_dn?: string }) =>
-    api.post<{ root_dn: string; items: AdOu[] }>('/discovery/ad-import/ou-tree', body),
-  preview: (body: AdImportRequest) =>
-    api.post<AdImportPreview>('/discovery/ad-import/preview', body),
+  sources: () => api.get<AdImportSources>('/discovery/ad-import/sources'),
+  ouTree: (
+    body: (Omit<AdImportRequest, 'filter'> | Omit<AdImportByLoginSettings, 'filter'>) & {
+      parent_dn?: string;
+    },
+  ) => api.post<{ root_dn: string; items: AdOu[] }>('/discovery/ad-import/ou-tree', body),
+  preview: (body: AdAnyRequest) => api.post<AdImportPreview>('/discovery/ad-import/preview', body),
   apply: (body: AdImportApply) => api.post<AdImportResult>('/discovery/ad-import', body),
 };
