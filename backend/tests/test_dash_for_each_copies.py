@@ -306,19 +306,28 @@ async def test_statement_count_does_not_grow_with_copies(
         W("chart", "chart", 6, TS(s)),
         W("sum", "value", 8, TS(s), aggregate="sum"),
     ])  # fmt: skip
-    counts: list[int] = []
+    # Only the statements of the preview request itself: those on the database connection that
+    # loaded the widget index (the runtime's background work uses other pooled connections and
+    # would make an engine-wide count flaky).
+    marker = "FROM template_bindings"
+    seen: list[list[tuple[int, str]]] = []
 
-    def count(*_a: Any) -> None:
-        counts[-1] += 1
+    def count(conn: Any, _cur: Any, stmt: str, *_a: Any) -> None:
+        seen[-1].append((id(conn.connection.dbapi_connection), stmt))
 
     eng = rt.engine.sync_engine
     event.listen(eng, "before_cursor_execute", count)
     try:
         for app in (few, few, many):  # the first call warms the API's own reads up
-            counts.append(0)
+            seen.append([])
             out = await _preview(admin, doc, app)
             assert all(w["state"] == "ok" for w in out.values()), out
     finally:
         event.remove(eng, "before_cursor_execute", count)
+    counts: list[int] = []
+    for call in seen:
+        mine = {c for c, st in call if marker in st and "SELECT id, device_id" in st}
+        assert mine, "the widget index is loaded on the request's connection"
+        counts.append(sum(1 for c, _ in call if c in mine))
     assert len(out["grid"]["data"]["items"]) == 8
     assert counts[1] == counts[2], counts
