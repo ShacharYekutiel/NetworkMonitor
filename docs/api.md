@@ -6287,6 +6287,7 @@ frame, audit value, export or log carries a password, a connection string, or a 
 | `QueryKindInfo` | entry `sql_query` (`safety_class: "R2"`, `user_authorable: "switch"`, `installed: false` without pytds) |
 | `PrivilegeReport` | `method` gains `"sql_permissions"` |
 | `BindingPreview` | **`sql: SqlPreview \| null`** — non-null for `mssql_instance`; always present (`null`) for other schema-2 templates |
+| `Channel` (sensor channels in sensor / binding answers) | gains **`bounds_from: Partial<Record<"warning_min" \| "warning_max" \| "down_min" \| "down_max", {"value": number \| null, "source": "sensor" \| "param" \| "setting", "setting": string, "param": string \| null}>> \| null`** — non-null only for a channel whose template bound follows a setting (data-model § Schema 2 `sensors[]`); `value` is the effective bound at the last evaluation, `source` where it came from. The channel's own `warning_*` / `down_*` stay as stored (null while following). Rollup channels with `status_from` add `status_from: {"setting": string, "value": string}`; rows skipped by `skip_when` carry no cell status (`cell_status` absent) |
 | `ViewPage` | a view of `mssql_instance` may carry the column `cluster.owner_node` (cross-binding matcher `cluster_role`; principal visibility as S2-15) |
 
 ### [infra-S5] Types
@@ -6332,3 +6333,88 @@ Errors: `409 feature_disabled`, `409 privileges_changed`, `422 secret_required`,
 Audit values carry query ids and the login name only (never a statement or password, NL-3). WebSocket: `config.changed`
 `{"entity": "infra_sql_source", "id": <binding id>, "action"}`. Settings: architecture § IT.10.11, top-level
 `Settings` keys; QA's OFF golden gains them.
+
+## [infra-S6] Exchange Server
+
+Slice S6 (option A: kinds `ldap_read` and `probe`, credential kind `ldap`, templates `exchange_server`,
+`exchange_endpoints`, `exchange_org`, organisation members) and S6b (option B: collector `psrp`, kind `mgmt_cmdlet`,
+credential kind `psrp`, opt-in, excess check). Data model: [data-model.md § [infra-S6]](data-model.md#infra-s6-exchange-server-infrastructure-line-slice-s6-and-s6b);
+architecture § IT.11 (NL-1…NL-4 and the allow-list normative). **Features:** `infra_applications` (all of S6);
+`infra_mgmt_cmdlets` in addition for the cmdlet parts. OFF → `409 feature_disabled` with
+`details: [{"feature": <the OFF one>}]`. **NL-3:** no answer, frame, audit value, export or log carries a password,
+keytab, ticket, LDAP filter values, an SMTP banner / transcript, a command line or CLIXML (cmdlet runs are named by
+allow-list ref and parameter count; searches by query id).
+
+### [infra-S6] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"ldap"` and `"psrp"`; `password_set`, `keytab_set` (`psrp`); `credentials.warnings` may hold `kdc_required_with_sso` (`psrp`) |
+| `QueryKindInfo` | entries `ldap_read` (`R1`, `user_authorable: "yes"`), `probe` (`R1`, `"yes"`, source `http`), `mgmt_cmdlet` (`R2`, `"reference_only"`, `installed: false` without psrpcore; listed only while `infra_mgmt_cmdlets` is ON) |
+| `PrivilegeReport` | `method` gains `"exchange_rbac"`; `excess` holds cmdlet names; `notes` may hold `missing: <cmdlet>` |
+| `BindingPreview` | **`exchange: ExchangePreview \| null`** — non-null for `exchange_org`; always present (`null`) for other schema-2 templates |
+| `ViewPage` | views of `exchange_org` may carry the columns of the matchers `exchange_db_mount` (`mount.*`), `exchange_queue` (`queue.*`), `dag_cluster` (`cluster.*`); principal visibility as S2-15 |
+| `Sensor` | a sensor fed by a `mgmt_cmdlet` query while option B is off: `status: "unknown"`, `message_l10n` "Management cmdlets are off" / "פקודות הניהול כבויות" |
+
+### [infra-S6] Types
+
+```ts
+type ExchangeServerRow = { name: string; dns_name: string | null; version: string | null; roles: string[];
+  dag: string | null; device_id: number | null;
+  action: "link" | "create" | "skip"; candidates: { device_id: number; name: string }[] };  // ambiguous → skip + candidates
+type ExchangePreview = {
+  org: { name: string; guid: string } | null;
+  org_error: { step: "resolve" | "connect" | "tls" | "bind" | "read"; reason: string | null; message_l10n: L10n } | null;
+  servers: ExchangeServerRow[];
+  dags: { name: string; servers: number }[];
+  databases: number;
+  versions: { version: string; servers: number; version_status: Binding["version_status"]; support: Binding["support"] }[];
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type ExchangeCmdlets = {
+  feature_on: boolean;                 // infra_mgmt_cmdlets toggle
+  opt_in: boolean; opt_in_by: string | null; opt_in_at: string | null;
+  credential: boolean;                 // a psrp credential resolves for the organisation device
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  serving_server: { device_id: number; name: string } | null;
+  server_failures: { device_id: number; name: string; reason: string; at: string }[] };
+type ExchangeOrg = {
+  binding_id: number; device_id: number; device_name: string;
+  org: { name: string; guid: string } | null;
+  version_status: Binding["version_status"]; support: Binding["support"];
+  versions: ExchangePreview["versions"];
+  members: { device_id: number; name: string; removed: boolean; version: string | null }[];
+  member_notices: { server: string; change: "new" | "removed"; at: string }[];
+  dags: { name: string; servers: number; cluster_binding_id: number | null }[];
+  databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];   // item 26
+  certificates_expiring: { device_id: number; port: number; days_left: number; subject_cn: string }[];  // item 25
+  queues: { device_id: number; total: number; poison: number }[];                                   // item 24
+  cmdlets: ExchangeCmdlets;
+  stale: boolean; collection: CollectionState | null };
+```
+
+### [infra-S6] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `ldap`: `{"device_id", "credentials"?}` — no typed host (the credential names its DCs) — **NL-1** (a changed hosts / domain / port / security / TLS trust → `422 secret_required`, no connection) | `200 {"ok", "kind": "ldap", "server", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "bind" \| "read", "ok", "detail", "ms"}], "org": {name, guid} \| null, "certificate_sha256", "address_tried": number}`; `502 ldap_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}`; reasons `plain_ldap_refused`, `login_settings_not_configured`, `tls`, `bind_failed`, `no_exchange_org`, `srv_not_found`, `refused`, `unreachable`, `timeout`. Nothing stored |
+| same | admin | kind `psrp`: `{"device_id": <organisation device>, "server_device_id"?: <a member>, "credentials"?}` — **NL-1** (a non-member or a changed realm / KDC / transport / port / TLS trust → `422 secret_required`) | `200 {"ok", "kind": "psrp", "server", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "auth" \| "runspace" \| "commands", "ok", "detail", "ms"}], "privileges": PrivilegeReport, "certificate_sha256", "address_tried"}` (step `commands` detail "only the approved commands" / "more than the approved commands" / "commands could not be listed"); `502 psrp_error` reasons `https_required`, `kdc_required_with_sso`, `clock_skew`, `ip_address_kerberos`, `auth_failed`, `endpoint_not_found`, `runspace_refused`, `tls`, `refused`, `unreachable`, `timeout`, `not_installed`. `409 feature_disabled` (`infra_mgmt_cmdlets`) when the toggle is OFF |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/ldap`, `…/psrp` | admin | F0 shape | as F0; `422` per data-model (`plain_ldap_refused`, `https_required`, `login_settings_not_configured`, `secret_required`) |
+| `POST /api/devices/{id}/bindings` (`exchange_org`, `dry_run`) | admin | F0 body | dry run `200 BindingPreview` with `exchange: ExchangePreview` (nothing stored; NL-1 applies); apply `201 Binding` (`infra_exchange_orgs` row in the transaction); `409 exchange_org_bound` (`details: [{"device_id"}]`) |
+| `POST /api/devices/{id}/bindings` (`exchange_server`) | admin | F0 body (`queue_warning`, `queue_down`, `poison_warning` params, null = follow the setting) | F0; companion offer `exchange_endpoints` (params `cert_warning_days`, `cert_down_days`) as S3 companions |
+| `GET /api/infra/exchange` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": ExchangeOrg[], "next_cursor"}` |
+| `GET /api/infra/exchange/{binding_id}` | viewer | — | `ExchangeOrg`; `422 not_exchange_binding` |
+| `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422` an item not in the current preview (`unknown_server`); audit `infra_exchange.members` (counts) |
+| `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg` |
+| `PUT /api/infra/exchange/{binding_id}/cmdlets` | admin | `{"enabled": true, "confirm": "enable_cmdlets"}` \| `{"enabled": false}` | `ExchangeCmdlets`; enabling: `409 feature_disabled` (`infra_mgmt_cmdlets`), `422 no_psrp_credential`, `422 confirm_required`; runs the privilege check first (an excess with the protection ON → enabled but `privileges.state = "blocked"`); audit `infra_exchange.cmdlets_on` / `.cmdlets_off` |
+| `POST /api/infra/exchange/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `ExchangeCmdlets`; `409 privileges_changed`; audit `infra_exchange.risk_accept` / `.risk_withdraw` |
+
+### [infra-S6] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 privileges_changed`, `409 exchange_org_bound`, `422 secret_required`,
+`422 plain_ldap_refused`, `422 https_required`, `422 login_settings_not_configured`, `422 no_psrp_credential`,
+`422 confirm_required`, `422 unknown_server`, `422 not_exchange_binding`, `502 ldap_error`, `502 psrp_error`. Audit:
+`infra_exchange.members`, `.cmdlets_on`, `.cmdlets_off`, `.risk_accept`, `.risk_withdraw`; actor `system`:
+`infra_exchange.blocked` / `.unblocked`. Audit values carry ids, counts, cmdlet names and allow-list refs only (NL-3).
+WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>, "action"}`. Settings: architecture
+§ IT.11.13, top-level `Settings` keys; QA's OFF golden gains them.

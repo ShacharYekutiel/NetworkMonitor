@@ -7211,20 +7211,41 @@ total}`, `rate` / `delta: {field}`, `age_s: {field, format: iso | wmi_datetime |
 `min` / `max: {field?, where?}`, `first: {field}`, `value_map: {field, map, default}`) — `missing argument X for op
 Y`. `value_map` values ∈ status names or numbers.
 
-**[infra-S5] Setting-backed bound.** Each of `warning_min` / `warning_max` / `down_min` / `down_max` (here, in
-`instance_sets[].channels` and in `rollups[].channels`) is either a number (as before) or
-`{setting: <settings key>, param: <param key>}`:
-- `setting` must be a registered **integer or number** settings key (`unknown setting: X` /
-  `setting X is not numeric`); `param` must be a declared `integer` (or `number`) param of the template (`unknown
-  param: X` / `param X is not numeric`). Both are required.
-- **Value at evaluation** (read each evaluation, never copied into the snapshot as a number): the per-sensor channel
-  override (`PATCH` of the channel / bind-time `ChannelOverride`) wins; else the binding's param value when it is set
-  and not **null / 0**; else the setting's current value. So a settings change applies at the next evaluation to
-  every binding and sensor that did not set its own value — no rebind, no re-resolve.
-- The snapshot (`template_bindings.resolved`) keeps the object as written; the sensor's stored channel threshold is
-  null while it follows the setting / param, and the API shows the effective value plus its source (`sensor` /
-  `param` / `setting`) where it shows thresholds.
-- Loader: B5 (S5-B5); evaluation: B6 (S5-B6). First user: `mssql_instance` backup channels (owner item 19).
+**[infra-S5] Values that follow a setting** (loader B5, evaluation B6). Four forms; each appears **only when used**,
+and the existing keys stay numbers in the normalised form, so code that reads `warning_max`, `max`, … unchanged keeps
+working.
+
+1. **Setting-backed bound.** In the file, each of `warning_min` / `warning_max` / `down_min` / `down_max` (here, in
+   `instance_sets[].channels` and in `rollups[].channels`) is either a number (as before) or `{setting: <settings
+   key>, param: <param key>}`. `setting` must be a registered **integer or number** settings key (`unknown setting:
+   X` / `setting X is not numeric`); `param` is optional and, when given, a declared `integer` (or `number`) param of
+   the template (`unknown param: X` / `param X is not numeric`). **Normalised form** (the loader's output and the
+   snapshot `template_bindings.resolved`): the bound key holds a **number — the setting's default** — and beside it
+   `bounds_from: {<bound key>: {setting, param | null}}`, e.g. `{"warning_max": 168, "bounds_from": {"warning_max":
+   {"setting": "infra_sql_backup_full_warning_h", "param": "backup_full_warning_h"}}}`.
+   **Value at evaluation** (read each evaluation): the per-sensor channel override (`PATCH` of the channel / bind-time
+   `ChannelOverride`) wins; else the binding's param value when the param is named, set and not **null / 0**; else the
+   setting's **current** value. So a settings change applies at the next evaluation to every binding and sensor that
+   did not set its own value — no rebind, no re-resolve. The sensor's stored channel threshold stays **null** while it
+   follows the setting / param; the API shows the effective value and its source (`sensor` | `param` | `setting`)
+   where it shows thresholds.
+2. **`max_from: {setting}`** on `instance_sets[]`: `max` stays an integer (normalised: the setting's default) and the
+   set's effective cap is the setting's current value, clamped to `infra_set_max_instances`, read at each sync;
+   a set cap the user changed on the binding wins. `setting` must be an integer settings key. First user:
+   `mssql_instance` `databases` (`infra_sql_database_sensor_max`, owner item 20).
+3. **`skip_when: {field, in_setting}`** on a channel of `instance_sets[].channels` or `rollups[].channels`:
+   `in_setting` must be a `string_list` settings key and `field` an attribute of the set (`unknown field: X`). A row
+   whose `field` value is in the setting's current list (case-insensitive) is, for a **set** channel, not evaluated
+   (the channel has no value and no status for that row: "not checked"); for a **rollup** channel, left out of the
+   computation. First user: the backup channels with `infra_sql_backup_skip_databases`.
+4. **`status_from: {setting}`** on `rollups[].channels` only (`status_from is only for rollup channels`): the setting
+   is an `enum` settings key whose values are status names plus optionally `off`; when the channel's value is **> 0**
+   its status is the setting's current value (`off` → ok, shown only), else ok. Not combined with bounds on the same
+   channel (`status_from and thresholds on channel X`). First users: S5 `jobs_failed` (`infra_sql_job_failed_status`,
+   item 21), S6 `databases_not_preferred` / `servers_in_maintenance` (items 26 / 27).
+
+`max_from`, `skip_when` and `status_from` are written in the file exactly as normalised. Unknown setting keys in any
+form → `unknown setting: X`.
 
 ### `instance_sets[]`
 
@@ -8601,10 +8622,13 @@ The table of architecture § IT.10.11 (normative there): `infra_sql_block_excess
 `infra_sql_backup_skip_databases`, `infra_sql_database_sensor_max`, `infra_sql_job_failed_status`,
 `infra_sql_ag_device_auto` (Limits). Cross-key rule: a `_down_h` below its `_warning_h` → `422` at the down key.
 Binding params of `mssql_instance` with the same meaning (`backup_full_warning_h`, …) default to null; the backup
-channels' bounds are written `{setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}` etc. (§ Schema 2
-`sensors[]`, setting-backed bound): param **null / 0 = follow the setting**, read at evaluation, the per-sensor override
-still wins, so a settings change applies to every binding that did not set its own value without a rebind.
-`critical_jobs` (a `string_list`) is not a bound; empty = none.
+channels' bounds are written `{setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}` etc. and
+normalised to the number plus `bounds_from` (§ Schema 2 `sensors[]`, values that follow a setting): param **null / 0 =
+follow the setting**, read at evaluation, the per-sensor override still wins, so a settings change applies to every
+binding that did not set its own value without a rebind. The `databases` set uses `max_from:
+{setting: infra_sql_database_sensor_max}` (item 20), its backup channels `skip_when: {field: name, in_setting:
+infra_sql_backup_skip_databases}`, and the rollup `jobs_failed` `status_from: {setting: infra_sql_job_failed_status}`
+(item 21). `critical_jobs` (a `string_list`) is not a bound; empty = none.
 
 ## [infra-S5] Migration (`0036_infra_sql`, provisional)
 
@@ -8612,3 +8636,120 @@ still wins, so a settings change applies to every binding that did not set its o
 `infra_sql_sources`; `infra_relations_source_check` + `db`. No sensor type (`db_query` since F0), no event kind.
 `downgrade()`: deletes `infra_relations` rows with `source = 'db'`, turns `blocked` collection states of source `db`
 into `failed`, restores the CHECK, drops the table; `db` credentials kept (as other kinds). ORM: `models/infra_sql.py`.
+
+# **[infra-S6]** Exchange Server (infrastructure line, slice S6 and S6b)
+
+Design: infra-monitoring.md § 2.7, § 4.4, § 4.6, § 4.7.6, § 8.3, § 9.1, § 10.1 (S6 / S6b). API: [api.md
+§ [infra-S6]](api.md#infra-s6-exchange-server). Architecture: § IT.11 (normative NL-1…NL-4 and the allow-list);
+tasks `docs/dev/infra-s6-plan.md`. Migration `0037_infra_exchange` (provisional). Owner items 24–28: provisional
+defaults are the settings below (item 29 is documentation).
+
+**OFF is today.** Option A is gated by **`feature_infra_applications_enabled`**, option B additionally by
+**`feature_infra_mgmt_cmdlets_enabled`** and the per-organisation opt-in (all OFF by default). OFF: no LDAP, probe or
+PSRP connection, no privilege check, no member notice; stored rows kept; every [infra-S6] endpoint `409
+feature_disabled`. Upgrading changes no row (`cmdlets_opt_in` false). Test: S6-Q2.
+
+**Unverified** (each a stop step): every LDAP attribute, perf counter, service / event source name and CLIXML property
+of architecture § IT.11.8 / IT.11.6; the `serialNumber` build format; the RBAC proxy command set. **Verified:** the
+SE build floor 15.2.2562.17 and the lifecycle (§ IT.11.14); `msExchMDBAvailabilityGroup` as the DAG class; the
+cmdlets' applicability to 2016 / 2019 / SE.
+
+## [infra-S6] Credential kind `ldap` (node table)
+
+Fields: architecture § IT.11.4. Stored form `{"source", "hosts", "domain", "security", "port", "username", "password":
+sealed | null, "verify_tls", "ca_pem", "pinned_sha256"}`; write-only `password_set`; `KIND_FEATURE["ldap"] =
+"infra_applications"`. Validation (`422`): `source: credential` needs `hosts` (1–4 host names / addresses) **or**
+`domain` (DNS name), not both, plus `username` (UPN `user@domain`) and a password; `source: login_settings` takes no
+other field (`login_settings_not_configured` when the AD login settings are absent or not LDAPS / StartTLS);
+`security` ∈ `ldaps` / `starttls` (anything else → `plain_ldap_refused`); `verify_tls: false` only with
+`pinned_sha256`. **NL-1:** every use goes through `device_may_use` / `resolve_device`; a typed host, another device or
+a changed hosts / domain / port / security / TLS trust → `422 secret_required`, no connection. No credential →
+`error_step: bind`, `error_class: no_credentials` ("No directory credentials"). Bind failure (LDAP result 49) →
+`auth_failed` (F0 back-off and the cross-target pause).
+
+## [infra-S6] Credential kind `psrp` (node table)
+
+Fields: architecture § IT.11.4. Stored form `{"username", "password": sealed | null, "keytab": sealed | null, "realm",
+"kdc", "transport", "port", "verify_tls", "ca_pem", "pinned_sha256"}`; write-only `password_set`, `keytab_set`;
+`KIND_FEATURE["psrp"] = "infra_mgmt_cmdlets"`. Kerberos only (no `auth` field). Validation (`422`): `username` (UPN)
+and a password or keytab (S3 keytab rules); `transport: http` while `infra_exchange_psrp_https_only` is ON →
+`https_required`; `verify_tls: false` only with `pinned_sha256`; `kdc_required_with_sso` as a warning (S3).
+**NL-1:** used only for KDCs of its realm and for member servers of the organisation device whose effective `psrp`
+credential it is; a typed host, a non-member or a changed realm / KDC / transport / port / TLS trust → `422
+secret_required`, no connection.
+
+## [infra-S6] `infra_exchange_orgs` (one per `exchange_org` binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| org_name | varchar(256) | NULL — from the `org` query |
+| org_guid | uuid | NULL — `objectGUID` of the organisation container; a binding whose credential later reads another GUID → `error` "a different Exchange organisation" (no silent switch) |
+| versions_seen | jsonb | NOT NULL DEFAULT '[]' — `[{"version": "15.2.2562.17", "servers": n}]` |
+| server_order | jsonb | NOT NULL DEFAULT '[]' — member device ids in PSRP serving order (default: preview order, editable) |
+| created_members | jsonb | NOT NULL DEFAULT '[]' — device ids this organisation's confirm created |
+| member_notices | jsonb | NOT NULL DEFAULT '[]' — `[{"server": name, "change": "new" \| "removed", "at"}]`, one per change |
+| server_failures | jsonb | NOT NULL DEFAULT '{}' — `{device_id: {"reason", "at"}}` for display only (the retry clock is in memory) |
+| cmdlets_opt_in | boolean | NOT NULL DEFAULT false |
+| cmdlets_opt_in_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| cmdlets_opt_in_at | timestamptz | NULL |
+| privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `exchange_rbac` \| `none` (code); `privileges_excess` holds cmdlet **names** only; `privilege_notes` may hold `missing: <cmdlet>` |
+
+Created with the binding (bind transaction), deleted with it. Unique: one `exchange_org` binding per `org_guid` (a
+second → `409 exchange_org_bound` naming the existing device). Privileges: the shared `infra/privileges` rules
+(architecture § IT.11.7), protection `infra_mgmt_cmdlets_block_excess`, audit prefix `infra_exchange`.
+
+## [infra-S6] Relations
+
+`infra_relations.source` CHECK gains **`ldap`**: `member_of` Exchange server device → organisation service device
+(`binding_id` = the `exchange_org` binding). Never deleted automatically; a server gone from the configuration NC →
+the row kept with `attributes.removed_at`, one `infra_sync` event.
+
+## [infra-S6] Schema-2 additions
+
+- `queries[].requires_opt_in: mgmt_cmdlets` and `queries[].for_each_member: true` — rules and messages in
+  architecture § IT.11.11.
+- Kind field schemas: `ldap_read` (§ IT.11.2), `probe` (§ IT.11.3; source `http`), `mgmt_cmdlet` (reference only,
+  `ref` ∈ `exchange.copy_status`, `exchange.database_status`, `exchange.dag_status`, `exchange.servers`,
+  `exchange.component_state`, `exchange.queues`, `exchange.certificates`; a member parameter (`Server` / `Identity`)
+  is never written in a file — it is bound by code through `for_each_member` from the organisation's LDAP rows
+  (`argument X is bound by code`); in user files `mgmt_cmdlet queries are allowed only in shipped templates`).
+- `wmi_method_read` catalog gains `registry.exchange_setup` (composite, one row, architecture § IT.11.8).
+- Cross-binding matchers `exchange_db_mount`, `exchange_queue`, `dag_cluster` (`views[].backed_by.match`).
+
+## [infra-S6] Sets
+
+| Template | Set | key | label | attributes | sensor |
+|---|---|---|---|---|---|
+| `exchange_server` | `services` | `Name` | `DisplayName` | `State`, `StartMode` | attributes-only; rollup `services_stopped` (auto-start services not running) |
+| `exchange_server` | `copy_queues` | database (counter instance) | same | `copy_queue_length`, `replay_queue_length` | per passive copy: channels `copy_queue`, `replay_queue` (no default thresholds) |
+| `exchange_server` | `mounted_databases` | database (counter instance) | same | `mounted` (0 / 1) | attributes-only (read by the org join) |
+| `exchange_org` | `servers` | `objectGUID` | `name` | `dns_name`, `version`, `roles`, `dag` | attributes-only; view with `exchange_queue` |
+| `exchange_org` | `dags` | `objectGUID` | `name` | `servers` (count), `ipv4` | attributes-only; view with `dag_cluster` |
+| `exchange_org` | `databases` | `objectGUID` | `name` | `owning`, `dag`, `preferred_server`, `copies`, `mounted_on`, `on_preferred`, option B: `mounted`, `size_mb`, `last_full_backup_at` | rollup `databases_not_preferred` (`status_from: {setting: infra_exchange_db_not_preferred_status}`, item 26); view with `exchange_db_mount` |
+| `exchange_org` | `copies` | database + server | database | `server`, `activation_preference` | attributes-only |
+| `exchange_org` (B) | `copy_status` | `Name` | `Name` | `Status`, `ContentIndexState`, `CopyQueueLength`, `ReplayQueueLength`, `LastInspectedLogTime` | per copy: `status` (`value_map`: `Healthy` / `Mounted` ok; `Seeding` / `Initializing` / `Resynchronizing` / `SeedingSource` warning; `Failed` / `FailedAndSuspended` / `ServiceDown` / `Dismounted` down; `Suspended` warning; default unknown), `content_index` (`Healthy` ok, else warning) |
+| `exchange_org` (B) | `component_state` | `server` + `Component` | `Component` | `State` | attributes-only; rollup `servers_in_maintenance` (`status_from: {setting: infra_exchange_maintenance_status}`, item 27) |
+
+Status values of `copy_status` are **unverified** per version (CLIXML fixtures + stop). Set caps: the template's
+`max` up to `infra_set_max_instances`, as F0.
+
+## [infra-S6] Settings keys
+
+The table of architecture § IT.11.13 (normative there): `infra_mgmt_cmdlets_block_excess`,
+`infra_exchange_psrp_https_only` (Protections); `infra_ldap_page_size`, `infra_ldap_timeout_s`,
+`infra_probe_timeout_s`, `infra_psrp_operation_timeout_s`, `infra_psrp_max_objects`,
+`infra_exchange_privilege_check_interval_s`, `infra_exchange_psrp_server_retry_s`, the owner-item settings
+`infra_exchange_queue_warning` / `_down`, `infra_exchange_poison_warning`, `infra_exchange_cert_warning_days` /
+`_down_days`, `infra_exchange_db_not_preferred_status`, `infra_exchange_maintenance_status` (Limits). Cross-key rules
+there. Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
+`cert_down_days`; integer, default null) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
+null / 0 = follow the setting, read at evaluation; the per-sensor override wins.
+
+## [infra-S6] Migration (`0037_infra_exchange`, provisional)
+
+`revision = "0037"`, `down_revision = "0036"` (`revision_of("infra_exchange")`). Plain DDL, both modes, idempotent:
+table `infra_exchange_orgs`; `infra_relations_source_check` + `ldap`. No sensor type (`app_probe` / `win_query`
+since F0), no event kind (vendor events use `infra_vendor_event`). `downgrade()`: deletes `infra_relations` rows with
+`source = 'ldap'`, turns `blocked` collection states of source `psrp` into `failed`, restores the CHECK, drops the
+table; `ldap` / `psrp` credentials kept (as other kinds). ORM: `models/infra_exchange.py`.

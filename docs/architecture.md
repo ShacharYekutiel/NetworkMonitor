@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9), **[infra-S5]** (§ IT.10). Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8), **[infra-S4]** (§ IT.9), **[infra-S5]** (§ IT.10), **[infra-S6]** (§ IT.11). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -4848,7 +4848,7 @@ the suite never imports them. Versions and licences read from PyPI on 2026-12-02
 | Package | Version (latest) | Licence | Slice | Use |
 |---|---|---|---|---|
 | `pyvmomi` | 9.1.2.0 (2026-11-25; re-read 2026-12-03, unchanged) | Apache-2.0 | S1 | vSphere SOAP API — proposed as a main dependency (§ IT.6.11) |
-| `pypsrp` | 0.9.1 (2026-03-16) | MIT | S3 (WS-Man transport), S6b (PSRP) | WinRM / PSRP client |
+| `psrpcore` | 0.3.1 (2024-11-11) | MIT | S6b (PSRP) | sans-IO PSRP over our own WS-Man shell transport (§ IT.11.6). **Corrected by S6-AR0:** the earlier `pypsrp` row is not used (synchronous on `requests`; S3 has its own WS-Man client, S6b uses psrpcore) |
 | `pyspnego` | 0.12.4 (2026-10-06) | MIT | S3 | Kerberos / NTLM / SSPI for WinRM |
 | `python-tds` | 1.17.1 (2025-09-13) | MIT | S5 | SQL Server (TDS) |
 | `PyMySQL` | 1.2.4 (2026-11-09) | MIT | later | MySQL / MariaDB |
@@ -6664,12 +6664,16 @@ in the preview.
 | `infra_sql_job_failed_status` | `warning` (`warning` \| `down`) | Limits | **item 21**: status of "jobs whose last run failed"; jobs in a binding's `critical_jobs` param are always `down` |
 | `infra_sql_ag_device_auto` | **false** | Limits | **item 22**: false = an AG device is only offered; true = created automatically with one event |
 
-**Setting-backed bounds (how item 19's settings take effect without a rebind).** A schema-2 channel bound
-(`warning_min` / `warning_max` / `down_min` / `down_max`) may be `{setting: <settings key>, param: <integer param
-key>}` (data-model § Schema 2 `sensors[]`). At evaluation: the per-sensor channel override wins; else the binding's
-param when set and not null / 0; else the setting's current value. `mssql_instance`'s backup channels use it, e.g.
-`warning_max: {setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}`. B5 does the loader, B6 the
-evaluation.
+**Values that follow a setting (how items 19–21's settings take effect without a rebind;** data-model § Schema 2
+`sensors[]`, normative there). A channel bound may be written `{setting: <settings key>, param: <integer param key>}`;
+it is normalised to the **number** (the setting's default) plus `bounds_from: {<bound>: {setting, param | null}}`. At
+evaluation: the per-sensor channel override wins; else the binding's param when set and not null / 0; else the
+setting's current value. Beside it: `max_from: {setting}` on a set (`max` stays an integer), `skip_when: {field,
+in_setting}` on set / rollup channels, `status_from: {setting}` on rollup channels — each only when used.
+`mssql_instance` uses all four: backup bounds (e.g. `warning_max: {setting: infra_sql_backup_full_warning_h, param:
+backup_full_warning_h}`), `databases` `max_from: {setting: infra_sql_database_sensor_max}`, backup channels
+`skip_when: {field: name, in_setting: infra_sql_backup_skip_databases}`, `jobs_failed` `status_from: {setting:
+infra_sql_job_failed_status}`. B5 does the loader, B6 the evaluation.
 
 #### IT.10.12 Simulators
 
@@ -6693,3 +6697,376 @@ Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linu
 
 `docs/dev/infra-s5-plan.md` (NL-1…4 table; S5-01…06, S5-M, S5-07…09, S5-D1, S5-F1…F4, S5-Q0…Q4, S5-AR). Migration
 **`0036_infra_sql`** (provisional, after `0035_infra_cluster`).
+
+### IT.11 [infra-S6] Exchange Server (option A) and management cmdlets (S6b)
+
+Tag **[infra-S6]**. Design: infra-monitoring.md § 2.7 (Exchange / mail flow), § 4.4 (`ldap_read`, `probe`,
+`mgmt_cmdlet`), § 4.5 ("collected once"), **§ 4.6** (management cmdlets; owner decision D9: option A always, option B
+for Exchange only, OFF by default, opted in per organisation), § 4.7.6, § 8.3, § 9.1, § 10.1 rows S6 / S6b, § 11
+(Exchange SE at the owner's site). Plan and tasks: `docs/dev/infra-s6-plan.md` (accepted: bb3894e; stop draft
+d668f5b). Data model: data-model.md § [infra-S6]; API: api.md § [infra-S6]. Owner items 24–29
+(`infra-pending-owner.md`): their provisional defaults are **settings** here (IT.11.13), so an answer is a settings
+change (item 29 is documentation only).
+
+**Feature toggles.**
+- **`infra_applications`** (existing area, OFF): option A — templates `exchange_server`, `exchange_endpoints`,
+  `exchange_org`, kinds `ldap_read` and `probe`, credential kind `ldap` (`KIND_FEATURE["ldap"] =
+  "infra_applications"`).
+- **`infra_mgmt_cmdlets`** (existing toggle `feature_infra_mgmt_cmdlets_enabled`, OFF, design § 9.1): option B —
+  collector `psrp`, kind `mgmt_cmdlet`, credential kind `psrp` (`KIND_FEATURE["psrp"] = "infra_mgmt_cmdlets"`).
+  Option B runs only while **both** toggles are ON **and** the organisation's own opt-in (`cmdlets_opt_in`, IT.11.9)
+  is ON.
+- OFF = exactly today: no LDAP, probe or PSRP connection, no privilege check, no member notice; stored rows kept;
+  every [infra-S6] endpoint `409 feature_disabled` (`details: [{"feature": "infra_applications"}]`; the cmdlets
+  endpoints name `infra_mgmt_cmdlets` when only that one is OFF). With `infra_mgmt_cmdlets` OFF (or the opt-in OFF)
+  after sensors fed by cmdlets exist, those sensors are `unknown` "Management cmdlets are off" / "פקודות הניהול
+  כבויות" (design § 9.1 "stopped; dependent sensors unknown") and **no PSRP connection is made**.
+
+**Reuse:** F0 collector / writer / back-off / status sensor / instance sets / rollups / views; sensor types
+`app_probe` and `win_query` (F0 table: `ldap` → `ldap_read`, `http` → `probe`, `psrp` → `mgmt_cmdlet`); S3's WinRM
+stack (unchanged) for `exchange_server`; S3's `infra/winrm/gss.py`, auth and MS-WSMV encryption framing **imported,
+not edited**; S3's AD-import LDAP connection rules and its `login_settings` second source; S1-15 forecast; S2-15
+cross-binding view matchers; S4's cluster template for the DAG's cluster (never re-read); the S4 member pattern;
+the shared `infra/privileges` state; the S5 setting-backed bounds `{setting, param}`; the capture tool.
+
+**Correction to the plan:** the plan's "source `probe`" for the `probe` kind is the F0 source **`http`** (data-model
+§ [infra-F0] Sensor types already lists `probe (S6)` under `http`): no new source, sensor type `app_probe`.
+
+#### IT.11.1 Package layout
+
+```
+netmon/infra/kinds/ldap_read.py     kind entry (R1, user-authorable), field schema, describe
+netmon/infra/kinds/probe.py         kind entry (R1, user-authorable), modes tcp / tls_cert / smtp / ldap_rootdse / dns
+netmon/infra/kinds/mgmt_cmdlet.py   kind entry (R2, reference_only, never in user files)
+netmon/infra/ldap/                  connect.py (egress-checked sockets, LDAPS / StartTLS, tlspin), filter.py (RFC 4515
+                                    builder), search.py (paged search only), srv.py (DNS SRV of the domain's DCs)
+netmon/infra/probe/                 tcp.py, tls_cert.py, smtp.py, rootdse.py, dns.py
+netmon/infra/psrp/                  transport.py (WS-Man shell client for the Exchange endpoint only), client.py
+                                    (psrpcore runspace; Command objects only), catalog.py (THE allow-list),
+                                    clixml.py (property reduction), privileges.py (Get-Command excess), conntest.py
+netmon/infra/exchange/              org.py (preview, members), join.py (mounted-on join, IT.11.8), store.py (B2)
+netmon/api/infra_exchange.py, netmon/schemas/infra_exchange.py
+netmon/templates/library/microsoft/exchange_server.yaml, exchange_org.yaml
+netmon/templates/library/generic/exchange_endpoints.yaml
+tests/sim/psrp/, tests/sim/ldap/exchange.yaml, tests/sim/winrm/exchange/, tests/sim/smtp_sink.py (QA)
+```
+
+Import rule (test): only `infra/psrp/client.py` and `clixml.py` import `psrpcore` (lazily → `NotInstalled`,
+`source.installed = false`); only `infra/ldap/*` imports `ldap3` for monitoring reads.
+
+#### IT.11.2 Kind `ldap_read` (source `ldap`, R1, user-authorable)
+
+Fields: `naming_context: "configuration" | "domain" | "schema" | "rootdse"`, `base: <relative DN ≤ 512> | ""` (RDN
+syntax checked, values escaped by RFC 4514 in our code; appended to the naming context read from the RootDSE —
+never an absolute DN from the file), `scope: "base" | "one" | "sub"`, `object_class: <identifier>` (required unless
+`naming_context: rootdse`), `filter: [{attribute, op: "eq" | "present" | "ge" | "le" | "bit_and", value?}]` (≤ 8,
+AND-ed; values literals or `{param: key}`; **every value escaped by RFC 4515 in `filter.py`** — no filter text from
+any file), `attributes: [<name>]` (1–32; the F0 LDAP deny-list refused at load and stripped again from every
+answer), `max_rows?` (≤ `infra_query_max_rows`). Paged search (`infra_ldap_page_size`), time limit
+`infra_ldap_timeout_s`; referrals **not followed**; binary attributes returned as hex (GUID / SID formatted).
+`describe`: `LDAP <naming context>/<object class> <query id>`. Rows: one per entry, fields = attributes plus `dn`
+(relative to the naming context).
+
+**Only `search` is ever sent** (plus bind, StartTLS, unbind): `infra/ldap/` has no call of ldap3's `add`, `modify`,
+`modify_dn`, `delete`, `compare` or `extended` (except the StartTLS extended operation inside ldap3's `start_tls`) —
+a static test scans the package (NL-4).
+
+#### IT.11.3 Kind `probe` (source `http`, R1, user-authorable)
+
+Always to the **bound device's own host** (as `http_get`); no credential is ever sent by a probe. `mode`:
+
+| Mode | Fields | What is sent | Rows |
+|---|---|---|---|
+| `tcp` | `port` | a TCP connect, then close | `connect_ms` |
+| `tls_cert` | `port`, `starttls: none \| smtp` | TLS handshake (after SMTP `EHLO` + `STARTTLS` when `smtp`), close | `subject_cn`, `issuer_cn`, `not_after`, `days_left`, `san` (≤ 32, joined), `sha256`, `chain_ok`, `name_ok` — **nothing else** of the certificate |
+| `smtp` | `port`, `starttls: bool` | read the 220 banner; `EHLO <name>` (`HELO` only after a 5xx to EHLO); `STARTTLS` + TLS + `EHLO` again when offered and asked; `QUIT` | `banner_ok`, `banner_ms`, `capabilities` (keywords only, ≤ 32), `starttls_offered`, `tls_ok`, plus the `tls_cert` fields when TLS ran |
+| `ldap_rootdse` | `port`, `security: ldaps \| starttls \| none` | an anonymous base search of the RootDSE (attributes `defaultNamingContext`, `dnsHostName`, `supportedLDAPVersion`, `currentTime` only) | those attributes |
+| `dns` | `name`, `rtype: A \| AAAA \| MX \| SRV \| TXT \| CNAME` | one query **to the device's host as the DNS server** (dnspython, UDP then TCP on truncation) | `rcode`, `answers` (≤ 32), `ms` |
+
+- **SMTP is never used to send mail (NL-4):** `infra/probe/smtp.py` can send exactly `EHLO`, `HELO`, `STARTTLS` and
+  `QUIT` — **never** `MAIL`, `RCPT`, `DATA`, `BDAT`, `AUTH`, `VRFY`, `EXPN`, `ETRN` or `RSET`. A static test asserts
+  the command set; the SMTP sink's log asserts it at run time. The EHLO name is the NetworkMonitor host's FQDN
+  (`socket.getfqdn()`, never a user value). The banner and replies are **not stored** (NL-3): only the fields above.
+- TLS: the handshake goes through `tlspin` (pin / CA checked before any further byte); a probe **reports** a chain or
+  name failure (`chain_ok` / `name_ok` false) instead of failing, because the point is to see the certificate.
+- Every connect is egress-checked (NL-2); response caps `infra_response_max_bytes`; timeout `infra_probe_timeout_s`.
+- The end-to-end **mail-flow** probe (design § 2.7, sends mail) is **not** part of S6.
+
+#### IT.11.4 Credential kinds `ldap` and `psrp` (node table) and the stored-secret gate (NL-1, normative)
+
+- **`ldap`** (organisation device or its group): `{"source": "credential" | "login_settings", "hosts": [host] (1–4)
+  | null, "domain": str | null, "security": "ldaps" | "starttls" (default ldaps), "port": 1–65535 | null (636 / 389),
+  "username": UPN | null, "password": secret | null, "verify_tls": true, "ca_pem", "pinned_sha256"}`.
+  `credential`: `hosts` or `domain` (DNS SRV `_ldap._tcp.dc._msdcs.<domain>`, our query, each target egress-checked);
+  a **simple bind with the UPN over TLS** (the S3 AD-import rule; no NTLM / SASL). `login_settings`: no connection
+  field at all; the AD login settings' servers, TLS, bind account and stored password through `auth/ldap.py`'s
+  helper (called, not changed). Plain LDAP is refused (`422 plain_ldap_refused`; the S3 protection, no switch).
+- **`psrp`** (organisation device or its group; **a dedicated account**, never the S3 server account — it is the one
+  with the custom Exchange role): `{"username": UPN, "password": secret | null, "keytab": secret | null, "realm",
+  "kdc": [host] (≤ 4) | null, "transport": "https" | "http" (default https), "port": 1–65535 | null (443 / 80),
+  "verify_tls": true, "ca_pem", "pinned_sha256"}` — **Kerberos only** (the Exchange `/PowerShell` endpoint's own
+  default; no NTLM, Basic or certificate). Kerberos exactly as S3 IT.8.3 (`MEMORY:` ccache, keytab rules, SPN
+  `HTTP/<server DNS name>`, `kdc_required_with_sso`, `clock_skew`, `ip_address_kerberos`); `netmon/kerberos_conf.py`
+  also collects `psrp` realms / KDCs while `infra_mgmt_cmdlets` is ON (byte-identical file otherwise). A pin is one
+  value for every server of the organisation (fits a shared SAN certificate; otherwise use `ca_pem` — the guide says
+  so). `transport: http` → IT.11.6 (item 28).
+- **NL-1 — the stored-secret gate.** Every use of a stored `ldap` or `psrp` secret goes through
+  `conn_profiles.device_may_use` / `resolve_device`:
+  - a stored `ldap` secret goes **only** to that credential's own `hosts`, or to the DNS-SRV result of its own
+    `domain` — never a typed host; the `login_settings` source reaches **only** the login settings' own servers;
+  - a stored `psrp` secret is used **only** for the KDCs of its realm and for servers that are Exchange server devices
+    `member_of` (source `ldap`) the organisation device whose *effective* `psrp` credential it is; a typed host or a
+    non-member → refused;
+  - a typed host, another device, or **a change of how the secret travels** — hosts / domain, port, security /
+    transport, realm / KDC, TLS trust (`verify_tls` / `ca_pem` / pin) — differing from the stored credential →
+    `422 secret_required` (`loc: ["body","credentials","password"]`), and **no connection is made**. Applies to the
+    connection tests, the bind preview, the members confirm and any lookup.
+  - The S3 `winrm` credential of each Exchange server is used by `exchange_server` under S3's own gate, unchanged.
+
+#### IT.11.5 Egress (NL-2, normative)
+
+Every connection — LDAP (and each SRV target), every probe connect (TCP / UDP / SMTP / TLS / RootDSE / DNS), the
+`http_get` endpoint checks and the PSRP shell — resolves the host and checks every address by `util.egress` **at
+request time** (preview, connection test, each job) **and again at connect** (our socket to a checked address,
+handed to ldap3 / httpx / the probe; no connect by name inside a library). On a failed **connect** only (refused,
+unreachable, timeout before TLS), the next checked address is tried in resolver order (the 09c9638 rule); a TLS
+failure, a bind / auth answer or a PSRP fault is the server's answer and stops, so a password is never sent twice.
+Probes reach the bound device's own host only. Nothing checked / all blocked → `error_step: connect`, reason
+`refused`.
+
+#### IT.11.6 Option B: the PSRP collector (S6b) — read-only by construction (NL-4, normative)
+
+- **Library:** `psrpcore` 0.3.1 (MIT; sans-IO; depends on `cryptography` only — S6-D1 records the source review), as
+  a main dependency, imported lazily. `pypsrp` is **not** used (IT.5 row corrected).
+- **Transport** `infra/psrp/transport.py` (httpx, `tlspin`, the egress guard): a WS-Man **shell** client for
+  exactly one resource URI, `http://schemas.microsoft.com/powershell/Microsoft.Exchange`, at
+  `<transport>://<server DNS name>:<port>/PowerShell/`. Operations: `Create` (the shell / runspace pool, with
+  psrpcore's creation XML), `Command`, `Send`, `Receive`, `Signal` (stop / terminate) and `Delete` (**of the shell
+  only**: closing our own session). These create and delete only our session object on the server, never a
+  configuration item. Any other resource URI or action → a code error (static test). **S3's `infra/winrm/wsman.py` is
+  not touched and stays read-only by construction** (its own static test still passes).
+- **Authentication:** Kerberos via S3's `gss.py` (SPNEGO, krb5 mech only). Redirects never followed.
+- **Transport security (owner item 28).** `transport: https` (default) — the protection
+  `infra_exchange_psrp_https_only` (**ON**). With it OFF, `transport: http` is allowed **only** with Kerberos
+  **message encryption** via S3's MS-WSMV framing (`wrap_iov` / `unwrap_iov`); an unencrypted body is never sent or
+  accepted. With the protection ON, an `http` credential → `422 https_required` at save, `error_step: tls` reason
+  `https_required` at run time.
+- **The allow-list** (`infra/psrp/catalog.py`, code, reviewed like code, never extended by a template; design § 4.6):
+
+  | Ref | Cmdlet | Typed parameters (only these) | Properties kept (everything else dropped) |
+  |---|---|---|---|
+  | `exchange.copy_status` | `Get-MailboxDatabaseCopyStatus` | `Server` (member name) \| `Identity` (database name) \| none | `Name`, `DatabaseName`, `MailboxServer`, `Status`, `ContentIndexState`, `CopyQueueLength`, `ReplayQueueLength`, `LastInspectedLogTime`, `ActivationPreference`, `ActiveDatabaseCopy` |
+  | `exchange.database_status` | `Get-MailboxDatabase` | switch `Status` (always) | `Name`, `Server`, `MountedOnServer`, `Mounted`, `DatabaseSize`, `AvailableNewMailboxSpace`, `LastFullBackup`, `LastIncrementalBackup`, `MasterServerOrAvailabilityGroup`, `ActivationPreference` |
+  | `exchange.dag_status` | `Get-DatabaseAvailabilityGroup` | switch `Status` (always) | `Name`, `Servers`, `OperationalServers`, `PrimaryActiveManager`, `WitnessServer`, `WitnessShareInUse` |
+  | `exchange.servers` | `Get-ExchangeServer` | — | `Name`, `Fqdn`, `AdminDisplayVersion`, `Edition`, `ServerRole`, `Site` |
+  | `exchange.component_state` | `Get-ServerComponentState` | `Identity` (member name, required) | `Component`, `State` |
+  | `exchange.queues` | `Get-Queue` | `Server` (member name) | `Identity`, `DeliveryType`, `Status`, `MessageCount`, `NextHopDomain` (no `LastError`: it can carry addresses) |
+  | `exchange.certificates` | `Get-ExchangeCertificate` | `Server` (member name) | `Thumbprint`, `Subject`, `Issuer`, `NotBefore`, `NotAfter`, `Services`, `Status`, `IsSelfSigned`, `CertificateDomains` — **never** `PrivateKey`, `RawData`, `HasPrivateKey`-derived export data |
+
+  plus **`Get-Command`** (properties `Name`, `CommandType`), used **only** by the excess check (IT.11.7) and never
+  referable from a template. These eight are the complete set of commands the code can send. Every property list is
+  **unverified** per version (CLIXML fixtures per version + the stop).
+- **Command objects only.** Each run is one psrpcore pipeline of one `Command(<cmdlet name>)` with named parameters
+  — **never script text**: no `AddScript`, no `Invoke-Expression`, no script block, no `-Filter` string, no pipeline
+  of more than one command. Static test: `infra/psrp/` contains no `add_script` / `AddScript` / `is_script=True` /
+  `Invoke-Expression` / `ScriptBlock`. The PSRP stub logs every pipeline and the tests assert only allow-listed
+  commands with typed parameters arrive.
+- **Parameter values** are only identifiers from our own reads (server names from the organisation's LDAP rows,
+  database names likewise), each matched against a strict syntax (server: `^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`;
+  database: `^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$`) and sent as typed string arguments — never from a file or the API.
+- **Output:** CLIXML deserialised by psrpcore and reduced to the kept properties in `clixml.py` (enum and
+  `ByteQuantifiedSize` values rendered as numbers / strings by fixed code); objects per run ≤ `infra_psrp_max_objects`
+  (then `truncated`); each answer ≤ `infra_response_max_bytes`. The XML scan of IT.8.2 (no DOCTYPE / ENTITY) runs
+  first.
+- **Session discipline:** one runspace pool per organisation pass, opened on **one member server** (the first in the
+  organisation's server order with a usable state, the S4 "through the members" rule; a connect / TLS / auth /
+  timeout failure moves to the next at once; a failed server is skipped for `infra_exchange_psrp_server_retry_s`),
+  all the pass's commands run in it, then the pool is **closed** (`Delete`) — always, also on error. Operation
+  timeout `infra_psrp_operation_timeout_s`.
+- **Never user-authorable:** `mgmt_cmdlet` is `reference_only` (`ref` + `args`); user and community files are
+  refused (`mgmt_cmdlet queries are allowed only in shipped templates`).
+
+#### IT.11.7 Excess rights for the cmdlet account (S1 decision 4, mirrored), per organisation
+
+- Read at the `psrp` connection test, the opt-in, the first runspace of a process and every
+  `infra_exchange_privilege_check_interval_s`: **`Get-Command`** in the opened RBAC session lists the commands the
+  account can actually run there (Exchange's RBAC session exposes only the role's cmdlets plus its proxy commands —
+  **unverified** that `Get-Command` is always present).
+- **Excess** = any returned name outside the 7 allow-listed cmdlets and the **proxy set** (code constant:
+  `Get-Command`, `Get-FormatData`, `Get-Help`, `Select-Object`, `Measure-Object`, `Out-Default`, `Exit-PSSession` —
+  the exact set **unverified**, recorded at the stop). A missing allow-listed cmdlet is **not** excess: it is
+  `missing` (the query using it is `denied` with the grant text).
+- Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` for `infra_exchange_orgs`, key
+  `binding_id`, `privilege_method = "exchange_rbac"`), protection **`infra_mgmt_cmdlets_block_excess` (ON)**: excess
+  blocks every PSRP run of that organisation until an admin accepts the risk; OFF = warning only. `Get-Command`
+  unreadable → `unknown` (warning only, runs continue).
+- Option A needs no such check: its accounts are the S3 server account (S3's own check) and an LDAP bind that only
+  ever searches.
+
+#### IT.11.8 Templates (what is read; every class / counter / attribute / property **unverified** per version unless marked)
+
+**`microsoft/exchange_server`** (`applies_to: [server]`, `requires.source: winrm`, `requires.feature:
+infra_applications`; bound on each Exchange server device; companion offer `exchange_endpoints`):
+
+| Query id | Kind / source | Becomes |
+|---|---|---|
+| `exch_setup` | `wmi_method_read` ref **`registry.exchange_setup`** (new catalog entry, B1): `HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup` values `MsiProductMajor`, `MsiProductMinor`, `MsiBuildMajor`, `MsiBuildMinor` — composite, one row, like `registry.pending_reboot`; key missing → `not_present` | version probe (`15.2.2562.17` form) |
+| `exch_services` | `service_state`, names `MSExchange*` per variant (list in the file) | sensor `services` + set |
+| `transport_queues` | `perf_counter` `MSExchangeTransport Queues(_total)`: aggregate delivery, submission, unreachable, retry-mailbox-delivery, poison queue lengths | sensor `queues` (item 24 bounds) |
+| `replication` | `perf_counter` `MSExchange Replication(*)`: `CopyQueueLength`, `ReplayQueueLength` | set `copy_queues` (per passive copy) |
+| `mounted` | `perf_counter` `MSExchange Active Manager(*)` `Database Mounted` (fallback variant: instances of `MSExchangeIS Store(*)`) | set `mounted_databases` (key database name) |
+| `exch_events` | `event_log` Application, sources `MSExchange*` (list in the file), error + warning, cursor | sensor `events` + vendor events (prefix `Exchange`, subject = server) |
+
+**`generic/exchange_endpoints`** (companion; `requires.source: http`): `smtp` probes on 25 and 587 (`starttls:
+true`), `tls_cert` on 443, `http_get` of `/owa/`, `/EWS/Exchange.asmx`, `/autodiscover/autodiscover.xml` with
+`expect_status: [200, 302, 401]` (alive without authentication; redirects never followed). Channel `days_left` per
+certificate with item 25 bounds `warning_min: {setting: infra_exchange_cert_warning_days, param:
+cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}`.
+
+**`microsoft/exchange_org`** (`applies_to: [service]`, `requires.source: ldap`; one binding per organisation device;
+"Exchange organisation" dashboard):
+
+| Query id | Source | Becomes |
+|---|---|---|
+| `org` | `ldap_read` configuration NC, `CN=Microsoft Exchange,CN=Services`, class `msExchOrganizationContainer`, scope one | organisation name (version probe of the org: the highest server version seen) |
+| `servers` | `ldap_read` class `msExchExchangeServer`, sub: `name`, `networkAddress` (DNS name from `ncacn_ip_tcp:<fqdn>`), `serialNumber`, `msExchCurrentServerRoles`, `objectGUID` | set `servers`; the member preview (IT.11.10) |
+| `dags` | `ldap_read` class `msExchMDBAvailabilityGroup` (class **verified**, attributes unverified): `name`, `msExchMDBAvailabilityGroupIPv4Addresses`, `objectGUID`; members by the servers' back-link | set `dags` |
+| `databases` | `ldap_read` class `msExchPrivateMDB`: `name`, `msExchOwningServer`, `msExchMasterServerOrAvailabilityGroup`, `objectGUID` | set `databases` |
+| `db_copies` | `ldap_read` class `msExchMDBCopy`: parent database, `msExchHostServerLink`, `msExchActivationPreference` | joined into `databases` (`preferred_server` = preference 1) and set `copies` |
+| option B (`requires_opt_in: mgmt_cmdlets`) | `mgmt_cmdlet` refs of IT.11.6; `exchange.component_state`, `exchange.queues`, `exchange.certificates` with `for_each_member: true` | sets `copy_status`, `component_state`; `databases.mounted_on` from `MountedOnServer` |
+
+- **Version from LDAP `serialNumber`:** format believed `Version 15.2 (Build 32562.17)`, the build carrying a leading
+  `3` (`3xxxx`) to subtract — **unverified**; parsed by fixed code; the server binding's own `exch_setup` wins when
+  present.
+- **Mounted-on join (code, `infra/exchange/join.py`, nothing read twice).** At each organisation pass the writer
+  fills `databases.mounted_on` from the **stored** `mounted_databases` rows of the member servers' `exchange_server`
+  bindings (one statement), or — when option B ran in that pass — from `MountedOnServer`, which wins. Then
+  `on_preferred = (mounted_on == preferred_server)`; null when either is unknown. Rollup `databases_not_preferred`
+  (`count_where on_preferred = false`, list field `name`, message "DB03 on EX2") has `status_from: {setting:
+  infra_exchange_db_not_preferred_status}` (item 26; the S5 item-21 pattern).
+- **Maintenance (item 27):** option B rows with `Component = ServerWideOffline`, `State = Inactive`, and the S4
+  cluster node `Paused` state (through `dag_cluster`) count a server as "in maintenance"; rollup
+  `servers_in_maintenance` has `status_from: {setting: infra_exchange_maintenance_status}` (default `warning`, no
+  maintenance window — the window is a later addition decided with item 17).
+- **Queue bounds (item 24):** `queues` channels `warning_max: {setting: infra_exchange_queue_warning, param:
+  queue_warning}`, `down_max: {setting: infra_exchange_queue_down, param: queue_down}`; the poison channel
+  `warning_max: {setting: infra_exchange_poison_warning, param: poison_warning}`. (Param 0 follows the setting, so a
+  binding that wants poison 0 while the setting is higher uses the per-sensor override.)
+- **Cross-binding view matchers** (S2-15 engine, `infra/views/backed_by.py`, read time, principal visibility of
+  IT.7.12a): **`exchange_db_mount`** (org `databases` row ↔ the `exchange_server` binding of the `mounted_on` server:
+  link, live copy / replay queue), **`exchange_queue`** (org `servers` row ↔ that server's `queues` sensor values),
+  **`dag_cluster`** (org `dags` row ↔ the S4 `windows_failover_cluster` binding whose cluster name equals the DAG name;
+  none for a DAG without an administrative access point → `null` cells). Statement count per page fixed.
+- **Option-B variants** in `exchange_org`: queries marked `requires_opt_in: mgmt_cmdlets` (new schema-2 key, IT.11.11)
+  are resolved into the snapshot only while both toggles and the opt-in are ON; turning them OFF makes their sensors
+  `unknown` (feature-off text above), never deleted.
+
+#### IT.11.9 Option-B opt-in (per organisation)
+
+`PUT /api/infra/exchange/{binding}/cmdlets` (admin; `infra_mgmt_cmdlets` must be ON to enable; a `psrp` credential must
+resolve) sets `infra_exchange_orgs.cmdlets_opt_in` with `_by` / `_at`, audited `infra_exchange.cmdlets_on` /
+`.cmdlets_off`. Enabling runs the privilege check first (IT.11.7) and re-resolves the binding (the F0 params-change
+path) so the option-B sets / sensors appear; disabling stops PSRP for that organisation at once (no further runspace)
+and leaves the sensors `unknown`. The runtime builds a `psrp` job only when area toggle, cmdlets toggle, opt-in and
+privilege state (not `blocked`) all allow it — a test asserts zero PSRP traffic otherwise (stub log).
+
+#### IT.11.10 Organisation device and members (`member_of`, source `ldap`)
+
+- **Bind preview** (`exchange` block): read once through the organisation device's effective `ldap` credential: org
+  name, servers (DNS name, version, roles), DAGs, database count, version status. Each server is matched to an
+  existing device by DNS name, then short name (case-insensitive; ambiguous never linked — the S1 / S4 rules), proposed
+  `link` / `create` / `skip`. Nothing is created before the confirm.
+- **Confirm** (`POST …/members`): linked / created server devices get `member_of` → the organisation device (source
+  **`ldap`**; the `infra_relations.source` CHECK gains it), `infra_kind = server`, and optionally `exchange_server`
+  (+ `exchange_endpoints`) bound with defaults and no per-device dry run (the AD-import rule); created devices recorded
+  in `created_members`. ≤ 100 devices per transaction.
+- **Later changes** (announced once each, `member_notices`): a new server → one `infra_sync` event and "add / link" on
+  the card (not created automatically — the S4 item 14 pattern); a removed server → `member_of` kept, marked "no
+  longer in the organisation"; never deleted or paused automatically.
+- The organisation device's host is for display and an optional ping only; **no connection is made to it** (LDAP goes
+  to the credential's DCs, PSRP to member servers).
+
+#### IT.11.11 Schema-2 additions (additive; S6-01 / S6-04 / S6-07)
+
+- `queries[].requires_opt_in: mgmt_cmdlets` — only on `mgmt_cmdlet` queries, and **required** there
+  (`mgmt_cmdlet queries need requires_opt_in: mgmt_cmdlets`); elsewhere `requires_opt_in is only for mgmt_cmdlet
+  queries`.
+- `queries[].for_each_member: true` — only on `mgmt_cmdlet` queries of a template with `requires.source: ldap` whose
+  catalog entry declares a member parameter (`ref X takes no member parameter`); run once per member server in the
+  same runspace; rows gain `server`.
+- New kinds' field schemas (IT.11.2, IT.11.3) and the reference-only `mgmt_cmdlet` (`ref` ∈ the catalog; `args` only the
+  entry's typed parameters).
+
+#### IT.11.12 No secrets, no command text with literals (NL-3, normative)
+
+Logs, events, audit values, exports, capture files, API answers and WebSocket frames never carry a password, keytab,
+ticket, a bind DN's password, an LDAP filter with its values, an SMTP transcript or banner, a PSRP command line or
+CLIXML text. Cmdlet runs are recorded by **allow-list ref** and a **parameter count**; LDAP searches by query id;
+probes by mode and port. Server fault texts (WS-Man, PSRP error records, LDAP result messages) are sanitised (string
+and numeric literals cut, ≤ 300 characters, user names kept). Leak test `tests/test_infra_exchange_no_leak.py`: the
+whole A + B flow with a password and a literal marker; grep every output listed.
+
+#### IT.11.13 Settings (every limit / threshold a setting with a reason; owner items as settings)
+
+| Key | Default (range) | Where | Reason |
+|---|---|---|---|
+| `infra_mgmt_cmdlets_block_excess` | **true** | Protections | a cmdlet account that can run more than the 7 approved `Get-*` cmdlets collects nothing until an admin accepts the risk (S1 decision 4); OFF = warning only |
+| `infra_exchange_psrp_https_only` | **true** | Protections | **owner item 28 default**: the cmdlet connection uses HTTPS (the server's identity checked by its certificate); OFF allows HTTP **only** with Kerberos message encryption |
+| `infra_ldap_page_size` | 500 (1–1000) | Limits | entries per LDAP page; AD's default page limit is 1000 (recollection, **unverified**) |
+| `infra_ldap_timeout_s` | 30 (1–300) | Limits | longest an LDAP search may take |
+| `infra_probe_timeout_s` | 10 (1–120) | Limits | longest a TCP / TLS / SMTP / DNS probe waits |
+| `infra_psrp_operation_timeout_s` | 60 (5–600) | Limits | longest one management cmdlet may run on the Exchange server |
+| `infra_psrp_max_objects` | 5000 (1–100 000; clamped to `infra_query_max_rows`) | Limits | objects kept from one cmdlet's output |
+| `infra_exchange_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the cmdlet account's commands are re-checked |
+| `infra_exchange_psrp_server_retry_s` | 300 (60–86 400) | Limits | a server that failed to serve the cmdlets is tried again after this time; meanwhile the next server serves |
+| `infra_exchange_queue_warning` | 100 (0–1 000 000) | Limits | **owner item 24**: a transport queue longer than this turns yellow |
+| `infra_exchange_queue_down` | 500 (0–1 000 000; ≥ warning) | Limits | item 24: … turns red |
+| `infra_exchange_poison_warning` | 0 (0–1 000 000) | Limits | item 24: the poison queue turns yellow above this many messages (0 = from the first) |
+| `infra_exchange_cert_warning_days` | 60 (1–3650) | Limits | **owner item 25**: a certificate expiring within this many days turns yellow (time to coordinate a replacement) |
+| `infra_exchange_cert_down_days` | 14 (0–3650; ≤ warning) | Limits | item 25: … turns red |
+| `infra_exchange_db_not_preferred_status` | `warning` (`warning` \| `down` \| `off`) | Limits | **owner item 26**: status when a database runs on a server other than its preferred one; `off` = shown only |
+| `infra_exchange_maintenance_status` | `warning` (`warning` \| `down` \| `off`) | Limits | **owner item 27 default**: status of a server in maintenance (no maintenance window until item 17 / 27 are decided) |
+
+Cross-key rules: `infra_exchange_queue_down` below `_warning` → `422` at the down key; `infra_exchange_cert_down_days`
+above `_warning_days` → `422` at the down key. Owner item 29 (role script vs steps) is documentation
+(`docs/setup/exchange-read-access.md`, S6-AR), not a setting.
+
+#### IT.11.14 Versions (rule b; Microsoft Lifecycle and build list, read 2026-12-04)
+
+`supported_versions` (build tuples from `exch_setup` / `serialNumber`):
+- **SE** `>=15.2.2562`: `phases: [{phase: mainstream, ends: null}]` (Modern Lifecycle, in support since 2025-07-01) →
+  **supported**. Build floor **verified**: SE RTM is 15.2.2562.17 (2025-07-01) and every SE update is 15.2.2562.x;
+  2019 CU15 is 15.2.1748.x (Microsoft Learn, *Exchange Server build numbers and release dates*, updated 2026-11-10,
+  read 2026-12-04). The same page states that every version other than SE is out of support.
+- **2019** `>=15.2,<15.2.2562`: extended ended **2025-10-14** → best effort; the build list shows 2019 CU15 security
+  updates into 2026 (paid extended updates; **not counted**, S1 decision 7). Full variants, `verified: false`.
+- **2016** `>=15.1,<15.2`: ended 2025-10-14 → best effort, full variants, `verified: false`.
+- `best_effort_below: "15.1"` (2013 and older: no dedicated variants).
+
+#### IT.11.15 Simulators, capture
+
+- **LDAP sim** (`tests/sim/ldap/exchange.yaml`, S6-Q0): configuration-NC Exchange objects per version (SE / 2019 /
+  2016), LDAPS / StartTLS, simple bind; logs every operation (the static "search only" rule checked at run time too).
+- **WS-Man sim** additions (`tests/sim/winrm/exchange/`): services, counters, Application log per version.
+- **SMTP sink** (additive): banner, EHLO, STARTTLS; logs every command; any `MAIL` / `RCPT` / `DATA` → a violation.
+- **PSRP stub** (`tests/sim/psrp/`, S6-Q5): psrpcore server side over the WS-Man sim's shell resource,
+  `Microsoft.Exchange`, Kerberos via `tests/sim/kdc`; recorded CLIXML per cmdlet and version; `Get-Command` profiles
+  `exact` / `excess` / `missing`; **every pipeline logged; any script text → violation**; faults.
+- **Capture** (S6-Q4): `exchange_server`, `exchange_org` and PSRP answers (LDAP entries, WS-Man answers, CLIXML reduced)
+  with organisation, server, database, DAG and user names, addresses and certificate subjects replaced consistently.
+
+#### IT.11.16 Open technical questions (not product questions)
+
+1. Exchange's `/PowerShell` endpoint on SE: shell URI, Kerberos only, behaviour with psrpcore (lab + stop step 10).
+2. The RBAC session's proxy command set and `Get-Command`'s presence (IT.11.7).
+3. Exchange's serialized-data signing (added by the November 2023 security update, recollection): whether it affects
+   a psrpcore client reading CLIXML.
+4. LDAP attribute names of IT.11.8 (DAG, database, copy, `serialNumber` build format).
+5. Perf counter names (`MSExchange Active Manager`, `MSExchangeTransport Queues`) and MSExchange* service / event
+   source names per version.
+6. Whether an ordinary domain user can read the Exchange container of the configuration NC under common hardening.
+
+#### IT.11.17 Work breakdown
+
+`docs/dev/infra-s6-plan.md` (NL-1…4 table; S6-01…10, S6-M, S6-D1, S6-F1…F4, S6-Q0…Q5, S6-AR). Migration
+**`0037_infra_exchange`** (provisional, after `0036_infra_sql`).
