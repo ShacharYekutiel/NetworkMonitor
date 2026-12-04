@@ -19,11 +19,13 @@ from netmon.infra.scripts.contract import (
     MESSAGE_MAX_CHARS,
     Range,
     Thresholds,
+    assign_keys,
     channel_key,
     decode_output,
     detect_format,
     parse_output,
     parse_range,
+    threshold_status,
 )
 
 HEBREW = re.compile(r"[\u0590-\u05ff]")
@@ -105,7 +107,7 @@ def test_no_exit_code():
 def test_signal_is_a_failure_in_every_format(fmt, code):
     res = run('{"status": "up"}', code, signal=9, fmt=fmt, on_failure="down")
     assert res.failure == c.Failure("signal") and res.status == "down" and res.signal == 9
-    assert res.message_l10n["en"] == 'The script was ended by signal 9: {"status": "up"}'
+    assert res.message_l10n["en"] == 'Stopped by signal 9: {"status": "up"}'
     assert "האות 9" in res.message_l10n["he"]
 
 
@@ -240,6 +242,13 @@ GUIDELINE_CASES = [
         {"x": (1.0, "", None, None, None, None)},
     ),
     ("| x=1", 0, "", "", {"x": (1.0, "", None, None, None, None)}),
+    (
+        "  \n\t\nOK after blank lines | x=1",
+        0,
+        "OK after blank lines",
+        "",
+        {"x": (1.0, "", None, None, None, None)},
+    ),
 ]
 
 
@@ -269,7 +278,7 @@ def test_guideline_examples(out, code, msg, long, chans):
 def test_disk_example_defaults_and_keys():
     res = run(GUIDELINE_CASES[1][0])
     assert [ch.key for ch in res.channels] == [channel_key("/"), "boot", "home", "var_log"]
-    assert by_label(res)["/boot"].defaults == Thresholds(None, 88.0, None, 93.0)
+    assert by_label(res)["/boot"].defaults == Thresholds(0.0, 88.0, 0.0, 93.0)
 
 
 def test_line_endings_crlf_and_cr_alike():
@@ -283,26 +292,26 @@ def test_line_endings_crlf_and_cr_alike():
 # --- ranges ------------------------------------------------------------------------------------
 
 RANGE_CASES = [
-    # raw, start, end, inside, (low, high); simple = low or high set
-    ("10", 0.0, 10.0, False, (None, 10.0)),
-    ("0:10", 0.0, 10.0, False, (None, 10.0)),
-    (":10", 0.0, 10.0, False, (None, 10.0)),
+    # raw, start, end, inside, (low, high): full Nagios semantics (IT.13.7)
+    ("10", 0.0, 10.0, False, (0.0, 10.0)),
+    ("0:10", 0.0, 10.0, False, (0.0, 10.0)),
+    (":10", 0.0, 10.0, False, (0.0, 10.0)),
     ("~:10", -math.inf, 10.0, False, (None, 10.0)),
     ("10:", 10.0, math.inf, False, (10.0, None)),
     ("0:", 0.0, math.inf, False, (0.0, None)),
     ("-5:", -5.0, math.inf, False, (-5.0, None)),
     ("~:-5", -math.inf, -5.0, False, (None, -5.0)),
-    ("1e3", 0.0, 1000.0, False, (None, 1000.0)),
-    (" 10 ", 0.0, 10.0, False, (None, 10.0)),
-    ("10:20", 10.0, 20.0, False, (None, None)),
-    ("-10:-5", -10.0, -5.0, False, (None, None)),
-    ("0.5:1.5", 0.5, 1.5, False, (None, None)),
+    ("1e3", 0.0, 1000.0, False, (0.0, 1000.0)),
+    (" 10 ", 0.0, 10.0, False, (0.0, 10.0)),
+    ("10:20", 10.0, 20.0, False, (10.0, 20.0)),
+    ("-10:-5", -10.0, -5.0, False, (-10.0, -5.0)),
+    ("0.5:1.5", 0.5, 1.5, False, (0.5, 1.5)),
+    (":", 0.0, math.inf, False, (0.0, None)),
+    ("~:", -math.inf, math.inf, False, (None, None)),
     ("@10:20", 10.0, 20.0, True, (None, None)),
     ("@10", 0.0, 10.0, True, (None, None)),
     ("@~:10", -math.inf, 10.0, True, (None, None)),
     ("@10:", 10.0, math.inf, True, (None, None)),
-    ("~:", -math.inf, math.inf, False, (None, None)),
-    (":", 0.0, math.inf, False, (None, None)),
 ]
 
 
@@ -329,29 +338,126 @@ def test_parse_range_absent(raw):
     assert parse_range(raw) is None
 
 
+# IT.13.7 "Tests (S8-01)": one case per form, the four columns (or null) and the notes.
+# (range, (min, max) or None, notes)
+THRESHOLD_FORMS = [
+    ("10", (0.0, 10.0), {}),
+    ("0:10", (0.0, 10.0), {}),
+    ("10:", (10.0, None), {}),
+    ("~:10", (None, 10.0), {}),
+    ("5:10", (5.0, 10.0), {}),
+    ("-5:10", (-5.0, 10.0), {}),
+    ("~:", None, {}),
+    ("@5:10", None, {"inverted_range": 1}),
+    ("@10", None, {"inverted_range": 1}),
+    ("@10:", None, {"inverted_range": 1}),
+    ("@~:10", None, {"inverted_range": 1}),
+    ("5:3", None, {"invalid_limit": 1}),
+    ("abc", None, {"invalid_limit": 1}),
+]
+
+
+def _expect(bounds, field):
+    if bounds is None:
+        return None
+    lo, hi = bounds
+    return Thresholds(lo, hi, None, None) if field == "warn" else Thresholds(None, None, lo, hi)
+
+
+@pytest.mark.parametrize(("rng", "bounds", "notes"), THRESHOLD_FORMS)
+@pytest.mark.parametrize("field", ["warn", "crit"])
+def test_nagios_threshold_forms(rng, bounds, notes, field):
+    perf = f"x=5;{rng}" if field == "warn" else f"x=5;;{rng}"
+    res = run("m | " + perf, 1)
+    (ch,) = res.channels
+    assert ch.value == 5.0 and res.status == "warning"  # the value is kept whatever the range
+    assert ch.defaults == _expect(bounds, field)
+    assert note_counts(res) == notes
+    # the range text as written is exposed for display unless it could not be read
+    readable = "invalid_limit" not in notes
+    assert ch.ranges == {
+        "warn": rng if field == "warn" and readable else None,
+        "crit": rng if field == "crit" and readable else None,
+    }
+
+
+JSON_FORMS = [
+    # (JSON warn value, (min, max) or None, notes)
+    ("10", (0.0, 10.0), {}),
+    ("-1", None, {"invalid_limit": 1}),
+    ('"5:10"', (5.0, 10.0), {}),
+    ("2.5", (0.0, 2.5), {}),
+    ('"@5:10"', None, {"inverted_range": 1}),
+    ('"~:"', None, {}),
+]
+
+
+@pytest.mark.parametrize(("warn", "bounds", "notes"), JSON_FORMS)
+@pytest.mark.parametrize("field", ["warn", "crit"])
+def test_json_threshold_forms(warn, bounds, notes, field):
+    res = run(f'{{"status": "up", "channels": [{{"key": "x", "value": 5, "{field}": {warn}}}]}}')
+    (ch,) = res.channels
+    assert ch.value == 5.0 and ch.defaults == _expect(bounds, field)
+    assert note_counts(res) == notes
+
+
+def test_both_limits_mapped_together():
+    (ch,) = run("m | x=5;10;5:20").channels
+    assert ch.defaults == Thresholds(0.0, 10.0, 5.0, 20.0)
+    assert ch.ranges == {"warn": "10", "crit": "5:20"}
+
+
 @pytest.mark.parametrize(
-    ("perf", "defaults"),
+    ("value", "warn", "crit", "status"),
     [
-        ("x=5;10;20", Thresholds(None, 10.0, None, 20.0)),
-        ("x=5;0:10;0:20", Thresholds(None, 10.0, None, 20.0)),
-        ("x=5;10:;5:", Thresholds(10.0, None, 5.0, None)),
-        ("x=5;~:10;~:20", Thresholds(None, 10.0, None, 20.0)),
-        ("x=5;~:10;@10:20", Thresholds(None, 10.0, None, None)),
-        ("x=5;10:20;@1:2", None),
-        ("x=5", None),
-        ("x=5;;30", Thresholds(None, None, None, 30.0)),
-        ("x=5;~:;~:", None),
+        (-1.0, "10", "", "warning"),  # IT.13.7: N = outside 0..N, so -1 alerts
+        (5.0, "10", "", "up"),
+        (11.0, "10", "", "warning"),
+        (25.0, "10", "20", "down"),
+        (-1.0, "10", "~:20", "warning"),
+        (3.0, "5:10", "", "warning"),
+        (3.0, "@1:5", "", "up"),  # inverted: not applied
+        (None, "10", "", "unknown"),
     ],
 )
-def test_simple_ranges_become_default_thresholds(perf, defaults):
-    (ch,) = run("m | " + perf).channels
-    assert ch.defaults == defaults
+def test_default_thresholds_status(value, warn, crit, status):
+    v = "U" if value is None else repr(value)
+    (ch,) = run(f"m | x={v};{warn};{crit}").channels
+    assert threshold_status(ch.value, ch.defaults) == status
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 3])
+def test_inverted_range_keeps_the_script_status(code):
+    """Network lead: an @ range is not applied, a visible note, never `unknown` / 422; the
+    status still comes from the exit code."""
+    res = run("CRITICAL - in band | x=7;@5:10;@8:9", code)
+    assert res.ok and res.status == c.NAGIOS_STATUS[code]
+    assert note_counts(res) == {"inverted_range": 2}
+    (note,) = res.notes
+    assert note.message_l10n == {
+        "en": "2 ranges alerting inside a band not applied",
+        "he": "2 טווחים שמתריעים בתוך תחום לא הוחלו",
+    }
+    (ch,) = res.channels
+    assert ch.defaults is None and ch.ranges == {"warn": "@5:10", "crit": "@8:9"}
+
+
+def test_inverted_range_exit_2_is_down():
+    res = run("CRITICAL | x=7;@5:10", 2)
+    assert res.status == "down" and note_counts(res) == {"inverted_range": 1}
+    assert res.notes[0].message_l10n["en"] == "1 range alerting inside a band not applied"
+
+
+def test_range_text_capped_at_64():
+    rng = "1" * 70
+    (ch,) = run(f"m | x=5;{rng}").channels
+    assert ch.ranges["warn"] == "1" * 64 and ch.warn is not None and ch.warn.raw == rng
 
 
 def test_non_simple_range_kept_as_text():
     (ch,) = run("m | x=5;10:20;@30:40").channels
-    assert ch.defaults is None
-    assert ch.warn == Range("10:20", 10.0, 20.0, False, False)
+    assert ch.defaults == Thresholds(10.0, 20.0, None, None)
+    assert ch.warn == Range("10:20", 10.0, 20.0, False, True, 10.0, 20.0)
     assert ch.crit is not None and ch.crit.raw == "@30:40" and ch.crit.inside
 
 
@@ -406,6 +512,24 @@ def test_non_finite_and_undefined_values_are_none():
     assert note_counts(res) == {"non_finite": 3}
 
 
+@pytest.mark.parametrize(
+    "out",
+    [
+        "m | x=5" + "u" * 17 + " y=1",
+        '{"status": "up", "channels": [{"key": "x", "value": 5, '
+        '"unit": "' + "u" * 17 + '"}, {"key": "y", "value": 1}]}',
+    ],
+)
+def test_unit_over_16_characters_not_understood(out):
+    res = run(out)
+    assert [ch.key for ch in res.channels] == ["y"] and note_counts(res) == {"invalid_value": 1}
+
+
+def test_unit_of_16_characters_kept():
+    (ch,) = run("m | x=5" + "u" * 16).channels
+    assert ch.unit == "u" * 16 and not ch.unit_known
+
+
 def test_unknown_unit_kept_as_written():
     (ch,) = run("m | x=5furlongs").channels
     assert (ch.unit, ch.unit_known, ch.value) == ("furlongs", False, 5.0)
@@ -454,15 +578,61 @@ def test_channel_key_without_ascii_is_a_stable_hash(label):
     assert channel_key(label + "x") != k
 
 
-def test_colliding_labels_are_suffixed():
-    res = run("m | 'a b'=1 a-b=2 a_b=3 " + "z" * 70 + "=4 " + "z" * 66 + "=5")
-    assert [ch.key for ch in res.channels] == ["a_b", "a_b_2", "a_b_3", "z" * 64, "z" * 62 + "_2"]
-    assert all(KEY_RE.match(ch.key) for ch in res.channels)
+def _hashed(base: str, label: str) -> str:
+    import hashlib
+
+    return base[:55].rstrip("_") + "_" + hashlib.sha256(label.encode()).hexdigest()[:8]
 
 
-def test_label_colliding_with_a_suffixed_key():
-    res = run("m | a=1 'a.'=2 a_2=3")
-    assert [ch.key for ch in res.channels] == ["a", "a_2", "a_2_2"]
+@pytest.mark.parametrize("order", [("'a b'=1", "a-b=2"), ("a-b=2", "'a b'=1")])
+def test_colliding_labels_same_keys_in_either_order(order):
+    res = run("m | " + " ".join(order))
+    keys = {ch.label: ch.key for ch in res.channels}
+    # sorted label order: "a b" < "a-b", so "a b" gets the base key whatever the output order
+    assert keys == {"a b": "a_b", "a-b": _hashed("a_b", "a-b")}
+    assert res.labels == keys
+
+
+def test_long_colliding_labels():
+    a, b = "z" * 70, "z" * 66
+    res = run(f"m | {a}=1 {b}=2")
+    keys = {ch.label: ch.key for ch in res.channels}
+    assert keys == {b: "z" * 64, a: _hashed("z" * 64, a)}
+    assert all(KEY_RE.match(k) and len(k) <= 64 for k in keys.values())
+
+
+def test_later_label_never_takes_an_existing_key():
+    known = {"a b": "a_b"}
+    res = run("m | a-b=2", known_labels=known)  # "a b" not reported this run
+    assert [ch.key for ch in res.channels] == [_hashed("a_b", "a-b")]
+    assert res.labels == {"a b": "a_b", "a-b": _hashed("a_b", "a-b")}
+    again = run("m | 'a b'=1 a-b=2", known_labels=res.labels)
+    assert {ch.label: ch.key for ch in again.channels} == res.labels
+
+
+def test_known_label_keeps_its_key_even_if_not_its_base():
+    res = run("m | rta=1", known_labels={"rta": "legacy_key"})
+    assert [ch.key for ch in res.channels] == ["legacy_key"]
+
+
+def test_new_label_whose_hashed_key_is_taken():
+    base = "a_b"
+    known = {"x": base, "y": _hashed(base, "a-b")}
+    res = run("m | a-b=1", known_labels=known)
+    (ch,) = res.channels
+    assert ch.key not in known.values() and KEY_RE.match(ch.key)
+    assert ch.key == run("m | a-b=1", known_labels=known).channels[0].key
+
+
+def test_assign_keys_direct():
+    labels, dropped = assign_keys(["b", "a", "c"], {"c": "c"}, 2)
+    assert labels == {"c": "c", "a": "a"} and dropped == 2 - 1
+
+
+def test_failure_returns_known_labels_unchanged():
+    known = {"a": "a"}
+    res = run("garbage", 9, known_labels=known)
+    assert res.labels == known and res.labels is not known
 
 
 # --- the channel cap ---------------------------------------------------------------------------
@@ -504,14 +674,18 @@ def test_channel_limit_note_texts():
     }
 
 
-def test_existing_channels_always_kept_new_ones_capped():
-    res = run("m | " + perf(10), max_channels=5, existing_keys=["v7", "v8", "v9"])
+def test_known_labels_always_kept_new_ones_capped_in_sorted_order():
+    known = {"v7": "v7", "v8": "v8", "v9": "v9"}
+    res = run("m | v5=5 v0=0 v1=1 v7=7 v8=8 v9=9", max_channels=5, known_labels=known)
+    # new labels sorted: v0, v1 fit; v5 does not
     assert [ch.key for ch in res.channels] == ["v0", "v1", "v7", "v8", "v9"]
-    assert res.channels_dropped == 5
+    assert res.channels_dropped == 1 and note_counts(res) == {"channel_limit": 1}
+    assert res.labels == {**known, "v0": "v0", "v1": "v1"}
 
 
-def test_existing_channels_over_a_lowered_cap_still_kept():
-    res = run("m | " + perf(3), max_channels=1, existing_keys=["v0", "v1", "v2"])
+def test_known_labels_over_a_lowered_cap_still_kept():
+    known = {"v0": "v0", "v1": "v1", "v2": "v2"}
+    res = run("m | " + perf(3), max_channels=1, known_labels=known)
     assert [ch.key for ch in res.channels] == ["v0", "v1", "v2"] and res.channels_dropped == 0
 
 
@@ -577,10 +751,10 @@ def test_json_message_lines_and_limits():
     res = run(out)
     assert res.message == "line1" and res.long_text == "line2\nline3"
     a, b, cc = res.channels
-    assert a.defaults == Thresholds(None, 10.0, None, 20.0)
-    assert b.warn is not None and b.warn.inside and b.defaults == Thresholds(None, None, None, 2.5)
+    assert a.defaults == Thresholds(0.0, 10.0, 0.0, 20.0)
+    assert b.warn is not None and b.warn.inside and b.defaults == Thresholds(None, None, 0.0, 2.5)
     assert (cc.warn, cc.crit, cc.defaults) == (None, None, None)
-    assert note_counts(res) == {"invalid_limit": 2}
+    assert note_counts(res) == {"invalid_limit": 2, "inverted_range": 1}
 
 
 @pytest.mark.parametrize(

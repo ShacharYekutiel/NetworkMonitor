@@ -15,8 +15,12 @@ standard library only.
   type makes the whole output unparseable.
 - **auto**: JSON when the trimmed output starts with `{` and parses as an object with a
   `status` member, else Nagios.
-- **Default thresholds** come only from the simple ranges `N` / `0:N` / `~:N` (above N) and
-  `N:` (below N); any other range is kept as text (`Range.raw`) and not applied.
+- **Default thresholds**, full Nagios semantics (network lead, 2026-12-04): `N` / `0:N` → min 0,
+  max N; `N:` → min N; `~:N` → max N; `N:M` → min N, max M; `~:` → nothing. An inverted range
+  (`@…`) is not applied: its text is kept (`Channel.ranges`) and counted (`inverted_range`);
+  the status still comes from the script.
+- **Channel keys** are stable across runs (`assign_keys`): the caller passes the sensor's
+  label → key map and stores the returned `ContractResult.labels`.
 
 A run that cannot be read is a *failure* (IT.13.7, owner item 48): a signal, an exit code
 outside 0–3 (in every format), binary or empty output, an invalid JSON contract. It gets the
@@ -36,7 +40,7 @@ import json
 import math
 import re
 import unicodedata
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -54,6 +58,8 @@ EXCERPT_CHARS = 200  # § 4.11 (3): "first 200 characters shown"
 MESSAGE_MAX_CHARS = 500  # IT.13.7
 KEY_MAX = 64  # sensor_channels.key varchar(64)
 UNIT_MAX = 16  # sensor_channels.unit varchar(16)
+RANGE_TEXT_MAX = 64  # state.custom_script.ranges, data-model
+COLLISION_BASE = 55  # a colliding key: base[:55] + "_" + 8 hex
 KEY_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 
 # Units of the Nagios plugin guidelines, keyed by their lower-case spelling; a counter (`c`)
@@ -146,6 +152,16 @@ _NOTE_TEXTS: dict[str, tuple[L10n, L10n]] = {
             "he": "הפלט אינו UTF-8 תקין: {n} בתים לא תקינים הוחלפו",
         },
     ),
+    "inverted_range": (
+        {
+            "en": "1 range alerting inside a band not applied",
+            "he": "טווח אחד שמתריע בתוך תחום לא הוחל",
+        },
+        {
+            "en": "{n} ranges alerting inside a band not applied",
+            "he": "{n} טווחים שמתריעים בתוך תחום לא הוחלו",
+        },
+    ),
     "message_truncated": (
         {"en": "The message was shortened to 1 character", "he": "ההודעה קוצרה לתו אחד"},
         {
@@ -221,7 +237,7 @@ def failure_text(
 ) -> L10n:
     """The message of a failure: the cause, then the output's first characters (masked)."""
     if code == "signal":
-        en = f"The script was ended by signal {signal}"
+        en = f"Stopped by signal {signal}"
         he = f"הסקריפט הופסק על ידי האות {signal}"
     elif code == "exit_code" and exit_code is None:
         en, he = NO_EXIT_CODE["en"], NO_EXIT_CODE["he"]
@@ -247,8 +263,11 @@ def failure_text(
 @dataclass(frozen=True, slots=True)
 class Range:
     """A Nagios threshold range `[@]start:end` (alert outside start..end, or inside with `@`).
-    `simple`: one of `N`, `0:N`, `~:N` (`high` = N: above N) or `N:` (`low` = N: below N); these
-    become default thresholds. Any other range is shown as text (`raw`) and not applied."""
+    Full Nagios semantics (IT.13.7): without `@`, `low` = start unless it is `~`, `high` = end
+    unless it is open (`N` / `0:N` → 0..N, `N:` → N.., `~:N` → ..N, `N:M` → N..M, `~:` →
+    nothing); these become default thresholds ("outside low..high"). An inverted range (`@`)
+    cannot be expressed by the `sensor_channels` columns: `simple` False, shown as text (`raw`),
+    counted in the `inverted_range` note."""
 
     raw: str
     start: float  # -inf for "~"
@@ -280,7 +299,15 @@ class Channel:
     crit: Range | None = None
     min: float | None = None
     max: float | None = None
-    defaults: Thresholds | None = None  # None: no simple warn / crit range
+    defaults: Thresholds | None = None  # None: no warn / crit range mapped
+
+    @property
+    def ranges(self) -> dict[str, str | None]:
+        """The script's range text as written (api `ranges`, state `ranges[key]`, ≤ 64)."""
+        return {
+            "warn": self.warn.raw[:RANGE_TEXT_MAX] if self.warn else None,
+            "crit": self.crit.raw[:RANGE_TEXT_MAX] if self.crit else None,
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -313,6 +340,9 @@ class ContractResult:
     channels: tuple[Channel, ...] = ()
     channels_dropped: int = 0  # over the channel cap (also a `channel_limit` note)
     notes: tuple[Note, ...] = field(default=())
+    # label → key: the sensor's known labels plus the ones assigned in this run (stored by the
+    # runtime as state.custom_script.labels)
+    labels: dict[str, str] = field(default_factory=dict, compare=True)
 
     @property
     def ok(self) -> bool:
@@ -372,8 +402,8 @@ def excerpt_of(text: str) -> str:
 def channel_key(label: str) -> str:
     """The channel key of a perf label / JSON key: ASCII-folded, lower case, every run of other
     characters → `_`, trimmed, at most 64 characters. A label with no ASCII letter or digit
-    (e.g. Hebrew) becomes `c_<first 8 hex of its SHA-256>`, stable across runs. Collisions within
-    one run are resolved by the caller (`_2`, `_3`, …)."""
+    (e.g. Hebrew) becomes `c_<first 8 hex of its SHA-256>`, stable across runs. Collisions are
+    resolved by `assign_keys`."""
     folded = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode("ascii")
     key = re.sub(r"[^a-z0-9]+", "_", folded.lower()).strip("_")[:KEY_MAX].rstrip("_")
     if not key:
@@ -382,9 +412,13 @@ def channel_key(label: str) -> str:
     return key
 
 
-def _suffixed(key: str, n: int) -> str:
-    suffix = f"_{n}"
-    return key[: KEY_MAX - len(suffix)].rstrip("_") + suffix
+def _label_hash(label: str, salt: int = 0) -> str:
+    data = label.encode("utf-8", errors="surrogatepass") + (b"#%d" % salt if salt else b"")
+    return hashlib.sha256(data).hexdigest()[:8]
+
+
+def _collision_key(base: str, label: str, salt: int = 0) -> str:
+    return base[:COLLISION_BASE].rstrip("_") + "_" + _label_hash(label, salt)
 
 
 def parse_range(text: str) -> Range | None:
@@ -414,10 +448,8 @@ def parse_range(text: str) -> Range | None:
     inside = bool(at)
     low = high = None
     if not inside:
-        if end_s is not None and (start_s == "~" or start == 0.0):  # N, 0:N, :N, ~:N: above N
-            high = end
-        elif colon and start_s not in (None, "~") and end_s is None:  # N:: below N
-            low = start
+        low = None if start_s == "~" else start
+        high = None if end_s is None else end
     simple = low is not None or high is not None
     return Range(raw=raw, start=start, end=end, inside=inside, simple=simple, low=low, high=high)
 
@@ -435,11 +467,31 @@ def _defaults(warn: Range | None, crit: Range | None) -> Thresholds | None:
     )
 
 
+def threshold_status(value: float | None, t: Thresholds | None) -> Status:
+    """A channel's status under thresholds, by the `sensor_channels` rule (data-model):
+    `down` when outside down_min..down_max, else `warning` when outside warning_min..warning_max,
+    else `up`; no value → `unknown`. The runtime's own evaluation is the poller's; this mirrors it
+    for the parser's defaults (tests, test runs)."""
+    if value is None:
+        return "unknown"
+    if t is None:
+        return "up"
+
+    def outside(lo: float | None, hi: float | None) -> bool:
+        return (lo is not None and value < lo) or (hi is not None and value > hi)
+
+    if outside(t.down_min, t.down_max):
+        return "down"
+    if outside(t.warning_min, t.warning_max):
+        return "warning"
+    return "up"
+
+
 def _unit(raw: str) -> tuple[str, bool]:
     canon = KNOWN_UNITS.get(raw.lower())
     if canon is not None:
         return canon, True
-    return _clean(raw).strip()[:UNIT_MAX], False
+    return _clean(raw).strip(), False
 
 
 @dataclass(slots=True)
@@ -448,6 +500,7 @@ class _Counts:
     duplicate_label: int = 0
     non_finite: int = 0
     invalid_limit: int = 0
+    inverted_range: int = 0
 
 
 @dataclass(slots=True)
@@ -464,10 +517,13 @@ class _Item:
 
 def _limit_range(text: str, counts: _Counts) -> Range | None:
     try:
-        return parse_range(text)
+        r = parse_range(text)
     except ValueError:
         counts.invalid_limit += 1
         return None
+    if r is not None and r.inside:
+        counts.inverted_range += 1
+    return r
 
 
 def _limit_number(text: str, counts: _Counts) -> float | None:
@@ -573,46 +629,66 @@ def parse_perfdata(text: str) -> tuple[list[_Item], _Counts]:
     return items, counts
 
 
+def assign_keys(
+    labels: list[str], known_labels: Mapping[str, str], max_channels: int
+) -> tuple[dict[str, str], int]:
+    """Stable channel keys (IT.13.7), independent of output order.
+
+    `labels`: this run's distinct labels; `known_labels`: the sensor's label → key map. A known
+    label keeps its key. New labels are assigned in sorted label order after all known ones: the
+    base key (`channel_key`) when it is free (not a known key, not taken in this run), else
+    `<base[:55]>_<first 8 hex of SHA-256(label)>`. A known key is never given to another label.
+    The sensor holds at most `max_channels` keys: a known label is always kept, a new one only
+    while there is room. Returns the updated label → key map and the number of new labels that
+    did not fit (their values are not stored)."""
+    out = dict(known_labels)
+    taken = set(out.values())
+    room = max(0, max_channels - len(out))
+    dropped = 0
+    for label in sorted({lb for lb in labels if lb not in out}):
+        if room <= 0:
+            dropped += 1
+            continue
+        base = channel_key(label)
+        key, salt = base, 0
+        while key in taken:
+            key = _collision_key(base, label, salt)
+            salt += 1
+        taken.add(key)
+        out[label] = key
+        room -= 1
+    return out, dropped
+
+
 def _channels(
-    items: list[_Item], counts: _Counts, max_channels: int, existing_keys: Collection[str]
-) -> tuple[list[Channel], int]:
-    existing = set(existing_keys)
-    room = max(0, max_channels - len(existing))
-    seen_labels: set[str] = set()
-    used: set[str] = set()
-    kept: list[Channel] = []
-    created = dropped = 0
+    items: list[_Item], counts: _Counts, max_channels: int, known_labels: Mapping[str, str]
+) -> tuple[list[Channel], int, dict[str, str]]:
+    unique: list[_Item] = []
+    seen: set[str] = set()
     for it in items:
-        if it.label in seen_labels:
+        if it.label in seen:
             counts.duplicate_label += 1
             continue
-        seen_labels.add(it.label)
-        base = key = channel_key(it.label)
-        n = 1
-        while key in used:
-            n += 1
-            key = _suffixed(base, n)
-        used.add(key)
-        if key not in existing:
-            if created >= room:
-                dropped += 1
-                continue
-            created += 1
-        kept.append(
-            Channel(
-                key=key,
-                label=it.label,
-                value=it.value,
-                unit=it.unit,
-                unit_known=it.unit_known,
-                warn=it.warn,
-                crit=it.crit,
-                min=it.min,
-                max=it.max,
-                defaults=_defaults(it.warn, it.crit),
-            )
+        seen.add(it.label)
+        unique.append(it)
+    labels, dropped = assign_keys([it.label for it in unique], known_labels, max_channels)
+    kept = [
+        Channel(
+            key=labels[it.label],
+            label=it.label,
+            value=it.value,
+            unit=it.unit,
+            unit_known=it.unit_known,
+            warn=it.warn,
+            crit=it.crit,
+            min=it.min,
+            max=it.max,
+            defaults=_defaults(it.warn, it.crit),
         )
-    return kept, dropped
+        for it in unique
+        if it.label in labels
+    ]
+    return kept, dropped, labels
 
 
 def _notes(counts: _Counts, dropped: int, replaced: int, truncated: bool) -> tuple[Note, ...]:
@@ -623,6 +699,7 @@ def _notes(counts: _Counts, dropped: int, replaced: int, truncated: bool) -> tup
         ("duplicate_label", counts.duplicate_label),
         ("non_finite", counts.non_finite),
         ("invalid_limit", counts.invalid_limit),
+        ("inverted_range", counts.inverted_range),
         ("not_utf8", replaced),
     ):
         if n:
@@ -681,6 +758,9 @@ def _json_items(raw_channels: list[Any], counts: _Counts) -> list[_Item] | str:
         if unit_raw is not None and not isinstance(unit_raw, str):
             return "channel_unit_invalid"
         unit, known = _unit(unit_raw or "")
+        if len(unit) > UNIT_MAX:  # the sensor_channels.unit width: not understood
+            counts.invalid_value += 1
+            continue
         limits: list[Range | None] = []
         for name in ("warn", "crit"):
             v = ch.get(name)
@@ -702,7 +782,7 @@ def _json_items(raw_channels: list[Any], counts: _Counts) -> list[_Item] | str:
 
 
 def _from_json(
-    doc: Any, *, max_channels: int, existing_keys: Collection[str], replaced: int, **base: Any
+    doc: Any, *, max_channels: int, known_labels: Mapping[str, str], replaced: int, **base: Any
 ) -> ContractResult | str:
     """A result, or the detail code of why the document is not the JSON contract."""
     if not isinstance(doc, dict):
@@ -722,7 +802,7 @@ def _from_json(
     items = _json_items(raw_channels or [], counts)
     if isinstance(items, str):
         return items
-    channels, dropped = _channels(items, counts, max_channels, existing_keys)
+    channels, dropped, labels = _channels(items, counts, max_channels, known_labels)
     text = (raw_msg or "").replace("\r\n", "\n").replace("\r", "\n")
     first, _, rest = text.partition("\n")
     message, truncated = _message(first)
@@ -736,6 +816,7 @@ def _from_json(
         channels=tuple(channels),
         channels_dropped=dropped,
         notes=_notes(counts, dropped, replaced, truncated),
+        labels=labels,
         **base,
     )
 
@@ -745,7 +826,7 @@ def _from_nagios(
     status: Status,
     *,
     max_channels: int,
-    existing_keys: Collection[str],
+    known_labels: Mapping[str, str],
     replaced: int,
     **base: Any,
 ) -> ContractResult:
@@ -764,7 +845,7 @@ def _from_nagios(
             perf_parts.append(after)
             in_perf = True
     items, counts = parse_perfdata(" ".join(perf_parts))
-    channels, dropped = _channels(items, counts, max_channels, existing_keys)
+    channels, dropped, labels = _channels(items, counts, max_channels, known_labels)
     message, truncated = _message(first)
     return ContractResult(
         status=status,
@@ -776,6 +857,7 @@ def _from_nagios(
         channels=tuple(channels),
         channels_dropped=dropped,
         notes=_notes(counts, dropped, replaced, truncated),
+        labels=labels,
         **base,
     )
 
@@ -802,16 +884,18 @@ def parse_output(
     max_channels: int,
     signal: int | None = None,
     fmt: Format = "auto",
-    existing_keys: Collection[str] = (),
+    known_labels: Mapping[str, str] | None = None,
     on_failure: Status = "unknown",
 ) -> ContractResult:
     """Parse one run (the runner's `run` reply: `stdout`, `exit_code`, `signal`).
 
     - `mask`: masks secrets (NL-3); runs over the whole decoded output before anything else;
+    - `known_labels`: the sensor's label → key map (`state.custom_script.labels`, inverted);
+      the result's `labels` is the updated map (`assign_keys`);
     - `max_channels`: setting `custom_scripts_max_channels`, the most channels a sensor has.
-      A key in `existing_keys` (the sensor's current channels) is always kept; a new key only
-      while the sensor has fewer than `max_channels`; every value over the cap is counted
-      (`channels_dropped` and a `channel_limit` note);
+      A known label is always kept; a new one only while the sensor has fewer than
+      `max_channels`; every value over the cap is counted (`channels_dropped` and a
+      `channel_limit` note);
     - `fmt`: the sensor's `format`; `on_failure`: the resolved failure status (owner item 48).
     """
     if max_channels < 0:
@@ -821,6 +905,7 @@ def parse_output(
     if on_failure not in STATUSES:
         raise ValueError(f"unknown status {on_failure!r}")
 
+    known: dict[str, str] = dict(known_labels or {})
     text, replaced = decode_output(stdout)
     text = mask(text).replace("\r\n", "\n").replace("\r", "\n")
     base: dict[str, Any] = {"exit_code": exit_code, "signal": signal}
@@ -839,6 +924,7 @@ def parse_output(
             failure=Failure(code, detail),
             excerpt=excerpt,
             notes=_notes(_Counts(), 0, replaced, False),
+            labels=dict(known),
             **base,
         )
 
@@ -853,7 +939,7 @@ def parse_output(
 
     common: dict[str, Any] = {
         "max_channels": max_channels,
-        "existing_keys": existing_keys,
+        "known_labels": known,
         "replaced": replaced,
         **base,
     }
@@ -861,6 +947,8 @@ def parse_output(
         doc, parsed = _load_json(text.strip())
         res = _from_json(doc, **common) if parsed else "not_json"
         return failure("unparseable", res) if isinstance(res, str) else res
-    while text.startswith("\n"):  # leading blank lines are not the message line
-        text = text[1:]
+    lines = text.split("\n")
+    while not lines[0].strip():  # the first non-blank line is the message line (S8-01 Q7)
+        lines.pop(0)
+    text = "\n".join(lines)
     return _from_nagios(text, NAGIOS_STATUS[exit_code], **common)
