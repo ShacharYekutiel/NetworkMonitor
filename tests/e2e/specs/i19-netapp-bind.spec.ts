@@ -187,7 +187,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await page.getByRole('dialog').getByRole('checkbox').check();
     await page.getByTestId('sto-accept-do').click();
     await expect.poll(async () => (await admin.get(`/api/infra/storage/${b.id}`)).collection?.state ?? null, { timeout: 120_000 }).toBe('ok');
-    // the card follows the collection state after a reload (without one: the test below, QA defect)
+    // the card follows the collection state (after a reload here; without one: the test below)
     await page.reload();
     await expect(card.getByTestId('sto-blocked')).toHaveCount(0);
     await card.getByTestId('sto-withdraw').click();
@@ -202,10 +202,7 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
 let blockedCase: { dev: number; binding: number } | null = null;
 
 test('device card: after "Accept the risk" the blocked note goes once collection runs, without a reload', async ({ browser }) => {
-  // QA defect (S2-F3, reported): the accept answer still carries collection.state "blocked" (collection starts
-  // after it), and the card only refetches on config.changed `infra_storage_source` — the later
-  // `infra.collection` frame (state ok) is not mapped to the storage queries, so the note stays until a reload.
-  test.fail(true, 'the cluster card keeps "Collection is blocked" after an accept until a reload (QA defect S2-F3)');
+  // QA defect S2-F3 (fixed in cfff260): the card follows the later infra.collection frame
   test.setTimeout(180_000);
   test.skip(!blockedCase, 'needs the admin-account binding of the test above');
   const { dev, binding } = blockedCase!;

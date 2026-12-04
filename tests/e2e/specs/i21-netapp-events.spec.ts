@@ -74,10 +74,7 @@ async function open(browser: Browser, lang: Lang, width: number): Promise<{ page
 const vendorEvents = async (): Promise<any[]> => (await admin.get(`/api/events?kind=infra_vendor_event&device_id=${L.device}&page_size=200`)).items;
 
 test('API: EMS events of the look-back become vendor events, once each (cursor)', async () => {
-  // QA defect (S2-06, reported): storage/events.py `declarations` reads the `events` declarations from
-  // resolved->'template'->'queries', but a binding's snapshot keeps its queries at resolved->'queries'
-  // (bindings/resolve.py), so no declaration is found and no vendor event is ever written. Remove when fixed.
-  test.fail(true, 'no vendor events: events declarations read from the wrong snapshot path (QA defect S2-06)');
+  test.setTimeout(420_000);
   try {
     await expect.poll(async () => (await vendorEvents()).length, { timeout: 120_000 }).toBe(2);
   } catch (e) {
@@ -111,7 +108,7 @@ test('API: EMS events of the look-back become vendor events, once each (cursor)'
 for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390]] as const) {
   test(`event list: "Vendor event" chip, filtered rows = the server's — ${lang}, ${width} px`, async ({ browser }) => {
     const want = await vendorEvents();
-    test.skip(want.length === 0, 'no vendor events stored (QA defect S2-06, see the API test)');
+    expect(want.length, 'vendor events stored by the API test').toBeGreaterThan(0);
     const { page, errors } = await open(browser, lang, width);
     await page.goto('/events');
     const chips = page.getByTestId('event-kind-chips');
