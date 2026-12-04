@@ -8296,13 +8296,19 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
   `{param: key}` / `{item: f}` (checked as a file path once substituted), `expect_status` may be `{param: key}` (an
   integer; null → `[200]`), and an extract may be **`{field, contains: text | {param: key}}`** (≤ 256 characters, a
   literal, never a pattern: 1 when the body holds it, 0 when not, null when empty; message `exactly one of
-  json_pointer, regex and contains`). A dashboard widget may not name a `for_each` sensor (`dashboard widget X reads
+  json_pointer, regex and contains`); `scheme` may be `{param: key}` (an enum / string param); new field **`http_auth: bool`**
+  (default true, normalised form only when false; **forced false when `scheme` comes from a param / an item**):
+  false = over plain `http` the credential is never sent (no client auth, no `Authorization` header; a `401` is
+  then only `denied`, never `auth_failed`); the egress guard applies as for https (lead 2026-12-04). A template's own
+  `scheme: http` keeps the F0 behaviour. A dashboard widget may not name a `for_each` sensor (`dashboard widget X reads
   the for_each sensor Y (it exists only as one copy per item)`); its `template` message keeps the F0 text unless the
   dashboard declares companions (`only this template and its companions are allowed`).
-- [S3-11] Shipped **`generic/http_paths.yaml`** (schema 2, `http`): param `paths` (`object_list` `{id, path, port?,
-  expect_status = 200, keyword = ""}`) → per path one `http_get` (https, the item's port, path and expected status;
+- [S3-11] Shipped **`generic/http_paths.yaml`** (schema 2, `http`): param `paths` (`object_list` `{id, path, scheme = https
+  (https | http), port? (empty = the scheme's), expect_status = 200, keyword = ""}`) → per path one `http_get` (the
+  item's scheme, port, path and expected status;
   extract `keyword` = `contains`) and one sensor (`ok` = rows answered, primary; `keyword` down below 1; the response
-  time is the sensor's). **`windows_app_generic` v2**: params `counters` (`{id, label, provider, object, counter,
+  time is the sensor's); an `http` item's dry-run result carries `note: "not encrypted: plain HTTP (no credentials are
+  sent)"`, also one `BindingPreview.warnings` line `<query>: <note>` (`resolve.item_warnings`). **`windows_app_generic` v2**: params `counters` (`{id, label, provider, object, counter,
   instances = total, unit, warning_max?, down_max?}`) and `event_logs` (`{id, log, sources, event_ids, types}`,
   default one `application` item = the S3-05 behaviour) replace `event_sources` / `event_ids`; `event_logs:
   [any_classic]`; dashboard `companions: [http_paths]` (its widgets over the companion wait for the D1 `device_of`

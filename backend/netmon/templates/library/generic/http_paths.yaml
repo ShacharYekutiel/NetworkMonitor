@@ -5,7 +5,7 @@
 # found in the body; the response time is the sensor's.
 schema: 2
 id: http_paths
-version: 1
+version: 2
 vendor: null
 verified: true
 verified_note: "No vendor objects: plain HTTP GET requests to paths the user lists"
@@ -39,14 +39,22 @@ params:
         help:
           en: "Starts with /, e.g. /health or /app/login?probe=1"
           he: "מתחיל ב-/, למשל /health או /app/login?probe=1"
+      - key: scheme
+        type: enum
+        values: [https, http]
+        default: https
+        label: {en: "Protocol", he: "פרוטוקול"}
+        help:
+          en: "http is not encrypted; no credentials are sent over it"
+          he: "http אינו מוצפן; פרטי גישה לא נשלחים בו"
       - key: port
         type: integer
         min: 1
         max: 65535
         label: {en: "Port", he: "פורט"}
         help:
-          en: "Empty = 443"
-          he: "ריק = 443"
+          en: "Empty = the protocol's port (443 for https, 80 for http)"
+          he: "ריק = הפורט של הפרוטוקול (443 ל-https,‏ 80 ל-http)"
       - key: expect_status
         type: integer
         default: 200
@@ -68,7 +76,7 @@ queries:
     interval_s: 60
     timeout_s: 20
     kind: http_get
-    scheme: https
+    scheme: {item: scheme}
     port: {item: port}
     path: {item: path}
     expect_status: {item: expect_status}

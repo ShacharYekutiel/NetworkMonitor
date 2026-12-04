@@ -259,9 +259,31 @@ def expand(
     return queries, sensors
 
 
+NOT_ENCRYPTED = "not encrypted: plain HTTP (no credentials are sent)"
+
+
+def _item_note(q: Mapping[str, Any], params: Mapping[str, Any]) -> str | None:
+    """[infra-S3] A per-item note for the bind preview: an `http_get` over plain http."""
+    for part in q.get("variants") or [q]:
+        if part.get("kind") != "http_get":
+            continue
+        try:
+            scheme = schema2.substitute_refs((part.get("fields") or {}).get("scheme"), params)
+        except KeyError:
+            continue
+        if scheme == "http":
+            return NOT_ENCRYPTED
+    return None
+
+
+def item_warnings(template: Mapping[str, Any], params: Mapping[str, Any]) -> list[str]:
+    """[infra-S3] `BindingPreview.warnings` lines for the items' notes (`<query>: <note>`)."""
+    return [f"{r['query']}: {r['note']}" for r in item_results(template, params) if r["note"]]
+
+
 def item_results(template: Mapping[str, Any], params: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """Per expanded query: `{param, id, index, query, ok, message}` — every copy checked by its
-    kind's field schema (and an event log against `event_logs`); the dry run lists them."""
+    """Per expanded query: `{param, id, index, query, ok, message, note}` — every copy checked by
+    its kind's field schema (and an event log against `event_logs`); the dry run lists them."""
     from netmon.infra import kinds
 
     queries, _ = expand(template, params)
@@ -289,7 +311,8 @@ def item_results(template: Mapping[str, Any], params: Mapping[str, Any]) -> list
                 if msg is not None:
                     break
         out.append({"param": it["param"], "id": it["id"], "index": ids.index(it["id"]),
-                    "query": q["id"], "ok": msg is None, "message": msg})  # fmt: skip
+                    "query": q["id"], "ok": msg is None, "message": msg,
+                    "note": _item_note(q, params)})  # fmt: skip
     return out
 
 

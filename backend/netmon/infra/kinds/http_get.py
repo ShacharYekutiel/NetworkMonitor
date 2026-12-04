@@ -5,10 +5,12 @@ Fields: `{scheme: "https"|"http" (default https), port: 1–65535 | {param: key}
 allow-listed names), extract: [{field, json_pointer | regex | contains}] (1–32; RE2 ≤ 200), rows:
 json_pointer | null, expect_status: [int] (default [200])}`.
 
-[infra-S3] S3-11 (`http_paths`): the whole `path` may be `{param: key}`; `expect_status` may be
-`{param: key}` (an integer param; null → [200]); an extract `contains: text | {param: key}` (≤ 256
-characters, a literal, never a pattern) gives 1 when the body holds the text, 0 when not, null when
-the text is empty.
+[infra-S3] S3-11 (`http_paths`): `scheme` and the whole `path` may be `{param: key}`;
+`expect_status` may be `{param: key}` (an integer param; null → [200]); an extract
+`contains: text | {param: key}` (≤ 256 characters, a literal, never a pattern) gives 1 when the
+body holds the text, 0 when not, null when the text is empty. `http_auth: bool` (default true;
+forced false when `scheme` comes from a param / an item): false = over plain `http` the credential
+is never sent (no auth, no Authorization header); the egress guard applies as for https.
 
 Run time: a GET to the **bound device's own host** only (the template never names a host),
 through the egress guard (`netmon.util.egress`: every resolved address checked, connection pinned
@@ -18,10 +20,11 @@ come from the session's secret (connection profile), never from the template."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from typing import Any
 from urllib.parse import quote
 
@@ -56,7 +59,7 @@ from netmon.infra.kinds.base import (
 from netmon.util.egress import EgressBlocked
 from netmon.util.saferegex import SafePatternError, check_safe, compile_safe
 
-KEYS = ("scheme", "port", "path", "headers", "extract", "rows", "expect_status")
+KEYS = ("scheme", "port", "path", "headers", "extract", "rows", "expect_status", "http_auth")
 MAX_HEADERS = 10
 MAX_EXTRACT = 32
 MAX_REGEX = 200
@@ -186,11 +189,26 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     for k in ("path", "extract"):
         if k not in d:
             raise KindFieldError(path, f"missing key: {k}")
-    scheme = d.get("scheme", "https")
-    if scheme not in ("https", "http"):
+    param_fields: list[tuple[str, str, tuple[str, ...]]] = []
+    scheme: Any = d.get("scheme", "https")
+    scheme_param = param_ref(scheme)
+    if scheme_param is not None:  # [infra-S3] from an enum / string param (http_paths items)
+        if not PARAM_KEY_RE.match(scheme_param):
+            raise KindFieldError(
+                join(path, "scheme"), f"invalid value: invalid parameter name: {scheme_param}"
+            )
+        scheme = {"param": scheme_param}
+        param_fields.append(("scheme", scheme_param, ("enum", "string")))
+    http_auth = d.get("http_auth", True)
+    if not isinstance(http_auth, bool):
+        raise KindFieldError(join(path, "http_auth"), "invalid value: must be true or false")
+    if scheme_param is not None:  # a user-chosen scheme: plain http never carries the credential
+        http_auth = False
+    elif scheme is None:  # an optional item / param left empty
+        scheme = "https"
+    elif scheme not in ("https", "http"):
         raise KindFieldError(join(path, "scheme"), "invalid value: must be https or http")
     port = d.get("port")
-    param_fields: list[tuple[str, str, tuple[str, ...]]] = []
     port_param = param_ref(port)
     if port_param is not None:  # [F0-04a] `port: {param: key}` (an integer param)
         if not PARAM_KEY_RE.match(port_param):
@@ -240,6 +258,8 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         "rows": rows,
         "expect_status": expect,
     }
+    if http_auth is False:  # present only when false: digests of other templates unchanged
+        out["http_auth"] = False
     return ValidatedFields(
         fields=out,
         row_fields=tuple(e["field"] for e in extract),
@@ -257,7 +277,7 @@ def describe(fields: Mapping[str, Any]) -> str:
     else:
         port_text = f":{port}" if port else ""
     names = ", ".join(str(e.get("field")) for e in fields.get("extract") or [])
-    scheme = str(fields.get("scheme") or "https").upper()
+    scheme = _path_text(fields.get("scheme") or "https").upper()
     return f"{scheme} GET {port_text}{_path_text(fields.get('path'))} ({names})"
 
 
@@ -406,6 +426,25 @@ def _result(q: ResolvedQuery, started: float, status: str, **kw: Any) -> QueryRe
     )
 
 
+@contextlib.asynccontextmanager
+async def _get(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], timeout: float, no_auth: bool
+) -> AsyncIterator[httpx.Response]:
+    """The GET through the session's client (its egress-guarded transport). [infra-S3] `no_auth`
+    (plain http with `http_auth: false`): no client auth, no Authorization header."""
+    if not no_auth:
+        async with client.stream("GET", url, headers=headers, timeout=timeout) as resp:
+            yield resp
+        return
+    req = client.build_request("GET", url, headers=headers, timeout=timeout)
+    req.headers.pop("Authorization", None)
+    resp = await client.send(req, stream=True, auth=None)
+    try:
+        yield resp
+    finally:
+        await resp.aclose()
+
+
 async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     started = time.perf_counter()
     f = q.fields
@@ -422,7 +461,10 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     port = f.get("port")
     if port is not None and not isinstance(port, int):
         return _result(q, started, "error", message="unresolved or invalid port")
-    url = f"{f.get('scheme', 'https')}://{host_for_url(session.device.host)}"
+    scheme = f.get("scheme") or "https"
+    if scheme not in ("https", "http"):
+        return _result(q, started, "error", message="unresolved or invalid scheme")
+    url = f"{scheme}://{host_for_url(session.device.host)}"
     url += f":{int(port)}{path}" if port else path
     headers = {
         k: v for k, v in (f.get("headers") or {}).items() if not denylist.http_header_denied(k)
@@ -433,10 +475,11 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
         return _result(q, started, "error", message="unresolved or invalid expect_status")
     limit = ctx.response_max_bytes
     try:
-        async with session.client.stream("GET", url, headers=headers, timeout=q.timeout_s) as resp:
+        no_auth = scheme == "http" and f.get("http_auth") is False
+        async with _get(session.client, url, headers, q.timeout_s, no_auth) as resp:
             status = resp.status_code
             if status not in expect:
-                if status == 401 and session.authenticated:
+                if status == 401 and session.authenticated and not no_auth:
                     session.auth_failed = True
                     return _result(q, started, "denied", message="HTTP 401: authentication failed")
                 if status in (401, 403):

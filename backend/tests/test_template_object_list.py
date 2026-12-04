@@ -630,4 +630,97 @@ def test_windows_app_generic_full() -> None:
         t, resolve.validate_params(t, {"event_logs": [{"id": "sec", "log": "Security"}]})
     )
     assert res == [{"param": "event_logs", "id": "sec", "index": 0, "query": "eventlog__sec", "ok": False,
-                    "message": "the Security log is never read"}]  # fmt: skip
+                    "message": "the Security log is never read", "note": None}]  # fmt: skip
+
+
+# ------------------------------------------------------------------ http_paths `scheme` (lead 2026-12-04)
+@pytest.mark.parametrize("auth", ["basic", "bearer"])
+async def test_plain_http_sends_no_credentials(auth: str) -> None:
+    import httpx
+
+    from netmon.infra.kinds import http_get
+
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, text="all OK")
+
+    s = http_get.HttpSession()
+    s.device = DeviceRef(1, "srv", "192.0.2.10")
+    s.authenticated = True
+    kw: dict[str, Any] = {"transport": httpx.MockTransport(handler)}
+    if auth == "basic":
+        kw["auth"] = httpx.BasicAuth("svc", "pw-not-logged")
+    else:
+        kw["headers"] = {"Authorization": "Bearer tok-not-logged"}
+    s.client = httpx.AsyncClient(**kw)
+    try:
+        # http_auth false (forced by a user-chosen scheme): plain http never carries the
+        # credential; a template's own http keeps the F0 behaviour (sent)
+        cases: list[dict[str, Any]] = [{"scheme": "http", "http_auth": False}, {"scheme": "https", "http_auth": False}, {"scheme": "http"}]  # fmt: skip
+        for extra in cases:
+            v = kinds.validate_query_fields("http_get", {**extra, "path": "/health", "extract": [{"field": "k", "contains": "OK"}]}, "q")  # fmt: skip
+            res = await http_get.execute(
+                s, ResolvedQuery(1, "q", "http_get", v.fields, timeout_s=5), ExecCtx()
+            )
+            assert res.status == "ok" and res.rows == [{"k": 1}]
+    finally:
+        await s.client.aclose()
+    assert [str(r.url) for r in seen] == ["http://192.0.2.10/health", "https://192.0.2.10/health", "http://192.0.2.10/health"]  # fmt: skip
+    assert "authorization" not in seen[0].headers
+    assert "authorization" in seen[1].headers and "authorization" in seen[2].headers
+
+
+async def test_plain_http_401_is_denied_not_auth_failed() -> None:
+    import httpx
+
+    from netmon.infra.kinds import http_get
+
+    s = http_get.HttpSession()
+    s.device = DeviceRef(1, "srv", "192.0.2.10")
+    s.authenticated = True
+    s.client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(401)), auth=httpx.BasicAuth("u", "p")
+    )
+    try:
+        v = kinds.validate_query_fields("http_get", {"scheme": "http", "http_auth": False, "path": "/", "extract": [{"field": "k", "contains": "x"}]}, "q")  # fmt: skip
+        res = await http_get.execute(
+            s, ResolvedQuery(1, "q", "http_get", v.fields, timeout_s=5), ExecCtx()
+        )
+    finally:
+        await s.client.aclose()
+    assert (res.status, res.message, s.auth_failed) == ("denied", "HTTP 401", False)
+
+
+def test_http_paths_scheme_and_note() -> None:
+    t = _shipped("http_paths")
+    params = resolve.validate_params(
+        t, {"paths": [{"id": "a", "path": "/x"}, {"id": "b", "path": "/y", "scheme": "http"}]}
+    )
+    snap = resolve.resolve(t, params)
+    assert [(q["id"], q["fields"]["scheme"], q["fields"]["port"]) for q in snap["queries"]] == [
+        ("path__a", "https", None),
+        ("path__b", "http", None),
+    ]
+    assert [r["note"] for r in resolve.item_results(t, params)] == [None, resolve.NOT_ENCRYPTED]
+    assert resolve.item_warnings(t, params) == [
+        "path__b: not encrypted: plain HTTP (no credentials are sent)"
+    ]
+    with pytest.raises(resolve.ParamError) as e:
+        resolve.validate_params(t, {"paths": [{"id": "b", "path": "/y", "scheme": "ftp"}]})
+    assert (e.value.loc, e.value.message) == (
+        ["body", "params", "paths", 0, "scheme"],
+        "invalid value: must be one of https, http",
+    )
+    v = kinds.validate_query_fields("http_get", {"scheme": {"param": "s"}, "path": "/", "extract": [{"field": "k", "contains": "x"}]}, "q")  # fmt: skip
+    assert (
+        v.fields["scheme"] == {"param": "s"}
+        and ("scheme", "s", ("enum", "string")) in v.param_fields
+    )
+    assert v.fields["http_auth"] is False  # a user-chosen scheme: never the credential on http
+    plain = {"path": "/", "extract": [{"field": "k", "contains": "x"}]}
+    assert "http_auth" not in kinds.validate_query_fields("http_get", plain, "q").fields
+    with pytest.raises(kinds.KindFieldError, match="must be true or false"):
+        kinds.validate_query_fields("http_get", {**plain, "http_auth": "no"}, "q")
+    assert kinds.get("http_get").describe(v.fields) == "{PARAM: S} GET / (k)"  # type: ignore[union-attr]
