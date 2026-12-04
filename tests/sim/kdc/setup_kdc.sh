@@ -15,10 +15,10 @@
 #   tests/sim/kdc/setup_kdc.sh psrp DIR [USER...] < password   [infra-S6] S6-Q5, additive: the Exchange PSRP set
 #       (after `start`): services HTTP/<fqdn> of the organisation's servers (tests/sim/psrp/org.py; keytab
 #       DIR/psrp.keytab, aes256 + aes128), HTTP/host-1..8.example.invalid (a served capture's placeholders) and the
-#       users (default svc-exch) with the password from stdin, as `winrm`. psrp.keytab also holds HTTP/localhost
-#       (`-norandkey`: http.keytab stays valid) and each service name in $KDC_PSRP_EXTRA_SPNS (space-separated; created
-#       when missing, never re-keyed): an initiator's krb5 >= 1.18 qualifies a short host name with the DNS search
-#       domain (qualify_shortname), so on a CI runner a device at `localhost` asks for HTTP/localhost.<search domain>.
+#       users (default svc-exch) with the password from stdin, as `winrm`. psrp.keytab holds exactly those SPNs: a
+#       Kerberos device is entered by its FQDN and the product asks for HTTP/<host as entered> (qualify_shortname =
+#       ""), so a device at `localhost` or a short name finds no key here, as on a real domain. A caller that needs
+#       more names lists them in $KDC_PSRP_EXTRA_SPNS (space-separated; created when missing, never re-keyed).
 # Principals: HTTP/localhost, HTTP/127.0.0.1, HTTP/netmon.test (service; keytab DIR/http.keytab, aes256 + aes128),
 # users jdoe, asmith, nogroup, olduser (the 2b-3 fake-AD fixture names; password "Kerb-pass-1"), and a second
 # keytab DIR/rc4.keytab (rc4-hmac only, for the rc4_only warning). Wrong-realm test: configure
@@ -171,8 +171,8 @@ psrp)
   for s in "${SPNS[@]}"; do exists "$s" || kq "addprinc -randkey $s"; done
   rm -f "$DIR/psrp.keytab"
   kq "ktadd -k $DIR/psrp.keytab -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal ${SPNS[*]}"
-  # the member devices at `localhost` (and their qualified names): their existing keys, never re-keyed
-  read -r -a EXTRA <<<"HTTP/localhost ${KDC_PSRP_EXTRA_SPNS:-}"
+  # extra service names a caller asks for: their existing keys, never re-keyed
+  read -r -a EXTRA <<<"${KDC_PSRP_EXTRA_SPNS:-}"
   for s in "${EXTRA[@]}"; do
     exists "$s" || kq "addprinc -randkey -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal $s"
     kq "ktadd -norandkey -k $DIR/psrp.keytab $s"

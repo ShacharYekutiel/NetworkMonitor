@@ -9,12 +9,28 @@
 //   effective bound "from setting" (API and sensor page) after the next collection, without a rebind;
 // - items 26 / 27 "off": saved from the form; the database not on its preferred server and the server in maintenance
 //   are still shown (card row, sensor message) but no longer drive the status (the rollups are not warning); the
-//   sensor page says "off — shown only, never drives the status"; back to "warning" → warning again.
+//   sensor page says "off — shown only, never drives the status"; back to "warning" → warning again;
+// - Kerberos names the host as entered (network lead, 2026-12-04): the lab's members are entered by their FQDN and
+//   the keytab holds exactly `HTTP/<fqdn>`; a member entered by a short name gets the PSRP test's `spn_unknown`
+//   naming the principal krb5 asked for (`HTTP/<short>@REALM`), never the generic `auth_failed`, and the
+//   organisation's bind preview warns `kerberos_short_hostname`.
 // Restores every toggle / preference / setting it changes and deletes what it creates. No global-empty assertion.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi } from '../lib/helpers';
 import { publicFeatures, restoreAccount, saveAccount, setFeatures, setLook, tr, type AccountState } from '../lib/dash';
-import { collectNow, dropOrgLab, expectLdapReadOnly, expectProbesReadOnly, expectPsrpReadOnly, orgLab, psrpProfile, type OrgLab } from '../lib/exchangeSim';
+import {
+  SE_HOSTS,
+  SHORT_HOSTS,
+  collectNow,
+  dropOrgLab,
+  expectLdapReadOnly,
+  expectProbesReadOnly,
+  expectPsrpReadOnly,
+  orgLab,
+  psrpCredentials,
+  psrpProfile,
+  type OrgLab,
+} from '../lib/exchangeSim';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -270,3 +286,64 @@ for (const [lang, width] of [['he', 1280], ['en', 390]] as const) {
     }
   });
 }
+
+// ------------------------------------------------------------------------------------------------ Kerberos: FQDN only
+const bindingParams = async (): Promise<any> =>
+  ((await admin.get(`/api/devices/${lab!.org}/bindings`)).items as any[]).find((b) => b.id === lab!.binding).params;
+const psrpTest = (credentials: Record<string, unknown>) =>
+  admin.ctx.fetch('/api/connection-profiles/test', { method: 'POST', data: { kind: 'psrp', device_id: lab!.org, credentials } });
+
+/** Runs `fn` while both members are entered by their short names (the lab's hosts file resolves them to the same
+ *  servers); the FQDNs are put back afterwards. */
+async function withShortNames<T>(fn: () => Promise<T>): Promise<T> {
+  for (const n of Object.keys(SE_HOSTS)) await admin.patch(`/api/devices/${lab!.members[n]}`, { host: SHORT_HOSTS[n] });
+  try {
+    return await fn();
+  } finally {
+    for (const n of Object.keys(SE_HOSTS)) await admin.patch(`/api/devices/${lab!.members[n]}`, { host: SE_HOSTS[n] });
+  }
+}
+
+/** The organisation's PSRP test with the members at their short names: its 502 detail. TLS is pinned to the stub's
+ *  certificate (which names the FQDNs only), so the test reaches the Kerberos step. */
+async function shortNameFailure(): Promise<{ status: number; body: string; detail: any }> {
+  return withShortNames(async () => {
+    const r = await psrpTest({ ...psrpCredentials(lab!.psrp), verify_tls: false, ca_pem: null, pinned_sha256: lab!.psrp.ready.cert_sha256 });
+    const body = await r.text();
+    return { status: r.status(), body, detail: r.status() === 502 ? JSON.parse(body).error.details[0] : null };
+  });
+}
+
+test('members entered by a short name: spn_unknown naming HTTP/<short> (not auth_failed); the bind preview warns kerberos_short_hostname', async () => {
+  test.setTimeout(180_000);
+  for (const n of Object.keys(SE_HOSTS)) expect((await admin.get(`/api/devices/${lab!.members[n]}`)).host, `${n}: entered by FQDN`).toBe(SE_HOSTS[n]);
+  // the lab as it is (members by FQDN, the keytab holds exactly HTTP/<fqdn>): the PSRP test passes Kerberos
+  const ok = await psrpTest(psrpCredentials(lab!.psrp));
+  expect(ok.status(), await ok.text()).toBe(200);
+  const params = await bindingParams();
+  expect((await admin.patch(`/api/bindings/${lab!.binding}`, { params, dry_run: true })).warnings).not.toContain('kerberos_short_hostname');
+  // short names: the KDC does not know HTTP/<short>, and the error says which principal (the reason spn_unknown,
+  // not the back-off class auth_failed)
+  const f = await shortNameFailure();
+  expect(f.status, f.body).toBe(502);
+  expect({ step: f.detail.step, reason: f.detail.reason }, f.body).toEqual({ step: 'auth', reason: 'spn_unknown' });
+  expect(f.detail.message_l10n.en, f.body).toMatch(/the KDC does not know the service principal HTTP\/qa-exse-0[12](@EXAMPLE\.TEST)?$/);
+  expect(f.body).not.toContain(lab!.psrp.password);
+  // the organisation's bind preview while they are short: the warning, never a block
+  const pv = await withShortNames(() => admin.patch(`/api/bindings/${lab!.binding}`, { params, dry_run: true }));
+  expect(pv.warnings).toContain('kerberos_short_hostname');
+  expect(await psrpTest(psrpCredentials(lab!.psrp)).then((r) => r.status())).toBe(200);
+});
+
+// DEFECT_KRB_SPN_HE (reported, network lead's FQDN check): api.md § [infra-S6] — the PSRP test's `502
+// message_l10n.he` is "the Kerberos reasons' own" Hebrew text (e9ea43f: kerberos.HE). For spn_unknown it is the step's
+// Hebrew with the English detail ("שלב האימות נכשל: the KDC does not know the service principal HTTP/qa-exse-01").
+// Expected to fail until fixed (then remove `test.fail`).
+test('known defect: the short-name error has its own Hebrew text (DEFECT_KRB_SPN_HE)', async () => {
+  test.fail(true, 'DEFECT_KRB_SPN_HE: message_l10n.he of spn_unknown is the step text + the English detail');
+  test.setTimeout(120_000);
+  const f = await shortNameFailure();
+  expect(f.detail?.reason, f.body).toBe('spn_unknown');
+  expect(f.detail.message_l10n.he).not.toContain('the KDC does not know');
+  expect(f.detail.message_l10n.he).toMatch(/HTTP\/qa-exse-0[12]/);
+});

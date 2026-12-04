@@ -1028,7 +1028,9 @@ def main() -> int:
     created = a.state_dir is None
     state = Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-winrm-"))
     state.mkdir(parents=True, exist_ok=True)
-    certs = make_certs(state / "certs", [a.host])
+    # an overlay's server answers on its own FQDN too (its certificate carries it, as a real server's does)
+    overlay_fqdn = [o["fqdn"] for o in (exchange, sharepoint) if o is not None and o.get("fqdn")]
+    certs = make_certs(state / "certs", [a.host, *overlay_fqdn])
     # NTLM acceptor store: the NT hash only (smbpasswd format), 0600, in this run's state dir
     from spnego._ntlm_raw.crypto import ntowfv1
 

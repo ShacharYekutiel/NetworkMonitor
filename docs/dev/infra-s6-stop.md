@@ -28,6 +28,13 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
   - It probes SMTP **without sending mail**: banner, EHLO and STARTTLS only.
   - It checks OWA / EWS / Autodiscover with one unauthenticated request each and never follows a redirect.
   - With option B, it runs **only** the seven approved `Get-*` cmdlets, as commands and never as script text.
+- **Kerberos devices are entered by their FQDN** (`exch01.corp.example`, never `exch01` or an IP address): the
+  Exchange servers (option B's PowerShell connection) and every server collected over WinRM with Kerberos.
+  NetworkMonitor asks the KDC for `HTTP/<host as entered>`: its krb5.conf sets `qualify_shortname = ""`, so the
+  collector's DNS search domain never changes the name, and a domain KDC knows the servers' SPNs under their FQDN
+  only. A device entered by a short name gets "the KDC does not know the service principal HTTP/<name>@<REALM>"
+  (reason `spn_unknown`), and the bind preview warns "Kerberos needs the device's full DNS name (FQDN)" (network lead,
+  2026-12-04; E2E i35).
 - Account and role creation, and any test change (for example a database moved between servers), are done **by the
   owner's admin, by hand**, and are undone at the end (step 14).
 - A step that is not safe is skipped and marked "not done".
@@ -79,6 +86,9 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
    - „ניטור השרת הזה (תבנית שרת Exchange)”;
    - „בדיקה גם של נקודות הקצה והאישורים שלו”.
    אם כתוב „יותר מהתקן אחד מתאים”, לבחור את ההתקן הנכון ברשימה. אם שרת לא נמצא, לרשום אותו.
+   **כתובת ההתקן של כל שרת Exchange חייבת להיות השם המלא שלו (FQDN)**, למשל `exch01.corp.example`, ולא `exch01`
+   או כתובת IP: Kerberos מבקש מבקר התחום את השם כפי שהוזן, ובקר התחום מכיר את השרתים רק בשמם המלא. אם השיוך מציג
+   אזהרה על שם קצר, לתקן את כתובת ההתקן לפני צעד 10.
 4. „שיוך”. בדף ההתקן מופיע הכרטיס **„ארגון Exchange <שם>”**, עם החברים (השרתים שקושרו).
 
 ### 5. בכל שרת: „שרת Exchange” ו„נקודות קצה של Exchange”

@@ -57,6 +57,19 @@ PG_ADMIN_URL=postgresql://postgres:postgres@localhost:5432/postgres SKIP_BUILD=1
    `SCREENSHOT_DIR`, `TELEGRAM_MOCK_URL`, `DISCOVERY_SNMP_PORT`, `BACKEND_LOG` exported;
 7. stops everything and drops the database.
 
+**Lab host names.** The Kerberos devices of the Exchange specs (i34 / i35) are entered by their FQDN, as the
+product requires (it asks the KDC for `HTTP/<host as entered>`); the names are in `tests/e2e/lab-hosts` and must
+resolve on the machine that runs the backend. CI appends the file to `/etc/hosts`. Locally either do the same, or
+run the suite in a private mount namespace with the file added (nothing on the machine changes):
+
+```bash
+cat /etc/hosts tests/e2e/lab-hosts > /tmp/e2e-hosts
+unshare -m sh -c 'mount --bind /tmp/e2e-hosts /etc/hosts && exec tests/e2e/run.sh "specs/i3[3-5]-"'
+```
+
+Without them those specs stop at their start with an error naming the file. To check a CI-like DNS search
+domain (krb5 qualifies short names with it unless `qualify_shortname = ""`), set `LOCALDOMAIN=corp.example`.
+
 Logs: `tests/e2e/test-results/logs/` (backend, simulators, received webhooks). Playwright traces and failure
 screenshots: `tests/e2e/test-results/artifacts/`, HTML report: `tests/e2e/test-results/report/`.
 Screenshots of key screens: `$SCREENSHOT_DIR` (default `tests/e2e/test-results/screenshots/`).

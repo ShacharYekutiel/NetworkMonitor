@@ -2,15 +2,17 @@
 // (backend/tests/test_infra_exchange_e2e.py, conftest_psrp.py):
 // - the fake AD with the synthetic organisation's configuration NC (tests/sim/ldap/exchange.yaml; LDAPS with the
 //   run.sh test CA, a per-run password on stdin) and its search / write logs;
-// - the PSRP stub (tests/sim/psrp/stub.py) as QA-EXSE-01 on 127.0.0.1, Kerberos from run.sh's KDC sim
-//   (`setup_kdc.sh psrp`, a per-run password). The product takes the SPN from the device's host, so the member
-//   devices are `localhost`: `setup_kdc.sh psrp` puts `HTTP/localhost` into psrp.keytab and, through
-//   KDC_PSRP_EXTRA_SPNS, the name the product's krb5 really asks for. krb5 >= 1.18 qualifies the short name with the
-//   DNS search domain (a CI runner's `….internal.cloudapp.net`: `HTTP/localhost.<domain>`), so that name is computed
-//   here with the backend's own gssapi and the product's [libdefaults] (backend/netmon/kerberos_conf.py);
-// - the WS-Man sim with an Exchange server overlay (`--exchange`), the SMTP sinks on 127.0.0.1:25 / :587 (STARTTLS,
-//   `--no-mail`) and the HTTPS endpoints target on 127.0.0.1:443 (`--exchange`): the `exchange_server` and
-//   `exchange_endpoints` bindings of a member at `localhost`. Their certificate expires in CERT_DAYS days (item 25);
+// - the PSRP stub (tests/sim/psrp/stub.py) as QA-EXSE-01 on 127.0.0.1 and QA-EXSE-02 on 127.0.0.2, Kerberos from
+//   run.sh's KDC sim (`setup_kdc.sh psrp`, a per-run password). Kerberos devices are entered by their FQDN (the
+//   product asks the KDC for `HTTP/<host as entered>`: its krb5.conf sets `qualify_shortname = ""`), so the members
+//   are `qa-exse-01.example.test` / `qa-exse-02.example.test`, resolved by the lab's hosts file (tests/e2e/lab-hosts:
+//   CI appends it to /etc/hosts; locally see tests/e2e/README.md), and psrp.keytab holds exactly their
+//   `HTTP/<fqdn>` (the organisation's SPNs). A device entered by a short name asks for `HTTP/<short>`, which the KDC
+//   does not know: i35 checks that error and the bind-time warning;
+// - the WS-Man sim with an Exchange server overlay (`--exchange`, its certificate carries the server's FQDN), the SMTP
+//   sinks on 127.0.0.1:25 / :587 (STARTTLS, `--no-mail`) and the HTTPS endpoints target on 127.0.0.1:443
+//   (`--exchange`): the `exchange_server` and `exchange_endpoints` bindings of QA-EXSE-01 at its FQDN. Their
+//   certificate expires in CERT_DAYS days (item 25);
 // - the read-only proofs: only allow-listed `Command` objects reached the PSRP stub (no script, one command per
 //   pipeline, typed parameters, no violation), no write-type LDAP request, no MAIL / RCPT / DATA, no authenticated
 //   or redirected HTTP request; the run's passwords in no log.
@@ -21,7 +23,7 @@ import { randomBytes } from 'node:crypto';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Api, uid } from './helpers';
 import { startWinrmSim, winrmCredentials, type WinrmSim } from './winrmSim';
 
@@ -46,6 +48,31 @@ export const SE_SERVERS = ['QA-EXSE-01', 'QA-EXSE-02'];
 export const ALL_SERVERS = ['QA-EX16-01', 'QA-EX19-01', 'QA-EX19-02', 'QA-EXSE-01', 'QA-EXSE-02'];
 export const CERT_DAYS = 30;
 export const CERT_CN = 'qa-mail.example.test';
+/** The members' hosts: FQDNs, as a Kerberos device must be entered (tests/e2e/lab-hosts maps them). */
+export const SE_HOSTS: Record<string, string> = { 'QA-EXSE-01': 'qa-exse-01.example.test', 'QA-EXSE-02': 'qa-exse-02.example.test' };
+/** The stub's listen address per member (tests/e2e/lab-hosts). */
+export const SE_ADDRESSES: Record<string, string> = { 'QA-EXSE-01': '127.0.0.1', 'QA-EXSE-02': '127.0.0.2' };
+/** The members' short names (no dot), also in tests/e2e/lab-hosts: the negative case of i35. */
+export const SHORT_HOSTS: Record<string, string> = { 'QA-EXSE-01': 'qa-exse-01', 'QA-EXSE-02': 'qa-exse-02' };
+const LAB_HOSTS_FILE = join(ROOT, 'tests', 'e2e', 'lab-hosts');
+
+/** Every name of tests/e2e/lab-hosts resolves to its address on this machine (the backend resolves them the same
+ *  way); otherwise a clear error naming the file, never a Kerberos failure later. */
+export async function requireLabHosts(): Promise<void> {
+  const { lookup } = await import('node:dns/promises');
+  const bad: string[] = [];
+  for (const line of readFileSync(LAB_HOSTS_FILE, 'utf8').split('\n')) {
+    const [addr, ...names] = line.replace(/#.*/, '').trim().split(/\s+/);
+    if (!addr) continue;
+    for (const n of names) {
+      const got = await lookup(n, { family: 4 }).then((r) => r.address).catch(() => null);
+      if (got !== addr) bad.push(`${n} → ${got ?? 'unresolved'} (want ${addr})`);
+    }
+  }
+  if (bad.length)
+    throw new Error(`the E2E lab's host names do not resolve: ${bad.join('; ')}. Add tests/e2e/lab-hosts to /etc/hosts ` +
+      '(CI: the "Lab prerequisites" step; locally: tests/e2e/README.md, "Lab host names")');
+}
 
 const pw = () => `qa-${randomBytes(12).toString('hex')}`;
 
@@ -151,41 +178,14 @@ export type PsrpStub = Proc & {
   dir: string;
 };
 
-/** The service name(s) the product's GSS initiator forms for `HTTP@<host>` (a hostbased name, as
- *  backend/netmon/infra/winrm/gss.py), under the [libdefaults] the product writes (kerberos_conf.py: no
- *  qualify_shortname, so krb5 >= 1.18 appends the DNS search domain to a short name). Without the realm. */
-export function initiatorSpns(host: string): string[] {
-  const dir = mkdtempSync(join(tmpdir(), 'qa-spn-'));
-  try {
-    writeFileSync(join(dir, 'krb5.conf'), '[libdefaults]\n    dns_canonicalize_hostname = false\n    rdns = false\n    dns_lookup_realm = false\n');
-    const code = [
-      'import sys, gssapi',
-      'n = gssapi.Name("HTTP@" + sys.argv[1], gssapi.NameType.hostbased_service)',
-      'print(str(n.canonicalize(gssapi.MechType.kerberos)).split("@")[0])',
-    ].join('\n');
-    const r = spawnSync(PY, ['-I', '-c', code, host], { encoding: 'utf8', env: { ...process.env, KRB5_CONFIG: join(dir, 'krb5.conf') } });
-    if (r.status !== 0) throw new Error(`initiator SPN of ${host}: ${r.stderr}`);
-    const spn = r.stdout.trim();
-    if (!/^HTTP\/[A-Za-z0-9.-]+$/.test(spn)) throw new Error(`initiator SPN of ${host}: unexpected "${spn}"`);
-    return [...new Set([`HTTP/${host}`, spn])];
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 /** The KDC of run.sh (`$KDC_DIR`): adds the PSRP principals (svc-exch with this run's password, the organisation's
- *  SPNs, the members' `localhost` names as the product forms them) and copies krb5.conf + psrp.keytab into the stub's
- *  private dir (the next `setup_kdc.sh psrp` re-writes the shared keytab). */
+ *  SPNs `HTTP/<fqdn>`: exactly what the product asks for a member entered by its FQDN) and copies krb5.conf +
+ *  psrp.keytab into the stub's private dir (the next `setup_kdc.sh psrp` re-writes the shared keytab). */
 function psrpKdc(password: string): { dir: string; kdcPort: number } {
   const kdc = process.env.KDC_DIR;
   if (!kdc) throw new Error('KDC_DIR is not set: run.sh found no krb5kdc');
-  const extra = initiatorSpns('localhost').join(' ');
-  const r = spawnSync('bash', [join(SIM, 'kdc', 'setup_kdc.sh'), 'psrp', kdc], {
-    input: `${password}\n`,
-    encoding: 'utf8',
-    env: { ...process.env, KDC_PSRP_EXTRA_SPNS: extra },
-  });
-  if (r.status !== 0) throw new Error(`setup_kdc.sh psrp (extra ${extra}): ${r.stderr}`);
+  const r = spawnSync('bash', [join(SIM, 'kdc', 'setup_kdc.sh'), 'psrp', kdc], { input: `${password}\n`, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`setup_kdc.sh psrp: ${r.stderr}`);
   const dir = mkdtempSync(join(tmpdir(), 'qa-psrp-'));
   copyFileSync(join(kdc, 'krb5.conf'), join(dir, 'krb5.conf'));
   copyFileSync(join(kdc, 'psrp.keytab'), join(dir, 'psrp.keytab'));
@@ -198,7 +198,7 @@ export async function startPsrpStub(profile: 'exact' | 'excess' | 'missing' = 'e
   const password = pw();
   const { dir, kdcPort } = psrpKdc(password);
   const p = await spawnReady(
-    [join(SIM, 'psrp', 'stub.py'), '--password-stdin', '--version', 'se', '--server', 'QA-EXSE-01=127.0.0.1',
+    [join(SIM, 'psrp', 'stub.py'), '--password-stdin', '--version', 'se', ...SE_SERVERS.flatMap((n) => ['--server', `${n}=${SE_ADDRESSES[n]}`]),
       '--kdc-dir', dir, '--profile', profile, '--state-dir', join(dir, 'state')],
     pw(), // the stub's Basic account (not allowed here): never used
     /^READY (\{.*\})$/m,
@@ -277,7 +277,7 @@ function endpointCert(dir: string): { cert: string; key: string } {
   const key = join(dir, 'ep.key');
   const csr = join(dir, 'ep.csr');
   const ext = join(dir, 'ep.ext');
-  writeFileSync(ext, `subjectAltName=DNS:localhost,DNS:${CERT_CN},IP:127.0.0.1\nextendedKeyUsage=serverAuth\n`);
+  writeFileSync(ext, `subjectAltName=DNS:localhost,DNS:${CERT_CN},DNS:${SE_HOSTS['QA-EXSE-01']},IP:127.0.0.1\nextendedKeyUsage=serverAuth\n`);
   for (const argv of [
     ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', csr, '-subj', `/CN=${CERT_CN}`],
     ['x509', '-req', '-in', csr, '-CA', join(certs, 'ca.pem'), '-CAkey', join(certs, 'ca.key'), '-CAcreateserial', '-CAserial', join(dir, 'ca.srl'),
@@ -374,11 +374,12 @@ export async function collectNow(api: Api, dev: number, source: string, timeout 
 /**
  * The organisation of the specs i34 / i35: the fake AD, the PSRP stub (profile exact), the WS-Man sim as QA-EXSE-01
  * and its endpoints; an organisation device (service) with its `ldap` and `psrp` credentials, `exchange_org` bound
- * and collected; QA-EXSE-01 / -02 devices at `localhost` linked as members (QA-EXSE-01 with `exchange_server` and
+ * and collected; QA-EXSE-01 / -02 devices at their FQDNs (SE_HOSTS) linked as members (QA-EXSE-01 with `exchange_server` and
  * `exchange_endpoints` and a `winrm` credential; QA-EXSE-02 with nothing of its own: its queues come from the
  * cmdlets once they are on). Option B stays off. Needs infra_applications, infra_mgmt_cmdlets and infra_servers ON.
  */
 export async function orgLab(api: Api, groupId: number, prefix: string): Promise<OrgLab> {
+  await requireLabHosts();
   const ad = await startExchangeAd();
   const psrp = await startPsrpStub('exact');
   const winrm = await startWinrmSim({ version: '2025', exchange: 'QA-EXSE-01' });
@@ -390,7 +391,7 @@ export async function orgLab(api: Api, groupId: number, prefix: string): Promise
   try {
     const members: Record<string, number> = {};
     for (const n of SE_SERVERS) {
-      const d = await api.post('/api/devices', { group_id: groupId, name: n, host: 'localhost', auto_sensors: [], infra_kind: 'server' });
+      const d = await api.post('/api/devices', { group_id: groupId, name: n, host: SE_HOSTS[n], auto_sensors: [], infra_kind: 'server' });
       made.push(d.id);
       members[n] = d.id;
     }
@@ -454,6 +455,14 @@ export async function deleteExchangeDevice(api: Api, id: number): Promise<void> 
 
 export async function dropOrgLab(api: Api, lab: OrgLab | null): Promise<void> {
   if (!lab) return;
+  // the PSRP stub's request log (auth outcome and refusal reason per request; no secret in it) next to run.sh's logs,
+  // so a CI failure at the Kerberos step can be read from the job's artifacts
+  if (process.env.BACKEND_LOG) {
+    const out = join(dirname(process.env.BACKEND_LOG), `psrp-stub-${lab.binding}.jsonl`);
+    await psrpLog(lab.psrp)
+      .then((items) => writeFileSync(out, items.map((e) => JSON.stringify(e)).join('\n') + '\n'))
+      .catch(() => undefined);
+  }
   await api.call('PUT', `/api/infra/exchange/${lab.binding}/cmdlets`, { enabled: false }, [200, 404, 409, 422]).catch(() => undefined);
   for (const id of [lab.org, ...Object.values(lab.members)]) await deleteExchangeDevice(api, id).catch(() => undefined);
   lab.stop();

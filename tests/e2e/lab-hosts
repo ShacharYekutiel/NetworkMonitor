@@ -1,0 +1,9 @@
+# [infra-S6] Host names of the E2E lab's Kerberos devices (i34 / i35, lib/exchangeSim.ts), in /etc/hosts format.
+# A Kerberos device is entered by its FQDN: the product asks the KDC for HTTP/<host as entered> (its krb5.conf
+# sets qualify_shortname = ""), and the lab's keytab holds exactly those names. CI appends this file to
+# /etc/hosts ("Lab prerequisites"); locally see tests/README.md, "Lab host names".
+127.0.0.1 qa-exse-01.example.test
+127.0.0.2 qa-exse-02.example.test
+# the members' short names (i35's negative case: the KDC does not know HTTP/qa-exse-01 / HTTP/qa-exse-02)
+127.0.0.1 qa-exse-01
+127.0.0.2 qa-exse-02
