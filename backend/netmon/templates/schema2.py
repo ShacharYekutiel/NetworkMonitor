@@ -1863,9 +1863,12 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
                 direction = ed.get("dir", "asc")
                 if direction not in SORT_DIRS:
                     raise TemplateError(join(p, "dir"), "invalid value: must be asc or desc")
+                sfield = _view_field(ed["field"], join(p, "field"), s, other, backed)
+                if sfield.startswith("backed_by."):  # S2-15: joined per page, never sortable
+                    raise TemplateError(join(p, "field"), "backed_by fields cannot be sorted on")
                 sort.append(
                     {
-                        "field": _view_field(ed["field"], join(p, "field"), s, other, backed),
+                        "field": sfield,
                         "dir": direction,
                     }
                 )

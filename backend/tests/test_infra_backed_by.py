@@ -244,6 +244,16 @@ def test_loader_backed_by_unknown_fields(fld: str) -> None:
     assert error_of(d) == ("views[0].columns[0].field", f"unknown field: {fld}")
 
 
+@pytest.mark.parametrize("fld", ["backed_by.label", "backed_by.attr.svm"])
+def test_loader_backed_by_fields_cannot_be_sorted_on(fld: str) -> None:
+    d = _nas_base()
+    d["views"] = [_bb_view(default_sort=[{"field": "label"}, {"field": fld, "dir": "desc"}])]
+    assert error_of(d) == (
+        "views[0].default_sort[1].field",
+        "backed_by fields cannot be sorted on",
+    )
+
+
 def test_loader_backed_by_refused_on_object_views() -> None:
     from tests.test_infra_object_views import _view, _vs
 

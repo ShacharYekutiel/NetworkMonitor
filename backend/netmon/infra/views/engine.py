@@ -21,6 +21,16 @@ inside a group subtree — the callers choose the bindings, this module only eva
   (stopped at `max_rows` + 1), one page query (instances ⋈ sets ⋈ devices ⟕ sensors, and the
   channel of a `channel.*` sort), one read of the page's channel values, one hash-join read of
   the lookup rows for the page's keys. No per-row statement.
+- **`backed_by` (S2-15, architecture § IT.7.12a).** A view with `views[].backed_by` links each
+  row to a row of **another** template's bindings (`nfs`: LIF address → volume by junction
+  path; `vmfs_naa`: NAA id → LUN serial; the pure parts in `backed_by.py`). Only when the
+  page's columns include a `backed_by.*` field: `nfs` costs 2 statements per page (the LIFs
+  for the page's hosts, then the volumes for the found SVMs × path prefixes), `vmfs_naa` 1
+  (the LUNs for the page's serials); the reader's visibility (`Reader.groups`, the device
+  groups the principal sees), the target sets and the device names and statuses are joined
+  inside them. A target binding whose device the reader cannot see is never a candidate; the
+  target template's feature OFF → null cells. Rows of such a view carry
+  `backed_by_ambiguous` (several candidates: the first by instance id is shown).
 - **Sort and keyset paging.** One sort field (the request's, else the view's first
   `default_sort`, else `label`) then the instance id; rows without a value sort last in both
   directions. A cursor carries the sort value and id of the row it follows / precedes and the
@@ -34,8 +44,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ipaddress
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -59,7 +70,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import aliased
 
 from netmon.models import Device, Sensor, SensorChannel
-from netmon.models.infra import InfraInstance, InfraInstanceSet
+from netmon.models.infra import InfraInstance, InfraInstanceSet, TemplateBinding
 from netmon.services.serialize import iso
 from netmon.templates import registry
 
@@ -76,6 +87,20 @@ I = InfraInstance  # noqa: E741 - the table alias of every query here
 ST = InfraInstanceSet
 D = Device
 S = Sensor
+
+
+@dataclass(frozen=True)
+class Reader:
+    """Who reads the page, for what the page may reach beyond its own bindings (`backed_by`
+    candidates): `groups` = the device groups the principal sees (None = every group; a
+    signed-in user today, a kiosk without a scope group), `enabled` = whether a feature is ON."""
+
+    groups: frozenset[int] | None
+    enabled: Callable[[str], bool]
+
+    @staticmethod
+    def of(groups: Collection[int] | None, enabled: Callable[[str], bool]) -> Reader:
+        return Reader(None if groups is None else frozenset(int(g) for g in groups), enabled)
 
 
 class ViewRequestError(ValueError):
@@ -187,14 +212,17 @@ class _Sort:
     channel: str | None = None  # channel.<k>: the joined channel key
 
 
+JOINED_PREFIXES = ("lookup.", "backed_by.")  # joined per page, after the sort
+
+
 def sortable_fields(view: Mapping[str, Any]) -> list[str]:
     """The fields a request may sort by: the view's own columns and default sort fields, except
-    lookup columns (joined per page, after the sort)."""
+    lookup and backed_by columns (joined per page, after the sort)."""
     seen: list[str] = []
     for f in [c["field"] for c in view.get("columns") or []] + [
         s["field"] for s in view.get("default_sort") or []
     ]:
-        if not f.startswith("lookup.") and f not in seen:
+        if not f.startswith(JOINED_PREFIXES) and f not in seen:
             seen.append(f)
     return seen
 
@@ -208,7 +236,11 @@ def _sort_of(view: Mapping[str, Any], req: PageRequest, hidden: set[str]) -> _So
         fld, direction = req.sort, req.dir or "asc"
     else:
         default = next(
-            (s for s in view.get("default_sort") or [] if not s["field"].startswith("lookup.")),
+            (
+                s
+                for s in view.get("default_sort") or []
+                if not s["field"].startswith(JOINED_PREFIXES)
+            ),
             None,
         )
         fld = default["field"] if default else "label"
@@ -341,9 +373,11 @@ async def evaluate(
     req: PageRequest,
     max_rows: int,
     hide_addresses: bool = False,
+    reader: Reader | None = None,
 ) -> Page:
-    """One page of `view` over the instances of `binding_ids` (callers check visibility).
-    Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`."""
+    """One page of `view` over the instances of `binding_ids` (callers check visibility of
+    those; `reader` bounds what `backed_by` may reach — a view with `backed_by` columns needs
+    it). Raises ViewRequestError for an unusable `sort`, `dir` or `cursor`."""
     if view.get("objects"):  # [infra-S1] an object view: the inventory objects' row source
         from netmon.infra.views import objects
 
@@ -441,6 +475,8 @@ async def evaluate(
             chans[(r.sensor_id, r.key)] = r.last_value
             chan_status[(r.sensor_id, r.key)] = r.status
     lookups = await _lookup(session, view, rows, cols)
+    backing = await _backed_by(session, view, rows, cols, reader)
+    with_backing = view.get("backed_by") is not None
 
     lookup_key = (view.get("lookup") or {}).get("key")
     out_rows = []
@@ -476,21 +512,25 @@ async def evaluate(
             elif f.startswith("lookup.attr."):
                 o_attrs = (other["attributes"] or {}) if other else {}
                 cells[f] = o_attrs.get(f[len("lookup.attr.") :])
+            elif f.startswith("backed_by."):
+                cells[f] = _backing_cell(backing.get(r.id), f)
             else:
                 cells[f] = None
-        out_rows.append(
-            {
-                "instance_id": r.id,
-                "device_id": r.device_id,
-                "cells": cells,
-                "status": r.status if r.sensor_id is not None else None,
-                "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
-                "cell_status": cell_status,
-                # QA (e), additive: false = the instance no longer exists in the monitored
-                # system (kept by its missing policy), so a row without a sensor can say so
-                "present": bool(r.present),
-            }
-        )
+        row_out: dict[str, Any] = {
+            "instance_id": r.id,
+            "device_id": r.device_id,
+            "cells": cells,
+            "status": r.status if r.sensor_id is not None else None,
+            "since": iso(r.last_status_change_at) if r.sensor_id is not None else None,
+            "cell_status": cell_status,
+            # QA (e), additive: false = the instance no longer exists in the monitored
+            # system (kept by its missing policy), so a row without a sensor can say so
+            "present": bool(r.present),
+        }
+        if with_backing:  # S2-15, additive: only on views with backed_by
+            hit = backing.get(r.id)
+            row_out["backed_by_ambiguous"] = bool(hit is not None and hit.ambiguous)
+        out_rows.append(row_out)
     nxt = prv = None
     if rows:
         first, last = rows[0], rows[-1]
@@ -533,6 +573,196 @@ async def _lookup(
     out: dict[tuple[int, str | None], dict[str, Any]] = {}
     for r in res:
         out.setdefault((r.binding_id, r.jv), {"label": r.label, "attributes": r.attributes})
+    return out
+
+
+# ---------------------------------------------------------------- backed_by (S2-15)
+@dataclass(frozen=True)
+class _Backing:
+    """The chosen target row of one source row (architecture § IT.7.12a)."""
+
+    label: str | None
+    device: str | None
+    status: str | None
+    attributes: Mapping[str, Any]
+    ambiguous: bool
+
+
+def _backing_cell(hit: _Backing | None, f: str) -> Any:
+    if hit is None:
+        return None
+    if f == "backed_by.label":
+        return hit.label
+    if f == "backed_by.device":
+        return hit.device  # the device name, never its host (as the `device` column)
+    if f == "backed_by.status":
+        return hit.status
+    if f.startswith("backed_by.attr."):
+        return hit.attributes.get(f[len("backed_by.attr.") :])
+    return None
+
+
+def _target_feature(template: str) -> str | None:
+    """The target template's `requires.feature` from the registry; None = no such template."""
+    t = registry.current().service_by_id.get(template)
+    return None if t is None else _feature_of(t)
+
+
+def _target(template: str, set_key: str, groups: frozenset[int] | None, *columns: Any) -> Any:
+    """Rows of `set_key` of `template`'s bindings whose device the reader sees, with the device
+    name and the instance sensor's status (one statement, visibility joined in)."""
+    stmt = (
+        select(*columns)
+        .select_from(I)
+        .join(ST, ST.id == I.set_id)
+        .join(TemplateBinding, TemplateBinding.id == ST.binding_id)
+        .join(D, D.id == ST.device_id)
+        .outerjoin(S, S.id == I.sensor_id)
+        .where(TemplateBinding.template_id == template, ST.set_key == set_key)
+    )
+    if groups is not None:
+        stmt = stmt.where(_in(D.group_id, sorted(groups), Integer))
+    return stmt
+
+
+_TARGET_COLS = (
+    I.id,
+    I.label,
+    I.attributes,
+    I.sensor_id,
+    S.status,
+    ST.binding_id,
+    D.name.label("device_name"),
+)
+
+
+def _hit(r: Any, ambiguous: bool) -> _Backing:
+    return _Backing(
+        r.label,
+        r.device_name,
+        r.status if r.sensor_id is not None else None,
+        r.attributes or {},
+        ambiguous,
+    )
+
+
+async def _backed_by(
+    session: Any,
+    view: Mapping[str, Any],
+    rows: Sequence[Any],
+    cols: list[dict[str, Any]],
+    reader: Reader | None,
+) -> dict[int, _Backing]:
+    """Source instance id -> its target row, for this page; only when the page shows a
+    `backed_by.*` column (2 statements for `nfs`, 1 for `vmfs_naa`, never per row)."""
+    from netmon.infra.views import backed_by as bb
+
+    spec = view.get("backed_by")
+    if not spec or not rows or not any(c["field"].startswith("backed_by.") for c in cols):
+        return {}
+    if reader is None:  # never evaluated without the principal's visibility
+        raise TypeError("a view with backed_by columns needs the reader's visibility")
+    template, match = str(spec.get("template") or ""), spec.get("match")
+    feature = _target_feature(template)
+    if feature is None or (feature and not reader.enabled(feature)):
+        return {}  # target unknown or its feature OFF: null cells
+    if reader.groups is not None and not reader.groups:
+        return {}  # sees no group: no candidate
+    if match == "nfs":
+        return await _nfs(session, template, rows, reader.groups)
+    if match == "vmfs_naa":
+        out: dict[int, _Backing] = {}
+        wanted = {r.id: bb.naa_serials((r.attributes or {}).get("naa")) for r in rows}
+        serials = sorted({x for v in wanted.values() for x in v})
+        if not serials:
+            return {}
+        serial = I.attributes.op("->>")("serial")
+        res = await session.execute(
+            _target(template, "luns", reader.groups, *_TARGET_COLS, serial.label("serial"))
+            .where(_in(serial, serials, Text))
+            .order_by(I.id)
+        )
+        by_id: dict[int, Any] = {}
+        by_serial: dict[str, list[int]] = {}
+        for t in res:
+            by_id[t.id] = t
+            by_serial.setdefault(t.serial, []).append(t.id)
+        for r in rows:
+            pick = bb.pick_vmfs((r.attributes or {}).get("naa"), by_serial)
+            if pick.instance_id is not None:
+                out[r.id] = _hit(by_id[pick.instance_id], pick.ambiguous)
+        return out
+    return {}  # a matcher this engine does not know (a newer snapshot): null cells
+
+
+async def _nfs(
+    session: Any, template: str, rows: Sequence[Any], groups: frozenset[int] | None
+) -> dict[int, _Backing]:
+    from netmon.infra.views import backed_by as bb
+
+    hosts: dict[int, str] = {}
+    for r in rows:
+        a = bb.normalise_address((r.attributes or {}).get("nas_host"))
+        if a is not None and bb.path_prefixes((r.attributes or {}).get("nas_path")):
+            hosts[r.id] = a
+    if not hosts:
+        return {}
+    # stored LIF addresses are compared lower-cased; IPv6 also in its exploded spelling
+    spellings: set[str] = set()
+    for a in hosts.values():
+        spellings.add(a)
+        if ":" in a:
+            spellings.add(ipaddress.ip_address(a).exploded)
+    address = func.lower(I.attributes.op("->>")("address"))
+    lif_svm = I.attributes.op("->>")("svm")
+    # 1. the LIFs of the page's hosts -> (binding, svm) per normalised address
+    by_host: dict[str, set[tuple[int, str]]] = {}
+    res = await session.execute(
+        _target(
+            template, "lifs", groups, ST.binding_id, address.label("a"), lif_svm.label("svm")
+        ).where(_in(address, sorted(spellings), Text), lif_svm.isnot(None))
+    )
+    for t in res:
+        a = bb.normalise_address(t.a)
+        if a is not None:
+            by_host.setdefault(a, set()).add((int(t.binding_id), str(t.svm)))
+    pairs = {p for a in hosts.values() for p in by_host.get(a, ())}
+    if not pairs:
+        return {}
+    # 2. the volumes of the found bindings and SVMs whose junction path is a segment prefix
+    prefixes: set[str] = set()
+    for r in rows:
+        if r.id in hosts and by_host.get(hosts[r.id]):
+            for p in bb.path_prefixes((r.attributes or {}).get("nas_path")):
+                prefixes.add(p)
+                if p != "/":
+                    prefixes.add(p + "/")  # a stored trailing `/` is ignored as well
+    vol_svm = I.attributes.op("->>")("svm")
+    junction = I.attributes.op("->>")("junction_path")
+    res = await session.execute(
+        _target(template, "volumes", groups, *_TARGET_COLS, vol_svm.label("svm"))
+        .add_columns(junction.label("jp"))
+        .where(
+            _in(ST.binding_id, sorted({b for b, _ in pairs}), Integer),
+            _in(vol_svm, sorted({v for _, v in pairs}), Text),
+            _in(junction, sorted(prefixes), Text),
+        )
+        .order_by(I.id)
+    )
+    vols: dict[tuple[int, str], list[Any]] = {}
+    by_id: dict[int, Any] = {}
+    for t in res:
+        by_id[t.id] = t
+        vols.setdefault((int(t.binding_id), str(t.svm)), []).append(t)
+    out: dict[int, _Backing] = {}
+    for r in rows:
+        a = hosts.get(r.id)
+        if a is None:
+            continue
+        cands = [(t.id, t.jp) for p in sorted(by_host.get(a, ())) for t in vols.get(p, [])]
+        iid, ambiguous = bb.best_junction((r.attributes or {}).get("nas_path"), cands)
+        if iid is not None:
+            out[r.id] = _hit(by_id[iid], ambiguous)
     return out
 
 

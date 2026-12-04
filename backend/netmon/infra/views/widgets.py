@@ -230,6 +230,7 @@ async def evaluate_view(
         view = spec[0]
         max_rows = await svc.setting(session, VIEW_SETTING)
         hide = ctx.principal.address("x") is None
+        reader = engine.Reader.of(ctx.allowed_groups, ctx.rt.features.enabled)  # S2-15
         try:
             page = await engine.evaluate(
                 session,
@@ -238,6 +239,7 @@ async def evaluate_view(
                 req=req,
                 max_rows=max_rows,
                 hide_addresses=hide,
+                reader=reader,
             )
         except engine.ViewRequestError:  # a stale page request: the first page, own sort
             page = await engine.evaluate(
@@ -247,6 +249,7 @@ async def evaluate_view(
                 req=engine.PageRequest(limit=req.limit),
                 max_rows=max_rows,
                 hide_addresses=hide,
+                reader=reader,
             )
     return page, view, bids, single
 

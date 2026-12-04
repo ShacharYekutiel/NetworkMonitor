@@ -40,12 +40,24 @@ def _request(
 
 
 async def _evaluate(
-    session: Any, view: dict[str, Any], binding_ids: list[int], req: engine.PageRequest
+    rt: Any,
+    session: Any,
+    view: dict[str, Any],
+    binding_ids: list[int],
+    req: engine.PageRequest,
 ) -> dict[str, Any]:
     max_rows = await svc.setting(session, SETTING)
+    # S2-15: a signed-in user sees every device (as above), so `backed_by` candidates are all
+    # groups' bindings; the dashboard widgets pass the viewer's scope instead
+    reader = engine.Reader.of(None, rt.features.enabled)
     try:
         page = await engine.evaluate(
-            session, view=view, binding_ids=binding_ids, req=req, max_rows=max_rows
+            session,
+            view=view,
+            binding_ids=binding_ids,
+            req=req,
+            max_rows=max_rows,
+            reader=reader,
         )
     except engine.ViewRequestError as exc:
         raise validation_error(["query", exc.field], exc.message) from None
@@ -83,7 +95,7 @@ async def binding_view(
         raise _view_not_found()
     # scope "service" (a service device and its `member_of` members) needs the relations of
     # S1; until then a service device has no members and both scopes are the binding itself
-    page = await _evaluate(session, view, [b.id], _request(cursor, limit, sort, direction, q))
+    page = await _evaluate(rt, session, view, [b.id], _request(cursor, limit, sort, direction, q))
     return {
         "binding_id": b.id,
         "template": b.template_id,
@@ -121,7 +133,9 @@ async def aggregated_view(
     definition, feature = spec
     if feature:
         svc.require_feature(rt, feature)
-    page = await _evaluate(session, definition, ids, _request(cursor, limit, sort, direction, q))
+    page = await _evaluate(
+        rt, session, definition, ids, _request(cursor, limit, sort, direction, q)
+    )
     return {
         "binding_id": None,
         "template": template,
