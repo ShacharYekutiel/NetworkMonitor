@@ -1,0 +1,271 @@
+# [infra-S8] Custom script sensor — task breakdown
+
+Architect, 2026-12-04. Unlike S7, the contract is **not** written yet: it is task **S8-AR0** (architecture § IT.13,
+data-model / api § [infra-S8]). This plan fixes the shape the contract must have; the tasks marked "start now" do not
+need it. The lead confirms the plan; a correction goes into the contract first.
+
+Design basis:
+- infra-monitoring.md:
+  - **§ 4.11** (variants L / R, trust boundary, contract, limits, sandbox, integrity, controls);
+  - **D11 (Q11)**, the binding decision of 2026-12-02 (below, not widened by anything in this plan);
+  - § 8.8 row "Custom script sensors" (OFF; a changed file stops until re-approved), § 9.1 row
+    `feature_custom_scripts_enabled` (OFF = script sensors `unknown` "feature off"; files and approvals kept);
+  - roadmap S8 row (depends on F0; tests: Nagios / JSON parsing, limits, masking, runner isolation; stop: the owner's
+    engineer tries his scripts).
+- The network lead's NL conditions (table below): NL-1…NL-3 carried over from S5–S7 and adapted; **NL-4 cannot be
+  carried over** (see "The one exception") and is replaced; **NL-S** is new and needs the lead's approval.
+- The existing code: sensor types and the poller's unscheduled list (`poller/sensor_types.py`, `poller/scheduler.py`),
+  the binding-only guards in `api/sensors.py`, the infra writer (`infra/collector/writer.py`), features
+  (`services/features.py`: `FEATURES`, `INFRA_FEATURES`, `NON_AREA_FEATURES`, `FEATURE_REQUIRES`), audit
+  (`services/audit.py`, a no-op while the `audit` feature is OFF), sealing (`infra/credentials.py`), and the three
+  installers in `deploy/`.
+
+Owner items **41–55** (proposed with this plan; the lead adds them to `docs/dev/infra-pending-owner.md`). Build behind
+their provisional defaults: settings, a code constant or a deployment default, all reversible without a migration.
+
+Roles: **B1**, **B2**, **FE**, **QA**, **DevOps**, **AR**. Sizes S / M / L.
+
+## D11 — the approved form (binding; nothing below widens it)
+
+| D11 says | How S8 holds it |
+|---|---|
+| files placed by an **OS administrator** in a directory the application **cannot write** | the directory path is **not** a web setting (only an environment variable of the runner, set by the installer); the app has no write path to it (Docker: not mounted in the app container; native: root / Administrators-owned); the runner's self-test refuses to serve when the directory is writable by the app's identity or by the runner itself |
+| run **locally** under a **separate runner identity** | a separate process `netmon script-runner` with its own identity (Docker sidecar UID 10002; systemd `DynamicUser=`; Windows virtual account `NT SERVICE\NetMonScriptRunner`), no access to the data directory, `secret.key` or the database; the app checks the runner's identity over the socket and refuses a runner that is itself or can read the data directory |
+| **OFF** by default | feature `custom_scripts` OFF, also after an upgrade; the runner is installed but not started on all three platforms (owner item 41) |
+| **admin only** | every endpoint `Admin` (system administrator); scoped administrators (later) cannot create or approve |
+| **audited** (file name, hash, parameters; never secret values) | audit actions below; enabling needs the `audit` feature ON (owner item 42), because `audit.record` is a no-op while it is OFF |
+| **Nagios-plugin-compatible** contract (JSON also accepted, § 4.11 (3)) | `infra/scripts/contract.py` (S8-01) |
+| a **changed file stops** until re-approved | the runner hashes the file immediately before each run and refuses a hash other than the approved one; no off switch in S8 (owner item 43) |
+| a **"custom script" badge** everywhere | sensor JSON field `custom_script`, one shared badge component, report / export column, notification marker (owner item 50) |
+| **not allowed:** scripts pasted in the web UI; scripts run on targets | no endpoint accepts script text; no upload; the runner executes only files listed from its own directory; no remote execution path exists (no SSH / WinRM / PSRP in `infra/scripts/`, static test) |
+
+## The one exception to "never changes monitored systems"
+
+Every native sensor and template query is read-only **by construction** (§ 4.4). A script is code: NetworkMonitor runs
+it but **cannot know what it does**. S8 is therefore **the one place where "NetworkMonitor never changes the
+configuration of monitored systems" cannot be guaranteed** (§ 4.11 (4)). The product's promise for S8, shown in the
+approve dialog, the setup guide and the stop round: *"NetworkMonitor never sends a write by itself; custom scripts are
+code that your OS administrator installed, run under his responsibility, and every script sensor is marked as such."*
+Likewise the egress filter cannot confine what a script connects to (it checks the `{host}` placeholder only, NL-2).
+
+## What S8 is (summary; normative text = architecture § IT.13, written in S8-AR0)
+
+### Feature toggle
+
+| Toggle | Default | What it gates | Requires |
+|---|---|---|---|
+| `custom_scripts` (new; `INFRA_FEATURES`, `NON_AREA_FEATURES`) | OFF | the runner client, scans, script sensors, the Custom scripts page | `audit` (`FEATURE_REQUIRES`, owner item 42) |
+
+OFF = exactly today: no socket opened, no scan, `custom_script` absent from `GET /api/sensor-types`, existing script
+sensors `unknown` "feature off", files / approvals / sensors / sealed secrets kept.
+
+### Pieces
+
+| Piece | Where | What |
+|---|---|---|
+| **Runner** | `backend/netmon/scriptrunner/` (stdlib only; **must not import** `netmon.db`, `netmon.models`, `netmon.secrets`, `netmon.infra.credentials`, `sqlalchemy`, `asyncpg`; AST test) | local socket server (Unix socket / named pipe), peer check, directory listing with SHA-256, hash-then-run, executors (POSIX / Windows), limits, secret masking, self-test |
+| **App side** | `backend/netmon/infra/scripts/` | runner client, scan loop and approvals, contract parser, scheduler and runtime, secret resolution, result writer hook, API |
+| **Sensor type** | `custom_script` (new, **not** binding-only, unscheduled by the poller, created only through `/api/custom-scripts/sensors`) | config `{script_id, args[], profile_id, timeout_s, on_timeout, format}`; channels created from the script's performance data |
+
+### Runner protocol (sketch; normative in S8-AR0)
+
+Length-prefixed JSON frames over the local socket; one request per connection.
+- `hello` → `{protocol, version, platform, identity {uid | sid, name}, scripts_dir_ok, data_dir_readable,
+  dir_writable_by_app, dir_writable_by_runner}`. The app passes its own data-directory path and identity; the runner
+  probes and reports. **Isolated** = identity ≠ app's, data directory not readable, directory not writable by either.
+- `list` → `[{path, sha256, size, mtime, executable, owner_ok, kind}]`, capped by `custom_scripts_max_files` with a
+  `more` count (never silently cut).
+- `run` `{path, sha256, argv[], env{}, stdin | null, limits{timeout_s, stdout_max, stderr_max, cpu_s, memory_mb,
+  max_processes}, mask[]}` → `{exit_code, signal, timed_out, killed_reason, duration_ms, stdout, stdout_truncated,
+  stderr, stderr_truncated}`; outputs already masked. `sha256` ≠ current → `{refused: "script_changed"}`, nothing run.
+- The runner logs file path, hash prefix, duration, exit code — never argv values, env, stdin or output.
+
+### Execution (§ 4.11 (3), unchanged)
+No shell: `execve` / `CreateProcess` with an argument list. Linux: the file runs by its own `#!` line. Windows: by
+extension — `.exe` direct, `.py` through the bundled Python; `.ps1` only per owner item 45 (provisional: not run);
+**`.bat` / `.cmd` never** (cmd.exe re-parses arguments: argument injection; not an owner choice). Environment cleared
+except `PATH`, `LANG`, `TZ` (Windows also `SystemRoot`, `TEMP`) and declared secret variables; fresh temporary working
+directory removed after the run; process group / Job Object killed on timeout (TERM, 2 s grace, KILL).
+
+### Arguments and secrets
+- Arguments: ordered list of `{type: text | number | placeholder | secret, value, pass: argv | env | stdin, name}`.
+  Placeholders `{host}`, `{device_name}`, `{device_id}`, `{sensor_id}` (substituted by the app; argv elements, never a
+  shell string).
+- **Secret** values: `type: secret` arguments typed on the sensor (sealed per sensor) and fields of a connection
+  profile **granted** to custom scripts on the Custom scripts page (infra table, owner item 44). Passed as
+  `NETMON_SECRET_<NAME>` environment variables or one JSON object on stdin, **never argv** (`422 secret_in_argv`).
+  Masked in every output (exact value, URL-encoded, JSON-escaped, base64 of the value and of `user:password`) by the
+  runner and again by the app before storing. Never in API responses (`{"set": true}`), logs, events, audit, WS
+  frames, exports, reports, capture, test output.
+- The approval records the script's secret mode (`none` / `env` / `stdin`); a sensor cannot hand secrets to a script
+  approved with `none` (`422 script_takes_no_secrets`).
+
+### Results
+Nagios (exit 0 / 1 / 2 / 3, first line = message, perf data after `|` on the first and following lines, long text
+kept for admins only, owner item 49) or JSON (§ 4.11 (3)); `format: auto | nagios | json`. Status = worst of the
+script's status and the channel thresholds set in NetworkMonitor; script `warn` / `crit` become default thresholds only
+for simple ranges (`N`, `N:`, `~:N`); other ranges are shown as text. Timeout, crash, exit > 3, signal, unparseable →
+per owner item 48 (provisional `unknown`, per-sensor option `down`), message naming the cause and the setting.
+New perf labels create channels (key sanitised, `custom_scripts_max_channels` cap; labels over the cap → status note
+"N values not stored: channel limit (custom_scripts_max_channels)", never silent).
+
+### Settings (each with a reason; data-model § [infra-S8] Settings keys)
+
+| Key | Default (range) | Reason |
+|---|---|---|
+| `custom_scripts_timeout_s` | 30 (1–`timeout_max`) | default run time; a hung script holds a runner slot |
+| `custom_scripts_timeout_max_s` | 120 (1–3 600) | highest per-sensor timeout an admin may set |
+| `custom_scripts_concurrency` | 4 (1–64) | runs at the same time; each is a process on the monitoring server |
+| `custom_scripts_min_interval_s` | 60 (10–86 400) | interval floor; a sensor below it runs at the floor with a visible note |
+| `custom_scripts_stdout_max_bytes` | 65 536 (1 024–4 194 304) | stored / parsed output; more is cut with a status note |
+| `custom_scripts_stderr_max_bytes` | 8 192 (0–1 048 576) | kept in the debug log only, masked |
+| `custom_scripts_cpu_seconds` | 60 (1–3 600) | CPU time per run (`RLIMIT_CPU` / Job Object) |
+| `custom_scripts_memory_mb` | 512 (32–16 384) | memory per run (`RLIMIT_AS` / Job Object) |
+| `custom_scripts_max_processes` | 32 (1–1 024) | processes per run (fork bombs; `RLIMIT_NPROC` is per user, see S8-D1) |
+| `custom_scripts_max_channels` | 50 (1–500) | channels created from perf data per sensor |
+| `custom_scripts_scan_interval_s` | 300 (30–86 400) | how soon a changed / missing file shows before its next run |
+| `custom_scripts_max_files` | 1 000 (1–100 000) | files listed; more → "N more not listed" |
+| `custom_scripts_max_file_mb` | 64 (1–4 096) | largest file hashed; larger → `too_large`, not runnable |
+| Protection `custom_scripts_check_host_egress` | **true** | a run whose `{host}` is blocked by the egress filter does not start |
+| Protection `custom_scripts_require_admin_owned` | **true** | file and its directories owned by root / Administrators and not writable by others |
+| Protection `custom_scripts_follow_symlinks` | **false** | a link is not followed (owner item 53) |
+
+Cross-key: `timeout_s ≤ timeout_max_s` (`422 settings_conflict`). Saturation: a run waiting longer than its interval is
+**skipped and counted** ("3 runs skipped: concurrency limit (custom_scripts_concurrency)") on the sensor and the runner
+card. **Not switchable in S8** (D11, owner item 43): the changed-file stop and the runner isolation check.
+
+### Data model (`0039_infra_custom_scripts`, provisional)
+`custom_script_files` (path unique, approved SHA-256 / size / by / at, secret mode, note, state `unapproved |
+approved | changed | missing | revoked | too_large`, last seen hash / time), `custom_script_sensor_secrets` (sensor FK
+cascade, name, sealed value), `custom_script_profile_grants` (profile FK cascade, granted by / at);
+`sensors_type_check` rewritten with the **full** list + `custom_script`. No event kind (status changes are sensor
+events; file state changes are audited with actor `system` and broadcast as `config.changed`).
+
+### Audit actions (all with `audit` ON, owner item 42)
+`custom_scripts.feature` (toggle, via the existing feature audit), `.file_approve` / `.file_revoke` (path, SHA-256,
+size, secret mode), `.file_state` (actor `system`: changed / missing / back), `.sensor_create` / `_update` / `_delete`
+(file, hash, argument list with secret values replaced by `***`, profile name), `.grant` / `.ungrant` (profile name),
+`.test_run` (file, hash, outcome), `.settings`.
+
+## Network-lead conditions (NL-1…NL-3 carried over and adapted; NL-4 replaced; NL-S new — **lead's approval needed**)
+
+| # | Condition for S8 | Task(s) | Test |
+|---|---|---|---|
+| NL-1 | **Stored-secret gate.** A stored secret (sensor secret, granted profile) is resolved only for a **saved** script sensor whose file approval allows secrets and whose profile is granted; a test run of an unsaved sensor takes typed secrets only (stored → `422 secret_required`); revoking a grant stops the hand-over at the next run (sensor `unknown` "profile no longer granted"). The runner receives secrets only inside one `run` frame, holds them only for that run, never writes them. | S8-08, S8-09 | `tests/test_infra_scripts_secret_gate.py`: unsaved test with a stored profile → 422; ungranted / revoked grant → no secret sent (fake-runner log); `none` approval → 422 |
+| NL-2 | **Egress.** With `{host}` in the arguments the device's host is resolved and egress-checked like a native sensor before every run (protection ON); blocked → `unknown` "blocked by the egress filter", no run. **Stated plainly:** the script's own traffic is not filtered by NetworkMonitor (§ 4.11); in Docker the runner's network is the operator's choice (owner item 47). | S8-08, S8-AR | `tests/test_infra_scripts_egress.py`: blocked host → fake runner never called; protection OFF → runs |
+| NL-3 | **No secrets, no command text in outputs.** Secrets never in argv (`422 secret_in_argv`, also for profile fields); masking in the runner and again in the app; logs / events / audit / WS / exports / reports / capture name runs by sensor id, file path and hash prefix; argv appears only in the audit and the sensor's admin view (it holds no secret by construction). | S8-03, S8-08, S8-09, S8-Q5 | `tests/test_infra_scripts_no_leak.py`: marker secret echoed by a fixture script as-is, base64, URL-encoded; grep every output listed; `ps` / process list during a run shows no marker (POSIX test reads `/proc/<pid>/cmdline`) |
+| NL-4′ | **No write path from NetworkMonitor itself** (replaces "read-only by construction", which cannot hold for a script). The app never writes the scripts directory (Docker: not mounted in the app container; static test: no `open(…, "w")` / `Path.write_*` / upload route under `infra/scripts/` or `scriptrunner/`); no endpoint accepts script text; no remote-execution import (`paramiko`, `pypsrp`, WinRM client) under `infra/scripts/` or `scriptrunner/`; the badge on every script sensor. | S8-02, S8-05, S8-09 | `tests/test_infra_scripts_static.py` (AST): the import and write rules; API test: no route takes a body field named like script content |
+| NL-S | **Runner isolation (new).** Separate identity on every platform; the runner cannot read the data directory, `secret.key`, `db_password`, the DB socket; the app refuses a runner whose `hello` reports the app's own identity, a readable data directory or a writable scripts directory (sensors `unknown` "script runner not isolated: <check>"); the runner accepts only the app's identity as a peer (`SO_PEERCRED` / named-pipe DACL + client SID check). | S8-02, S8-06, S8-D2…D5 | `tests/test_infra_scripts_runner_peer.py` (POSIX, two UIDs when root, else skipped with reason); the CI Docker job (S8-D5): runner cannot `open('/data/secret.key')`, `id -u` = 10002, a foreign-UID client refused; Windows: stop round step 3 |
+
+## Backend 1 (runner, contract)
+
+| ID | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|
+| S8-01 | Contract parser (pure): Nagios exit codes, first line, perf data on first and following lines (quoted labels, units `s ms us % B KB MB GB TB c`, `U` = no value), simple ranges → default thresholds, JSON contract, `auto` detection, unparseable (first 200 characters, masked), channel-key sanitising, channel cap with the overflow note | — (**start now**: § 4.11 (3) is enough) | `infra/scripts/contract.py`, `tests/test_infra_scripts_contract.py` | table-driven over the Nagios plugin guidelines' examples and S8-Q0 outputs; every message | M |
+| S8-02 | (**NL-4′, NL-S**) Runner core: protocol frames, socket server (Unix socket with peer check; named pipe with DACL), `hello` self-test, `list` (walk ≤ 4 levels, skip hidden, regular files, owner / mode / ACL check, SHA-256, caps), CLI `netmon script-runner`; import rule test | S8-AR0, S8-D1 | `scriptrunner/{protocol,server,listing,selftest}.py`, `cli.py` (append: subcommand — **shared**), `tests/test_scriptrunner_{protocol,listing,import_rules}.py` | listing of the S8-Q0 tree; symlink / world-writable / too-large states; foreign peer refused | M |
+| S8-03 | (**NL-3**) Executors and limits: POSIX (`fork`/`execve` without shell, `setsid`, rlimits, temp cwd, cleared env, stdin, capped readers, TERM → KILL of the group) and Windows (`CreateProcess` without shell, Job Object: memory, CPU, process count, kill-on-close; extension map; `.bat` / `.cmd` refused); hash-then-run on the opened file (S8-D1 result); masking of the `mask[]` values and their encodings before returning | S8-02 | `scriptrunner/{exec_posix,exec_windows,masking}.py`, `tests/test_scriptrunner_exec.py`, `tests/test_scriptrunner_masking.py` | each S8-Q0 fixture: timeout kills grandchildren, output caps, memory / CPU / process limits, file changed between list and run → `script_changed`, marker masked in every encoding; Windows tests marked `windows` | L |
+
+## Backend 2 (database, app side, API)
+
+| ID | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|
+| S8-M | Migration `0039_infra_custom_scripts` (provisional): the three tables, `sensors_type_check` rewritten with the full list + `custom_script` | S8-AR0 | `migrations/versions/0039_infra_custom_scripts.py`, `models/infra_scripts.py`, `models/__init__.py` (append), `tests/test_infra_migration_scripts.py` | up / down / up in both modes; `test_sensor_types_check.py` green | S |
+| S8-05 | (**NL-4′**) Registration, **OFF is today**: feature `custom_scripts` (+ `FEATURE_REQUIRES` → `audit`), settings keys + reasons + cross-key rule, sensor type `custom_script` (unscheduled; `POST /api/sensors`, `/test` and `PATCH` of `config` / `type` → `422 custom_script_sensor_type`; listed in `GET /api/sensor-types` only while ON), serializer field `custom_script: {script_id, path, state}` | S8-M | `services/features.py`, `poller/sensor_types.py`, `poller/scheduler.py`, `api/sensors.py`, `services/serialize.py` (all **shared**, append / guard only), `services/settings.py` + `schemas/infra_settings.py` (append), `tests/test_infra_scripts_registration.py`, `test_infra_off.py` (keys) | toggle OFF → sensor-types list, serializer output and scheduler set identical to today; `tests/test_infra_features.py` count | M |
+| S8-06 | (**NL-S**) Runner client: connect, `hello` cached with the isolation verdict, `list`, `run`; runner card state (`not_installed`, `not_reachable`, `not_isolated: <check>`, `ok`) | S8-02 (protocol), S8-Q1 | `infra/scripts/client.py`, `tests/test_infra_scripts_client.py` | against the fake runner: each verdict; timeouts; a runner reporting the app's identity is refused | S |
+| S8-07 | Approvals: scan loop (`scan_interval_s`, only while ON), file states, approve (the hash the admin saw must equal the current one → else `409 script_hash_mismatch`), revoke, state-change audit with actor `system` + `config.changed` | S8-M, S8-06 | `infra/scripts/approvals.py`, `tests/test_infra_scripts_approvals.py` | changed / missing / back / too-large transitions, one audit row each; approve race → 409 | M |
+| S8-08 | (**NL-1, NL-2, NL-3**) Runtime: scheduler (due sensors, interval floor with note, `concurrency` semaphore, one run per sensor, skip counter), placeholders, `{host}` egress check, secret resolution under the gate, run → contract → channel upsert → `apply_script_result` in the infra writer (statuses incl. `unknown`, dependencies, maintenance, alert engine — the same entry as binding sensors); every failure mode with a message naming its setting; feature OFF → `unknown` "feature off" | S8-01, S8-06, S8-07 | `infra/scripts/{runtime,secrets}.py`, `infra/collector/writer.py` (new function only), `tests/test_infra_scripts_runtime.py`, `tests/test_infra_scripts_secret_gate.py`, `tests/test_infra_scripts_egress.py` | fake runner: 10 sensors / concurrency 2 → skips counted; changed file → `unknown` "script changed — approve again"; runner down → `unknown` "script runner not reachable" | L |
+| S8-09 | (**NL-1, NL-3, NL-4′**) API (`/api/custom-scripts/…`): runner, files, approve / revoke, profile grants, sensors CRUD, test run (typed secrets only), run now, last run (admin; masked output; stderr never), all errors of api § [infra-S8]; audit rows; no-leak and static test wiring | S8-07, S8-08 | `api/custom_scripts.py`, `schemas/custom_scripts.py`, router (append — **shared**), `tests/test_infra_scripts_api.py`, `tests/test_infra_scripts_no_leak.py`, `tests/test_infra_scripts_static.py` | every error code; non-admin → 403; NL-3 test green | M |
+
+## DevOps
+
+| ID | Task | Files | Done | Size |
+|---|---|---|---|---|
+| S8-D1 | Spikes (no new dependency), results into architecture § IT.13 as a short note: (1) hash-then-run without a window: hash the opened fd, then `execve("/proc/self/fd/N")` vs re-open (shebang scripts need the fd open across exec); (2) `SO_PEERCRED` between two containers sharing a socket volume; (3) `RLIMIT_AS` with Python / Go / Java plugins (does 512 MiB break them?); (4) process-count limit per run (`RLIMIT_NPROC` is per UID: fine for a dedicated UID, else cgroup `pids`); (5) NSSM with a virtual account (`ObjectName NT SERVICE\…`, empty password) or `sc.exe config obj=`; (6) Job Object limits through `ctypes` | `backend/tests/test_scriptrunner_spikes.py` (marked, skipped where not applicable) | each question answered with the version tested | M |
+| S8-D2 | Docker: service `script-runner` in `deploy/docker-compose.yml` under compose profile `scripts` (owner item 41): same image, `netmon script-runner`, `user: 10002:10002`, x-hardening, no `netmon-data` volume, scripts bind mount **read-only** from `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}`, socket volume `netmon-runner` (also mounted in `netmon`), `mem_limit`, `pids_limit`, ping sysctl, no `cap_add`; `deploy/README.md` section; production stack untouched (owner item 55) | `deploy/docker-compose.yml`, `deploy/README.md` (**shared**) | `docker compose --profile scripts config -q`; the S8-D5 job | M |
+| S8-D3 | Native Linux: `deploy/linux/netmon-script-runner.{service,socket}` (`DynamicUser=yes`, `ProtectSystem=strict`, `ReadOnlyPaths=/etc/netmon/scripts`, `InaccessiblePaths=/var/lib/netmon`, `PrivateTmp`, `NoNewPrivileges`, no capabilities, `MemoryMax`, `TasksMax`; socket `SocketGroup=netmon`, `SocketMode=0660`); `install.sh` creates `/etc/netmon/scripts` (root:root 0755) and installs the units **disabled**; `uninstall.sh` removes the units, never the scripts directory | `deploy/linux/*` (**shared**) | shellcheck; a systemd-run check in S8-Q2 | M |
+| S8-D4 | Native Windows: `install.ps1` registers `NetMonScriptRunner` (NSSM, virtual account, start **Disabled** — owner item 41), creates `%ProgramFiles%\NetworkMonitor\scripts` (Administrators + SYSTEM full, runner read / execute, no inheritance), verifies the data directory's ACL has no entry for the runner; pipe name and app SID passed as service environment; `uninstall.ps1` removes the service, keeps the scripts directory | `deploy/windows/*` (**shared**) | PSScriptAnalyzer clean; stop round step 2–3 on Windows | M |
+| S8-D5 | CI: job `script-runner-isolation` (ubuntu): build the image, `compose --profile scripts up`, run `scriptrunner` checks inside both containers (runner cannot read `/data`, UID 10002, foreign UID refused, app cannot write the scripts mount) | `.github/workflows/ci.yml` (**shared**: one new job) | green on push | S |
+
+## Frontend
+
+| ID | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|
+| S8-F1 | Custom scripts page (Settings › Custom scripts, admin): runner card (state and each isolation check, how to start it per platform), files list (state, short hash, size, approved by / at, sensors using it), approve dialog (full hash, size, secret mode, note, the "cannot know what a script does" text en + he), revoke, profile grants | S8-AR0, contract-mocked | `components/infra/scripts/{ScriptsPage,RunnerCard,FilesTable,ApproveDialog,GrantsPanel}.tsx` (+ tests), `api/customScripts.ts`, `infra.{en,he}.json` (`infra.s8.*`) | Vitest he / en, phone | M |
+| S8-F2 | Script sensor form: device, approved file, argument editor (type, pass-by; a secret cannot pick argv), granted profile, interval with floor note, timeout ≤ max, on-timeout, format; "Test run" (typed secrets only); last-run panel (exit code, duration, message, masked output for admins, truncation / skip notes) | S8-F1 | `components/infra/scripts/{ScriptSensorForm,ArgsEditor,LastRunPanel}.tsx` (+ tests) | Vitest | M |
+| S8-F3 | **Badge everywhere:** one `CustomScriptBadge`, used in sensor lists, sensor page, device page, search results, alerts list, dashboard widgets, kiosk, report UI; sensor page of a `custom_script` sensor links to the script and its approval | S8-05 | `components/infra/scripts/CustomScriptBadge.tsx`; one-line uses in shared sensor / device / alert / report / kiosk components (**shared**) | Vitest: the badge on each listed view; no badge on other sensors | M |
+| S8-F4 | Settings rows (limits with reasons, the three protections, the toggle with its `audit` dependency text), account preferences (`infra.scripts.view`: files-list filter, last-run panel expanded) through `useAccountPref` | S8-05 | `components/infra/settings/*`, `services/preferences.py` (append family — **shared**, B2 adds it) | Vitest | S |
+
+## QA
+
+| ID | Task | Depends on | Files (owned) | Tests / done | Size |
+|---|---|---|---|---|---|
+| S8-Q0 | Fixture scripts `tests/sim/scripts/` (POSIX `sh` / Python; Windows `.py` + a tiny `.exe` built in CI or skipped): Nagios ok / warn / crit / unknown, perf data variants, multi-line long text, JSON, unparseable, non-UTF-8, 1 MiB output, sleeper, TERM-ignoring child, fork bomb, memory hog, CPU spin, secret echoer (plain, base64, URL-encoded, JSON-escaped), reader of `/data/secret.key`, writer into its cwd and into its own directory, exit 4 and signal | — (**start now**) | `tests/sim/scripts/*` | each fixture documents the expected result | M |
+| S8-Q1 | Fake runner `tests/sim/script_runner.py` speaking the S8-AR0 protocol (scripted answers, request log without secrets except a marker check) for app-side tests before S8-02 / S8-03 land | S8-AR0 | `tests/sim/script_runner.py`, `backend/tests/conftest_scripts.py` | used by S8-06…S8-09 | S |
+| S8-Q2 | (**NL-S**) Isolation tests with DevOps: the Docker job checks (S8-D5); native Linux via `systemd-run -p DynamicUser=yes …` where systemd is available (skipped with reason otherwise); Windows check list for the stop round | S8-D2, S8-D3 | `backend/tests/test_infra_scripts_isolation.py` | green in the CI job; skip reasons printed | M |
+| S8-Q3 | Backend end-to-end (both DB modes) with the **real** runner in-process on POSIX: approve, sensor with `{host}` and an env secret, Nagios and JSON, thresholds, timeout, caps, changed file stops and resumes after re-approval, feature OFF / ON, runner stopped; NL assertions at every step | S8-09, S8-03 | `backend/tests/test_infra_scripts_e2e.py` | green | L |
+| S8-Q4 | OFF is today + E2E **i40–i43** (he / en, 1280 / 390): toggle off (no page, no type, sensors unknown "feature off"); runner card and approve; sensor form and test run; badge on list / device / dashboard / report | S8-F1…F4, S8-Q3 | `tests/e2e/specs/i40…i43`, `test_infra_off.py` (settings keys) | as listed | L |
+| S8-Q5 | (**NL-3**) No-leak sweep across API, logs, events, audit, WS frames, exports, reports, `netmon infra-capture` (script sensors excluded from capture: refusal message), test output | S8-09 | `tests/test_infra_scripts_no_leak.py` (with B2) | marker never found | S |
+| S8-Q6 | Owner test round: complete `docs/dev/infra-s8-stop.md` (AR's draft) against the build | S8-Q3, S8-D2…D4 | `docs/dev/infra-s8-stop.md` | every unverified item has a step | S |
+
+## Architect
+
+| ID | Task |
+|---|---|
+| S8-AR0 | Contract: architecture § IT.13 (runner, protocol, executors, isolation, results, the "one exception" text), data-model § [infra-S8] (tables, sensor config, settings with reasons, audit actions, migration), api § [infra-S8] (endpoints, errors: `custom_script_sensor_type`, `secret_in_argv`, `secret_required`, `script_takes_no_secrets`, `script_not_approved`, `script_hash_mismatch`, `script_runner_unavailable`, `interval_below_floor`, `settings_conflict`). Owner items 41–55 handed to the lead. Stop draft: **done with this plan.** |
+| S8-AR | Setup guide `docs/setup/custom-scripts.md` (+ `.he.md`): where files go per platform and who owns them, starting the runner (Docker profile / `systemctl enable --now netmon-script-runner.socket` / Windows service), the Nagios and JSON contracts with two vendor-neutral examples (owner item 54), secrets by env / stdin, limits, what is not allowed, the honest promise and the egress statement. Reviews; renumber `0039`. |
+
+## Order, parallel start, collisions
+
+**Start now (in parallel with the end of S7):** S8-AR0 (AR), S8-01 (B1: pure parser), S8-Q0 (QA), S8-D1 (DevOps
+spikes). After S8-AR0: S8-M (B2), S8-Q1 (QA), S8-F1 (FE, contract-mocked).
+
+**Sequence per role:**
+- **B1:** S8-01 → S8-02 → S8-03.
+- **B2:** S8-M → S8-05 → S8-06 → S8-07 → S8-08 → S8-09.
+- **FE:** S8-F1 → S8-F2 → S8-F3 → S8-F4.
+- **DevOps:** S8-D1 → S8-D2 → S8-D3 → S8-D4 → S8-D5.
+- **QA:** S8-Q0 → S8-Q1 → S8-Q2 → S8-Q5 → S8-Q3 → S8-Q4 → S8-Q6.
+
+**Critical path:** S8-AR0 → S8-02 → S8-03 → S8-Q3 → S8-Q4 → S8-Q6, with B2's S8-M → S8-05 → … → S8-09 running beside it
+against the fake runner (S8-Q1) and joining at S8-Q3. The stop round also needs S8-D2…D4 (the runner on the owner's
+platform). S8-D1 (1) and (5) are the two answers that can change S8-03 / S8-D4: do them first.
+
+**Risks:**
+1. **Windows isolation** depends on NSSM accepting a virtual account (S8-D1 (5)); fallback `sc.exe config obj=`. The
+   app runs as LocalSystem: the pipe's DACL and the client-SID check carry the peer rule.
+2. **Hash-then-run window:** if S8-D1 (1) shows no fd-based exec for a file type, a residual race remains; it needs
+   write access to the directory, i.e. an OS administrator (the trusted party), and is stated in the guide.
+3. **Masking is best effort** against a script that transforms a secret (reverses, splits it): stated; full output is
+   admin-only (owner item 49).
+4. **Shared-file footprint** (list below) is the largest of any infra slice: the guards are small, but each needs the
+   network lead's approval and collides with network work in `api/sensors.py` / `serialize.py`.
+5. **Zero-configuration tension:** starting the runner is an OS step (owner item 41); the runner card says exactly
+   which command for the detected platform.
+6. **Tools missing in the Docker runner** (the engineer's scripts may need `curl`, `snmpget`, …; owner item 46).
+
+**Ownership:**
+- **B1:** `scriptrunner/*`, `infra/scripts/contract.py`, the `cli.py` subcommand.
+- **B2:** `migrations/versions/0039_*`, `models/infra_scripts.py`, `infra/scripts/{client,approvals,runtime,secrets}.py`,
+  the writer function, `api/custom_scripts.py`, the shared guards of S8-05.
+- **QA:** `tests/sim/scripts/*`, `tests/sim/script_runner.py`, specs i40–i43.
+- **DevOps:** the runner's compose service, systemd units, Windows service, the CI job.
+- **Collisions with S7 still in flight:** `infra/collector/writer.py` (S7 none planned; S8 adds a separate function),
+  `services/settings.py` / `schemas/infra_settings.py` / `infra.{en,he}.json` (append-only), `test_infra_off.py`.
+
+**Shared (non-infra) files S8 touches — each needs the network lead's approval:**
+
+| File | Change |
+|---|---|
+| `backend/netmon/poller/sensor_types.py` | append `custom_script` (type def, `source="script"`, a `SCRIPT_TYPES` tuple) |
+| `backend/netmon/poller/scheduler.py` | `UNSCHEDULED_TYPES` += `SCRIPT_TYPES` |
+| `backend/netmon/api/sensors.py` | create / test / config-change guard (`422 custom_script_sensor_type`); type listed only while ON |
+| `backend/netmon/services/serialize.py` | `custom_script` field on script sensors only (other sensors' objects unchanged) |
+| `backend/netmon/services/features.py` | append `custom_scripts` to `FEATURES`, `INFRA_FEATURES`, `NON_AREA_FEATURES`; `FEATURE_REQUIRES` entry → `audit` (a network feature) |
+| `backend/netmon/services/preferences.py`, `services/settings.py`, router, `models/__init__.py`, `cli.py` | append-only |
+| migration `0039` | rewrites `sensors_type_check` (the § 10.3 merge rule) |
+| notifications / reports / exports / kiosk | the badge marker (owner item 50): one text marker in notification texts, one column in report / CSV exports, the badge in kiosk widgets |
+| shared frontend sensor / device / alert / report / kiosk components | one `CustomScriptBadge` use each |
+| `deploy/docker-compose.yml`, `deploy/README.md`, `deploy/linux/*`, `deploy/windows/*`, `.github/workflows/ci.yml` | runner service / units / service, scripts directory, CI job |
+| `Dockerfile` | only if S8-D1 shows the runner user must exist in the image (`useradd` UID 10002); otherwise untouched |
+
+No new event kind, no connection-profile kind or column (grants are an infra table), no `util.egress` change.
