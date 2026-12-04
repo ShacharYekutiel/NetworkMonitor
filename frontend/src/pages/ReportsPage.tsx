@@ -212,7 +212,7 @@ function ScopeEditor({ form, set }: { form: ReportForm; set: (p: Partial<ReportF
   );
 }
 
-function ReportModal({
+export function ReportModal({
   open,
   report,
   onClose,
@@ -241,17 +241,12 @@ function ReportModal({
   }, [open, report]);
   const set = (p: Partial<ReportForm>) => setForm((f) => ({ ...f, ...p }));
   const errs = reportFormErrors(form);
+  // [race] Save and Preview pass their request: the form is filled in an effect when the dialog
+  // opens, and a mutation gets its new function only after that commit's effects.
+  const input = () => ({ ...reportFormToInput(form), ...(aiOn ? { ai_summary: aiSummary } : {}) });
   const m = useMutation({
-    mutationFn: () =>
-      report
-        ? endpoints3.updateReport(report.id, {
-            ...reportFormToInput(form),
-            ...(aiOn ? { ai_summary: aiSummary } : {}),
-          })
-        : endpoints3.createReport({
-            ...reportFormToInput(form),
-            ...(aiOn ? { ai_summary: aiSummary } : {}),
-          }),
+    mutationFn: (v: { id?: number; body: ReturnType<typeof input> }) =>
+      v.id !== undefined ? endpoints3.updateReport(v.id, v.body) : endpoints3.createReport(v.body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk3.reports });
       toast.push('success', t('common.saved'));
@@ -259,10 +254,10 @@ function ReportModal({
     },
   });
   const preview = useMutation({
-    mutationFn: () => {
-      const p = defaultPeriod(form.schedule, new Date());
+    mutationFn: (f: ReportForm) => {
+      const p = defaultPeriod(f.schedule, new Date());
       return endpoints3.previewReport(
-        reportFormToInput(form),
+        reportFormToInput(f),
         dateToIso(p.start) ?? undefined,
         dateToIso(p.end) ?? undefined,
       );
@@ -275,7 +270,7 @@ function ReportModal({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTouched(true);
-    if (!errs.length) m.mutate();
+    if (!errs.length) m.mutate({ id: report?.id, body: input() });
   };
   return (
     <Modal open={open} onClose={onClose} title={report ? t('reports.edit') : t('reports.add')} wide>
@@ -406,7 +401,7 @@ function ReportModal({
             className="me-auto"
             busy={preview.isPending}
             disabled={!!errs.length}
-            onClick={() => preview.mutate()}
+            onClick={() => preview.mutate(form)}
           >
             {t('reports.preview')}
           </Button>
@@ -420,7 +415,7 @@ function ReportModal({
   );
 }
 
-function RunModal({ report, onClose }: { report: Report | null; onClose: () => void }) {
+export function RunModal({ report, onClose }: { report: Report | null; onClose: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const toast = useToast();
@@ -436,12 +431,10 @@ function RunModal({ report, onClose }: { report: Report | null; onClose: () => v
   }, [report]);
   const err = periodError(start, end);
   const m = useMutation({
-    mutationFn: () =>
-      endpoints3.runReport((report as Report).id, {
-        period_start: dateToIso(start) ?? undefined,
-        period_end: dateToIso(end) ?? undefined,
-        send,
-      }),
+    // [race] the click passes the request: the period and "send" are reset in an effect when the
+    // dialog opens, and a mutation gets its new function only after that commit's effects
+    mutationFn: (v: { id: number; body: Parameters<typeof endpoints3.runReport>[1] }) =>
+      endpoints3.runReport(v.id, v.body),
     onSuccess: (run) => {
       toast.push('success', t('reports.started'));
       onClose();
@@ -456,7 +449,22 @@ function RunModal({ report, onClose }: { report: Report | null; onClose: () => v
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" busy={m.isPending} disabled={!!err} onClick={() => m.mutate()}>
+          <Button
+            variant="primary"
+            busy={m.isPending}
+            disabled={!!err}
+            onClick={() =>
+              report &&
+              m.mutate({
+                id: report.id,
+                body: {
+                  period_start: dateToIso(start) ?? undefined,
+                  period_end: dateToIso(end) ?? undefined,
+                  send,
+                },
+              })
+            }
+          >
             {t('reports.runNow')}
           </Button>
         </>

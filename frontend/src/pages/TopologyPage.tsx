@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { endpoints, qk } from '../api/endpoints';
 import type {
   Dependency,
+  DependencyBulkItem,
   LayoutPosition,
   LinkEnd,
   TopologyGraph,
@@ -569,7 +570,7 @@ function currentText(t: TFunction, c: Dependency, effName: string | null): strin
     : t('dependency.modes.inherit');
 }
 
-function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const toast = useToast();
@@ -584,7 +585,9 @@ function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void })
   const [selected, setSelected] = useState<Set<number>>(new Set());
   useEffect(() => setSelected(defaultSelection(rows)), [rows]);
   const apply = useMutation({
-    mutationFn: () => endpoints.bulkDependencies(suggestionsToBulk(rows, selected)),
+    // [race] the click passes the items: the selection is preset in an effect, and a mutation gets
+    // its new function only after that commit's effects
+    mutationFn: (items: DependencyBulkItem[]) => endpoints.bulkDependencies(items),
     onSuccess: (r) => {
       toast.push('success', t('topology.applied', { count: r.updated.length }));
       void qc.invalidateQueries({ queryKey: ['devices'] });
@@ -609,7 +612,7 @@ function SuggestModal({ open, onClose }: { open: boolean; onClose: () => void })
             variant="primary"
             disabled={!toApply}
             busy={apply.isPending}
-            onClick={() => apply.mutate()}
+            onClick={() => apply.mutate(suggestionsToBulk(rows, selected))}
           >
             {t('topology.applySelected', { count: toApply })}
           </Button>
