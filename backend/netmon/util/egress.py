@@ -22,6 +22,13 @@ the TLS SNI / certificate name stay the original host name). A host name that is
 after the check (DNS rebinding, TOCTOU) therefore cannot reach a blocked address. httpx sends
 every redirect hop through the transport again, so each hop is checked the same way.
 
+A pooled TLS connection is only ever reused for the TLS server name it was opened with. httpx
+pools connections by URL origin (scheme, host, port); once the host is the pinned IP address,
+two names on the same address (a redirect from ``a.example`` to ``b.example`` on one server, or
+an ``sni_hostname`` vhost) would share one connection and the second name's SNI and certificate
+name check would never happen. `GuardedTransport` therefore keeps one connection pool per TLS
+server name (`_tls_inner`), each an exact copy of the client's own transport settings.
+
 Requests that leave through an outbound proxy (``HTTPS_PROXY``; the Teams and webhook clients
 honour the environment) cannot be pinned: the proxy resolves and connects. They are still
 checked (IP literals, host aliases and, best effort, what the name resolves to here).
@@ -30,6 +37,7 @@ checked (IP literals, host aliases and, best effort, what the name resolves to h
 from __future__ import annotations
 
 import asyncio
+import copy
 import ipaddress
 import socket
 from typing import Any
@@ -228,6 +236,25 @@ class GuardedTransport(httpx.AsyncBaseTransport):
     def __init__(self, inner: httpx.AsyncBaseTransport, *, mode: str = PIN) -> None:
         self.inner = inner
         self.mode = mode
+        # TLS server name -> the transport (connection pool) used only for that name
+        self._by_tls_name: dict[str, httpx.AsyncBaseTransport] = {}
+
+    def _tls_inner(self, request: httpx.Request) -> httpx.AsyncBaseTransport:
+        """The inner transport for `request`: for https, one pool per TLS server name (the
+        ``sni_hostname`` extension, else the URL host), so a connection opened (SNI sent,
+        certificate checked) for one name is never reused for another. The first name uses
+        `inner` itself, so a client that talks to one host behaves exactly as before. Plain
+        http and transports that open no connection themselves are not split."""
+        if request.url.scheme != "https" or not isinstance(self.inner, httpx.AsyncHTTPTransport):
+            return self.inner
+        sni = request.extensions.get("sni_hostname")
+        name = (sni if isinstance(sni, str) and sni else request.url.host).rstrip(".").lower()
+        transport = self._by_tls_name.get(name)
+        if transport is None:
+            # no await between the lookup and the insert: safe under concurrent requests
+            transport = _fresh_transport(self.inner) if self._by_tls_name else self.inner
+            self._by_tls_name[name] = transport
+        return transport
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         url = request.url
@@ -236,16 +263,17 @@ class GuardedTransport(httpx.AsyncBaseTransport):
         port = url.port or (443 if url.scheme == "https" else 80)
         if self.mode == NAMES:
             check_names(host)
-            return await self.inner.handle_async_request(request)
+            return await self.inner.handle_async_request(request)  # opens no connection
         # the name lookup used to happen inside the connect, under its timeout: keep that
         limits = request.extensions.get("timeout") or {}
         dns_timeout = limits.get("connect") if isinstance(limits, dict) else None
         if self.mode == CHECK:
             await checked_addresses(host, port, must_resolve=False, timeout=dns_timeout or 5.0)
-            return await self.inner.handle_async_request(request)
+            # the proxy pool is keyed by the URL host, but a caller's sni_hostname can differ
+            return await self._tls_inner(request).handle_async_request(request)
         addrs = await checked_addresses(host, port, timeout=dns_timeout)
         if _literal(host) is not None:
-            return await self.inner.handle_async_request(request)
+            return await self._tls_inner(request).handle_async_request(request)
         last: Exception | None = None
         for addr in addrs[:MAX_ADDRESSES]:
             pinned = httpx.Request(
@@ -261,14 +289,42 @@ class GuardedTransport(httpx.AsyncBaseTransport):
                 },
             )
             try:
-                return await self.inner.handle_async_request(pinned)
+                return await self._tls_inner(pinned).handle_async_request(pinned)
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 last = exc
         assert last is not None
         raise last
 
     async def aclose(self) -> None:
+        extra = [t for t in self._by_tls_name.values() if t is not self.inner]
+        self._by_tls_name.clear()
+        for t in extra:
+            await t.aclose()
         await self.inner.aclose()
+
+
+_POOL_STATE = ("_connections", "_requests", "_optional_thread_lock")
+
+
+def _fresh_transport(transport: httpx.AsyncHTTPTransport) -> httpx.AsyncHTTPTransport:
+    """A copy of `transport` with the same settings (SSL context with verify / client cert,
+    http1 / http2, limits, keep-alive, retries, local address, socket options, proxy, network
+    backend) and an empty connection pool of its own.
+
+    httpx keeps the constructor arguments only inside the httpcore pool, so the pool is copied
+    and its connection state replaced. tests/test_141_egress.py fails loudly if httpcore moves
+    these attributes; at run time a moved attribute fails the request (never shares a pool)."""
+    pool = transport._pool  # noqa: SLF001
+    state = vars(pool)
+    if not all(k in state for k in _POOL_STATE):
+        raise httpx.ConnectError("egress: cannot open a separate TLS connection pool")
+    new_pool = copy.copy(pool)
+    new_pool._connections = []  # noqa: SLF001
+    new_pool._requests = []  # noqa: SLF001
+    new_pool._optional_thread_lock = type(pool._optional_thread_lock)()  # noqa: SLF001
+    clone = copy.copy(transport)
+    clone._pool = new_pool  # noqa: SLF001
+    return clone
 
 
 def guard_client(client: httpx.AsyncClient) -> httpx.AsyncClient:
