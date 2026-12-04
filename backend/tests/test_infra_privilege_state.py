@@ -79,7 +79,15 @@ def test_decide() -> None:
 
 
 def test_sources() -> None:
-    assert set(state.SOURCES) == {"vsphere", "storage_api", "winrm", "db"}  # [infra-S5] + db
+    # [infra-S5] + db, [infra-S6] + psrp
+    assert set(state.SOURCES) == {"vsphere", "storage_api", "winrm", "db", "psrp"}
+    ex = state.EXCHANGE
+    assert (ex.table, ex.key_column, ex.feature) == (
+        "infra_exchange_orgs", "binding_id", "infra_mgmt_cmdlets"
+    )  # fmt: skip
+    assert ex.protection_key == "infra_mgmt_cmdlets_block_excess"
+    assert ex.interval_key == "infra_exchange_privilege_check_interval_s"
+    assert ex.audit_prefix == "infra_exchange" and ex.session_kind == "mgmt_cmdlet"
     assert state.SQL.table == "infra_sql_sources" and state.SQL.key_column == "binding_id"
     assert state.SQL.protection_key == "infra_sql_block_excess_privileges"
     assert state.SQL.interval_key == "infra_sql_privilege_check_interval_s"

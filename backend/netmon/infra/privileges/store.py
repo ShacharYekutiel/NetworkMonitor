@@ -44,6 +44,7 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
         "topology",
         "encryption",
     ),
+    "infra_exchange_orgs": ("privilege_notes",),  # [infra-S6] S6-09 (`missing: <cmdlet>`)
 }
 JSON_COLUMNS = ("privileges_excess", "privilege_notes")
 

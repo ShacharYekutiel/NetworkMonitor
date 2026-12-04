@@ -83,7 +83,19 @@ SQL = PrivilegeSource(  # [infra-S5] S5-08 (one row per mssql_instance binding)
     system_name="SQL Server",
     session_kind="sql_query",
 )
-SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE, WINRM, SQL)}
+EXCHANGE = PrivilegeSource(  # [infra-S6] S6-09 (one row per exchange_org binding; option B)
+    source="psrp",
+    table="infra_exchange_orgs",
+    feature="infra_mgmt_cmdlets",
+    protection_key="infra_mgmt_cmdlets_block_excess",
+    interval_key="infra_exchange_privilege_check_interval_s",
+    audit_prefix="infra_exchange",
+    system_name="Exchange",
+    session_kind="mgmt_cmdlet",
+)
+SOURCES: dict[str, PrivilegeSource] = {
+    s.source: s for s in (VSPHERE, STORAGE, WINRM, SQL, EXCHANGE)
+}
 
 
 def excess_ids(rep: Mapping[str, Any] | None) -> list[str]:
