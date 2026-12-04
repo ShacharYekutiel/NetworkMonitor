@@ -37,6 +37,7 @@ import { DigestPage } from './pages/DigestPage';
 import { DeviceIncidentsPage } from './pages/DeviceIncidentsPage';
 import { DeviceIncidentPage } from './pages/DeviceIncidentPage';
 import { VmListRoute } from './pages/infra/VmListPage';
+import { ServersPrivilegesRoute } from './pages/infra/ServersPrivilegesPage';
 
 /** An admin-only page opened by a viewer (e.g. a bookmarked /settings): the message and a way back. */
 function Forbidden() {
@@ -137,6 +138,8 @@ export function AppRoutes() {
         <Route path="reports/runs/:id" element={<ReportRunPage />} />
         {/* [infra-S1] the VM list; the feature-off page while `infra_virtualization` is OFF */}
         <Route path="infra/vms" element={<VmListRoute />} />
+        {/* [infra-S3] Windows servers whose account rights need attention (bulk accept) */}
+        <Route path="infra/servers" element={<ServersPrivilegesRoute />} />
         {/* [3b] assistant (admins only) */}
         {(['assistant', 'assistant/c/:id'] as const).map((p) => (
           <Route

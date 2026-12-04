@@ -45,10 +45,12 @@ type Ctx = {
   dashboards?: boolean;
   /** [infra-S1] the `infra_virtualization` toggle: the VM list */
   vms?: boolean;
+  /** [infra-S3] the `infra_servers` toggle: the Windows servers' rights */
+  servers?: boolean;
 };
 
 /** Sections and their entries for this user; disabled features and admin-only pages are left out. */
-export function menuSections({ isAdmin, features: f, dashboards, vms }: Ctx): MenuSection[] {
+export function menuSections({ isAdmin, features: f, dashboards, vms, servers }: Ctx): MenuSection[] {
   const on = (x: boolean | undefined) => !!x;
   const sections: { key: string; items: (MenuItem | false)[] }[] = [
     {
@@ -106,6 +108,7 @@ export function menuSections({ isAdmin, features: f, dashboards, vms }: Ctx): Me
         },
         { key: 'templates', to: '/templates', label: 'nav.templates', icon: 'templates' },
         on(vms) && { key: 'vms', to: '/infra/vms', label: 'infra.s1.menu', icon: 'vms' }, // [infra-S1]
+        on(servers) && { key: 'servers', to: '/infra/servers', label: 'infra.s3.menu', icon: 'vms' }, // [infra-S3]
       ],
     },
     {

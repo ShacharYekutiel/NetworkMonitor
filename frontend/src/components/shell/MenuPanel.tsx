@@ -93,7 +93,8 @@ export function MenuPanel({
   const counts = useSensorCounts();
   const dashboards = useInfraFeature('dashboards').on;
   const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
-  const sections = menuSections({ isAdmin, features, dashboards, vms });
+  const servers = useInfraFeature('infra_servers').on; // [infra-S3]
+  const sections = menuSections({ isAdmin, features, dashboards, vms, servers });
   const active = activeMenuKey(sections, pathname);
   const ref = useRef<HTMLElement>(null);
   const visible = pinned || open;

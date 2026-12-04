@@ -1899,6 +1899,48 @@
       },
       "more": "Showing the newest {{shown}} of {{total}}; narrow the time or the level to see older ones.",
       "none": "No event-log entries in this time range."
+    },
+    "menu": "Windows servers",
+    "servers": {
+      "title": "Windows servers: account rights",
+      "subtitle": "Servers whose Windows account can change them, or whose rights could not be read.",
+      "off": "Windows server monitoring is off",
+      "offBody": "Turn on “Servers” in Settings › Features to monitor Windows servers.",
+      "stateLabel": "Show",
+      "state": {
+        "blocked": "Blocked",
+        "excess": "Can change the server",
+        "unknown": "Rights unknown"
+      },
+      "search": "Search servers",
+      "none": {
+        "blocked": "No server is blocked.",
+        "excess": "No server's account can change it.",
+        "unknown": "Every server's rights could be read."
+      },
+      "blocked": "Collection blocked",
+      "acceptedMark": "Risk accepted",
+      "choose": "Choose {{name}}",
+      "chooseAll": "Choose all that can be accepted ({{n}})",
+      "bulkOpen_one": "Accept the risk for one server…",
+      "bulkOpen_other": "Accept the risk for {{n}} servers…",
+      "tooMany": "At most {{max}} servers per acceptance; choose fewer.",
+      "bulkTitle_one": "Accept the risk for one server",
+      "bulkTitle_other": "Accept the risk for {{n}} servers",
+      "bulkBody": "Each server below is accepted exactly as a single acceptance: for the rights listed and the fingerprint (digest) shown. NetworkMonitor never changes these servers, but an account that can change them is a risk if its password leaks. Collection starts at once; each server keeps a permanent warning mark; each acceptance is audited and can be withdrawn.",
+      "bulkOnlyThese": "Only these servers are accepted. A server added later, or whose rights change, blocks on its own.",
+      "bulkCheck": "I accept the risk for exactly these servers and rights",
+      "bulkDo_one": "Accept for one server",
+      "bulkDo_other": "Accept for {{n}} servers",
+      "accepted": "Accepted: {{n}}",
+      "refused": "Not accepted: {{n}}",
+      "reason": {
+        "privileges_changed": "the rights changed since this list was read; review the server and accept again",
+        "not_excess": "the account no longer has excess rights",
+        "not_found": "the server is gone or no longer has a WinRM binding"
+      },
+      "close": "Close",
+      "more": "Show more"
     }
   }
 }
