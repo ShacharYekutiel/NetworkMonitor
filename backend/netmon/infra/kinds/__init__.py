@@ -21,6 +21,7 @@ from netmon.infra.kinds import (
     http_get,
     ldap_read,
     perf_counter,
+    probe,
     process,
     rest_get,
     service_state,
@@ -161,6 +162,21 @@ REGISTRY["ldap_read"] = KindSpec(
     grant_text=ldap_read.grant_text,
     installed=ldap_read.installed,
     field_info=ldap_read.FIELD_INFO,
+)
+
+# [infra-S6] architecture § IT.11.3: protocol probes of the device's own host (source http)
+REGISTRY["probe"] = KindSpec(
+    kind="probe",
+    source="http",
+    safety_class="R1",
+    user_authorable="yes",
+    field_schema=probe.validate_fields,
+    deny_checks=(),
+    executor=probe.execute,
+    session_factory=probe.session_factory,
+    describe=probe.describe,
+    grant_text=probe.grant_text,
+    field_info=probe.FIELD_INFO,
 )
 
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
