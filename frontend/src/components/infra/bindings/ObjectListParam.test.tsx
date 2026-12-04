@@ -163,7 +163,15 @@ function setup(
       };
     if (m === 'POST' && url === '/api/devices/8/bindings')
       return (body as { dry_run: boolean }).dry_run
-        ? { status: 200, body: preview() }
+        ? {
+            status: 200,
+            body: {
+              ...preview(),
+              companions: (
+                (body as { companions?: { template_id: string }[] }).companions ?? []
+              ).map((c) => ({ ...preview(), template_id: c.template_id })),
+            },
+          }
         : { status: 201, body: { id: 1 } };
     if (url.startsWith('/api/tree')) return { status: 200, body: { groups: [], ungrouped: [] } };
     return undefined;
@@ -364,7 +372,7 @@ describe('[infra-S3] S3-F6 bind dialog', () => {
     expect(e).toHaveTextContent('invalid class name: Sys tem');
   });
 
-  it('companion offer: "also check web addresses" adds `companions` to the apply body', async () => {
+  it('companion offer: `companions` in the dry run (its preview shown) and the apply', async () => {
     const calls = setup();
     show();
     const dlg = await openBind();
@@ -376,7 +384,18 @@ describe('[infra-S3] S3-F6 bind dialog', () => {
     fireEvent.change(field(it0, 'path'), { target: { value: '/health' } });
     fireEvent.change(field(it0, 'id'), { target: { value: 'health' } });
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
-    await within(dlg).findByTestId('bind-preview');
+    // the main preview and the companion's own
+    await waitFor(() => expect(within(dlg).getAllByTestId('bind-preview')).toHaveLength(2));
+    // the dry run carries the companion and its preview is shown before apply (0654ed3)
+    const dry = calls.find(
+      (c) => c.method === 'POST' && (c.body as { dry_run?: boolean }).dry_run,
+    )!;
+    expect((dry.body as { companions: unknown }).companions).toEqual([
+      { template_id: 'http_paths', params: { paths: [{ id: 'health', path: '/health' }] } },
+    ]);
+    const cp = await within(dlg).findByTestId('bind-companion-preview');
+    expect(cp).toHaveAttribute('data-template', 'http_paths');
+    expect(cp).toHaveTextContent('Web addresses (companion)');
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
     await waitFor(() => expect(calls.some(isApply)).toBe(true));
     expect((calls.find(isApply)!.body as { companions: unknown }).companions).toEqual([
@@ -423,7 +442,9 @@ describe('[infra-S3] S3-F6 not_bound widget', () => {
       <DashWrap>
         <WidgetState
           widget={w}
-          result={{ state: 'not_bound' } as never}
+          result={
+            { state: 'unavailable', reason: 'not_bound', reason_detail: 'http_paths' } as never
+          }
           ctx={{ canEdit: false, variables: [] }}
         />
       </DashWrap>,
@@ -440,12 +461,14 @@ describe('[infra-S3] S3-F6 not_bound widget', () => {
       <DashWrap>
         <WidgetState
           widget={w}
-          result={{ state: 'not_bound' } as never}
+          result={
+            { state: 'unavailable', reason: 'not_bound', reason_detail: 'http_paths' } as never
+          }
           ctx={{ canEdit: false, variables: [], phone: true }}
         />
       </DashWrap>,
     );
-    expect(await screen.findByTestId('widget-not-bound')).toHaveTextContent('לא הוגדר בשרת הזה');
+    expect(await screen.findByTestId('widget-not-bound')).toHaveTextContent('לא הוגדר בשרת זה');
   });
 
   it('Hebrew at phone width: the list editor in Hebrew', async () => {

@@ -90,10 +90,6 @@ export function WidgetState({
         className="h-full min-h-[48px] animate-pulse rounded-lg bg-chip motion-reduce:animate-none"
       />
     );
-  // [infra-S3] IT.8.5a: the template is not set up on this server — never an error, never data of
-  // another device (also read when a server sends it as an `unavailable` reason)
-  if (result.state === 'not_bound' || (result.reason as string | null) === 'not_bound')
-    return <StateBox testId="widget-not-bound">{ti('dash.w.notBound')}</StateBox>;
   switch (result.state) {
     case 'ok':
       return null;
@@ -138,6 +134,13 @@ export function WidgetState({
       );
     }
     case 'unavailable':
+      // [infra-S3] IT.8.5a: a companion template not set up on this server — never an error
+      if (result.reason === 'not_bound')
+        return (
+          <StateBox testId="widget-not-bound">
+            <span data-template={result.reason_detail ?? ''}>{ti('dash.w.notBound')}</span>
+          </StateBox>
+        );
       return (
         <StateBox
           testId="widget-unavailable"

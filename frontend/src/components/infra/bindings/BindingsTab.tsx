@@ -88,10 +88,14 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   // `mutate`: `useMutation` takes a new `mutationFn` only in a passive effect, so a `mutationFn`
   // reading state could send the previous render's (e.g. Apply right after the preview arrived).
   type BindBody = Parameters<typeof infraApi.createBinding>[1];
-  const body = () => ({ template_id: template, params: paramsBody(params, values) });
+  // [infra-S3] IT.8.5a: the companions go with the dry run too (0654ed3) and so with the apply
+  const body = () => ({
+    template_id: template,
+    params: paramsBody(params, values),
+    ...(companionOn ? { companions: [{ template_id: companionId!, params: paramsBody(cParams, cValues) }] } : {}),
+  });
   const dry = useMutation({
-    mutationFn: (b: { template_id: string; params: Record<string, unknown> }) =>
-      infraApi.previewBinding(deviceId, b),
+    mutationFn: (b: Parameters<typeof infraApi.previewBinding>[1]) => infraApi.previewBinding(deviceId, b),
     onSuccess: (p) => {
       setPreview(p);
       setVs(initialVsphereChoice(p.vsphere));
@@ -106,7 +110,6 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
     ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
     ...(p.winrm ? { winrm: winrmBindBody(p.winrm, win) } : {}),
-    ...(companionOn ? { companions: [{ template_id: companionId!, params: paramsBody(cParams, cValues) }] } : {}),
   });
   const apply = useMutation({
     mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
@@ -114,7 +117,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
       // [infra-S1] [infra-S2] the account's privileges changed since the preview: read it again, accept again
       if (isApiError(e) && e.code === 'privileges_changed') {
         setPrivChanged(true);
-        dry.mutate({ template_id: b.template_id, params: b.params });
+        dry.mutate({ template_id: b.template_id, params: b.params, ...(b.companions ? { companions: b.companions } : {}) });
       }
     },
     onSuccess: () => {
@@ -209,6 +212,17 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
         {errorOf(dry.error)}
         {preview && <BindPreview p={preview} tpl={detail.data} />}
+        {/* [infra-S3] IT.8.5a: each companion's own preview, in request order */}
+        {preview?.companions?.map((c, i) => (
+          <section key={`${c.template_id}-${i}`} className="grid gap-2" data-testid="bind-companion-preview" data-template={c.template_id}>
+            <h3 className="m-0 text-[15px] font-semibold">
+              {ti('s3.companion.previewTitle', {
+                name: c.template_id === companionId && companion.data ? l10n(companion.data.name, i18n.language) : c.template_id,
+              })}
+            </h3>
+            <BindPreview p={c} tpl={c.template_id === companionId ? companion.data : undefined} />
+          </section>
+        ))}
         {preview?.vsphere && (
           <VsphereBindBlock preview={preview.vsphere} value={vs} onChange={setVs} privilegesChanged={privChanged} />
         )}
@@ -248,17 +262,26 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
               onChange={(v) => {
                 setWithCompanion(v);
                 setCEdited(null);
+                setPreview(null);
               }}
             />
             <p className="m-0 text-xs text-ink-muted">{ti('s3.companion.hint')}</p>
             {withCompanion && companion.isLoading && <Loading />}
             <ErrorBox error={companion.error} />
             {withCompanion && companion.data && (
-              <ParamsForm params={cParams} values={cValues} serverErrors={{}} onChange={setCEdited} />
+              <ParamsForm
+                params={cParams}
+                values={cValues}
+                serverErrors={{}}
+                onChange={(v) => {
+                  setCEdited(v);
+                  setPreview(null);
+                }}
+              />
             )}
-            {companionErrors(apply.error).length > 0 && (
+            {companionErrors(apply.error ?? dry.error).length > 0 && (
               <ul className="m-0 grid list-none gap-0.5 p-0 text-xs text-status-down" data-testid="bind-companion-errors">
-                {companionErrors(apply.error).map((m, i) => (
+                {companionErrors(apply.error ?? dry.error).map((m, i) => (
                   <li key={i}>
                     <bdi dir="auto">{m}</bdi>
                   </li>

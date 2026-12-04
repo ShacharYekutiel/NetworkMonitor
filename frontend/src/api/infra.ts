@@ -141,6 +141,8 @@ export type BindingPreview = {
   storage?: StoragePreview | null;
   /** [infra-S3] non-null for templates with `requires.source: winrm`; null for other schema-2 templates */
   winrm?: WinrmPreview | null;
+  /** [infra-S3] IT.8.5a (0654ed3): one full preview per companion, in request order; [] without */
+  companions?: (BindingPreview & { template_id: string })[];
 };
 
 export type UpgradePreview = {
@@ -547,7 +549,12 @@ export const infraApi = {
     }),
   previewBinding: (
     deviceId: number,
-    body: { template_id: string; params: Record<string, unknown> },
+    body: {
+      template_id: string;
+      params: Record<string, unknown>;
+      /** [infra-S3] IT.8.5a: previewed with the main template (0654ed3) */
+      companions?: { template_id: string; params: Record<string, unknown> }[];
+    },
   ) => api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
   createBinding: (
     deviceId: number,

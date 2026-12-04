@@ -1993,7 +1993,8 @@
     },
     "companion": {
       "offer": "Also check web addresses on this server",
-      "hint": "Adds a second binding beside this one (web addresses on the same host, each with status, response time and an optional keyword); each binding has its own preview and audit entry."
+      "hint": "Adds a second binding beside this one (web addresses on the same host, each with status, response time and an optional keyword); each binding has its own preview and audit entry.",
+      "previewTitle": "{{name}} (companion)"
     }
   }
 }
