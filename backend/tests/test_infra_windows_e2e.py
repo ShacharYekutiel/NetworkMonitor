@@ -660,13 +660,6 @@ async def test_pending_reboot_appears_and_clears(
 
 
 # ------------------------------------------------------------------ 6. privileges: block, bulk accept, withdraw
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA defect (S3-08 runtime, 2026-12-04): a blocked Windows server's check-only job (no "
-    "queries) has no kind for source winrm — collector/sessions.py `if spec is None and not job.queries "
-    'and source in ("vsphere", "storage_api")` — so it fails \'query / internal / unknown kind\' '
-    "instead of running the privilege check: the state is failed, never blocked",
-)
 async def test_privilege_block_bulk_accept_withdraw(
     rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_sim: WinrmSim, guard: SecretGuard
 ) -> None:
