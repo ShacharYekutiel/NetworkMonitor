@@ -27,6 +27,7 @@ const SEVERITY_FEATURES = ['alert_severity'];
 // "Infrastructure and dashboards" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
 const INFRA_FEATURES = [
   'dashboards', 'user_teams', 'infra_servers', 'infra_virtualization', 'infra_storage', 'infra_hardware', 'infra_applications',
+  'infra_mgmt_cmdlets', // [infra-S6] not an area: needs infra_applications (stored OFF on a fresh install, one switch)
 ];
 
 let admin: Api;
