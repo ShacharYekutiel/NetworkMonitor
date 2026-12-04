@@ -43,6 +43,12 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         return ValidatedFields(
             fields={"ref": d["ref"], "args": {}}, row_fields=catalog.EXCHANGE_SETUP_FIELDS
         )
+    if d["ref"] == catalog.SHAREPOINT_SETUP:  # [infra-S7] composite: fixed keys, no args
+        if d.get("args") not in (None, {}):
+            raise KindFieldError(join(path, "args"), f"invalid value: {d['ref']} takes no args")
+        return ValidatedFields(
+            fields={"ref": d["ref"], "args": {}}, row_fields=catalog.SHAREPOINT_SETUP_FIELDS
+        )
     r = catalog.REFS.get(d["ref"]) if isinstance(d["ref"], str) else None
     if r is None:
         raise KindFieldError(join(path, "ref"), f"unknown wmi_method_read reference: {d['ref']}")
@@ -73,6 +79,8 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
         return await _pending_reboot(session, q, ctx, started)
     if q.fields.get("ref") == catalog.EXCHANGE_SETUP:
         return await _exchange_setup(session, q, ctx, started)
+    if q.fields.get("ref") == catalog.SHAREPOINT_SETUP:
+        return await _sharepoint_setup(session, q, ctx, started)
     r = catalog.REFS[str(q.fields["ref"])]
     a = q.fields.get("args") or {}
     try:
@@ -203,6 +211,80 @@ async def _exchange_setup(
     return run.result(q, started, "ok", rows=[row])
 
 
+def farm_guid(v: Any) -> str | None:
+    """`{6B4F…}` / `6b4f…` → the lower-case GUID without braces; anything else → None."""
+    import uuid
+
+    if not isinstance(v, str):
+        return None
+    t = v.strip().strip("{}").strip()
+    try:
+        return str(uuid.UUID(t)) if len(t) == 36 else None
+    except ValueError:
+        return None
+
+
+async def _sharepoint_setup(
+    session: Any, q: ResolvedQuery, ctx: ExecCtx, started: float
+) -> QueryResult:
+    """[infra-S7] S7-03 `registry.sharepoint_setup` (architecture § IT.12.4): `EnumKey` of the
+    `…\\16.0` key (missing → `not_present`; denied → `denied`), then exactly the three
+    `GetStringValue` reads of the catalog — `Version` (denied → `denied`), `WSS\\ServerRole`
+    (denied or missing → null) and `Secure\\ConfigDb\\Id` (denied → `farm_id: null`,
+    `farm_id_note: unreadable`, the query still `ok`; missing → `farm_id_note: not_present`).
+    Nothing else under `Secure` is ever asked for (the `dsn` value above all)."""
+    from netmon.infra.winrm import run, wsman
+    from netmon.infra.winrm import session as ws
+
+    try:
+        client = await run.client_of(session, ctx)
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
+    lim = ws.limits(ctx, q.timeout_s)
+
+    async def invoke(method: str, key: str, value: str | None) -> tuple[int | None, Any]:
+        hive, sub = catalog.split_key(key)
+        call: dict[str, Any] = {"hDefKey": hive, "sSubKeyName": sub}
+        if value is not None:
+            call["sValueName"] = value
+        out = await client.invoke("root/default", "StdRegProv", method, call, lim)
+        return run.value(out.get("ReturnValue")), run.value(out.get("sValue"))
+
+    try:
+        rv, _ = await invoke("EnumKey", catalog.SHAREPOINT_KEY, None)
+        if rv == ACCESS_DENIED:
+            return run.result(
+                q, started, "denied", message=f"access denied reading {catalog.SHAREPOINT_KEY}"
+            )
+        if rv == NOT_FOUND:
+            return run.result(
+                q, started, "not_present",
+                message="no SharePoint Server 2016 / 2019 / Subscription Edition key (16.0)",
+            )  # fmt: skip
+        if rv != 0:
+            return run.result(q, started, "error", message=f"EnumKey returned {rv}")
+        row: dict[str, Any] = {"present": 1, "farm_id_note": None}
+        for field, key, value in catalog.SHAREPOINT_SETUP_READS:
+            rv, v = await invoke("GetStringValue", key, value)
+            if rv == 0:
+                row[field] = clip_cell(v, ctx.cell_max_chars) if v is not None else None
+            elif rv == ACCESS_DENIED and field == "version":
+                return run.result(q, started, "denied", message=f"access denied reading {key}")
+            elif rv in (ACCESS_DENIED, NOT_FOUND):
+                row[field] = None
+                if field == "farm_id":
+                    row["farm_id_note"] = "unreadable" if rv == ACCESS_DENIED else "not_present"
+            else:
+                return run.result(q, started, "error", message=f"GetStringValue returned {rv}")
+    except wsman.WsmanError as exc:
+        return run.result(q, started, run.status_of(exc, session), message=exc.message)
+    row["farm_id"] = farm_guid(row.get("farm_id"))
+    if row["farm_id"] is None and row["farm_id_note"] is None:
+        row["farm_id_note"] = "not_present"  # a value that is not a GUID: no farm identity
+    message = "farm_id_unreadable" if row["farm_id_note"] == "unreadable" else None
+    return run.result(q, started, "ok", rows=[row], message=message)
+
+
 def describe(fields: Mapping[str, Any]) -> str:
     """`Registry registry.get_dword HKLM\\…\\Updates UpdateExeVolatile`."""
     if fields.get("ref") == catalog.PENDING_REBOOT:
@@ -211,6 +293,8 @@ def describe(fields: Mapping[str, Any]) -> str:
         )
     if fields.get("ref") == catalog.EXCHANGE_SETUP:
         return "Registry: Exchange Server setup version (MsiProductMajor … MsiBuildMinor)"
+    if fields.get("ref") == catalog.SHAREPOINT_SETUP:
+        return "Registry: SharePoint Server version, server role and farm identity (ConfigDb Id)"
     a = fields.get("args") or {}
     tail = f" {a['value']}" if a.get("value") else ""
     return f"Registry {fields.get('ref')} {a.get('key')}{tail}"
@@ -222,6 +306,8 @@ def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
         key = ", ".join(k for _f, _m, k, _v, _s in catalog.PENDING_REBOOT_READS)
     if fields.get("ref") == catalog.EXCHANGE_SETUP:
         key = catalog.EXCHANGE_SETUP_KEY
+    if fields.get("ref") == catalog.SHAREPOINT_SETUP:
+        key = catalog.SHAREPOINT_KEY
     return wc.grant("root/default", f"the registry key {key}", f"מפתח הרישום {key}")
 
 

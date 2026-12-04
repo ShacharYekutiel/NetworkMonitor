@@ -36,6 +36,8 @@ def namespace(v: Any, path: str) -> str:
 def class_name(v: Any, path: str) -> str:
     if not isinstance(v, str) or not wql.IDENT_RE.match(v):
         raise KindFieldError(path, f"invalid class name: {v}")
+    if denylist.wmi_class_denied(v):  # [infra-S7] reading it has a side effect
+        raise KindFieldError(path, f"the WMI class {v} is never read")
     return v
 
 

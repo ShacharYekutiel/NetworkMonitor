@@ -114,7 +114,21 @@ EXCHANGE_SETUP = "registry.exchange_setup"
 EXCHANGE_SETUP_KEY = r"HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup"
 EXCHANGE_SETUP_VALUES = ("MsiProductMajor", "MsiProductMinor", "MsiBuildMajor", "MsiBuildMinor")
 EXCHANGE_SETUP_FIELDS = (*EXCHANGE_SETUP_VALUES, "version")
-COMPOSITE_REFS = (PENDING_REBOOT, EXCHANGE_SETUP)
+# [infra-S7] S7-03 the SharePoint Server setup (architecture § IT.12.4; key and value names
+# **unverified**, recollection — a stop step): one row. Exactly three values are read, each named
+# here; the `dsn` value beside `ConfigDb\Id` (the configuration database's connection string,
+# which may hold a SQL password) is never read: no ref can name another value under `Secure`.
+# `…\16.0` missing → `not_present` (2013 is `15.0`); access denied on it → `denied`; denied on
+# `Secure\ConfigDb` alone → the row with `farm_id: null`, `farm_id_note: unreadable`.
+SHAREPOINT_SETUP = "registry.sharepoint_setup"
+SHAREPOINT_KEY = r"HKLM\SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0"
+SHAREPOINT_SETUP_READS = (  # (row field, key, value name)
+    ("version", SHAREPOINT_KEY, "Version"),
+    ("server_role", SHAREPOINT_KEY + r"\WSS", "ServerRole"),
+    ("farm_id", SHAREPOINT_KEY + r"\Secure\ConfigDb", "Id"),
+)
+SHAREPOINT_SETUP_FIELDS = ("version", "server_role", "farm_id", "farm_id_note", "present")
+COMPOSITE_REFS = (PENDING_REBOOT, EXCHANGE_SETUP, SHAREPOINT_SETUP)
 CODE_ONLY_REFS = ("registry.check_access",)
 HIVES = {"HKLM": HKLM}
 

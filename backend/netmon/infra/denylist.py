@@ -15,6 +15,15 @@ WMI_DENIED_PROPERTIES = ("commandline",)
 WMI_DENIED_SUBSTRINGS = ("password", "secret", "key")
 WMI_ALLOWED_PROPERTIES = ("keylength", "keyboardtype", "keyname")
 WMI_CUT_PROPERTIES = ("executablepath",)  # readable, but its arguments part is cut
+# [infra-S7] IT.12.4 classes never read: enumerating `Win32_Product` runs an MSI consistency check
+# that can reconfigure installed products (a side effect, not a read)
+WMI_DENIED_CLASSES = ("Win32_Product",)
+_WMI_DENIED_CLASSES = frozenset(c.casefold() for c in WMI_DENIED_CLASSES)
+
+
+def wmi_class_denied(name: str) -> bool:
+    return isinstance(name, str) and name.casefold() in _WMI_DENIED_CLASSES
+
 
 # ------------------------------------------------------------------ LDAP attributes
 LDAP_DENIED_ATTRIBUTES = (
