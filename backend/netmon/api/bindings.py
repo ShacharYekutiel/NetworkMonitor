@@ -120,6 +120,7 @@ async def _preview(
         storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
         winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
         sql=await sql_store.preview_hook(session, device, snapshot),  # [infra-S5] S5-08
+        settings=await sql_store.preview_settings(session, snapshot),  # [infra-S5] set max
         cluster=(  # [infra-S4] S4-07
             await cluster_bind.preview_hook(session, device.id, via.id, snapshot)
             if via is not None

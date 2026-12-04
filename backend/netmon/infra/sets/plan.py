@@ -81,12 +81,26 @@ def classify(
 
 
 def preview_counts(
-    set_spec: Mapping[str, Any], rows: list[Mapping[str, Any]], *, max_setting: int
+    set_spec: Mapping[str, Any],
+    rows: list[Mapping[str, Any]],
+    *,
+    max_setting: int,
+    settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`BindingPreview.sets[]` for one set (`set_spec`: the snapshot's set, params substituted;
-    `rows`: the set query's rows)."""
+    `rows`: the set query's rows). [infra-S5] a `max` that follows a setting (`{"setting":
+    key}`, owner item 20) reads it from `settings` (the output then names it: `max_setting`)."""
+    from netmon.infra.collector import bounds
+
     dropped, kept = classify(set_spec, rows)
-    limit, clamped_from = effective_max(int(set_spec["max"]), int(max_setting))
+    follows = bounds.setting_ref(set_spec["max"])
+    if follows is not None:
+        want = (settings or {}).get(follows)
+        want_n = int(want) if isinstance(want, int) and not isinstance(want, bool) else None
+        limit = bounds.set_max(set_spec["max"], settings, int(max_setting))[0]
+        clamped_from = want_n if want_n is not None and want_n > int(max_setting) else None
+    else:
+        limit, clamped_from = effective_max(int(set_spec["max"]), int(max_setting))
     has_sensor = set_spec.get("sensor") is not None
     with_sensor = capped = rows_only = 0
     sample: list[dict[str, Any]] = []
@@ -120,4 +134,5 @@ def preview_counts(
         "max": limit,
         "max_clamped_from": clamped_from,
         "sample": sample,
+        **({"max_setting": follows} if follows is not None else {}),  # [infra-S5]
     }

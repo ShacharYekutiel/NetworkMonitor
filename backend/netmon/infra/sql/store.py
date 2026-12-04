@@ -532,6 +532,18 @@ async def check_instance_gate(session: Any, device: Any, params: Mapping[str, An
         )  # fmt: skip
 
 
+async def preview_settings(session: Any, snapshot: Mapping[str, Any]) -> dict[str, Any] | None:
+    """[infra-S5] The settings a preview's setting-backed set `max` reads (one statement, only
+    when the snapshot has one; None otherwise)."""
+    from netmon.infra.collector import bounds
+
+    if not any(bounds.setting_ref(s.get("max")) for s in snapshot.get("instance_sets") or []):
+        return None
+    from netmon.services import settings as settings_svc
+
+    return await settings_svc.get_all(session)
+
+
 async def preview_hook(
     session: Any, device: Any, snapshot: Mapping[str, Any]
 ) -> Callable[[Any, float, Mapping[str, Any]], Awaitable[dict[str, Any]]] | None:
@@ -547,9 +559,10 @@ async def preview_hook(
         device_id=int(device.id),
     )
     known = await _ag_devices_by_name(session)
+    settings = await preview_settings(session, snapshot)
 
     async def block(runner: Any, deadline: float, results: Mapping[str, Any]) -> dict[str, Any]:
-        return await preview_block(facts, runner, deadline, results, known)
+        return await preview_block(facts, runner, deadline, results, known, settings)
 
     return block
 
@@ -566,6 +579,7 @@ async def preview_block(
     deadline: float,
     results: Mapping[str, Any],
     known_ags: Mapping[str, int] | None = None,
+    settings: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """`SqlPreview` (nothing stored)."""
     import asyncio
@@ -629,8 +643,13 @@ async def preview_block(
     for s in facts.snapshot.get("instance_sets") or []:
         r = results.get(s["query"])
         rows = r.rows if r is not None and r.status == "ok" else []
-        sets.append(preview_counts(s, rows, max_setting=facts.set_max))
+        sets.append(preview_counts(s, rows, max_setting=facts.set_max, settings=settings))
     out["counts"] = counts_of(sets, results, facts.set_max, int(runner.ctx.query_max_rows))
+    for item in sets:  # [infra-S5] a cap from a setting-backed max names that setting (item 20)
+        cap = out["counts"].get(item["set"], {}).get("cap")
+        if cap and cap["limit"] == "set_max" and item.get("max_setting"):
+            if item.get("max_clamped_from") is None:
+                cap["setting"] = item["max_setting"]
     if warnings:
         out["warnings"] = warnings  # moved into the preview's `warnings` by the caller
     return out

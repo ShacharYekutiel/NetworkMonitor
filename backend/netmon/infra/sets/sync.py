@@ -58,6 +58,7 @@ class SyncPolicy:
     event_threshold: int = 5
     was_capped: int = 0  # the previous sync's `capped` count
     purge_after_days: int | None = None  # [infra-S2] `purge_missing`: the retention, else None
+    limit_setting: str | None = None  # [infra-S5] the setting the max follows (item 20)
 
 
 @dataclass
@@ -197,7 +198,9 @@ def plan_sync(
     return plan
 
 
-def _message(plan: SyncPlan, device: str, set_name: str, max_instances: int) -> str:
+def _message(
+    plan: SyncPlan, device: str, set_name: str, max_instances: int, setting: str | None = None
+) -> str:
     parts = []
     if plan.added:
         parts.append(f"{plan.added} added")
@@ -206,7 +209,8 @@ def _message(plan: SyncPlan, device: str, set_name: str, max_instances: int) -> 
     if plan.pause:
         parts.append(f"{len(plan.pause)} paused (missing for too long)")
     if plan.capped:
-        parts.append(f"{plan.capped} not monitored (over the limit of {max_instances})")
+        named = f", setting {setting}" if setting else ""  # [infra-S5] the cap names its setting
+        parts.append(f"{plan.capped} not monitored (over the limit of {max_instances}{named})")
     return f"Instance sync on {device} ({set_name}): {', '.join(parts)}"[:4000]
 
 
@@ -224,7 +228,7 @@ def needs_event(plan: SyncPlan, policy: SyncPolicy) -> bool:
 def sync_message(plan: SyncPlan, policy: SyncPolicy, device: str, set_name: str) -> str | None:
     if not needs_event(plan, policy):
         return None
-    return _message(plan, device, set_name, policy.max_instances)
+    return _message(plan, device, set_name, policy.max_instances, policy.limit_setting)
 
 
 def missing_status(policy: str) -> tuple[str, str]:

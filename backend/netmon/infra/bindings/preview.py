@@ -228,6 +228,8 @@ class PreviewInput:
     cluster: Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None = (
         None
     )
+    # [infra-S5] the settings a setting-backed set `max` reads (None: no such set)
+    settings: Mapping[str, Any] | None = None
     # [infra-S5] S5-08 the `sql` block (same contract as `storage`); None: `sql: null`
     sql: Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None = None
 
@@ -327,7 +329,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     for st in snap.get("instance_sets") or []:
         res = results.get(st["query"])
         rows = res.rows if res is not None and res.status == "ok" else []
-        item = preview_counts(st, rows, max_setting=inp.set_max_instances)
+        item = preview_counts(st, rows, max_setting=inp.set_max_instances, settings=inp.settings)
         if item["max_clamped_from"] is not None:
             warnings.append(
                 f"Set {st['id']}: at most {item['max']} instances (setting "

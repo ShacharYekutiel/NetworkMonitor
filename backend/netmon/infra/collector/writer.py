@@ -224,13 +224,31 @@ def _has_forecast(t: Any) -> bool:
     )
 
 
-def _thresholds(row: Any) -> dict[str, float | None]:
-    return {
+def _thresholds(row: Any, dyn: Mapping[str, float | None] | None = None) -> dict[str, float | None]:
+    """The row's thresholds; [infra-S5] a bound the row leaves NULL takes the setting-bound
+    value resolved for this evaluation (`dyn`; the row's own number — an override — wins)."""
+    t = {
         "warning_min": row.warning_min,
         "warning_max": row.warning_max,
         "down_min": row.down_min,
         "down_max": row.down_max,
     }
+    for b, v in (dyn or {}).items():
+        if t.get(b) is None:
+            t[b] = v
+    return t
+
+
+def _target_defs(t: Any) -> list[Mapping[str, Any]]:
+    d = ((t.set_def or {}).get("sensor") or {}) if t.kind == "instance" else (t.definition or {})
+    return list(d.get("channels") or [])
+
+
+def _target_has_refs(t: Any) -> bool:
+    """[infra-S5] whether a target's channels have a setting-bound threshold."""
+    from netmon.infra.collector import bounds
+
+    return bounds.uses_settings(_target_defs(t))
 
 
 def evaluate_values(
@@ -240,16 +258,21 @@ def evaluate_values(
     checked_at: datetime,
     *,
     message: str = "",
+    dynamic: Mapping[str, Mapping[str, float | None]] | None = None,
+    crossed: Mapping[str, str] | None = None,
 ) -> EvaluatedResult:
     """The existing threshold evaluation over the stored channel rows (thresholds the user may
-    have edited), plus statuses forced by value maps. No channel with a status → `unknown`."""
+    have edited), plus statuses forced by value maps. No channel with a status → `unknown`.
+    [infra-S5] `dynamic`: channel key → setting-bound bounds resolved for this evaluation."""
     by_key = {v.key: v for v in values}
     chans: list[ChannelEval] = []
     for row in channel_rows:
-        t = _thresholds(row)
+        t = _thresholds(row, (dynamic or {}).get(row.key))
         cv = by_key.get(row.key)
         value = cv.value if cv else None
         st = cv.status if cv is not None and cv.status else channel_status(value, t)
+        if crossed and st in ("warning", "down") and row.key in crossed:
+            st = crossed[row.key]  # [infra-S5] `status_from`: the setting decides the status
         chans.append(ChannelEval(row.key, row.unit, value, st, t))
     statuses = [c.status for c in chans if c.status != "unknown"]
     if not statuses:
@@ -556,8 +579,11 @@ def evaluate_target(
     channel_values: Mapping[str, Mapping[str, float | None]] | None = None,
     sensor_state: dict[str, Any] | None = None,
     forecast_settings: Any = None,
+    bound_values: tuple[Mapping[str, Any], Mapping[str, Any]] | None = None,
 ) -> EvaluatedResult:
     """The status, message and channel values of one target for one collection result.
+    [infra-S5] `bound_values`: (the binding's params, the settings) for setting-bound channel
+    thresholds (read once per batch by the caller).
     [F0-05] `set_view` (`netmon.infra.sets.executor.SetView`): the set's instances in this
     result (rows for instance sensors and rollups) and its missing instances (their sensors
     follow `missing_policy`); `channel_values`: instance key → channel → value of the set's
@@ -639,7 +665,22 @@ def evaluate_target(
         sd = t.set_def or {}
         lf = "label" if set_view is not None else (sd.get("label") or "label")
         message = rollup_message(d, rows, lf)
-    ev = evaluate_values(values, channel_rows, float(q.duration_ms), at, message=message)
+    dynamic = None
+    crossed: dict[str, str] = {}
+    if bound_values is not None:
+        from netmon.infra.collector import bounds
+
+        dynamic = bounds.dynamic_bounds(defs, bound_values[0], bound_values[1])
+        for i, c in enumerate(defs):
+            if bounds.skipped(c, rows, bound_values[1]):  # no value, no status, no alert
+                values[i] = ChannelValue(str(c["key"]), None)
+            st = bounds.status_from(c, bound_values[1])
+            if st is not None:
+                crossed[str(c["key"])] = st
+    ev = evaluate_values(
+        values, channel_rows, float(q.duration_ms), at, message=message, dynamic=dynamic,
+        crossed=crossed or None,
+    )  # fmt: skip
     return ev
 
 
@@ -649,7 +690,7 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     from sqlalchemy import insert, select
 
     from netmon.infra.sets import executor as sets_exec
-    from netmon.models import Device, Sensor
+    from netmon.models import Device, Sensor, TemplateBinding
     from netmon.poller.processor import _measurements
     from netmon.services import dependencies
     from netmon.services import events as events_svc
@@ -730,6 +771,25 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 from netmon.services import settings as settings_svc
 
                 ev_max = int(await settings_svc.get(session, "infra_vendor_events_max_per_poll"))
+        # [infra-S5] setting-bound thresholds: the settings and the bindings' params once per
+        # batch, and only when a target of the batch has such a bound
+        bound_params: dict[int, Any] | None = None
+        bound_settings: dict[str, Any] | None = None
+        if any(_target_has_refs(t) for it in batch for t in it.targets):
+            from netmon.services import settings as settings_svc
+
+            if inv_values is None:
+                inv_values = await settings_svc.get_all(session)
+            bound_settings = inv_values
+            bids = sorted({t.binding_id for it in batch for t in it.targets if t.binding_id})
+            bound_params = {
+                int(r.id): dict(r.params or {})
+                for r in await session.execute(
+                    select(TemplateBinding.id, TemplateBinding.params).where(
+                        TemplateBinding.id.in_(bids)
+                    )
+                )
+            }
         bo_settings = None
         if any(it.result.outcome == "failed" for it in batch):
             from netmon.infra import backoff
@@ -813,6 +873,11 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                     channel_values=inst_values.get(vk),
                     sensor_state=state,
                     forecast_settings=fc_settings,
+                    bound_values=(
+                        (bound_params.get(t.binding_id) or {}, bound_settings)
+                        if bound_params is not None and bound_settings is not None
+                        else None
+                    ),
                 )
                 if t.kind == "instance":
                     if ev.ok:
@@ -828,6 +893,19 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         )
                 if rate_state != (state.get("infra_rate") or {}):
                     state["infra_rate"] = rate_state
+                if bound_params is not None and bound_settings is not None:
+                    # [infra-S5] the effective setting-bound thresholds and their source, as
+                    # evaluated now (shown by the API with the channels)
+                    from netmon.infra.collector import bounds as cb
+
+                    eff = cb.effective(
+                        _target_defs(t),
+                        {c.key: c for c in s.channels},
+                        bound_params.get(t.binding_id) or {},
+                        bound_settings,
+                    )
+                    if eff and state.get("infra_bounds") != eff:
+                        state["infra_bounds"] = eff
                 if state != (s.state or {}):  # rate state, [infra-S1] forecast rings
                     s.state = state
                 if ev.status == "down":

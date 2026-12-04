@@ -326,6 +326,16 @@ def channel_out(c: Any) -> dict[str, Any]:
     }
 
 
+def _with_bounds(out: dict[str, Any], s: Any) -> dict[str, Any]:
+    """[infra-S5] a channel with setting-bound thresholds also carries `effective_thresholds`
+    (bound → `{value, source: sensor | param | setting, setting, param}`, as last evaluated;
+    absent for every other channel)."""
+    eff = ((getattr(s, "state", None) or {}).get("infra_bounds") or {}).get(out["key"])
+    if eff:
+        out["effective_thresholds"] = eff
+    return out
+
+
 def ordered_channels(sensor: Any) -> list[Any]:
     tdef = SENSOR_TYPES.get(sensor.type)
     order = {ch.key: i for i, ch in enumerate(tdef.channels)} if tdef else {}
@@ -431,7 +441,9 @@ def sensor_out(
         "last_check_at": iso(s.last_check_at),
         "last_status_change_at": iso(s.last_status_change_at),
         "primary_channel": _primary_channel(s, tdef),
-        "channels": [channel_out(c) for c in ordered_channels(s)],
+        "channels": [
+            _with_bounds(channel_out(c), s) for c in ordered_channels(s)
+        ],  # [infra-S5] setting-bound thresholds: `effective_thresholds`
         "sort_order": s.sort_order,
         "impact": getattr(s, "impact", None) or "critical",  # [1.3]
         "acknowledgement": acknowledgement_out(s),

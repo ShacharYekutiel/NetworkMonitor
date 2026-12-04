@@ -507,12 +507,22 @@ async def _syncs(
         st = stored[sr.id]
         adds, excl = effective_rules(sr, spec)
         prev = sr.last_sync_result or {}
+        # [infra-S5] a `max` that follows a setting (owner item 20) is read at each sync
+        from netmon.infra.collector import bounds as cb
+
+        follows = cb.setting_ref(spec.get("max"))
+        if follows is not None:
+            want = await setting(session, follows)
+            limit = cb.set_max(spec["max"], {follows: want}, int(max_setting))[0]
+            if sr.max_instances != limit:
+                sr.max_instances = limit  # the set's API shows the value in force
         policy = sync_plan.SyncPolicy(
             has_sensor=spec.get("sensor") is not None,
             auto_add_on=sr.auto_add != "off",
             auto_add=adds,
             exclude=excl,
             max_instances=max(1, min(int(sr.max_instances), int(max_setting))),
+            limit_setting=follows,
             missing_policy=sr.missing_policy,
             missing_days=int(sr.missing_days),
             event_threshold=int(threshold),
@@ -533,6 +543,8 @@ async def _syncs(
             sensor_paused={sid: not s.enabled for sid, s in paused_sensors.items()},
         )
         result = plan.result()
+        if follows is not None and plan.capped:  # [infra-S5] the cap that bites names its setting
+            result = {**result, "limit_setting": follows}
         if plan.whole_set_gone:
             if sr.last_sync_result != result:
                 sr.last_sync_result = result
