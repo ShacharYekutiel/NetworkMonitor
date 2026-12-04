@@ -802,3 +802,48 @@ async def check_vhost_credential(session: Any, device: Any, snapshot: Mapping[st
     if plain is None or secret_conflicts_with_vhost(plain):
         # an unreadable stored secret is refused too: it cannot be shown to hold no credential
         raise validation_error(["body", "template_id"], VHOST_CREDENTIAL_MESSAGE)
+
+
+async def vhost_credential_conflict(session: Any) -> str | None:
+    """[infra-S7] NL-V 5, the credential side: after a change to an `http_api` credential (a
+    device's / group's own data, a profile, a profile choice) is flushed — the name of the first
+    device that has a binding with a vhost check and whose effective `http_api` credential would
+    now authenticate; None when there is none. Reads the vhost bindings (few: farms) and
+    resolves only their devices."""
+    from sqlalchemy import text as sql_text
+
+    from netmon.infra import credentials as cr
+    from netmon.models import Device
+
+    rows = (
+        await session.execute(
+            sql_text(
+                "SELECT b.resolved, b.device_id FROM template_bindings b "
+                "WHERE CAST(b.resolved -> 'queries' AS text) LIKE '%\"vhost\"%' ORDER BY b.id"
+            )
+        )
+    ).all()
+    seen: set[int] = set()
+    for r in rows:
+        did = int(r.device_id)
+        if did in seen or not snapshot_has_vhost(r.resolved or {}):
+            continue
+        seen.add(did)
+        device = await session.get(Device, did)
+        if device is None:
+            continue
+        res = await cr.resolve_device(session, device, cr.HTTP_API)
+        if res.handle is None:
+            continue
+        plain = await cr.open_handle(session, res.handle)
+        if plain is None or secret_conflicts_with_vhost(plain):
+            return str(device.name)
+    return None
+
+
+def vhost_save_message(device_name: str) -> str:
+    return (
+        f"device {device_name} has a check with vhost, which never sends a credential: this "
+        "http_api credential would authenticate (remove its user name / password / token; its "
+        "CA and pin may stay)"
+    )

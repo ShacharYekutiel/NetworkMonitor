@@ -572,3 +572,68 @@ async def test_no_connection_reuse_across_vhosts(
         await s.close()
     assert [(r["tls_ok"], r["tls_error"]) for r in out] == [(1, None), (0, "name"), (1, None)]
     assert tls_server.sni == [VHOST, OTHER, VHOST]
+
+
+@requires_db
+async def test_nlv5_credential_side_refused_at_save(
+    rt: Any, admin: httpx.AsyncClient, vh_templates: None
+) -> None:
+    """NL-V 5, the other direction: once a device has a vhost binding, saving an http_api
+    credential that would authenticate and reaches it — the device's own, its group's (inherited),
+    a profile chosen for it, or an edit of that profile — is a 422, nothing stored."""
+    from tests.conftest import make_device
+
+    rt.features.values["infra_applications"] = True
+    try:
+        r = await admin.post("/api/groups", json={"name": "Farm group"})
+        assert r.status_code == 201, r.text
+        gid = int(r.json()["id"])
+        dev = await make_device(admin, name="farm-vh2", host="127.0.0.1", infra_kind="service",
+                                group_id=gid)  # fmt: skip
+        body = {"template_id": "t_vh", "params": {"apps": [{"id": "a", "host": VHOST}]}}
+        r = await admin.post(f"/api/devices/{dev['id']}/bindings", json=body)
+        assert r.status_code == 201, r.text
+
+        def refused(r: httpx.Response) -> None:
+            assert r.status_code == 422, r.text
+            d = r.json()["error"]["details"][0]
+            assert d["loc"] == ["body", "credentials"] and "farm-vh2" in d["msg"]
+            assert "pw-MARKER" not in r.text and "tok-MARKER" not in r.text
+
+        basic = {"credentials": {"auth": "basic", "username": "mon", "password": "pw-MARKER"}}
+        refused(await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api", json=basic))
+        bearer = {"credentials": {"auth": "bearer", "token": "tok-MARKER"}}
+        refused(await admin.put(f"/api/groups/{gid}/node-credentials/http_api", json=bearer))
+        # nothing was stored
+        r = await admin.get(f"/api/devices/{dev['id']}/node-credentials")
+        state = next(i for i in r.json()["items"] if i["kind"] == "http_api")
+        assert state.get("mode") in (None, "none", "inherit"), state
+        # trust only on the group is fine
+        trust = {"credentials": {"auth": "none"}}
+        r = await admin.put(f"/api/groups/{gid}/node-credentials/http_api", json=trust)
+        assert r.status_code == 200, r.text
+        # a profile that authenticates, chosen for the device: refused
+        r = await admin.post("/api/connection-profiles", json={"kind": "http_api", "name": "API",
+                             "credentials": {"auth": "basic", "username": "u",
+                                             "password": "pw-MARKER"}})  # fmt: skip
+        assert r.status_code == 201, r.text
+        auth_profile = int(r.json()["id"])
+        refused(await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api",
+                                json={"profile_id": auth_profile}))  # fmt: skip
+        # a trust-only profile chosen, then edited to authenticate: the edit is refused
+        r = await admin.post("/api/connection-profiles", json={"kind": "http_api", "name": "Trust",
+                             "credentials": {"auth": "none"}})  # fmt: skip
+        assert r.status_code == 201, r.text
+        trust_profile = int(r.json()["id"])
+        r = await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api",
+                            json={"profile_id": trust_profile})  # fmt: skip
+        assert r.status_code == 200, r.text
+        refused(await admin.patch(f"/api/connection-profiles/{trust_profile}",
+                                  json={"credentials": {"auth": "bearer",
+                                                        "token": "tok-MARKER"}}))  # fmt: skip
+        # a device without a vhost binding keeps its credential as before
+        other = await make_device(admin, name="plain-api", host="127.0.0.2")
+        r = await admin.put(f"/api/devices/{other['id']}/node-credentials/http_api", json=basic)
+        assert r.status_code == 200, r.text
+    finally:
+        rt.features.values.pop("infra_applications", None)
