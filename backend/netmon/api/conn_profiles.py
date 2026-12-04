@@ -313,9 +313,9 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
-    if kind not in ("http_api", "vsphere") and body.port is not None:  # [infra-F0] IT-X16
+    if kind not in ("http_api", "vsphere", "storage_api") and body.port is not None:  # IT-X16
         raise validation_error(
-            ["body", "port"], "port is only valid for http_api and vsphere profiles"
+            ["body", "port"], "port is only valid for http_api, vsphere and storage_api profiles"
         )
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
@@ -340,6 +340,8 @@ async def _run_test(
             out = await http_api_test(host, cr.session_secret(plain), body.path or "/", body.port)
         elif kind == "vsphere":  # [infra-S1] S1-07 shell; the steps are S1-09's
             out = await _vsphere_test(rt, host, stored, profile_id, body.port)
+        elif kind == "storage_api":  # [infra-S2] S2-04
+            out = await _storage_test(rt, host, stored, profile_id, body.port)
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -401,6 +403,35 @@ async def _vsphere_test(
             [{k: body[k] for k in ("step", "steps", "certificate_sha256")}],
         )
     body["privileges"] = sources.privileges_out(body["privileges"], body["privileges"]["blocking"])
+    return body
+
+
+async def _storage_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S2] S2-04 `storage_api` connection test (api.md § [infra-S2] Endpoints): the
+    plaintext credential (unsaved values or the profile's) goes to
+    `netmon.infra.rest.conntest.run` (GETs only; nothing stored, never pins, never accepts).
+    `502 storage_api_error` names the step; `message` carries no credential material."""
+    from netmon.infra import credentials as cr
+    from netmon.infra.rest import conntest
+    from netmon.infra.storage import sources as st_sources
+    from netmon.services import settings as settings_svc
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.storage_session_secret(plain)
+    async with rt.sessionmaker() as session:
+        protection = bool(await settings_svc.get(session, "infra_storage_block_excess_privileges"))
+    ok, body = await conntest.run(host, secret, protection_on=protection, port=port)
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "storage_api_error", body["message"], [{k: body[k] for k in keys}])
+    rep = body["privileges"]
+    body["privileges"] = st_sources.privileges_out(rep, rep["blocking"], True)
     return body
 
 
@@ -515,12 +546,55 @@ async def test_new_profile(
     return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
 
 
+def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
+    """The secret fields of a saved node-table profile (`vsphere`, `storage_api`: password;
+    `http_api`: password, token) a test would take from storage: set in the profile and not
+    entered in the request's `credentials` (a value or "" counts as entered, as 1.8.1)."""
+    from netmon.infra import credentials as cr
+
+    fields = cr.HTTP_API_FIELDS if p.kind == cr.HTTP_API else ("password",)
+    entered = {k for k, v in (given if isinstance(given, dict) else {}).items() if v is not None}
+    plain = cr.open_data(p.data, cr.profile_owner(p.id))[0] if p.data else {}
+    return [f for f in fields if plain.get(f) and f not in entered]
+
+
+async def _check_node_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
+    """[infra-S2] The 1.8.1 stored-secret rule (`_check_secret_target`, rel-1.8.1) for the
+    node-table kinds: a saved profile's stored secret goes only to a device whose EFFECTIVE
+    credential of the kind is this profile (assigned to the device, or inherited through its
+    groups with nothing lower taking precedence). A typed host, or a device that does not use
+    the profile, needs every stored secret the test would send entered again in `credentials`:
+    `422 secret_required`, details name the fields. Nothing is sent before this check. Folds
+    into `_check_secret_target` at the main -> infra merge (same shape and texts)."""
+    missing = _node_secrets_used(p, body.credentials)
+    if not missing:
+        return
+    if body.device_id is not None and body.host is None:
+        d = await session.get(Device, body.device_id)
+        if d is None:
+            raise not_found("Device")
+        res = await conn_profiles.resolve_device(session, p.kind, d)
+        if res.mode == "profile" and res.profile_id == p.id:
+            return
+        why = "the device does not use this profile"
+    else:
+        why = "the target is not a device that uses this profile"
+    raise ApiError(
+        422,
+        "secret_required",
+        f"Enter the secret again to test the profile against this target ({why})",
+        [{"loc": ["body", "credentials", f], "msg": "required for this target"} for f in missing],
+    )
+
+
 @router.post("/api/connection-profiles/{profile_id}/test")
 async def test_profile(
     profile_id: int, body: ProfileTestIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
     p = await _get(session, profile_id)
     sp = _check_kind(p.kind, ["body", "kind"], rt)
+    if sp.node_table:  # [infra-S2] the 1.8.1 stored-secret rule for node-table kinds
+        await _check_node_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
     if body.credentials is not None:  # unsaved edits merged over the stored profile
