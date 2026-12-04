@@ -45,6 +45,12 @@ GOLDEN_SSO = (
     "    dns_lookup_kdc = false\n"
     "    dns_lookup_realm = false\n"
 )
+# [infra-S6] SSO's [libdefaults] with infra realms: SSO's keys exactly, then the two lines
+GOLDEN_SSO_INFRA = (
+    GOLDEN_SSO
+    + "    # names are used as entered; Kerberos needs the server's FQDN\n"
+    + '    qualify_shortname = ""\n'
+)
 CORP = kc.WinrmRealm("CORP.EXAMPLE", ("dc1.corp.example", "dc2.corp.example:88"))
 
 
@@ -64,14 +70,46 @@ def test_off_is_byte_identical_to_sso() -> None:
         assert c is not None and c.text == GOLDEN_SSO and c.warnings == ()
     assert kc.compose([""], []).text == kp.krb5_conf("")  # type: ignore[union-attr]
     assert kc.compose(None, []) is None  # neither side: no file at all
+    # [infra-S6] no infra realm in the file (all of them SSO's): still SSO's bytes exactly,
+    # without qualify_shortname
+    c = kc.compose(["EXAMPLE.NET"], [kc.WinrmRealm("EXAMPLE.NET", ("dc9.example.net",))])
+    assert c is not None and c.text == GOLDEN_SSO and "qualify_shortname" not in c.text
+
+
+def test_qualify_shortname_only_with_infra_realms() -> None:
+    """[infra-S6] A file with infra realms sets `qualify_shortname = ""` (with its comment) in
+    its one `[libdefaults]`: merged after SSO's keys, never a second header."""
+    c = kc.compose(["EXAMPLE.NET"], [CORP])
+    assert c is not None
+    assert c.text.count("[libdefaults]") == 1 and c.text.count("qualify_shortname") == 1
+    head = c.text[: c.text.index("[realms]")]
+    assert head == GOLDEN_SSO_INFRA + "\n"  # inside SSO's section, SSO's lines unchanged
+    # WinRM-only file: its own [libdefaults] carries it too
+    c = kc.compose(None, [CORP])
+    assert c is not None and c.text.count("[libdefaults]") == 1
+    head = c.text[: c.text.index("[realms]")]
+    assert head.endswith(
+        "    # names are used as entered; Kerberos needs the server's FQDN\n"
+        '    qualify_shortname = ""\n\n'
+    )
+    # the merge itself: after the section's last key, before the next section; a text without
+    # the section gets one first
+    m = kc._merge_libdefaults(
+        "[libdefaults]\n    a = 1\n\n[realms]\n    X = {\n    }\n", ["    b = 2"]
+    )
+    assert m == "[libdefaults]\n    a = 1\n    b = 2\n\n[realms]\n    X = {\n    }\n"
+    assert (
+        kc._merge_libdefaults("[realms]\n", ["    b = 2"])
+        == "[libdefaults]\n    b = 2\n\n[realms]\n"
+    )
 
 
 def test_winrm_only_adds_realms_and_mappings() -> None:
     lab = kc.WinrmRealm("LAB.TEST", ("10.0.0.5:88",))
     c = kc.compose(["EXAMPLE.NET"], [CORP, lab])
     assert c is not None and c.warnings == ()
-    assert c.text.startswith(GOLDEN_SSO)  # [libdefaults] + default_realm exactly SSO's
-    added = c.text[len(GOLDEN_SSO) :]
+    assert c.text.startswith(GOLDEN_SSO_INFRA)  # [libdefaults] + default_realm exactly SSO's
+    added = c.text[len(GOLDEN_SSO_INFRA) :]
     assert "[libdefaults]" not in added and "default_realm" not in added
     assert added == textwrap.dedent(
         """
@@ -100,7 +138,7 @@ def test_sso_wins_on_a_conflict_with_a_warning() -> None:
     assert c is not None
     assert "EXAMPLE.NET = {" not in c.text and "dc9.example.net" not in c.text
     assert ".example.net" not in c.text  # no mapping of the SSO realm's domain either
-    assert c.text.startswith(GOLDEN_SSO)
+    assert c.text.startswith(GOLDEN_SSO_INFRA)
     assert (
         len(c.warnings) == 1
         and _names_realm(c.warnings[0], "EXAMPLE.NET")
@@ -224,7 +262,7 @@ async def test_refresh_follows_feature_and_sso(stub: SimpleNamespace, tmp_path: 
     stub.rt.features.values["infra_servers"] = True
     await kc.refresh(stub.rt)
     text = conf.read_text()
-    assert text.startswith(GOLDEN_SSO) and "CORP.EXAMPLE = {" in text
+    assert text.startswith(GOLDEN_SSO_INFRA) and "CORP.EXAMPLE = {" in text
     assert stub.events == []
     # an SSO restart keeps WinRM's realms
     kc.write_sso(run, ["EXAMPLE.NET"])
@@ -429,8 +467,9 @@ def test_parent_domain_keeps_sso_domain_mapping() -> None:
     parent = kc.WinrmRealm("EXAMPLE.COM", ("dc1.example.com",))
     c = kc.compose(["CORP.EXAMPLE.COM"], [parent])
     assert c is not None and c.warnings == ()
-    assert c.text.startswith(kp.krb5_conf("CORP.EXAMPLE.COM"))  # SSO's part untouched
-    tail = c.text[len(kp.krb5_conf("CORP.EXAMPLE.COM")) :]
+    sso_part = kp.krb5_conf("CORP.EXAMPLE.COM") + "\n".join(kc.QUALIFY_SHORTNAME) + "\n"
+    assert c.text.startswith(sso_part)  # SSO's part untouched (+ qualify_shortname)
+    tail = c.text[len(sso_part) :]
     assert tail.endswith(
         "[domain_realm]\n"
         "    .example.com = EXAMPLE.COM\n"
@@ -443,14 +482,15 @@ def test_parent_domain_keeps_sso_domain_mapping() -> None:
     assert c.text.count("# keeps") == 1
     # unrelated domains add no SSO mapping nor comment (the earlier outputs are unchanged)
     c = kc.compose(["EXAMPLE.NET"], [CORP])
-    assert ".example.net" not in c.text and "#" not in c.text  # type: ignore[union-attr]
+    assert ".example.net" not in c.text and "# keeps" not in c.text  # type: ignore[union-attr]
     # a child of the SSO domain needs none either (its own entry is the longer match)
     c = kc.compose(["EXAMPLE.COM"], [kc.WinrmRealm("CORP.EXAMPLE.COM", ("dc.corp.example.com",))])
     assert "    .example.com = EXAMPLE.COM" not in c.text  # type: ignore[union-attr]
-    assert "#" not in c.text  # type: ignore[union-attr]
-    for sso in (["EXAMPLE.NET"], None):  # SSO alone / WinRM alone: never a comment
+    assert "# keeps" not in c.text  # type: ignore[union-attr]
+    for sso in (["EXAMPLE.NET"], None):  # SSO alone / WinRM alone: never a `# keeps` comment
         c = kc.compose(sso, [] if sso else [CORP])
-        assert c is not None and "#" not in c.text
+        assert c is not None and "# keeps" not in c.text
+    assert "#" not in kc.compose(["EXAMPLE.NET"], []).text  # type: ignore[union-attr]
 
 
 HOST_REALM = r"""
@@ -573,7 +613,7 @@ async def test_db_realms_only_while_applications_on(
     db_stub.rt.features.values["infra_applications"] = True
     await kc.refresh(db_stub.rt)
     text = conf.read_text()
-    assert text.startswith(GOLDEN_SSO) and "SQL.EXAMPLE = {" in text
+    assert text.startswith(GOLDEN_SSO_INFRA) and "SQL.EXAMPLE = {" in text
     assert "dc1.sql.example" in text and "IGNORED" not in text
     # with WinRM's realms too: both, one entry per realm, KDC lists joined
     db_stub.rt.features.values["infra_servers"] = True
@@ -666,10 +706,47 @@ async def test_psrp_realms_only_while_both_toggles_on(
     feats["infra_applications"], feats["infra_mgmt_cmdlets"] = True, True
     await kc.refresh(db_stub.rt)
     text = conf.read_text()
-    assert text.startswith(GOLDEN_SSO) and "EXCH.EXAMPLE = {" in text
+    assert text.startswith(GOLDEN_SSO_INFRA) and "EXCH.EXAMPLE = {" in text
     assert "dc1.exch.example" in text and "evil.example.net" not in text  # SSO wins
     assert any(_names_realm(e, "EXAMPLE.NET") for e in db_stub.events)
     feats["infra_mgmt_cmdlets"] = False
     await kc.refresh(db_stub.rt)
     assert conf.read_text() == GOLDEN_SSO
     feats.pop("infra_mgmt_cmdlets", None)
+
+
+SHORT_NAME_SPN = r"""
+import sys, gssapi
+n = gssapi.Name("HTTP@" + sys.argv[1], gssapi.NameType.hostbased_service)
+print(str(n.canonicalize(gssapi.MechType.kerberos)).split("@")[0])
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or importlib.util.find_spec("gssapi") is None,
+    reason="needs Linux and python-gssapi",
+)
+def test_mit_keeps_a_short_name_as_entered(tmp_path: Path) -> None:
+    """[infra-S6] MIT's own name for a short host under a DNS search domain (LOCALDOMAIN, as on a
+    CI runner): the SSO-only file lets krb5 >= 1.18 append it; the file with infra realms keeps
+    `HTTP/exch01` as entered."""
+
+    def spn(conf: Path) -> str:
+        env = dict(os.environ, KRB5_CONFIG=str(conf), LOCALDOMAIN="corp.test")
+        env.pop("KRB5_TRACE", None)
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", SHORT_NAME_SPN, "exch01"],
+            capture_output=True, text=True, env=env,
+        )  # fmt: skip
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip()
+
+    sso = kc.write_sso(tmp_path / "sso", ["EXAMPLE.NET"])
+    before = spn(sso)
+    if before == "HTTP/exch01":
+        pytest.skip("this krb5 does not qualify short names (< 1.18)")
+    assert before == "HTTP/exch01.corp.test"
+    kc.reset()
+    with kc._state.lock:  # noqa: SLF001 - the WinRM side, as refresh() sets it
+        kc._state.winrm = [CORP]  # noqa: SLF001
+    assert spn(kc.write_sso(tmp_path / "infra", ["EXAMPLE.NET"])) == "HTTP/exch01"

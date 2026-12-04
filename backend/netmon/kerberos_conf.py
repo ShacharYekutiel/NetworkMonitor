@@ -22,6 +22,11 @@ WinRM side `refresh(rt)` (collector settings load, feature change, a winrm crede
 [infra-S5] The SQL Server `db` credentials with `auth: kerberos` add their realms / KDCs the same
 way (architecture § IT.10.4: the KDC rules of IT.8.3), only while `infra_applications` is ON;
 every rule above applies to them unchanged ("WinRM realms" below means both kinds).
+
+[infra-S6] A file that carries infra realms (WinRM / db / psrp) also sets `qualify_shortname = ""`
+in its one `[libdefaults]` (merged into SSO's section, never a second header): MIT krb5 >= 1.18
+would otherwise qualify a short host name with the collector's DNS search domain. The SSO-only
+file stays byte-identical.
 """
 
 from __future__ import annotations
@@ -113,6 +118,14 @@ def realms_of(
     return merge_realms(out), warnings
 
 
+# [infra-S6] a file with infra realms: MIT krb5 >= 1.18 would qualify a short host name with the
+# collector's DNS search domain (HTTP/exch01 -> HTTP/exch01.<search domain>); keep it as entered
+QUALIFY_SHORTNAME = (
+    "    # names are used as entered; Kerberos needs the server's FQDN",
+    '    qualify_shortname = ""',
+)
+
+
 def _winrm_libdefaults() -> list[str]:
     return [
         "[libdefaults]",
@@ -121,8 +134,24 @@ def _winrm_libdefaults() -> list[str]:
         "    dns_lookup_kdc = true",
         "    dns_lookup_realm = false",
         "    udp_preference_limit = 0",
+        *QUALIFY_SHORTNAME,
         "",
     ]
+
+
+def _merge_libdefaults(base: str, extra: Sequence[str]) -> str:
+    """`extra` appended to `base`'s `[libdefaults]` section (after its last key; never a second
+    header), or a new section first when `base` has none."""
+    lines = base.split("\n")
+    if "[libdefaults]" not in (x.strip() for x in lines):
+        return "\n".join(["[libdefaults]", *extra, ""]) + "\n" + base
+    start = next(i for i, x in enumerate(lines) if x.strip() == "[libdefaults]")
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines)
+    )
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join([*lines[:end], *extra, *lines[end:]])
 
 
 def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[tuple[str, str]] = ()) -> list[str]:
@@ -194,6 +223,7 @@ def compose(
             )
     if not added:
         return Composed(base, tuple(warns))
+    base = _merge_libdefaults(base, QUALIFY_SHORTNAME)  # [infra-S6] only with infra realms
     text = base + "\n" + "\n".join(_sections(added, sso_under_winrm(sso, added)))
     return Composed(text, tuple(warns), tuple(r.name for r in added))
 
