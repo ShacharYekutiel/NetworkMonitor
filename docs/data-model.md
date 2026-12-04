@@ -8368,11 +8368,14 @@ has one (else NULL).
 
 ## [infra-S3] Sets of `windows_server`
 
+Attribute names are the WMI property names as read (no rename in `wmi_class`; see § [infra-S4] Sets; as built in the
+S3 templates). `used_pct` is a channel, not an attribute.
+
 | Set | key | label | attributes | sensor |
 |---|---|---|---|---|
-| `volumes` | `DeviceID` (volume GUID path) | `Name` (drive letter or mount path) | `label`, `file_system`, `capacity`, `free`, `used_pct` | `used_pct` 85 / 95, `free`, `days_to_full`; missing → warning |
-| `services` | `Name` | `DisplayName` | `start_mode`, `delayed`, `state`, `pid` (`track: event` on `state`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
-| `nics` | adapter `Name` | adapter `Name` | `speed`, `bandwidth`, `errors_in`, `errors_out` | throughput / errors for enabled adapters |
+| `volumes` | `DeviceID` (volume GUID path) | `Name` (drive letter or mount path) | `Label`, `FileSystem`, `Capacity`, `FreeSpace` | `used_pct` 85 / 95, `free`, `days_to_full`; missing → warning |
+| `services` | `Name` | `DisplayName` | `StartMode`, `DelayedAutoStart`, `State`, `ProcessId` (`track: event` on `State`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
+| `nics` | adapter `Name` | adapter `Name` | `CurrentBandwidth` | throughput / errors for adapters with a bandwidth (auto-add `CurrentBandwidth gt 0`, ≤ 32) |
 
 **AD import binds without a dry run** (c940da6): templates chosen in the import are bound to the created / linked
 devices with their default params and no per-device dry run (the S1 host-import rule; up to 100 servers per
@@ -8451,20 +8454,39 @@ Created with the binding (bind transaction), deleted with it.
 
 ## [infra-S4] Schema-2 additions
 
+**`facts: [{fact, query, op: "rows"}]`** (S4-04, 305ed05; lead ruling (a)): a template may declare binding facts.
+`fact` ∈ the code-known list `netmon.templates.schema2.FACT_NAMES` (today only `cluster_member` — a template never
+writes an arbitrary fact that drives product behaviour; `unknown fact: X`); `query` a plain query of the template, not
+`for_each` / `each_node` (`unknown query: X`, `a fact reads one query of the binding (not for_each / each_node)`);
+`op: rows` only (true when the query returned at least one row, false when it returned none). The binding snapshot
+carries `facts` (and `members`) top-level only when declared. **Evaluation** (`netmon.infra.bindings.facts.facts_from(declared,
+results, previous) -> dict | None`, pure; called by the batch writer): only an `ok`, **not truncated** result sets its
+fact; an `error`, `timeout`, `denied`, `not_present`, `unsupported_version` or truncated result — or a query that did not
+run in this collection — **keeps the previous value** (an absent fact stays absent; a fact never flips to false on an
+error); other keys of `detected_facts` are kept; `None` = nothing changed (no write). The planner runs every query a
+`facts` entry names at **3600 s**, even when no sensor reads it. `template_bindings.detected_facts` values are therefore
+strings (probe facts: edition, platform) **or booleans** (declared facts). `windows_server` v2: query `cluster_probe`
+(`service_state` `ClusSvc`) + `facts: [{fact: cluster_member, query: cluster_probe, op: rows}]`.
+
 `queries[].each_node: bool` and `template.members: {query, key, match: "name"}` — architecture § IT.9.3 (messages
 `each_node needs a cluster template`, `members.query must be a query of this template`, `members needs exactly one
 row-set query`). Present in the normalised form only when used (digests unchanged).
 
 ## [infra-S4] Sets of `windows_failover_cluster`
 
+Attribute names are the **WMI property names** as read (`State`, `OwnerNode`, …): the `wmi_class` kind returns
+properties under their own names and has no rename (a rename would be a field mapping per query — not in the kind,
+IT.8.4), so every S3 / S4 template keys, labels, attributes, rules, rollups and view columns on the WMI names
+(alignment with the as-built template, 7bb27a6). Channel keys (`state`, `used_pct`, …) are the template's own.
+
 | Set | key | label | attributes | sensor |
 |---|---|---|---|---|
-| `nodes` | `Name` | `Name` | `state`, `drain_status`, `node_weight`, `dynamic_weight`, `highest_version` | per node: state (up up; down down; paused warning (owner item 17); joining warning; unknown warning) |
-| `roles` | `Name` | `Name` | `state`, `owner_node` (`track: event`), `group_type`, `is_core`, `priority` | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
-| `resources` | `Name` | `Name` | `type`, `state`, `owner_group`, `owner_node`, `is_core` | attributes-only (rollups) |
-| `networks` | `Name` | `Name` | `state`, `role` | attributes-only; rollup `networks_not_up` |
-| `interfaces` | `Name` | `Name` | `node`, `network`, `state` | attributes-only; rollup `interfaces_failed` |
-| `disks` | `VolumeGuid` (else `Path`) | `VolumeLabel` / `Path` | `total_mb`, `free_mb`, `used_pct` | per disk: `used_pct` 85 / 95, `free`, `days_to_full` |
+| `nodes` | `Name` | `Name` | `State`, `NodeDrainStatus`, `NodeWeight`, `DynamicWeight`, `NodeHighestVersion` | per node: state (up up; down down; paused warning (owner item 17); joining warning; unknown warning) |
+| `roles` | `Name` | `Name` | `State`, `OwnerNode` (`track: event`), `GroupType`, `IsCore`, `Priority` | per role by auto-add (owner item 16): state (online up; partial online warning; offline warning; failed down; pending warning) |
+| `resources` | `Name` | `Name` | `Type`, `State`, `OwnerGroup`, `OwnerNode`, `IsCoreResource` | attributes-only (rollups) |
+| `networks` | `Name` | `Name` | `State`, `Role` | attributes-only; rollup `networks_not_up` |
+| `interfaces` | `Name` | `Name` | `Node`, `Network`, `State` | attributes-only; rollup `interfaces_failed` |
+| `disks` | `VolumeGuid` | `Path` | `VolumeLabel`, `TotalSize`, `FreeSpace` (MB, as WMI reports them) | per disk: channels `used_pct` 85 / 95, `free`, `days_to_full` (computed from `TotalSize` / `FreeSpace`) |
 
 ## [infra-S4] Settings keys
 

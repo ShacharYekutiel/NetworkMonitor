@@ -6216,6 +6216,7 @@ credential of its own; nodes use theirs).
 |---|---|
 | `BindingPreview` | **`cluster: ClusterPreview \| null`** — non-null for `windows_failover_cluster`; always present (`null`) for other schema-2 templates |
 | `Device` / `TreeDevice` | a node device's `infra_source`-like mark is **not** added; the cluster membership is visible through `GET /api/infra/relations?device_id=` (F0) and the cluster card |
+| `Binding.detected_facts` | `Record<string, string \| boolean> \| null` — declared template facts (S4-04, data-model § [infra-S4] Schema-2 additions: `facts`) are booleans, e.g. `{"cluster_member": true}`; probe facts stay strings. A fact is set only by an ok, not-truncated result and never flips to false on an error; absent = never determined |
 | `CollectionState` of the cluster device | `via_device_id: number \| null`, `via_device_name: string \| null` — the node that served (present only on cluster devices) |
 | `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access` |
 | Event list | `infra_vendor_event` rows with prefix `Cluster` carry `vendor.subject` = the node name |

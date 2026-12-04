@@ -4530,6 +4530,8 @@ snapshots but their `sql_query` queries are skipped with "user SQL is turned off
 - **Version** (`version.py`): parsing (`dotted` / `semver` / regex), range matching, `variant_choice`,
   `version_status` (data-model § Version detection).
 
+*[infra-S4] note:* `detected_facts` may also hold booleans set by a template's declared `facts` (§ IT.9.3, S4-04).
+
 #### IT.3.7 Instance sets, attributes, rollups
 
 `sets/attrs.py`: compare-and-batch-write per collection; `sets/sync.py`: the § 3.4 rules (pure planner
@@ -6355,6 +6357,13 @@ mirrored there — the stop compares both); so S4 reads System on **every** node
   as `query_id` `<query id>@<node device id>` (`infra_query_cursors.query_id` widened to 64).
 - `template.members: {query: <query id>, key: <field>, match: name}` — names the query whose rows are the member nodes
   (S4: `nodes`, field `Name`), so the runtime and the node preview know them; at most one per template.
+- **`facts: [{fact, query, op: rows}]`** (S4-04, 305ed05): code-known fact names (`schema2.FACT_NAMES`, today
+  `cluster_member`); `infra/bindings/facts.py` `facts_from(declared, results, previous)` returns the new
+  `detected_facts` or `None` when nothing changed; only an ok, not-truncated result sets a fact (rows > 0 → true,
+  0 → false); error / timeout / denied / not_present / unsupported_version / truncated / not run keep the previous value
+  and never flip it to false; the planner runs fact queries every 3600 s even when no sensor uses them. Normative text:
+  data-model § [infra-S4] Schema-2 additions; the binding snapshot (§ IT.3.6) carries `facts` / `members` only when
+  declared.
 - Nothing else; per-class numeric states use the existing `value_map`.
 
 #### IT.9.4 Nodes ↔ devices (`member_of`)
