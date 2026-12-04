@@ -153,9 +153,18 @@ async def list_events_impl(
             await session.execute(stmt.order_by(*order).offset(pg.offset).limit(pg.page_size))
         ).scalars()
         return page([event_out(e) for e in rows], total, pg.page, pg.page_size)
+    # the page first (today's access path, ORDER BY + LIMIT), then the side table for those
+    # rows only: one primary-key lookup per paged row, never a join over every matching event
+    # (which let the planner hash-join a sequential scan of the side table on large tables)
+    page_sq = stmt.order_by(*order).offset(pg.offset).limit(pg.page_size).subquery()
+    ev = aliased(Event, page_sq)
     v = aliased(Fields)
+    page_order = [ev.time.desc(), ev.id.desc()]
+    if sort == "severity":
+        page_order.insert(0, case(severity_svc.RANK, value=ev.severity, else_=0).desc())
     paged = (
-        stmt.outerjoin(v, v.event_id == Event.id)
+        select(ev)
+        .outerjoin(v, v.event_id == ev.id)
         .add_columns(
             v.channel.label("v_channel"),
             v.source.label("v_source"),
@@ -163,9 +172,7 @@ async def list_events_impl(
             v.subject.label("v_subject"),
             v.level.label("v_level"),
         )
-        .order_by(*order)
-        .offset(pg.offset)
-        .limit(pg.page_size)
+        .order_by(*page_order)
     )
     items = []
     for r in (await session.execute(paged)).all():
