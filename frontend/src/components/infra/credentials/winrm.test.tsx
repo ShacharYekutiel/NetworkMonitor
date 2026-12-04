@@ -1038,3 +1038,72 @@ describe('[infra-S3] S3-F1 profile kind and node section', () => {
     );
   });
 });
+
+describe('[infra-S5] 422 ntlm_disabled on save (winrm)', () => {
+  const refuse = {
+    status: 422,
+    body: { error: { code: 'ntlm_disabled', message: 'NTLM disabled', details: null } },
+  };
+  it.each(['en', 'he'] as const)(
+    'profile form: the protection named with a link to it (%s)',
+    async (lang) => {
+      await i18n.changeLanguage(lang);
+      mockFetch(
+        routes(
+          { lang, settings: { infra_winrm_https_only: true, infra_ntlm_allowed: true } },
+          (m, url) => (m === 'POST' && url === '/api/connection-profiles' ? refuse : undefined),
+        ),
+      );
+      wrap(<ProfileForm open onClose={() => undefined} />);
+      const kinds = await screen.findByTestId('profile-kind');
+      fireEvent.click(await within(kinds).findByRole('radio', { name: 'WinRM' }));
+      fireEvent.change(
+        screen.getByRole('textbox', {
+          name: new RegExp(`^${i18n.t('profiles.name', { lng: lang })}\\s*\\*?$`),
+        }),
+        { target: { value: 'p' } },
+      );
+      fireEvent.change(screen.getByTestId('winrm-auth'), { target: { value: 'ntlm' } });
+      fireEvent.change(screen.getByTestId('winrm-username'), { target: { value: 'D\\u' } });
+      fireEvent.change(screen.getByTestId('winrm-password'), { target: { value: SECRET } });
+      const save = screen.getByRole('button', {
+        name: i18n.t('common.save', { lng: lang }),
+      }) as HTMLButtonElement;
+      await waitFor(() => expect(save.disabled).toBe(false));
+      fireEvent.click(save);
+      const n = await screen.findByTestId('ntlm-disabled');
+      expect(n.textContent).toBe(
+        `${i18n.t('infra.s5.ntlmOff', { lng: lang })} ${i18n.t('infra.s3.cred.protectionLink', { lng: lang })}`,
+      );
+      expect(within(n).getByRole('link')).toHaveAttribute(
+        'href',
+        '/settings?tab=features#infra-protections',
+      );
+      expect(screen.queryByText('NTLM disabled')).toBeNull();
+    },
+  );
+
+  it('device form: the section says it with the link; the form error in the viewer language', async () => {
+    mockFetch(
+      routes({ settings: { infra_winrm_https_only: true, infra_ntlm_allowed: true } }, (m, url) =>
+        m === 'PUT' && url === '/api/devices/8/node-credentials/winrm' ? refuse : undefined,
+      ),
+    );
+    wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+    const sec = await screen.findByTestId('winrm-section');
+    fireEvent.click(
+      within(within(sec).getByTestId('winrm-mode')).getByRole('radio', { name: 'Manual' }),
+    );
+    fireEvent.change(within(sec).getByTestId('winrm-auth'), { target: { value: 'ntlm' } });
+    fireEvent.change(within(sec).getByTestId('winrm-username'), { target: { value: 'D\\u' } });
+    fireEvent.change(within(sec).getByTestId('winrm-password'), { target: { value: SECRET } });
+    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    const n = await within(sec).findByTestId('ntlm-disabled');
+    expect(within(n).getByRole('link', { name: 'Settings › Protections' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'NTLM is turned off under Settings › Protections',
+    );
+  });
+});

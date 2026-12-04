@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { errorMessage, type ErrorContext } from '../../../lib/errors';
 import type { InfraT } from '../../../i18n/infra';
+import { isApiError } from '../../../api/client';
 
 /** The node saved, its `http_api` credential did not; `credsError` is the credential request's error. */
 export class NodeSavedCredsError<N> extends Error {
@@ -34,7 +35,11 @@ export function nodeSaveErrorText(
 ): string {
   if (isNodeSavedCredsError(e))
     return ti(`f0.cred.nodeSavedCredsFailed.${what}`, {
-      reason: errorMessage(t, e.credsError, ctx),
+      // [infra-S5] NTLM refused by the protection: said in the viewer's language (the section links it)
+      reason:
+        isApiError(e.credsError) && e.credsError.code === 'ntlm_disabled'
+          ? ti('s5.ntlmOff')
+          : errorMessage(t, e.credsError, ctx),
     });
   return errorMessage(t, e, ctx);
 }

@@ -20,7 +20,6 @@ import { SshFields } from '../configbackup/SshEditor';
 import { useToast } from '../toast';
 import {
   Button,
-  ErrorBox,
   Field,
   FieldGroup,
   Input,
@@ -31,6 +30,7 @@ import {
 } from '../ui';
 import { ProfileTestDialog } from './ProfileTestDialog';
 // [infra-F0] F0-F3: the `http_api` kind (offered while an infra area is ON); [infra-S1] `vsphere`
+import { InfraSaveError } from '../infra/credentials/NtlmDisabled';
 import {
   isInfraProfileKind,
   useInfraProfileForm,
@@ -234,7 +234,8 @@ export function ProfileForm({
             <span className="text-xs text-ink-muted">{t('profiles.testUnsavedHint')}</span>
           </div>
         </fieldset>
-        {!nameTaken && <ErrorBox error={save.error} />}
+        {/* [infra-S5] 422 ntlm_disabled: said with a link to the protection */}
+        {!nameTaken && <InfraSaveError error={save.error} />}
         <ModalActions className="flex flex-wrap justify-end gap-2">
           <Button onClick={onClose}>{t('common.cancel')}</Button>
           <Button type="submit" variant="primary" busy={save.isPending} disabled={!valid}>

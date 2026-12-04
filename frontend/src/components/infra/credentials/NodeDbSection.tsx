@@ -13,6 +13,7 @@ import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { ErrorBox, Loading } from '../../ui';
 import { nodePutBody, type NodeChoice } from './httpApiForm';
 import { NodeCredSection } from './NodeHttpApiSection';
+import { isNtlmDisabled, NtlmDisabledNotice } from './NtlmDisabled';
 import { useDbProfiles } from './profiles';
 import { DbFields, useDbProtections } from './DbFields';
 import { DbTestDialog } from './DbTestDialog';
@@ -51,6 +52,8 @@ export function useDbNodeField(
   const [choice, setChoice] = useState<NodeChoice>(choiceFrom(state));
   const [form, setForm] = useState<DbForm>(dbFormFrom(credsOf(state)));
   const [touched, setTouched] = useState(false);
+  // the last save answered 422 ntlm_disabled (the protection changed after the form read it)
+  const [ntlmRefused, setNtlmRefused] = useState(false);
   // b7346f3: a test said the KDC must be entered (SSO Kerberos is on)
   const [kdcRequired, setKdcRequired] = useState(false);
   const stateKey = state ? JSON.stringify(state) : '';
@@ -60,6 +63,7 @@ export function useDbNodeField(
     setChoice(choiceFrom(s));
     setForm(dbFormFrom(credsOf(s)));
     setTouched(false);
+    setNtlmRefused(false);
   }, [open, stateKey]);
 
   const initialMode: CredentialMode = state?.mode ?? 'inherit';
@@ -92,7 +96,14 @@ export function useDbNodeField(
       manual: dbFormToInput(form),
     });
     if (!body) return;
-    const r = await f0Api.putNodeCredential(type, id, DB, body);
+    setNtlmRefused(false);
+    let r: NodeCredentialState;
+    try {
+      r = await f0Api.putNodeCredential(type, id, DB, body);
+    } catch (e) {
+      if (isNtlmDisabled(e)) setNtlmRefused(true);
+      throw e;
+    }
     qc.setQueryData(qkF0.nodeCreds(type, id), (old: { items: NodeCredentialState[] } | undefined) =>
       put(old?.items, r),
     );
@@ -127,13 +138,16 @@ export function useDbNodeField(
         )
       }
       fields={
-        <DbFields
-          value={form}
-          onChange={edit}
-          existing={existing}
-          protections={protections}
-          kdcRequired={kdcRequired}
-        />
+        <>
+          {ntlmRefused && <NtlmDisabledNotice />}
+          <DbFields
+            value={form}
+            onChange={edit}
+            existing={existing}
+            protections={protections}
+            kdcRequired={kdcRequired}
+          />
+        </>
       }
       testDialog={(onClose) => (
         <DbTestDialog
