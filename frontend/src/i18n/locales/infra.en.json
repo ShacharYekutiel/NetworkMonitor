@@ -2621,6 +2621,9 @@
         "down": "Down",
         "off": "Off (shown only)"
       }
+    },
+    "events": {
+      "server": "Exchange server"
     }
   }
 }
