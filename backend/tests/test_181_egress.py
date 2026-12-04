@@ -200,6 +200,15 @@ async def test_telegram_poller_client_is_guarded() -> None:
         assert isinstance(client._transport, egress.GuardedTransport)  # noqa: SLF001
 
 
+async def test_assistant_note_telegram_client_is_guarded() -> None:
+    from netmon.assistant.features.notes import NoteWorker
+
+    worker = NoteWorker.__new__(NoteWorker)
+    worker.transport = None
+    async with worker._tg_client() as client:  # noqa: SLF001
+        assert isinstance(client._transport, egress.GuardedTransport)  # noqa: SLF001
+
+
 # ---------------------------------------------------------------- the upgrade decision
 def test_loopback_integrations_of_an_upgrade() -> None:
     import importlib
