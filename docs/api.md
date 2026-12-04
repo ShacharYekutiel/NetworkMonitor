@@ -6282,7 +6282,8 @@ frame, audit value, export or log carries a password, a connection string, or a 
 
 | Type | Change |
 |---|---|
-| `ConnectionProfile.kind` / `CredentialKind` | gains `"db"`; `password_set`; `credentials.warnings` may hold `kdc_required_with_sso` (Kerberos, as S3) and `browser_ignored` |
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"db"`; `password_set`; `credentials.warnings` may hold `kdc_required_with_sso` (Kerberos, as S3) and `browser_ignored`. **`encrypt`:** the only accepted value is `"mandatory"`; the UI lists `"strict"` **disabled** with the text "not supported by NetworkMonitor yet" / "עדיין לא נתמך ב-NetworkMonitor" and never sends it (the server answers `422 strict_not_supported` if a client does). `auth: "service_identity"` where `capabilities.db_service_identity.available` is false → `422 not_available_here` (`message_l10n` carries the reason) |
+| `GET /api/infra/kinds` response | `capabilities` gains **`db_service_identity: {"available": boolean, "reason": string \| null}`** — present while `infra_applications` is ON; **the same shape and the same condition** as `winrm_service_identity` ([infra-S3]: native Windows install, service under a domain account (gMSA), SSPI usable; reasons `not_windows` / `container` / `sspi_missing` / `builtin_account` / `not_domain_account`); evaluated once at start-up |
 | `QueryKindInfo` | entry `sql_query` (`safety_class: "R2"`, `user_authorable: "switch"`, `installed: false` without pytds) |
 | `PrivilegeReport` | `method` gains `"sql_permissions"` |
 | `BindingPreview` | **`sql: SqlPreview \| null`** — non-null for `mssql_instance`; always present (`null`) for other schema-2 templates |
