@@ -30,11 +30,19 @@ MATCHERS: dict[str, tuple[str, ...]] = {  # matcher → the source attributes th
     "nfs": ("nas_host", "nas_path"),
     "vmfs_naa": ("naa",),
     "cluster_role": ("machine_name",),  # [infra-S5] S5-06
+    # [infra-S6] S6-05 (architecture § IT.11.8): the source row's label is the database / server /
+    # DAG name; only the attributes listed here must be declared by the set
+    "exchange_db_mount": ("mounted_on",),
+    "exchange_queue": (),
+    "dag_cluster": (),
 }
 TARGET_SETS: dict[str, tuple[str, ...]] = {
     "nfs": ("lifs", "volumes"),
     "vmfs_naa": ("luns",),
     "cluster_role": ("resources",),
+    "exchange_db_mount": ("mounted_databases",),  # of the mounting server's exchange_server
+    "exchange_queue": (),  # the exchange_server binding's `queues` sensor (no set)
+    "dag_cluster": (),  # the S4 cluster binding (infra_cluster_sources.cluster_name)
 }
 NETWORK_NAME_TYPE = "network name"  # MSCluster_Resource.Type, compared case-insensitively
 MAX_NAME = 253
@@ -212,3 +220,54 @@ def pick_cluster_role(machine_name: Any, resources: Iterable[tuple[int, Any, Any
         and network_name_of(name) == want
     ]
     return pick_first(ids)
+
+
+# ------------------------------------------------------------------ [infra-S6] Exchange
+def server_key(v: Any) -> str | None:
+    """An Exchange server compared by its short name, case-insensitive (`EX01`,
+    `ex01.example.test` and `EX01.` are the same server); None when empty."""
+    return normalise_name(v)
+
+
+def database_key(v: Any) -> str | None:
+    """A mailbox database name compared case-insensitively (names may hold spaces / dots)."""
+    if not isinstance(v, str):
+        return None
+    n = v.strip().lower()
+    return n if n and len(n) <= MAX_NAME else None
+
+
+def pick_db_mount(
+    database: Any, mounted_on: Any, candidates: Iterable[tuple[int, Any, Any]]
+) -> Pick:
+    """The `mounted_databases` row of `database` on the server it is mounted on;
+    `candidates`: (instance id, device name, row label). Several → the first by id, ambiguous."""
+    db, srv = database_key(database), server_key(mounted_on)
+    if db is None or srv is None:
+        return Pick(None, False)
+    return pick_first(
+        [
+            int(i)
+            for i, dev, label in candidates
+            if server_key(dev) == srv and database_key(label) == db
+        ]  # fmt: skip
+    )
+
+
+def pick_server(server: Any, candidates: Iterable[tuple[int, Any]]) -> Pick:
+    """`exchange_queue`: the target (binding / sensor) id of the server's own device;
+    `candidates`: (id, device name or DNS name)."""
+    want = server_key(server)
+    if want is None:
+        return Pick(None, False)
+    return pick_first([int(i) for i, name in candidates if server_key(name) == want])
+
+
+def pick_dag_cluster(dag: Any, clusters: Iterable[tuple[int, Any]]) -> Pick:
+    """`dag_cluster`: the S4 cluster binding whose cluster name is the DAG name (a DAG with an
+    administrative access point is a failover cluster of that name); `clusters`: (binding id,
+    cluster_name). A DAG without one matches nothing (null cells)."""
+    want = normalise_name(dag)
+    if want is None:
+        return Pick(None, False)
+    return pick_first([int(b) for b, name in clusters if normalise_name(name) == want])

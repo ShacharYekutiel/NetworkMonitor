@@ -396,3 +396,42 @@ def test_upgrade_preview_only_adds(tid: str) -> None:
     else:
         assert pv["queries_changed"] == [{"id": "volumes", "change": "changed"}]
         assert pv["sets_changed"] == ["volumes"] and pv["views_changed"] == []
+
+
+# ------------------------------------------------------------------ [infra-S6] S6-05 Exchange
+def test_exchange_matchers_declared() -> None:
+    from netmon.infra.views import backed_by as bb
+
+    assert bb.MATCHERS["exchange_db_mount"] == ("mounted_on",)
+    assert bb.MATCHERS["exchange_queue"] == () and bb.MATCHERS["dag_cluster"] == ()
+    assert bb.source_problem("exchange_db_mount", ["owning"], "databases") == (
+        "backed_by exchange_db_mount needs attributes mounted_on on set databases"
+    )
+    assert bb.source_problem("dag_cluster", [], "dags") is None
+
+
+def test_pick_db_mount() -> None:
+    from netmon.infra.views import backed_by as bb
+
+    cands = [
+        (7, "EX02", "DB01"),
+        (3, "ex01.example.test", "db01"),  # the same server by its DNS name, any case
+        (5, "EX01", "DB 02"),
+    ]
+    assert bb.pick_db_mount("DB01", "EX01", cands) == bb.Pick(3, False)
+    assert bb.pick_db_mount("db 02", "ex01.example.test.", cands) == bb.Pick(5, False)
+    assert bb.pick_db_mount("DB01", "EX03", cands) == bb.Pick(None, False)
+    assert bb.pick_db_mount("DB01", None, cands) == bb.Pick(None, False)
+    assert bb.pick_db_mount("", "EX01", cands) == bb.Pick(None, False)
+    dup = [*cands, (2, "EX01", "DB01")]
+    assert bb.pick_db_mount("DB01", "EX01", dup) == bb.Pick(2, True)
+
+
+def test_pick_server_and_dag_cluster() -> None:
+    from netmon.infra.views import backed_by as bb
+
+    assert bb.pick_server("ex02.example.test", [(4, "EX01"), (9, "EX02")]) == bb.Pick(9, False)
+    assert bb.pick_server(None, [(4, "EX01")]) == bb.Pick(None, False)
+    clusters = [(11, "DAG-SE"), (12, "CLU-SQL"), (13, "dag-se.example.test")]
+    assert bb.pick_dag_cluster("DAG-SE", clusters) == bb.Pick(11, True)
+    assert bb.pick_dag_cluster("DAG-19", clusters) == bb.Pick(None, False)  # IP-less DAG

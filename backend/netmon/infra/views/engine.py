@@ -673,6 +673,10 @@ async def _backed_by(
         return await _nfs(session, template, rows, reader.groups)
     if match == "cluster_role":  # [infra-S5] S5-06
         return await _cluster_role(session, template, rows, reader.groups)
+    if match == "exchange_db_mount":  # [infra-S6] S6-05
+        return await _db_mount(session, template, rows, reader.groups)
+    if match == "dag_cluster":  # [infra-S6] S6-05
+        return await _dag_cluster(session, template, rows, reader.groups)
     if match == "vmfs_naa":
         out: dict[int, _Backing] = {}
         wanted = {r.id: bb.naa_serials((r.attributes or {}).get("naa")) for r in rows}
@@ -753,6 +757,80 @@ async def _cluster_role(
         pick = bb.pick_cluster_role((r.attributes or {}).get("machine_name"), cands)
         if pick.instance_id is not None:
             out[r.id] = _hit(by_id[pick.instance_id], pick.ambiguous)
+    return out
+
+
+async def _db_mount(
+    session: Any, template: str, rows: Sequence[Any], groups: frozenset[int] | None
+) -> dict[int, _Backing]:
+    """[infra-S6] S6-05 an organisation `databases` row → the `mounted_databases` row of that
+    database on the `exchange_server` binding of the server it is mounted on (`mounted_on`):
+    one statement for the page (database labels `IN`, visibility joined in); the server is
+    matched by its short name in `backed_by.pick_db_mount`. Nothing is read twice."""
+    from netmon.infra.views import backed_by as bb
+
+    wanted = {
+        r.id: db
+        for r in rows
+        if (db := bb.database_key(r.label)) is not None
+        and bb.server_key((r.attributes or {}).get("mounted_on")) is not None
+    }
+    if not wanted:
+        return {}
+    label = func.lower(I.label)
+    res = await session.execute(
+        _target(template, "mounted_databases", groups, *_TARGET_COLS)
+        .where(_in(label, sorted(set(wanted.values())), Text))
+        .order_by(I.id)
+    )
+    by_id = {t.id: t for t in res}
+    cands = [(t.id, t.device_name, t.label) for t in by_id.values()]
+    out: dict[int, _Backing] = {}
+    for r in rows:
+        if r.id not in wanted:
+            continue
+        pick = bb.pick_db_mount(r.label, (r.attributes or {}).get("mounted_on"), cands)
+        if pick.instance_id is not None:
+            out[r.id] = _hit(by_id[pick.instance_id], pick.ambiguous)
+    return out
+
+
+async def _dag_cluster(
+    session: Any, template: str, rows: Sequence[Any], groups: frozenset[int] | None
+) -> dict[int, _Backing]:
+    """[infra-S6] S6-05 an organisation `dags` row → the S4 cluster binding whose cluster name is
+    the DAG name (`infra_cluster_sources.cluster_name`; the cluster is never read again): one
+    statement for the page. The backing's label is the cluster name, its device the cluster
+    device, its status none (a binding, not a set row); attributes `binding_id`."""
+    from netmon.infra.views import backed_by as bb
+    from netmon.models.infra_cluster import InfraClusterSource as CS
+
+    wanted = {r.id: n for r in rows if (n := bb.normalise_name(r.label)) is not None}
+    if not wanted:
+        return {}
+    stmt = (
+        select(CS.binding_id, CS.cluster_name, D.name.label("device_name"))
+        .select_from(CS)
+        .join(TemplateBinding, TemplateBinding.id == CS.binding_id)
+        .join(D, D.id == TemplateBinding.device_id)
+        .where(TemplateBinding.template_id == template, CS.cluster_name.isnot(None))
+        .order_by(CS.binding_id)
+    )
+    if groups is not None:
+        stmt = stmt.where(_in(D.group_id, sorted(groups), Integer))
+    found = {int(t.binding_id): t for t in await session.execute(stmt)}
+    cands = [(b, t.cluster_name) for b, t in found.items()]
+    out: dict[int, _Backing] = {}
+    for r in rows:
+        if r.id not in wanted:
+            continue
+        pick = bb.pick_dag_cluster(r.label, cands)
+        if pick.instance_id is not None:
+            t = found[pick.instance_id]
+            out[r.id] = _Backing(
+                t.cluster_name, t.device_name, None, {"binding_id": pick.instance_id},
+                pick.ambiguous,
+            )  # fmt: skip
     return out
 
 
