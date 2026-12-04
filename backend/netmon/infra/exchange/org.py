@@ -34,6 +34,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra.exchange import join
+
 TEMPLATE = "exchange_org"
 SERVER_TEMPLATE = "exchange_server"
 ENDPOINTS_TEMPLATE = "exchange_endpoints"
@@ -145,7 +147,9 @@ def server_rows(rows: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]
         version = _get(r, "version") or version_of_serial(_get(r, "serialNumber"))
         roles = _get(r, "roles")
         roles = roles_of(roles if roles is not None else _get(r, "msExchCurrentServerRoles"))
-        dag = _first(_get(r, "dag"))
+        # a stored row carries `dag`; a live `servers` read carries the DAG's DN, derived as the
+        # collection side derives it (`join.cn_of`, the same helper)
+        dag = _first(_get(r, "dag")) or join.cn_of(_get(r, "msExchMDBAvailabilityGroupLink"))
         out.append({
             "name": str(name)[:256], "dns_name": dns, "version": str(version) if version else None,
             "roles": roles, "dag": str(dag) if dag else None,

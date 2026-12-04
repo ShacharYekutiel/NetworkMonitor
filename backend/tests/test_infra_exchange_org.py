@@ -51,6 +51,28 @@ def test_server_rows_and_versions() -> None:
     assert xorg.versions_seen(rows) == [{"version": "15.2.2562.17", "servers": 2}]
 
 
+def test_preview_dag_from_the_live_link() -> None:
+    """[infra-S6] QA6's 64a7d4b defect (B11): a live `servers` read carries the DAG's DN in
+    `msExchMDBAvailabilityGroupLink` (no `dag` key); the bind preview derives the DAG's name as
+    the collection side does (`join.cn_of`), so each server names its DAG and each DAG counts
+    its servers."""
+    dag = "CN={},CN=Database Availability Groups,CN=QA-ExOrg,CN=Microsoft Exchange,CN=Services"
+    servers = xorg.server_rows([
+        {"name": "EX1", "msExchMDBAvailabilityGroupLink": dag.format("DAG-A")},
+        {"name": "EX2", "msExchMDBAvailabilityGroupLink": [dag.format("DAG-A")]},
+        {"name": "EX3", "msExchMDBAvailabilityGroupLink": None},
+        {"name": "EX4", "dag": "DAG-B", "msExchMDBAvailabilityGroupLink": dag.format("DAG-A")},
+    ])  # fmt: skip
+    assert {s["name"]: s["dag"] for s in servers} == {
+        "EX1": "DAG-A", "EX2": "DAG-A", "EX3": None, "EX4": "DAG-B",  # a stored `dag` is kept
+    }  # fmt: skip
+    dags = xorg.dag_rows([{"name": "DAG-A"}, {"name": "dag-b"}, {"name": "DAG-C"}], servers)
+    assert dags == [
+        {"name": "DAG-A", "servers": 2}, {"name": "dag-b", "servers": 1},
+        {"name": "DAG-C", "servers": 0},
+    ]  # fmt: skip
+
+
 def test_match_rules() -> None:
     dev = SimpleNamespace
     devices = [
