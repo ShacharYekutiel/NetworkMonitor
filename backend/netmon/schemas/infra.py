@@ -34,6 +34,13 @@ class VsphereBindIn(_In):
     accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class StorageBindIn(_In):
+    """[infra-S2] S2-09 `storage` of the bind body (netapp_ontap): omitted, `null` or `{}` mean
+    "no acceptance"; the digest only after the dialog's explicit accept step."""
+
+    accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
 class BindingCreate(_In):
     template_id: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
@@ -41,6 +48,7 @@ class BindingCreate(_In):
     # the answer to BindingPreview.infra_kind_change; omitted = the device's kind unchanged
     infra_kind: InfraKind | None = None
     vsphere: VsphereBindIn | None = None  # [infra-S1] S1-14
+    storage: StorageBindIn | None = None  # [infra-S2] S2-09
 
 
 class BindingPatch(_In):

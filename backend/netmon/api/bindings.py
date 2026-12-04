@@ -27,6 +27,7 @@ from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
+from netmon.infra.storage import bind as storage_bind  # [infra-S2] S2-09
 from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
 from netmon.schemas.infra import BindingCreate, BindingPatch, UpgradeApply, UpgradeSkip
@@ -95,6 +96,7 @@ async def _preview(
         collection_status_sensor=bool(new_sources),
         support=await _support_ctx(session, session.info.get("rt")),  # [infra-S1] S1-17
         vsphere=await vsphere_bind.preview_hook(session, device, snapshot),  # [infra-S1] S1-14
+        storage=await storage_bind.preview_hook(session, device, snapshot),  # [infra-S2] S2-09
     )
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
@@ -187,8 +189,12 @@ async def create_binding(
     # [infra-S1] S1-14 the `vsphere` body: checked, and a risk acceptance compared with a fresh
     # privilege check, before anything is created
     await vsphere_bind.check_body(session, template["id"], body.vsphere)
+    storage_bind.check_body(template["id"], body.storage)  # [infra-S2] S2-09
     risk_report = await vsphere_bind.before_bind(session, device, body.vsphere)
     if risk_report is not None:  # its own transaction ended before the remote call
+        device = await svc.device_or_404(session, device_id)
+    storage_report = await storage_bind.before_bind(session, device, body.storage)
+    if storage_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, device, snapshot)
     # the session's transaction ended before the remote call: read the device again
@@ -233,11 +239,13 @@ async def create_binding(
     await session.flush()
     # [infra-S1] S1-14 conditions, privilege acceptance, host choice
     await vsphere_bind.after_bind(session, rt, b, device, body.vsphere, risk_report, actx, lang)
+    await storage_bind.after_bind(session, rt, b, device, storage_report, actx)  # [infra-S2]
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()
     rt.config_changed("binding", b.id, "created")
     rt.config_changed("device", device.id, "updated")
+    storage_bind.frame(rt, b.template_id, b.id, "created")  # [infra-S2] S2-09
     svc.run_soon(rt, b.id)
     return JSONResponse(out, status_code=201)
 
@@ -326,6 +334,7 @@ async def delete_binding(
     devices: Annotated[Literal["keep", "pause", "delete"] | None, Query()] = None,
 ) -> Response:
     b = await _binding(session, rt, binding_id)
+    template_id = b.template_id  # [infra-S2] S2-09 the frame after the commit
     device = await svc.device_or_404(session, b.device_id)
     # [infra-S1] S1-10 a vCenter / standalone ESXi binding: its via-bindings and the devices it
     # created (host devices, promoted VMs) or linked
@@ -450,6 +459,7 @@ async def delete_binding(
     svc.collector_changed(rt, binding_id)
     rt.config_changed("binding", binding_id, "deleted")
     rt.config_changed("device", device.id, "updated")
+    storage_bind.frame(rt, template_id, binding_id, "deleted")  # [infra-S2] S2-09
     return Response(status_code=204)
 
 

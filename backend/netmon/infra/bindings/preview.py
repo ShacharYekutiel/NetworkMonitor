@@ -212,6 +212,11 @@ class PreviewInput:
     # [infra-S1] S1-14 the `vsphere` block: run on the preview's open sessions before they close
     # (`(runner, deadline) -> VspherePreview`); None: `vsphere: null`
     vsphere: Callable[[Runner, float], Awaitable[dict[str, Any]]] | None = None
+    # [infra-S2] S2-09 the `storage` block: run on the open sessions after every query ran once
+    # (`(runner, deadline, results by query id) -> StoragePreview`); None: `storage: null`
+    storage: Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None = (
+        None
+    )
 
 
 async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
@@ -222,6 +227,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     meta = snap["template"]
     warnings: list[str] = []
     vsphere_block = None
+    storage_block = None
     try:
         probe = await probe_version(snap, runner, deadline)
         results: dict[str, QueryResult] = {}
@@ -275,6 +281,8 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
             )
         if inp.vsphere is not None:  # [infra-S1] S1-14 (B1)
             vsphere_block = await inp.vsphere(runner, deadline)
+        if inp.storage is not None:  # [infra-S2] S2-09
+            storage_block = await inp.storage(runner, deadline, results)
     finally:
         await runner.close()
 
@@ -337,6 +345,9 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         "views": [v["id"] for v in snap.get("views") or []],
         "dashboards": [d["id"] for d in snap.get("dashboards") or []],
         "collection_status_sensor": inp.collection_status_sensor,
-        "warnings": warnings + list((vsphere_block or {}).pop("warnings", [])),
+        "warnings": warnings
+        + list((vsphere_block or {}).pop("warnings", []))
+        + list((storage_block or {}).pop("warnings", [])),
         "vsphere": vsphere_block,  # [infra-S1] S1-14: null for every other template
+        "storage": storage_block,  # [infra-S2] S2-09: null for every other template
     }
