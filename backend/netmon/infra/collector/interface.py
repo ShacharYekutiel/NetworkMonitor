@@ -353,6 +353,11 @@ class ExecCtx:
     eventlog_lookback_s: float = 900.0  # infra_eventlog_lookback_s
     winrm_https_only: bool = True  # infra_winrm_https_only (protection)
     winrm_ntlm_allowed: bool = False  # infra_ntlm_allowed (protection)
+    # [infra-S5] SQL Server limits (data-model § [infra-S5] Settings keys)
+    sql_statement_timeout_s: float = 30.0  # infra_sql_statement_timeout_s
+    sql_lock_timeout_ms: int = 5000  # infra_sql_lock_timeout_ms
+    sql_browser_timeout_ms: int = 2000  # infra_sql_browser_timeout_ms
+    sql_privilege_db_batch: int = 100  # infra_sql_privilege_db_batch
 
 
 class SourceSession(Protocol):

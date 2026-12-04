@@ -24,6 +24,11 @@ RULED = sorted(
         *(NETMON / "infra" / "vsphere").glob("*.py"),  # [infra-S1] collector code (IT.6.1)
         *(NETMON / "infra" / "rest").glob("*.py"),  # [infra-S2] collector code (IT.7.1)
         *(NETMON / "infra" / "winrm").glob("*.py"),  # [infra-S3] collector code (IT.8.1)
+        *(  # [infra-S5] collector code (IT.10.1); store.py / ag.py are the database side
+            p
+            for p in (NETMON / "infra" / "sql").glob("*.py")
+            if p.name not in ("store.py", "ag.py")
+        ),
         NETMON / "infra" / "collector" / "sessions.py",
         NETMON / "infra" / "collector" / "cache.py",  # [F0-03] pure: QueryResults only
         NETMON / "infra" / "collector" / "interface.py",
