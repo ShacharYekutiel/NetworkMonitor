@@ -18,6 +18,10 @@ Rules (network lead's conditions for S3-07):
 
 Process-wide state (like `KRB5_CONFIG` itself): the SSO side calls `write_sso` / `clear_sso`, the
 WinRM side `refresh(rt)` (collector settings load, feature change, a winrm credential change).
+
+[infra-S5] The SQL Server `db` credentials with `auth: kerberos` add their realms / KDCs the same
+way (architecture § IT.10.4: the KDC rules of IT.8.3), only while `infra_applications` is ON;
+every rule above applies to them unchanged ("WinRM realms" below means both kinds).
 """
 
 from __future__ import annotations
@@ -74,7 +78,9 @@ def merge_realms(realms: Iterable[WinrmRealm]) -> list[WinrmRealm]:
     return [WinrmRealm(n, tuple(k[:MAX_KDCS])) for n, k in order.items()]
 
 
-def realms_of(rows: Iterable[Mapping[str, Any]]) -> tuple[list[WinrmRealm], list[str]]:
+def realms_of(
+    rows: Iterable[Mapping[str, Any]], label: str = "WinRM"
+) -> tuple[list[WinrmRealm], list[str]]:
     """The WinRM Kerberos realms of stored `winrm` credentials (plain, non-secret keys only:
     `auth`, `realm`, `username`, `kdc`). Realm: the credential's, else the user's `@REALM`; a
     credential with neither uses the SSO / default realm and adds nothing. Unsafe values are
@@ -90,7 +96,9 @@ def realms_of(rows: Iterable[Mapping[str, Any]]) -> tuple[list[WinrmRealm], list
             continue
         realm = kerberos_pure.safe_realm(str(raw))
         if realm is None:
-            warnings.append("A WinRM Kerberos realm is not a valid realm name; it is not written")
+            warnings.append(
+                f"A {label} Kerberos realm is not a valid realm name; it is not written"
+            )
             continue
         kdcs: list[str] = []
         for k in data.get("kdc") or []:
@@ -321,9 +329,28 @@ async def winrm_rows(session: Any) -> list[Mapping[str, Any]]:
     return [r for r in (await session.execute(q)).scalars().all() if isinstance(r, Mapping)]
 
 
+async def db_rows(session: Any) -> list[Mapping[str, Any]]:
+    """[infra-S5] The stored `db` credentials (their plain keys: `auth`, `realm`, `username`,
+    `kdc`; the password stays sealed and is never read here)."""
+    from sqlalchemy import text
+
+    q = text(
+        "SELECT data FROM connection_profiles WHERE kind = 'db' "
+        "UNION ALL SELECT data FROM node_credentials WHERE kind = 'db'"
+    )
+    return [r for r in (await session.execute(q)).scalars().all() if isinstance(r, Mapping)]
+
+
+def applications_on(rt: Any) -> bool:
+    """[infra-S5] `infra_applications` (the area of the `db` credential kind)."""
+    enabled = getattr(getattr(rt, "features", None), "enabled", None)
+    return bool(enabled is not None and enabled("infra_applications"))
+
+
 async def refresh(rt: Any) -> Path | None:
-    """Re-read the WinRM Kerberos realms (none while `infra_servers` is OFF) and rewrite the file
-    when its text changes. A new warning set is raised as a system event."""
+    """Re-read the WinRM Kerberos realms (none while `infra_servers` is OFF) and [infra-S5] the
+    SQL Server ones (none while `infra_applications` is OFF), and rewrite the file when its text
+    changes. A new warning set is raised as a system event."""
     import asyncio
 
     from netmon.infra.servers import servers_on
@@ -333,10 +360,15 @@ async def refresh(rt: Any) -> Path | None:
         gen = _state.started
     realms: list[WinrmRealm] = []
     warnings: list[str] = []
-    if servers_on(rt):
+    servers, apps = servers_on(rt), applications_on(rt)
+    if servers or apps:
         async with rt.sessionmaker() as session:
-            rows = await winrm_rows(session)
-        realms, warnings = realms_of(rows)
+            if servers:
+                realms, warnings = realms_of(await winrm_rows(session))
+            if apps:  # [infra-S5] SQL Server Kerberos credentials
+                db_realms, db_warnings = realms_of(await db_rows(session), "SQL Server")
+                realms = merge_realms([*realms, *db_realms])
+                warnings = [*warnings, *(w for w in db_warnings if w not in warnings)]
     run_dir = Path(rt.settings.data_dir) / "run"
 
     def apply() -> tuple[Path | None, tuple[str, ...]]:

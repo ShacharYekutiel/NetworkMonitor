@@ -534,3 +534,73 @@ def test_real_sso_acceptor_with_a_winrm_parent_realm(winrm_kdc: Any, tmp_path: P
     )  # fmt: skip
     assert r.returncode == 0, r.stderr
     assert r.stdout.strip() == "jdoe@EXAMPLE.TEST"
+
+
+# ---------------------------------------------------------------- [infra-S5] db credentials
+@pytest.fixture
+def db_stub(stub: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    stub.db_rows = []
+    stub.rt.features.values["infra_applications"] = False
+
+    async def rows(_s: Any) -> list[Any]:
+        return list(stub.db_rows)
+
+    monkeypatch.setattr(kc, "db_rows", rows)
+    monkeypatch.setattr(kc, "applications_on", lambda rt: rt.features.values["infra_applications"])
+    return stub
+
+
+async def test_db_realms_only_while_applications_on(
+    db_stub: SimpleNamespace, tmp_path: Path
+) -> None:
+    """[infra-S5] A `db` Kerberos credential adds its realm / KDCs only while
+    `infra_applications` is ON; OFF (with every infra area OFF) the SSO file stays
+    byte-identical, also with a db row stored."""
+    run = tmp_path / "run"
+    conf = run / "krb5.conf"
+    db_stub.rt.features.values["infra_servers"] = False
+    db_stub.db_rows = [
+        {"auth": "kerberos", "realm": "SQL.EXAMPLE", "kdc": ["dc1.sql.example"], "port": 1433},
+        {"auth": "sql", "username": "sa@IGNORED.EXAMPLE"},
+    ]
+    # no SSO, everything OFF: no file
+    assert await kc.refresh(db_stub.rt) is None and not conf.exists()
+    kc.write_sso(run, ["EXAMPLE.NET"])
+    before = conf.stat().st_mtime_ns
+    await kc.refresh(db_stub.rt)
+    assert conf.read_text() == GOLDEN_SSO and conf.stat().st_mtime_ns == before
+    # applications ON: the db realm is added after SSO's text (a SQL login adds nothing)
+    db_stub.rt.features.values["infra_applications"] = True
+    await kc.refresh(db_stub.rt)
+    text = conf.read_text()
+    assert text.startswith(GOLDEN_SSO) and "SQL.EXAMPLE = {" in text
+    assert "dc1.sql.example" in text and "IGNORED" not in text
+    # with WinRM's realms too: both, one entry per realm, KDC lists joined
+    db_stub.rt.features.values["infra_servers"] = True
+    db_stub.rows = [{"auth": "kerberos", "realm": "SQL.EXAMPLE", "kdc": ["dc2.sql.example"]}]
+    await kc.refresh(db_stub.rt)
+    text = conf.read_text()
+    assert text.count("SQL.EXAMPLE = {") == 1
+    assert "dc1.sql.example" in text and "dc2.sql.example" in text
+    # applications OFF again (servers OFF): SSO's file exactly
+    db_stub.rt.features.values["infra_servers"] = False
+    db_stub.rt.features.values["infra_applications"] = False
+    await kc.refresh(db_stub.rt)
+    assert conf.read_text() == GOLDEN_SSO
+
+
+async def test_db_realm_conflict_sso_wins(db_stub: SimpleNamespace, tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    kc.write_sso(run, ["EXAMPLE.NET"])
+    db_stub.rt.features.values["infra_servers"] = False
+    db_stub.rt.features.values["infra_applications"] = True
+    db_stub.db_rows = [
+        {"auth": "kerberos", "realm": "EXAMPLE.NET", "kdc": ["evil.example.net"]},
+        {"auth": "kerberos", "realm": "BAD\n[libdefaults]"},
+    ]
+    await kc.refresh(db_stub.rt)
+    text = (run / "krb5.conf").read_text()
+    assert text == GOLDEN_SSO  # SSO's realm is never redefined
+    assert "evil.example.net" not in text and "BAD" not in text
+    assert db_stub.events and any(_names_realm(e, "EXAMPLE.NET") for e in db_stub.events)
+    assert any("SQL Server Kerberos realm" in e for e in db_stub.events)
