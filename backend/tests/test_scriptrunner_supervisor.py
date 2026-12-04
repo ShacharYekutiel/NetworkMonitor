@@ -304,7 +304,8 @@ def test_server_killed_mid_run_is_swept_at_restart(scripts: Path, cgroup_mode: b
             r.proc.wait(30)
             t.join(30)
             assert out == {"no_answer": True}  # the app sees the connection break
-            time.sleep(0.5)
+            # PDEATHSIG ends the supervisor and the script; the grandchild outlives them
+            wait_for(lambda: not alive(sup) and len([p for p in run_pids if alive(p)]) <= 1, 10)
             left = [p for p in run_pids if alive(p)]
             assert left, "nothing outlived the server: this test would prove nothing"
             r.proc = r.restart_fn()  # type: ignore[misc]

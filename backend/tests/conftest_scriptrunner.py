@@ -139,7 +139,12 @@ def force_kill(*pids: int) -> None:
             pass
 
 
-def unused_uid(start: int, avoid: set[int] | None = None) -> int:
+def unused_uid(start: int = 0, avoid: set[int] | None = None) -> int:
+    """A throwaway UID no process runs as: random in a wide range, so two test runs in parallel
+    (two worktrees on one box) never pick the same one (a fixed start did: each run then saw
+    the other's processes and shared its RLIMIT_NPROC budget). `start` is kept for callers."""
+    import secrets
+
     used = set(avoid or ())
     for p in os.listdir("/proc"):
         if p.isdigit():
@@ -147,10 +152,20 @@ def unused_uid(start: int, avoid: set[int] | None = None) -> int:
                 used.add(os.stat(f"/proc/{p}").st_uid)
             except OSError:
                 pass
-    uid = start
-    while uid in used:
-        uid += 1
-    return uid
+    while True:
+        uid = 100_000 + secrets.randbelow(1_000_000_000)
+        if uid not in used:
+            return uid
+
+
+def wait_for(pred, timeout: float = 15.0, step: float = 0.02):  # noqa: ANN001, ANN201
+    """A bounded wait (no fixed sleeps in the tests): the first truthy value of `pred()`."""
+    end = time.monotonic() + timeout
+    while True:
+        got = pred()
+        if got or time.monotonic() >= end:
+            return got
+        time.sleep(step)
 
 
 def as_uid(uid: int):  # noqa: ANN201

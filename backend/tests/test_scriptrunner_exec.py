@@ -20,7 +20,6 @@ import signal
 import subprocess
 import sys
 import textwrap
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -45,6 +44,7 @@ from tests.conftest_scriptrunner import (  # noqa: E402
     run_req,
     scripts_tree,
     sha256_of,
+    wait_for,
     write_exec,
 )
 
@@ -674,7 +674,8 @@ def test_timeout_kills_a_setsid_grandchild_ignoring_term_subreaper_mode(cfg: Exe
         assert resp["timed_out"] and resp["killed_reason"] == "timeout"
         assert resp["survivors"] == 0
         assert not any(alive(p) for p in pids)
-        assert resp["duration_ms"] < 5000
+        # bounded by timeout + grace + kill deadline (+ slack for a loaded box), never open-ended
+        assert resp["duration_ms"] < (1.5 + 0.3 + 5 + 10) * 1000
     finally:
         force_kill(*pids)
 
@@ -692,8 +693,13 @@ def test_survivors_are_counted_and_bounded(
         assert resp["timed_out"] and resp["survivors"] == 2
         assert resp["leftover_killed"] == 0  # a timeout, not a leftover
         assert {"code": "survivors", "n": 2, "run_id": resp["run_id"]} in resp["notes"]
-        assert all(alive(p) for p in pids)
-        assert resp["duration_ms"] < 1500 + 300 + 500 + 1500
+        # both were alive at the deadline (survivors == 2). Once the supervisor has ended, the
+        # kernel's PR_SET_PDEATHSIG kills its direct child (the script, pids[0]): only the
+        # setsid grandchild really outlives the run (that is what the server's sweep is for)
+        child, grandchild = pids
+        assert alive(grandchild)
+        assert wait_for(lambda: not alive(child), 5)
+        assert resp["duration_ms"] < (1.5 + 0.3 + 0.5 + 10) * 1000  # bounded by the deadline
     finally:
         force_kill(*pids)
 
@@ -766,8 +772,7 @@ def test_fork_racing_the_sweep_leaves_no_child(cfg: ExecConfig) -> None:
     )  # fmt: skip
     try:
         assert resp["timed_out"] and resp["survivors"] == 0
-        time.sleep(0.2)
-        assert _with_marker(marker) == []
+        assert wait_for(lambda: _with_marker(marker) == [], 5)
     finally:
         force_kill(*_with_marker(marker))
 
@@ -829,7 +834,7 @@ def test_timeout_kills_a_setsid_grandchild_cgroup_mode(
                    "memory_mb": 512, "max_processes": 64, "concurrency": 4, "kill_grace_s": 0.3,
                    "kill_deadline_s": 3, "max_file_bytes": 1 << 20},
     }  # fmt: skip
-    deleg_dir = mnt / "netmon-runner"
+    deleg_dir = mnt / f"netmon-test-{secrets.token_hex(6)}"  # the hierarchy is global: unique
     script = (
         f"mount -t cgroup2 none {mnt} || exit 77; mkdir {deleg_dir}; "
         f'"$PY" -c "$DRIVER" "$OBJ" {deleg_dir} {cfg.scripts_dir} {cfg.tmp_dir}; rc=$?; '
@@ -885,9 +890,10 @@ def test_fixture_under_the_runner(cfg: ExecConfig, name: str) -> None:
     env = {}
     if name == "secret_echoer.py":
         env = {"NETMON_SECRET_MARKER": "m" + secrets.token_hex(6)}
+    # only the timeout fixtures get a short timeout: the others must never hit it on a loaded box
     resp = run(
         cfg, name, env=env, mask=list(env.values()),
-        limits={"timeout_s": 1.5, "stdout_max": 2 * 1024 * 1024},
+        limits={"timeout_s": 1.5 if failure == "timeout" else 60, "stdout_max": 2 * 1024 * 1024},
     )  # fmt: skip
     assert resp["result"] == "ran", resp
     if failure == "timeout":

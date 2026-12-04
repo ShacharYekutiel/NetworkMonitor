@@ -16,7 +16,6 @@ import secrets
 import shutil
 import subprocess
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -36,6 +35,7 @@ from tests.conftest_scriptrunner import (
     scripts_tree,
     start_runner,
     unused_uid,
+    wait_for,
     world_dir,
     write_exec,
 )
@@ -75,6 +75,17 @@ def hello_obj(r: Runner, data_dir: Path, app_uid: int | None = None) -> dict:
         "app_identity": {"uid": r.app_uid if app_uid is None else app_uid},
         "data_dir": str(data_dir),
     }
+
+
+def _children(pid: int) -> list[int]:
+    out: list[int] = []
+    try:
+        for t in os.listdir(f"/proc/{pid}/task"):
+            with open(f"/proc/{pid}/task/{t}/children") as f:
+                out += [int(x) for x in f.read().split()]
+    except OSError:
+        pass
+    return out
 
 
 def uid_processes(uid: int) -> list[int]:
@@ -148,14 +159,13 @@ def test_foreign_peers_get_no_answer(runner: Runner, data_dir: Path, who: str) -
         "runner": runner.uid,
     }[who]
     assert runner.call(hello_obj(runner, data_dir), as_uid_=uid) is None
-    time.sleep(0.1)
     expect = {
         "other": f"peer_refused:_uid_{uid}",
         "root": "peer_refused:_uid_0",
         "unmapped": "peer_refused:_unmapped_uid",
         "runner": f"peer_refused:_uid_{uid}_is_the_runner's_own",
     }[who]
-    assert f"event={expect}" in runner.log()
+    assert wait_for(lambda: f"event={expect}" in runner.log(), 5)
     assert runner.call(hello_obj(runner, data_dir)) is not None  # the app still gets answers
 
 
@@ -171,21 +181,21 @@ def test_unmapped_peer_seen_from_a_user_namespace_is_refused(scripts: Path, data
     wrap = ["unshare", "-U", "--map-user=41999", "--map-group=41999"]
     with start_runner(scripts, wrap=wrap) as r:
         assert r.call(hello_obj(r, data_dir)) is None
-        time.sleep(0.1)
-        assert "event=peer_refused:_unmapped_uid uid=65534" in r.log()
+        assert wait_for(lambda: "event=peer_refused:_unmapped_uid uid=65534" in r.log(), 5)
 
 
 def test_runner_refuses_a_bad_client_uid_setting(scripts: Path) -> None:
     uid = unused_uid(44000)
     py = python_for(uid)
     pkg = package_copy()
+    never = world_dir("nm-never-") / "runner.sock"  # never created: the runner stops first
     try:
         for client in ("0", "65534", str(uid)):
             code = (
                 f"import sys; sys.path.insert(0, {str(pkg)!r}); "
                 "from netmon.scriptrunner.server import main; "
                 f"sys.exit(main(['--scripts-dir', {str(scripts)!r}, "
-                f"'--socket', '/tmp/nm-never.sock', '--client-uid', {client!r}]))"
+                f"'--socket', {str(never)!r}, '--client-uid', {client!r}]))"
             )
             r = subprocess.run(
                 [py, "-I", "-c", code],
@@ -195,9 +205,10 @@ def test_runner_refuses_a_bad_client_uid_setting(scripts: Path) -> None:
                 timeout=30,
             )
             assert r.returncode == 2 and b"event=config_refused" in r.stderr
-            assert not Path("/tmp/nm-never.sock").exists()
+            assert not never.exists()
     finally:
         shutil.rmtree(pkg, ignore_errors=True)
+        shutil.rmtree(never.parent, ignore_errors=True)
 
 
 # --- protocol errors -----------------------------------------------------------------------------
@@ -214,8 +225,7 @@ def test_protocol_errors(runner: Runner) -> None:
     )
     assert bad["error"] == "bad_request"
     assert runner.call(b"not json at all") is None  # protocol_error: closed
-    time.sleep(0.1)
-    assert "event=protocol_error" in runner.log()
+    assert wait_for(lambda: "event=protocol_error" in runner.log(), 5)
 
 
 # --- list and run over the socket ---------------------------------------------------------------
@@ -313,15 +323,17 @@ def test_busy_beyond_concurrency(runner: Runner) -> None:
                 run_obj(
                     runner.scripts,
                     "sleeper.sh",
-                    env={"NETMON_ARG_SECONDS": "2"},
-                    limits=limits(concurrency=1),
+                    env={"NETMON_ARG_SECONDS": "60"},
+                    limits=limits(concurrency=1, timeout_s=8),
                 )
             )
         )
     )
     t.start()
     try:
-        time.sleep(0.6)
+        # the first run is open once its supervisor has the script below it (bounded wait)
+        server = runner.server_pid()
+        assert wait_for(lambda: any(_children(p) for p in _children(server)), 15)
         second = runner.call(run_obj(runner.scripts, "nagios_ok.sh", limits=limits(concurrency=1)))
         assert second == {"result": "refused", "reason": "busy", "detail": second["detail"]}
         assert "custom_scripts_concurrency" in second["detail"]
@@ -329,7 +341,7 @@ def test_busy_beyond_concurrency(runner: Runner) -> None:
         assert third["result"] == "ran"
     finally:
         t.join(30)
-    assert first["exit_code"] == 0
+    assert first["timed_out"] is True
 
 
 def test_stopping_the_runner_ends_its_runs(scripts: Path) -> None:
@@ -349,15 +361,13 @@ def test_stopping_the_runner_ends_its_runs(scripts: Path) -> None:
             )
         )
         t.start()
-        time.sleep(1.0)
         uid = r.uid
-        assert len(uid_processes(uid)) >= 3  # runner, supervisor, script (+ grandchild)
+        # runner, supervisor, script (+ grandchild): a bounded wait, not a fixed sleep
+        assert wait_for(lambda: len(uid_processes(uid)) >= 3, 15)
         r.proc.terminate()
         r.proc.wait(30)
         t.join(30)
-    deadline = time.monotonic() + 5
-    while uid_processes(uid) and time.monotonic() < deadline:
-        time.sleep(0.05)
+    wait_for(lambda: not uid_processes(uid), 10)
     left = uid_processes(uid)
     force_kill(*left)
     assert left == []
