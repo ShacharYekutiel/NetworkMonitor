@@ -28,6 +28,7 @@ import { VersionBadge } from './VersionBadge';
 import { SupportText } from './SupportText';
 import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
 import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBindChoice } from './StorageBindBlock';
+import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
   const ti = useInfraT();
@@ -55,6 +56,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   const [vs, setVs] = useState<VsphereBindChoice>(initialVsphereChoice(null));
   // [infra-S2] the storage block's choice (reset with every preview)
   const [sto, setSto] = useState<StorageBindChoice>(initialStorageChoice());
+  // [infra-S3] the WinRM block's choice (reset with every preview)
+  const [win, setWin] = useState<WinrmBindChoice>(initialWinrmChoice());
   const [privChanged, setPrivChanged] = useState(false);
   // The request bodies are built by the click handlers from what is on screen and passed to
   // `mutate`: `useMutation` takes a new `mutationFn` only in a passive effect, so a `mutationFn`
@@ -68,6 +71,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
       setPreview(p);
       setVs(initialVsphereChoice(p.vsphere));
       setSto(initialStorageChoice());
+      setWin(initialWinrmChoice());
     },
   });
   const applyBody = (p: BindingPreview): BindBody => ({
@@ -76,6 +80,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     ...(p.infra_kind_change && kind === 'change' ? { infra_kind: p.infra_kind_change.to } : {}),
     ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
     ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
+    ...(p.winrm ? { winrm: winrmBindBody(p.winrm, win) } : {}),
   });
   const apply = useMutation({
     mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
@@ -184,6 +189,24 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             value={sto}
             onChange={setSto}
             privilegesChanged={privChanged}
+          />
+        )}
+        {preview?.winrm && (
+          <WinrmBindBlock
+            preview={preview.winrm}
+            versionStatus={preview.version_status}
+            support={preview.support}
+            value={win}
+            onChange={setWin}
+            privilegesChanged={privChanged}
+            // [infra-S3] the picked names become the `services` parameter; the preview stays (the
+            // picker reads the dry run's live list) and the apply body takes them through `params`
+            {...(params.some((x) => x.key === WINRM_SERVICES_PARAM)
+              ? {
+                  services: servicesOf(values[WINRM_SERVICES_PARAM] ?? ''),
+                  onServices: (names: string[]) => setValues({ ...values, [WINRM_SERVICES_PARAM]: names.join('\n') }),
+                }
+              : {})}
           />
         )}
         {kc && (

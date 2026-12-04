@@ -5,6 +5,7 @@ import type { L10n } from './dashboards';
 import type { CredentialKind, CredentialMode, CredentialOrigin, Status } from './types';
 import type { VspherePreview, VsphereBindBody } from './infraVsphere';
 import type { StorageBindBody, StoragePreview } from './infraStorage';
+import type { WinrmBindBody, WinrmPreview } from './infraServers';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -138,6 +139,8 @@ export type BindingPreview = {
   vsphere?: VspherePreview | null;
   /** [infra-S2] non-null for `netapp_ontap`; null for other schema-2 templates; absent on an older server */
   storage?: StoragePreview | null;
+  /** [infra-S3] non-null for templates with `requires.source: winrm`; null for other schema-2 templates */
+  winrm?: WinrmPreview | null;
 };
 
 export type UpgradePreview = {
@@ -539,6 +542,8 @@ export const infraApi = {
       vsphere?: VsphereBindBody;
       /** [infra-S2] `netapp_ontap` only (another template → 422) */
       storage?: StorageBindBody;
+      /** [infra-S3] `windows_server` / `windows_app_generic` (omitted / {} = no acceptance) */
+      winrm?: WinrmBindBody;
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (
