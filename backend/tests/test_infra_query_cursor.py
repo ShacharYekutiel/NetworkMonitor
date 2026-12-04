@@ -6,6 +6,7 @@ statement for a job without a cursor query; nothing is stored while `infra_stora
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
@@ -59,6 +60,16 @@ async def storage(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.Asyn
         rt.features.values.pop("infra_storage", None)
 
 
+def _snapshot() -> dict[str, Any]:
+    """The real `netapp_ontap` snapshot (`resolve.resolve`), never hand-built."""
+    from netmon.infra.bindings import resolve
+    from netmon.infra.bindings import service as svc
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id["netapp_ontap"]
+    return svc.snapshot_or_error(t, resolve.validate_params(t, {}), 10_000_000)
+
+
 async def _binding(rt: Any, device_id: int) -> int:
     async with rt.sessionmaker() as s:
         b = (
@@ -66,10 +77,9 @@ async def _binding(rt: Any, device_id: int) -> int:
                 text(
                     "INSERT INTO template_bindings (device_id, template_id, template_version, "
                     "template_source, resolved, resolved_digest) VALUES (:d, 'netapp_ontap', 1, "
-                    '\'builtin\', \'{"template": {"queries": [{"id": "ems"}]}}\', '
-                    "repeat('a', 64)) RETURNING id"
+                    "'builtin', CAST(:r AS jsonb), repeat('a', 64)) RETURNING id"
                 ),
-                {"d": device_id},
+                {"d": device_id, "r": json.dumps(_snapshot())},
             )
         ).scalar_one()
         await s.commit()

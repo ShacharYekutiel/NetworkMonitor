@@ -171,14 +171,16 @@ async def store_cursors(session: Any, results: Iterable[Any]) -> set[tuple[int, 
 
 
 async def declarations(session: Any, binding_ids: Iterable[int]) -> dict[tuple[int, str], Any]:
-    """(binding, query) → `Declaration` of the queries that declare `events` (one SELECT)."""
+    """(binding, query) → `Declaration` of the queries that declare `events` (one SELECT). The
+    snapshot keeps its queries at `resolved.queries` (`resolve.resolve`), not under
+    `template` (QA defect on S2-06)."""
     ids = sorted(set(binding_ids))
     if not ids:
         return {}
     rows = await session.execute(
         text(
             "SELECT b.id, q->>'id' AS qid, q->'events' AS ev FROM template_bindings b, "
-            "jsonb_array_elements(COALESCE(b.resolved->'template'->'queries', '[]'::jsonb)) q "
+            "jsonb_array_elements(COALESCE(b.resolved->'queries', '[]'::jsonb)) q "
             "WHERE b.id = ANY(:b) AND jsonb_typeof(q->'events') = 'object'"
         ),
         {"b": ids},

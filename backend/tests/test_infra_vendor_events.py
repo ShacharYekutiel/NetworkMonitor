@@ -24,14 +24,20 @@ from netmon.infra.storage import events as st_events
 from tests.conftest import make_device, requires_db
 from tests.grouping_helpers import Box, channel, rule, tick
 
-EVENTS = {
-    "time": "time",
-    "level": "severity",
-    "level_map": {"emergency": "critical", "alert": "critical", "error": "warning"},
-    "name": "name",
-    "text": "log_message",
-    "subject": "node",
-}
+
+def real_snapshot() -> dict[str, Any]:
+    """The `netapp_ontap` binding snapshot exactly as a bind stores it (`resolve.resolve` with
+    the template's default params) — never hand-built (QA defect: the shape was wrong)."""
+    from netmon.infra.bindings import resolve
+    from netmon.infra.bindings import service as svc
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id["netapp_ontap"]
+    return svc.snapshot_or_error(t, resolve.validate_params(t, {}), 10_000_000)
+
+
+SNAPSHOT = real_snapshot()
+EVENTS = next(q["events"] for q in SNAPSHOT["queries"] if q["id"] == "ems")
 DECL = st_events.Declaration.of("ems", EVENTS)
 SENSOR_DEF = {
     "id": "ems",
@@ -55,7 +61,7 @@ def _row(i: int, sev: str = "error", msg: str = "a disk failed") -> dict[str, An
         "time": t.isoformat(),
         "severity": sev,
         "name": f"disk.fail.{i}",
-        "log_message": msg,
+        "text": msg,
         "node": "node-01",
     }
 
@@ -94,7 +100,7 @@ async def storage(rt: Any, admin: httpx.AsyncClient) -> AsyncIterator[httpx.Asyn
 
 async def _setup(rt: Any, admin: httpx.AsyncClient, name: str) -> dict[str, int]:
     d = await make_device(admin, name=name)
-    resolved = {"template": {"queries": [{"id": "ems", "events": EVENTS}]}}
+    resolved = SNAPSHOT
     async with rt.sessionmaker() as s:
         b = (
             await s.execute(
@@ -216,3 +222,68 @@ async def test_rule_fires_through_the_events_sensor(
     assert ev["new_status"] == "down" and ev["message"].startswith("EMS critical")
     assert ev["severity"] is not None  # resolved by the [severity] rules while ON
     await storage.put("/api/settings", json={"feature_alert_severity_enabled": False})
+
+
+# ---------------------------------------------------------------- the real path (QA defect)
+@requires_db
+async def test_real_binding_writes_vendor_events(
+    rt: Any, storage: httpx.AsyncClient, ontap_mock_factory: Any
+) -> None:
+    """A `netapp_ontap` binding made through the API (its real snapshot) against the ONTAP mock:
+    new EMS events become `infra_vendor_event` rows, once each (QA defect on S2-06: the
+    declarations were read from a path the snapshot does not have)."""
+    from netmon.infra.collector.runtime import InfraCollector
+
+    mock = ontap_mock_factory()
+    d = await make_device(storage, name="ontap-ems", host=mock.host, infra_kind="service")
+    cred = {"username": mock.username("ro"), "password": mock.password, "port": mock.port,
+            "verify_tls": True, "ca_pem": mock.ca_pem}  # fmt: skip
+    r = await storage.put(
+        f"/api/devices/{d['id']}/node-credentials/storage_api", json={"credentials": cred}
+    )
+    assert r.status_code == 200, r.text
+    r = await storage.post(
+        f"/api/devices/{d['id']}/bindings", json={"template_id": "netapp_ontap", "storage": {}}
+    )
+    assert r.status_code == 201, r.text
+    async with rt.sessionmaker() as s:
+        decls = await st_events.declarations(s, [r.json()["id"]])
+    assert (
+        list(decls) == [(r.json()["id"], "ems")] and decls[(r.json()["id"], "ems")].prefix == "EMS"
+    )
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    await c.load_settings()
+    c.writer.start()
+    old = rt.infra_collector
+    rt.infra_collector = c
+
+    async def cycle() -> None:
+        await c.reload()
+        await c.idle()
+        now[0] += 4000
+        await c.reload()
+        await c.run_due()
+        await c.writer.flush()
+        await rt.drain()
+
+    try:
+        await cycle()  # the first collection: the cursor starts
+        before = len(await _vendor(rt, d["id"]))
+        mock.add_ems(
+            {"severity": "error", "name": "qa.disk.slow", "log_message": "disk slow",
+             "node": "node-01"},
+            {"severity": "emergency", "name": "qa.node.panic", "log_message": "panic",
+             "node": "node-02"},
+        )  # fmt: skip
+        await cycle()
+        got = await _vendor(rt, d["id"])
+        new = [g["message"] for g in got[before:]]
+        assert "EMS warning qa.disk.slow on node-01: disk slow" in new, new
+        assert "EMS critical qa.node.panic on node-02: panic" in new, new
+        await cycle()  # nothing new: no duplicate
+        assert len(await _vendor(rt, d["id"])) == len(got)
+    finally:
+        rt.infra_collector = old
+        await c.end()
