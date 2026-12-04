@@ -2379,7 +2379,8 @@
       "showing": "showing {{n}} of {{total}}",
       "bySetting": "capped by",
       "byList": "capped by the list's limit of {{max}}",
-      "raise": "Raise:"
+      "raise": "Raise:",
+      "follows": "The list’s limit follows the setting"
     }
   }
 }

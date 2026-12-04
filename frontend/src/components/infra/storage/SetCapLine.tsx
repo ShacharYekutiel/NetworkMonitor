@@ -6,13 +6,40 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { isApiError } from '../../../api/client';
+import { serverText } from '../../../i18n/infra';
 import { infraSetApi, type SetCap } from '../../../api/infraStorage';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { StatusGlyph } from '../../Status';
-import { Button, ErrorBox, Field, Input, Modal } from '../../ui';
+import { Button, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { storageSetName } from './setName';
 import { limitAnchor } from '../settings/InfraLimits';
+
+/** [infra-S5] the set's max follows a setting (`max_setting`, e.g. item 20): not editable per set */
+export const followsSetting = (cap: SetCap) =>
+  cap.setting !== 'infra_set_max_instances' && cap.setting !== 'infra_query_max_rows';
+
+/** [infra-S5] `422 set_max_follows_setting` (0f8db4e): the server's text and the setting it names. */
+export function followsSettingError(e: unknown): { setting: string; text: unknown } | null {
+  if (!isApiError(e) || e.code !== 'set_max_follows_setting') return null;
+  const d = (e.details?.[0] ?? {}) as { setting?: string; message_l10n?: unknown };
+  return { setting: d.setting ?? '', text: d.message_l10n ?? null };
+}
+
+function SettingLink({ setting, testId }: { setting: string; testId?: string }) {
+  const ti = useInfraT();
+  return (
+    <Link
+      to={`/settings?tab=features#${limitAnchor(setting)}`}
+      className="text-accent-ink underline underline-offset-2"
+      data-testid={testId}
+    >
+      {ti(`limits.name.${setting}`, { defaultValue: setting })}
+    </Link>
+  );
+}
 
 function SetMaxDialog({
   cap,
@@ -24,6 +51,7 @@ function SetMaxDialog({
   onDone: () => void;
 }) {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   const [v, setV] = useState(String(cap.matching ?? cap.max_instances));
   const n = Number(v);
   const ok = v.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= cap.ceiling;
@@ -31,6 +59,7 @@ function SetMaxDialog({
     mutationFn: () => infraSetApi.setMax(cap.set_id!, n),
     onSuccess: onDone,
   });
+  const follows = followsSettingError(save.error);
   return (
     <Modal
       open
@@ -72,7 +101,20 @@ function SetMaxDialog({
             data-testid="sto-setmax-input"
           />
         </Field>
-        <ErrorBox error={save.error} />
+        {follows ? (
+          <Notice tone="warning" className="text-[13px]">
+            <span data-testid="setmax-follows-error">
+              {serverText(
+                (save.error as Error).message,
+                follows.text as { en: string; he: string } | null,
+                i18n.language,
+              )}{' '}
+              {follows.setting && <SettingLink setting={follows.setting} />}
+            </span>
+          </Notice>
+        ) : (
+          <ErrorBox error={save.error} />
+        )}
       </div>
     </Modal>
   );
@@ -130,7 +172,13 @@ export function SetCapLine({
           {settingLink}
           {!admin && <> {ti('s2.cap.askAdmin')}</>}
         </span>
-        {admin && cap.limit === 'set_max' && cap.set_id !== null && (
+        {/* [infra-S5] a max that follows a setting is changed there, not per set */}
+        {cap.limit === 'set_max' && followsSetting(cap) && (
+          <span className="block text-ink-muted" data-testid={`${testId}-follows`}>
+            {ti('s5.cap.follows')} <SettingLink setting={cap.setting} />
+          </span>
+        )}
+        {admin && cap.limit === 'set_max' && cap.set_id !== null && !followsSetting(cap) && (
           <>
             {' '}
             <Button
