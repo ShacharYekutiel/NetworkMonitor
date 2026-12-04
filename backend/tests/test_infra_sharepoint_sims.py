@@ -444,7 +444,12 @@ def test_http_certificates_per_vhost(sharepoint_http: SharePointHttp) -> None:
     ).value.get_values_for_type(x509.DNSName) == ["www.example.test"]
     with pytest.raises(ssl.SSLCertVerificationError, match="self-signed"):
         handshake("legacy.example.test")
-    failed = [e for e in sp.log() if e.get("stage") == "tls_failed"]
+    deadline = time.monotonic() + 5  # the mock logs a failed handshake after the client returns
+    while True:
+        failed = [e for e in sp.log() if e.get("stage") == "tls_failed"]
+        if len(failed) >= 2 or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     assert [e["sni"] for e in failed] == ["portal.example.test", "legacy.example.test"]
     # no SNI / an unknown name: the default certificate (names the servers and the load balancer)
     dflt = x509.load_der_x509_certificate(handshake("unknown.example.test", verify=False))
@@ -497,7 +502,12 @@ def test_http_faults(sharepoint_http: SharePointHttp) -> None:
     sp.set_faults({"fault": "cert", "vhost": "intranet.example.test", "variant": "expired"})
     with pytest.raises(ssl.SSLCertVerificationError, match="expired"):
         sp.get("lb", "intranet.example.test")
-    stages = [e.get("stage") for e in sp.log() if e.get("stage")]
+    deadline = time.monotonic() + 5
+    while True:
+        stages = [e.get("stage") for e in sp.log() if e.get("stage")]
+        if {"reset", "refused", "tls_failed"} <= set(stages) or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     assert {"reset", "refused", "tls_failed"} <= set(stages)
     with pytest.raises(Exception, match="400"):
         sp.set_faults({"fault": "explode"})
@@ -560,7 +570,12 @@ def test_httpx_sni_hostname_reaches_the_vhost(sharepoint_http: SharePointHttp) -
             headers={"Host": "portal.example.test"},
             extensions={"sni_hostname": "portal.example.test"},
         )
-    got = [(e["sni"], e.get("host")) for e in sp.log() if e["listener"] == "QA-SPSE-01"]
+    deadline = time.monotonic() + 5
+    while True:
+        got = [(e["sni"], e.get("host")) for e in sp.log() if e["listener"] == "QA-SPSE-01"]
+        if len(got) >= 3 or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
     assert got == [
         ("intranet.example.test", "intranet.example.test"),
         ("intranet.example.test", "portal.example.test"),  # the pooled request
