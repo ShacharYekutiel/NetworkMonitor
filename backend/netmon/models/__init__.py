@@ -36,6 +36,7 @@ from netmon.models.infra_vmware import (  # [infra-S1]
     InfraRelation,
     InfraVsphereSource,
 )
+from netmon.models.infra_windows import InfraVendorEventFields, InfraWinrmHost  # noqa: F401 [infra-S3]
 from netmon.models.inventory import Device, Event, Group, Sensor, SensorChannel
 from netmon.models.phase2b import MaintenanceWindow, TopologyLayout, TopologyLink, TopologyNeighbor
 from netmon.models.profiles import ConnectionProfile, ConnectionProfileAssignment
