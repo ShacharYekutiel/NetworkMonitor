@@ -446,8 +446,19 @@ async def credential_source(session: Any, rt: Any, body: Any, page_size: int) ->
     host = body.dc_host
 
     def opener() -> Conn:
-        tls = _tls(host, ca, verify, pin)
-        return open_direct(addrs[0], host, port, body.tls, tls, user, password, page_size)
+        # Every checked address in order (a dual-stack name whose first address does not answer,
+        # e.g. `localhost` -> ::1 then 127.0.0.1). Only a failed connect moves on: a TLS or bind
+        # failure is the answer of that server, and the password is never sent twice.
+        last = LdapStepError("connect", "connect", "the server name does not resolve")
+        for addr in addrs:
+            tls = _tls(host, ca, verify, pin)
+            try:
+                return open_direct(addr, host, port, body.tls, tls, user, password, page_size)
+            except LdapStepError as exc:
+                if exc.step != "connect":
+                    raise
+                last = exc
+        raise last
 
     return Source("winrm_credential", host, opener, body.base_dn or None)
 

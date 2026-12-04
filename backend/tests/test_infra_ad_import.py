@@ -230,3 +230,44 @@ async def test_login_settings_source(
     r = await admin.post("/api/discovery/ad-import/ou-tree",
                          json={"source": "login_settings", "base_dn": None})  # fmt: skip
     assert r.status_code == 200 and r.json()["root_dn"] == "DC=example,DC=test"
+
+
+@requires_db
+async def test_unreachable_first_address_falls_through(
+    rt: Any, servers: httpx.AsyncClient, windows_ad: tuple[Any, str, str]
+) -> None:
+    """A DC name with several addresses whose first does not answer (`localhost` -> ::1 first on
+    a dual-stack runner): the next checked address is tried; the password is bound once."""
+    from netmon.util import egress
+
+    admin = servers
+    srv, ca, pw = windows_ad
+    pid = await _profile(admin, pw)
+    dc = await make_device(admin, name="dc1", host="localhost", infra_kind="server")
+    r = await admin.put(f"/api/devices/{dc['id']}/node-credentials/winrm",
+                        json={"profile_id": pid})  # fmt: skip
+    assert r.status_code == 200, r.text
+    body = {"dc_host": "localhost", "port": srv.ldaps_port, "tls": "ldaps",
+            "credential": {"profile_id": pid}, "base_dn": BASE, "filter": FLT,
+            "ca_pem": ca}  # fmt: skip
+    real = egress.checked_addresses
+
+    async def two(host: str, port: int, *a: Any, **k: Any) -> list[str]:
+        return ["127.0.0.3", "127.0.0.1"]  # nothing listens on .3: connection refused
+
+    egress.checked_addresses = two  # type: ignore[assignment]
+    try:
+        r = await admin.post("/api/discovery/ad-import/preview", json=body)
+        assert r.status_code == 200, r.text
+        assert len([b for b in srv.binds if not b["password_empty"]]) == 1
+        # none answers: still the connect step, not a crash
+        srv_port = srv.ldaps_port
+
+        async def none(host: str, port: int, *a: Any, **k: Any) -> list[str]:
+            return ["127.0.0.3", "127.0.0.4"]
+
+        egress.checked_addresses = none  # type: ignore[assignment]
+        r = await admin.post("/api/discovery/ad-import/preview", json={**body, "port": srv_port})
+        assert r.status_code == 502 and r.json()["error"]["details"][0]["step"] == "connect"
+    finally:
+        egress.checked_addresses = real  # type: ignore[assignment]
