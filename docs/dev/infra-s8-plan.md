@@ -114,7 +114,7 @@ New perf labels create channels (key sanitised, `custom_scripts_max_channels` ca
 
 ### Settings (each with a reason; normative table: architecture § IT.13.11)
 
-The contract adds `custom_scripts_max_args`, `_max_depth`, `_content_view_max_bytes`, `_failure_status` and the
+The contract adds `custom_scripts_max_args`, `_max_depth`, `_content_view_max_bytes`, `_json_max_depth`, `_failure_status` and the
 owner-item switches `_show_content`, `_two_admin_approval`, `_windows_powershell`, `_badge_in_notifications`; the
 table below is the core set.
 
@@ -257,7 +257,7 @@ platform). S8-D6 must be green before the stop round on Windows.
    the peer rule.
 2. **Hash-then-run:** no window with the sealed copy; on hosts with `vm.memfd_noexec = 2` the runner refuses unless the
    admin turns `custom_scripts_require_sealed_copy` OFF (then an in-place write after the hash can get in, shown on the
-   card). Scripts see `$0` = `/proc/self/fd/N`; the interpreter binary is not hashed (guide).
+   card). `argv[0]` is the file name, but a `#!` script's `$0` is `/proc/self/fd/N`; the interpreter binary is not hashed (guide).
 3. **Masking is best effort** against a script that transforms a secret (reverses, splits it): stated; full output is
    admin-only (owner item 49).
 4. **Shared-file footprint** (list below) is the largest of any infra slice: the guards are small, but each hunk goes to

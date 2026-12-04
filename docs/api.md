@@ -6665,6 +6665,11 @@ type ScriptLastRun = {
   at: string | null; sha256: string | null; exit_code: number | null; signal: number | null; timed_out: boolean;
   killed_reason: "timeout" | "cpu" | "memory" | "processes" | "supervisor_lost" | "runner_restarted" | null;
   duration_ms: number | null; leftover_killed: number; orphans_killed: number;
+  failure: { code: "exit_code" | "signal" | "unparseable" | "no_output" | "timeout" | "killed" | "supervisor_lost"
+                 | "runner_restarted";
+             detail: string | null } | null;   // unparseable details: "binary", "too_deep", "not_json", "not_object",
+                                               // "status_missing", "status_invalid", "message_invalid",
+                                               // "channels_invalid", "channel_*" (architecture § IT.13.7)
   notes: L10n[];                            // every sweep / kill / cut note, with counts and the run id
   format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
   long_text: string | null;                 // masked; admin only (owner item 49); never stderr

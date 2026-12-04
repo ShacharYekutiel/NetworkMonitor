@@ -9018,7 +9018,7 @@ system events; not an alert source by itself (the script sensors' own `unknown` 
 - Settings: the table of architecture § IT.13.11 (normative there): Limits `custom_scripts_timeout_s`,
   `_timeout_max_s`, `_concurrency`, `_min_interval_s`, `_stdout_max_bytes`, `_stderr_max_bytes`, `_cpu_seconds`,
   `_memory_mb`, `_max_processes`, `_kill_grace_s`, `_kill_deadline_s`, `_max_args`, `_max_channels`, `_scan_interval_s`, `_max_files`, `_max_depth`,
-  `_max_file_mb`, `_content_view_max_bytes`, `_failure_status` (`unknown` | `down`), `_badge_in_notifications`;
+  `_max_file_mb`, `_content_view_max_bytes`, `_json_max_depth`, `_failure_status` (`unknown` | `down`), `_badge_in_notifications`;
   Protections `custom_scripts_check_host_egress` (true), `_require_sealed_copy` (true), `_require_admin_owned` (true), `_follow_symlinks` (false),
   `_show_content` (false), `_two_admin_approval` (false), `_windows_powershell` (false). Every key carries its reason
   text in `SETTING_REASONS`; cross-key rule `timeout_s ≤ timeout_max_s`. Appended to `services/settings.py` /

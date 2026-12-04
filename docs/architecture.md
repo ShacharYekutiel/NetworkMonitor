@@ -7818,8 +7818,13 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     `sealed_copy_available` is false **and** the protection `custom_scripts_require_sealed_copy` is OFF; with it ON
     (default) the runner verdict is `not_isolated: sealed_copy_unavailable`. The runner card always shows the active
     mode.
-  - **Effects for script authors (setup guide, S8-AR):** `argv[0]` / `$0` is `/proc/self/fd/<n>`, so a script that
-    finds sibling files through `$0` breaks; use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` (IT.13.5) instead. Only the
+  - **`argv[0]`:** the runner execs `/proc/self/fd/<n>` (sealed copy or inherited fd) with **`argv[0]` = the script's
+    file name** (the last path component, e.g. `check_disk`), so multi-call binaries that dispatch on `argv[0]` work.
+    `NETMON_SCRIPT_PATH` carries the real path.
+  - **Effects for script authors (setup guide, S8-AR):** for a `#!` script the kernel hands the interpreter the exec
+    path, so inside the script `$0` (shell) / `sys.argv[0]` (Python) is still `/proc/self/fd/<n>` and a script that
+    finds sibling files through `$0` breaks; use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` (IT.13.5) instead. An ELF
+    binary sees `argv[0]` = its file name. Only the
     script file is hashed: **the interpreter binary named in `#!`, and any sibling file or module the script reads, are
     not hashed** (they live in OS-administrator-owned locations).
   - Tests: a `#!` script runs through the sealed copy; an in-place write after the hash does not change what runs
@@ -7838,7 +7843,7 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
   %SystemRoot%;<runner python dir>`), `LANG=C.UTF-8`, `TZ=UTC`, Windows also `SystemRoot`, `TEMP` / `TMP` (= the run's
   directory), then the `NETMON_ARG_*`, `NETMON_SECRET_*`, `NETMON_PROFILE_*` variables of IT.13.6 and `NETMON_HOST`,
   `NETMON_SENSOR_ID`, `NETMON_TIMEOUT_S`, `NETMON_SCRIPT_PATH` (absolute path of the approved file) and
-  `NETMON_SCRIPT_DIR` (its directory) — `$0` is not the file's path (IT.13.4). Nothing else; a test asserts the child's environment equals the allow-list
+  `NETMON_SCRIPT_DIR` (its directory) — a `#!` script's `$0` is not the file's path (IT.13.4). Nothing else; a test asserts the child's environment equals the allow-list
   with a marker variable set in the runner's own environment.
 - **The runner's own environment carries no app secret:** its service / container definition sets only
   `NETMON_SCRIPTS_DIR`, `NETMON_SCRIPT_RUNNER_SOCKET`, `NETMON_RUNNER_CLIENT_UID` / `_SID`, `LANG`, `TZ`, `PATH`;
@@ -7990,6 +7995,11 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
   2026-12-04, S8-01 Q2 / Q4). A negative number is therefore an invalid range (start 0 > end N): not applied, counted
   in the visible note "1 warning / critical / min / max field not understood and ignored"; the value is kept.
 - **Unparseable** → the failure status (below), message "unparseable output: <first 200 characters, masked>".
+- **JSON depth guard:** before `json` parsing, a **non-recursive** pre-scan counts the nesting depth of `{` / `[`
+  (outside strings, honouring escapes); deeper than `custom_scripts_json_max_depth` → failure `unparseable` with detail
+  `too_deep` and the run note "output nested deeper than 64 levels (custom_scripts_json_max_depth)", without parsing,
+  so the result never depends on the interpreter's recursion limit. Test: depth = limit parses; limit + 1 and 100 000
+  levels give `too_deep` with the note and no `RecursionError`.
 - **Failure status** (owner item 48): timeout, killed by a limit, exit code > 3 or < 0, a signal, unparseable output,
   empty output → `custom_scripts_failure_status` (`unknown`), per-sensor `on_failure: default | unknown | down`.
   Messages name the cause and its setting: "timed out after 30 s (custom_scripts_timeout_s)", "stopped: memory limit
@@ -8129,6 +8139,7 @@ code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-
 | `custom_scripts_max_files` | 1 000 (1–100 000) | Limits | files listed from the scripts directory |
 | `custom_scripts_max_depth` | 4 (1–16) | Limits | **owner item 53**: subfolder levels listed |
 | `custom_scripts_max_file_mb` | 64 (1–4 096) | Limits | largest file hashed (hashing cost per scan and run) |
+| `custom_scripts_json_max_depth` | 64 (1–10 000) | Limits | deeply nested output is rejected before parsing, so the result never depends on the interpreter's recursion limit |
 | `custom_scripts_content_view_max_bytes` | 262 144 (1 024–4 194 304) | Limits | largest content shown in the approve dialog when owner item 51 is ON |
 | `custom_scripts_failure_status` | `unknown` (`unknown` \| `down`) | Limits | **owner item 48**: status of a timeout / crash / unknown exit / unparseable output; per-sensor override |
 | `custom_scripts_check_host_egress` | **true** | Protections | a run whose `{host}` placeholder the egress filter blocks does not start; this does **not** limit what a script connects to (UI and guide text say so; never labelled "egress protection for scripts") |
@@ -8177,7 +8188,8 @@ kind (`custom_script_runner`); no connection-profile kind or column, no `util.eg
 Tested on Ubuntu 24.04, kernel 6.18, Python 3.14 / 3.13, go1.24.7, OpenJDK 21 (`backend/tests/test_scriptrunner_spikes.py`).
 
 1. **Hash-then-run:** re-opening the path is unsafe; fd exec works for ELF and `#!` only with the fd inherited, sets
-   `argv[0]` to `/proc/self/fd/N`, and lets an in-place write to the inode in; a **sealed memfd** has no window
+   `argv[0]` to `/proc/self/fd/N` unless the runner passes the file name (it does, IT.13.4), and lets an in-place write
+   to the inode in; a **sealed memfd** has no window
    (blocked only by `vm.memfd_noexec = 2`). → IT.13.4 `sealed_copy` default, `open_fd` fallback behind
    `custom_scripts_require_sealed_copy`; `NETMON_SCRIPT_PATH` / `_DIR`; Windows handle held through the run.
 2. **Peer credentials:** `SO_PEERCRED` works across UIDs and cannot be faked from a client user namespace; unmapped
