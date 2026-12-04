@@ -29,6 +29,7 @@ from netmon.services.settings import (
     SQL_FLAGS,
     SQL_LIMITS,
     SQL_OTHER,
+    SQL_PRIVILEGE_SKIP_MAX,
     SQL_SKIP_DATABASES_MAX,
     STORAGE_FLAGS,
     STORAGE_LIMITS,
@@ -177,6 +178,9 @@ class InfraSettingsPut(BaseModel):
         default=None, max_length=SQL_SKIP_DATABASES_MAX
     )
     infra_sql_job_failed_status: Literal["warning", "down"] | None = None
+    infra_sql_privilege_skip_dbs: str | None = Field(
+        default=None, max_length=SQL_PRIVILEGE_SKIP_MAX
+    )
     # [infra-S6] architecture § IT.11.13 (owner items 24-28 as settings)
     infra_mgmt_cmdlets_block_excess: bool | None = Field(default=None, strict=True)
     infra_exchange_psrp_https_only: bool | None = Field(default=None, strict=True)
@@ -236,6 +240,21 @@ class InfraSettingsPut(BaseModel):
                 seen.add(n.lower())
                 out.append(n)
         return out
+
+    @field_validator("infra_sql_privilege_skip_dbs")
+    @classmethod
+    def _skip_rule(cls, v: str | None) -> str | None:
+        """[infra-S5] owner item 40: an RE2 pattern (case-insensitive, searched in the database
+        name); "" = none skipped. Backreferences / lookaround are refused (RE2)."""
+        from netmon.util import saferegex
+
+        if v is None or v == "":
+            return v
+        try:
+            saferegex.check_safe(v, max_len=SQL_PRIVILEGE_SKIP_MAX)
+        except saferegex.SafePatternError as exc:
+            raise ValueError(str(exc)) from None
+        return v
 
     @field_validator("infra_sql_backup_skip_databases")
     @classmethod

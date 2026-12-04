@@ -2353,6 +2353,7 @@ async def capture_binding(
                 sql_statement_timeout_s="infra_sql_statement_timeout_s",
                 sql_lock_timeout_ms="infra_sql_lock_timeout_ms",
                 sql_privilege_db_batch="infra_sql_privilege_db_batch",
+                sql_privilege_skip_dbs="infra_sql_privilege_skip_dbs",
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
         cmdlets_on = False

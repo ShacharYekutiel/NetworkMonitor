@@ -358,6 +358,7 @@ class ExecCtx:
     sql_lock_timeout_ms: int = 5000  # infra_sql_lock_timeout_ms
     sql_browser_timeout_ms: int = 2000  # infra_sql_browser_timeout_ms
     sql_privilege_db_batch: int = 100  # infra_sql_privilege_db_batch
+    sql_privilege_skip_dbs: str = ""  # infra_sql_privilege_skip_dbs (owner item 40)
     # [infra-S6] LDAP / probe limits (data-model § [infra-S6] Settings keys)
     ldap_page_size: int = 500  # infra_ldap_page_size
     ldap_timeout_s: float = 30.0  # infra_ldap_timeout_s

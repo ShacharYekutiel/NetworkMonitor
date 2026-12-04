@@ -8625,6 +8625,12 @@ The table of architecture § IT.10.11 (normative there): `infra_sql_block_excess
 `infra_sql_backup_full_warning_h` / `_down_h`, `infra_sql_backup_log_warning_h` / `_down_h`,
 `infra_sql_backup_skip_databases`, `infra_sql_database_sensor_max`, `infra_sql_job_failed_status`,
 `infra_sql_ag_device_auto` (Limits). Cross-key rule: a `_down_h` below its `_warning_h` → `422` at the down key.
+**`infra_sql_privilege_skip_dbs`** (owner item 40, provisional default; Limits): text, an RE2 name rule (≤ 200
+characters, case-insensitive, searched in the database name; lookaround / backreferences → `422`), default `""` =
+every database checked (the behaviour before). Reason: "databases the SQL rights check does not enter, e.g.
+SharePoint's; excess rights inside them are not found". The per-database step of the rights check
+(`infra/sql/privileges.py`) sends no `USE` and no statement to a matching database; the report's `notes` gain
+`databases_skipped: <count>` (a count only, never the names).
 Binding params of `mssql_instance` with the same meaning (`backup_full_warning_h`, …) default to null; the backup
 channels' bounds are written `{setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}` etc. and
 normalised to the number plus `bounds_from` (§ Schema 2 `sensors[]`, values that follow a setting): param **null / 0 =

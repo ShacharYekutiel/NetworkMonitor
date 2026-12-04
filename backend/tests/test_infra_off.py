@@ -187,6 +187,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sql_database_sensor_max": 500,
     "infra_sql_backup_skip_databases": ["model", "tempdb"],
     "infra_sql_job_failed_status": "warning",
+    "infra_sql_privilege_skip_dbs": "",  # owner item 40
     # [infra-S6] S6-03 (architecture § IT.11.13; owner items 24-28 as settings)
     "infra_mgmt_cmdlets_block_excess": True,
     "infra_exchange_psrp_https_only": True,

@@ -558,6 +558,7 @@ async def _db_test(rt: RT, host: str, plain: Any) -> dict[str, Any]:
             browser_timeout_ms=int(await get("infra_sql_browser_timeout_ms")),
             max_rows=int(await get("infra_query_max_rows")),
             privilege_db_batch=int(await get("infra_sql_privilege_db_batch")),
+            privilege_skip_dbs=str(await get("infra_sql_privilege_skip_dbs") or ""),
             ntlm_allowed=bool(await get("infra_ntlm_allowed")),
         )
     if secret.get("auth") == "kerberos":

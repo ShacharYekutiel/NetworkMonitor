@@ -164,6 +164,7 @@ SQL_CTX_KEYS = {
     "sql_lock_timeout_ms": "infra_sql_lock_timeout_ms",
     "sql_browser_timeout_ms": "infra_sql_browser_timeout_ms",
     "sql_privilege_db_batch": "infra_sql_privilege_db_batch",
+    "sql_privilege_skip_dbs": "infra_sql_privilege_skip_dbs",  # owner item 40
 }
 
 # [infra-S6] the LDAP / probe limits (architecture § IT.11.13), read with them

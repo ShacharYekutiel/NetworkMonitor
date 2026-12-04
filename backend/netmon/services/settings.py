@@ -232,7 +232,9 @@ SQL_LIMITS: dict[str, tuple[int, int, int]] = {
 SQL_OTHER: dict[str, Any] = {
     "infra_sql_backup_skip_databases": ["model", "tempdb"],  # item 19 (<= 100 names)
     "infra_sql_job_failed_status": "warning",  # item 21: "warning" | "down"
+    "infra_sql_privilege_skip_dbs": "",  # owner item 40: RE2 name rule, "" = none skipped
 }
+SQL_PRIVILEGE_SKIP_MAX = 200  # characters of the item 40 rule
 SQL_SKIP_DATABASES_MAX = 100
 SQL_JOB_FAILED_STATUSES = ("warning", "down")
 # a `_down_h` below its `_warning_h` -> 422 at the down key (data-model § [infra-S5] Settings)
@@ -265,6 +267,8 @@ SQL_REASONS: dict[str, str] = {
     "sensor; the rest are rows covered by the rollups",
     "infra_sql_job_failed_status": "owner item 21: status of Agent jobs whose last run failed; "
     "jobs listed as critical on a binding are always down",
+    "infra_sql_privilege_skip_dbs": "owner item 40: databases the SQL rights check does not "
+    "enter, e.g. SharePoint's; excess rights inside them are not found",
 }
 # [infra-S6] architecture § IT.11.13 (append-only): protections -> default ...
 EXCH_FLAGS: dict[str, bool] = {

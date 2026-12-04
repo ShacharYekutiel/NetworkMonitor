@@ -755,22 +755,22 @@ async def test_tds_context_outside_master_msdb_is_a_violation(tds_sim_factory: A
     assert plain.info()["allowed_contexts"] is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (S7-Q2): the S5 excess-rights check (netmon/infra/sql/privileges.py "
-    "_read_databases) sends `USE [db]` + IS_ROLEMEMBER / fn_my_permissions in every online "
-    "database, so an mssql_instance binding linked to a SharePoint farm runs statements in "
-    "SharePoint_Config / content / service databases (IT.12: 'violation for any statement in "
-    "another database's context')",
-)
 async def test_tds_privilege_check_stays_in_master_msdb(tds_sim_factory: Any) -> None:
+    """The S7-Q2 finding, settled by owner item 40's setting `infra_sql_privilege_skip_dbs` (B11):
+    with SharePoint's names (and model / tempdb, which this instance's stub also refuses) as the
+    rule, the excess-rights check enters no other database than master / msdb."""
+    import dataclasses
+
     from netmon.infra.sql import privileges as P
+    from tests.test_infra_sql_privilege_skip import SP_INSTANCE_RULE
 
     stub = tds_sim_factory(capture=sharepoint_tds("se"))
     mssql_catalog(stub)
     egress.override_loopback(True)
     try:
-        rep = await P.check(await _sql_session(stub))
+        sess = await _sql_session(stub)
+        sess.limits = dataclasses.replace(sess.limits, privilege_skip_dbs=SP_INSTANCE_RULE)
+        rep = await P.check(sess)
     finally:
         egress.override_loopback(None)
     assert rep["state"] == "read_only"

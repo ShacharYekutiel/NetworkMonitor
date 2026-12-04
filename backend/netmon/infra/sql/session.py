@@ -90,6 +90,7 @@ class SqlLimits:
     max_rows: int = 5000
     cell_max_chars: int = 1024
     privilege_db_batch: int = 100
+    privilege_skip_dbs: str = ""  # owner item 40: RE2 name rule of databases not entered
     ntlm_allowed: bool = False  # infra_ntlm_allowed (protection, default-deny)
 
     @classmethod
@@ -103,6 +104,7 @@ class SqlLimits:
             max_rows=int(ctx.query_max_rows),
             cell_max_chars=int(ctx.cell_max_chars),
             privilege_db_batch=int(getattr(ctx, "sql_privilege_db_batch", 100)),
+            privilege_skip_dbs=str(getattr(ctx, "sql_privilege_skip_dbs", "") or ""),
             ntlm_allowed=bool(getattr(ctx, "winrm_ntlm_allowed", False)),
         )
 

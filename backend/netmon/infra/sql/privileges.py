@@ -12,6 +12,8 @@ statement):
    `fn_my_permissions(NULL, 'DATABASE')` outside the read set → `<db>: <permission>`.
 Server reads refused → `unknown` (method `none`; a warning, never a block). A database whose
 reads are refused (or whose name cannot be quoted by our `USE`) gets a note, never an excess.
+Databases matched by the owner item 40 rule `infra_sql_privilege_skip_dbs` (RE2, "" = none) are
+not entered at all; the report notes only their count (`databases_skipped: N`).
 
 **Read sets** (IT.10.7 plus every `VIEW …` permission: they grant visibility only, and SQL
 Server grants some to `public` by default — `VIEW ANY COLUMN ENCRYPTION KEY DEFINITION` /
@@ -190,6 +192,21 @@ def _read_server(conn: Any, login: str | None, limits: Any) -> dict[str, Any]:
     return out
 
 
+def skip_databases(dbs: list[str], rule: str | None) -> tuple[list[str], int]:
+    """Owner item 40 (`infra_sql_privilege_skip_dbs`): the databases the per-database rights
+    check enters — those the RE2 rule (case-insensitive, searched in the name) does not match —
+    and how many it skips. An empty rule (the default) skips none; a rule RE2 cannot compile
+    (refused at save) skips none either. A skipped database gets no `USE` and no statement:
+    excess rights inside it are not found."""
+    from netmon.util import saferegex
+
+    rx = saferegex.compile_safe(rule or None, ignorecase=True)
+    if rx is None:
+        return list(dbs), 0
+    kept = [d for d in dbs if rx.search(d) is None]
+    return kept, len(dbs) - len(kept)
+
+
 def _read_databases(
     conn: Any, dbs: list[str], login: str | None, limits: Any, first: bool
 ) -> tuple[list[str], list[str]]:
@@ -309,6 +326,9 @@ async def _check(sess: Any, key: Any) -> dict[str, Any]:
         dbs = server.get("databases")
         if dbs is None:
             return report(entries, ["databases_unreadable"])
+        dbs, skipped = skip_databases(dbs, getattr(limits, "privilege_skip_dbs", ""))
+        if skipped:  # owner item 40: a count only, never the names
+            notes.append(f"databases_skipped: {skipped}")
         notes += [f"database_not_checked: {d}" for d in dbs if not quotable(d)]
         plan = batches([d for d in dbs if quotable(d)], getattr(limits, "privilege_db_batch", 0))
         for i, part in enumerate(plan):
