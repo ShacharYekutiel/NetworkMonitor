@@ -73,6 +73,10 @@ changes access rights.
     controllers) in the WinRM credential**. Without it, the credential shows a warning, and the connection test fails
     with "Kerberos sign-in for the NetworkMonitor web login is on, so domain controllers are not looked up in DNS: enter
     the KDC (a domain controller) in this credential".
+- **Nested realms.** If a WinRM realm is the parent domain of the SSO realm (for example WinRM realm `EXAMPLE.COM`
+  and SSO realm `CORP.EXAMPLE.COM`), the generated `krb5.conf` also maps the SSO domain to the SSO realm, with a
+  comment line saying why. Hosts in `corp.example.com` keep the SSO realm, and hosts elsewhere in `example.com` use
+  the WinRM realm. You do not need to do anything for this.
 - NTLM is off by default in NetworkMonitor (Settings › Protections). Prefer Kerberos.
 - On a native Windows installation of NetworkMonitor, the service can run as a **gMSA**, and the WinRM credential can
   use "the service's own identity". No password is stored in that case.
