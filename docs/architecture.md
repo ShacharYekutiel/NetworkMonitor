@@ -6930,8 +6930,8 @@ infra_applications`; bound on each Exchange server device; companion offer `exch
 | `exch_setup` | `wmi_method_read` ref **`registry.exchange_setup`** (new catalog entry, B1): `HKLM\SOFTWARE\Microsoft\ExchangeServer\v15\Setup` values `MsiProductMajor`, `MsiProductMinor`, `MsiBuildMajor`, `MsiBuildMinor` — composite, one row, like `registry.pending_reboot`; key missing → `not_present` | version probe (`15.2.2562.17` form) |
 | `exch_services` | `service_state`, names `MSExchange*` per variant (list in the file) | sensor `services` + set |
 | `transport_queues` | `perf_counter` `MSExchangeTransport Queues(_total)`: aggregate delivery, submission, unreachable, retry-mailbox-delivery, poison queue lengths | sensor `queues` (item 24 bounds) |
-| `replication` | `perf_counter` `MSExchange Replication(*)`: `CopyQueueLength`, `ReplayQueueLength` | set `copy_queues` (per passive copy) |
-| `mounted` | `perf_counter` `MSExchange Active Manager(*)` `Database Mounted` (fallback variant: instances of `MSExchangeIS Store(*)`) | set `mounted_databases` (key database name) |
+| `replication` | `perf_counter` `MSExchange Replication(*)`: `CopyQueueLength`, `ReplayQueueLength` | set `copy_queues` (per passive copy; key `Name` = the counter instance; attributes as built `CopyQueueLength`, `ReplayQueueLength`) |
+| `mounted` | `perf_counter` variants: SE / 2019 (`>=15.2`) `MSExchangeActiveManager` counter `DatabaseMounted`; 2016 (`>=15.1,<15.2`) `MSExchangeISStore` counter `ActiveMailboxes` (its instances are the mounted databases) | set `mounted_databases` (key `Name` = the database; attributes as built `DatabaseMounted`, `ActiveMailboxes` — one of the two per variant) |
 | `exch_events` | `event_log` Application, sources `MSExchange*` (list in the file), error + warning, cursor | sensor `events` + vendor events (prefix `Exchange`, subject = server) |
 
 **`generic/exchange_endpoints`** (companion; `requires.source: http`): `smtp` probes on 25 and 587 (`starttls:
@@ -6950,28 +6950,49 @@ cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: 
 | `dags` | `ldap_read` class `msExchMDBAvailabilityGroup` (class **verified**, attributes unverified): `name`, `msExchMDBAvailabilityGroupIPv4Addresses`, `objectGUID`; members by the servers' back-link | set `dags` |
 | `databases` | `ldap_read` class `msExchPrivateMDB`: `name`, `msExchOwningServer`, `msExchMasterServerOrAvailabilityGroup`, `objectGUID` | set `databases` |
 | `db_copies` | `ldap_read` class `msExchMDBCopy`: parent database, `msExchHostServerLink`, `msExchActivationPreference` | joined into `databases` (`preferred_server` = preference 1) and set `copies` |
-| option B (`requires_opt_in: mgmt_cmdlets`) | `mgmt_cmdlet` refs of IT.11.6; `exchange.component_state`, `exchange.queues`, `exchange.certificates` with `for_each_member: true` | sets `copy_status`, `component_state`; `databases.mounted_on` from `MountedOnServer` |
+| option B (`requires_opt_in: mgmt_cmdlets`; as built) | `copy_status` (`exchange.copy_status`, **`for_each_member: true`** — without `-Server` the cmdlet answers only the serving server's copies), `database_status` (`exchange.database_status`, once), `component_state`, `cmdlet_queues`, `certificates` (`exchange.component_state` / `.queues` / `.certificates`, each `for_each_member: true`) | sets `copy_status` (key `Name` = `<database>\<server>`; sensor rollup **`copies_unhealthy`**: `count_where Status not_in [Healthy, Mounted]`, `warning_max: 0`, list field label), `database_status` (key `Name`; read by the join: `mounted_on` from `MountedOnServer`, `mounted`, `size_mb`, `last_full_backup_at`), `component_state` (key `state_key`), `cmdlet_queues` (key `Identity` = `<server>\<queue>`), `certificates` (key `cert_key`) |
 
 - **Version from LDAP `serialNumber`:** format believed `Version 15.2 (Build 32562.17)`, the build carrying a leading
   `3` (`3xxxx`) to subtract — **unverified**; parsed by fixed code; the server binding's own `exch_setup` wins when
   present.
-- **Mounted-on join (code, `infra/exchange/join.py`, nothing read twice).** At each organisation pass the writer
-  fills `databases.mounted_on` from the **stored** `mounted_databases` rows of the member servers' `exchange_server`
-  bindings (one statement), or — when option B ran in that pass — from `MountedOnServer`, which wins. Then
+- **Derived row fields — the organisation join (code, `infra/exchange/join.py`; as built by B9, S6-04 1380b32 /
+  fbf7ca6 / d768e55 / f8995ea; accepted by the lead as the reversible default).** Several `exchange_org` set
+  attributes exist in no LDAP row. `join.enrich` is called from `writer.apply_batch` **before the set sync** and adds
+  them to the rows of the batch's `exchange_org` results, using **at most 3 statements per batch** (find those
+  bindings, then the stored sets it needs — never per row):
+  - `servers`: `dns_name` (from `networkAddress` `ncacn_ip_tcp:<fqdn>`), `version` (from `serialNumber`), `roles`
+    (the `msExchCurrentServerRoles` bits, `,`-joined), `dag` (the DAG's name);
+  - `dags`: `servers` (member count), `ipv4` (`,`-joined);
+  - `db_copies`: `database`, `server`, `activation_preference`;
+  - `databases`: `owning`, `dag`, `copies`, `preferred_server`, `mounted_on`, `on_preferred` and, while option B
+    ran, `mounted`, `size_mb`, `last_full_backup_at` (from `database_status`);
+  - option B: `component_state` gains the key field **`state_key`** = `<server>/<Component>`, `certificates` the key
+    field **`cert_key`** = `<server>/<Thumbprint>` (one certificate is often installed on every server).
+
+  The loader accepts these field names **only on the shipped `exchange_org`** (`schema2.derived_row_fields(template_id,
+  file_source)`, which returns `join.DERIVED` for that file and nothing for any other template or a user / community /
+  imported copy), so a set or channel naming them elsewhere is `unknown field`.
+- **Mounted-on (part of the join, nothing read twice).** `databases.mounted_on` comes from the **stored**
+  `mounted_databases` rows of the member servers' `exchange_server` bindings, or — when option B ran in that pass —
+  from `MountedOnServer` (this pass's `database_status` rows, else the stored `database_status` set), which wins. Then
   `on_preferred = (mounted_on == preferred_server)`; null when either is unknown. Rollup `databases_not_preferred`
   (`count_where on_preferred = false`, list field `name`, message "DB03 on EX2") has `status_from: {setting:
   infra_exchange_db_not_preferred_status}` (item 26; the S5 item-21 pattern).
-- **Maintenance (item 27):** option B rows with `Component = ServerWideOffline`, `State = Inactive`, and the S4
-  cluster node `Paused` state (through `dag_cluster`) count a server as "in maintenance"; rollup
+- **Maintenance (item 27):** as built, **only** option B rows with `Component = ServerWideOffline`, `State =
+  Inactive` count a server as "in maintenance". A `Paused` S4 cluster node (through `dag_cluster`) is **not** counted
+  yet — a later revision (it needs a cross-binding rollup, which views cannot feed). Rollup
   `servers_in_maintenance` has `status_from: {setting: infra_exchange_maintenance_status}` (default `warning`, no
   maintenance window — the window is a later addition decided with item 17).
 - **Queue bounds (item 24):** `queues` channels `warning_max: {setting: infra_exchange_queue_warning, param:
   queue_warning}`, `down_max: {setting: infra_exchange_queue_down, param: queue_down}`; the poison channel
-  `warning_max: {setting: infra_exchange_poison_warning, param: poison_warning}`. (Param 0 follows the setting, so a
-  binding that wants poison 0 while the setting is higher uses the per-sensor override.)
+  `warning_max: {setting: infra_exchange_poison_warning, param: poison_warning}`. The params' default is **0 =
+  follow the setting** (not null: the loader refuses a null `integer` default); so a binding that wants poison 0
+  while the setting is higher uses the per-sensor override.
 - **Cross-binding view matchers** (S2-15 engine, `infra/views/backed_by.py`, read time, principal visibility of
   IT.7.12a): **`exchange_db_mount`** (org `databases` row ↔ the `exchange_server` binding of the `mounted_on` server:
-  link, live copy / replay queue), **`exchange_queue`** (org `servers` row ↔ that server's `queues` sensor values),
+  link, live copy / replay queue; the server is matched by the **device name** only, short names, case-insensitive),
+  **`exchange_queue`** (org `servers` row ↔ that server's `queues` sensor values; the row's label or `dns_name` is
+  matched to the device's short **name**, falling back to the short **host**),
   **`dag_cluster`** (org `dags` row ↔ the S4 `windows_failover_cluster` binding whose cluster name equals the DAG name;
   none for a DAG without an administrative access point → `null` cells). Statement count per page fixed.
 - **Option-B variants** in `exchange_org`: queries marked `requires_opt_in: mgmt_cmdlets` (new schema-2 key, IT.11.11)

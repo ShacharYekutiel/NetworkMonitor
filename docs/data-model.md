@@ -8730,14 +8730,30 @@ correction: `infra_relations` has no `attributes` column, so the "removed" mark 
 | Template | Set | key | label | attributes | sensor |
 |---|---|---|---|---|---|
 | `exchange_server` | `services` | `Name` | `DisplayName` | `State`, `StartMode` | attributes-only; rollup `services_stopped` (auto-start services not running) |
-| `exchange_server` | `copy_queues` | database (counter instance) | same | `copy_queue_length`, `replay_queue_length` | per passive copy: channels `copy_queue`, `replay_queue` (no default thresholds) |
-| `exchange_server` | `mounted_databases` | database (counter instance) | same | `mounted` (0 / 1) | attributes-only (read by the org join) |
+| `exchange_server` | `copy_queues` | `Name` (counter instance = database) | same | `CopyQueueLength`, `ReplayQueueLength` (as built) | per passive copy: channels `copy_queue`, `replay_queue` (no default thresholds) |
+| `exchange_server` | `mounted_databases` | `Name` (counter instance = database) | same | `DatabaseMounted` (SE / 2019), `ActiveMailboxes` (2016 variant: `MSExchangeIS Store` instances) | attributes-only (read by the org join) |
 | `exchange_org` | `servers` | `objectGUID` | `name` | `dns_name`, `version`, `roles`, `dag` | attributes-only; view with `exchange_queue` |
 | `exchange_org` | `dags` | `objectGUID` | `name` | `servers` (count), `ipv4` | attributes-only; view with `dag_cluster` |
 | `exchange_org` | `databases` | `objectGUID` | `name` | `owning`, `dag`, `preferred_server`, `copies`, `mounted_on`, `on_preferred`, option B: `mounted`, `size_mb`, `last_full_backup_at` | rollup `databases_not_preferred` (`status_from: {setting: infra_exchange_db_not_preferred_status}`, item 26); view with `exchange_db_mount` |
-| `exchange_org` | `copies` | database + server | database | `server`, `activation_preference` | attributes-only |
-| `exchange_org` (B) | `copy_status` | `Name` | `Name` | `Status`, `ContentIndexState`, `CopyQueueLength`, `ReplayQueueLength`, `LastInspectedLogTime` | per copy: `status` (`value_map`: `Healthy` / `Mounted` ok; `Seeding` / `Initializing` / `Resynchronizing` / `SeedingSource` warning; `Failed` / `FailedAndSuspended` / `ServiceDown` / `Dismounted` down; `Suspended` warning; default unknown), `content_index` (`Healthy` ok, else warning) |
-| `exchange_org` (B) | `component_state` | `server` + `Component` | `Component` | `State` | attributes-only; rollup `servers_in_maintenance` (`status_from: {setting: infra_exchange_maintenance_status}`, item 27) |
+| `exchange_org` | `copies` | `dn` (the copy object under its database) | `database` | `database`, `server`, `activation_preference` | attributes-only |
+| `exchange_org` (B) | `copy_status` (query `for_each_member`: without `-Server` only the serving server's copies come back) | `Name` (`<database>\<server>`) | `Name` | `Status`, `ContentIndexState`, `CopyQueueLength`, `ReplayQueueLength`, `LastInspectedLogTime` | per copy: `status` (`value_map`: `Healthy` / `Mounted` ok; `Seeding` / `Initializing` / `Resynchronizing` / `SeedingSource` warning; `Failed` / `FailedAndSuspended` / `ServiceDown` / `Dismounted` down; `Suspended` warning; default unknown), `content_index` (`Healthy` ok, else warning) |
+| `exchange_org` (B) | `database_status` | `Name` | `Name` | `MountedOnServer`, `Mounted`, `DatabaseSize`, `LastFullBackup` | attributes-only; read by the organisation join |
+| `exchange_org` (B) | `component_state` | `state_key` (derived: `<server>/<Component>`) | `Component` | `server`, `Component`, `State` | attributes-only; rollup `servers_in_maintenance` (`status_from: {setting: infra_exchange_maintenance_status}`, item 27; counts only `ServerWideOffline` = `Inactive` rows — a paused S4 cluster node is not counted, later revision) |
+| `exchange_org` (B) | `cmdlet_queues` | `Identity` (`<server>\<queue>`) | `Identity` | `server`, `DeliveryType`, `Status`, `MessageCount`, `NextHopDomain` | attributes-only |
+| `exchange_org` (B) | `certificates` | `cert_key` (derived: `<server>/<Thumbprint>`) | `Subject` | `server`, `Thumbprint`, `Issuer`, `NotAfter`, `Services`, `Status`, `IsSelfSigned` | attributes-only |
+
+Template sensor (rollup over a set) **`copies_unhealthy`** (option B): `count_where Status not_in [Healthy, Mounted]` on
+`copy_status`, `warning_max: 0`, list field label.
+
+**Derived row fields (as built, B9 S6-04; reversible default accepted by the lead).** The `exchange_org` attributes
+that no LDAP / cmdlet row has — `servers.dns_name` / `version` / `roles` / `dag`, `dags.servers` (count) / `ipv4`,
+`db_copies.database` / `server` / `activation_preference`, `databases.owning` / `dag` / `copies` / `preferred_server` /
+`mounted_on` / `on_preferred` (and option B `mounted` / `size_mb` / `last_full_backup_at`), and the key fields
+`component_state.state_key` (`<server>/<Component>`) and `certificates.cert_key` (`<server>/<Thumbprint>`) — are added
+by the writer join `netmon.infra.exchange.join.enrich`, called from `writer.apply_batch` **before the set sync**, with
+**at most 3 statements per batch** (architecture § IT.11.8). The loader accepts these names **only on the shipped
+`exchange_org`** (`schema2.derived_row_fields(template_id, file_source)` → `join.DERIVED`; empty for any other template
+and for user / community / imported files, where they are `unknown field`).
 
 Status values of `copy_status` are **unverified** per version (CLIXML fixtures + stop). Set caps: the template's
 `max` up to `infra_set_max_instances`, as F0.
@@ -8751,7 +8767,8 @@ The table of architecture § IT.11.13 (normative there): `infra_mgmt_cmdlets_blo
 `infra_exchange_queue_warning` / `_down`, `infra_exchange_poison_warning`, `infra_exchange_cert_warning_days` /
 `_down_days`, `infra_exchange_db_not_preferred_status`, `infra_exchange_maintenance_status` (Limits). Cross-key rules
 there. Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
-`cert_down_days`; integer, default null) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
+`cert_down_days`; integer, **default 0 = follow the setting** — not null: the loader refuses a null `integer`
+default) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
 null / 0 = follow the setting, read at evaluation; the per-sensor override wins.
 
 ## [infra-S6] Migration (`0037_infra_exchange`, provisional)
