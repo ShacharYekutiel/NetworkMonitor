@@ -21,7 +21,13 @@ from tests.schema2_cases import BASE, DROP, error_of, load, mut
 
 FIXTURES = Path(__file__).parent / "fixtures" / "templates_infra"
 # [infra-S1] S1-06 / [infra-S2] S2-08, in registry order
-SHIPPED_SCHEMA2 = ("netapp_ontap", "vmware_esxi_host", "vmware_vcenter")
+SHIPPED_SCHEMA2 = (
+    "netapp_ontap",
+    "vmware_esxi_host",
+    "vmware_vcenter",
+    "windows_app_generic",  # [infra-S3] S3-05
+    "windows_server",
+)
 
 
 def _q(**fields: Any) -> dict[str, Any]:

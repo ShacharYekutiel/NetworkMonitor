@@ -698,6 +698,58 @@ async def test_wmi_method_read(
     assert ep.requests[0][1] == method  # an Invoke, no WQL
 
 
+def _pr_handler(cbs: Any, wu: Any, renames: Any) -> Callable[[str, str, bytes], Any]:
+    def handle(action: str, _t: str, body: bytes) -> Any:
+        if action == "EnumKey":
+            return cbs if b"Component Based Servicing" in body else wu
+        return renames
+
+    return handle
+
+
+@pytest.mark.parametrize(
+    ("cbs", "wu", "renames", "row"),
+    [
+        (_out("EnumKey", ReturnValue=0, sNames=["Packages", "RebootPending"]), _out("EnumKey", ReturnValue=0, sNames=["Results"]),
+         _out("GetMultiStringValue", ReturnValue=2), {"component_servicing": 1, "windows_update": 0, "file_rename_operations": 0, "pending": 1}),
+        (_out("EnumKey", ReturnValue=0, sNames=["Packages"]), _out("EnumKey", ReturnValue=0, sNames=["RebootRequired"]),
+         _out("GetMultiStringValue", ReturnValue=0, sValue=["\\??\\C:\\x.tmp", ""]), {"component_servicing": 0, "windows_update": 1, "file_rename_operations": 1, "pending": 1}),
+        (_out("EnumKey", ReturnValue=0), _out("EnumKey", ReturnValue=2),
+         _out("GetMultiStringValue", ReturnValue=0, sValue=["", ""]), {"component_servicing": 0, "windows_update": 0, "file_rename_operations": 0, "pending": 0}),
+    ],
+)  # fmt: skip
+async def test_pending_reboot_composite(
+    cbs: bytes, wu: bytes, renames: bytes, row: dict[str, int]
+) -> None:
+    res, ep, _ = await _run(
+        "wmi_method_read", {"ref": "registry.pending_reboot"}, _pr_handler(cbs, wu, renames)
+    )
+    assert res.status == "ok" and res.rows == [row]
+    assert [a for a, _t in ep.requests] == ["EnumKey", "EnumKey", "GetMultiStringValue"]
+
+
+async def test_pending_reboot_composite_denied_and_fields() -> None:
+    denied = _out("EnumKey", ReturnValue=5)
+    res, _ep, _ = await _run(
+        "wmi_method_read", {"ref": "registry.pending_reboot"}, _pr_handler(denied, denied, denied)
+    )
+    assert res.status == "denied" and res.rows == []
+    v = _v("wmi_method_read", {"ref": "registry.pending_reboot"})
+    assert v.fields == {"ref": "registry.pending_reboot", "args": {}}
+    assert v.row_fields == (
+        "component_servicing",
+        "windows_update",
+        "file_rename_operations",
+        "pending",
+    )
+    assert _err(
+        "wmi_method_read",
+        {"ref": "registry.pending_reboot", "args": {"key": catalog.ALLOWED_KEYS[0]}},
+    ) == ("queries[0].args", "invalid value: registry.pending_reboot takes no args")
+    assert wmi_method_read.describe(v.fields).startswith("Registry: pending-reboot signals")
+    assert kinds.kind_refusal("wmi_method_read", "user", fields={"ref": "registry.pending_reboot"}) is None  # fmt: skip
+
+
 # ------------------------------------------------------------------ event_log
 NOW = datetime(2026, 12, 4, 10, 0, 0, tzinfo=UTC)
 
@@ -1019,6 +1071,8 @@ def test_shipped_templates_carry_no_new_keys() -> None:
     from netmon.templates import registry
 
     for t in registry.build(registry.BUILTIN_DIR, None).service_templates:
+        if t["requires"]["source"] == "winrm":
+            continue  # [S3-05] the Windows templates use the new keys
         assert "event_logs" not in t, t["id"]
         assert all("platform" not in p for p in t.get("support_phases") or []), t["id"]
 

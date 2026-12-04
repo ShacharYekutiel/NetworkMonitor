@@ -15,6 +15,7 @@ from typing import Any
 from netmon.infra.collector.interface import ExecCtx, QueryResult, ResolvedQuery
 from netmon.infra.kinds import wmi_class as wc
 from netmon.infra.kinds.base import KindFieldError, ValidatedFields, join, known_keys, mapping
+from netmon.infra.winrm import wql
 
 KEYS = ("names", "name_regex")
 CLASS = "Win32_Service"
@@ -35,30 +36,77 @@ def _regex(v: Any, path: str) -> str:
 
 
 def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
+    from netmon.infra.kinds.base import PARAM_KEY_RE, param_ref
+
     d = mapping(fields, path)
     known_keys(d, path, KEYS)
-    if d.get("names") is not None and d.get("name_regex") is not None:
+    names, rx = d.get("names"), d.get("name_regex")
+    params: list[tuple[str, str, tuple[str, ...]]] = []
+    if names is not None and rx is not None and param_ref(names) is None and param_ref(rx) is None:
         raise KindFieldError(path, "invalid value: names or name_regex, not both")
     f: dict[str, Any] = {"names": None, "name_regex": None}
-    if d.get("names") is not None:
-        f["names"] = wc.name_list(d["names"], join(path, "names"), MAX_NAMES)
-    if d.get("name_regex") is not None:
-        f["name_regex"] = _regex(d["name_regex"], join(path, "name_regex"))
-    return ValidatedFields(fields=f, row_fields=tuple(PROPERTIES))
+    if names is not None:
+        f["names"] = wc.names_or_param(names, join(path, "names"), "names", MAX_NAMES, params)
+    if rx is not None:
+        ref = param_ref(rx)
+        if ref is not None:
+            if not PARAM_KEY_RE.match(ref):
+                raise KindFieldError(
+                    join(path, "name_regex"), f"invalid value: invalid parameter name: {ref}"
+                )
+            params.append(("name_regex", ref, ("string",)))
+            f["name_regex"] = {"param": ref}
+        else:
+            f["name_regex"] = _regex(rx, join(path, "name_regex"))
+    return ValidatedFields(
+        fields=f,
+        row_fields=tuple(PROPERTIES),
+        params_used=tuple(dict.fromkeys(k for _p, k, _t in params)),
+        param_fields=tuple(params),
+    )
 
 
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    """`names` / `name_regex` may come from params (S3-05): an empty list or pattern selects
+    nothing of its own; both given (from params) → a service matching either is kept, filtered
+    here."""
     from netmon.infra.winrm import run
     from netmon.util.saferegex import compile_safe
 
+    started = time.perf_counter()
     f = q.fields
-    where = [{"property": "Name", "op": "in", "value": list(f["names"])}] if f.get("names") else []
-    keep = None
-    if f.get("name_regex"):
-        rx = compile_safe(str(f["name_regex"]))
+    names = f.get("names")
+    pattern = f.get("name_regex")
+    if names is not None and not isinstance(names, list):
+        return run.result(q, started, "error", message="names must be a list of service names")
+    if pattern is not None and not isinstance(pattern, str):
+        return run.result(q, started, "error", message="name_regex must be a pattern")
+    use_names = names is not None
+    use_rx = pattern is not None
+    if (use_names or use_rx) and not (names or pattern):
+        return run.result(q, started, "ok", rows=[])  # an empty selection: nothing to read
+    rx = None
+    if pattern:
+        rx = compile_safe(pattern)
         if rx is None:
-            return run.result(q, time.perf_counter(), "error", message="invalid name_regex")
-        keep = lambda row: bool(rx.search(str(row.get("Name") or "")))  # noqa: E731
+            return run.result(q, started, "error", message="name_regex is not a valid RE2 pattern")
+    wanted = {str(n).lower() for n in names or []}
+    where: list[dict[str, Any]] = []
+    keep = None
+    if names and not rx:
+        where = [{"property": "Name", "op": "in", "value": list(names)}]
+    elif rx is not None:
+
+        def keep(row: dict[str, Any]) -> bool:
+            n = str(row.get("Name") or "")
+            return n.lower() in wanted or bool(rx.search(n))
+
+        if names:
+            for n in names:  # the names are sent nowhere then, but must still be sendable
+                try:
+                    wql.string_literal(str(n))
+                except wql.WqlError as exc:
+                    return run.result(q, started, "error", message=str(exc))
     return await run.run_select(
         session, q, ctx, namespace=run.CIMV2, cls=CLASS, properties=PROPERTIES, where=where,
         keep=keep, fallback_properties=FALLBACK,
@@ -66,8 +114,11 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
 
 
 def describe(fields: Mapping[str, Any]) -> str:
-    if fields.get("names"):
-        n = len(fields["names"])
+    names = fields.get("names")
+    if isinstance(names, Mapping):
+        which = f"the services named in parameter {names.get('param')}"
+    elif names:
+        n = len(names)
         which = f"{n} named service{'s' if n != 1 else ''}"
     elif fields.get("name_regex"):
         which = "services matching a pattern (filtered here)"

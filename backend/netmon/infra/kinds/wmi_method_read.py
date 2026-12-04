@@ -31,6 +31,12 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     known_keys(d, path, KEYS)
     if "ref" not in d:
         raise KindFieldError(path, "missing key: ref")
+    if d["ref"] == catalog.PENDING_REBOOT:  # [S3-05] composite: fixed keys, no args
+        if d.get("args") not in (None, {}):
+            raise KindFieldError(join(path, "args"), f"invalid value: {d['ref']} takes no args")
+        return ValidatedFields(
+            fields={"ref": d["ref"], "args": {}}, row_fields=catalog.PENDING_REBOOT_FIELDS
+        )
     r = catalog.REFS.get(d["ref"]) if isinstance(d["ref"], str) else None
     if r is None:
         raise KindFieldError(join(path, "ref"), f"unknown wmi_method_read reference: {d['ref']}")
@@ -57,6 +63,8 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     from netmon.infra.winrm import session as ws
 
     started = time.perf_counter()
+    if q.fields.get("ref") == catalog.PENDING_REBOOT:
+        return await _pending_reboot(session, q, ctx, started)
     r = catalog.REFS[str(q.fields["ref"])]
     a = q.fields.get("args") or {}
     client = getattr(session, "client", None)
@@ -99,8 +107,55 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     return run.result(q, started, "ok", rows=rows, truncated=len(names) > ctx.query_max_rows)
 
 
+async def _pending_reboot(
+    session: Any, q: ResolvedQuery, ctx: ExecCtx, started: float
+) -> QueryResult:
+    """The three reads of `registry.pending_reboot` → one row of 0 / 1 per reason and
+    `pending` (their max). A key or value that does not exist is 0; access denied on any read
+    → `denied` (the row would hide a reason otherwise)."""
+    from netmon.infra.winrm import run, wsman
+    from netmon.infra.winrm import session as ws
+
+    client = getattr(session, "client", None)
+    if client is None:
+        return run.result(q, started, "error", message="the WinRM session is not open")
+    lim = ws.limits(ctx, q.timeout_s)
+    row: dict[str, Any] = {}
+    for field, method, key, value_name, signal in catalog.PENDING_REBOOT_READS:
+        hive, sub = catalog.split_key(key)
+        call: dict[str, Any] = {"hDefKey": hive, "sSubKeyName": sub}
+        if value_name is not None:
+            call["sValueName"] = value_name
+        try:
+            out = await client.invoke("root/default", "StdRegProv", method, call, lim)
+        except wsman.WsmanError as exc:
+            return run.result(q, started, run.status_of(exc, session), message=exc.message)
+        rv = run.value(out.get("ReturnValue"))
+        if rv == ACCESS_DENIED:
+            return run.result(q, started, "denied", message=f"access denied reading {key}")
+        if rv == NOT_FOUND:
+            row[field] = 0
+            continue
+        if rv != 0:
+            return run.result(q, started, "error", message=f"{method} returned {rv}")
+        if signal is not None:
+            names = out.get("sNames")
+            names = names if isinstance(names, list) else ([] if names is None else [names])
+            row[field] = int(any(str(n).lower() == signal.lower() for n in names))
+        else:
+            v = out.get("sValue")
+            vals = v if isinstance(v, list) else ([] if v is None else [v])
+            row[field] = int(any(str(x).strip() for x in vals))
+    row["pending"] = max(row.values()) if row else 0
+    return run.result(q, started, "ok", rows=[row])
+
+
 def describe(fields: Mapping[str, Any]) -> str:
     """`Registry registry.get_dword HKLM\\…\\Updates UpdateExeVolatile`."""
+    if fields.get("ref") == catalog.PENDING_REBOOT:
+        return (
+            "Registry: pending-reboot signals (component servicing, Windows Update, file renames)"
+        )
     a = fields.get("args") or {}
     tail = f" {a['value']}" if a.get("value") else ""
     return f"Registry {fields.get('ref')} {a.get('key')}{tail}"
@@ -108,6 +163,8 @@ def describe(fields: Mapping[str, Any]) -> str:
 
 def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
     key = (fields.get("args") or {}).get("key")
+    if fields.get("ref") == catalog.PENDING_REBOOT:
+        key = ", ".join(k for _f, _m, k, _v, _s in catalog.PENDING_REBOOT_READS)
     return wc.grant("root/default", f"the registry key {key}", f"מפתח הרישום {key}")
 
 
@@ -115,7 +172,8 @@ session_factory = wc.session_factory
 
 FIELD_INFO: tuple[dict[str, Any], ...] = (
     {"name": "ref", "type": "enum", "required": True,
-     "help": {"en": ", ".join(catalog.REFS), "he": ", ".join(catalog.REFS)}},
+     "help": {"en": ", ".join((*catalog.REFS, *catalog.COMPOSITE_REFS)),
+              "he": ", ".join((*catalog.REFS, *catalog.COMPOSITE_REFS))}},
     {"name": "args", "type": "object", "required": False,
      "help": {"en": "{key, value?} from the catalog", "he": "{key, value?} מתוך הקטלוג"}},
 )  # fmt: skip

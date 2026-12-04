@@ -33,12 +33,14 @@ from typing import Any
 from netmon.infra.collector.interface import ExecCtx, QueryResult, ResolvedQuery, clip_cell
 from netmon.infra.kinds import wmi_class as wc
 from netmon.infra.kinds.base import (
+    PARAM_KEY_RE,
     KindFieldError,
     ValidatedFields,
     int_in,
     join,
     known_keys,
     mapping,
+    param_ref,
 )
 
 KEYS = ("log", "types", "event_ids", "sources", "max_rows")
@@ -96,15 +98,29 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
             raise KindFieldError(
                 join(tpath, i), f"invalid value: must be one of {', '.join(TYPES)}"
             )
-    ids: list[int] = []
+    params: list[tuple[str, str, tuple[str, ...]]] = []
+    ids: Any = []
     if d.get("event_ids") is not None:
         ipath = join(path, "event_ids")
-        if not isinstance(d["event_ids"], list) or not 1 <= len(d["event_ids"]) <= MAX_IDS:
-            raise KindFieldError(ipath, f"invalid value: must be a list of 1-{MAX_IDS} event ids")
-        ids = sorted({int_in(x, join(ipath, i), 0, 65535) for i, x in enumerate(d["event_ids"])})
-    sources: list[str] = []
+        ref = param_ref(d["event_ids"])
+        if ref is not None:  # [S3-05] a string_list param of event ids, checked at run time
+            if not PARAM_KEY_RE.match(ref):
+                raise KindFieldError(ipath, f"invalid value: invalid parameter name: {ref}")
+            params.append(("event_ids", ref, ("string_list",)))
+            ids = {"param": ref}
+        else:
+            if not isinstance(d["event_ids"], list) or not 1 <= len(d["event_ids"]) <= MAX_IDS:
+                raise KindFieldError(
+                    ipath, f"invalid value: must be a list of 1-{MAX_IDS} event ids"
+                )
+            ids = sorted(
+                {int_in(x, join(ipath, i), 0, 65535) for i, x in enumerate(d["event_ids"])}
+            )
+    sources: Any = []
     if d.get("sources") is not None:
-        sources = wc.name_list(d["sources"], join(path, "sources"), MAX_SOURCES, "sources")
+        sources = wc.names_or_param(
+            d["sources"], join(path, "sources"), "sources", MAX_SOURCES, params, "sources"
+        )
     max_rows = int_in(d.get("max_rows", DEFAULT_MAX_ROWS), join(path, "max_rows"), 1, MAX_ROWS)
     f = {
         "log": log,
@@ -115,7 +131,25 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         # the S2 events declaration needs a cursor on the query: this kind always keeps one
         "cursor": {"log": log, "field": "record"},
     }
-    return ValidatedFields(fields=f, row_fields=ROW_FIELDS)
+    return ValidatedFields(
+        fields=f,
+        row_fields=ROW_FIELDS,
+        params_used=tuple(dict.fromkeys(k for _p, k, _t in params)),
+        param_fields=tuple(params),
+    )
+
+
+def event_ids_of(v: Any) -> list[int]:
+    """Event ids as resolved (a param gives text): 0-65535 each, at most 50; else ValueError."""
+    out: list[int] = []
+    for x in v or []:
+        n = int(str(x).strip()) if not isinstance(x, bool) else -1
+        if not 0 <= n <= 65535:
+            raise ValueError(f"invalid event id: {x}")
+        out.append(n)
+    if len(out) > MAX_IDS:
+        raise ValueError(f"at most {MAX_IDS} event ids")
+    return sorted(set(out))
 
 
 def where_of(
@@ -126,7 +160,7 @@ def where_of(
         {"property": "EventType", "op": "in", "value": [TYPES[t] for t in f["types"]]},
     ]
     if f.get("event_ids"):
-        w.append({"property": "EventCode", "op": "in", "value": list(f["event_ids"])})
+        w.append({"property": "EventCode", "op": "in", "value": event_ids_of(f["event_ids"])})
     if f.get("sources"):
         w.append({"property": "SourceName", "op": "in", "value": list(f["sources"])})
     if cursor_record is not None:
@@ -167,6 +201,10 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     since = _now() - timedelta(seconds=float(ctx.eventlog_lookback_s))
     rec = _cursor_record(q, log)
     notes: list[str] = []
+    try:
+        event_ids_of(f.get("event_ids"))
+    except ValueError as exc:
+        return run.result(q, started, "error", message=str(exc))
 
     async def read(cursor_record: int | None) -> tuple[list[dict[str, Any]], bool]:
         # up to infra_query_max_rows: the order of the answer is not relied on (sorted below)
@@ -230,10 +268,12 @@ def describe(fields: Mapping[str, Any]) -> str:
     """`Event log System (error, warning; since the last record)`."""
     types = ", ".join(fields.get("types") or DEFAULT_TYPES)
     extra = ""
-    if fields.get("event_ids"):
-        extra += f"; {len(fields['event_ids'])} event ids"
-    if fields.get("sources"):
-        extra += f"; {len(fields['sources'])} sources"
+    for key, what in (("event_ids", "event ids"), ("sources", "sources")):
+        v = fields.get(key)
+        if isinstance(v, Mapping):
+            extra += f"; {what} from parameter {v.get('param')}"
+        elif v:
+            extra += f"; {len(v)} {what}"
     return f"Event log {fields.get('log')} ({types}{extra}; since the last record)"
 
 

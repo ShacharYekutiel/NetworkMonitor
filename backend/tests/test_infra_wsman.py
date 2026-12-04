@@ -461,6 +461,17 @@ def test_fault_mapping(body: bytes, status: str, text: str, wmi: int | None) -> 
         assert err.wmi_code == wmi
 
 
+def test_nested_provider_fault_gives_the_wmi_code() -> None:
+    """WinRM nests the WMI code in a ProviderFault inside the WS-Man fault (0x80338000)."""
+    inner = (
+        '<f:ProviderFault provider="WMI Provider"><f:WSManFault Code="2147749911" Machine="srv01">'
+        "<f:Message>WMI error 0x80041017</f:Message></f:WSManFault></f:ProviderFault>"
+    )
+    detail = f'<f:WSManFault Code="2150859008" Machine="srv01"><f:Message>{inner}Invalid query</f:Message></f:WSManFault>'
+    err = wsman.fault_of(wsman.parse_xml(_fault("w:InternalError", "Invalid query", detail)))
+    assert err is not None and err.status == "error" and err.wmi_code == 0x80041017
+
+
 def test_fault_text_is_sanitised_and_capped() -> None:
     pw = "Pw-" + "x" * 12
     body = _fault("w:InternalError", f"user DOMAIN\\svc-read with {pw} " + "y" * 400)

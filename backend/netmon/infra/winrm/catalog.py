@@ -86,6 +86,27 @@ REFS: dict[str, Ref] = {
         Ref("registry.get_multi_string", "GetMultiStringValue", True, ("present", "value")),
     )
 }
+# [S3-05] one composite read (data-model § [infra-S3] Sensor identity): the three pending-reboot
+# signals in one row, so one sensor holds the badge and its reasons. No args: the keys are fixed.
+PENDING_REBOOT = "registry.pending_reboot"
+PENDING_REBOOT_FIELDS = (
+    "component_servicing",
+    "windows_update",
+    "file_rename_operations",
+    "pending",
+)
+PENDING_REBOOT_READS = (  # (row field, method, key, value name or None, sub key that signals it)
+    ("component_servicing", "EnumKey", ALLOWED_KEYS[0], None, "RebootPending"),
+    ("windows_update", "EnumKey", ALLOWED_KEYS[1], None, "RebootRequired"),
+    (
+        "file_rename_operations",
+        "GetMultiStringValue",
+        ALLOWED_KEYS[2],
+        "PendingFileRenameOperations",
+        None,
+    ),
+)
+COMPOSITE_REFS = (PENDING_REBOOT,)
 CODE_ONLY_REFS = ("registry.check_access",)
 HIVES = {"HKLM": HKLM}
 

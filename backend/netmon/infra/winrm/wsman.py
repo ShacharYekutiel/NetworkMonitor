@@ -302,7 +302,10 @@ def fault_of(root: ET.Element, secrets_: Iterable[str] = ()) -> WsmanError | Non
         elif name == "Message" and (el.text or "").strip():
             messages.append(el.text.strip())
     text = sanitise(" ".join([reason, *messages]) or "WS-Man fault", secrets_)
-    wmi = next((c for c in codes if c >= 0x80000000), None)
+    # a provider fault nests the WMI code (0x8004xxxx) inside the WS-Man one (0x8033xxxx)
+    wmi = next((c for c in codes if c & 0xFFFF0000 == 0x80040000), None)
+    if wmi is None:
+        wmi = next((c for c in codes if c >= 0x80000000), None)
     if WMI_ACCESS_DENIED in codes:
         return WsmanError("denied", DENIED_TEXT, code=subcode, wmi_code=WMI_ACCESS_DENIED)
     hit = next((c for c in codes if c in NOT_PRESENT_CODES), None)

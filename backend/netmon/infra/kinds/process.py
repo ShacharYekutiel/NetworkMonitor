@@ -7,6 +7,7 @@ from any row as well). Filter: `names` (≤ 64 exact process names, e.g. `sqlser
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,16 +24,27 @@ MAX_NAMES = 64
 def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     d = mapping(fields, path)
     known_keys(d, path, KEYS)
+    params: list[tuple[str, str, tuple[str, ...]]] = []
     names = None
     if d.get("names") is not None:
-        names = wc.name_list(d["names"], join(path, "names"), MAX_NAMES)
-    return ValidatedFields(fields={"names": names}, row_fields=tuple(PROPERTIES))
+        names = wc.names_or_param(d["names"], join(path, "names"), "names", MAX_NAMES, params)
+    return ValidatedFields(
+        fields={"names": names},
+        row_fields=tuple(PROPERTIES),
+        params_used=tuple(dict.fromkeys(k for _p, k, _t in params)),
+        param_fields=tuple(params),
+    )
 
 
 async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
+    """`names` from a param (S3-05): an empty list selects nothing."""
     from netmon.infra.winrm import run
 
     names = q.fields.get("names")
+    if names is not None and not isinstance(names, list):
+        return run.result(q, time.perf_counter(), "error", message="names must be a list")
+    if names == []:
+        return run.result(q, time.perf_counter(), "ok", rows=[])
     where = [{"property": "Name", "op": "in", "value": list(names)}] if names else []
     return await run.run_select(
         session, q, ctx, namespace=run.CIMV2, cls=CLASS, properties=PROPERTIES, where=where
@@ -41,9 +53,12 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
 
 def describe(fields: Mapping[str, Any]) -> str:
     names = fields.get("names")
-    which = (
-        f"{len(names)} named process{'es' if len(names) != 1 else ''}" if names else "all processes"
-    )
+    if isinstance(names, Mapping):
+        which = f"the processes named in parameter {names.get('param')}"
+    elif names:
+        which = f"{len(names)} named process{'es' if len(names) != 1 else ''}"
+    else:
+        which = "all processes"
     return f"Windows processes: {which} (name, memory, handles, threads; no command lines)"
 
 

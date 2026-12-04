@@ -1,0 +1,526 @@
+# [infra-S3] S3-05 Windows Server over WinRM (architecture § IT.8.4 / IT.8.5; data-model § [infra-S3]).
+# Six kinds over the read-only WS-Man client: Identify / Enumerate (WQL built by our code from typed
+# fields) / Pull / Release and the catalog's registry reads — nothing here can start, stop or change
+# anything. Classes exist since Server 2012 R2 (**unverified** per class: the WS-Man simulator's
+# fixtures per version, then the owner's stop); a class a version lacks answers `not_present` per
+# query, never failing the binding. Set attributes are the WMI property names (no renaming).
+schema: 2
+id: windows_server
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server"
+name: {en: "Windows server", he: "שרת Windows"}
+description:
+  en: "Windows Server over WinRM: CPU, memory, volumes with days to full, automatic services, network interfaces, pending reboot, System and Application event-log errors"
+  he: "Windows Server דרך WinRM: מעבד, זיכרון, כוננים עם ימים עד מילוי, שירותים אוטומטיים, ממשקי רשת, אתחול ממתין, שגיאות ביומני האירועים System ו-Application"
+priority: 0
+match: []
+requires: {source: winrm, feature: infra_servers}
+applies_to: {infra_kind: [server]}
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "Microsoft Lifecycle pages (learn.microsoft.com), read 2026-12-02; the Server 2016 / 2019 mainstream dates are recollection and change no status"
+  he: "דפי מחזור החיים של Microsoft ‏(learn.microsoft.com), נקראו 2026-12-02; תאריכי התמיכה הרגילה של Server 2016 / 2019 הם מהזיכרון ואינם משנים מצב"
+# rule (b): mainstream and extended support count; ESU does not (S1 decision 7). Server 2025 and
+# Windows 11 24H2 share build 26100, so every range names the server platforms (ProductType 2 =
+# domain controller, 3 = server); a client build (ProductType 1) falls in a gap: best effort.
+supported_versions:
+  - range: ">=10.0.26100,<10.0.26101"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2029-11-13"}
+      - {phase: extended, ends: "2034-11-14"}
+  - range: ">=10.0.20348,<10.0.20349"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2026-10-13"}
+      - {phase: extended, ends: "2031-10-14"}
+  - range: ">=10.0.17763,<10.0.17764"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2024-01-09"}
+      - {phase: extended, ends: "2029-01-09"}
+  - range: ">=10.0.14393,<10.0.14394"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2022-01-11"}
+      - {phase: extended, ends: "2027-01-12"}
+best_effort_below: "10.0.14393"
+version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
+priority_class: availability
+params:
+  - key: critical_services
+    type: string_list
+    default: []
+    max_items: 64
+    max_len: 256
+    label: {en: "Services always monitored (names)", he: "שירותים שתמיד מנוטרים (שמות)"}
+    help:
+      en: "Service names (not display names) watched even when they do not start automatically"
+      he: "שמות שירותים (לא שמות התצוגה) שנבדקים גם כשהם לא מופעלים אוטומטית"
+  - key: service_exclude
+    type: string_list
+    default: [gupdate, edgeupdate, sppsvc, MapsBroker, RemoteRegistry]
+    max_items: 64
+    max_len: 256
+    label: {en: "Automatic services not watched (names)", he: "שירותים אוטומטיים שלא נבדקים (שמות)"}
+    help:
+      en: "Services that start automatically but stop by design (update checkers, trigger-start services)"
+      he: "שירותים שמופעלים אוטומטית אבל נעצרים מעצמם (בודקי עדכונים, שירותים שמופעלים לפי טריגר)"
+queries:
+  - id: os
+    name: {en: "Operating system", he: "מערכת הפעלה"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        class: Win32_OperatingSystem
+        properties: [Caption, Version, BuildNumber, ProductType, LastBootUpTime, TotalVisibleMemorySize, FreePhysicalMemory, NumberOfProcesses]
+  - id: cpu
+    name: {en: "Processor", he: "מעבד"}
+    interval_s: 60
+    timeout_s: 30
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: perf_counter
+        provider: PerfOS
+        object: Processor
+        counters: [PercentProcessorTime]
+        instances: total
+  - id: memory_perf
+    name: {en: "Memory counters", he: "מוני זיכרון"}
+    interval_s: 60
+    timeout_s: 30
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: perf_counter
+        provider: PerfOS
+        object: Memory
+        counters: [PagesPersec, AvailableMBytes, CommittedBytes, CommitLimit]
+  - id: volumes
+    name: {en: "Volumes", he: "כוננים"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        class: Win32_Volume
+        properties: [DeviceID, Name, Label, FileSystem, Capacity, FreeSpace]
+        where: [{property: DriveType, op: eq, value: 3}]
+        key_property: DeviceID
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: service_state
+  - id: nics
+    name: {en: "Network interface counters", he: "מוני ממשקי רשת"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: perf_counter
+        provider: Tcpip
+        object: NetworkInterface
+        counters: [BytesTotalPersec, CurrentBandwidth, PacketsReceivedErrors, PacketsOutboundErrors]
+  - id: adapters
+    name: {en: "Network adapters", he: "מתאמי רשת"}
+    interval_s: 900
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        class: Win32_NetworkAdapter
+        properties: [Name, NetConnectionID, Speed, NetEnabled]
+        where: [{property: NetEnabled, op: eq, value: true}]
+  - id: pending_reboot
+    name: {en: "Pending reboot", he: "אתחול ממתין"}
+    interval_s: 3600
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_method_read
+        ref: registry.pending_reboot  # three catalog registry reads, one row of 0 / 1 per reason
+  - id: eventlog_system
+    name: {en: "System event log", he: "יומן האירועים System"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: event_log
+        log: System
+        types: [error]
+    # owner item 11 (provisional): errors only, written as vendor events
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: System}
+  - id: eventlog_application
+    name: {en: "Application event log", he: "יומן האירועים Application"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: event_log
+        log: Application
+        types: [error]
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: Application}
+sensors:
+  - id: uptime
+    name: {en: "Uptime", he: "זמן פעולה"}
+    query: os
+    availability: true
+    channels:
+      - key: uptime
+        name: {en: "Since last boot", he: "מאז האתחול האחרון"}
+        unit: s
+        compute: {op: age_s, field: LastBootUpTime, format: wmi_datetime}
+        primary: true
+      - key: processes
+        name: {en: "Processes", he: "תהליכים"}
+        compute: {op: first, field: NumberOfProcesses}
+  - id: cpu
+    name: {en: "CPU", he: "מעבד"}
+    query: cpu
+    channels:
+      - key: cpu
+        name: {en: "Load", he: "עומס"}
+        unit: "%"
+        compute: {op: first, field: PercentProcessorTime}
+        warning_max: 80
+        down_max: 95
+        primary: true
+  - id: memory
+    name: {en: "Memory", he: "זיכרון"}
+    query: os
+    channels:
+      - key: used_pct
+        name: {en: "Used", he: "בשימוש"}
+        unit: "%"
+        compute: {op: pct_used, total: TotalVisibleMemorySize, free: FreePhysicalMemory}
+        warning_max: 85
+        down_max: 95
+        primary: true
+  - id: paging
+    name: {en: "Memory commit", he: "הקצאת זיכרון"}
+    query: memory_perf
+    channels:
+      - key: commit_pct
+        name: {en: "Committed", he: "מוקצה"}
+        unit: "%"
+        compute: {op: pct, part: CommittedBytes, total: CommitLimit}
+        warning_max: 85
+        down_max: 95
+        primary: true
+      - key: available_mb
+        name: {en: "Available", he: "זמין"}
+        unit: MB
+        compute: {op: first, field: AvailableMBytes}
+      - key: pages
+        name: {en: "Pages per second", he: "דפים לשנייה"}
+        unit: "/s"
+        compute: {op: first, field: PagesPersec}
+  - id: pending_reboot
+    name: {en: "Pending reboot", he: "אתחול ממתין"}
+    query: pending_reboot
+    channels:
+      - key: pending
+        name: {en: "Reboot pending", he: "ממתין לאתחול"}
+        compute: {op: first, field: pending}
+        warning_max: 0
+        primary: true
+      - key: component_servicing
+        name: {en: "Component servicing", he: "רכיבי מערכת"}
+        compute: {op: first, field: component_servicing}
+      - key: windows_update
+        name: {en: "Windows Update", he: "Windows Update"}
+        compute: {op: first, field: windows_update}
+      - key: file_rename_operations
+        name: {en: "File renames pending", he: "שינויי שם קבצים ממתינים"}
+        compute: {op: first, field: file_rename_operations}
+  - id: eventlog_system
+    name: {en: "System log errors", he: "שגיאות ביומן System"}
+    query: eventlog_system
+    channels:
+      - key: errors
+        name: {en: "Errors in the last collection", he: "שגיאות באיסוף האחרון"}
+        compute: {op: count}
+        warning_max: 0
+  - id: eventlog_application
+    name: {en: "Application log errors", he: "שגיאות ביומן Application"}
+    query: eventlog_application
+    channels:
+      - key: errors
+        name: {en: "Errors in the last collection", he: "שגיאות באיסוף האחרון"}
+        compute: {op: count}
+        warning_max: 0
+instance_sets:
+  - id: volumes
+    name: {en: "Volumes", he: "כוננים"}
+    query: volumes
+    key: DeviceID  # the volume GUID path: stable when a drive letter changes
+    label: Name
+    attributes: [Label, FileSystem, Capacity, FreeSpace]
+    auto_add: [[{field: Capacity, op: gt, value: 0}]]
+    max: 64
+    missing_policy: warning
+    sensor:
+      name: {en: "Volume {label}", he: "כונן {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: Capacity, free: FreeSpace}
+          warning_max: 85
+          down_max: 95
+          primary: true
+        - key: free
+          name: {en: "Free", he: "פנוי"}
+          unit: B
+          compute: {op: first, field: FreeSpace}
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: Capacity, free: FreeSpace}
+          warning_min: 30
+          down_min: 7
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    query: services
+    key: Name
+    label: DisplayName
+    attributes: [StartMode, DelayedAutoStart, State, ProcessId]
+    track: [State]
+    # automatic services that are not delayed, plus the critical ones; minus the exclude list
+    auto_add:
+      - [{field: StartMode, op: equals, value: Auto}, {field: DelayedAutoStart, op: ne, value: true}]
+      - [{field: Name, op: in, value: {param: critical_services}}]
+    exclude: [{field: Name, op: in, value: {param: service_exclude}}]
+    max: 64
+    missing_policy: pause_after_days
+    sensor:
+      name: {en: "Service {label}", he: "שירות {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: State, map: {Running: up, Stopped: down}, default: warning}
+          primary: true
+  - id: nics
+    name: {en: "Network interfaces", he: "ממשקי רשת"}
+    query: nics
+    key: Name
+    label: Name
+    attributes: [CurrentBandwidth]
+    auto_add: [[{field: CurrentBandwidth, op: gt, value: 0}]]
+    max: 32
+    missing_policy: warning
+    sensor:
+      name: {en: "Interface {label}", he: "ממשק {label}"}
+      channels:
+        - key: throughput
+          name: {en: "Throughput", he: "תפוקה"}
+          unit: "B/s"
+          compute: {op: first, field: BytesTotalPersec}
+          primary: true
+        - key: errors_in
+          name: {en: "Receive errors", he: "שגיאות קבלה"}
+          compute: {op: delta, field: PacketsReceivedErrors}
+          warning_max: 0
+        - key: errors_out
+          name: {en: "Send errors", he: "שגיאות שליחה"}
+          compute: {op: delta, field: PacketsOutboundErrors}
+          warning_max: 0
+  - id: adapters
+    name: {en: "Network adapters", he: "מתאמי רשת"}
+    query: adapters
+    key: Name
+    label: Name
+    attributes: [NetConnectionID, Speed]
+    max: 32
+    missing_policy: warning
+rollups:
+  - id: auto_stopped
+    name: {en: "Automatic services stopped", he: "שירותים אוטומטיים שנעצרו"}
+    set: services
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Stopped", he: "עצורים"}
+        compute:
+          op: count_where
+          where:
+            - {field: StartMode, op: equals, value: Auto}
+            - {field: State, op: ne, value: Running}
+            - {field: DelayedAutoStart, op: ne, value: true}
+            - {field: key, op: not_in, value: {param: service_exclude}}
+        warning_max: 0
+        primary: true
+  - id: volumes_full
+    name: {en: "Volumes nearly full", he: "כוננים כמעט מלאים"}
+    set: volumes
+    list_field: label
+    channels:
+      - key: over_95
+        name: {en: "Above 95 %", he: "מעל 95%"}
+        compute: {op: count_where, where: {field: channel.used_pct, op: gt, value: 95}}
+        down_max: 0
+        primary: true
+      - key: over_85
+        name: {en: "Above 85 %", he: "מעל 85%"}
+        compute: {op: count_where, where: {field: channel.used_pct, op: gt, value: 85}}
+        warning_max: 0
+views:
+  - id: volumes
+    title: {en: "Volumes", he: "כוננים"}
+    set: volumes
+    columns:
+      - {field: label, title: {en: "Volume", he: "כונן"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.Label, title: {en: "Label", he: "תווית"}}
+      - {field: attr.FileSystem, title: {en: "File system", he: "מערכת קבצים"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: channel.free, title: {en: "Free", he: "פנוי"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]
+  - id: services
+    title: {en: "Services", he: "שירותים"}
+    set: services
+    columns:
+      - {field: label, title: {en: "Service", he: "שירות"}}
+      - {field: key, title: {en: "Name", he: "שם"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.State, title: {en: "State", he: "מצב שירות"}}
+      - {field: attr.StartMode, title: {en: "Start mode", he: "אופן הפעלה"}}
+      - {field: attr.DelayedAutoStart, title: {en: "Delayed", he: "מושהה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.State]
+  - id: nics
+    title: {en: "Network interfaces", he: "ממשקי רשת"}
+    set: nics
+    columns:
+      - {field: label, title: {en: "Interface", he: "ממשק"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: channel.throughput, title: {en: "Throughput", he: "תפוקה"}}
+      - {field: attr.CurrentBandwidth, title: {en: "Bandwidth (bit/s)", he: "רוחב פס (ביט/ש')"}}
+      - {field: channel.errors_in, title: {en: "Receive errors", he: "שגיאות קבלה"}}
+      - {field: channel.errors_out, title: {en: "Send errors", he: "שגיאות שליחה"}}
+    default_sort: [{field: channel.throughput, dir: desc}]
+    card_fields: [status, channel.throughput]
+dashboards:
+  - id: server
+    title: {en: "Windows server", he: "שרת Windows"}
+    variables:
+      - {key: server, type: binding, label: {en: "Server", he: "שרת"}, default: null, filter: {template: windows_server}}
+    widgets:
+      - id: cpu
+        type: gauge
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "CPU", he: "מעבד"}
+        bind: {template_sensor: {template: windows_server, sensor: cpu, channel: cpu, scope: {var: server}}}
+        options: {min: 0, max: 100}
+      - id: memory
+        type: gauge
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Memory", he: "זיכרון"}
+        bind: {template_sensor: {template: windows_server, sensor: memory, channel: used_pct, scope: {var: server}}}
+        options: {min: 0, max: 100}
+      - id: uptime
+        type: value
+        x: 6
+        y: 0
+        w: 2
+        h: 3
+        title: {en: "Uptime", he: "זמן פעולה"}
+        bind: {template_sensor: {template: windows_server, sensor: uptime, channel: uptime, scope: {var: server}}}
+        options: {}
+      - id: stopped
+        type: value
+        x: 8
+        y: 0
+        w: 2
+        h: 3
+        title: {en: "Automatic services stopped", he: "שירותים אוטומטיים שנעצרו"}
+        bind: {template_sensor: {template: windows_server, sensor: auto_stopped, channel: count, scope: {var: server}}}
+        options: {}
+      - id: reboot
+        type: value
+        x: 10
+        y: 0
+        w: 2
+        h: 3
+        title: {en: "Reboot pending", he: "ממתין לאתחול"}
+        bind: {template_sensor: {template: windows_server, sensor: pending_reboot, channel: pending, scope: {var: server}}}
+        options: {}
+      - id: volumes
+        type: table
+        x: 0
+        y: 3
+        w: 7
+        h: 6
+        title: null
+        bind: {view: {template: windows_server, view: volumes, scope: {var: server}}}
+        options: {}
+      - id: services
+        type: table
+        x: 7
+        y: 3
+        w: 5
+        h: 6
+        title: null
+        bind: {view: {template: windows_server, view: services, scope: {var: server}}}
+        options: {}
+      - id: system_errors
+        type: value
+        x: 0
+        y: 9
+        w: 3
+        h: 3
+        title: {en: "System log errors (last collection)", he: "שגיאות ביומן System (באיסוף האחרון)"}
+        bind: {template_sensor: {template: windows_server, sensor: eventlog_system, channel: errors, scope: {var: server}}}
+        options: {}
+      - id: application_errors
+        type: value
+        x: 3
+        y: 9
+        w: 3
+        h: 3
+        title: {en: "Application log errors (last collection)", he: "שגיאות ביומן Application (באיסוף האחרון)"}
+        bind: {template_sensor: {template: windows_server, sensor: eventlog_application, channel: errors, scope: {var: server}}}
+        options: {}
+      - id: cpu_chart
+        type: chart
+        x: 6
+        y: 9
+        w: 6
+        h: 5
+        title: {en: "CPU load", he: "עומס מעבד"}
+        bind: {template_sensor: {template: windows_server, sensor: cpu, channel: cpu, scope: {var: server}}}
+        options: {}
+      - id: nics
+        type: table
+        x: 0
+        y: 14
+        w: 12
+        h: 5
+        title: null
+        bind: {view: {template: windows_server, view: nics, scope: {var: server}}}
+        options: {}
+    mobile: {order: [cpu, memory, uptime, stopped, reboot, volumes, services, system_errors, application_errors, cpu_chart, nics], heights: {}}

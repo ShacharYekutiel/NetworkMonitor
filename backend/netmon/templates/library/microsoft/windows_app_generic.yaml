@@ -1,0 +1,290 @@
+# [infra-S3] S3-05 a service on Windows (architecture § IT.8.5, reduced form accepted by the lead
+# 2026-12-04): its Windows services (names or one RE2 pattern), its processes, and its errors in the
+# Application event log. Performance counters, URLs and TCP ports follow with S3-11 / S6 (contract
+# IT.8.5a). Read-only over WinRM like `windows_server`; bind it beside that template.
+schema: 2
+id: windows_app_generic
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server"
+name: {en: "Service on Windows", he: "שירות על Windows"}
+description:
+  en: "An application on a Windows server: its services, its processes and its Application event-log errors. Performance counters, URLs and TCP ports come in a later version of this template"
+  he: "יישום על שרת Windows: השירותים שלו, התהליכים שלו והשגיאות שלו ביומן האירועים Application. מוני ביצועים, כתובות URL ופורטי TCP יגיעו בגרסה מאוחרת יותר של התבנית"
+priority: 0
+match: []
+requires: {source: winrm, feature: infra_servers}
+applies_to: {infra_kind: [server]}
+instance_param: app_name
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "Microsoft Lifecycle pages (learn.microsoft.com), read 2026-12-02"
+  he: "דפי מחזור החיים של Microsoft ‏(learn.microsoft.com), נקראו 2026-12-02"
+supported_versions:
+  - range: ">=10.0.26100,<10.0.26101"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2029-11-13"}
+      - {phase: extended, ends: "2034-11-14"}
+  - range: ">=10.0.20348,<10.0.20349"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2026-10-13"}
+      - {phase: extended, ends: "2031-10-14"}
+  - range: ">=10.0.17763,<10.0.17764"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2024-01-09"}
+      - {phase: extended, ends: "2029-01-09"}
+  - range: ">=10.0.14393,<10.0.14394"
+    platform: ["2", "3"]
+    phases:
+      - {phase: mainstream, ends: "2022-01-11"}
+      - {phase: extended, ends: "2027-01-12"}
+best_effort_below: "10.0.14393"
+version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
+priority_class: availability
+params:
+  - key: app_name
+    type: string
+    default: "Application"
+    max_len: 64
+    label: {en: "Application name", he: "שם היישום"}
+  - key: services
+    type: string_list
+    default: []
+    max_items: 64
+    max_len: 256
+    label: {en: "Services (names)", he: "שירותים (שמות)"}
+    help:
+      en: "Service names (not display names); the bind dialog lists the server's services"
+      he: "שמות שירותים (לא שמות התצוגה); חלון הקישור מציג את השירותים של השרת"
+  - key: service_regex
+    type: string
+    default: ""
+    max_len: 512
+    label: {en: "Services (pattern)", he: "שירותים (תבנית)"}
+    help:
+      en: "One RE2 pattern for service names, applied by NetworkMonitor (never sent to the server); empty = none"
+      he: "תבנית RE2 אחת לשמות שירותים, מופעלת ב-NetworkMonitor (לא נשלחת לשרת); ריק = אין"
+  - key: processes
+    type: string_list
+    default: []
+    max_items: 64
+    max_len: 256
+    label: {en: "Processes (names)", he: "תהליכים (שמות)"}
+    help:
+      en: "Process image names, e.g. sqlservr.exe"
+      he: "שמות קובצי תהליכים, למשל sqlservr.exe"
+  - key: event_sources
+    type: string_list
+    default: []
+    max_items: 20
+    max_len: 256
+    label: {en: "Application log sources", he: "מקורות ביומן Application"}
+    help:
+      en: "Exact source names of the application's events; empty = every source"
+      he: "שמות מקור מדויקים של האירועים של היישום; ריק = כל המקורות"
+  - key: event_ids
+    type: string_list
+    default: []
+    max_items: 50
+    max_len: 5
+    label: {en: "Event ids", he: "מזהי אירועים"}
+    help:
+      en: "Only these event ids (0-65535); empty = every id"
+      he: "רק מזהי האירועים האלה (0-65535); ריק = כל המזהים"
+queries:
+  - id: os
+    name: {en: "Operating system", he: "מערכת הפעלה"}
+    interval_s: 3600
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: wmi_class
+        class: Win32_OperatingSystem
+        properties: [Caption, Version, ProductType]
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: service_state
+        names: {param: services}
+        name_regex: {param: service_regex}
+  - id: processes
+    name: {en: "Processes", he: "תהליכים"}
+    interval_s: 120
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: process
+        names: {param: processes}
+  - id: eventlog
+    name: {en: "Application event log", he: "יומן האירועים Application"}
+    interval_s: 300
+    timeout_s: 60
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: event_log
+        log: Application
+        types: [error, warning]
+        sources: {param: event_sources}
+        event_ids: {param: event_ids}
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: App}
+sensors:
+  - id: processes
+    name: {en: "{app_name} processes", he: "תהליכי {app_name}"}
+    query: processes
+    channels:
+      - key: running
+        name: {en: "Running", he: "פועלים"}
+        compute: {op: count}
+        primary: true
+      - key: memory
+        name: {en: "Working set", he: "זיכרון בשימוש"}
+        unit: B
+        compute: {op: sum, field: WorkingSetSize}
+      - key: handles
+        name: {en: "Handles", he: "ידיות"}
+        compute: {op: sum, field: HandleCount}
+  - id: eventlog
+    name: {en: "{app_name} event-log errors", he: "שגיאות {app_name} ביומן האירועים"}
+    query: eventlog
+    channels:
+      - key: errors
+        name: {en: "Errors in the last collection", he: "שגיאות באיסוף האחרון"}
+        compute: {op: count_where, where: {field: type, op: equals, value: error}}
+        warning_max: 0
+        primary: true
+      - key: warnings
+        name: {en: "Warnings in the last collection", he: "אזהרות באיסוף האחרון"}
+        compute: {op: count_where, where: {field: type, op: equals, value: warning}}
+instance_sets:
+  - id: services
+    name: {en: "Services", he: "שירותים"}
+    query: services
+    key: Name
+    label: DisplayName
+    attributes: [StartMode, State, ProcessId]
+    track: [State]
+    auto_add: [[{field: Name, op: ne, value: ""}]]  # the query already holds only the chosen services
+    max: 64
+    missing_policy: alert
+    sensor:
+      name: {en: "Service {label}", he: "שירות {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          compute: {op: value_map, field: State, map: {Running: up, Stopped: down}, default: warning}
+          primary: true
+  - id: processes
+    name: {en: "Processes", he: "תהליכים"}
+    query: processes
+    key: ProcessId
+    label: Name
+    attributes: [WorkingSetSize, HandleCount, ThreadCount]
+    max: 200
+    missing_policy: warning
+    purge_missing: true
+rollups:
+  - id: stopped
+    name: {en: "{app_name} services not running", he: "שירותי {app_name} שאינם פועלים"}
+    set: services
+    list_field: label
+    channels:
+      - key: count
+        name: {en: "Not running", he: "לא פועלים"}
+        compute: {op: count_where, where: {field: State, op: ne, value: Running}}
+        down_max: 0
+        primary: true
+views:
+  - id: services
+    title: {en: "Services", he: "שירותים"}
+    set: services
+    columns:
+      - {field: label, title: {en: "Service", he: "שירות"}}
+      - {field: key, title: {en: "Name", he: "שם"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.State, title: {en: "State", he: "מצב שירות"}}
+      - {field: attr.StartMode, title: {en: "Start mode", he: "אופן הפעלה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.State]
+  - id: processes
+    title: {en: "Processes", he: "תהליכים"}
+    set: processes
+    columns:
+      - {field: label, title: {en: "Process", he: "תהליך"}}
+      - {field: key, title: {en: "PID", he: "מזהה תהליך"}}
+      - {field: attr.WorkingSetSize, title: {en: "Working set (B)", he: "זיכרון בשימוש (B)"}}
+      - {field: attr.HandleCount, title: {en: "Handles", he: "ידיות"}}
+      - {field: attr.ThreadCount, title: {en: "Threads", he: "תהליכונים"}}
+    default_sort: [{field: attr.WorkingSetSize, dir: desc}]
+    card_fields: [attr.WorkingSetSize]
+dashboards:
+  - id: app
+    title: {en: "Service on Windows", he: "שירות על Windows"}
+    variables:
+      - {key: app, type: binding, label: {en: "Application", he: "יישום"}, default: null, filter: {template: windows_app_generic}}
+    widgets:
+      - id: stopped
+        type: value
+        x: 0
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Services not running", he: "שירותים שאינם פועלים"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: stopped, channel: count, scope: {var: app}}}
+        options: {}
+      - id: running
+        type: value
+        x: 3
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Processes running", he: "תהליכים פועלים"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: processes, channel: running, scope: {var: app}}}
+        options: {}
+      - id: errors
+        type: value
+        x: 6
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Event-log errors (last collection)", he: "שגיאות ביומן האירועים (באיסוף האחרון)"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: eventlog, channel: errors, scope: {var: app}}}
+        options: {}
+      - id: memory
+        type: chart
+        x: 9
+        y: 0
+        w: 3
+        h: 3
+        title: {en: "Working set", he: "זיכרון בשימוש"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: processes, channel: memory, scope: {var: app}}}
+        options: {}
+      - id: services
+        type: table
+        x: 0
+        y: 3
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: windows_app_generic, view: services, scope: {var: app}}}
+        options: {}
+      - id: processes
+        type: table
+        x: 6
+        y: 3
+        w: 6
+        h: 6
+        title: null
+        bind: {view: {template: windows_app_generic, view: processes, scope: {var: app}}}
+        options: {}
+    mobile: {order: [stopped, running, errors, memory, services, processes], heights: {}}

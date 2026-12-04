@@ -76,6 +76,27 @@ def name_list(v: Any, path: str, hi: int, what: str = "names") -> list[str]:
     return list(dict.fromkeys(out))
 
 
+def names_or_param(
+    v: Any,
+    path: str,
+    rel: str,
+    hi: int,
+    params: list[tuple[str, str, tuple[str, ...]]],
+    what: str = "names",
+) -> list[str] | dict[str, str]:
+    """[S3-05] Exact names, or `{param: key}` of a string_list param (its values are checked as
+    WQL literals at run time: `wql.select` refuses what cannot be sent)."""
+    from netmon.infra.kinds.base import PARAM_KEY_RE, param_ref
+
+    ref = param_ref(v)
+    if ref is not None:
+        if not PARAM_KEY_RE.match(ref):
+            raise KindFieldError(path, f"invalid value: invalid parameter name: {ref}")
+        params.append((rel, ref, ("string_list",)))
+        return {"param": ref}
+    return name_list(v, path, hi, what)
+
+
 def grant(namespace_: str, what_en: str, what_he: str) -> dict[str, str]:
     """[IT-X8] What the server's administrator grants when a WinRM query is denied."""
     ns = namespace_.replace("/", "\\")
