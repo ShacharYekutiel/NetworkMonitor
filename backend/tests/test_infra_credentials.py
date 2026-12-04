@@ -9,6 +9,7 @@ import datetime as dt
 import ipaddress
 import json
 import secrets
+import socket
 import sys
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -447,10 +448,15 @@ async def test_http_api_connection_test_port(
     app.auth("basic", username="mon", password=PW)
     dialled: list[int] = []
     real = http_test.open_checked_connection
+    # A port nothing listens on, standing in for 443: a parallel run on this host (an
+    # Exchange / SMTP simulator with low ports allowed) may hold 127.0.0.1:443.
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        closed = s.getsockname()[1]
 
     async def spy(host: str, port: int, **kw: Any) -> Any:
         dialled.append(port)
-        return await real(host, port, **kw)
+        return await real(host, closed if port == 443 else port, **kw)
 
     monkeypatch.setattr(http_test, "open_checked_connection", spy)
     creds = {"auth": "basic", "username": "mon", "password": PW}
@@ -463,7 +469,7 @@ async def test_http_api_connection_test_port(
     assert out["steps"][0]["detail"] == f"127.0.0.1:{app.port}"
     assert set(dialled) == {app.port}
     _no_secret(out)
-    # no port: 443 is dialled (nothing listens there here: the connect step fails)
+    # no port: 443 is dialled (redirected to the closed port: the connect step fails)
     dialled.clear()
     r = await infra.post("/api/connection-profiles/test", json=base)
     assert r.status_code == 502, r.text
