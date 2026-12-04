@@ -213,11 +213,13 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await dlg.getByTestId('sql-ag-create').click();
     await expect.poll(async () => (await admin.get(`/api/infra/sql/${bid}`)).ag[0]?.device_id ?? null, { timeout: 30_000 }).not.toBeNull();
     const agd = (await admin.get(`/api/infra/sql/${bid}`)).ag[0].device_id;
-    devices.push(agd);
     expect((await admin.get(`/api/devices/${agd}`)).host).toBe('qa-ag1-listener.example.test');
     await expectSqlReadOnly(s);
     expect(errors).toEqual([]);
     await page.context().close();
+    // the next combination starts afresh: an existing AG device would be joined, not offered (item 22)
+    await deleteSqlDevice(admin, agd);
+    await deleteSqlDevice(admin, dev);
   });
 }
 
