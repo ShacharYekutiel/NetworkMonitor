@@ -744,6 +744,11 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 await inv_writer.mirror_via_state(session, dev.id, res.source)
                 if await inv_sources.apply_result(session, rt, dev, res):  # S1-09
                     marks_changed.append(dev.id)
+            elif res.source == "storage_api":  # [infra-S2] S2-07 the storage privilege state
+                from netmon.infra.storage import sources as st_sources
+
+                if await st_sources.apply_result(session, rt, dev, res):
+                    marks_changed.append(dev.id)
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)

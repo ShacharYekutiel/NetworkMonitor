@@ -97,6 +97,46 @@ async def _vsphere_privileges(
     return None
 
 
+async def _storage_privileges(
+    sess: Any, job: CollectJob, ctx: ExecCtx, extra: dict[str, Any]
+) -> tuple[str, list[QueryResult]] | None:
+    """[infra-S2] S2-07: the storage account's privilege check (S1-09's rule for `storage_api`,
+    data-model § `infra_storage_sources`). Same contract as `_vsphere_privileges`: the report in
+    `facts["privileges"]`; a blocked account or a check-only job stops the job here (only the
+    privilege GETs were sent)."""
+    from netmon.infra.privileges import check, state
+
+    want = dict((job.previous_facts or {}).get("privileges") or {})
+    try:
+        rep, ran = await check.maybe_check(
+            sess,
+            bool(want.get("force")) or not job.queries,
+            float(want.get("interval_s") or check.DEFAULT_INTERVAL_S),
+        )
+    except CollectFailure as exc:
+        extra["error"] = exc.collect_error()
+        extra["auth_failed"] = exc.error_class == "auth_failed"
+        return "failed", []
+    except Exception as exc:  # noqa: BLE001 - the check failed: nothing is collected
+        if getattr(sess, "privilege_report", None) is None:
+            extra["error"] = CollectError(
+                "privileges",
+                "protocol",
+                clip_message(f"privilege check failed: {type(exc).__name__}") or "",
+            )
+            return "failed", []
+        rep, ran = sess.privilege_report, False
+    extra["facts"] = {"privileges": {**(rep or {}), "checked": ran}}
+    if state.blocking(rep, want.get("accepted_digest"), bool(want.get("block", True))):
+        extra["error"] = CollectError(
+            "privileges", "excess_privileges", state.blocked_message(state.STORAGE, rep or {})
+        )
+        return "failed", []
+    if not job.queries:
+        return "ok", []
+    return None
+
+
 def utc_iso(ts: float | None = None) -> str:
     dt = datetime.fromtimestamp(time.time() if ts is None else ts, UTC)
     return dt.isoformat().replace("+00:00", "Z")
@@ -209,8 +249,9 @@ class SessionPool:
                 error=CollectError("auth", "no_credentials", f"No {source} credentials"),
             )
         spec = next((s for s in specs.values() if s is not None), None)
-        if spec is None and not job.queries and source == "vsphere":
-            spec = kinds.get("vsphere")  # [infra-S1] S1-09 a check-only job (no queries)
+        if spec is None and not job.queries and source in ("vsphere", "storage_api"):
+            # [infra-S1] S1-09 / [infra-S2] S2-07: a check-only job (no queries)
+            spec = kinds.get("vsphere") if source == "vsphere" else kinds.get("rest_get")
         if spec is None:
             return done("failed", [], error=CollectError("query", "internal", "unknown kind"))
         slot = self.slot(job.device.id, source)
@@ -245,10 +286,14 @@ class SessionPool:
                 )
             keep = True
             try:
-                if source == "vsphere" and "privileges" in (job.previous_facts or {}):
-                    # [infra-S1] S1-09: the privilege check comes first (the runtime always
-                    # asks for it; a job built elsewhere, e.g. a test, runs without it)
-                    stop = await _vsphere_privileges(sess, job, ctx, extra)
+                if source in ("vsphere", "storage_api") and "privileges" in (
+                    job.previous_facts or {}
+                ):
+                    # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the
+                    # runtime always asks for it; a job built elsewhere, e.g. a test, runs
+                    # without it)
+                    hook = _vsphere_privileges if source == "vsphere" else _storage_privileges
+                    stop = await hook(sess, job, ctx, extra)
                     if stop is not None:
                         keep = False  # login, check, logout: nothing else is sent
                         return done(*stop)

@@ -75,6 +75,12 @@ NOT_PRESENT_PROBE_DELAY_S = 60.0  # a not_present answer re-detects the version 
 RELOAD_S = 60.0  # the plan is re-read this often (and at once on a binding change)
 
 
+def _privilege_key(device_id: int, source: str) -> Any:
+    """[infra-S2] the key of the privilege force / due maps: the device id for vSphere (S1's
+    key, unchanged), `(device id, source)` for another source."""
+    return device_id if source == "vsphere" else (device_id, source)
+
+
 def internal_failure(gk: tuple[int, str], exc: BaseException) -> CollectResult:
     """[infra-S1] QA D2: an unexpected error that escaped a collection, as a failed result
     (`query` / `internal`). The text names the error type only (an exception text may carry
@@ -385,8 +391,8 @@ class InfraCollector:
         self._first_probed: set[int] = set()
         self._support_next: Any = None  # [infra-S1] S1-17 next daily support pass (wall clock)
         # [infra-S1] S1-09: next check-only job of a blocked vCenter; forced checks
-        self._privilege_due: dict[int, float] = {}
-        self._privilege_force: set[int] = set()
+        self._privilege_due: dict[Any, float] = {}  # [infra-S2] keyed by `_privilege_key`
+        self._privilege_force: set[Any] = set()
         # [IT-X27] (device, source) whose next run is its first collection -> already counted
         # in the burst window (a user's bind started at once); start times of first collections
         self._first: dict[tuple[int, str], bool] = {}
@@ -1107,14 +1113,20 @@ class InfraCollector:
             error=CollectError("auth", "auth_failed", msg),
         )
 
-    def force_privilege_check(self, device_id: int) -> None:
-        """[infra-S1] S1-09: the next vSphere job of the device checks the privileges first
-        (an admin's "check now", an acceptance or its withdrawal) and runs at once."""
-        self._privilege_force.add(device_id)
-        self._privilege_due.pop(device_id, None)
-        self.run_device_soon(device_id, "vsphere")
+    def force_privilege_check(self, device_id: int, source: str = "vsphere") -> None:
+        """[infra-S1] S1-09: the next job of the device's source (vSphere; [infra-S2]
+        `storage_api`) checks the privileges first (an admin's "check now", an acceptance or its
+        withdrawal) and runs at once."""
+        key = _privilege_key(device_id, source)
+        self._privilege_force.add(key)
+        self._privilege_due.pop(key, None)
+        self.run_device_soon(device_id, source)
 
     async def _vsphere_gate(self, gk: tuple[int, str]) -> tuple[dict[str, Any], Any]:
+        """[infra-S1] S1-09, kept by name ([infra-S2] S2-07: `_privilege_gate` keyed by source)."""
+        return await self._privilege_gate(gk)
+
+    async def _privilege_gate(self, gk: tuple[int, str]) -> tuple[dict[str, Any], Any]:
         """[infra-S1] S1-09 (architecture § IT.6.6 "Privilege state"): what the job needs to
         apply the block — the accepted digest, the protection switch, the check interval and
         batch — and, for a **blocked** source, either a check-only job (login, check, logout;
@@ -1123,30 +1135,35 @@ class InfraCollector:
         from sqlalchemy import text
 
         from netmon.infra.collector.interface import CollectError
-        from netmon.infra.vsphere import privileges
+        from netmon.infra.privileges import state as pstate
         from netmon.services import settings as settings_svc
 
+        src = pstate.SOURCES[gk[1]]
+        via = "AND b.via_binding_id IS NULL " if src.via else ""
         async with self.rt.sessionmaker() as session:
             row = (
                 await session.execute(
                     text(
                         "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
                         "FROM template_bindings b "
-                        "JOIN infra_vsphere_sources s ON s.binding_id = b.id "
+                        f"JOIN {src.table} s ON s.binding_id = b.id "
                         "LEFT JOIN infra_collection_state cs ON cs.device_id = b.device_id "
-                        "AND cs.source = 'vsphere' "
-                        "WHERE b.device_id = :d AND b.via_binding_id IS NULL ORDER BY b.id LIMIT 1"
+                        "AND cs.source = :src "
+                        f"WHERE b.device_id = :d {via}ORDER BY b.id LIMIT 1"
                     ),
-                    {"d": gk[0]},
+                    {"d": gk[0], "src": src.source},
                 )
             ).first()
-            block = bool(await settings_svc.get(session, "infra_vsphere_block_excess_privileges"))
-            interval = float(
-                await settings_svc.get(session, "infra_vsphere_privilege_check_interval_s")
+            block = bool(await settings_svc.get(session, src.protection_key))
+            interval = float(await settings_svc.get(session, src.interval_key))
+            batch = (
+                int(await settings_svc.get(session, "infra_vsphere_privilege_batch"))
+                if src.source == "vsphere"
+                else 0
             )
-            batch = int(await settings_svc.get(session, "infra_vsphere_privilege_batch"))
-        force = gk[0] in self._privilege_force
-        self._privilege_force.discard(gk[0])
+        key = _privilege_key(gk[0], gk[1])
+        force = key in self._privilege_force
+        self._privilege_force.discard(key)
         facts: dict[str, Any] = {
             "accepted_digest": row.risk_accepted_digest if row is not None else None,
             "block": block,
@@ -1157,11 +1174,11 @@ class InfraCollector:
         if row is None or row.state != "blocked":
             return facts, None
         now = self.clock()
-        if force or now >= self._privilege_due.get(gk[0], 0.0):
-            self._privilege_due[gk[0]] = now + interval
+        if force or now >= self._privilege_due.get(key, 0.0):
+            self._privilege_due[key] = now + interval
             return {**facts, "force": True, "check_only": True}, None
         ts = utc_iso()
-        msg = row.error or privileges.blocked_message({"excess": row.privileges_excess or []})
+        msg = row.error or pstate.blocked_message(src, {"excess": row.privileges_excess or []})
         return facts, CollectResult(
             CollectJob.new_id(),
             gk[1],
@@ -1253,8 +1270,8 @@ class InfraCollector:
         if blocked is not None:
             return blocked
         facts = None
-        if gk[1] == "vsphere":  # [infra-S1] S1-09 privilege gate
-            facts, short = await self._vsphere_gate(gk)
+        if gk[1] in ("vsphere", "storage_api"):  # [infra-S1] S1-09 / [infra-S2] S2-07 gate
+            facts, short = await self._privilege_gate(gk)
             if short is not None:
                 return short
             if facts.get("check_only"):

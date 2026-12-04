@@ -10,15 +10,16 @@ ON (OFF: the device object is exactly today's, and no query is made)."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import text
 
+from netmon.infra.privileges import state as _state
 from netmon.services.features import feature_error
 
 FEATURE = "infra_virtualization"
-WARNING_ORDER = ("excess_privileges_accepted", "excess_privileges", "privileges_unknown")
+WARNING_ORDER = _state.WARNING_ORDER
 
 
 # ------------------------------------------------------------------ feature gate
@@ -35,27 +36,10 @@ def require_vsphere(rt: Any) -> None:
 
 
 # ------------------------------------------------------------------ warning marks (pure)
-def warning_of(state: str | None, digest: str | None, accepted: str | None) -> str | None:
-    """The mark one vSphere source puts on its device (lead ruling 2026-12-03: visible whenever
-    the account has excess privileges, blocked or not):
-    - `excess` with an acceptance in force (accepted digest = current digest) →
-      `excess_privileges_accepted`;
-    - `excess` otherwise (blocked with the protection ON, collecting with it OFF) →
-      `excess_privileges`;
-    - `unknown` → `privileges_unknown`; anything else → none.
-    The protection switch does not change the mark, so a settings change never changes it."""
-    if state == "unknown":
-        return "privileges_unknown"
-    if state != "excess":
-        return None
-    if digest is not None and accepted == digest:
-        return "excess_privileges_accepted"
-    return "excess_privileges"
-
-
-def sort_warnings(marks: Iterable[str]) -> list[str]:
-    found = set(marks)
-    return [w for w in WARNING_ORDER if w in found]
+# [infra-S2] S2-07: the rules live in the shared `netmon.infra.privileges.state` (S1 behaviour
+# unchanged); the names stay importable from here
+warning_of = _state.warning_of
+sort_warnings = _state.sort_warnings
 
 
 # ------------------------------------------------------------------ device keys
@@ -68,9 +52,13 @@ def _iso(dt: Any) -> str | None:
 async def device_extras(session: Any, rt: Any, device_ids: list[int]) -> dict[int, dict[str, Any]]:
     """device id → the [infra-S1] keys to add to its `Device` object (only devices that have
     one). Two statements for any number of devices (none while the feature is OFF)."""
-    if not device_ids or not vsphere_on(rt):
+    if not device_ids:
         return {}
     out: dict[int, dict[str, Any]] = {}
+    if not vsphere_on(rt):  # [infra-S2] the marks of storage sources (S2-07) still apply
+        for did, ws in (await _warnings(session, list(device_ids), rt)).items():
+            out.setdefault(did, {})["infra_warnings"] = ws
+        return out
     rows = await session.execute(
         text(
             "SELECT o.device_id, o.id, o.binding_id, o.source_device_id, sd.name AS source_name, "
@@ -91,30 +79,22 @@ async def device_extras(session: Any, rt: Any, device_ids: list[int]) -> dict[in
             "exists": r.deleted_at is None,
             "deleted_at": _iso(r.deleted_at),
         }
-    for did, ws in (await _warnings(session, list(device_ids))).items():
+    for did, ws in (await _warnings(session, list(device_ids), rt)).items():
         out.setdefault(did, {})["infra_warnings"] = ws
     return out
 
 
-async def _warnings(session: Any, device_ids: list[int] | None) -> dict[int, list[str]]:
-    """device id → its non-empty warning list (`device_ids` None: every device). One
-    statement; only sources in `excess` / `unknown` are read (a handful of rows)."""
-    where = "" if device_ids is None else "AND b.device_id = ANY(:ids) "
-    marks = await session.execute(
-        text(
-            "SELECT b.device_id, s.privilege_state, s.privileges_digest, "
-            "s.risk_accepted_digest FROM infra_vsphere_sources s "
-            "JOIN template_bindings b ON b.id = s.binding_id "
-            f"WHERE s.privilege_state IN ('excess', 'unknown') {where}"
-        ),
-        {} if device_ids is None else {"ids": device_ids},
-    )
-    per: dict[int, set[str]] = {}
-    for m in marks:
-        w = warning_of(m.privilege_state, m.privileges_digest, m.risk_accepted_digest)
-        if w is not None:
-            per.setdefault(int(m.device_id), set()).add(w)
-    return {did: sort_warnings(ws) for did, ws in per.items()}
+async def _warnings(
+    session: Any, device_ids: list[int] | None, rt: Any = None
+) -> dict[int, list[str]]:
+    """device id → its non-empty warning list (`device_ids` None: every device). One statement
+    over every source table whose feature is ON ([infra-S2] S2-07: vSphere and storage sources,
+    one `UNION ALL`); `rt` None: the vSphere table only."""
+    from netmon.infra.privileges import store
+
+    if rt is None:
+        return await store.warnings(session, [_state.VSPHERE], device_ids)
+    return await store.device_warnings(session, rt, device_ids)
 
 
 async def tree_warnings(session: Any, rt: Any) -> dict[int, list[str]]:
@@ -122,9 +102,7 @@ async def tree_warnings(session: Any, rt: Any) -> dict[int, list[str]]:
     every device in one statement; `{}` without a query while the feature is OFF. Live tree
     frames never carry the list: a change of it (a privilege check or an acceptance, S1-09)
     sends the existing `config.changed` device frame, which makes the tree reload."""
-    if not vsphere_on(rt):
-        return {}
-    return await _warnings(session, None)
+    return await _warnings(session, None, rt)  # no statement while every source is OFF
 
 
 # ------------------------------------------------------------------ [S1-09] privilege state
@@ -140,79 +118,12 @@ async def apply_report(
     session: Any, rt: Any, binding_id: int, dev: Any, rep: dict[str, Any]
 ) -> dict[str, Any]:
     """Store a privilege check's report on the source row (data-model § `infra_vsphere_sources`
-    "Privilege check and the block"). A smaller excess set that is a subset of the one in
-    force when it was accepted keeps the acceptance (the new digest is stored as accepted,
-    audit `system`); a different set blocks again until accepted again. A change between
-    blocking and not blocking is audited (`infra_vsphere.blocked` / `.unblocked`). Returns
+    "Privilege check and the block"); [infra-S2] S2-07: the shared rules and statement
+    (`netmon.infra.privileges.store.apply_report`), behaviour unchanged. Returns
     `{"blocking", "warnings_changed"}` for the caller's after-commit work."""
-    import json
+    from netmon.infra.privileges import store
 
-    from netmon.infra.vsphere import privileges
-    from netmon.services import audit
-    from netmon.services import settings as settings_svc
-
-    old = await source_row(session, binding_id)
-    protection = bool(await settings_svc.get(session, "infra_vsphere_block_excess_privileges"))
-    new_ids = set(privileges.excess_ids(rep))
-    digest = rep.get("digest")
-    accepted = old.risk_accepted_digest if old is not None else None
-    old_ids = {str(e.get("privilege")) for e in (old.privileges_excess if old else []) or []}
-    old_in_force = old is not None and accepted is not None and accepted == old.privileges_digest
-    ctx = audit.AuditCtx.system(rt)
-    ent = audit.entity("device", dev.id, dev.name, device_id=dev.id)
-    if rep.get("state") == "excess" and old_in_force and digest != accepted and new_ids <= old_ids:
-        accepted = digest  # a subset of the accepted set keeps the acceptance
-        await audit.record(
-            session,
-            ctx,
-            "infra_vsphere.risk_accept",
-            ent,
-            {"privileges": [sorted(old_ids), sorted(new_ids)], "digest": [None, digest]},
-            reason="subset",
-        )
-    before_block = old is not None and privileges.blocking(
-        _as_report(old), old.risk_accepted_digest, protection
-    )
-    await session.execute(
-        text(
-            """
-            INSERT INTO infra_vsphere_sources AS s (binding_id, privilege_state,
-                privileges_excess, privileges_digest, privileges_checked_at, privilege_method,
-                risk_accepted_digest)
-            VALUES (:b, :st, CAST(:ex AS jsonb), :dg, now(), :m, :acc)
-            ON CONFLICT (binding_id) DO UPDATE SET privilege_state = EXCLUDED.privilege_state,
-                privileges_excess = EXCLUDED.privileges_excess,
-                privileges_digest = EXCLUDED.privileges_digest,
-                privileges_checked_at = EXCLUDED.privileges_checked_at,
-                privilege_method = EXCLUDED.privilege_method,
-                risk_accepted_digest = EXCLUDED.risk_accepted_digest
-            """
-        ),
-        {
-            "b": binding_id,
-            "st": rep.get("state", "unknown"),
-            "ex": json.dumps(rep.get("excess") or []),
-            "dg": digest,
-            "m": rep.get("method"),
-            "acc": accepted,
-        },
-    )
-    after_block = privileges.blocking(rep, accepted, protection)
-    if before_block != after_block:
-        await audit.record(
-            session,
-            ctx,
-            "infra_vsphere.blocked" if after_block else "infra_vsphere.unblocked",
-            ent,
-            {"privileges": [None, sorted(new_ids)]},
-        )
-    old_mark = (
-        warning_of(old.privilege_state, old.privileges_digest, old.risk_accepted_digest)
-        if old is not None
-        else None
-    )
-    new_mark = warning_of(rep.get("state"), digest, accepted)
-    return {"blocking": after_block, "warnings_changed": old_mark != new_mark}
+    return await store.apply_report(session, rt, _state.VSPHERE, binding_id, dev, rep)
 
 
 def _as_report(row: Any) -> dict[str, Any]:
@@ -309,6 +220,7 @@ def privileges_out(
         "checked_at": rep.get("checked_at"),
         "blocking": bool(blocking_now),
         "message_l10n": message_l10n(rep),
+        "notes": [],  # [infra-S2] PrivilegeReport.notes: storage only (`broad_read`)
     }
 
 

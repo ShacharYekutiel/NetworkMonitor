@@ -70,6 +70,9 @@ from netmon.api import (
     infra_sets as infra_sets_api,  # [infra-F0] F0-05
 )
 from netmon.api import (
+    infra_storage as infra_storage_api,  # [infra-S2]
+)
+from netmon.api import (
     infra_vsphere as infra_vsphere_api,  # [infra-S1]
 )
 from netmon.api import (
@@ -271,6 +274,7 @@ def create_app(
         infra_sets_api.router,  # [infra-F0] F0-05 sets and instances (same rule)
         infra_api.router,  # [infra-F0] F0-08 node credentials, collection state (same rule)
         infra_vsphere_api.router,  # [infra-S1] 409 feature_disabled while infra_virtualization OFF
+        infra_storage_api.router,  # [infra-S2] 409 feature_disabled while infra_storage OFF
         infra_objects_api.router,  # [infra-S1] S1-05 the inventory object list (same rule)
         alerting.router,
         notification_log_api.router,  # [notif-log]
