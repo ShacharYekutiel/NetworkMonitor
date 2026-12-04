@@ -352,3 +352,68 @@ async def test_collection_refuses_kerberos_without_kdc_under_sso(
     assert not kerberos_conf.kdc_required_with_sso(
         {"auth": "kerberos", "kdc": ["kdc1.example.test"]}
     )
+
+
+# ------------------------------------------------------------------ unsaved values over a stored secret
+@requires_db
+async def test_unsaved_values_never_weaken_the_stored_secret(
+    rt: Any, servers: httpx.AsyncClient, winrm_sim: Any
+) -> None:
+    """Network lead's condition on the device test: unsaved values merged over the device's
+    stored credential that change where or how its secret travels → 422 secret_required, and
+    nothing reaches the server; equal values (or the secret typed) → the test runs."""
+    from tests.conftest import make_device
+
+    r = await servers.put(
+        "/api/settings", json={"infra_ntlm_allowed": True, "infra_winrm_https_only": False}
+    )
+    assert r.status_code == 200, r.text
+    stored = {"auth": "ntlm", "username": winrm_sim.username(), "password": winrm_sim.password,
+              "port": urlsplit(winrm_sim.https_url).port, "ca_pem": winrm_sim.ca_pem}  # fmt: skip
+    r = await servers.post(
+        "/api/connection-profiles",
+        json={"kind": "winrm", "name": "win ntlm", "credentials": stored},
+    )
+    assert r.status_code == 201, r.text
+    d = await make_device(servers, name="win-merge", host=winrm_sim.host)
+    r = await servers.put(
+        f"/api/devices/{d['id']}/node-credentials/winrm", json={"profile_id": r.json()["id"]}
+    )
+    assert r.status_code == 200, r.text
+    url = "/api/connection-profiles/test"
+    weakening = {
+        "https_to_http": {"transport": "http", "port": urlsplit(winrm_sim.http_url).port},
+        "tls_check_off": {"verify_tls": False, "pinned_sha256": "ab" * 32},
+        "other_ca": {"ca_pem": None},
+        "other_pin": {"pinned_sha256": "cd" * 32},
+        "auth_to_basic": {"auth": "basic"},
+        "auth_to_kerberos": {"auth": "kerberos"},
+        "other_port": {"port": 5999},
+        "other_realm": {"realm": "OTHER.EXAMPLE"},
+        "other_kdc": {"kdc": ["kdc.other.example"]},
+        "other_spn_host": {"spn_host": "other.example"},
+        "other_username": {"username": "svc@OTHER.EXAMPLE"},
+    }
+    winrm_sim.clear_log()
+    for case, change in weakening.items():
+        r = await servers.post(
+            url, json={"kind": "winrm", "device_id": d["id"], "credentials": change}
+        )
+        assert r.status_code == 422, (case, r.text)
+        err = r.json()["error"]
+        assert err["code"] == "secret_required", (case, err)
+        assert err["details"] == [
+            {"loc": ["body", "credentials", "password"], "msg": "required for these values"}
+        ], case
+        assert winrm_sim.password not in r.text
+    assert winrm_sim.log() == []  # nothing was sent for any of them
+    # allowed: unsaved values equal to the stored ones → the stored secret is used
+    same = {"auth": "ntlm", "username": winrm_sim.username(), "transport": "https"}
+    r = await servers.post(url, json={"kind": "winrm", "device_id": d["id"], "credentials": same})
+    assert r.status_code == 200, r.text
+    # the secret typed: any values (here HTTPS → HTTP with message encryption)
+    typed = {**weakening["https_to_http"], "password": winrm_sim.password}
+    r = await servers.post(
+        url, json={"kind": "winrm", "device_id": d["id"], "credentials": {**stored, **typed}}
+    )
+    assert r.status_code == 200, r.text

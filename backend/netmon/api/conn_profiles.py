@@ -605,10 +605,11 @@ async def test_new_profile(
     `credentials` and with `device_id`: the device's effective winrm credential (its stored
     secret goes only to that device: the 1.8.1 rule)."""
     sp = _check_kind(body.kind, ["body", "kind"], rt)
-    if body.credentials is None:
-        if body.kind == "winrm" and body.device_id is not None and body.host is None:
-            pending = await _device_winrm_credential(session, body.device_id)
+    if body.kind == "winrm" and body.device_id is not None and body.host is None:
+        pending = await _winrm_device_form(session, body)
+        if pending is not None:
             return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
+    if body.credentials is None:
         raise validation_error(["body", "credentials"], "Field required")
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
@@ -617,23 +618,57 @@ async def test_new_profile(
     return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
 
 
-async def _device_winrm_credential(session: DB, device_id: int) -> dict[str, Any]:
-    """[infra-S3] S3-04 the effective winrm credential of a device, as plaintext for the test
-    (`422 no_credentials` when none resolves)."""
+# [infra-S3] Network lead's condition on the device test (fae35fa): unsaved values merged over
+# the device's stored winrm credential may differ from it only in fields that do not affect where
+# or how the stored secret is sent. An allow-list, so a new field defaults to "type the secret":
+# empty today — every winrm plain field does (auth, transport / encryption, port, TLS check / CA /
+# pin, realm / KDC / SPN host, the username (a UPN names the realm, hence the KDC), the client
+# certificate). Equal values always pass.
+WINRM_TEST_MAY_DIFFER: frozenset[str] = frozenset()
+
+
+async def _winrm_device_form(session: DB, body: ProfileTestNewIn) -> dict[str, Any] | None:
+    """[infra-S3] S3-04 the winrm test of a device (`device_id`, no `host`): without
+    `credentials`, the device's effective credential (`422 no_credentials` when none); with
+    them, the unsaved values merged over it — a stored secret is used only when every value
+    that affects where or how it travels is unchanged, else `422 secret_required` naming the
+    secrets to type again. None: no stored credential to merge (the plain unsaved-form test)."""
     from netmon.infra import credentials as cr
 
-    d = await session.get(Device, device_id)
+    d = await session.get(Device, body.device_id)
     if d is None:
         raise not_found("Device")
     res = await cr.resolve_device(session, d, cr.WINRM)
-    plain = await cr.open_handle(session, res.handle) if res.handle is not None else None
-    if plain is None:
+    eff = await cr.open_handle(session, res.handle) if res.handle is not None else None
+    if body.credentials is None:
+        if eff is None:
+            raise ApiError(
+                422,
+                "no_credentials",
+                "The device has no WinRM credential: enter one, or assign a profile",
+            )
+        return eff
+    if eff is None:
+        return None
+    loc = ("body", "credentials")
+    incoming = conn_profiles.validate_credentials(cr.WINRM, body.credentials, loc)
+    typed = {f for f in cr.WINRM_FIELDS if body.credentials.get(f) is not None}
+    from_store = [f for f in cr.WINRM_FIELDS if eff.get(f) and f not in typed]
+    if not from_store:
+        return None  # every secret typed: the unsaved form alone, as any other target
+    merged = cr.prepare_winrm(incoming, eff, loc)  # type: ignore[arg-type]
+    changed = [
+        k for k in cr.WINRM_PLAIN if merged.get(k) != eff.get(k) and k not in WINRM_TEST_MAY_DIFFER
+    ]
+    if changed:
         raise ApiError(
             422,
-            "no_credentials",
-            "The device has no WinRM credential: enter one, or assign a profile",
+            "secret_required",
+            "Enter the secret again to test with these values (they change how the stored "
+            f"secret would be sent: {', '.join(changed)})",
+            [{"loc": [*loc, f], "msg": "required for these values"} for f in from_store],
         )
-    return plain
+    return merged
 
 
 def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
