@@ -249,12 +249,17 @@ export const qkExchange = {
   all: ['infra', 'exchange'] as const,
   list: (q: object) => ['infra', 'exchange', 'list', q] as const,
   org: (bindingId: number) => ['infra', 'exchange', 'org', bindingId] as const,
+  membersPreview: (bindingId: number) =>
+    ['infra', 'exchange', 'membersPreview', bindingId] as const,
 };
 const org = (b: number) => `/infra/exchange/${b}`;
 export const exchangeApi = {
   list: (q: { q?: string; cursor?: string; limit?: number }) =>
     api.get<{ items: ExchangeOrg[]; next_cursor: string | null }>('/infra/exchange', q),
   org: (b: number) => api.get<ExchangeOrg>(org(b)),
+  /** the organisation's current servers from the stored set, no remote call (re-confirm on the card) */
+  membersPreview: (b: number) =>
+    api.get<{ items: ExchangeServerRow[] }>(`${org(b)}/members/preview`),
   members: (b: number, items: ExchangeMemberItem[]) =>
     api.post<{ linked: number; created: number; bound: number; skipped: number }>(
       `${org(b)}/members`,
@@ -273,3 +278,17 @@ export const exchangeApi = {
     api.post<ExchangeCmdlets>(`${org(b)}/privileges/accept`, { digest, confirm: 'accept_risk' }),
   withdrawRisk: (b: number) => api.del<ExchangeCmdlets>(`${org(b)}/privileges/accept`),
 };
+
+/**
+ * The fixed allow-list of option B (architecture § IT.11.6, code-side, never extended by a template):
+ * shown as information only. `Get-Command` is used by the privilege check alone.
+ */
+export const EXCHANGE_CMDLETS = [
+  'Get-MailboxDatabaseCopyStatus',
+  'Get-MailboxDatabase -Status',
+  'Get-DatabaseAvailabilityGroup -Status',
+  'Get-ExchangeServer',
+  'Get-ServerComponentState',
+  'Get-Queue',
+  'Get-ExchangeCertificate',
+] as const;

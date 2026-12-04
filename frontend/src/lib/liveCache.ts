@@ -6,6 +6,7 @@ import { qkStorage } from '../api/infraStorage';
 import { qkServers } from '../api/infraServers';
 import { qkClusters } from '../api/infraClusters';
 import { qkSql } from '../api/infraSql';
+import { qkExchange } from '../api/infraExchange';
 import { qkVsphere } from '../api/infraVsphere';
 import type { Severity } from '../api/severity';
 import type {
@@ -141,6 +142,9 @@ export function applyLiveMessage(
       batch.add([...qkServers.all, 'list']);
       // [infra-S4] a cluster device's state follows its serving node ("via node")
       batch.add(qkClusters.all);
+    } else if (c?.source === 'ldap' || c?.source === 'psrp') {
+      // [infra-S6] the organisation cards (option A / B collection state)
+      batch.add(qkExchange.all);
     } else if (c?.source === 'db') {
       // [infra-S5] the instance cards (blocked → ok after an accepted risk)
       batch.add(qkSql.all);
@@ -393,6 +397,12 @@ export function applyLiveMessage(
       // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
       if ((entity as string) === 'infra_cluster_source') {
         batch.add(qkClusters.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S6] an Exchange organisation changed (`id` = binding id; members, opt-in, privileges)
+      if ((entity as string) === 'infra_exchange_org') {
+        batch.add(qkExchange.all);
         batch.add(qk.tree);
         break;
       }

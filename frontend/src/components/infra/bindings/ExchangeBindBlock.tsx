@@ -34,7 +34,10 @@ export type ExMember = {
 /** The servers' choices, by server name (reset with every preview). */
 export type ExchangeBindChoice = Record<string, ExMember>;
 
-export function initialExchangeChoice(p: ExchangePreview | null | undefined): ExchangeBindChoice {
+/** Server rows: a bind preview's, or [infra-S6] F3 the organisation's members preview. */
+type Rows = { servers: ExchangeServerRow[] };
+
+export function initialExchangeChoice(p: Rows | null | undefined): ExchangeBindChoice {
   return Object.fromEntries(
     (p?.servers ?? []).map((s) => [
       s.name,
@@ -50,7 +53,7 @@ export function initialExchangeChoice(p: ExchangePreview | null | undefined): Ex
 
 /** The member-confirm items: every server, skipped ones included (the server counts them). */
 export function exchangeMembersBody(
-  p: ExchangePreview,
+  p: Rows,
   c: ExchangeBindChoice,
   groupId: number | null,
 ): ExchangeMemberItem[] {
@@ -70,7 +73,7 @@ export function exchangeMembersBody(
 }
 
 /** A link needs a device: an ambiguous row chosen as "link" needs a candidate picked. */
-export function exchangeBindInvalid(p: ExchangePreview | null | undefined, c: ExchangeBindChoice) {
+export function exchangeBindInvalid(p: Rows | null | undefined, c: ExchangeBindChoice) {
   return !!p && p.servers.some((s) => c[s.name]?.action === 'link' && c[s.name]?.device_id == null);
 }
 
@@ -194,6 +197,45 @@ function ServerRow({
   );
 }
 
+/** The servers with link / create / skip and their binds (the bind dialog and the organisation card). */
+export function ExchangeMembersEditor({
+  servers,
+  value,
+  onChange,
+}: {
+  servers: ExchangeServerRow[];
+  value: ExchangeBindChoice;
+  onChange: (c: ExchangeBindChoice) => void;
+}) {
+  const ti = useInfraT();
+  const init = initialExchangeChoice({ servers });
+  const counts = { link: 0, create: 0, skip: 0 };
+  for (const s of servers) counts[(value[s.name] ?? init[s.name]).action]++;
+  return (
+    <section className="grid gap-2" data-testid="exchange-servers">
+      <h3 className="m-0 text-[15px] font-semibold">{ti('s6.bind.serversTitle')}</h3>
+      <p className="m-0 text-[13px] text-ink-muted">{ti('s6.bind.serversHint')}</p>
+      <p className="m-0 text-[13px]" data-testid="exchange-counts">
+        {ti('s6.bind.counts', {
+          link: formatNumber(counts.link, 0),
+          create: formatNumber(counts.create, 0),
+          skip: formatNumber(counts.skip, 0),
+        })}
+      </p>
+      <ul className="m-0 grid list-none gap-2 p-0">
+        {servers.map((s) => (
+          <ServerRow
+            key={s.name}
+            s={s}
+            m={value[s.name] ?? init[s.name]}
+            onChange={(m) => onChange({ ...init, ...value, [s.name]: m })}
+          />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function ExchangeBindBlock({
   preview: p,
   value,
@@ -209,9 +251,6 @@ export function ExchangeBindBlock({
   const err = p.org_error;
   const errText = err ? exReasonText(ti, i18n.language, 'ldap', err.reason, err.message_l10n) : '';
   const sets = Object.keys(p.counts).sort();
-  const init = initialExchangeChoice(p);
-  const counts = { link: 0, create: 0, skip: 0 };
-  for (const s of p.servers) counts[(value[s.name] ?? init[s.name]).action]++;
   return (
     <div className="grid gap-5 rounded-xl border border-line p-4" data-testid="exchange-bind">
       <div className="grid gap-1.5">
@@ -276,27 +315,7 @@ export function ExchangeBindBlock({
       </div>
 
       {p.servers.length > 0 && (
-        <section className="grid gap-2" data-testid="exchange-servers">
-          <h3 className="m-0 text-[15px] font-semibold">{ti('s6.bind.serversTitle')}</h3>
-          <p className="m-0 text-[13px] text-ink-muted">{ti('s6.bind.serversHint')}</p>
-          <p className="m-0 text-[13px]" data-testid="exchange-counts">
-            {ti('s6.bind.counts', {
-              link: formatNumber(counts.link, 0),
-              create: formatNumber(counts.create, 0),
-              skip: formatNumber(counts.skip, 0),
-            })}
-          </p>
-          <ul className="m-0 grid list-none gap-2 p-0">
-            {p.servers.map((s) => (
-              <ServerRow
-                key={s.name}
-                s={s}
-                m={value[s.name] ?? init[s.name]}
-                onChange={(m) => onChange({ ...init, ...value, [s.name]: m })}
-              />
-            ))}
-          </ul>
-        </section>
+        <ExchangeMembersEditor servers={p.servers} value={value} onChange={onChange} />
       )}
 
       {sets.length > 0 && (
