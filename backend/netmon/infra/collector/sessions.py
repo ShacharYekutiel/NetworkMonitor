@@ -285,15 +285,21 @@ class SessionPool:
         specs = {q.query_id: kinds.get(q.kind) for q in job.queries}
 
         extra: dict[str, Any] = {}  # [infra-S1] the session's inventory delta
+        own_facts: list[Callable[[str], dict[str, Any]]] = []  # [infra-S6] the session's facts
 
         def done(outcome: str, results: list[QueryResult], **kw: Any) -> CollectResult:
             kw = {**extra, **kw}
+            finished = utc_iso()
+            for take in own_facts:  # [infra-S6] e.g. psrp server failures, on every outcome
+                mine = take(finished)
+                if mine:
+                    kw["facts"] = {**(kw.get("facts") or {}), **mine}
             return CollectResult(
                 job_id=job.job_id,
                 source=source,
                 device_id=job.device.id,
                 started_at=utc_iso(started_wall),
-                finished_at=utc_iso(),
+                finished_at=finished,
                 outcome=outcome,  # type: ignore[arg-type]
                 results=results,
                 **kw,
@@ -356,6 +362,9 @@ class SessionPool:
             bind_job = getattr(sess, "bind_job", None)
             if bind_job is not None:  # [infra-S6] psrp: the job's member servers and size
                 bind_job(job)
+            take_facts = getattr(sess, "take_facts", None)
+            if take_facts is not None:
+                own_facts.append(take_facts)
             try:
                 if psrc is not None and "privileges" in (job.previous_facts or {}):
                     # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the

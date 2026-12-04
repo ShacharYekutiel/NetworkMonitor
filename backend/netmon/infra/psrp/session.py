@@ -186,6 +186,8 @@ class PsrpSession:
         self.server_failures: dict[int, dict[str, str]] = {}  # device id -> {reason, step}
         self.runs: list[str] = []
         self.servers: list[Server] = []  # the job's member servers, in serving order
+        # this job's failed servers: codes only (step, reason), never a message (NL-3)
+        self.job_failures: list[dict[str, Any]] = []
         self.job_queries = 0
         self.privilege_report: dict[str, Any] | None = None
         self.privilege_checked: float | None = None
@@ -199,6 +201,7 @@ class PsrpSession:
             servers = servers_of(job.queries[0].fields)
         self.servers = servers
         self.job_queries = len(job.queries)
+        self.job_failures = []
 
     def apply_ctx(self, ctx: ExecCtx) -> None:
         self.limits = PsrpLimits.of(ctx)
@@ -268,6 +271,19 @@ class PsrpSession:
 
     def _fail(self, server: Server, err: PsrpError) -> None:
         self.server_failures[server.device_id] = {"step": err.step, "reason": err.reason}
+        self.job_failures.append(
+            {"device_id": server.device_id, "name": server.name, "step": err.step,
+             "reason": err.reason}
+        )  # fmt: skip
+
+    def take_facts(self, finished_at: str | None = None) -> dict[str, Any]:
+        """`facts["psrp"]["server_failures"]`: `[{device_id, name, step, reason, at}]` of this
+        job (`at` = the job's finish time); the runtime shows them and starts each server's
+        retry pause (`infra_exchange_psrp_server_retry_s`)."""
+        from datetime import UTC, datetime
+
+        at = finished_at or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        return {"psrp": {"server_failures": [{**f, "at": at} for f in self.job_failures]}}
 
     async def _close_runspace(self, rs: Runspace | None) -> None:
         if rs is not None:

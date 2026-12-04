@@ -182,18 +182,15 @@ async def test_one_runspace_per_pass_and_closed(mock: WsmanShellMock) -> None:
 async def test_failover_to_the_next_member(monkeypatch: pytest.MonkeyPatch) -> None:
     m = _install(WsmanShellMock(lambda: FakeShell(OUTPUTS), refuse_hosts=("ex01.example.test",)),
                  monkeypatch)  # fmt: skip
-    seen: list[Any] = []
-    orig = psession.PsrpSession.end_pass
-
-    async def spy(self: psession.PsrpSession) -> None:
-        seen.append(dict(self.server_failures))
-        await orig(self)
-
-    monkeypatch.setattr(psession.PsrpSession, "end_pass", spy)
     res = await _run(_q("servers", "exchange.servers"))
     assert res.outcome == "ok"
     assert [h for h, op, _r in m.log if op == "Create"] == ["ex02.example.test"]
-    assert any(11 in s and s[11]["reason"] == "refused" for s in seen)
+    # facts["psrp"]["server_failures"]: codes only, `at` = the job's finish time
+    (f,) = res.facts["psrp"]["server_failures"]
+    assert f == {"device_id": 11, "name": "EX01", "step": "connect", "reason": "refused",
+                 "at": res.finished_at}  # fmt: skip
+    ok = await _run(_q("servers", "exchange.servers", members=MEMBERS[1:]))
+    assert ok.facts["psrp"]["server_failures"] == []
 
 
 async def test_every_member_refused(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -201,6 +198,10 @@ async def test_every_member_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     _install(WsmanShellMock(lambda: FakeShell(OUTPUTS), refuse_hosts=both), monkeypatch)
     res = await _run(_q("servers", "exchange.servers"))
     assert res.outcome == "failed" and (res.error.step, res.error.cls) == ("connect", "refused")
+    fails = res.facts["psrp"]["server_failures"]  # also on a failed job
+    assert [(f["device_id"], f["reason"]) for f in fails] == [(11, "refused"), (12, "refused")]
+    assert all(set(f) == {"device_id", "name", "step", "reason", "at"} for f in fails)
+    assert PASSWORD not in json.dumps(fails)
     nobody = await _run(_q("servers", "exchange.servers", members=[]))
     assert nobody.outcome == "failed" and nobody.error.step == "connect"
 
