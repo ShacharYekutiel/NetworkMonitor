@@ -47,6 +47,7 @@ COMMON_QUERY_KEYS = (
     "verified",
     "events",  # [infra-S2] the vendor-events declaration (the loader validates it)
     "for_each",  # [infra-S3] one copy per item of an object_list param (the loader expands it)
+    "each_node",  # [infra-S4] run in every member node's job (cluster templates)
 )
 
 REGISTRY: dict[str, KindSpec] = {

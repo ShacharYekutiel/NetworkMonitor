@@ -805,6 +805,7 @@ QUERY_VARIANT_KEYS = (
     "variants",
     "events",  # [infra-S2] a query-level key (never in a variant)
     "for_each",  # [infra-S3] a query-level key (never in a variant)
+    "each_node",  # [infra-S4] a query-level key (never in a variant)
 )
 EVENT_LEVELS = ("info", "warning", "critical")
 EVENT_KEYS = ("time", "level", "level_map", "name", "text", "subject", "prefix", "source")
@@ -980,9 +981,26 @@ def _when(v: Any, path: str) -> dict[str, Any]:
     }
 
 
+EACH_NODE_FIELD = "node"  # [infra-S4] the field each_node rows gain (the node device's name)
+NODE_CURSOR_MAX = 64  # infra_query_cursors.query_id (widened by 0035)
+
+
+def node_cursor_id(query_id: str, node_device_id: int) -> str:
+    """[infra-S4] IT.9.3 the stored cursor id of an `each_node` query on one node:
+    `<query id>@<node device id>` (≤ 64 characters: a query id is ≤ 32)."""
+    out = f"{query_id}@{int(node_device_id)}"
+    if len(out) > NODE_CURSOR_MAX:
+        raise ValueError(f"cursor id longer than {NODE_CURSOR_MAX} characters")
+    return out
+
+
 def _queries(
-    v: Any, ctx: LoadContext, params: Mapping[str, dict[str, Any]]
+    v: Any,
+    ctx: LoadContext,
+    params: Mapping[str, dict[str, Any]],
+    cluster: bool = False,
 ) -> list[dict[str, Any]]:
+    """`cluster`: an `applies_to: [service]` + `winrm` template, where `each_node` may stand."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, q in enumerate(_items(v, "queries", "queries", MAX_QUERIES, lo=1)):
@@ -1043,6 +1061,14 @@ def _queries(
             if not used:
                 raise TemplateError(join(path, "for_each"), "for_each without an item reference")
             item["for_each"] = fe
+        if d.get("each_node") is not None:  # [infra-S4] IT.9.3; present only when true
+            enpath = join(path, "each_node")
+            if lib._bool(d["each_node"], enpath):
+                if not cluster:
+                    raise TemplateError(enpath, "each_node needs a cluster template")
+                item["each_node"] = True
+                if item["row_fields"] is not None:  # rows gain `node`
+                    item["row_fields"] = list(dict.fromkeys((*item["row_fields"], EACH_NODE_FIELD)))
         if d.get("events") is not None:  # [infra-S2] present only when declared
             item["events"] = _events(
                 d["events"],
@@ -2080,6 +2106,7 @@ TOP_KEYS = (
     "priority_class",
     "params",
     "event_logs",  # [infra-S3] classic logs beyond System / Application an event_log may read
+    "members",  # [infra-S4] the query whose rows are a cluster's member nodes
     "queries",
     "sensors",
     "instance_sets",
@@ -2215,6 +2242,28 @@ def support_phases_out(template: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+MEMBERS_MATCH = ("name",)
+
+
+def _members(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
+    """[infra-S4] IT.9.3 `members: {query, key, match: name}` (at most one per template)."""
+    d = lib._mapping(v, "members")
+    lib._keys(d, "members", ("query", "key", "match"), ("query", "key"))
+    qid = d["query"]
+    if not isinstance(qid, str) or qid not in queries:
+        raise TemplateError("members.query", "members.query must be a query of this template")
+    q = queries[qid]
+    if q.get("each_node") or q.get("for_each"):
+        raise TemplateError("members.query", "members needs exactly one row-set query")
+    key = _field_ref(d["key"], "members.key", q["row_fields"], True)
+    match = d.get("match", "name")
+    if match not in MEMBERS_MATCH:
+        raise TemplateError(
+            "members.match", f"invalid value: must be one of {', '.join(MEMBERS_MATCH)}"
+        )
+    return {"query": qid, "key": key, "match": match}
+
+
 def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any] | None:
     if v is None:
         return None
@@ -2222,7 +2271,11 @@ def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, A
     d = lib._mapping(v, path)
     keys = ("query", "field", "parse", "edition_field", "platform_field")
     lib._keys(d, path, keys, ("query", "field", "parse"))
-    if d["query"] not in queries or queries[d["query"]].get("for_each"):
+    if (
+        d["query"] not in queries
+        or queries[d["query"]].get("for_each")
+        or queries[d["query"]].get("each_node")  # [infra-S4] one value, not one per node
+    ):
         raise TemplateError(
             join(path, "query"), "version_probe.query must be a query of this template"
         )
@@ -2320,13 +2373,18 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     params = _params(data.get("params"))
     by_param = {p["key"]: p for p in params}
     out["params"] = params
-    queries = _queries(data["queries"], ctx, by_param)
+    cluster = out["requires"]["source"] == "winrm" and (out["applies_to"] or {}).get(
+        "infra_kind"
+    ) == ["service"]  # [infra-S4] where each_node may stand
+    queries = _queries(data["queries"], ctx, by_param, cluster)
     if data.get("event_logs") is not None:  # [infra-S3] present only when declared
         out["event_logs"] = _event_logs(data["event_logs"])
     _check_event_logs(queries, out.get("event_logs") or [])
     by_query = {q["id"]: q for q in queries}
     out["queries"] = queries
     out["version_probe"] = _version_probe(data.get("version_probe"), by_query)
+    if data.get("members") is not None:  # [infra-S4] present only when declared
+        out["members"] = _members(data["members"], by_query)
     ip = data.get("instance_param")
     if ip is not None and (ip not in by_param or by_param[ip]["type"] != "string"):
         raise TemplateError("instance_param", f"unknown param: {ip}")
