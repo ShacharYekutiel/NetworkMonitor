@@ -8779,7 +8779,9 @@ there.
 
 | Key | Default (range) | Group | Reason |
 |---|---|---|---|
-| `infra_first_run_concurrency` | 4 (1–1024, the same upper bound as `infra_collect_concurrency`: first runs are collections and run inside that total) | Limits | how many newly bound servers get their first version check and collection at the same time (the bindings a members / nodes confirm, the AD import or a VM promote creates); protects the collector and the monitored servers after a large confirm. The others wait, `Binding.first_run = "waiting"` (api.md) | Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
+| `infra_first_run_concurrency` | 4 (1–1024, the same upper bound as `infra_collect_concurrency`: first runs are collections and run inside that total) | Limits | how many newly bound servers get their first version check and collection at the same time (the bindings a members / nodes confirm, the AD import or a VM promote creates); protects the collector and the monitored servers after a large confirm. The others wait, `Binding.first_run = "waiting"` (api.md) |
+
+Binding params with the same meaning (`queue_warning`, `queue_down`, `poison_warning`, `cert_warning_days`,
 `cert_down_days`; integer, **default 0 = follow the setting** — not null: the loader refuses a null `integer`
 default) are the `param` halves of setting-backed bounds (§ Schema 2 `sensors[]`):
 null / 0 = follow the setting, read at evaluation; the per-sensor override wins.
