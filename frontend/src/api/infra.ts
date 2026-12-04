@@ -661,6 +661,8 @@ export const infraApi = {
     },
   ) => api.patch<Binding>(`/bindings/${id}`, body),
   upgradePreview: (id: number) => api.get<UpgradePreview>(`/bindings/${id}/upgrade`),
+  /** [infra-F0] admin: probe the version now (`200 Binding`; QA8: the "Re-check version" button) */
+  probeVersion: (id: number) => api.post<Binding>(`/bindings/${id}/probe-version`),
   upgrade: (
     id: number,
     body: {

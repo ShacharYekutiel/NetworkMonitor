@@ -948,6 +948,12 @@
       "requiredHost": "The stored secret is not sent to a typed address. Enter the highlighted secret for this test.",
       "modeHost": "The stored secret is never sent to a typed address: enter it below for this test.",
       "requiredManual": "The stored secret is not sent with these changed settings or to this target. Enter the secret below for this test; nothing is saved."
+    },
+    "probe": {
+      "open": "Re-check version",
+      "done": "Version re-checked: {{version}} ({{status}}).",
+      "doneNone": "Version re-checked: not detected.",
+      "failed": "The version could not be re-checked: {{reason}}"
     }
   },
   "protect": {

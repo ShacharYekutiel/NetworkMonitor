@@ -704,6 +704,23 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
     mutationFn: (x: Binding) => infraApi.patchBinding(x.id, { state: x.state === 'active' ? 'paused' : 'active' }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) }),
   });
+  // [infra-S6] QA8: "Re-check version" (POST /api/bindings/{id}/probe-version), a short result toast
+  const toast = useToast();
+  const { t } = useTranslation();
+  const probe = useMutation({
+    mutationFn: (x: Binding) => infraApi.probeVersion(x.id),
+    onSuccess: (nb) => {
+      void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
+      const status = ti(`f0.version.${nb.version_status ?? 'unknown'}`);
+      toast.push(
+        'success',
+        nb.detected_version
+          ? ti('f0.probe.done', { version: nb.detected_version, status })
+          : ti('f0.probe.doneNone'),
+      );
+    },
+    onError: (e) => toast.push('error', ti('f0.probe.failed', { reason: errorMessage(t, e) })),
+  });
   if (b.isLoading) return <Loading />;
   const items = b.data?.items ?? [];
   return (
@@ -756,6 +773,14 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                       {ti('f0.upg.open')}
                     </Button>
                   )}
+                  <Button
+                    size="sm"
+                    busy={probe.isPending && probe.variables?.id === x.id}
+                    onClick={() => probe.mutate(x)}
+                    data-testid="probe-version"
+                  >
+                    {ti('f0.probe.open')}
+                  </Button>
                   <Button size="sm" onClick={() => setEditing(x)} data-testid="params-edit-open">
                     {ti('s3.olist.editOpen')}
                   </Button>
