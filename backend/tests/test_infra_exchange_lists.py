@@ -9,7 +9,9 @@
   a member without counter values falls back to option B's `cmdlet_queues` rows when stored,
   never both for one member;
 - certificates: `days_left` at or below the item 25 warning (setting, binding param > 0, or the
-  sensor's own override), soonest first; `subject_cn` null (a sensor stores numbers only);
+  sensor's own override), soonest first; `subject_cn` the CN exactly as the probe reported it
+  (the v2 endpoints' attributes-only set of each probe, synced by the same writer pass), null
+  for a certificate without a CN; nothing else of the certificate in the answer;
 - the statements on the request's own connection are the same for 3 and for 30 members."""
 
 # ruff: noqa: E501  (fixture rows read best one per line)
@@ -83,15 +85,20 @@ def _queues_item(srv: dict[str, Any], q: dict[str, float]) -> writer.WriteItem:
     return writer.WriteItem(res, [t])
 
 
-def _certs_item(ep: dict[str, Any], days: dict[str, int]) -> writer.WriteItem:
+def _certs_item(
+    ep: dict[str, Any], days: dict[str, int], no_cn: tuple[str, ...] = ()
+) -> writer.WriteItem:
     """One `http` pass of the endpoints binding: the probes' rows as the `probe` kind returns
-    them (the CN is in the row; only the numbers reach the sensors)."""
+    them (the CN, the issuer, the SAN and the fingerprint are in the row)."""
     results, targets = [], []
     for sid, d in days.items():
         q = CERT_QUERIES[sid]
         row = {"banner_ok": 1, "banner_ms": 12, "starttls_offered": 1, "tls_ok": 1,
-               "subject_cn": f"mail-{sid}.example.test", "issuer_cn": "QA CA", "days_left": d,
+               "subject_cn": f"mail-{sid}.example.test", "issuer_cn": "QA Issuing CA", "days_left": d,
+               "san": "autodiscover.example.test", "sha256": f"{ep['id']:08d}{sid}".ljust(64, "f"),
                "chain_ok": 1, "name_ok": 1}  # fmt: skip
+        if sid in no_cn:
+            row.pop("subject_cn")
         results.append(QueryResult(q, ep["id"], "ok", rows=[row]))
         targets.append(
             writer.Target(ep["sensors"][sid], "sensor", q, ep["id"], _sensor_def(ep, sid))
@@ -163,7 +170,10 @@ async def _get(rt: Any, admin: httpx.AsyncClient, bid: int) -> tuple[dict[str, A
         if "FROM infra_exchange_orgs" not in st and "LEFT JOIN infra_exchange_orgs o" in st
     }
     assert len(mine) == 1, "the page statement runs once, on the request's connection"
-    return r.json(), sum(1 for c, _ in seen if c in mine)
+    own = [st for c, st in seen if c in mine]
+    # the CN sets are read in the page's one set-rows statement, never on their own
+    assert sum(1 for st in own if "FROM infra_instance_sets" in st) == 1, own
+    return r.json(), len(own)
 
 
 @requires_db
@@ -184,7 +194,7 @@ async def test_queues_and_certificates_without_opt_in(
         # settings: warning 60, down 14 (item 25 defaults)
         _certs_item(a["ep"], {"smtp_25": 60, "smtp_587": 10, "certificate_443": 90}),
         _certs_item(b["ep"], {"smtp_25": 200, "certificate_443": 90}),
-        _certs_item(c["ep"], {"certificate_443": 30, "smtp_25": 61}),
+        _certs_item(c["ep"], {"certificate_443": 30, "smtp_25": 61}, no_cn=("smtp_25",)),
     ])  # fmt: skip
     # the sensors themselves follow the same bounds (strictly below the warning turns yellow)
     st = {r.id: r.status for r in await _x(rt, "SELECT id, status FROM sensors WHERE id = ANY(:i)", i=[
@@ -199,9 +209,9 @@ async def test_queues_and_certificates_without_opt_in(
         {"device_id": c["device"]["id"], "total": 0, "poison": 0},
     ]
     assert item["certificates_expiring"] == [
-        {"device_id": a["device"]["id"], "port": 587, "days_left": 10, "subject_cn": None},
-        {"device_id": a["device"]["id"], "port": 25, "days_left": 60, "subject_cn": None},  # at the warning
-        {"device_id": b["device"]["id"], "port": 443, "days_left": 90, "subject_cn": None},  # param 100
+        {"device_id": a["device"]["id"], "port": 587, "days_left": 10, "subject_cn": "mail-smtp_587.example.test"},
+        {"device_id": a["device"]["id"], "port": 25, "days_left": 60, "subject_cn": "mail-smtp_25.example.test"},  # at the warning
+        {"device_id": b["device"]["id"], "port": 443, "days_left": 90, "subject_cn": "mail-certificate_443.example.test"},  # param 100
     ]  # fmt: skip
     # the setting moves: the next read follows it (no rebind, no new collection)
     assert (
@@ -209,9 +219,10 @@ async def test_queues_and_certificates_without_opt_in(
     ).status_code == 200
     try:
         item, _ = await _get(rt, admin, org["id"])
-        got = {(x["device_id"], x["port"]) for x in item["certificates_expiring"]}
+        got = {(x["device_id"], x["port"]): x["subject_cn"] for x in item["certificates_expiring"]}
         cid = c["device"]["id"]
-        assert (cid, 25) in got and (cid, 443) not in got  # the sensor's own override wins
+        assert (cid, 443) not in got  # the sensor's own override wins
+        assert got[(cid, 25)] is None  # a certificate without a CN
     finally:
         await admin.put("/api/settings", json={"infra_exchange_cert_warning_days": 60})
     # option B's rows when stored: only for members without counter values, never twice
@@ -223,7 +234,11 @@ async def test_queues_and_certificates_without_opt_in(
         {"device_id": c["device"]["id"], "total": 0, "poison": 0},
         {"device_id": d["device"]["id"], "total": 9, "poison": 2},
     ]
-    assert "subject_cn" not in json.dumps(item["queues"]) and "mail-" not in json.dumps(item)
+    text_ = json.dumps(item)
+    assert "subject_cn" not in json.dumps(item["queues"])
+    assert (
+        "QA Issuing CA" not in text_ and "autodiscover.example" not in text_ and "ffff" not in text_
+    )
 
 
 @requires_db
@@ -252,4 +267,5 @@ async def test_statements_constant_3_vs_30_members(
     await grow(27, 3)
     big, n_big = await _get(rt, admin, org["id"])
     assert len(big["queues"]) == 30 and len(big["certificates_expiring"]) == 90
+    assert all(x["subject_cn"] for x in big["certificates_expiring"])
     assert n_big == n_small, (n_small, n_big)

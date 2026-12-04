@@ -108,6 +108,45 @@ def test_every_query_feeds_something() -> None:
         assert {q["id"] for q in t["queries"]} == fed, tid
 
 
+def test_endpoints_v2_adds_only_the_cn_sets() -> None:
+    """[infra-S6] B11: `exchange_endpoints` v2 keeps the CN of each certificate probe (owner item
+    25, `ExchangeOrg.certificates_expiring[].subject_cn`) in one attributes-only set per probe;
+    v1 → v2 only adds those sets (the binding upgrade only adds), nothing new is read."""
+    from netmon.infra.bindings import upgrade
+    from netmon.infra.sets import attrs, plan
+
+    prev = (
+        Path(__file__).resolve().parent
+        / "fixtures/templates_infra/previous/exchange_endpoints-v1.yaml"
+    )
+    v1 = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")  # never git show
+    v2 = _tpl("exchange_endpoints")
+    assert (v1["version"], v2["version"]) == (1, 2)
+    assert v1["instance_sets"] == []
+    assert [
+        (x["id"], x["query"], x["key"], x["attributes"], x.get("sensor"))
+        for x in v2["instance_sets"]
+    ] == [
+        ("cert_smtp_25", "smtp_25", "sha256", ["subject_cn"], None),
+        ("cert_smtp_587", "smtp_587", "sha256", ["subject_cn"], None),
+        ("cert_tls_443", "tls_443", "sha256", ["subject_cn"], None),
+    ]
+    strip = {"version", "instance_sets"}
+    assert {k: v for k, v in v1.items() if k not in strip} == {
+        k: v for k, v in v2.items() if k not in strip
+    }
+    assert upgrade.superset(v1, {**v2, "version": 1})
+    # a probe row: only the CN is kept as an attribute (never the issuer, SAN or dates)
+    row = {"subject_cn": "mail.example.test", "issuer_cn": "QA CA", "not_after": "2027-01-01",
+           "days_left": 30, "san": "a.example.test", "sha256": "ab" * 32, "chain_ok": True, "name_ok": True}  # fmt: skip
+    sd = v2["instance_sets"][2]
+    _, kept = plan.classify(sd, [row])
+    assert [(c.key, attrs.attributes_of(sd, c.row)) for c in kept] == [
+        ("ab" * 32, {"subject_cn": "mail.example.test"})
+    ]
+    assert plan.classify(sd, [{"days_left": 3}])[1] == []  # no TLS ran: no fingerprint, no row
+
+
 def test_option_b_queries() -> None:
     o = _tpl("exchange_org")
     b = {q["id"]: q for q in o["queries"] if q.get("requires_opt_in")}

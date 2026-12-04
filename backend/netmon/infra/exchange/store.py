@@ -32,9 +32,11 @@ row; nothing read from a server, no opt-in needed):
   `smtp_25`, `smtp_587` and `certificate_443` sensors (port from the sensor), listed when
   `days_left` is at or below the warning bound of item 25 — the sensor's own override, else the
   binding's `cert_warning_days` param when > 0, else the setting `infra_exchange_cert_warning_days`
-  (the bound the sensor itself is evaluated with). `subject_cn` is null: the probe reports the
-  CN in its rows but a sensor stores numbers only (option B's `certificates` rows carry no port
-  and are not used)."""
+  (the bound the sensor itself is evaluated with). `subject_cn`: the CN exactly as the probe
+  reported it, from the endpoints binding's attributes-only set of that probe (`cert_smtp_25`,
+  `cert_smtp_587`, `cert_tls_443`, template v2; read in the same set-rows statement); null
+  before the first collection, when no TLS ran, or on a v1 binding. Option B's `certificates`
+  rows carry no port and are not used."""
 
 from __future__ import annotations
 
@@ -291,6 +293,8 @@ def _flag(v: Any) -> bool | None:
 QUEUES_SENSOR = "queues"  # exchange_server
 QUEUE_CHANNELS = ("delivery", "submission", "unreachable", "poison")  # summed into `total`
 CERT_SENSORS = {"smtp_25": 25, "smtp_587": 587, "certificate_443": 443}  # exchange_endpoints
+CERT_SETS = {"smtp_25": "cert_smtp_25", "smtp_587": "cert_smtp_587",
+             "certificate_443": "cert_tls_443"}  # sensor → its probe's CN set (v2)  # fmt: skip
 CERT_CHANNEL = "days_left"
 CERT_WARNING = {"setting": "infra_exchange_cert_warning_days", "param": "cert_warning_days"}
 CERT_WARNING_SETTING = str(CERT_WARNING["setting"])
@@ -307,7 +311,8 @@ async def _member_values(session: Any, device_ids: list[int]) -> list[Any]:
         (
             await session.execute(
                 text(
-                    "SELECT b.device_id, b.template_id, b.params, s.id AS sensor_id, "
+                    "SELECT b.id AS binding_id, b.device_id, b.template_id, b.params, "
+                    "s.id AS sensor_id, "
                     "s.config->>'sensor' AS sensor, "
                     "jsonb_object_agg(c.key, c.last_value) FILTER (WHERE c.key IS NOT NULL) "
                     "AS vals, "
@@ -319,7 +324,7 @@ async def _member_values(session: Any, device_ids: list[int]) -> list[Any]:
                     "WHERE b.device_id = ANY(:d) AND ("
                     "(b.template_id = :srv AND s.config->>'sensor' = :q) OR "
                     "(b.template_id = :ep AND s.config->>'sensor' = ANY(:certs))) "
-                    "GROUP BY b.device_id, b.template_id, b.params, s.id ORDER BY s.id"
+                    "GROUP BY b.id, b.device_id, b.template_id, b.params, s.id ORDER BY s.id"
                 ),
                 {"d": device_ids, "srv": xorg.SERVER_TEMPLATE, "q": QUEUES_SENSOR,
                  "ep": xorg.ENDPOINTS_TEMPLATE, "certs": list(CERT_SENSORS)},
@@ -370,11 +375,23 @@ def queues_out(
     return out
 
 
+def _cn(rows: Sequence[Any] | None) -> str | None:
+    """The CN the probe reported for the certificate now presented (the present row)."""
+    for i in rows or []:
+        cn = _attr(i, "subject_cn")
+        if cn is not None:
+            return str(cn)
+    return None
+
+
 def certificates_expiring(
-    members: Sequence[Mapping[str, Any]], values: Sequence[Any], setting: Any
+    members: Sequence[Mapping[str, Any]],
+    values: Sequence[Any],
+    setting: Any,
+    sets: Mapping[tuple[int, str], list[Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """`ExchangeOrg.certificates_expiring`: each member certificate whose `days_left` is at or
-    below its item 25 warning bound, soonest first."""
+    below its item 25 warning bound, soonest first; `subject_cn` from the probe's CN set."""
     from netmon.infra.collector import bounds
 
     ids = {int(m["device_id"]) for m in members}
@@ -394,7 +411,8 @@ def certificates_expiring(
         if warn is None or days > warn:
             continue
         seen.add((did, port))
-        out.append({"device_id": did, "port": port, "days_left": int(days), "subject_cn": None})
+        cn = _cn((sets or {}).get((int(v.binding_id), CERT_SETS[v.sensor])))
+        out.append({"device_id": did, "port": port, "days_left": int(days), "subject_cn": cn})
     out.sort(key=lambda c: (c["days_left"], c["device_id"], c["port"]))
     return out
 
@@ -508,9 +526,12 @@ async def page(
         ).all()
     }
     members = await _members(session, dids)
-    sets = await _set_rows(session, bids, ("dags", "databases", CMDLET_QUEUES_SET))
     member_ids = sorted({m["device_id"] for ms in members.values() for m in ms})
     values = await _member_values(session, member_ids)
+    ep_ids = sorted({int(v.binding_id) for v in values if v.sensor in CERT_SENSORS})
+    sets = await _set_rows(
+        session, bids + ep_ids, ("dags", "databases", CMDLET_QUEUES_SET, *CERT_SETS.values())
+    )
     cert_warning = await settings_svc.get(session, CERT_WARNING_SETTING) if values else None
     clusters = await _clusters_by_name(session)
     creds = await _psrp_credentials(session, dids)
@@ -557,7 +578,7 @@ async def page(
                 "member_notices": list(r.member_notices or []) if r.o_id is not None else [],
                 "dags": dags,
                 "databases_not_preferred": not_pref,
-                "certificates_expiring": certificates_expiring(mem, values, cert_warning),
+                "certificates_expiring": certificates_expiring(mem, values, cert_warning, sets),
                 "queues": queues_out(mem, values, sets.get((bid, CMDLET_QUEUES_SET), [])),
                 "cmdlets": cmdlets_out(r, rt, protection, admin, did in creds, mem)
                 if r.o_id is not None

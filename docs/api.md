@@ -6390,8 +6390,8 @@ type ExchangeOrg = {
   member_notices: { server: string; change: "new" | "removed"; at: string }[];               // the open notices
   dags: { name: string; servers: number; cluster_binding_id: number | null }[];
   databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];   // item 26
-  certificates_expiring: { device_id: number; port: number; days_left: number; subject_cn: string }[];  // item 25
-  queues: { device_id: number; total: number; poison: number }[];                                   // item 24
+  certificates_expiring: { device_id: number; port: number; days_left: number; subject_cn: string | null }[];  // item 25, see below
+  queues: { device_id: number; total: number; poison: number }[];                                   // item 24, see below
   cmdlets: ExchangeCmdlets;
   stale: boolean; collection: CollectionState | null };
 ```
@@ -6406,6 +6406,20 @@ member is back); the event stays. Nothing is created, deleted or paused: a remov
 `member_of` row; the admin decides through the members confirm. **`members[].removed` comes from `member_notices`**
 (the member's name or short name has an open `removed` notice) — contract correction: `infra_relations` has no
 `attributes` column, so the earlier `attributes.removed_at` on the relation is not stored (no DDL on the shared table).
+
+**`ExchangeOrg.queues` / `certificates_expiring`** (owner items 24 / 25; option A, no opt-in needed; read from the
+member servers' own sensors, one statement for every member of the page, nothing read from a server). `queues`: one
+row per member with values, in the members' order, from its `exchange_server` binding's `queues` sensor: `total` =
+delivery + submission + unreachable + poison (all messages queued on the server; the retry-mailbox-delivery and
+largest-delivery-queue channels are parts of the delivery queues and are not added again), `poison` = the poison
+queue. A member with no counter values falls back to option B's `cmdlet_queues` rows of the organisation when the
+opt-in collected them (`MessageCount` summed per server, the `<server>\Poison` queue as `poison`); never both for
+one member. `certificates_expiring`: the `days_left` channel of the member's `exchange_endpoints` sensors
+`smtp_25` / `smtp_587` / `certificate_443` (`port` 25 / 587 / 443) at or below the item 25 warning — the sensor's
+own override, else the binding's `cert_warning_days` when > 0, else `infra_exchange_cert_warning_days` — soonest
+first. `subject_cn`: the certificate's CN exactly as the probe reports it (`exchange_endpoints` v2 sets
+`cert_smtp_25` / `cert_smtp_587` / `cert_tls_443`); `null` before the first collection, when no TLS ran, when the
+certificate has no CN, or on a v1 binding. Nothing else of the certificate is returned.
 
 ### [infra-S6] Endpoints
 

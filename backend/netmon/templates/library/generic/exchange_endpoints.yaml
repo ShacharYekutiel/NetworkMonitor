@@ -5,9 +5,13 @@
 # settings-bound bounds (a binding param > 0 overrides); a chain or name failure is shown, not
 # failed. OWA / EWS / autodiscover: an unauthenticated GET where 200 / 302 / 401 count as alive
 # (redirects never followed).
+# v2 (owner item 25, the organisation's certificates list): one attributes-only set per
+# certificate probe keeps the certificate's CN exactly as the probe reports it (`subject_cn`,
+# keyed by the certificate's SHA-256); nothing else of the certificate is stored, nothing new is
+# read from the server.
 schema: 2
 id: exchange_endpoints
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the SMTP sink and the HTTP target simulators only; not yet a real Exchange server"
@@ -175,3 +179,31 @@ sensors:
         compute: {op: count}
         down_min: 1
         primary: true
+instance_sets:
+  - id: cert_smtp_25
+    name: {en: "Certificate on 25", he: "תעודה ב-25"}
+    query: smtp_25
+    key: sha256
+    label: sha256
+    attributes: [subject_cn]
+    max: 4
+    missing_policy: warning
+    purge_missing: true
+  - id: cert_smtp_587
+    name: {en: "Certificate on 587", he: "תעודה ב-587"}
+    query: smtp_587
+    key: sha256
+    label: sha256
+    attributes: [subject_cn]
+    max: 4
+    missing_policy: warning
+    purge_missing: true
+  - id: cert_tls_443
+    name: {en: "Certificate on 443", he: "תעודה ב-443"}
+    query: tls_443
+    key: sha256
+    label: sha256
+    attributes: [subject_cn]
+    max: 4
+    missing_policy: warning
+    purge_missing: true
