@@ -8307,6 +8307,13 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
   default one `application` item = the S3-05 behaviour) replace `event_sources` / `event_ids`; `event_logs:
   [any_classic]`; dashboard `companions: [http_paths]` (its widgets over the companion wait for the D1 `device_of`
   scope, S3-12).
+- **Widgets over `for_each` copies** (reading S3-11 part 2): a template dashboard widget may name a `for_each` sensor's
+  **base id** in `template_sensor`; it then means every copy in the scope (api.md § [infra-S3] Type changes: allowed
+  widget types, `options.aggregate` ∈ `sum` / `max` / `min` / `count_not_up` for `value`, `options.order` ∈ `item` /
+  `status`, `empty_reason: "no_items"`, caps by `dashboards_max_selector_items` / chart `top`). The loader refuses it on a
+  `gauge` or a `value` without `aggregate` (`dashboard widget X: a for_each sensor needs a list widget or value with
+  aggregate`) and refuses `aggregate` on a non-`for_each` sensor (`aggregate needs a for_each sensor`). The D1 user
+  editor offers the same for template sensors whose `kind` is a `for_each` copy (FE). Nothing stored.
 - D1 `Scope` gains **`{"device_of": "<var>"}`** (the device of a `binding` variable's binding; a non-binding variable
   → `variable_type_mismatch`); a template widget whose (companion) template is not bound on that device renders `state: unavailable`, `reason: not_bound`, `reason_detail: <template id>` (no new widget state).
 - **`supported_versions[].platform: [str]`** (optional, map items only, 1–8 values): the item matches only when the
