@@ -56,6 +56,21 @@ export function bindingHealth(b: Binding): {
   return worst;
 }
 
+/**
+ * A detected fact as text: a string as it is; a boolean as he / en "yes" / "no" (never "true");
+ * absent → null (not determined yet).
+ */
+export function factText(
+  facts: Record<string, string | boolean> | null | undefined,
+  key: string,
+  yesNo?: (v: boolean) => string,
+): string | null {
+  const v = facts?.[key];
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'boolean') return yesNo ? yesNo(v) : null;
+  return v;
+}
+
 export function useBindings(deviceId: number) {
   return useQuery({
     queryKey: qkInfra.bindings(deviceId),
@@ -73,7 +88,9 @@ export function ServerStrips({ deviceId, kind }: { deviceId: number; kind: Infra
       <div className="flex flex-wrap items-center gap-2" data-testid="server-header">
         <Chip tone="accent">{ti(`f0.kind.${kind}`)}</Chip>
         {items.map((b) => {
-          const product = b.detected_facts?.product ?? l10n(b.template_name, i18n.language);
+          const product =
+            factText(b.detected_facts, 'product') ?? l10n(b.template_name, i18n.language);
+          const cluster = b.detected_facts?.cluster_member;
           return (
             <span key={b.id} className="inline-flex flex-wrap items-center gap-1.5 text-sm">
               <bdi dir="ltr" className="font-medium">
@@ -84,6 +101,12 @@ export function ServerStrips({ deviceId, kind }: { deviceId: number; kind: Infra
               <VersionBadge status={b.version_status} />
               {/* [infra-S1] S1 decision 6: the vendor-support phase and its end */}
               <SupportText support={b.support} />
+              {/* [infra-S4] a boolean fact as a word (true → "cluster member"; absent = not known yet) */}
+              {cluster === true && (
+                <span data-testid="fact-cluster-member">
+                  <Chip>{ti('s4.member.fact')}</Chip>
+                </span>
+              )}
             </span>
           );
         })}

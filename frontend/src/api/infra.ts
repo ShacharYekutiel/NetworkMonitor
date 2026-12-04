@@ -72,7 +72,8 @@ export type Binding = {
   state: 'active' | 'paused';
   feature_on: boolean;
   detected_version: string | null;
-  detected_facts: Record<string, string> | null;
+  /** 1547a29: values may be booleans (e.g. `{"cluster_member": true}`); an absent key = not determined yet */
+  detected_facts: Record<string, string | boolean> | null;
   detected_at: string | null;
   version_status: VersionStatus | null;
   queries: {

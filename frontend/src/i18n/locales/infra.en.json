@@ -2152,7 +2152,8 @@
       "leftTitle": "Keep the new cluster device?",
       "leftBody": "The device “{{name}}” was created for the cluster, but cluster monitoring was not set up. Keep the device, or delete it?",
       "keep": "Keep it",
-      "delete": "Delete it"
+      "delete": "Delete it",
+      "fact": "Cluster member"
     },
     "events": {
       "node": "Node"
