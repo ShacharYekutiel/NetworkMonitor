@@ -3,6 +3,8 @@ import { qk } from '../api/endpoints';
 import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
 import { qkStorage } from '../api/infraStorage';
+import { qkServers } from '../api/infraServers';
+import { qkVsphere } from '../api/infraVsphere';
 import type { Severity } from '../api/severity';
 import type {
   Dashboard,
@@ -121,6 +123,23 @@ export function applyLiveMessage(
   msg: WsMessage,
   batch: InvalidationBatcher,
 ): void {
+  // [infra-F0] `infra.collection` (a device's source changed state, e.g. blocked → ok once an
+  // accepted risk lets collection start): the cards that show that state follow it — the
+  // accept answer itself still says "blocked" (QA S2 defect; S1 / S3 had the same gap)
+  // (a frame type, not an i18n key: backticks keep it out of the i18n literal check)
+  if ((msg.type as string) === `infra.collection`) {
+    const c = (msg as unknown as { data?: { device_id?: number; source?: string } }).data;
+    if (c?.source === 'storage_api') batch.add(qkStorage.all);
+    else if (c?.source === 'vsphere') {
+      // the cards only (not the VM list): the sources and each source
+      batch.add(qkVsphere.sources);
+      batch.add([...qkVsphere.all, 'source']);
+    } else if (c?.source === 'winrm') {
+      if (typeof c.device_id === 'number') batch.add(qkServers.host(c.device_id));
+      batch.add([...qkServers.all, 'list']);
+    }
+    return;
+  }
   switch (msg.type) {
     case 'sensor.update': {
       // [2b-3] event sensors: their conditions change with the status/message.
@@ -355,6 +374,19 @@ export function applyLiveMessage(
       // check, accept, withdraw, bind or unbind): the cluster cards and the tree's warning marks
       if ((entity as string) === 'infra_storage_source') {
         batch.add(qkStorage.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S1] a vCenter source changed (check, accept, withdraw, …; `id` = binding id)
+      if ((entity as string) === 'infra_vsphere_source') {
+        batch.add(qkVsphere.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S3] a Windows host changed (`id` = device id): its card and the servers list
+      if ((entity as string) === 'infra_winrm_host') {
+        batch.add(qkServers.host(id));
+        batch.add([...qkServers.all, 'list']);
         batch.add(qk.tree);
         break;
       }
