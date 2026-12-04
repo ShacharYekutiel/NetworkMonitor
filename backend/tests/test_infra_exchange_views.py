@@ -230,7 +230,8 @@ async def test_join_through_the_writer(
                     "ON s.id = i.set_id WHERE s.binding_id = :b AND s.set_key = 'databases' ORDER BY i.label",
                     b=org["id"])  # fmt: skip
     got = {r.label: r.attributes for r in rows}
-    assert got["DB-SE-01"]["mounted_on"] == "QA-EXSE-01" and got["DB-SE-01"]["on_preferred"] == 1
+    # the Exchange server's short name, lower case (as option B's MountedOnServer), B11
+    assert got["DB-SE-01"]["mounted_on"] == "qa-exse-01" and got["DB-SE-01"]["on_preferred"] == 1
     assert (
         got["DB-SE-02"]["preferred_server"] == "QA-EXSE-02" and got["DB-SE-02"]["on_preferred"] == 0
     )
@@ -311,7 +312,7 @@ async def test_on_preferred_never_ahead_of_mounted_on(rt: Any, xlab: dict[str, A
         agree(rows)
         seen.append((rows["DB-SE-02"].get("mounted_on"), rows["DB-SE-02"].get("on_preferred")))
     # pending (both held), then confirmed: both written by the same pass
-    assert seen == [(None, None), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0)], seen
+    assert seen == [(None, None), ("qa-exse-01", 0), ("qa-exse-01", 0), ("qa-exse-01", 0)], seen
 
 
 def test_settle_preferred_pure() -> None:

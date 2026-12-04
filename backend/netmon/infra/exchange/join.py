@@ -19,13 +19,16 @@ loader accepts them on that shipped template's queries only, `schema2.derived_ro
   `MountedOnServer` (this pass's `database_status` rows, else the stored `database_status` set)
   when known — it wins — else from the **stored** `mounted_databases` rows of the
   `exchange_server` bindings (one statement; the database read on that server's own binding,
-  never again). `on_preferred = mounted_on == preferred_server` (short names, case-insensitive;
-  null when either is unknown). `mounted_on` is a `track` attribute: a new value is stored only
-  once a second collection confirms it, so `on_preferred` is kept only when this pass's
-  `mounted_on` is the one the row will carry after this pass — already stored, or confirmed
-  now by the writer's attribute tracker — else null until then: the two always agree, never
-  "not on preferred" without its mounting server (`settle_preferred`, one statement reading
-  the stored `databases` rows);
+  never again). Either way it is the **Exchange server's** short name in lower case — option
+  A names the binding's device by the organisation's `servers` row it is (DNS name, else short
+  name; `server_of`), never the device's own name — so the tracked value does not flip when
+  option B stops or resumes. `on_preferred = mounted_on == preferred_server` (short names,
+  case-insensitive; null when either is unknown). `mounted_on` is a `track` attribute: a new
+  value is stored only once a second collection confirms it, so `on_preferred` is kept only
+  when this pass's `mounted_on` is the one the row will carry after this pass — already
+  stored, or confirmed now by the writer's attribute tracker — else null until then: the two
+  always agree, never "not on preferred" without its mounting server (`settle_preferred`, one
+  statement reading the stored `databases` rows);
 - `component_state` (option B): `state_key` = `<server>/<Component>` (the set's key);
 - `certificates` (option B): `cert_key` = `<server>/<Thumbprint>` (one certificate is often
   installed on every server).
@@ -210,7 +213,7 @@ def derive_databases(
         pref = next((c["server"] for c in mine if c.get("activation_preference") == 1), None)
         r["preferred_server"] = pref if pref is not None or mine else r["owning"]
         st = status.get(key)
-        on = cn_of(st.get("MountedOnServer")) if st else None
+        on = short(cn_of(st.get("MountedOnServer"))) if st else None
         r["mounted_on"] = on if on else mounted.get(key)
         a, b = short(r["mounted_on"]), short(r["preferred_server"])
         r["on_preferred"] = None if a is None or b is None else int(a == b)
@@ -274,17 +277,38 @@ async def _stored(session: Any, binding_id: int, set_key: str) -> list[dict[str,
     ]
 
 
-async def _mounted(session: Any, databases: Sequence[str]) -> dict[str, str]:
-    """Lower-case database → the `exchange_server` device it is mounted on (stored
-    `mounted_databases` rows: `DatabaseMounted = 1` of Active Manager, or — the 2016 fallback —
-    an `MSExchangeIS Store` instance, which exists only for a mounted database; one statement)."""
+def server_of(name: Any, host: Any, servers: Sequence[Mapping[str, Any]]) -> str | None:
+    """The Exchange server (the organisation's `servers` row: `name` / `_label`, `dns_name`) a
+    member device is: its host equal to the server's DNS name, else its host's or its name's
+    short name equal to the server's — the server's short name, lower case (option B's
+    `MountedOnServer` normalisation), never the device's own name; None when no server is it."""
+    rows = [(short(r.get("name") or r.get("_label")), str(r.get("dns_name") or "").lower())
+            for r in servers]  # fmt: skip
+    h = str(host or "").strip().rstrip(".").lower()
+    for sname, dns in rows:
+        if h and dns and h == dns:
+            return sname
+    for key in (short(host), short(name)):
+        if key is not None and key in {sname for sname, _ in rows}:
+            return key
+    return None
+
+
+async def _mounted(
+    session: Any, databases: Sequence[str], servers: Sequence[Mapping[str, Any]]
+) -> dict[str, str]:
+    """Lower-case database → the Exchange server it is mounted on (stored `mounted_databases`
+    rows of the `exchange_server` bindings: `DatabaseMounted = 1` of Active Manager, or — the
+    2016 fallback — an `MSExchangeIS Store` instance, which exists only for a mounted database;
+    one statement). The binding's device is named by the organisation's `servers` row it is
+    (`server_of`): a member linked under another device name still names its server."""
     from sqlalchemy import text
 
     if not databases:
         return {}
     res = await session.execute(
         text(
-            "SELECT lower(i.label) AS db, d.name AS server FROM infra_instances i "
+            "SELECT lower(i.label) AS db, d.name, d.host FROM infra_instances i "
             "JOIN infra_instance_sets s ON s.id = i.set_id "
             "JOIN template_bindings b ON b.id = s.binding_id "
             "JOIN devices d ON d.id = b.device_id "
@@ -298,7 +322,9 @@ async def _mounted(session: Any, databases: Sequence[str]) -> dict[str, str]:
     )
     out: dict[str, str] = {}
     for r in res:
-        out.setdefault(str(r.db), str(r.server).split(".", 1)[0])
+        server = server_of(r.name, r.host, servers)
+        if server is not None:
+            out.setdefault(str(r.db), server)
     return out
 
 
@@ -352,7 +378,11 @@ async def enrich(session: Any, batch: Sequence[Any], tracker: Any = None) -> int
             names = [str(r.get("name")) for r in by_q["databases"] if r.get("name")]
             known = {n.lower() for n in names if cn_of((status.get(n.lower()) or {}).get(
                 "MountedOnServer"))}  # fmt: skip
-            mounted = await _mounted(session, [n for n in names if n.lower() not in known])
+            want = [n for n in names if n.lower() not in known]
+            servers = by_q.get("servers")
+            if servers is None and want:
+                servers = await _stored(session, bid, "servers")
+            mounted = await _mounted(session, want, servers or [])
             derive_databases(by_q["databases"], copies, status, mounted)
             stored = await _stored(session, bid, "databases")
             settle_preferred(

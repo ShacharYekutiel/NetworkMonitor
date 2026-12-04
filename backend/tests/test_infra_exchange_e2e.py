@@ -862,13 +862,7 @@ async def test_store_fallback_has_no_total_database(  # the defect fixed by exch
 
 
 @requires_db
-@pytest.mark.xfail(
-    strict=True,
-    reason="product defect (reported): the option-A mounted-on join names the member "
-    "server's DEVICE (join.py _mounted: d.name), not the Exchange server, so a member linked "
-    "by DNS name under another device name reads mounted_on = that name and on_preferred = 0",
-)
-async def test_mounted_on_join_names_the_exchange_server_not_the_device(
+async def test_mounted_on_join_names_the_exchange_server_not_the_device(  # fixed: join.server_of
     rt: Any, admin: httpx.AsyncClient, lab: Lab, col: Any, winrm_sim_factory: Any
 ) -> None:
     from tests.test_infra_windows_e2e import basic_cred, bind, server_device
