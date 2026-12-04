@@ -6,7 +6,6 @@ statements per page at 5 000 instances, OFF / not-found answers."""
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
 from collections.abc import AsyncIterator, Iterator
@@ -485,34 +484,42 @@ async def test_fixed_statements_per_page_at_5000_instances(
     await _feed(rt, coll, b, _copies(40) + DBS, T0)
     await _feed(rt, coll, b, _copies(40) + DBS, T0 + timedelta(seconds=60))
     await _bulk(rt, await _set_id(rt, b, "copies"), 5000, "x")
-    stmts: list[str] = []
-    # the session runtime's background loops share the engine: a status rollup after a config
-    # change (6 statements) or the per-minute load evaluation would land in the count by
-    # timing alone (seen on a slow CI runner); they are not part of a view request
-    background = ("netmon-rollup", "netmon-infra-load")
+    # Only the requests' own statements: those on the connection that ran each request's page
+    # statement (`infra_instances`). The runtime's background loops (rollups, load evaluation,
+    # the writer, …) use other pooled connections; excluding them by task name missed new ones
+    # and made the count flaky (ENV rule, as 7e8f046 / 50681d7 / 392ae0a).
+    seen: list[list[tuple[int, str]]] = []
 
     def count(conn: Any, cursor: Any, statement: str, *a: Any) -> None:
-        task = asyncio.current_task()
-        if task is None or task.get_name() not in background:
-            stmts.append(statement)
+        seen[-1].append((id(conn.connection.dbapi_connection), statement))
+
+    def mine(call: list[tuple[int, str]]) -> list[str]:
+        conns = {c for c, st in call if "infra_instances" in st}
+        assert conns, "the page statement runs on the request's connection"
+        return [st for c, st in call if c in conns]
 
     eng = rt.engine.sync_engine
     event.listen(eng, "before_cursor_execute", count)
     try:
+        seen.append([])
         r = await _view(admin, b, sort="channel.v", dir="desc", limit=100)
         assert r.status_code == 200, r.text
-        first = len(stmts)
         page = r.json()
+        seen.append([])
         r = await _view(
             admin, b, sort="channel.v", dir="desc", limit=100, cursor=page["next_cursor"]
         )
         assert r.status_code == 200, r.text
+        seen.append([])
         agg = await admin.get(
             "/api/views", params={"template": "qa_views", "view": "copies", "limit": 100}
         )
         assert agg.status_code == 200
     finally:
         event.remove(eng, "before_cursor_execute", count)
+    per_request = [mine(call) for call in seen]
+    first = len(per_request[0])
+    stmts = [st for req in per_request for st in req]
     assert page["total"] == 5000 and page["capped"]  # the default cap is 5 000
     assert page["rows"][0]["cells"]["lookup.attr.f5"]  # the lookup was joined
     # one request: auth, binding, setting, then count + page + channel values + lookup — the
