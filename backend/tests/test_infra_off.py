@@ -296,6 +296,12 @@ OFF_ENDPOINTS = (
     ("PUT", "/api/groups/1/node-credentials/ldap", "infra_applications"),
     ("PUT", "/api/devices/1/node-credentials/psrp", "infra_applications"),
     ("PUT", "/api/groups/1/node-credentials/psrp", "infra_applications"),
+    # [infra-S7] api.md § [infra-S7] Endpoints: every one 409 while infra_applications is OFF
+    ("GET", "/api/infra/sharepoint", "infra_applications"),
+    ("GET", "/api/infra/sharepoint/1", "infra_applications"),
+    ("GET", "/api/infra/sharepoint/1/members/preview", "infra_applications"),
+    ("POST", "/api/infra/sharepoint/1/members", "infra_applications"),
+    ("DELETE", "/api/infra/sharepoint/1/members/2", "infra_applications"),
 )
 
 
@@ -1025,6 +1031,71 @@ async def test_infra_s6_exchange_off(rt: Runtime, app: Any, admin: httpx.AsyncCl
     q = "SELECT count(*) FROM audit_log WHERE action LIKE 'infra_exchange.%'"
     assert (await sql(rt, q))[0][0] == 0
     for d in (org, srv):
+        await admin.delete(f"/api/devices/{d['id']}")
+
+
+# [infra-S7] data-model § [infra-S7] / api.md § [infra-S7]: OFF is today (S7-Q4). S7 adds no toggle,
+# no credential kind and no table read while OFF: `infra_applications` gates all of it.
+SHAREPOINT_TEMPLATES = ("sharepoint_server", "sharepoint_farm")
+SHAREPOINT_ROUTES = (
+    ("GET", "/api/infra/sharepoint"),
+    ("GET", "/api/infra/sharepoint/1"),
+    ("GET", "/api/infra/sharepoint/1/members/preview"),
+    ("POST", "/api/infra/sharepoint/1/members"),
+    ("DELETE", "/api/infra/sharepoint/1/members/2"),
+)
+
+
+async def test_infra_s7_sharepoint_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
+    """[infra-S7] infra_applications OFF — alone and while `infra_servers` is ON: every [infra-S7]
+    route answers 409 naming infra_applications; the SharePoint templates are neither listed nor
+    bindable (dry run or not, with a `sharepoint` seed body); the S7 settings keys read their
+    defaults (NEW_SETTINGS); nothing is stored: no `infra_sharepoint_farms` row,
+    no binding, no `member_of` relation, no `infra_sharepoint.*` audit row."""
+    farm = await make_device(admin, name="off-spfarm", host="192.0.2.82", infra_kind="service")
+    srv = await make_device(admin, name="off-spsrv", host="192.0.2.83", infra_kind="server")
+    s = (await admin.get("/api/settings")).json()
+    for k, v in NEW_SETTINGS.items():
+        if k.startswith(("infra_sharepoint_", "infra_each_member_")):
+            assert s.get(k) == v, (k, s.get(k))
+    web_apps = [{"id": "intranet", "host": "intranet.example.test"}]
+    for state in ("all_off", "servers_on"):
+        if state == "servers_on":
+            rt.features.values["infra_servers"] = True
+        try:
+            for method, path in SHAREPOINT_ROUTES:
+                if not _route_exists(app, method, path):
+                    continue
+                r = await admin.request(
+                    method, path, json={"items": []} if method == "POST" else None
+                )
+                assert r.status_code == 409, (state, path, r.status_code, r.text)
+                e = r.json()["error"]
+                assert e["code"] == "feature_disabled", (state, r.text)
+                assert e["details"] == [{"feature": "infra_applications"}], (state, r.text)
+            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+            assert not set(SHAREPOINT_TEMPLATES) & set(ids), ids
+            bodies = (
+                (srv, {"template_id": "sharepoint_server"}),
+                (farm, {"template_id": "sharepoint_farm", "params": {"web_apps": web_apps},
+                        "sharepoint": {"seed_device_id": srv["id"]}}),
+            )  # fmt: skip
+            for dev, body in bodies:
+                for dry in (True, False):
+                    r = await admin.post(
+                        f"/api/devices/{dev['id']}/bindings", json={**body, "dry_run": dry}
+                    )
+                    assert r.status_code in (404, 409, 422), (state, body, dry, r.text)
+        finally:
+            rt.features.values.pop("infra_servers", None)
+    assert (await sql(rt, "SELECT count(*) FROM infra_sharepoint_farms"))[0][0] == 0
+    q = "SELECT count(*) FROM template_bindings WHERE device_id = ANY($1::int[])"
+    assert (await sql(rt, q, [farm["id"], srv["id"]]))[0][0] == 0
+    q = "SELECT count(*) FROM infra_relations WHERE from_device_id = ANY($1::int[])"
+    assert (await sql(rt, q, [farm["id"], srv["id"]]))[0][0] == 0
+    q = "SELECT count(*) FROM audit_log WHERE action LIKE 'infra_sharepoint.%'"
+    assert (await sql(rt, q))[0][0] == 0
+    for d in (farm, srv):
         await admin.delete(f"/api/devices/{d['id']}")
 
 

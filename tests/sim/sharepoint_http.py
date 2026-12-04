@@ -41,6 +41,9 @@ application, NL-1), `cookie` (a `Cookie` header: no cookie jar), `method` (other
 `refuse` (`listener`: its socket closed until the faults are cleared → connection refused), `cert` (`vhost`,
 `variant`: valid | expiring | wrong_name | self_signed | expired).
 
+`--ca-dir DIR` signs every certificate with `DIR/ca.pem` + `DIR/ca.key` (an existing test CA, e.g. the E2E
+lab's `$CERTS_DIR`, which the backend trusts) instead of a new CA; `ca_file` is then `DIR/ca.pem`.
+
 READY: `{"farm", "farm_id", "version", "port", "http_port", "listeners": {name: {"address", "fqdn"}}, "lb",
 "ca_file", "vhosts": {host: {"scheme", "cert", "cert_sha256"}}, "control_url", "state_dir", "pid",
 "synthetic": true}` (`lb` = the load balancer's address or null). No password exists anywhere in the mock.
@@ -81,8 +84,9 @@ FAULTS = {"status", "slow", "reset", "refuse", "cert"}
 
 # ------------------------------------------------------------------ PKI (one CA per run)
 class Pki:
-    def __init__(self, d: Path) -> None:
+    def __init__(self, d: Path, ca_dir: Path | None = None) -> None:
         from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import ec
         from cryptography.x509.oid import NameOID
 
@@ -90,11 +94,18 @@ class Pki:
         self.dir = d
         d.mkdir(parents=True, exist_ok=True)
         self.now = dt.datetime.now(dt.UTC)
-        self.ca_key = ec.generate_private_key(ec.SECP256R1())
-        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "QA SharePoint Test CA")])
-        self.ca_cert = self._build(name, name, self.ca_key.public_key(), self.ca_key, ca=True, days=(-1, 3650))
-        self.ca_file = str(d / "ca.pem")
-        self._write(self.ca_file, self._pem(self.ca_cert))
+        if ca_dir is not None:
+            # an existing test CA (e.g. tests/e2e/run.sh's $CERTS_DIR, which the backend already
+            # trusts): the leaves are signed with it and `ca_file` is its certificate
+            self.ca_cert = x509.load_pem_x509_certificate((ca_dir / "ca.pem").read_bytes())
+            self.ca_key = serialization.load_pem_private_key((ca_dir / "ca.key").read_bytes(), None)
+            self.ca_file = str(ca_dir / "ca.pem")
+        else:
+            self.ca_key = ec.generate_private_key(ec.SECP256R1())
+            name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "QA SharePoint Test CA")])
+            self.ca_cert = self._build(name, name, self.ca_key.public_key(), self.ca_key, ca=True, days=(-1, 3650))
+            self.ca_file = str(d / "ca.pem")
+            self._write(self.ca_file, self._pem(self.ca_cert))
         self._cache: dict[tuple[str, str], tuple[str, str, str]] = {}
         self._lock = threading.Lock()
 
@@ -525,6 +536,8 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=0, help="HTTPS port shared by every listener (0: a free one)")
     ap.add_argument("--http-port", type=int, default=0)
     ap.add_argument("--state-dir", type=Path, default=None)
+    ap.add_argument("--ca-dir", type=Path, default=None,
+                    help="sign with this directory's ca.pem / ca.key instead of a new CA (E2E: run.sh's test CA)")  # fmt: skip
     a = ap.parse_args()
     doc = json.loads(a.sites.read_text(encoding="utf-8"))
     farms = {k.lower(): (k, v) for k, v in doc["farms"].items()}
@@ -543,7 +556,7 @@ def main() -> int:
     created = a.state_dir is None
     state = Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-sp-http-"))
     state.mkdir(parents=True, exist_ok=True)
-    pki = Pki(state / "certs")
+    pki = Pki(state / "certs", a.ca_dir)
     Pki.default_sans = ["localhost", *[f for f in fqdns.values() if f], *addresses.values()]
     st = State(farm, name, pki, doc.get("leak_marker", "QA-LEAK-MARKER"))
     fm = Farm(st, addresses, a.port, a.http_port)
