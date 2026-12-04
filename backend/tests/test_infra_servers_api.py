@@ -203,13 +203,14 @@ async def test_header_fields_and_one_statement_per_page(
 
     # one statement per page whatever its size (plus collection states, settings, support)
     async def count(limit: int) -> int:
-        n = 0
+        """The statements of the request itself: those run on the database connection that ran
+        the page statement (background work of the runtime uses other pooled connections)."""
+        seen: list[tuple[int, str]] = []
 
-        def on(*_a: Any) -> None:
-            nonlocal n
-            n += 1
+        def on(conn: Any, _cur: Any, stmt: str, *_a: Any) -> None:
+            seen.append((id(conn.connection.dbapi_connection), stmt))
 
-        await rt.drain()  # background work of the device creations runs on the same engine
+        await rt.drain()
         eng = rt.engine.sync_engine
         event.listen(eng, "before_cursor_execute", on)
         try:
@@ -217,7 +218,9 @@ async def test_header_fields_and_one_statement_per_page(
             assert r.status_code == 200
         finally:
             event.remove(eng, "before_cursor_execute", on)
-        return n
+        mine = {c for c, st in seen if "FROM infra_winrm_hosts h" in st}
+        assert len(mine) == 1, "the page statement runs once, on the request's connection"
+        return sum(1 for c, _ in seen if c in mine)
 
     one = await count(1)
     for i in range(4):
