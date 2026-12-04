@@ -95,8 +95,11 @@ def _load_ca_dir(ctx: ssl.SSLContext, directory: str) -> None:
 
 @functools.cache
 def client_ssl_context() -> ssl.SSLContext:
-    """Verifying TLS client context (hostname check + chain validation)."""
+    """Verifying TLS client context (hostname check + chain validation, TLS 1.2 or newer)."""
     ctx = _base_context()
+    # The floor is already the default of PROTOCOL_TLS_CLIENT; stated explicitly so no caller of
+    # this shared context can end up below it.
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     _load_certifi(ctx)
     for path in extra_ca_files():
         try:
