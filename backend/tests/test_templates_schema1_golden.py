@@ -143,7 +143,10 @@ def snapshot() -> dict[str, Any]:
         user_root = Path(tmp) / "templates"
         # schema-1 only: the schema-2 folders stay out
         # [infra-S3] S3-11 generic/http_paths.yaml is schema 2 too
-        schema2_dirs = shutil.ignore_patterns("vmware", "netapp", "microsoft", "http_paths.yaml")
+        # [infra-S6] S6-04 generic/exchange_endpoints.yaml likewise
+        schema2_dirs = shutil.ignore_patterns(
+            "vmware", "netapp", "microsoft", "http_paths.yaml", "exchange_endpoints.yaml"
+        )
         shutil.copytree(LIB, user_root, ignore=schema2_dirs)
         reg = registry.build(LIB, user_root)
     user = {
@@ -207,6 +210,9 @@ def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
         "microsoft/windows_failover_cluster.yaml",  # [infra-S4] S4-03
         "microsoft/mssql_instance.yaml",  # [infra-S5] S5-05
         "microsoft/mssql_ag.yaml",
+        "microsoft/exchange_server.yaml",  # [infra-S6] S6-04
+        "microsoft/exchange_org.yaml",
+        "generic/exchange_endpoints.yaml",
     }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])

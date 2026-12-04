@@ -1,0 +1,177 @@
+# [infra-S6] S6-04 the network side of one Exchange server (architecture § IT.11.3 / IT.11.8): the
+# companion of `exchange_server`, bound on the same device. Probes reach the device's own host only
+# and never carry a credential. SMTP is never used to send mail (NL-4): banner, EHLO, STARTTLS and
+# QUIT only. Certificates on 25 / 587 (after STARTTLS) and 443: days left with owner item 25's
+# settings-bound bounds (a binding param > 0 overrides); a chain or name failure is shown, not
+# failed. OWA / EWS / autodiscover: an unauthenticated GET where 200 / 302 / 401 count as alive
+# (redirects never followed).
+schema: 2
+id: exchange_endpoints
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the SMTP sink and the HTTP target simulators only; not yet a real Exchange server"
+name: {en: "Exchange endpoints", he: "נקודות קצה של Exchange"}
+description:
+  en: "Exchange Server from the network: SMTP on 25 and 587 (no mail sent), certificates on 25, 587 and 443 with days left, and OWA, EWS and autodiscover reachability"
+  he: "‏Exchange Server מהרשת: SMTP ב-25 וב-587 (בלי לשלוח דואר), תעודות ב-25, ב-587 וב-443 עם ימים עד פקיעה, וזמינות OWA,‏ EWS ו-autodiscover"
+priority: 0
+match: []
+requires: {source: http, feature: infra_applications}
+applies_to: {infra_kind: [server]}
+priority_class: availability
+params:
+  - key: cert_warning_days
+    type: integer
+    default: 0
+    min: 0
+    max: 3650
+    unit: d
+    label: {en: "Certificate warning (days left)", he: "אזהרת תעודה (ימים שנותרו)"}
+    help: {en: "0 = the setting infra_exchange_cert_warning_days", he: "0 = ההגדרה infra_exchange_cert_warning_days"}
+  - key: cert_down_days
+    type: integer
+    default: 0
+    min: 0
+    max: 3650
+    unit: d
+    label: {en: "Certificate down (days left)", he: "תעודה לתקלה (ימים שנותרו)"}
+    help: {en: "0 = the setting infra_exchange_cert_down_days", he: "0 = ההגדרה infra_exchange_cert_down_days"}
+queries:
+  - id: smtp_25
+    name: {en: "SMTP 25", he: "SMTP 25"}
+    interval_s: 300
+    timeout_s: 30
+    kind: probe
+    mode: smtp
+    port: 25
+    starttls: true
+  - id: smtp_587
+    name: {en: "SMTP submission 587", he: "SMTP הגשה 587"}
+    interval_s: 300
+    timeout_s: 30
+    kind: probe
+    mode: smtp
+    port: 587
+    starttls: true
+  - id: tls_443
+    name: {en: "HTTPS certificate", he: "תעודת HTTPS"}
+    interval_s: 3600
+    timeout_s: 30
+    kind: probe
+    mode: tls_cert
+    port: 443
+  - id: owa
+    name: {en: "OWA", he: "OWA"}
+    interval_s: 120
+    timeout_s: 20
+    kind: http_get
+    path: /owa/
+    http_auth: false
+    expect_status: [200, 302, 401]
+    extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
+  - id: ews
+    name: {en: "EWS", he: "EWS"}
+    interval_s: 120
+    timeout_s: 20
+    kind: http_get
+    path: /EWS/Exchange.asmx
+    http_auth: false
+    expect_status: [200, 302, 401]
+    extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
+  - id: autodiscover
+    name: {en: "Autodiscover", he: "Autodiscover"}
+    interval_s: 300
+    timeout_s: 20
+    kind: http_get
+    path: /autodiscover/autodiscover.xml
+    http_auth: false
+    expect_status: [200, 302, 401]
+    extract: [{field: answered, contains: ""}]  # any body: the answer itself counts
+sensors:
+  - id: smtp_25
+    name: {en: "SMTP 25", he: "SMTP 25"}
+    query: smtp_25
+    availability: true
+    channels:
+      - key: banner_ok
+        name: {en: "Banner", he: "באנר"}
+        compute: {op: first, field: banner_ok}
+        down_min: 1
+        primary: true
+      - key: banner_ms
+        name: {en: "Banner time", he: "זמן באנר"}
+        unit: ms
+        compute: {op: first, field: banner_ms}
+      - key: starttls_offered
+        name: {en: "STARTTLS offered", he: "STARTTLS מוצע"}
+        compute: {op: first, field: starttls_offered}
+      - key: days_left
+        name: {en: "Certificate days left", he: "ימים עד פקיעת התעודה"}
+        unit: d
+        compute: {op: first, field: days_left}
+        warning_min: {setting: infra_exchange_cert_warning_days, param: cert_warning_days}
+        down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}
+  - id: smtp_587
+    name: {en: "SMTP submission 587", he: "SMTP הגשה 587"}
+    query: smtp_587
+    channels:
+      - key: banner_ok
+        name: {en: "Banner", he: "באנר"}
+        compute: {op: first, field: banner_ok}
+        down_min: 1
+        primary: true
+      - key: banner_ms
+        name: {en: "Banner time", he: "זמן באנר"}
+        unit: ms
+        compute: {op: first, field: banner_ms}
+      - key: days_left
+        name: {en: "Certificate days left", he: "ימים עד פקיעת התעודה"}
+        unit: d
+        compute: {op: first, field: days_left}
+        warning_min: {setting: infra_exchange_cert_warning_days, param: cert_warning_days}
+        down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}
+  - id: certificate_443
+    name: {en: "HTTPS certificate", he: "תעודת HTTPS"}
+    query: tls_443
+    channels:
+      - key: days_left
+        name: {en: "Days left", he: "ימים שנותרו"}
+        unit: d
+        compute: {op: first, field: days_left}
+        warning_min: {setting: infra_exchange_cert_warning_days, param: cert_warning_days}
+        down_min: {setting: infra_exchange_cert_down_days, param: cert_down_days}
+        primary: true
+      - key: chain_ok
+        name: {en: "Chain trusted", he: "שרשרת מהימנה"}
+        compute: {op: first, field: chain_ok}
+      - key: name_ok
+        name: {en: "Name matches", he: "השם תואם"}
+        compute: {op: first, field: name_ok}
+  - id: owa
+    name: {en: "OWA", he: "OWA"}
+    query: owa
+    channels:
+      - key: ok
+        name: {en: "Answered", he: "ענה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+  - id: ews
+    name: {en: "EWS", he: "EWS"}
+    query: ews
+    channels:
+      - key: ok
+        name: {en: "Answered", he: "ענה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true
+  - id: autodiscover
+    name: {en: "Autodiscover", he: "Autodiscover"}
+    query: autodiscover
+    channels:
+      - key: ok
+        name: {en: "Answered", he: "ענה"}
+        compute: {op: count}
+        down_min: 1
+        primary: true

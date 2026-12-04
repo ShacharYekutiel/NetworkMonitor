@@ -91,6 +91,12 @@ def test_which_shipped_sensors_change() -> None:
         if writer.aggregates_only(s["channels"])
     )
     assert changed == [
+        # S6: an endpoint / organisation that answers no row is down; 0 Exchange events is data
+        "exchange_endpoints.autodiscover",
+        "exchange_endpoints.ews",
+        "exchange_endpoints.owa",
+        "exchange_org.organisation",
+        "exchange_server.events",
         "mssql_instance.instance",  # S5: an instance that answers no `about` row is down
         "netapp_ontap.ems",  # S2: the EMS error count, the same defect (0 events is data)
         "windows_app_generic.eventlog",

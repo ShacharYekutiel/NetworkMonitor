@@ -22,6 +22,9 @@ from tests.schema2_cases import BASE, DROP, error_of, load, mut
 FIXTURES = Path(__file__).parent / "fixtures" / "templates_infra"
 # [infra-S1] S1-06 / [infra-S2] S2-08, in registry order
 SHIPPED_SCHEMA2 = (
+    "exchange_endpoints",  # [infra-S6] S6-04
+    "exchange_org",
+    "exchange_server",
     "http_paths",  # [infra-S3] S3-11
     "mssql_ag",  # [infra-S5] S5-05 (a non-collecting marker)
     "mssql_instance",  # [infra-S5] S5-05

@@ -1068,6 +1068,16 @@ def node_cursor_id(query_id: str, node_device_id: int) -> str:
     return out
 
 
+def derived_row_fields(template_id: str, file_source: str) -> dict[str, tuple[str, ...]]:
+    """[infra-S6] IT.11.8 the row fields code adds to a template's query rows before the writer
+    (`netmon.infra.exchange.join.DERIVED`, by query id): only the shipped `exchange_org`."""
+    if template_id != "exchange_org" or file_source != "shipped":
+        return {}
+    from netmon.infra.exchange import join as exchange_join
+
+    return dict(exchange_join.DERIVED)
+
+
 MGMT_CMDLET_KIND = "mgmt_cmdlet"  # [infra-S6] IT.11.11
 OPT_IN_VALUES = ("mgmt_cmdlets",)
 OPT_IN_NEEDED = "mgmt_cmdlet queries need requires_opt_in: mgmt_cmdlets"
@@ -1115,9 +1125,11 @@ def _queries(
     params: Mapping[str, dict[str, Any]],
     cluster: bool = False,
     org: bool = False,
+    derived: Mapping[str, tuple[str, ...]] | None = None,
 ) -> list[dict[str, Any]]:
     """`cluster`: an `applies_to: [service]` + `winrm` template, where `each_node` may stand;
-    `org`: a `requires.source: ldap` template, where `for_each_member` may stand."""
+    `org`: a `requires.source: ldap` template, where `for_each_member` may stand; `derived`:
+    query id → the row fields code adds (`derived_row_fields`)."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, q in enumerate(_items(v, "queries", "queries", MAX_QUERIES, lo=1)):
@@ -1187,6 +1199,9 @@ def _queries(
                 if item["row_fields"] is not None:  # rows gain `node`
                     item["row_fields"] = list(dict.fromkeys((*item["row_fields"], EACH_NODE_FIELD)))
         _cmdlet_keys(d, item, path, org)  # [infra-S6] IT.11.11
+        extra = (derived or {}).get(qid)
+        if extra and item["row_fields"] is not None:  # [infra-S6] the organisation join
+            item["row_fields"] = list(dict.fromkeys((*item["row_fields"], *extra)))
         if d.get("events") is not None:  # [infra-S2] present only when declared
             item["events"] = _events(
                 d["events"],
@@ -2628,7 +2643,8 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     collects = lib._bool(data.get("collects", True), "collects")
     if collects:
         org = out["requires"]["source"] == "ldap"  # [infra-S6] where for_each_member may stand
-        queries = _queries(data["queries"], ctx, by_param, cluster, org)
+        derived = derived_row_fields(tid, ctx.file_source)  # [infra-S6] IT.11.8
+        queries = _queries(data["queries"], ctx, by_param, cluster, org, derived)
     else:
         for k in ("queries", "sensors", "instance_sets", "rollups", "views", "version_probe"):
             if data.get(k):
