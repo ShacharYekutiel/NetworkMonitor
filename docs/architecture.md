@@ -7206,7 +7206,11 @@ No new library. Import rule unchanged (httpx only in `infra/kinds/*` and `infra/
 - **NL-V 5 at save, both directions:** binding / params change of a template with a vhost check on a device whose
   effective `http_api` credential would authenticate (`auth` basic / bearer, or a user name / password / token) →
   `422` at `["body","template_id"]`; saving such a credential (device, group, a chosen profile, a profile edit) that
-  reaches a device with a vhost binding → `422` at `["body","credentials"]`. Trust only (CA / pin) is allowed.
+  reaches a device with a vhost binding → `422` at `["body","credentials"]` (also a device moved into, or a group
+  moved below, a group whose credential would reach it: `group_id` / `parent_id`); the transaction is rolled back.
+  Trust only (CA / pin) is allowed. The save checks are the UX layer; **at send time** a credential that would apply
+  is never sent with a vhost (a client of its own, no auth) and the query message says `credential not sent: vhost
+  set` (never the credential).
 - **S7-D1 check (2026-12-04, verified; no new dependency):** httpx 0.29.0, httpcore 1.0.9, h11 0.16.0, Python
   3.14.6, OpenSSL 3.5.7 (`backend/tests/test_infra_http_sni.py`, a local TLS server recording the SNI and `Host`). The
   vhost goes as httpcore's `sni_hostname` request extension plus an explicit `Host: vhost[:port]` header, the URL host

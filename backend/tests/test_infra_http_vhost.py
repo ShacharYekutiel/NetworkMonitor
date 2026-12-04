@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import ssl
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -29,6 +30,7 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
 
 from netmon.infra.collector.interface import DeviceRef, ExecCtx, ResolvedQuery
 from netmon.infra.kinds import http_get
@@ -232,11 +234,13 @@ def _template() -> dict[str, Any]:
                 {"key": "host", "type": "string", "label": en_he, "max_len": 253},
                 {"key": "codes", "type": "string_list", "label": en_he,
                  "default": ["200", "401"]},
+                {"key": "port", "type": "integer", "label": en_he, "min": 1, "max": 65535},
             ],
         }],
         "queries": [{
             "id": "web", "interval_s": 60, "for_each": "apps", "kind": "http_get",
             "path": "/", "vhost": {"item": "host"}, "expect_status": {"item": "codes"},
+            "port": {"item": "port"},
             "extract": [{"field": "score", "header": "X-SharePointHealthScore"}],
         }],
         "sensors": [{
@@ -425,6 +429,8 @@ async def test_nlv5_no_credential_ever_sent(
     r = await _run({"ca_pem": pki.ca_pem, **secret}, tls_server.port, _fields())
     assert r.status == "ok" and r.rows[0]["alive"] == 1
     assert tls_server.authorization == []
+    assert r.message == http_get.CREDENTIAL_NOT_SENT  # said, never the credential itself
+    assert "MARKER" not in repr(r)
     tls_server.status = 401  # a 401 is an answer (alive by the list), not an auth failure
     r = await _run({"ca_pem": pki.ca_pem, **secret}, tls_server.port, _fields())
     assert r.status == "ok" and r.rows[0]["status_code"] == 401 and tls_server.authorization == []
@@ -578,10 +584,27 @@ async def test_no_connection_reuse_across_vhosts(
 async def test_nlv5_credential_side_refused_at_save(
     rt: Any, admin: httpx.AsyncClient, vh_templates: None
 ) -> None:
-    """NL-V 5, the other direction: once a device has a vhost binding, saving an http_api
-    credential that would authenticate and reaches it — the device's own, its group's (inherited),
-    a profile chosen for it, or an edit of that profile — is a 422, nothing stored."""
+    """NL-V 5, the other direction: once a device has a vhost binding, a save that would make an
+    http_api credential that authenticates reach it — the device's own, its group's (inherited),
+    a profile chosen for it, an edit of that profile, moving the device into a group with one,
+    moving such a group above it — is a 422, and the request's transaction is rolled back (the
+    stored credentials, profiles, assignments and the device / group rows are byte-for-byte as
+    before)."""
     from tests.conftest import make_device
+
+    async def stored() -> list[Any]:
+        out = []
+        async with rt.sessionmaker() as session:
+            for sql in (
+                "SELECT id, kind, device_id, group_id, data FROM node_credentials ORDER BY id",
+                "SELECT id, kind, name, data FROM connection_profiles ORDER BY id",
+                "SELECT kind, profile_id, device_id, group_id FROM connection_profile_assignments "
+                "ORDER BY kind, profile_id, device_id, group_id",
+                "SELECT id, group_id FROM devices ORDER BY id",
+                "SELECT id, parent_id FROM groups ORDER BY id",
+            ):
+                out.append([tuple(r) for r in (await session.execute(text(sql))).all()])
+        return out
 
     rt.features.values["infra_applications"] = True
     try:
@@ -594,20 +617,20 @@ async def test_nlv5_credential_side_refused_at_save(
         r = await admin.post(f"/api/devices/{dev['id']}/bindings", json=body)
         assert r.status_code == 201, r.text
 
-        def refused(r: httpx.Response) -> None:
+        async def refused(call: Any, loc: str = "credentials") -> None:
+            before = await stored()
+            r = await call
             assert r.status_code == 422, r.text
             d = r.json()["error"]["details"][0]
-            assert d["loc"] == ["body", "credentials"] and "farm-vh2" in d["msg"]
+            assert d["loc"] == ["body", loc] and "farm-vh2" in d["msg"]
             assert "pw-MARKER" not in r.text and "tok-MARKER" not in r.text
+            assert await stored() == before  # rolled back after the flush
 
         basic = {"credentials": {"auth": "basic", "username": "mon", "password": "pw-MARKER"}}
-        refused(await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api", json=basic))
         bearer = {"credentials": {"auth": "bearer", "token": "tok-MARKER"}}
-        refused(await admin.put(f"/api/groups/{gid}/node-credentials/http_api", json=bearer))
-        # nothing was stored
-        r = await admin.get(f"/api/devices/{dev['id']}/node-credentials")
-        state = next(i for i in r.json()["items"] if i["kind"] == "http_api")
-        assert state.get("mode") in (None, "none", "inherit"), state
+        dev_url = f"/api/devices/{dev['id']}/node-credentials/http_api"
+        await refused(admin.put(dev_url, json=basic))
+        await refused(admin.put(f"/api/groups/{gid}/node-credentials/http_api", json=bearer))
         # trust only on the group is fine
         trust = {"credentials": {"auth": "none"}}
         r = await admin.put(f"/api/groups/{gid}/node-credentials/http_api", json=trust)
@@ -618,22 +641,114 @@ async def test_nlv5_credential_side_refused_at_save(
                                              "password": "pw-MARKER"}})  # fmt: skip
         assert r.status_code == 201, r.text
         auth_profile = int(r.json()["id"])
-        refused(await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api",
-                                json={"profile_id": auth_profile}))  # fmt: skip
+        await refused(admin.put(dev_url, json={"profile_id": auth_profile}))
         # a trust-only profile chosen, then edited to authenticate: the edit is refused
         r = await admin.post("/api/connection-profiles", json={"kind": "http_api", "name": "Trust",
                              "credentials": {"auth": "none"}})  # fmt: skip
         assert r.status_code == 201, r.text
         trust_profile = int(r.json()["id"])
-        r = await admin.put(f"/api/devices/{dev['id']}/node-credentials/http_api",
-                            json={"profile_id": trust_profile})  # fmt: skip
+        r = await admin.put(dev_url, json={"profile_id": trust_profile})
         assert r.status_code == 200, r.text
-        refused(await admin.patch(f"/api/connection-profiles/{trust_profile}",
-                                  json={"credentials": {"auth": "bearer",
-                                                        "token": "tok-MARKER"}}))  # fmt: skip
+        await refused(
+            admin.patch(
+                f"/api/connection-profiles/{trust_profile}",
+                json={"credentials": {"auth": "bearer", "token": "tok-MARKER"}},
+            )
+        )
+        # back to inheriting from the group; another group with the authenticating profile
+        r = await admin.put(dev_url, json={"credentials": None})  # inherit
+        assert r.status_code == 200, r.text
+        r = await admin.post("/api/groups", json={"name": "Auth group"})
+        assert r.status_code == 201, r.text
+        auth_gid = int(r.json()["id"])
+        r = await admin.put(f"/api/groups/{auth_gid}/node-credentials/http_api",
+                            json={"profile_id": auth_profile})  # fmt: skip
+        assert r.status_code == 200, r.text  # no vhost device below it yet
+        # moving the device below that group: refused at group_id
+        await refused(admin.patch(f"/api/devices/{dev['id']}", json={"group_id": auth_gid}),
+                      "group_id")  # fmt: skip
+        # moving the farm's group below that group: refused at parent_id, only when the farm
+        # inherits (the farm group's own trust-only credential would win: clear it first)
+        r = await admin.put(f"/api/groups/{gid}/node-credentials/http_api",
+                            json={"credentials": None})  # fmt: skip
+        assert r.status_code == 200, r.text
+        await refused(admin.patch(f"/api/groups/{gid}", json={"parent_id": auth_gid}),
+                      "parent_id")  # fmt: skip
         # a device without a vhost binding keeps its credential as before
         other = await make_device(admin, name="plain-api", host="127.0.0.2")
         r = await admin.put(f"/api/devices/{other['id']}/node-credentials/http_api", json=basic)
         assert r.status_code == 200, r.text
     finally:
         rt.features.values.pop("infra_applications", None)
+
+
+@requires_db
+async def test_nlv5_send_time_no_credential_from_an_inherited_profile(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    vh_templates: None,
+    pki: Pki,
+    tls_server: Rec,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The send-time guarantee (the save checks are the UX layer): a device with a vhost binding
+    whose GROUP has an http_api profile that would authenticate (set up past the save checks, as
+    an older state could be). A real collection cycle (the InfraCollector runtime resolves and
+    opens the group's credential for the device's http job) sends the GET with no Authorization
+    header, and the query says "credential not sent: vhost set" — never the credential."""
+    from netmon.infra.collector.runtime import InfraCollector
+    from tests.conftest import make_device
+
+    egress.override_loopback(True)
+    rt.features.values["infra_applications"] = True
+    now = [1000.0]
+    c = InfraCollector(rt, clock=lambda: now[0])
+    c.running = True
+    old = rt.infra_collector
+    try:
+        r = await admin.post("/api/groups", json={"name": "Inheriting farm group"})
+        gid = int(r.json()["id"])
+        dev = await make_device(admin, name="farm-vh3", host="127.0.0.1", infra_kind="service",
+                                group_id=gid)  # fmt: skip
+        body = {
+            "template_id": "t_vh",
+            "params": {"apps": [{"id": "a", "host": VHOST, "port": tls_server.port}]},
+        }
+        r = await admin.post(f"/api/devices/{dev['id']}/bindings", json=body)
+        assert r.status_code == 201, r.text
+        bid = int(r.json()["id"])
+        # past the save checks: the group's profile authenticates (and trusts the test CA)
+        monkeypatch.setattr(http_get, "vhost_credential_conflict", _none)
+        r = await admin.post("/api/connection-profiles", json={
+            "kind": "http_api", "name": "Inherited API",
+            "credentials": {"auth": "basic", "username": "mon", "password": "pw-MARKER",
+                            "ca_pem": pki.ca_pem}})  # fmt: skip
+        assert r.status_code == 201, r.text
+        r = await admin.put(f"/api/groups/{gid}/node-credentials/http_api",
+                            json={"profile_id": int(r.json()["id"])})  # fmt: skip
+        assert r.status_code == 200, r.text
+        await c.load_settings()
+        c.writer.start()
+        rt.infra_collector = c
+        await c.reload()  # the unit's first time is spread over its interval (IT-X27)
+        now[0] += 4000
+        await c.reload()
+        assert await c.run_due() == 1
+        await c.writer.flush()
+        await rt.drain()
+        assert tls_server.hosts == [f"{VHOST}:{tls_server.port}"]  # the GET was sent
+        assert tls_server.authorization == []  # without the inherited credential
+        st = c.query_status(bid)
+        entry = st.get("web__a") or {}
+        text_ = json.dumps(st, default=str)
+        assert http_get.CREDENTIAL_NOT_SENT in text_, st
+        assert "pw-MARKER" not in text_ and entry
+    finally:
+        rt.infra_collector = old
+        await c.end()
+        rt.features.values.pop("infra_applications", None)
+        egress.override_loopback(None)
+
+
+async def _none(_session: Any) -> None:
+    return None

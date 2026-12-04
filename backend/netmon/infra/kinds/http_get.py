@@ -76,6 +76,9 @@ MAX_VHOST = 253
 MAX_HEADER_CELL = 256  # [infra-S7] a response header value kept in a row
 VHOST_MESSAGE = "vhost must be a host name"
 VHOST_AUTH_MESSAGE = "http_auth cannot be true with vhost"
+# [infra-S7] NL-V 5 at send time: a credential that would apply is never sent with a vhost, and
+# the query says so (never the credential itself)
+CREDENTIAL_NOT_SENT = "credential not sent: vhost set"
 TLS_ERRORS = ("chain", "name", "expired", "pin")
 # [infra-S7] the row fields an `http_get` with a vhost adds (the answer is a row, not a failure)
 VHOST_ROW_FIELDS = ("alive", "status_code", "ms", "tls_ok", "tls_error")
@@ -729,8 +732,9 @@ async def _execute_vhost(
         row.update(alive=0, status_code=None, ms=int((time.perf_counter() - t0) * 1000),
                    tls_ok=0, tls_error=kind)  # fmt: skip
         return _result(
-            q, started, "ok", rows=[row], message=f"TLS certificate check failed: {kind}"
-        )
+            q, started, "ok", rows=[row],
+            message=_with_note(session, f"TLS certificate check failed: {kind}"),
+        )  # fmt: skip
     except EgressBlocked as exc:
         return _result(q, started, "error", message=str(exc))
     except httpx.TimeoutException:
@@ -756,7 +760,16 @@ async def _execute_vhost(
         note = f"HTTP {ans.status}: redirect not followed"
     elif not alive:
         note = f"HTTP {ans.status}"
+    note = _with_note(session, note)
     return _result(q, started, "ok", rows=[row], **({"message": note} if note else {}))
+
+
+def _with_note(session: HttpSession, message: str | None) -> str | None:
+    """A query message with [infra-S7] `credential not sent: vhost set` when the session holds
+    a credential that would authenticate (its secret is never read here, nor shown)."""
+    if not session.authenticated:
+        return message
+    return f"{message}; {CREDENTIAL_NOT_SENT}" if message else CREDENTIAL_NOT_SENT
 
 
 # ------------------------------------------------------------------ [infra-S7] NL-V 5 at save
