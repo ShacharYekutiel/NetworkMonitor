@@ -132,6 +132,18 @@ class WidgetCtx:
             if not self.principal.sees_device(self.inv, did, self.allowed_groups):
                 raise WidgetProblem(not_found())
             return "device", did
+        if "device_of" in scope:  # [infra-S3] S3-12: the device of a binding variable's binding
+            var = self.variables.get(scope["device_of"])
+            if var is None or var["id"] is None:
+                raise WidgetProblem(misconfigured("variable_unset", scope["device_of"]))
+            if var["type"] != "binding":
+                raise WidgetProblem(misconfigured("variable_type_mismatch", scope["device_of"]))
+            if not var["exists"]:
+                raise WidgetProblem(not_found())
+            b = self.infra.bindings.get(var["id"]) if self.infra is not None else None
+            if b is None or not self.principal.sees_device(self.inv, b[0], self.allowed_groups):
+                raise WidgetProblem(not_found())
+            return "device", int(b[0])
         if "binding_id" in scope:  # [infra-F0] F0-06: visible when its device is
             from netmon.infra.views.widgets import binding_visible
 
@@ -366,8 +378,9 @@ def _has_key(obj: Any, key: str) -> bool:
 
 def not_supported_yet(w: dict[str, Any]) -> str | None:
     """[infra-S3] Interim guard until S3-14 evaluates them: a `template_sensor` list widget
-    (every copy of a `for_each` sensor), the `aggregate` / `copy_order` options and a
-    `device_of` scope answer `unavailable` / `not_supported_yet` (never an error widget).
+    (every copy of a `for_each` sensor), the `aggregate` / `copy_order` options answer
+    `unavailable` / `not_supported_yet` (never an error widget; `device_of` evaluated since
+    S3-12).
     Returns what is not supported, or None."""
     bind = w.get("bind") or {}
     opts = w.get("options") or {}
@@ -375,8 +388,6 @@ def not_supported_yet(w: dict[str, Any]) -> str | None:
         return "template_sensor_list"
     if isinstance(opts, dict) and ("aggregate" in opts or "copy_order" in opts):
         return "aggregate" if "aggregate" in opts else "copy_order"
-    if _has_key(bind, "device_of"):
-        return "device_of"
     return None
 
 

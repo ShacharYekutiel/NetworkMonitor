@@ -423,6 +423,11 @@ def template_sensor_ids(ctx: WidgetCtx, bind: Mapping[str, Any]) -> tuple[list[i
         if b is None or b[1] != bind["template"]:
             raise WidgetProblem(not_found())
     bids = set(target_bindings(ctx, bind["template"], scope))
+    if not bids and "device_of" in (bind.get("scope") or {}):
+        # [infra-S3] S3-12: a companion template not bound on that device (no new widget state)
+        from netmon.dashboards.data.engine import result
+
+        raise WidgetProblem(result("unavailable", reason="not_bound", detail=bind["template"]))
     idx = ctx.infra
     assert idx is not None
     found = [

@@ -23,9 +23,9 @@ def test_guard_cases() -> None:
     assert engine.not_supported_yet(_w("value", TS, {"aggregate": "sum"})) == "aggregate"
     assert engine.not_supported_yet(_w("chart", TS, {"copy_order": "status"})) == "copy_order"
     dev_of = {"template_sensor": {**TS["template_sensor"], "scope": {"device_of": "app"}}}
-    assert engine.not_supported_yet(_w("value", dev_of)) == "device_of"
+    assert engine.not_supported_yet(_w("value", dev_of)) is None  # evaluated since S3-12
     sel = {"selector": {"scope": {"device_of": "app"}, "types": ["ping"]}}
-    assert engine.not_supported_yet(_w("status_list", sel)) == "device_of"
+    assert engine.not_supported_yet(_w("status_list", sel)) is None
     # unchanged: a plain value / chart over template_sensor, ordinary selectors
     assert engine.not_supported_yet(_w("value", TS)) is None
     assert engine.not_supported_yet(_w("chart", TS, {"top": 5})) is None
