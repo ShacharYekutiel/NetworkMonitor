@@ -8374,6 +8374,10 @@ has one (else NULL).
 | `services` | `Name` | `DisplayName` | `start_mode`, `delayed`, `state`, `pid` (`track: event` on `state`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
 | `nics` | adapter `Name` | adapter `Name` | `speed`, `bandwidth`, `errors_in`, `errors_out` | throughput / errors for enabled adapters |
 
+**AD import binds without a dry run** (c940da6): templates chosen in the import are bound to the created / linked
+devices with their default params and no per-device dry run (the S1 host-import rule; up to 100 servers per
+transaction). `detected_version` stays NULL until each binding's first collection, which detects it as usual.
+
 ## [infra-S3] Settings keys
 
 | Key | Default (range) | Where | Reason / meaning |
@@ -8387,7 +8391,7 @@ has one (else NULL).
 | `infra_winrm_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the Windows account's rights are re-checked per server |
 | `infra_eventlog_lookback_s` | 900 (60–86 400) | Limits | how far back an event-log query reads at its first collection or after the log was cleared |
 | `infra_ad_import_page_size` | 500 (50–5000) | Limits | LDAP page size of the AD computer import; AD's own MaxPageSize is 1000 by default |
-| `infra_ad_import_max` | 5000 (100–1 000 000) | Limits | computer objects shown in one import preview; a larger result asks the user to narrow the OU or filter (said, never cut silently) |
+| `infra_ad_import_max` | 5000 (1–1 000 000; minimum 1 as built in c940da6) | Limits | computer objects shown in one import preview; a larger result asks the user to narrow the OU or filter (said, never cut silently) |
 
 `infra_collect_threads_winrm` is automatic (`settings_automatic` gains it).
 
