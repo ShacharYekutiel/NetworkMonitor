@@ -421,7 +421,9 @@ async def test_events_debounced_and_collapsed(rt: Runtime, virt: httpx.AsyncClie
 async def test_frames_debounced_per_binding(
     rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(iw, "FRAME_DEBOUNCE_S", 0.3)
+    # a window wide enough that the three feeds fall inside it on a slow CI runner (0.3 s let a
+    # slow feed start a second window: one frame too many)
+    monkeypatch.setattr(iw, "FRAME_DEBOUNCE_S", 2.0)
     lab = await _lab(rt, virt)
     q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     rt.hub.listeners.append(q)
@@ -429,7 +431,7 @@ async def test_frames_debounced_per_binding(
         await feed(rt, lab["vc"], full(CLUSTER, host("host-1"), vm("vm-1")), T0)
         await feed(rt, lab["vc"], InventoryDelta(full=False, added=[vm("vm-2")]), T0)
         await feed(rt, lab["vc"], InventoryDelta(full=False, removed=["vm-1"]), T0)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(2.5)
         frames = []
         while not q.empty():
             m = q.get_nowait()
