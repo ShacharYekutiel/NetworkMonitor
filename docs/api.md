@@ -6632,7 +6632,10 @@ type ScriptRunnerState = {
   identity: { name: string } | null;        // the runner's account name only (no uid / sid in the API)
   checks: { separate_identity: boolean; data_dir_unreadable: boolean; scripts_dir_not_writable_by_runner: boolean;
             scripts_dir_not_writable_by_app: boolean; scripts_dir_present: boolean; runner_env_clean: boolean;
-            peer_ok: boolean } | null;
+            sealed_copy_available: boolean; peer_ok: boolean } | null;
+  modes: { exec: "sealed_copy" | "open_fd"; kill: "cgroup" | "subreaper" | "job_object";
+           processes: "cgroup" | "rlimit" | "job_object"; memory: "cgroup" | "rlimit_data" | "job_object" } | null;
+                                            // shown on the runner card, never silent (S8-D1)
   failed_check: string | null;              // the first failing check (NL-5)
   scripts_dir: string | null;               // display only; read from the runner, never settable
   checked_at: string | null;
@@ -6657,7 +6660,8 @@ type ScriptLastRun = {
   killed_reason: "timeout" | "cpu" | "memory" | "processes" | null; duration_ms: number | null;
   format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
   long_text: string | null;                 // masked; admin only (owner item 49); never stderr
-  stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number };
+  stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number;
+  survivors: number };                      // processes left after the kill sweep's deadline (note on the sensor)
 type ScriptThresholds = { warning_min: number | null; warning_max: number | null;
   down_min: number | null; down_max: number | null };          // the sensor_channels columns (S8-01 Q1)
 type ScriptTestResult = ScriptLastRun & { channels: { key: string; label: string; value: number | null; unit: string;

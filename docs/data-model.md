@@ -8960,7 +8960,7 @@ fields or channels. Created, changed and tested only through `/api/custom-script
 - `interval_s` (sensor column) ≥ `custom_scripts_min_interval_s` at save (`422 interval_below_floor`).
 
 **`sensors.state.custom_script`** (last run only, owner item 49; written by the runtime):
-`{"at", "sha256", "exit_code", "signal", "timed_out", "killed_reason", "duration_ms", "format_used": "nagios" |
+`{"at", "sha256", "exit_code", "signal", "timed_out", "killed_reason", "survivors", "duration_ms", "format_used": "nagios" |
 "json" | null, "message", "long_text" (masked, ≤ stdout cap, admin-only in the API), "stdout_truncated",
 "perf_skipped": n, "channels_over_cap": n, "skipped_runs": n, "effective_interval_s", "effective_timeout_s",
 "labels": {key: label} (stable key assignment, architecture § IT.13.7; ≤ `custom_scripts_max_channels` entries, an
@@ -9015,9 +9015,9 @@ system events; not an alert source by itself (the script sensors' own `unknown` 
   `reactivated`, round-trip test; architecture § IT.13).
 - Settings: the table of architecture § IT.13.11 (normative there): Limits `custom_scripts_timeout_s`,
   `_timeout_max_s`, `_concurrency`, `_min_interval_s`, `_stdout_max_bytes`, `_stderr_max_bytes`, `_cpu_seconds`,
-  `_memory_mb`, `_max_processes`, `_max_args`, `_max_channels`, `_scan_interval_s`, `_max_files`, `_max_depth`,
+  `_memory_mb`, `_max_processes`, `_kill_grace_s`, `_kill_deadline_s`, `_max_args`, `_max_channels`, `_scan_interval_s`, `_max_files`, `_max_depth`,
   `_max_file_mb`, `_content_view_max_bytes`, `_failure_status` (`unknown` | `down`), `_badge_in_notifications`;
-  Protections `custom_scripts_check_host_egress` (true), `_require_admin_owned` (true), `_follow_symlinks` (false),
+  Protections `custom_scripts_check_host_egress` (true), `_require_sealed_copy` (true), `_require_admin_owned` (true), `_follow_symlinks` (false),
   `_show_content` (false), `_two_admin_approval` (false), `_windows_powershell` (false). Every key carries its reason
   text in `SETTING_REASONS`; cross-key rule `timeout_s ≤ timeout_max_s`. Appended to `services/settings.py` /
   `schemas/infra_settings.py` **[needs NL approval: shared append-only list]**.

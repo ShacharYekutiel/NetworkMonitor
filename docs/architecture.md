@@ -7720,7 +7720,7 @@ named-pipe security), `json`, `struct`.
 |---|---|---|---|---|---|
 | Docker | service `script-runner`, same image, command `netmon script-runner` | `user: 10002:10002` (app: 10001); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
 | native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
-| native Windows | service `NetMonScriptRunner` (NSSM), `netmon.exe script-runner` | virtual account `NT SERVICE\NetMonScriptRunner` (S8-D1 (5); fallback `sc.exe config obj=`); no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
+| native Windows | service `NetMonScriptRunner` (NSSM), `netmon.exe script-runner` | virtual account `NT SERVICE\NetMonScriptRunner`, set with `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (S8-D1 (5); NSSM stable may not support virtual accounts; fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, or CIM `Win32_Service.Change`), verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
 
 The app finds the runner at `NETMON_SCRIPT_RUNNER_SOCKET` (default per platform as above); an absent socket =
 runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remove the runner's service / units and
@@ -7740,14 +7740,20 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
     the SID in `NETMON_RUNNER_CLIENT_SID`;
   - app: the peer of the socket must **not** be the app's own UID / SID (`SO_PEERCRED` / `GetNamedPipeServerProcessId`)
     → else runner state `not_isolated: same_identity`.
+  - **Identity comes from the kernel, never from `hello`** (S8-D1 (2)): `SO_PEERCRED` works across UIDs and a client's
+    own user namespace cannot fake it; a server inside a user namespace sees an unmapped peer as **65534**. Both sides
+    compare the UID **as seen in their own namespace** and **fail closed on 65534** (and on 0): runner — `peer refused:
+    unmapped uid`; app — `not_isolated: peer_unmapped`. Test: a peer reported as 65534 is refused on both sides (NL-S,
+    the lead's condition 3).
 - Operations:
 
 | op | Request | Response |
 |---|---|---|
-| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present}: bool each, limits_supported: [..]}` — probes in IT.13.9 |
+| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
+exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "job_object", process_limit_mode: "cgroup" \| "rlimit" \| "job_object", memory_limit_mode: "cgroup" \| "rlimit_data" \| "job_object"}` — probes in IT.13.9 |
 | `list` | `{max_files, max_depth, max_file_bytes, follow_symlinks, require_admin_owned, windows_powershell}` | `{files: [{path, sha256 \| null, size, mtime, kind: "exec" \| "py" \| "ps1", state: "ok" \| "not_executable" \| "not_admin_owned" \| "writable_by_others" \| "symlink" \| "too_large" \| "unsupported_type", detail}], more: n}` — `path` is relative, `/`-separated, ≤ 512; hidden entries skipped; never content |
 | `read` | `{path, sha256, max_bytes}` — only sent while `custom_scripts_show_content` is ON (owner item 51) | `{text, truncated, binary: bool}` (binary → no text); never stored by the app |
-| `run` | `{path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes}, mask: [str]}` | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes", duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
+| `run` | `{path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes}, mask: [str]}` | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes", survivors: n, duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
 
 - `stdout` / `stderr` are decoded UTF-8 with replacement and **already masked** (IT.13.6). Concurrency is the app's
   semaphore (`custom_scripts_concurrency`, the app is the only client); `run.limits` carries it as `concurrency` and the
@@ -7792,13 +7798,30 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 
   A `changed` / `missing` file going back to the approved hash returns to `approved` by itself (same bytes, same
   approval), audited with actor `system`.
-- **Integrity at run time:** the runner opens the file (`O_RDONLY | O_NOFOLLOW` unless links are allowed; Windows
-  `FILE_SHARE_READ` only, so it cannot be written while open), hashes the open handle, compares with `run.sha256`, and
-  executes **that** file: POSIX `execve("/proc/self/fd/<n>")` with the descriptor kept open across `exec` (S8-D1 (1)
-  confirms shebang scripts; if a type cannot, the runner re-opens by path after hashing and the residual window is
-  documented — it needs write access to the directory, i.e. an OS administrator); Windows `CreateProcess` while the
-  hashing handle denies writers. Mismatch → `refused: script_changed`, nothing run; the app moves the file to
-  `changed` immediately (not at the next scan).
+- **Integrity at run time (S8-D1 (1), lead's condition 2):** re-opening the path after hashing is **never** used
+  (unsafe). Linux:
+  - **`sealed_copy` (default):** open the file (`O_RDONLY | O_NOFOLLOW` unless links are allowed), copy it (≤
+    `custom_scripts_max_file_mb`) into `memfd_create(name, MFD_ALLOW_SEALING | MFD_EXEC)` — **without `MFD_CLOEXEC`**,
+    because for a `#!` script the interpreter opens `/proc/self/fd/<n>` after `exec` — then `fcntl(fd, F_ADD_SEALS
+    (1033, not in Python's `fcntl`), F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)`, hash **the memfd**,
+    compare with `run.sha256`, and `execve("/proc/self/fd/<memfd>")` with the memfd inherited (`pass_fds`). No window:
+    what runs is exactly what was hashed. Blocked only by `vm.memfd_noexec = 2`; `hello` reads
+    `/proc/sys/vm/memfd_noexec` and does one sealed exec of a two-line `#!/bin/sh` test script → `sealed_copy_available`.
+  - **`open_fd` (fallback):** hash the opened descriptor and `execve("/proc/self/fd/<n>")` with it inherited (not
+    close-on-exec). An **in-place write to the same inode** after the hash still gets in. Used only when
+    `sealed_copy_available` is false **and** the protection `custom_scripts_require_sealed_copy` is OFF; with it ON
+    (default) the runner verdict is `not_isolated: sealed_copy_unavailable`. The runner card always shows the active
+    mode.
+  - **Effects for script authors (setup guide, S8-AR):** `argv[0]` / `$0` is `/proc/self/fd/<n>`, so a script that
+    finds sibling files through `$0` breaks; use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` (IT.13.5) instead. Only the
+    script file is hashed: **the interpreter binary named in `#!`, and any sibling file or module the script reads, are
+    not hashed** (they live in OS-administrator-owned locations).
+  - Tests: a `#!` script runs through the sealed copy; an in-place write after the hash does not change what runs
+    (sealed) and is documented as getting in (`open_fd`); a changed file → `refused: script_changed`.
+  - Windows: open with `FILE_SHARE_READ` only (no write / delete sharing), hash the handle, `CreateProcess` by path,
+    and **hold the handle through the whole run** so the file cannot be written meanwhile.
+  Mismatch → `refused: script_changed`, nothing run; the app moves the file to `changed` immediately (not at the next
+  scan).
 
 #### IT.13.5 Execution
 
@@ -7808,7 +7831,8 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 - **Environment — an allow-list, never the runner's own environment:** the child gets exactly `PATH` (fixed: `/usr/local/bin:/usr/bin:/bin`; Windows `%SystemRoot%\System32;
   %SystemRoot%;<runner python dir>`), `LANG=C.UTF-8`, `TZ=UTC`, Windows also `SystemRoot`, `TEMP` / `TMP` (= the run's
   directory), then the `NETMON_ARG_*`, `NETMON_SECRET_*`, `NETMON_PROFILE_*` variables of IT.13.6 and `NETMON_HOST`,
-  `NETMON_SENSOR_ID`, `NETMON_TIMEOUT_S`. Nothing else; a test asserts the child's environment equals the allow-list
+  `NETMON_SENSOR_ID`, `NETMON_TIMEOUT_S`, `NETMON_SCRIPT_PATH` (absolute path of the approved file) and
+  `NETMON_SCRIPT_DIR` (its directory) — `$0` is not the file's path (IT.13.4). Nothing else; a test asserts the child's environment equals the allow-list
   with a marker variable set in the runner's own environment.
 - **The runner's own environment carries no app secret:** its service / container definition sets only
   `NETMON_SCRIPTS_DIR`, `NETMON_SCRIPT_RUNNER_SOCKET`, `NETMON_RUNNER_CLIENT_UID` / `_SID`, `LANG`, `TZ`, `PATH`;
@@ -7818,14 +7842,35 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
   `%TEMP%` of the virtual account), mode 0700, removed after the run (also after a kill).
 - **stdin:** the JSON object of IT.13.6 when any value passes by stdin, else `/dev/null` / `NUL`; written then closed.
 - **Limits** (each a setting, IT.13.11):
-  - **Timeout kills the whole tree:** POSIX `setsid()` so the run is its own process group; `RLIMIT_CPU` = `cpu_s`, `RLIMIT_AS` = `memory_mb` (S8-D1 (3) confirms common runtimes start),
-    `RLIMIT_NPROC` = `max_processes` (per UID: correct because the runner UID runs nothing else; native Linux also
-    `TasksMax=`), `RLIMIT_CORE` = 0, `RLIMIT_FSIZE` = `stdout_max` × 16; timeout → `SIGTERM` to the process group,
-    2 s, `SIGKILL` to the group; readers stop storing at the caps but keep draining so the child never blocks. Test:
-    a fixture that starts a grandchild ignoring `SIGTERM` and sleeping — after the timeout neither process exists.
-  - Windows: a Job Object per run with `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, `…_JOB_TIME` (CPU), `…_ACTIVE_PROCESS`,
-    `…_KILL_ON_JOB_CLOSE`, `…_DIE_ON_UNHANDLED_EXCEPTION`; the process is created suspended, assigned, resumed; timeout
-    → `TerminateJobObject` (grandchildren are in the job; same grandchild test, marked `windows`).
+  - **Per-run supervisor (POSIX):** the runner forks one supervisor per run; it sets
+    `prctl(PR_SET_CHILD_SUBREAPER)` (unprivileged; **per run**, never shared), applies the limits, and forks the script
+    with `setsid()`. Readers stop storing at the caps but keep draining so the child never blocks.
+  - **Memory (S8-D1 (3), lead's condition 4):** `custom_scripts_memory_mb` sets **`RLIMIT_DATA`**; `RLIMIT_AS` stays
+    unlimited (512 MiB of address space breaks Go, ~1.7 GiB, and Java, ~4.3 GiB by default; `RLIMIT_DATA` lets them
+    start and still stops a 1 GiB allocation). With a delegated cgroup the run's `memory.max` is set too. **The hard
+    total for all runs together comes from the container or the service:** Docker `mem_limit`, systemd `MemoryMax=`
+    (IT.13.2); the docs say so.
+  - **Processes (S8-D1 (4)):** `RLIMIT_NPROC` counts every task of the UID system-wide, threads included, so it is a
+    budget shared by concurrent runs. With a **delegated cgroup v2** (systemd `Delegate=yes`): one cgroup per run with
+    `pids.max = custom_scripts_max_processes` (exact per run). Otherwise `RLIMIT_NPROC = max_processes × concurrency +
+    the runner's own tasks`, with Docker `pids_limit` / `TasksMax=` as the hard total (in Docker the per-UID count
+    spans the host: UID 10002 must not be used by another container). The mode is reported (`process_limit_mode`).
+  - **Other rlimits:** `RLIMIT_CPU` = `cpu_s`, `RLIMIT_CORE` = 0, `RLIMIT_FSIZE` = `stdout_max` × 16.
+  - **Timeout kills the whole tree (S8-D1 (7), lead's condition 1):** a grandchild that calls `setsid()` and ignores
+    TERM survives `killpg`, so: with a **delegated cgroup v2**, write `1` to the run's `cgroup.kill`; otherwise the
+    **subreaper sweep** — `SIGTERM` to the group, wait `custom_scripts_kill_grace_s`, then loop: `SIGKILL` every pid in
+    `/proc/self/task/*/children` (recursively, orphans re-parent to the supervisor), reap, repeat **until no child is
+    left** (this catches a fork racing the sweep), bounded by `custom_scripts_kill_deadline_s`; anything still alive
+    at the deadline → `killed_reason: "timeout"` plus the run note "N processes survived the kill
+    (custom_scripts_kill_deadline_s)" on the sensor and the runner card, never silent. `hello` reports `kill_mode`;
+    the runner card shows it. Tests: a `setsid` grandchild ignoring TERM is gone after the timeout (both modes); a
+    fork loop racing the sweep ends with no child left; a process made unkillable in the test (stopped in an
+    uninterruptible sleep fixture where available, else simulated) yields the survivor note.
+  - Windows: **one Job Object per run**, never `JOB_OBJECT_LIMIT_BREAKAWAY_OK` / `SILENT_BREAKAWAY_OK`, with
+    `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, `…_JOB_TIME` (CPU), `…_ACTIVE_PROCESS`, `…_KILL_ON_JOB_CLOSE`,
+    `…_DIE_ON_UNHANDLED_EXCEPTION`; the process is created suspended, assigned, resumed; timeout →
+    `TerminateJobObject` (grandchildren are in the job). The `ctypes` code and struct layouts are written and verified
+    (S8-D1 (6)); **behaviour is tested by the Windows CI job S8-D6** (tree kill, no breakaway).
   - **Output cap:** output beyond `stdout_max` / `stderr_max` is cut **visibly**: `stdout_truncated: true`, sensor note
     "output cut at 65 536 bytes (custom_scripts_stdout_max_bytes)"; values that were in the cut part are reported
     missing, never silently dropped.
@@ -7969,6 +8014,11 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 | `scripts_dir_not_writable_by_app` | owner / mode check: owner 0, not group- or other-writable, and the app's GID is not the group with write | no write ACE for the app's SID or a group it is in |
 | `scripts_dir_present` | the directory exists and is a directory | same |
 | `runner_env_clean` | IT.13.5: no app secret variable in the runner's own environment | same |
+| `sealed_copy_available` | IT.13.4: `vm.memfd_noexec` ≠ 2 and one sealed `#!` test exec works; counts only while `custom_scripts_require_sealed_copy` is ON | always true (handle held) |
+| `peer_ok` (app side) | `SO_PEERCRED` UID ≠ app's, ≠ 0, ≠ **65534** | client SID check |
+
+Reported for display, not a check: `exec_mode`, `kill_mode`, `process_limit_mode`, `memory_limit_mode` — the runner
+card shows each (en + he), so a weaker mechanism is never silent.
 
 The app additionally checks the peer identity (IT.13.3). The verdict is cached for 60 s and re-checked after any
 connection failure. Not `ok` → no `list`, `read` or `run` is sent; **a visible system event** (kind
@@ -8014,8 +8064,10 @@ code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-
 | `custom_scripts_stdout_max_bytes` | 65 536 (1 024–4 194 304) | Limits | output read and parsed per run; more is cut with a note |
 | `custom_scripts_stderr_max_bytes` | 8 192 (0–1 048 576) | Limits | error output kept for the debug log (masked); 0 = discarded |
 | `custom_scripts_cpu_seconds` | 60 (1–3 600) | Limits | CPU time per run |
-| `custom_scripts_memory_mb` | 512 (32–16 384) | Limits | memory per run |
-| `custom_scripts_max_processes` | 32 (1–1 024) | Limits | processes a run may start (stops fork loops) |
+| `custom_scripts_memory_mb` | 512 (32–65 536) | Limits | data memory (heap) per run (`RLIMIT_DATA`, cgroup `memory.max` where delegated, Job Object on Windows); the total for all runs is the container's / service's memory limit |
+| `custom_scripts_max_processes` | 64 (1–65 536) | Limits | tasks a run may have — **threads count** (a JVM on 4 CPUs needs about 32); stops fork loops. Without a delegated cgroup the runner's `RLIMIT_NPROC` is this × `custom_scripts_concurrency` + its own tasks |
+| `custom_scripts_kill_grace_s` | 2 (0–60) | Limits | time between TERM and KILL on a timeout, so a script can clean up |
+| `custom_scripts_kill_deadline_s` | 10 (1–600) | Limits | longest kill sweep after the grace time; survivors past it are reported on the sensor |
 | `custom_scripts_max_args` | 32 (1–256) | Limits | arguments per sensor |
 | `custom_scripts_max_channels` | 50 (1–500) | Limits | channels created from a script's values per sensor |
 | `custom_scripts_scan_interval_s` | 300 (30–86 400) | Limits | how soon a changed or missing file shows before its next run |
@@ -8025,6 +8077,7 @@ code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-
 | `custom_scripts_content_view_max_bytes` | 262 144 (1 024–4 194 304) | Limits | largest content shown in the approve dialog when owner item 51 is ON |
 | `custom_scripts_failure_status` | `unknown` (`unknown` \| `down`) | Limits | **owner item 48**: status of a timeout / crash / unknown exit / unparseable output; per-sensor override |
 | `custom_scripts_check_host_egress` | **true** | Protections | a run whose `{host}` placeholder the egress filter blocks does not start; this does **not** limit what a script connects to (UI and guide text say so; never labelled "egress protection for scripts") |
+| `custom_scripts_require_sealed_copy` | **true** | Protections | a script runs only from a sealed in-memory copy, so a write to the file after the hash cannot get in; OFF allows the open-file fallback (an in-place write after the hash can get in) where the kernel forbids executable memfds (`vm.memfd_noexec = 2`); the runner card shows the mode |
 | `custom_scripts_require_admin_owned` | **true** | Protections | a file (and its folders) not owned by root / Administrators, or writable by others, is not runnable |
 | `custom_scripts_follow_symlinks` | **false** | Protections | **owner item 53**: links in the scripts directory are not followed; ON hashes and checks the target |
 | `custom_scripts_show_content` | **false** | Protections | **owner item 51**: a script's content is not shown in the approve dialog (it may hold a hard-coded password); ON shows it to system admins, never stored |
@@ -8064,16 +8117,30 @@ the changed-file stop and the isolation verdict. Owner item 49 (who sees output)
 lead before it is committed; each shared backend hunk listed above is sent for review before any push. One new event
 kind (`custom_script_runner`); no connection-profile kind or column, no `util.egress` change.
 
-#### IT.13.13 Open technical questions (spikes S8-D1; not product questions)
+#### IT.13.13 Spike results (S8-D1, `b5f1cd3`; accepted by the network lead with five conditions, 2026-12-04)
 
-1. `execve("/proc/self/fd/N")` for `#!` scripts (descriptor kept open across exec; `O_CLOEXEC` off) on the image's
-   kernel / glibc; Windows equivalent (hash while holding a deny-write handle).
-2. `SO_PEERCRED` between two containers sharing the socket volume (same kernel; user-namespace remapping off).
-3. `RLIMIT_AS` = 512 MiB with Python 3, Perl, a Go binary and a JVM plugin.
-4. `RLIMIT_NPROC` under `DynamicUser=` (per dynamic UID) and in Docker (per UID across containers of the host!):
-   if another container runs as 10002, the count is shared — the compose file's `pids_limit` is the fallback.
-5. NSSM with `ObjectName NT SERVICE\NetMonScriptRunner` and an empty password.
-6. Job Object limits through `ctypes` on Windows Server 2016–2025.
+Tested on Ubuntu 24.04, kernel 6.18, Python 3.14 / 3.13, go1.24.7, OpenJDK 21 (`backend/tests/test_scriptrunner_spikes.py`).
+
+1. **Hash-then-run:** re-opening the path is unsafe; fd exec works for ELF and `#!` only with the fd inherited, sets
+   `argv[0]` to `/proc/self/fd/N`, and lets an in-place write to the inode in; a **sealed memfd** has no window
+   (blocked only by `vm.memfd_noexec = 2`). → IT.13.4 `sealed_copy` default, `open_fd` fallback behind
+   `custom_scripts_require_sealed_copy`; `NETMON_SCRIPT_PATH` / `_DIR`; Windows handle held through the run.
+2. **Peer credentials:** `SO_PEERCRED` works across UIDs and cannot be faked from a client user namespace; unmapped
+   peers read 65534. → IT.13.3 compare in the own namespace, fail closed on 65534 (and 0), test.
+3. **Memory:** `RLIMIT_AS` 512 MiB breaks Go / Java; `RLIMIT_DATA` 512 MiB does not and still stops 1 GiB. →
+   `RLIMIT_DATA`; hard total from `mem_limit` / `MemoryMax=`.
+4. **Processes:** `RLIMIT_NPROC` is per UID, system-wide, threads included; `pids.max` in a per-run cgroup is exact. →
+   cgroup when delegated, else the multiplied `RLIMIT_NPROC`; default 64 tasks.
+5. **Windows account:** `sc.exe config … obj= "NT SERVICE\…"` without `password=`; NSSM stable may not support it;
+   fallbacks `ChangeServiceConfigW` / CIM; check `SeServiceLogonRight`. → IT.13.2; verified in S8-D6 where a hosted
+   runner allows, else owner item 57.
+6. **Job Object:** `ctypes` code and struct layouts verified; behaviour untested on Windows. → S8-D6.
+7. **Tree kill:** a `setsid` grandchild ignoring TERM survives `killpg`; a per-run subreaper sweep or `cgroup.kill`
+   works; Windows one Job Object per run without breakaway. → IT.13.5.
+
+**Still open:** Job Object behaviour and the virtual account until S8-D6 runs; what a hosted Windows runner cannot
+cover (Windows Server 2016 / 2019, the full installer on a real server) — owner item 57; delegated cgroup v2 inside
+Docker (normally not writable without privileges: Docker uses the `rlimit` / `subreaper` modes, shown on the card).
 
 #### IT.13.14 Work breakdown
 
