@@ -274,12 +274,17 @@ def report(shard: int, log_path: str, out_dir: str) -> int:
         "green": green,
         "not_green_because": why,
         "unmeasured": unmeasured,
+        # what the shard's "Fetch vcsim" step got (fetch.sh's vcsim.origin, via VCSIM_ORIGIN):
+        # "release <asset> sha256=…", "build <tag> <toolchain>" (download failed), or None (no
+        # spec of this shard needs vcsim)
+        "vcsim_origin": os.environ.get("VCSIM_ORIGIN") or None,
     }
     (out / f"meta-{shard}.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     wall = f"{run.wall / 60:.1f} min" if run.wall is not None else "not measured"
     lines = [
         f"### e2e infra shard {shard}/{len(shards)}",
         "",
+        *([vcsim_fallback_line(shard, meta["vcsim_origin"]), ""] if vcsim_fallback(meta) else []),
         f"Playwright wall time: **{wall}** "
         f"(plan estimate {(secs[shard - 1] if planned else 0) / 60:.1f} min)"
         + ("" if green else f" — **not a green run: {why}**"),
@@ -293,6 +298,19 @@ def report(shard: int, log_path: str, out_dir: str) -> int:
     (out / f"report-{shard}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     return 0
+
+
+def vcsim_fallback(meta: dict) -> bool:
+    """The shard needed vcsim and fetch.sh did not get the verified release tarball."""
+    origin = meta.get("vcsim_origin")
+    return bool(origin) and not str(origin).startswith("release")
+
+
+def vcsim_fallback_line(shard: int, origin: str) -> str:
+    return (
+        f"⚠ vcsim built from the module proxy in shard {shard} (release download failed): "
+        f"`{origin}`"
+    )
 
 
 def merge(dir_path: str) -> int:
@@ -352,6 +370,16 @@ def merge(dir_path: str) -> int:
     if unmeasured:
         rows += ["", "Unmeasured specs (they keep their committed weight, or the median):", ""]
         rows += [f"- `{f}`: {why}" for f, why in sorted(unmeasured.items())]
+    # not a failure (the module-proxy build is verified against sum.golang.org and VERSION's h1:
+    # hashes), but it must be seen here, not only in the shard's log (network lead)
+    fallbacks = [(i, m["vcsim_origin"]) for i, m in sorted(metas.items()) if vcsim_fallback(m)]
+    for i, origin in fallbacks:
+        print(
+            f"::warning::vcsim built from the module proxy in shard {i} "
+            f"(release download failed): {origin}"
+        )
+    if fallbacks:
+        rows += [""] + [f"**{vcsim_fallback_line(i, o)}**" for i, o in fallbacks]
     if problems:
         print(
             "::warning::e2e infra durations: not a green run, no refreshed durations file: "

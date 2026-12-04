@@ -302,3 +302,51 @@ def test_rebalance_note_only_past_the_thresholds(
     out = capsys.readouterr().out
     assert "Longest / shortest shard: 1.24" in out
     assert "Rebalance suggested" not in out
+
+
+# ------------------------------------------------------------------ vcsim origin
+
+
+def test_vcsim_module_proxy_fallback_is_visible_on_the_aggregator(
+    shards: ModuleType,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The shard records fetch.sh's vcsim.origin (VCSIM_ORIGIN) in meta-N.json; merge shows a
+    module-proxy fallback as a ::warning:: and a summary line naming the shard. A green run still
+    refreshes the weights (the build is verified, only not the release tarball)."""
+    names = [f"i0{n}-x.spec.ts" for n in range(1, 4)]
+    _specs(shards, *names)
+    _durations(shards, {n: 800.0 for n in names})
+    plan, _, _ = shards.plan()
+    assert len(plan) == 3
+    art = tmp_path / "art"
+    art.mkdir()
+    origins = {
+        1: None,
+        2: "build v0.56.2 go1.25.5",
+        3: "release vcsim_Linux_x86_64.tar.gz sha256=4c",
+    }
+    for n in (1, 2, 3):
+        if origins[n]:
+            monkeypatch.setenv("VCSIM_ORIGIN", origins[n])
+        else:
+            monkeypatch.delenv("VCSIM_ORIGIN", raising=False)
+        _write_shard(shards, art, n, [(names[n - 1], "✓", 700.0)], {"passed": 1})
+        meta = json.loads((art / f"e2e-infra-durations-{n}" / f"meta-{n}.json").read_text())
+        assert meta["vcsim_origin"] == origins[n]
+    report2 = (art / "e2e-infra-durations-2" / "report-2.md").read_text()
+    assert "⚠ vcsim built from the module proxy in shard 2 (release download failed)" in report2
+    assert "⚠" not in (art / "e2e-infra-durations-3" / "report-3.md").read_text()
+    capsys.readouterr()
+    assert shards.merge(str(art)) == 0
+    out = capsys.readouterr().out
+    assert (
+        "::warning::vcsim built from the module proxy in shard 2 (release download failed): "
+        "build v0.56.2 go1.25.5" in out
+    )
+    assert "**⚠ vcsim built from the module proxy in shard 2 (release download failed)" in out
+    assert "shard 1 (" not in out and "shard 3 (release" not in out
+    assert out.count("::warning::") == 1
+    assert (art / "e2e-infra-durations.txt").exists()  # warning only, not a refusal

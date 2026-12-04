@@ -939,6 +939,8 @@ jobs:
           origin="$(cat "$(dirname "$bin")/vcsim.origin" 2>/dev/null || echo unknown)"
           echo "vcsim: $bin ($origin)"
           echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
+          # the duration report puts it into meta-N.json; the aggregator's summary shows a fallback
+          echo "VCSIM_ORIGIN=$origin" >>"$GITHUB_ENV"
           case "$origin" in
             release*) ;;
             *) echo "::warning::vcsim was built from the Go module proxy ($origin), not the verified release tarball: the release download failed (see fetch.sh's log above)" ;;
@@ -1187,8 +1189,11 @@ jobs:
           echo "vcsim: $bin ($origin)"
           echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
           case "$origin" in
-            release*) ;;
-            *) echo "::warning::vcsim was built from the Go module proxy ($origin), not the verified release tarball: the release download failed (see fetch.sh's log above)" ;;
+            release*) echo "vcsim: verified release tarball (\`$origin\`)" >>"$GITHUB_STEP_SUMMARY" ;;
+            *)
+              echo "::warning::vcsim was built from the Go module proxy ($origin), not the verified release tarball: the release download failed (see fetch.sh's log above)"
+              echo "**⚠ vcsim built from the module proxy (release download failed): \`$origin\`**" >>"$GITHUB_STEP_SUMMARY"
+              ;;
           esac
 
       - name: Tests marked vcsim
