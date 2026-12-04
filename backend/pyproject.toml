@@ -58,6 +58,11 @@ dependencies = [
     "python-tds>=1.17.1,<1.18",
     # Capped below 26.5 until 26.5.1 (released 2026-12-02) is two weeks old; lift the cap then.
     "pyOpenSSL>=26.4,<26.5",
+    # [infra-S6] PSRP (PowerShell Remoting Protocol) messages for the Exchange cmdlet collector
+    # (psrpcore, MIT, pure Python, sans-IO: no network, no credentials; depends on `cryptography`
+    # only). Imported lazily by the Exchange cmdlet collector only. Command objects only, never
+    # script text; its DEBUG logger (full message XML) is pinned to WARNING.
+    "psrpcore>=0.3.1,<0.4",
 ]
 
 [project.optional-dependencies]

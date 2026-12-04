@@ -30,3 +30,8 @@ pyOpenSSL (https://pypi.org/project/pyOpenSSL/), Python bindings for OpenSSL use
 for TLS: licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0);
 the full text ships with the package (pyopenssl-<version>.dist-info/licenses/LICENSE). Used
 unmodified as a library ([infra-S5]).
+
+psrpcore (https://pypi.org/project/psrpcore/), a sans-IO PowerShell Remoting Protocol library:
+Copyright (c) 2021 Jordan Borean, Red Hat. Licensed under the MIT License; the full text ships
+with the package (psrpcore-<version>.dist-info/LICENSE). Used unmodified as a library
+(Exchange management cmdlets over PSRP, [infra-S6]).
