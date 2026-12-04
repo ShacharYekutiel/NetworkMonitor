@@ -83,3 +83,21 @@ screen:
   opening (which could email a report), and *Preview* right after opening a report previews that report.
 - **SIEM forwarding**: *Test* right after opening a target sends the test message to that target, not to the one
   edited before.
+
+## Built-in rules dialog: the rules are ticked
+
+After turning on *Event alerts* (or *Config backup*), the dialog that offers to enable the built-in rules listed
+them all unticked, so *Enable* stayed greyed out until each rule was ticked by hand. All of them are now ticked
+when the dialog appears; rules the administrator unticks stay unticked.
+
+## Alert rules: the existing-problems choice is the one saved
+
+When a new alert rule (or a scope change) found sensors already failing, the choice about them (*nothing*, *one
+summary*, *notify*) is now always the one chosen when *Save* was pressed. A different choice clicked while the save
+was still in progress could replace it, for example sending individual notifications instead of one summary.
+
+## Connection profiles: Save sends only what the form shows
+
+*Save* in the connection-profile form now takes the name, description and credentials from the form at the moment
+it is pressed. No faulty behaviour was observed; this closes the same kind of gap as the fixes above, for a form
+that holds credentials.
