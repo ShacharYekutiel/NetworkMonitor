@@ -7179,8 +7179,21 @@ No new library. Import rule unchanged (httpx only in `infra/kinds/*` and `infra/
   fields `tls_ok: 0` and `tls_error: chain | name | expired | pin` and the GET still runs. With no vhost the F0 rule
   (failure aborts) is unchanged.
 - `http_get` rows gain `tls_ok` / `tls_error` only when `vhost` is set; `status`, `ms` as before.
-- How the SNI is set on a pinned-address request (httpx / httpcore `sni_hostname` request extension) is checked by
-  DevOps (S7-D1, **unverified** until then); `tlspin`'s name check takes the vhost.
+- **S7-D1 check (2026-12-04, verified; no new dependency):** httpx 0.29.0, httpcore 1.0.9, h11 0.16.0, Python
+  3.14.6, OpenSSL 3.5.7 (`backend/tests/test_infra_http_sni.py`, a local TLS server recording the SNI and `Host`). The
+  vhost goes as httpcore's `sni_hostname` request extension plus an explicit `Host: vhost[:port]` header, the URL host
+  staying the device's address; the client is `tlspin.client` (egress-guarded, `trust_env=False`, no redirects).
+  httpcore passes `sni_hostname` to `start_tls(server_hostname=…)`, and Python's `ssl` uses that one name for both
+  the SNI and the certificate name check, so `tlspin` needs no change for the name: **(NL-V 2)** the socket goes to the
+  device's checked address and nothing resolves the vhost (a resolver failing on every other name: no lookup of it);
+  **(NL-V 3)** with `verify_tls` the certificate is checked against the vhost (another name → `Hostname mismatch`
+  before any HTTP byte; an unknown chain still fails); with `verify_tls: false` + pin the name is not checked (as
+  today) and the fingerprint still is (`_PinStream.start_tls` sees the vhost as `server_hostname`; a wrong pin fails
+  before any HTTP byte); verify + pin needs both. **One gap for S7-01:** `egress.GuardedTransport` (mode PIN)
+  replaces the request's `sni_hostname` with the URL host on the pinned request when the device's host is a **name**
+  (`{**request.extensions, "sni_hostname": host}`), so the vhost is lost there (an IP-literal host passes the
+  request unchanged and works). The guard must keep a given `sni_hostname` (only S7-01's vhost sets one); checked in
+  memory to work, recorded as a strict xfail in the test.
 
 **`http_get.extract[].header`** (additive): `{field, header: <name>}` returns the response header's value (first
 occurrence, ≤ 256 characters, control characters stripped). **Only names on a code allow-list** (`denylist.py`,
