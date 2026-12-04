@@ -2101,6 +2101,25 @@
       "orderSave": "Save the order",
       "orderReset": "Reset",
       "orderSaved": "Collection order saved."
+    },
+    "member": {
+      "of": "Member of cluster",
+      "collectingYes": "collecting for the cluster: yes",
+      "collectingNo": "collecting for the cluster: no",
+      "serving": "serves the cluster now",
+      "bannerTitle": "This server is in a failover cluster",
+      "bannerBody": "Its cluster is not monitored yet. Set up cluster monitoring to see the nodes, roles, disks and cluster events.",
+      "bannerAction": "Set up cluster monitoring…",
+      "setupTitle": "Set up cluster monitoring",
+      "setupBody": "The cluster is read through its nodes ({{name}} first); it needs a device of its own that stands for the cluster.",
+      "device": "Cluster device",
+      "deviceNew": "A new device for the cluster",
+      "deviceExisting": "An existing device",
+      "name": "Name",
+      "address": "Cluster name or address",
+      "addressHint": "Shown and pinged only; the cluster is never read through this address.",
+      "group": "Group",
+      "next": "Next"
     }
   }
 }

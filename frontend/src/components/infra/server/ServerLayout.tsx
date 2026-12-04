@@ -26,6 +26,7 @@ import { useWinrmHost } from '../servers/PrivilegeCard';
 import { FailoverClusterCards } from '../cluster/ClusterCard';
 import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
+import { ClusterMemberStrip, SetupClusterBanner } from './ClusterMember';
 
 // [infra-S3] `logs` only for a device with a `winrm` binding (the Windows event-log rows)
 export const SERVER_TABS = ['views', 'bindings', 'logs'] as const;
@@ -97,6 +98,9 @@ export function ServerLayout({
       {kind === 'service' && <FailoverClusterCards deviceId={deviceId} />}
       {/* [infra-S3] the Windows server card (nothing while the feature is OFF or without a winrm binding) */}
       {kind === 'server' && win.data && <WindowsCard host={win.data} />}
+      {/* [infra-S4] a cluster node: its cluster, or the banner to set up cluster monitoring */}
+      {kind === 'server' && win.data && <ClusterMemberStrip host={win.data} />}
+      {kind === 'server' && win.data && <SetupClusterBanner host={win.data} />}
       <div className="sm:hidden">
         <Select aria-label={ti('f0.tabSelect')} value={current} onChange={(e) => choose(e.target.value)} data-testid="server-tab-select">
           {all.map((k) => (
