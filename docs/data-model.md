@@ -7113,6 +7113,7 @@ The only loader change on the shared path: the schema check accepts `1` or `2`; 
 | `schema` | int | yes | `2` |
 | `id`, `version`, `vendor`, `verified`, `verified_note`, `name`, `description`, `priority`, `match`, `replaces` | | as schema 1 | **same rules and messages as schema 1**; `match` may be empty (`[]`) when the template is only bound by hand |
 | `entries` | list | no | schema-1 entries (`sensor`, `snmp_interfaces`, `snmp_table`), same rules; default `[]` |
+| **[infra-S5]** `collects` | bool | no | default true; **`false`** = a **non-collecting marker template** (as built, 639d427; e.g. `mssql_ag`): it only gives a device a binding (for `scope=service` views and dashboards) — no `queries`, `sensors`, `instance_sets`, `rollups`, `views` or `version_probe` (`a template that does not collect has no X`); `queries` is then not required. Present in the normalised form only when false |
 | `requires` | map | yes | `{"source": <source>, "feature": <infra feature>}` — `unknown source: X`; `the requires.feature X is not an infrastructure feature` (allowed: `infra_servers`, `infra_virtualization`, `infra_storage`, `infra_hardware`, `infra_applications`) |
 | `applies_to` | map | no | `{"infra_kind": [kinds]}` — `invalid value: unknown infra kind X` |
 | `coverage_date` | string | yes when `supported_versions` is set | `YYYY-MM-DD` — `invalid value: must be a date YYYY-MM-DD` |
@@ -7123,7 +7124,7 @@ The only loader change on the shared path: the schema check accepts `1` or `2`; 
 | `instance_param` | string \| null | no | the key of a `params` entry of type `string` whose value distinguishes several bindings on one device — `unknown param: X` |
 | `priority_class` | string | no | `availability` (default) \| `performance` \| `capacity` \| `inventory` \| `certificate` — for interval stretching |
 | `params` | list | no | ≤ 30 — `too many params (max 30)` |
-| `queries` | list | yes (≥ 1) | ≤ 40 — `too many queries (max 40)` |
+| `queries` | list | yes (≥ 1) unless `collects: false` | ≤ 40 — `too many queries (max 40)` |
 | `sensors` | list | no | ≤ 100 |
 | `instance_sets` | list | no | ≤ 20 |
 | `rollups` | list | no | ≤ 40 |
@@ -8584,7 +8585,7 @@ TLS trust → `422 secret_required`, no connection. No credential → `error_ste
 | engine_edition | smallint | NULL — `EngineEdition` (2 Standard, 3 Enterprise / Developer, 4 Express, 5 / 8 Azure) |
 | host_os | varchar(16) | NULL — `Windows` / `Linux` |
 | instance_name | varchar(128) | NULL |
-| machine_name | varchar(256) | NULL — for the FCI `cluster_role` match |
+| machine_name | varchar(256) | NULL — the VNN for the FCI `cluster_role` match (`Network Name` resource; architecture § IT.10.9) |
 | topology | text | NULL `CHECK (topology IN ('standalone','fci','ag_replica','fci_ag'))` |
 | encryption | text | NULL `CHECK (encryption IN ('mandatory','strict'))` — what was negotiated (always `mandatory` with pytds 1.17.1; `strict` kept in the CHECK for a later client) |
 | privilege_state, privileges_excess, privilege_notes, privileges_digest, privileges_checked_at, privilege_method, risk_accepted_digest, risk_accepted_at, risk_accepted_by | as `infra_storage_sources` | `privilege_method` ∈ `sql_permissions` \| `none` (code) |
@@ -8597,8 +8598,8 @@ Created with the binding (bind transaction), deleted with it. Privileges: the sh
 
 `infra_relations.source` CHECK gains **`db`**: `member_of` replica device → AG service device (`binding_id` = the
 replica's `mssql_instance` binding). An AG device (`infra_kind = service`, host = the listener DNS name) has no
-connecting binding; it gets a non-collecting binding of the **`mssql_ag`** marker template (`requires.source: db`, no
-queries) so `scope=service` views and dashboards address it. Created on confirm (`infra_sql_ag_device_auto` false) or
+connecting binding; it gets a non-collecting binding of the **`mssql_ag`** marker template (`requires.source: db`,
+`collects: false`, params `ag` / `listener`, no queries) so `scope=service` views and dashboards address it. Created on confirm (`infra_sql_ag_device_auto` false) or
 automatically (true). Never deleted automatically; an AG that disappears from every replica → one `infra_sync`
 event, device kept.
 

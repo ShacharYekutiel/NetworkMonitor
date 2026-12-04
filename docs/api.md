@@ -6290,7 +6290,7 @@ frame, audit value, export or log carries a password, a connection string, or a 
 | `Channel` (sensor channels in sensor / binding answers) | gains **`effective_thresholds: {"<bound>": {"value": number \| null, "source": "sensor" \| "param" \| "setting", "setting": string, "param": string \| null}}`** (as built, a723971) — present **only** on a channel whose template bound follows a setting (data-model § Schema 2 `sensors[]`; `bounds_from` is the snapshot / normalised key, not an API field); `<bound>` ∈ `warning_min` / `warning_max` / `down_min` / `down_max`; `value` is the effective bound at the last evaluation, `source` where it came from. The channel's own `warning_*` / `down_*` stay as stored (null while following). Rows skipped by `skip_when` carry no value and no cell status |
 | `BindingPreview` `counts[<set>]` / `SetCap` | gain **`max_setting: string`** — present only when the set's `max` follows a setting (`max_from`, item 20): the settings key that sets the cap |
 | `InstanceSet.last_sync_result` | gains **`limit_setting: string`** — present only when the cap that applied follows a setting; the sync event names it too |
-| `ViewPage` | a view of `mssql_instance` may carry the column `cluster.owner_node` (cross-binding matcher `cluster_role`; principal visibility as S2-15) |
+| `ViewPage` | the `mssql_instance` instance view may carry the column **`backed_by.attr.OwnerNode`** (cross-binding matcher `cluster_role` to the S4 cluster's `Network Name` resource; principal visibility as S2-15; null without a cluster or with the cluster feature OFF). The same value is `SqlSource.fci_owner_node` |
 
 ### [infra-S5] Types
 

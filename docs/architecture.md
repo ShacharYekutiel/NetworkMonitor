@@ -6493,12 +6493,18 @@ tests/sim/tds/                    TDS stub server (S5-Q0)
 Fields: `engine: "mssql"` (only value in S5; `postgres` / `mysql` later), `database: <identifier ≤ 128> | {param} |
 null` (null = the login's default database; an identifier is validated, never interpolated: the session switches
 context through the TDS login's database field or our own quoted `USE [x]` sent by code), `statement: <text>`,
-`columns: {<row field>: <result column name>}` (1–32), `max_rows?: 1–infra_query_max_rows`, `cursor?` (not used in
-S5). The statement is plain text **only in shipped files** (or user files while the switch is ON) and must pass
+`columns: {<row field>: <result column name>}` (1–32), `max_rows?: 1–infra_query_max_rows`, **`instance?` /
+`port?`** (as built, S5-04: the instance this query reads — a name or a string `{param: key}`; a port or an integer
+`{param: key}`; null = the credential's; one target and one privilege report per (instance, port) in a device's
+session). **`cursor` is refused** (`invalid value: sql_query has no cursor yet`; reversible default — a later slice
+may add it). The statement is plain text **only in shipped files** (or user files while the switch is ON) and must pass
 `sqlcheck.check(statement, dialect="mssql")` — the loader error is the checker's message. No parameter substitution
 into the text except **typed numeric params** written `{param: key}` (validated integer / number, rendered by our
-code); strings never. `describe`: `SQL (mssql) <query id> — <first 60 characters of the statement with literals
-replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from the template's `grant`).
+code); strings never. **Statements reading other sessions' SQL text** (`sys.dm_exec_sql_text`,
+`sys.dm_exec_input_buffer`, `sql_handle`, `most_recent_sql_handle`, …) **are refused in every file**, shipped ones
+included (NL-3; reversible default, as built). `describe` (as built): `SQL (mssql)[ [<database>]] — <first 60
+characters of the statement with literals replaced by ?>` — **no query id**: the kind sees only its fields; the
+safety-summary row (and every other place that names a query) carries the query id beside it (NL-3). `grant_text`: the GRANT the DBA runs (per query, from the template's `grant`).
 
 #### IT.10.3 Connection, TLS, egress (NL-2, normative)
 
@@ -6510,6 +6516,8 @@ replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from th
   server's answer: no further address is tried, so the password is never sent twice. No checked address / all blocked
   → `error_step: connect`, `error_class: refused`. The Browser's UDP datagram goes only to a checked address
   (`open_checked_connection`).
+- **TLS version:** our pyOpenSSL context pins **TLS 1.2** (min = max) in the TDS handshake, as pytds's own context
+  (reversible default, as built in `infra/sql/tls.py`; TLS 1.3 inside TDS 7.x pre-login is not attempted).
 - **pytds 1.17.1 facts (verified by DevOps' source review, be126b1):** TLS requires **pyOpenSSL** (added as a
   dependency, be126b1); pytds verifies a chain **only against a CA file** (`cafile`), with **TLS 1.2 fixed**, and has
   **no pinning**; it has **no TDS 8 / strict** encryption.
@@ -6537,7 +6545,9 @@ replaced by ?>` (NL-3). `grant_text`: the GRANT the DBA runs (per query, from th
   below); exactly one login attempt; a **routing ENVCHANGE** (read-only routing / redirection to another server) is
   **refused** — the connection is closed with reason `routing_refused` (it would send the login to a host the egress
   check never saw); **never `enc_login_only`** (the whole session stays encrypted).
-- Named instances: the credential's `port`; or `use_browser: true` → **our** one UDP request to 1434 on a checked
+- Named instances: the query's / credential's `port`; **a named instance without a port needs `use_browser`** (else
+  `error_step: resolve`, reason `instance_not_found`, "this instance needs a port (the binding's port, or the SQL
+  Browser)"; reversible default, as built) unless it is the credential's own instance; `use_browser: true` → **our** one UDP request to 1434 on a checked
   address (timeout `infra_sql_browser_timeout_ms`) for the instance's TCP port, then the egress-checked TCP connect
   with that explicit port.
 
@@ -6625,10 +6635,16 @@ channels are **setting-backed bounds** (IT.10.11): `{setting: <settings key>, pa
 
 - **Default / named instance:** one binding per instance (`params.instance`; unique `(device, template, instance)`,
   F0).
-- **FCI:** bound to the instance's virtual network name (the device's host). The **owner node is not read from SQL**:
-  view column `cluster.owner_node` through a new named cross-binding matcher **`cluster_role`** (S2-15 engine): the
-  instance's `MachineName` ↔ the S4 cluster binding's `roles` row whose resources include that network name; the
-  principal-visibility rule of IT.7.12a applies. No cluster → null.
+- **FCI:** bound to the instance's virtual network name (the device's host). The **owner node is not read from SQL**
+  (as built, 4f562b5): the instance's one-row set over `about` has a view with `backed_by: {template:
+  windows_failover_cluster, match: cluster_role}` (S2-15 engine). Matcher **`cluster_role`**: source attribute
+  `machine_name` (the VNN) ↔ the S4 cluster binding's `resources` set — the resource of type **`Network Name`**
+  whose name is the VNN or `… (<VNN>)` (the default naming — **unverified** until the owner's stop);
+  case-insensitive, DNS suffix ignored; several → the first by instance id, marked ambiguous. The owner node is that
+  resource's `OwnerNode`, shown as the view column **`backed_by.attr.OwnerNode`** (`backed_by.attr.<name>` may name
+  a WMI property name of the target row) and on the API as `SqlSource.fci_owner_node` (FCI topologies only). One
+  statement per page; the reader's principal visibility (IT.7.12a) joined in; cluster feature OFF or no cluster →
+  null.
 - **Always On AG:** each replica's own binding reads its local `sys.dm_hadr_*`. An **AG service device** (host = the
   listener DNS name) is offered from a bound replica's `ag_listeners` rows (owner item 22: `infra_sql_ag_device_auto`
   false = offer, admin confirms; true = created after the first collection that finds it, one `infra_sync` event).
@@ -6692,6 +6708,7 @@ Express, synthetic, marked so. Nightly CI (S5-D1): SQL Server **Developer** Linu
 4. `VIEW SERVER STATE` implying `VIEW DATABASE STATE` per version. *(Classification settled: every `VIEW …` counts as read.)*
 5. Every query's oldest version (IT.10.8).
 6. *(answered)* The 2025 major version is 17 (image metadata).
+7. The FCI's `Network Name` resource naming (the VNN or `… (<VNN>)`) per Windows version (owner's stop).
 
 #### IT.10.14 Work breakdown
 
