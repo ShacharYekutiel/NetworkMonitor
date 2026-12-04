@@ -49,12 +49,15 @@ export function BindDialog({
   onClose,
   initialTemplate = '',
   initialSeed = null,
+  onApplied,
 }: {
   deviceId: number;
   onClose: () => void;
   /** [infra-S4] opened from a node's banner: the cluster template and that node as seed */
   initialTemplate?: string;
   initialSeed?: number | null;
+  /** called after a successful apply, before `onClose` */
+  onApplied?: () => void;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -150,6 +153,7 @@ export function BindDialog({
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
       toast.push('success', ti('f0.bind.applied'));
+      onApplied?.();
       onClose();
     },
   });

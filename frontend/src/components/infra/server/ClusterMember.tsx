@@ -10,8 +10,8 @@
 // the banner's text, no action.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { endpoints, type DeviceInput } from '../../../api/endpoints';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { endpoints, qk, type DeviceInput } from '../../../api/endpoints';
 import { CLUSTER_TEMPLATE, clustersApi, qkClusters } from '../../../api/infraClusters';
 import type { WinrmHost } from '../../../api/infraServers';
 import { useAuth } from '../../../hooks/auth';
@@ -68,23 +68,71 @@ export function ClusterMemberStrip({ host }: { host: WinrmHost }) {
 /** Choose (or create) the cluster device, then the bind dialog with this server as seed. */
 function SetupDialog({ host, onClose }: { host: WinrmHost; onClose: () => void }) {
   const ti = useInfraT();
+  const qc = useQueryClient();
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [existing, setExisting] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [addr, setAddr] = useState('');
   const [group, setGroup] = useState<number | null>(null);
   const [clusterDevice, setClusterDevice] = useState<number | null>(null);
+  // the device this dialog created (not an existing one chosen): asked about if nothing is applied
+  const [created, setCreated] = useState<{ id: number; name: string } | null>(null);
+  const [applied, setApplied] = useState(false);
+  const [asking, setAsking] = useState(false);
   const create = useMutation({
     mutationFn: (body: DeviceInput & { infra_kind: 'service' }) => endpoints.createDevice(body),
-    onSuccess: (d) => setClusterDevice(d.id),
+    onSuccess: (d) => {
+      setCreated({ id: d.id, name: d.name });
+      setClusterDevice(d.id);
+    },
   });
+  const del = useMutation({
+    mutationFn: (id: number) => endpoints.deleteDevice(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.tree });
+      onClose();
+    },
+  });
+  if (asking && created)
+    return (
+      <Modal
+        open
+        title={ti('s4.member.leftTitle')}
+        onClose={() => onClose()}
+        testId="cluster-setup-left"
+        footer={
+          <>
+            <Button onClick={onClose} data-testid="cluster-setup-keep">
+              {ti('s4.member.keep')}
+            </Button>
+            <Button
+              variant="danger"
+              autoFocus
+              busy={del.isPending}
+              onClick={() => del.mutate(created.id)}
+              data-testid="cluster-setup-delete"
+            >
+              {ti('s4.member.delete')}
+            </Button>
+          </>
+        }
+      >
+        <p className="m-0 text-[13.5px]">{ti('s4.member.leftBody', { name: created.name })}</p>
+        <ErrorBox error={del.error} />
+      </Modal>
+    );
   if (clusterDevice !== null)
     return (
       <BindDialog
         deviceId={clusterDevice}
         initialTemplate={CLUSTER_TEMPLATE}
         initialSeed={host.device_id}
-        onClose={onClose}
+        onApplied={() => setApplied(true)}
+        onClose={() => {
+          // closed without applying right after creating the device: keep it, or delete it?
+          if (created && !applied) setAsking(true);
+          else onClose();
+        }}
       />
     );
   const ok =

@@ -83,6 +83,7 @@ function setup(o: { viewer?: boolean; lang?: 'en' | 'he'; collecting?: boolean }
           ],
         },
       };
+    if (m === 'DELETE' && url === '/api/devices/95') return { status: 204 };
     if (m === 'POST' && url === '/api/devices')
       return { status: 201, body: { id: 95, ...(body as object) } };
     if (url.startsWith('/api/infra/servers?'))
@@ -213,6 +214,56 @@ describe('[infra-S4] S4-F3 node strip and banner', () => {
     ).toEqual({
       seed_device_id: 21,
     });
+  });
+
+  async function toBindDialog(calls: Call[]) {
+    show(host({ cluster_device_id: null, cluster_name: null }));
+    fireEvent.click(await screen.findByTestId('cluster-setup-open'));
+    const dlg = await screen.findByTestId('cluster-setup-dialog');
+    fireEvent.change(within(dlg).getByTestId('cluster-setup-name'), { target: { value: 'CL1' } });
+    fireEvent.change(within(dlg).getByTestId('cluster-setup-host'), {
+      target: { value: 'cl1.example.test' },
+    });
+    await waitFor(() =>
+      expect(
+        within(within(dlg).getByTestId('cluster-setup-group')).getByRole('option', {
+          name: /Clusters/,
+        }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.change(within(within(dlg).getByTestId('cluster-setup-group')).getByRole('combobox'), {
+      target: { value: '3' },
+    });
+    fireEvent.click(within(dlg).getByTestId('cluster-setup-next'));
+    const bind = await screen.findByTestId('bind-dialog');
+    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/devices')).toBe(true);
+    return bind;
+  }
+
+  it('closed without applying after creating the device: delete (the default) deletes it', async () => {
+    const calls = setup();
+    const bind = await toBindDialog(calls);
+    fireEvent.click(within(bind).getByRole('button', { name: 'Cancel' }));
+    const left = await screen.findByTestId('cluster-setup-left');
+    expect(left).toHaveTextContent('The device “CL1” was created for the cluster');
+    const del = within(left).getByTestId('cluster-setup-delete');
+    expect(del).toHaveFocus();
+    fireEvent.click(del);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/devices/95')).toBe(true),
+    );
+    await waitFor(() => expect(screen.queryByTestId('cluster-setup-left')).toBeNull());
+  });
+
+  it('closed without applying: keeping the device is allowed (no delete)', async () => {
+    const calls = setup();
+    const bind = await toBindDialog(calls);
+    fireEvent.click(within(bind).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(
+      within(await screen.findByTestId('cluster-setup-left')).getByTestId('cluster-setup-keep'),
+    );
+    await waitFor(() => expect(screen.queryByTestId('cluster-setup-left')).toBeNull());
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
   });
 
   it('viewer: the banner text, no action', async () => {
