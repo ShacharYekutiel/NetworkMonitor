@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Query
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, true
 from sqlalchemy.orm import aliased
 
 from netmon.api.common import csv_list
@@ -156,22 +156,29 @@ async def list_events_impl(
     # the page first (today's access path, ORDER BY + LIMIT), then the side table for those
     # rows only: one primary-key lookup per paged row, never a join over every matching event
     # (which let the planner hash-join a sequential scan of the side table on large tables)
+    # A LATERAL lookup per paged row: the planner cannot turn it into a hash join over the whole
+    # side table (it did on a small table in CI), so only the paged rows' fields are read.
     page_sq = stmt.order_by(*order).offset(pg.offset).limit(pg.page_size).subquery()
     ev = aliased(Event, page_sq)
-    v = aliased(Fields)
+    v = (
+        select(
+            Fields.channel.label("v_channel"),
+            Fields.source.label("v_source"),
+            Fields.name.label("v_name"),
+            Fields.subject.label("v_subject"),
+            Fields.level.label("v_level"),
+        )
+        .where(Fields.event_id == ev.id)
+        .limit(1)
+        .lateral("v")
+    )
     page_order = [ev.time.desc(), ev.id.desc()]
     if sort == "severity":
         page_order.insert(0, case(severity_svc.RANK, value=ev.severity, else_=0).desc())
     paged = (
         select(ev)
-        .outerjoin(v, v.event_id == ev.id)
-        .add_columns(
-            v.channel.label("v_channel"),
-            v.source.label("v_source"),
-            v.name.label("v_name"),
-            v.subject.label("v_subject"),
-            v.level.label("v_level"),
-        )
+        .outerjoin(v, true())
+        .add_columns(v.c.v_channel, v.c.v_source, v.c.v_name, v.c.v_subject, v.c.v_level)
         .order_by(*page_order)
     )
     items = []

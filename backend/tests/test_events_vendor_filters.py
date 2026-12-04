@@ -116,7 +116,8 @@ async def test_on_vendor_and_filters(rt: Any, admin: httpx.AsyncClient, dev: int
         count_sql, page_sql = seen[0][0], seen[1][0]
         assert "infra_vendor_event_fields" not in count_sql  # the count stays join-free
         assert (
-            page_sql.count("JOIN infra_vendor_event_fields") == 1 and "LEFT OUTER JOIN" in page_sql
+            page_sql.count("FROM infra_vendor_event_fields") == 1
+            and "LEFT OUTER JOIN LATERAL" in page_sql
         )
         by_msg = {e["message"]: e for e in items}
         for e in items:  # every other kind byte-identical; vendor only on vendor rows
