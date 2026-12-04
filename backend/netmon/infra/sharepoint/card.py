@@ -22,7 +22,8 @@ Sources (nothing is read from a server):
   `content_dbs` (S7-05): its `row_filter` pattern and its `cell_bounds` on `attr.size_mb`
   (`foreign.cell_status`; the size settings, 0 = no red).
 - **problems**: members' `services` rows (auto-start, not running), `app_pools` rows not running
-  (state values **unverified**), web applications down, failing member checks, certificates
+  (the `sharepoint_server` rollup `app_pools_not_running`'s own rule and ignore list; state
+  values **unverified**), web applications down, failing member checks, certificates
   expiring (stored `days_left` within `infra_sharepoint_cert_warning_days`, not past) and
   certificates invalid (wrong name, untrusted chain, expired).
 - **member_checks_capped**: the collector's last pass (`checks.note_caps`), null when nothing
@@ -47,7 +48,7 @@ AREA_FEATURE = "infra_applications"
 WEB_APP_SET = "web_app_servers"
 SERVICES_SET = "services"
 APP_POOLS_SET = "app_pools"
-RUNNING_POOL_STATES = {"3", "running", "started"}  # APP_POOL_WAS current state (unverified)
+POOLS_ROLLUP = "app_pools_not_running"  # the sharepoint_server rollup the card counts as
 
 
 def encode_cursor(name: str, binding_id: int) -> str:
@@ -370,6 +371,8 @@ async def page(
     keys = set().union(*(view_settings_keys(v) for v in views.values()))
     bound_values = {k: await settings_svc.get(session, k) for k in sorted(keys)}
     cert_warning_days = int(await settings_svc.get(session, CERT_WARNING_SETTING))
+    pools_rule = pools_channel()
+    pool_settings = {k: await settings_svc.get(session, k) for k in _channel_settings(pools_rule)}
     now = rt.clock.now()
     sctx = await ver.support_ctx(session, now)
     on = rt.features.enabled(AREA_FEATURE)
@@ -461,6 +464,8 @@ async def page(
                     {m.name for m in visible},
                     [s for s in sensors if int(s.binding_id) == bid],
                     cert_warning_days,
+                    pools_rule,
+                    pool_settings,
                 ),  # fmt: skip
                 "member_checks_capped": caps.get(bid),
                 "stale": not on or fstate is None or fstate.state != "ok",
@@ -479,6 +484,8 @@ def problems_out(
     member_names: set[str],
     sensors: Sequence[Any] = (),
     cert_warning_days: int = 60,
+    pools_rule: Mapping[str, Any] | None = None,
+    pool_settings: Mapping[str, Any] | None = None,
 ) -> dict[str, int]:
     """`SharePointFarm.problems` (pure). [infra-S7] DEFECT_S7_CERTS_EXPIRING: `certs_expiring`
     counts the `cert__<id>` sensors whose stored `days_left` is within owner item 32's
@@ -486,7 +493,12 @@ def problems_out(
     certificate expiring within this many days"), whatever the sensor's status;
     `certs_invalid` counts those that fail as certificates — a wrong name (`name_ok` 0), an
     untrusted chain (`chain_ok` 0) or already expired (days_left <= 0). A certificate can be in
-    both (e.g. a wrong name and 20 days left); one with no stored value is in neither."""
+    both (e.g. a wrong name and 20 days left); one with no stored value is in neither.
+    DEFECT_POOLS_NOT_RUNNING: `app_pools_not_running` is the members' own
+    `app_pools_not_running` rollup channel (`pools_rule`, from the `sharepoint_server` template)
+    evaluated by the collector's own functions over the stored `app_pools` rows — its
+    `count_where` on `CurrentApplicationPoolState` and its `skip_when` list
+    (`infra_sharepoint_app_pools_ignore`, owner item 36) — so the two cannot drift."""
     certs = [dict(s.vals or {}) for s in sensors if str(s.sensor).startswith(CERT_SENSOR_PREFIX)]
 
     def expiring(v: Mapping[str, Any]) -> bool:
@@ -506,19 +518,12 @@ def problems_out(
         state = str(_attr(r, "State") or "").lower()
         return mode.startswith("auto") and state not in ("running", "")
 
-    def pool_down(r: Any) -> bool:
-        st = _attr(r, "state")
-        if st is None:
-            return False
-        v = str(int(st)) if isinstance(st, (int, float)) and not isinstance(st, bool) else str(st)
-        return v.lower() not in RUNNING_POOL_STATES
-
     return {
         "services_stopped": sum(
             1 for r in server_rows if r.set_key == SERVICES_SET and auto_stopped(r)
         ),
-        "app_pools_not_running": sum(
-            1 for r in server_rows if r.set_key == APP_POOLS_SET and pool_down(r)
+        "app_pools_not_running": pools_not_running(
+            [r for r in server_rows if r.set_key == APP_POOLS_SET], pools_rule, pool_settings
         ),
         "web_apps_down": sum(1 for w in web_apps if w["status"] == "down"),
         "member_checks_failing": sum(
@@ -529,6 +534,42 @@ def problems_out(
         "certs_expiring": sum(1 for v in certs if expiring(v)),
         "certs_invalid": sum(1 for v in certs if invalid(v)),  # [infra-S7] additive
     }
+
+
+def pools_channel() -> Mapping[str, Any] | None:
+    """The primary channel of the installed `sharepoint_server` template's
+    `app_pools_not_running` rollup (None when the template is not installed)."""
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id.get(spfarm.SERVER_TEMPLATE)
+    roll = next((r for r in (t or {}).get("rollups") or [] if r.get("id") == POOLS_ROLLUP), None)
+    chans = list((roll or {}).get("channels") or [])
+    return next((c for c in chans if c.get("primary")), chans[0] if chans else None)
+
+
+def _channel_settings(ch: Mapping[str, Any] | None) -> list[str]:
+    from netmon.infra.collector import bounds
+
+    sw = bounds.skip_when(ch) if ch is not None else None
+    return [sw[1]] if sw is not None else []
+
+
+def pools_not_running(
+    rows: Sequence[Any], rule: Mapping[str, Any] | None, settings: Mapping[str, Any] | None
+) -> int:
+    """The pools the rollup channel `rule` counts over the stored `app_pools` rows (the set's
+    `label` and attributes, as the rollup sees them), its `skip_when` list applied (pure)."""
+    from netmon.infra.collector import bounds
+    from netmon.infra.collector.writer import compute_channel
+
+    if rule is None:
+        return 0
+    flat: list[Mapping[str, Any]] = [
+        {**dict(r.attributes or {}), "label": r.label, "key": r.label} for r in rows
+    ]
+    kept = bounds.kept_rows(rule, flat, settings or {})
+    v = compute_channel(rule, flat if kept is None else kept, {}, 0.0).value
+    return int(v or 0)
 
 
 async def _version(session: Any, rt: Any, build: str | None, sctx: Any) -> dict[str, Any]:

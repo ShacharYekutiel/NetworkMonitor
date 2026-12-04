@@ -166,8 +166,8 @@ test('the card API: what the sims make (version, members, web applications, cert
 // rollups (sharepoint_server.yaml: CurrentApplicationPoolState != 3, the ignore list skipped) count QA-SPSE-01's
 // `QA-Retired-Pool` (state 4) and QA-SPSE-02's `SP-intranet` (state 6). backend/netmon/infra/sharepoint/card.py
 // `problems_out.pool_down` reads the attribute `state`, but the `app_pools` set stores `CurrentApplicationPoolState`
-// (and the card does not apply `infra_sharepoint_app_pools_ignore`). Expected to fail until fixed (then remove
-// `test.fail`).
+// (and the card does not apply `infra_sharepoint_app_pools_ignore`). Fixed by B13: the card evaluates the members'
+// own rollup channel (its rule and ignore list) over the stored rows.
 test('the members\' own rollups count one pool not running on QA-SPSE-01 and on QA-SPSE-02', async () => {
   // a pool's down state shows from the third pass of its server
   for (let i = 0; i < 2; i++) for (const s of SE.servers) await collectNow(admin, ids[s], 'winrm');
@@ -180,8 +180,7 @@ test('the members\' own rollups count one pool not running on QA-SPSE-01 and on 
   expect(per).toEqual({ 'QA-SPSE-01': 1, 'QA-SPSE-02': 1, 'QA-SPSE-03': 0 });
 });
 
-test('known defect: the card counts the pools that are not running, as the members\' rollups do (DEFECT_POOLS_NOT_RUNNING)', async () => {
-  test.fail(true, 'DEFECT_POOLS_NOT_RUNNING: app_pools_not_running reads 0 (card.py reads attribute "state")');
+test('the card counts the pools that are not running, as the members\' rollups do (DEFECT_POOLS_NOT_RUNNING fixed)', async () => {
   expect((await card()).problems.app_pools_not_running).toBe(2);
 });
 

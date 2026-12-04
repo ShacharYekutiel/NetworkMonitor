@@ -69,6 +69,32 @@ async def _sensor(rt: Any, device_id: int, bid: int, sid: str, status: str,
         await s.commit()
 
 
+def test_pools_not_running_is_the_server_rollup_rule() -> None:
+    """DEFECT_POOLS_NOT_RUNNING (QA i39): the card counted an attribute the `app_pools` set does
+    not store (`state`) and ignored `infra_sharepoint_app_pools_ignore` → always 0. It now
+    evaluates the members' own `app_pools_not_running` rollup channel (state != 3, the ignore
+    list, case-insensitive) over the stored rows. The QA case: QA-Retired-Pool state 4 on 01,
+    SP-intranet state 6 on 02, SharePoint Web Services Root ignored → 2."""
+    from types import SimpleNamespace
+
+    def row(label: str, state: Any) -> Any:
+        return SimpleNamespace(set_key="app_pools", label=label,
+                               attributes={"CurrentApplicationPoolState": state})  # fmt: skip
+
+    rows = [
+        row("SharePoint - 80", 3), row("QA-Retired-Pool", 4),  # QA-SPSE-01
+        row("SharePoint - 80", 3), row("SP-intranet", 6),  # QA-SPSE-02
+        row("SharePoint Web Services Root", 5), row("SecurityTokenServiceApplicationPool", 3),
+    ]  # fmt: skip
+    rule = card.pools_channel()
+    assert rule is not None and rule["compute"]["op"] == "count_where"
+    ignore = {"infra_sharepoint_app_pools_ignore": ["sharepoint web services root"]}
+    p = card.problems_out([], [], rows, set(), (), 60, rule, ignore)
+    assert p["app_pools_not_running"] == 2
+    assert card.pools_not_running(rows, rule, {"infra_sharepoint_app_pools_ignore": []}) == 3
+    assert card.pools_not_running(rows, None, ignore) == 0  # template not installed
+
+
 def _cert(sid: str, status: str, **vals: float) -> Any:
     from types import SimpleNamespace
 
@@ -165,8 +191,11 @@ async def test_farm_card(rt: Any, apps: httpx.AsyncClient, viewer: httpx.AsyncCl
         ("SPTimerV4", {"State": "Stopped", "StartMode": "Auto"}),
         ("W3SVC", {"State": "Running", "StartMode": "Auto"}),
         ("Disabled1", {"State": "Stopped", "StartMode": "Disabled"})])  # fmt: skip
+    # the set's own attribute (template); SharePoint Web Services Root is ignored (item 36)
     await _set(rt, a["binding"], a["id"], "app_pools", [
-        ("SharePoint - 80", {"state": 3}), ("Broken", {"state": 1})])  # fmt: skip
+        ("SharePoint - 80", {"CurrentApplicationPoolState": 3}),
+        ("Broken", {"CurrentApplicationPoolState": 1}),
+        ("SharePoint Web Services Root", {"CurrentApplicationPoolState": 6})])  # fmt: skip
     # the farm's web applications
     params = {"web_apps": [{"id": "intranet", "host": "intranet.corp.example", "path": "/"},
                            {"id": "hr", "host": "hr.corp.example", "path": "/sites/hr"}],
