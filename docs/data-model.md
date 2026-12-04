@@ -8299,6 +8299,16 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
   cap `infra_vendor_events_max_per_poll`, most severe then newest, one summary, redaction). Event `time` =
   `TimeWritten`.
 
+## [infra-S3] Sensor identity and the server header (reading S3-F3)
+
+- Binding sensors' `config` (F0) may carry **`item: {"param": "<key>", "id": "<item id>"}`** on `for_each` copies
+  (S3-11); `config.sensor` keeps the expanded id. `Sensor.binding.sensor_key` / `kind` / `instance_key` / `item_id`
+  (api.md) are derived from `config` — no column.
+- `windows_server` sensor `pending_reboot` has fixed channels **`component_servicing`**, **`windows_update`**,
+  **`file_rename_operations`** (0 / 1 each, from the three registry reads) and **`pending`** (max of them; warning at
+  1, the primary channel). `uptime` keeps `age_s` of `LastBootUpTime` (s). `WinrmHost.last_boot` / `uptime_s` /
+  `pending_reboot` are computed from these at read time (one statement for a page of hosts), nothing stored.
+
 ## [infra-S3] Sets of `windows_server`
 
 | Set | key | label | attributes | sensor |

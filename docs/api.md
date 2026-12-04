@@ -6101,6 +6101,7 @@ Kerberos ticket or `Authorization` header.
 | `BindingPreview` | **`winrm: WinrmPreview \| null`** — non-null for templates with `requires.source: winrm`; always present (`null`) for other schema-2 templates |
 | `Device.infra_warnings`, tree | the S1 marks may mark a Windows server |
 | `ServiceTemplateListItem.support_phases` | items may carry `platform: string[]` |
+| `Sensor.binding` (**every** binding sensor, S1 / S2 / S3; reading S3-F3) | gains **`kind: "sensor" \| "instance" \| "rollup"`**, **`sensor_key: string`** (the template's sensor id, set id or rollup id — stable across template versions, F0 upgrade rule; for a `for_each` copy the **base** id, e.g. `counter`), **`instance_key: string \| null`** (instance sensors) and **`item_id: string \| null`** (the `for_each` item id, IT.8.5a). Read from the sensor's `config` at answer time (no database change; S3-11 writes `config.item = {param, id}` on expanded sensors). Additive: existing keys unchanged; still `null` for detached and collection-status sensors. Lets cards and dashboards find "the uptime sensor of the windows_server binding" without matching names |
 | `Binding.params` / bind body / `PATCH /api/bindings/{id}` (IT.8.5a) | an `object_list` param's value is an array of objects (`[{"id": "cpu_q", "provider": "PerfOS", …}]`); item errors at `["body","params","<key>",<index>,"<field>"]`; too many items → `422` with `details: [{"loc": ["body","params","<key>"], "cap": n, "setting": "infra_param_list_max_items"}]`. `PATCH` that removes items needs **`removed_items: "keep" \| "pause" \| "delete"`** when any removed item has sensors (else `422` at `["body","removed_items"]`; default offered `pause`); audit `binding.update` lists added / removed item ids. `BindingPreview.queries` lists expanded queries by their ids (`counter__cpu_q`) with `item: {param, id}` |
 | Bind body `companions?: [{"template_id", "params"}]` (≤ 4; S3: `http_paths` beside `windows_app_generic`) | each creates its own binding in the same transaction after its own dry run; one fails → nothing is created (`422` at `["body","companions",i,…]`); one `binding.create` audit row each |
 | D1 `Scope` | gains `{"device_of": "<binding var>"}`; widget status `not_bound` ("Not set up on this server") when the referenced template is not bound on that device |
@@ -6111,6 +6112,14 @@ Kerberos ticket or `Authorization` header.
 type WinrmHost = {
   device_id: number; device_name: string;
   os: { caption: string | null; version: string | null; product_type: 1 | 2 | 3 | null };
+  // header strip (reading S3-F3): derived at read time from the device's windows_server binding sensors
+  // (Sensor.binding.sensor_key "uptime" / "pending_reboot"); null without such a binding or while that sensor
+  // is paused / unknown / never collected
+  last_boot: string | null;                  // ISO UTC = the uptime sensor's last_check_at − its uptime value (s)
+  uptime_s: number | null;                   // now − last_boot, computed at read time
+  pending_reboot: { pending: boolean;
+                    reasons: ("component_servicing" | "windows_update" | "file_rename_operations")[];
+                    checked_at: string } | null;   // from the pending_reboot sensor's channels (1 = that reason)
   version_status: Binding["version_status"]; support: Binding["support"];   // of its windows_server binding, if any
   account_kind: "domain" | "local" | "service" | null;                     // never the username
   privileges: PrivilegeReport;
