@@ -128,10 +128,8 @@ def test_shipped_digests_unchanged() -> None:
         if t["id"] in GOLDEN_DIGESTS
     }
     assert got == GOLDEN_DIGESTS
-    assert not any(
-        "members" in t or any(q.get("each_node") for q in t["queries"])
-        for t in reg.service_templates
-    )
+    others = [t for t in reg.service_templates if t["id"] != "windows_failover_cluster"]  # S4-03
+    assert not any("members" in t or any(q.get("each_node") for q in t["queries"]) for t in others)
 
 
 def test_node_cursor_id() -> None:

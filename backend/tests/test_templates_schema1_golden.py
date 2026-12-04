@@ -204,6 +204,7 @@ def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
         "microsoft/windows_server.yaml",  # [infra-S3] S3-05
         "microsoft/windows_app_generic.yaml",
         "generic/http_paths.yaml",  # [infra-S3] S3-11
+        "microsoft/windows_failover_cluster.yaml",  # [infra-S4] S4-03
     }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])

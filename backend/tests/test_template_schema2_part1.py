@@ -27,6 +27,7 @@ SHIPPED_SCHEMA2 = (
     "vmware_esxi_host",
     "vmware_vcenter",
     "windows_app_generic",  # [infra-S3] S3-05
+    "windows_failover_cluster",  # [infra-S4] S4-03
     "windows_server",
 )
 
