@@ -6665,6 +6665,7 @@ type ScriptLastRun = {
   at: string | null; sha256: string | null; exit_code: number | null; signal: number | null; timed_out: boolean;
   killed_reason: "timeout" | "cpu" | "memory" | "processes" | "supervisor_lost" | "runner_restarted" | null;
   duration_ms: number | null; leftover_killed: number; orphans_killed: number;
+  supervisor_signal: number | null;         // the signal that ended a lost supervisor ("stopped unexpectedly (signal N)")
   failure: { code: "exit_code" | "signal" | "unparseable" | "no_output" | "timeout" | "killed" | "supervisor_lost"
                  | "runner_restarted";
              detail: string | null } | null;   // unparseable details: "binary", "too_deep", "not_json", "not_object",

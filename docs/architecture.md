@@ -7719,8 +7719,8 @@ named-pipe security), `json`, `struct`.
 
 | Platform | Runner | Identity | Scripts directory | Socket | Started |
 |---|---|---|---|---|---|
-| Docker | service `script-runner`, same image, command `netmon script-runner` | `user: 10002:10002` (app: 10001); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
-| native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `Delegate=yes`, `KillMode=control-group`, `RuntimeDirectory=netmon-runner` (state dir, IT.13.5), `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; in its delegated cgroup the runner first **moves itself into a `runner` leaf** (cgroup v2 no-internal-process rule), enables `pids` / `memory` in the root's `cgroup.subtree_control`, and creates per-run siblings `run-<run_id>` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
+| Docker | service `script-runner`, same image, command `netmon script-runner`, **`init: true`** (tini as PID 1, exits with the server) | `user: 10002:10002` (app: 10001; account `netmon-runner` with marker, IT.13.5); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
+| native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `Delegate=yes`, `KillMode=control-group`, `RuntimeDirectory=netmon-runner` + `RuntimeDirectoryPreserve=yes` (state dir, IT.13.5: it must survive a server crash so the start sweep can read it), `User=netmon-script-runner`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`; in its delegated cgroup the runner first **moves itself into a `runner` leaf** (cgroup v2 no-internal-process rule), enables `pids` / `memory` in the root's `cgroup.subtree_control`, and creates per-run siblings `run-<run_id>` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
 | native Windows | service `NetMonScriptRunner`: **NSSM for the process** (`netmon.exe script-runner`) | virtual account `NT SERVICE\NetMonScriptRunner`, set with **`sc.exe`**: `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (NSSM 2.24 cannot set a virtual account — it passes an empty password instead of NULL; verified on `windows-latest`, IT.13.13 (5)); fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, then CIM `Win32_Service.Change`; verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
 
 The app finds the runner at `NETMON_SCRIPT_RUNNER_SOCKET` (default per platform as above); an absent socket =
@@ -7751,11 +7751,11 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 
 | op | Request | Response |
 |---|---|---|
-| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{details: {<check>: "<short reason, no secret, no path outside scripts_dir>"}, lost_runs: [{run_id, cause: "runner_restarted", swept, survivors}], protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
+| `hello` | `{app_identity: {uid \| sid}, data_dir: "<app data directory>"}` | `{details: {<check>: "<short reason, no secret, no path outside scripts_dir>"}, lost_runs: [{run_id \| null, cause: "runner_restarted" \| "uid_sweep", swept, survivors, processes: [{pid, comm}]}], protocol, version, platform: "linux" \| "windows", identity: {uid, gid \| sid, name}, scripts_dir: "<path>", checks: {separate_identity, data_dir_unreadable, scripts_dir_not_writable_by_runner, scripts_dir_not_writable_by_app, scripts_dir_present, runner_env_clean, sealed_copy_available}: bool each,
 exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "job_object", process_limit_mode: "cgroup" \| "rlimit" \| "job_object", memory_limit_mode: "cgroup" \| "rlimit_data" \| "job_object"}` — probes in IT.13.9 |
 | `list` | `{max_files, max_depth, max_file_bytes, follow_symlinks, require_admin_owned, windows_powershell}` | `{error: "scripts_dir_missing"}` when the directory is absent, else `{files: [{path, sha256 \| null, size, mtime, kind: "exec" \| "py" \| "ps1", state: "ok" \| "not_executable" \| "not_admin_owned" \| "writable_by_others" \| "symlink" \| "too_large" \| "unsupported_type", detail}], more: n}` — `path` is relative, `/`-separated; hidden entries skipped; never content. Depth: a file directly in `scripts_dir` is level 1. An unreadable file → `not_executable` with a detail; a path over 512 characters → `unsupported_type`, `path` cut to 512 with detail `path_too_long` (the app stores no row for it — the `path` column is ≤ 512 and unique — and shows the count "N files with paths over 512 characters" on the files list) |
 | `read` | `{path, sha256, max_bytes, follow_symlinks, require_admin_owned}` — only sent while `custom_scripts_show_content` is ON (owner item 51) | `{text, truncated, binary: bool}` (binary → no text); never stored by the app |
-| `run` | `{run_id: "<uuid4 hex, from the app>", path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes, concurrency, kill_grace_s, kill_deadline_s, max_file_bytes}, require_sealed_copy, require_admin_owned, follow_symlinks, windows_powershell, mask: [str]}` — the four policy flags are the settings of IT.13.11 sent per run; **absent = the safe side** (`true`, `true`, `false`, `false`) | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes" \| "supervisor_lost", survivors: n, leftover_killed: n, orphans_killed: n, notes: [{code, n, run_id}], duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
+| `run` | `{run_id: "<uuid4 hex, from the app>", path, sha256, argv: [str], env: {NAME: str}, stdin: str \| null, limits: {timeout_s, stdout_max, stderr_max, cpu_s, memory_mb, max_processes, concurrency, kill_grace_s, kill_deadline_s, max_file_bytes}, require_sealed_copy, require_admin_owned, follow_symlinks, windows_powershell, mask: [str]}` — the four policy flags are the settings of IT.13.11 sent per run; **absent = the safe side** (`true`, `true`, `false`, `false`) | `{result: "ran", exit_code \| null, signal \| null, timed_out, killed_reason: null \| "timeout" \| "cpu" \| "memory" \| "processes" \| "supervisor_lost", survivors: n, leftover_killed: n, orphans_killed: n, supervisor_signal: n \| null, notes: [{code, n, run_id}], duration_ms, stdout, stdout_truncated, stderr, stderr_truncated}` or `{result: "refused", reason: "script_changed" \| "script_missing" \| "not_runnable" \| "busy", detail}` |
 
 - `stdout` / `stderr` are decoded UTF-8 with replacement and **already masked** (IT.13.6). Concurrency is the app's
   semaphore (`custom_scripts_concurrency`, the app is the only client); `run.limits` carries it as `concurrency` and the
@@ -7871,8 +7871,9 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     3. **`PR_SET_PDEATHSIG(SIGKILL)`** on each process the supervisor forks (set in the child before `exec`, followed
        by a `getppid()` check so a parent that died first is caught), and on the supervisor itself with respect to the
        server — an extra layer, not relied upon alone (it covers direct children only).
-    The server still answers that run's request: `result: "ran"`, `killed_reason: "supervisor_lost"`, the output so
-    far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
+    The server still answers that run's request: `result: "ran"`, `killed_reason: "supervisor_lost"`,
+    **`supervisor_signal`** (the signal that ended the supervisor, from `waitpid`; null if it exited without a result
+    frame), the output so far discarded, `orphans_killed: n`, `survivors: n`, note `{code: "orphans_swept", n, run_id}`. The app treats it as
     a failure (`custom_scripts_failure_status`) with the message "the run's supervisor stopped unexpectedly (signal N);
     M processes of run <run_id> were stopped" (+ survivors, if any). **Every orphan sweep writes a visible run note with
     the count and the run id**; the runner log records it too.
@@ -7884,8 +7885,46 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     of `/proc` for processes of the runner's UID with the recorded session id and a start time ≥ the recorded one
     (SIGKILL, loop until none, bounded by `kill_deadline_s`); leftover `run-*` cgroups without a record are killed and
     removed too. The results are kept in `lost_runs` (state file) until the next `hello` delivers them to the app.
-    Beyond that: on native Linux `KillMode=control-group` already kills the whole unit cgroup when the server stops or
-    crashes; in Docker the server is PID 1, so its exit ends every process of the container; on Windows each run's Job
+  - **UID sweep at start (subreaper mode gap; network lead, 2026-12-04):** a `setsid` grandchild of a run is in no
+    recorded session, so the record sweep cannot attribute it. Because the runner's account is **dedicated**, every
+    process of the runner UID at start — other than the server's own PID and its threads (`/proc/self/task`) — is an
+    orphan of a script. Order at start, all **before `accept()`**:
+    1. the `uid_dedicated` check (below). **Not dedicated → no sweep at all** (never kill a foreign process); the
+       server still starts so `hello` can report `not_isolated: uid_not_dedicated` with the reason in `details`, and
+       every `run` is refused;
+    2. the record sweep above (attributes processes to their `run_id`);
+    3. the UID sweep of what remains: TERM, `kill_grace_s`, SIGKILL loop until none, bounded by `kill_deadline_s`;
+       reported in `lost_runs` as one entry with `run_id: null`, `cause: "uid_sweep"`, the count, and per process its
+       **PID and `comm` (≤ 15 characters) only — never arguments or environment**; the app shows the note "N processes
+       left by an earlier runner were stopped" on the runner card (and the `custom_script_runner` event of the
+       restart carries it).
+  - **`uid_dedicated` (POSIX), fails closed when any of these holds:** the runner UID is 0; it equals the app's UID
+    (from `hello`), the database's UID (`NETMON_RUNNER_DB_UID` set by the installer / compose — Docker 70 —, and the
+    `postgres` passwd entry's UID if present) or the UID of any account whose passwd entry has a real login shell; the
+    runner's own passwd entry has a real login shell (anything other than `nologin` / `false`); or the **installer
+    marker** is missing or does not name the runner's account.
+  - **Installer marker (all three platforms):** a file `script-runner.identity` holding one line, the runner's account
+    name, **owned by root / Administrators and writable by nobody else**:
+    - native Linux: `/etc/netmon/script-runner.identity` = `netmon-script-runner`, written by `install.sh`; the unit
+      uses `DynamicUser=yes` with `User=netmon-script-runner`, so the name is stable while the UID is allocated by
+      systemd (nss-systemd gives it the shell `nologin`);
+    - Docker: `/etc/netmon/script-runner.identity` = `netmon-runner` in the image, plus `useradd --system --uid 10002
+      --shell /usr/sbin/nologin --comment "NetworkMonitor script runner" netmon-runner` — a `Dockerfile` change
+      **[needs NL approval]**;
+    - Windows: `%ProgramFiles%\NetworkMonitor\script-runner.identity` = `NT SERVICE\NetMonScriptRunner`, written by
+      `install.ps1`. **Mapping on Windows:** a virtual account is per service, so dedication is a SID check — the runner
+      token's user SID must be the service SID of `NetMonScriptRunner` (`S-1-5-80-…`, derived from the service name),
+      not SYSTEM / LocalService / NetworkService, not a member of Administrators, ≠ the app's SID, and the marker must
+      name it. No UID sweep on Windows: each run's Job Object (`KILL_ON_JOB_CLOSE`, handle held by the server) already
+      ends with the server.
+  - **Tests:** subreaper mode, the server SIGKILLed mid-run with a `setsid` grandchild ignoring TERM → at restart the
+    grandchild is swept before the first `accept()` and reported (`run_id: null`, count, PID, `comm`, no arguments);
+    **a decoy process under another UID survives the sweep**; **a shared UID** (the marker missing, a login shell, or
+    the app's UID) → `not_isolated: uid_not_dedicated` with **no sweep at all** (the decoy of that UID survives); UID 0
+    refused.
+  - **Outer layers:** native Linux `KillMode=control-group` kills the whole unit cgroup when the server stops or
+    crashes; Docker runs the server under an **init as PID 1** (`init: true`, tini), which exits with the server and so
+    ends every process of the container; on Windows each run's Job
     Object has `KILL_ON_JOB_CLOSE` and its handle is held by the server, so the server's exit kills the run (no
     supervisor process on Windows).
     **Reporting to the app:** the app's connection for an in-flight run breaks → that run is a failure with the message
@@ -7995,7 +8034,8 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
   2026-12-04, S8-01 Q2 / Q4). A negative number is therefore an invalid range (start 0 > end N): not applied, counted
   in the visible note "1 warning / critical / min / max field not understood and ignored"; the value is kept.
 - **Unparseable** → the failure status (below), message "unparseable output: <first 200 characters, masked>".
-- **JSON depth guard:** before `json` parsing, a **non-recursive** pre-scan counts the nesting depth of `{` / `[`
+- **JSON depth guard:** the runtime (S8-08) passes the setting `custom_scripts_json_max_depth` on every parse; the
+  parser's own default of 64 is only for direct calls (tests). Before `json` parsing, a **non-recursive** pre-scan counts the nesting depth of `{` / `[`
   (outside strings, honouring escapes); deeper than `custom_scripts_json_max_depth` → failure `unparseable` with detail
   `too_deep` and the run note "output nested deeper than 64 levels (custom_scripts_json_max_depth)", without parsing,
   so the result never depends on the interpreter's recursion limit. The range stops at 1 000 because some Python builds
@@ -8084,6 +8124,7 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
 | `scripts_dir_not_writable_by_app` | owner / mode check: owner 0, not group- or other-writable, and the app's GID is not the group with write | no write ACE for the app's SID or a group it is in |
 | `scripts_dir_present` | the directory exists and is a directory | same |
 | `runner_env_clean` | IT.13.5: no app secret variable in the runner's own environment | same |
+| `uid_dedicated` | IT.13.5: not 0, not the app's / DB's / a login user's UID, no login shell, installer marker names the account — checked at start, before any sweep | SID is the `NetMonScriptRunner` service SID, not a built-in or administrator account, marker names it |
 | `sealed_copy_available` | IT.13.4: `vm.memfd_noexec` ≠ 2 and one sealed `#!` test exec works; counts only while `custom_scripts_require_sealed_copy` is ON | always true (handle held) |
 | `peer_ok` (app side) | `SO_PEERCRED` UID ≠ app's, ≠ 0, ≠ **65534** | client SID check |
 
@@ -8181,7 +8222,7 @@ the changed-file stop and the isolation verdict. Owner item 49 (who sees output)
 | `services/preferences.py`, `services/settings.py`, router, `models/__init__.py`, `cli.py` | append-only: preference family `infra.scripts.view`, the keys of IT.13.11, the router, the model, the `script-runner` subcommand [needs NL approval: shared append-only lists] |
 | `deploy/docker-compose.yml`, `deploy/README.md`, `deploy/linux/*`, `deploy/windows/*` | IT.13.2 [needs NL approval] |
 | `.github/workflows/ci.yml` | one new job `script-runner-isolation`: no secrets, `permissions: contents: read`, the runner as a distinct non-root UID (10002) beside the app (10001) [needs NL approval] |
-| `Dockerfile` | unchanged unless S8-D1 shows UID 10002 must exist in `/etc/passwd` (then one `useradd`) [needs NL approval if changed] |
+| `Dockerfile` | the runner account (`useradd --system --uid 10002 --shell /usr/sbin/nologin --comment "NetworkMonitor script runner" netmon-runner`) and the root-owned marker `/etc/netmon/script-runner.identity` (`uid_dedicated`, IT.13.5) [needs NL approval] |
 | `netmon infra-capture` | refuses script-sensor bindings: "custom script sensors are not captured" (infra file, listed for completeness) |
 
 **Review flow (NL-10):** the shared FE diff (the component plus one usage line per shared file) is sent to the network

@@ -8962,7 +8962,7 @@ fields or channels. Created, changed and tested only through `/api/custom-script
 - `interval_s` (sensor column) ≥ `custom_scripts_min_interval_s` at save (`422 interval_below_floor`).
 
 **`sensors.state.custom_script`** (last run only, owner item 49; written by the runtime):
-`{"at", "sha256", "exit_code", "signal", "timed_out", "run_id", "killed_reason", "survivors", "leftover_killed", "orphans_killed", "notes", "duration_ms", "format_used": "nagios" |
+`{"at", "sha256", "exit_code", "signal", "timed_out", "run_id", "killed_reason", "survivors", "leftover_killed", "orphans_killed", "supervisor_signal", "notes", "duration_ms", "format_used": "nagios" |
 "json" | null, "message", "long_text" (masked, ≤ stdout cap, admin-only in the API), "stdout_truncated",
 "perf_skipped": n, "channels_over_cap": n, "skipped_runs": n, "effective_interval_s", "effective_timeout_s",
 "labels": {key: label} (stable key assignment, architecture § IT.13.7; ≤ `custom_scripts_max_channels` entries, an
