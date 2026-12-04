@@ -289,17 +289,21 @@ export function ApplyTemplateModal({
     if (suggested) setId(suggested.id);
   }, [templates.data, id, suggestion]);
 
+  // The request is built when Apply is pressed (not in mutationFn): the mutation receives its
+  // function only after the commit's effects, and the template is preselected in an effect.
+  const request = () => {
+    const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
+    const opts = {
+      ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
+      ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
+    };
+    return { id, opts: Object.keys(opts).length ? opts : undefined };
+  };
   const apply = useMutation({
-    mutationFn: () => {
-      const replaceIds = [...(replacePick ?? [])].sort((a, b) => a - b);
-      const opts = {
-        ...(withPorts ? applyOptions(choice, picked ?? new Set(), removeUnselected) : {}),
-        ...(replaceIds.length ? { remove_sensor_ids: replaceIds } : {}),
-      };
-      return Object.keys(opts).length
-        ? endpoints.applyTemplate(device.id, id, opts)
-        : endpoints.applyTemplate(device.id, id);
-    },
+    mutationFn: (r: ReturnType<typeof request>) =>
+      r.opts
+        ? endpoints.applyTemplate(device.id, r.id, r.opts)
+        : endpoints.applyTemplate(device.id, r.id),
     onSuccess: (r) => {
       setResult(r);
       void qc.invalidateQueries({ queryKey: ['sensors'] });
@@ -328,7 +332,7 @@ export function ApplyTemplateModal({
               variant="primary"
               busy={apply.isPending}
               disabled={!tpl || (withPorts && choice === 'choose' && picked === null)}
-              onClick={() => apply.mutate()}
+              onClick={() => apply.mutate(request())}
             >
               {t('templates.applyButton')}
             </Button>
