@@ -510,6 +510,7 @@ def exch_http(certs: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
 
     monkeypatch.setenv("NETMON_EXTRA_CA_FILE", str(certs.ca))
     tlsutil.trust_bundle_pem.cache_clear()
+    tlsutil.client_ssl_context.cache_clear()  # cached per process: an earlier test may have built it
     proc = subprocess.Popen(
         [sys.executable, str(SIM / "http_target.py"), "--port", "0", "--exchange",
          "--tls-cert", str(certs.server), "--tls-key", str(certs.server_key)],
@@ -525,7 +526,9 @@ def exch_http(certs: Any, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: F811
     finally:
         proc.terminate()
         proc.wait(10)
+        monkeypatch.delenv("NETMON_EXTRA_CA_FILE", raising=False)
         tlsutil.trust_bundle_pem.cache_clear()
+        tlsutil.client_ssl_context.cache_clear()  # no later test keeps the test CA
 
 
 def _violations(certs: Any, port: int) -> Any:  # noqa: F811
