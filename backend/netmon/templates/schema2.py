@@ -2107,6 +2107,7 @@ TOP_KEYS = (
     "params",
     "event_logs",  # [infra-S3] classic logs beyond System / Application an event_log may read
     "members",  # [infra-S4] the query whose rows are a cluster's member nodes
+    "facts",  # [infra-S4] S4-04 binding facts derived from a query's rows (code-known names)
     "queries",
     "sensors",
     "instance_sets",
@@ -2243,6 +2244,41 @@ def support_phases_out(template: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 MEMBERS_MATCH = ("name",)
+# [infra-S4] S4-04 the facts a template may derive (code-known: a template never writes an
+# arbitrary fact that drives behaviour) and how
+FACT_NAMES = ("cluster_member",)
+FACT_OPS = ("rows",)  # true when the query returned at least one row, false when none
+MAX_FACTS = len(FACT_NAMES)
+
+
+def _facts(v: Any, queries: Mapping[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """`facts: [{fact, query, op: rows}]` — lead ruling (a) on S4-04."""
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for i, f in enumerate(_items(v, "facts", "facts", MAX_FACTS, lo=1)):
+        path = join("facts", i)
+        d = lib._mapping(f, path)
+        lib._keys(d, path, ("fact", "query", "op"), ("fact", "query", "op"))
+        name = d["fact"]
+        if name not in FACT_NAMES:
+            raise TemplateError(join(path, "fact"), f"unknown fact: {name}")
+        if name in seen:
+            raise TemplateError(join(path, "fact"), f"duplicate fact: {name}")
+        seen.add(name)
+        qid = d["query"]
+        if not isinstance(qid, str) or qid not in queries:
+            raise TemplateError(join(path, "query"), f"unknown query: {qid}")
+        if queries[qid].get("for_each") or queries[qid].get("each_node"):
+            raise TemplateError(
+                join(path, "query"),
+                "a fact reads one query of the binding (not for_each / each_node)",
+            )
+        if d["op"] not in FACT_OPS:
+            raise TemplateError(
+                join(path, "op"), f"invalid value: must be one of {', '.join(FACT_OPS)}"
+            )
+        out.append({"fact": name, "query": qid, "op": d["op"]})
+    return out
 
 
 def _members(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
@@ -2385,6 +2421,8 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     out["version_probe"] = _version_probe(data.get("version_probe"), by_query)
     if data.get("members") is not None:  # [infra-S4] present only when declared
         out["members"] = _members(data["members"], by_query)
+    if data.get("facts") is not None:  # [infra-S4] S4-04; present only when declared
+        out["facts"] = _facts(data["facts"], by_query)
     ip = data.get("instance_param")
     if ip is not None and (ip not in by_param or by_param[ip]["type"] != "string"):
         raise TemplateError("instance_param", f"unknown param: {ip}")

@@ -283,3 +283,16 @@ async def test_dashboard_copies(rt: Any, admin: Any) -> None:
     finally:
         rt.features.values.pop("infra_servers", None)
         rt.features.values.pop("dashboards", None)
+
+
+def test_snapshot_carries_members_and_each_node() -> None:
+    from netmon.infra.bindings import resolve
+
+    t = _tpl()
+    snap = resolve.resolve(t, resolve.validate_params(t, {}))
+    assert snap["members"] == {"query": "nodes", "key": "Name", "match": "name"}
+    assert {q["id"] for q in snap["queries"] if q.get("each_node")} == {
+        "cluster_service",
+        "cluster_events",
+    }
+    assert "facts" not in snap

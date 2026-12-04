@@ -6,7 +6,7 @@
 # query, never failing the binding. Set attributes are the WMI property names (no renaming).
 schema: 2
 id: windows_server
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the WS-Man simulator (synthetic fixtures) only; not yet against a real server"
@@ -48,6 +48,10 @@ supported_versions:
       - {phase: extended, ends: "2027-01-12"}
 best_effort_below: "10.0.14393"
 version_probe: {query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}
+# [infra-S4] S4-04 a cheap hint for the cluster seed picker: the ClusSvc service exists on a
+# failover-cluster node (no cluster read access assumed: MSCluster is not read here)
+facts:
+  - {fact: cluster_member, query: cluster_probe, op: rows}
 priority_class: availability
 params:
   - key: critical_services
@@ -69,6 +73,15 @@ params:
       en: "Services that start automatically but stop by design (update checkers, trigger-start services)"
       he: "שירותים שמופעלים אוטומטית אבל נעצרים מעצמם (בודקי עדכונים, שירותים שמופעלים לפי טריגר)"
 queries:
+  - id: cluster_probe
+    name: {en: "Cluster service present", he: "שירות האשכול קיים"}
+    interval_s: 3600
+    timeout_s: 30
+    variants:
+      - when: {version: ">=6.3"}
+        verified: false
+        kind: service_state
+        names: [ClusSvc]
   - id: os
     name: {en: "Operating system", he: "מערכת הפעלה"}
     interval_s: 300

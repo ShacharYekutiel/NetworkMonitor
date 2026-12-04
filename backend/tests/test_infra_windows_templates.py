@@ -399,3 +399,80 @@ async def test_dashboards_copy(rt: Any, admin: Any, tid: str, dash: str) -> None
     finally:
         rt.features.values.pop("infra_servers", None)
         rt.features.values.pop("dashboards", None)
+
+
+# ------------------------------------------------------------------ [infra-S4] S4-04 cluster member hint
+def _ws_v1() -> dict[str, Any]:
+    import subprocess
+
+    text = subprocess.run(
+        ["git", "show", "7bb27a6:backend/netmon/templates/library/microsoft/windows_server.yaml"],
+        capture_output=True, text=True, check=True, cwd=Path(__file__).resolve().parents[2],
+    ).stdout  # fmt: skip
+    return load(yaml.safe_load(text), "shipped")
+
+
+def test_cluster_probe_and_fact_declaration() -> None:
+    t = _tpl("windows_server")
+    assert t["version"] == 2
+    assert t["facts"] == [{"fact": "cluster_member", "query": "cluster_probe", "op": "rows"}]
+    q = next(x for x in t["queries"] if x["id"] == "cluster_probe")
+    assert (q["variants"][0]["kind"], q["variants"][0]["fields"]["names"], q["interval_s"]) == (
+        "service_state",
+        ["ClusSvc"],
+        3600,
+    )
+
+
+@pytest.mark.parametrize(
+    ("services", "want"), [(["ClusSvc"], True), ([], False)], ids=["node", "standalone"]
+)
+async def test_cluster_member_fact_on_node_and_standalone(services: list[str], want: bool) -> None:
+    from netmon.infra.bindings import facts
+
+    def handle(_action: str, text: str, _body: bytes) -> bytes:
+        assert 'Name = "ClusSvc"' in text
+        rows = [
+            {
+                "Name": n,
+                "DisplayName": "Cluster Service",
+                "State": "Running",
+                "StartMode": "Auto",
+                "DelayedAutoStart": "false",
+                "ProcessId": "1400",
+            }
+            for n in services
+        ]
+        return _items(*rows)
+
+    t = _tpl("windows_server")
+    rq = next(r for r in _resolved(t, _defaults(t)) if r.query_id == "cluster_probe")
+    res = await kinds.get(rq.kind).execute(FakeSession(Endpoint(handle)), rq, ExecCtx())  # type: ignore[union-attr]
+    assert res.status == "ok"
+    prev = {"platform": "3", "edition": "Microsoft Windows Server 2022 Standard"}
+    assert facts.facts_from(t["facts"], {"cluster_probe": res}, prev) == {
+        **prev,
+        "cluster_member": want,
+    }
+
+
+def test_upgrade_preview_only_adds() -> None:
+    from types import SimpleNamespace
+
+    from netmon.infra.bindings import resolve, upgrade
+
+    v1 = _ws_v1()
+    assert v1["version"] == 1 and "facts" not in v1
+    b = SimpleNamespace(
+        id=1,
+        resolved=resolve.resolve(v1, _defaults(v1)),
+        params=_defaults(v1),
+        template_version=1,
+        upgrade=None,
+    )
+    pv, snap = upgrade.preview(b, [], _tpl("windows_server"))
+    assert pv["only_adds"] is True, pv
+    assert pv["queries_changed"] == [{"id": "cluster_probe", "change": "added"}]
+    assert pv["sensors_added"] == [] and pv["sensors_unfed"] == []
+    assert snap["facts"] == [{"fact": "cluster_member", "query": "cluster_probe", "op": "rows"}]
+    assert "facts" not in b.resolved and "members" not in b.resolved  # v1: unchanged shape

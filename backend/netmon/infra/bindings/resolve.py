@@ -329,7 +329,11 @@ def resolve(template: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str,
     source_template = {
         k: copy.deepcopy(v) for k, v in template.items() if k not in schema2.SOURCE_KEYS
     }
+    extra = {  # [infra-S4] only when the template declares them: other snapshots unchanged
+        k: copy.deepcopy(template[k]) for k in ("members", "facts") if template.get(k)
+    }
     return {
+        **extra,
         "format": SNAPSHOT_FORMAT,
         "template": meta,
         "params": copy.deepcopy(dict(params)),
