@@ -237,6 +237,19 @@ def merge(dir_path: str) -> int:
     return 0
 
 
+def warn_stale() -> None:
+    """Visible warning for durations lines whose spec is gone (renamed / deleted). They weigh
+    nothing in the plan (only existing specs are weighed; the median is for new specs) and the
+    aggregator's refreshed file drops them; not a failure."""
+    existing = set(specs())
+    stale = sorted(f for f in durations() if f not in existing)
+    if stale:
+        print(
+            f"::warning::durations file lists {len(stale)} specs not in the repo "
+            f"(drop them from {DURATIONS.name}): {' '.join(stale)}"
+        )
+
+
 def check() -> int:
     files = specs()
     shards, _, unmeasured = plan()
@@ -255,6 +268,7 @@ def check() -> int:
             print(f"::error::{f} as a Playwright filter selects {len(hits)} spec files: {hits}")
             return 1
     print(f"all {len(files)} i-specs are in exactly one of {len(shards)} shards")
+    warn_stale()
     if unmeasured:
         print(f"note: {len(unmeasured)} unmeasured (weighed as the median): {' '.join(unmeasured)}")
     return 0
@@ -274,6 +288,7 @@ def main(argv: list[str]) -> int:
         print(json.dumps(list(range(1, len(plan()[0]) + 1))))
         return 0
     if cmd == "show":
+        warn_stale()
         shards, secs, _ = plan()
         for i, (s, t) in enumerate(zip(shards, secs, strict=True), 1):
             print(f"shard {i}/{len(shards)}: {len(s)} specs, ~{t / 60:.1f} min: {s[0]} .. {s[-1]}")
