@@ -1031,7 +1031,7 @@ SYNCHRONIZE = 0x00100000
 PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000
 WAIT_OBJECT_0 = 0
 JOB_OBJECT_LIMIT_PROCESS_TIME = 0x00000002
-ERROR_NOT_ENOUGH_QUOTA = 1816
+STATUS_QUOTA_EXCEEDED = 0xC0000044  # NTSTATUS, = 3221225540 as an exit code
 GENERIC_READ = 0x80000000
 GENERIC_WRITE = 0x40000000
 FILE_SHARE_READ = 0x00000001
@@ -1190,8 +1190,18 @@ def test_spike6_job_process_memory_limit() -> None:
 
 @windows_test
 def test_spike6_job_cpu_time_limit(record_property) -> None:  # noqa: ANN001
-    """PerProcessUserTimeLimit: the system ends a busy loop (documented exit code:
-    ERROR_NOT_ENOUGH_QUOTA; recorded in the JUnit properties either way)."""
+    """PerProcessUserTimeLimit: the system ends a busy loop with STATUS_QUOTA_EXCEEDED.
+
+    Sources (Microsoft Learn): JOBOBJECT_BASIC_LIMIT_INFORMATION, PerProcessUserTimeLimit:
+    "If it has, the process is terminated" - no exit status given for the per-process limit
+    (ERROR_NOT_ENOUGH_QUOTA, 1816, is documented only for the per-JOB limit,
+    PerJobUserTimeLimit / EndOfJobTimeAction);
+    https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information
+    The value itself is the NTSTATUS defined in [MS-ERREF] 2.3.1, "0xC0000044
+    STATUS_QUOTA_EXCEEDED: Insufficient quota exists to complete the operation";
+    https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55
+    Observed on windows-latest (S8-D6 job 145119808930). The exact code is asserted so that a
+    change is noticed (the runner maps it to "CPU limit")."""
     k32 = _k32()
     job = _win_job(k32, JOB_OBJECT_LIMIT_PROCESS_TIME | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                    proc_user_time_s=1.0)  # fmt: skip
@@ -1200,9 +1210,9 @@ def test_spike6_job_cpu_time_limit(record_property) -> None:  # noqa: ANN001
         h = _win_spawn_in_job(k32, job, [_base_python(), "-c", "while True: pass"])
         code = _win_exit_code(k32, h, 60_000)
         record_property("cpu_limit_exit_code", code)
-        assert code != 0
+        record_property("cpu_limit_exit_code_hex", f"0x{code:08X}")
         assert time.monotonic() - started < 30
-        assert code == ERROR_NOT_ENOUGH_QUOTA, f"ended with {code}, not ERROR_NOT_ENOUGH_QUOTA"
+        assert code == STATUS_QUOTA_EXCEEDED, f"ended with 0x{code:08X}, not 0xC0000044"
     finally:
         k32.CloseHandle(job)
 
@@ -1404,10 +1414,9 @@ def _q(path: str) -> str:
 
 @windows_test
 @windows_service_test
-def test_spike5_virtual_account_via_sc_and_nssm() -> None:
-    """sc.exe config obj= "NT SERVICE\\<name>" without password= (ChangeServiceConfigW: the
-    password must be NULL for a virtual account); then the same through NSSM if it is on PATH
-    (`nssm set <name> ObjectName "NT SERVICE\\<name>"` with an empty password)."""
+def test_spike5_virtual_account_via_sc() -> None:
+    """The product route (IT.13.2, S8-D4): sc.exe config obj= "NT SERVICE\\<name>" without
+    password= (ChangeServiceConfigW: the password must be NULL for a virtual account)."""
     if not _is_admin():
         pytest.skip("needs an elevated shell")
     name = "NetMonSpikeVA1"
@@ -1418,18 +1427,52 @@ def test_spike5_virtual_account_via_sc_and_nssm() -> None:
         assert f"NT SERVICE\\{name}".lower() in _sc("qc", name).stdout.lower()
     finally:
         _sc("delete", name, check=False)
+
+
+def _console_text(data: bytes) -> str:
+    """NSSM writes UTF-16LE when its output is redirected; other tools write the ANSI page."""
+    if b"\x00" in data:
+        return data.decode("utf-16-le", errors="replace").replace("\ufeff", "")
+    return data.decode("utf-8", errors="replace")
+
+
+@windows_test
+@windows_service_test
+def test_spike5_nssm_cannot_set_a_virtual_account(record_property) -> None:  # noqa: ANN001
+    """Known limitation, asserted (not skipped): NSSM 2.24 (Chocolatey on windows-latest) refuses
+    `nssm set <svc> ObjectName "NT SERVICE\\<svc>" ""` with "ChangeServiceConfig(): The account
+    name is invalid or does not exist" (it passes an empty password, not NULL). Hence sc.exe in
+    install.ps1. If this test fails because NSSM now accepts it, revisit IT.13.2 / S8-D4."""
+    if not _is_admin():
+        pytest.skip("needs an elevated shell")
     nssm = shutil.which("nssm")
     if not nssm:
-        pytest.skip("sc.exe part passed; nssm not on PATH: NSSM part untested")
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            pytest.fail("nssm is expected on the hosted runner (Chocolatey) and is not on PATH")
+        pytest.skip("nssm not on PATH (the S8-D6 job has it)")
+    banner = subprocess.run([nssm], capture_output=True, check=False)
+    first = (_console_text(banner.stdout + banner.stderr).strip().splitlines() or [""])[0]
+    record_property("nssm_banner", first)
     name = "NetMonSpikeVA2"  # a deleted service name can stay "marked for deletion" for a while
     subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
-    assert subprocess.run([nssm, "install", name, _base_python(), "-c", "pass"],
-                          capture_output=True, check=False).returncode == 0  # fmt: skip
+    inst = subprocess.run([nssm, "install", name, _base_python(), "-c", "pass"],
+                          capture_output=True, check=False)  # fmt: skip
+    assert inst.returncode == 0, _console_text(inst.stdout + inst.stderr)
     try:
         r = subprocess.run([nssm, "set", name, "ObjectName", f"NT SERVICE\\{name}", ""],
-                           capture_output=True, text=True, check=False)  # fmt: skip
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert f"NT SERVICE\\{name}".lower() in _sc("qc", name).stdout.lower()
+                           capture_output=True, check=False)  # fmt: skip
+        out = _console_text(r.stdout + r.stderr).strip()
+        record_property("nssm_set_objectname_rc", r.returncode)
+        record_property("nssm_set_objectname_output", out)
+        qc = _sc("qc", name).stdout
+        record_property("nssm_service_start_name", next(
+            (ln.strip() for ln in qc.splitlines() if "SERVICE_START_NAME" in ln), ""))  # fmt: skip
+        accepted = r.returncode == 0 and f"NT SERVICE\\{name}".lower() in qc.lower()
+        assert not accepted, (
+            "NSSM now sets a virtual account: revisit IT.13.2 / S8-D4 (sc.exe route)"
+        )
+        assert r.returncode != 0, out
+        assert "account name is invalid" in out.lower(), out
     finally:
         subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
 
