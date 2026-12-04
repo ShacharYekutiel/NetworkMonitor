@@ -8376,7 +8376,9 @@ has one (else NULL).
 
 **AD import binds without a dry run** (c940da6): templates chosen in the import are bound to the created / linked
 devices with their default params and no per-device dry run (the S1 host-import rule; up to 100 servers per
-transaction). `detected_version` stays NULL until each binding's first collection, which detects it as usual.
+transaction). `detected_version` stays NULL until each binding's first collection, which detects it as usual. A computer
+without `dNSHostName` is proposed `create` with its computer name as the host (resolved through the DNS search
+domain; b1df793); the preview shows it, so the admin can choose `skip`.
 
 ## [infra-S3] Settings keys
 

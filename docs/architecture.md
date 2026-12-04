@@ -6141,7 +6141,7 @@ stored; the stored-secret rule applies.
   skip disabled (UAC bit 2, default ON), skip stale (`lastLogonTimestamp` older than N days, default 90), name RE2
   applied locally. All values escaped by RFC 4515 in our code. At most `infra_ad_import_max` objects per preview; more
   → `capped: true` with the count, "narrow the OU or the filter" — never a silent cut.
-- **Preview** (nothing stored): per computer the proposed device (name, host = `dNSHostName`), match against existing
+- **Preview** (nothing stored): per computer the proposed device (name, host = `dNSHostName`; a computer **without** `dNSHostName` is still proposed `create` with its computer name as the host, resolved through the server's DNS search domain — b1df793; the preview shows that host so the admin can choose `skip`), match against existing
   devices (by DNS name, else name; ambiguous never linked — the S1 host-preview rules), proposed action `create` /
   `link` / `skip`.
 - **Import:** into a chosen group, with chosen templates bound **with their defaults and no per-device dry run** (as built in c940da6, the S1 host-import rule: a dry run against up to 100 servers per transaction would hold the import for minutes; each binding's product version is detected at its first collection, and a query a server denies shows on that binding as usual), ≤ 100 devices per
