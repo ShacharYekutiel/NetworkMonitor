@@ -764,3 +764,18 @@ def test_tls_pool_per_name_copies_the_transport_settings(proxy: str | None) -> N
     assert new["_ssl_context"] is verify and new["_max_connections"] == 7
     assert new["_connections"] == [] and new["_requests"] == []
     assert set(vars(b)) == set(vars(inner)) == {"_pool"}
+
+
+async def test_a_tls_failure_on_one_address_is_not_hidden_by_a_later_refusal(
+    loopback_on: None,
+    monkeypatch: pytest.MonkeyPatch,
+    one_name_tls: tuple[int, ssl.SSLContext, type[_KeepAliveTarget], list[str]],
+) -> None:
+    """bad.test has two addresses: the first answers with a certificate for another name, the
+    second refuses. The next address is tried, and the error reported is the TLS one."""
+    port, verify, _handler, sni = one_name_tls
+    fake_dns(monkeypatch, {"bad.test": ["127.0.0.1", "127.0.0.2"]})
+    async with egress.guarded_client(verify=verify, trust_env=False, timeout=5) as client:
+        with pytest.raises(httpx.ConnectError, match="(?i)certificate"):
+            await client.get(f"https://bad.test:{port}/")
+    assert sni == ["bad.test"]
