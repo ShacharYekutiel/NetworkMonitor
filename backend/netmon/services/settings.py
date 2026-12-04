@@ -266,6 +266,68 @@ SQL_REASONS: dict[str, str] = {
     "infra_sql_job_failed_status": "owner item 21: status of Agent jobs whose last run failed; "
     "jobs listed as critical on a binding are always down",
 }
+# [infra-S6] architecture § IT.11.13 (append-only): protections -> default ...
+EXCH_FLAGS: dict[str, bool] = {
+    "infra_mgmt_cmdlets_block_excess": True,  # protection, ON (S1 decision 4 on the cmdlets)
+    "infra_exchange_psrp_https_only": True,  # protection, ON (owner item 28 default)
+}
+# ... integer limits -> (default, minimum, maximum) (owner items 24 / 25 as settings) ...
+EXCH_LIMITS: dict[str, tuple[int, int, int]] = {
+    "infra_ldap_page_size": (500, 1, 1000),
+    "infra_ldap_timeout_s": (30, 1, 300),
+    "infra_probe_timeout_s": (10, 1, 120),
+    "infra_psrp_operation_timeout_s": (60, 5, 600),
+    "infra_psrp_max_objects": (5000, 1, 100_000),  # clamped to infra_query_max_rows at use
+    "infra_exchange_privilege_check_interval_s": (86_400, 3600, 604_800),
+    "infra_exchange_psrp_server_retry_s": (300, 60, 86_400),
+    "infra_exchange_queue_warning": (100, 0, 1_000_000),  # item 24
+    "infra_exchange_queue_down": (500, 0, 1_000_000),  # item 24 (>= warning)
+    "infra_exchange_poison_warning": (0, 0, 1_000_000),  # item 24
+    "infra_exchange_cert_warning_days": (60, 1, 3650),  # item 25
+    "infra_exchange_cert_down_days": (14, 0, 3650),  # item 25 (<= warning)
+}
+# ... and the two status choices (items 26 / 27)
+EXCH_OTHER: dict[str, Any] = {
+    "infra_exchange_db_not_preferred_status": "warning",  # item 26
+    "infra_exchange_maintenance_status": "warning",  # item 27
+}
+EXCH_STATUSES = ("warning", "down", "off")
+# (warning key, down key, the down key's allowed side of the warning key): a queue's red
+# length must not be below its yellow one; a certificate's red days must not be above its
+# yellow days -> 422 at the down key (architecture § IT.11.13 cross-key rules)
+EXCH_PAIRS = (
+    ("infra_exchange_queue_warning", "infra_exchange_queue_down", "ge"),
+    ("infra_exchange_cert_warning_days", "infra_exchange_cert_down_days", "le"),
+)
+EXCH_REASONS: dict[str, str] = {
+    "infra_mgmt_cmdlets_block_excess": "a cmdlet account that can run more than the 7 approved "
+    "Get-* cmdlets collects nothing until an admin accepts the risk; OFF = warning only",
+    "infra_exchange_psrp_https_only": "owner item 28: the cmdlet connection uses HTTPS; OFF "
+    "allows HTTP only with Kerberos message encryption (protection, ON)",
+    "infra_ldap_page_size": "entries per LDAP page; AD's default page limit is 1000",
+    "infra_ldap_timeout_s": "longest an LDAP search may take",
+    "infra_probe_timeout_s": "longest a TCP / TLS / SMTP / DNS probe waits",
+    "infra_psrp_operation_timeout_s": "longest one management cmdlet may run on the Exchange "
+    "server",
+    "infra_psrp_max_objects": "objects kept from one cmdlet's output (at most the query row limit)",
+    "infra_exchange_privilege_check_interval_s": "how often the cmdlet account's commands are "
+    "re-checked",
+    "infra_exchange_psrp_server_retry_s": "a server that failed to serve the cmdlets is tried "
+    "again after this time; meanwhile the next server serves",
+    "infra_exchange_queue_warning": "owner item 24: a transport queue longer than this turns "
+    "yellow",
+    "infra_exchange_queue_down": "owner item 24: a transport queue longer than this turns red",
+    "infra_exchange_poison_warning": "owner item 24: the poison queue turns yellow above this "
+    "many messages (0 = from the first)",
+    "infra_exchange_cert_warning_days": "owner item 25: a certificate expiring within this many "
+    "days turns yellow",
+    "infra_exchange_cert_down_days": "owner item 25: a certificate expiring within this many "
+    "days turns red",
+    "infra_exchange_db_not_preferred_status": "owner item 26: status when a database runs on a "
+    "server other than its preferred one; off = shown only",
+    "infra_exchange_maintenance_status": "owner item 27: status of an Exchange server in "
+    "maintenance; off = shown only",
+}
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {
     "infra_storage_block_excess_privileges": True,  # protection, ON (S1 decision 4 on storage)
@@ -474,6 +536,9 @@ DEFAULTS: dict[str, Any] = {
     **SQL_FLAGS,  # [infra-S5]
     **{k: v[0] for k, v in SQL_LIMITS.items()},  # [infra-S5]
     **SQL_OTHER,  # [infra-S5]
+    **EXCH_FLAGS,  # [infra-S6]
+    **{k: v[0] for k, v in EXCH_LIMITS.items()},  # [infra-S6]
+    **EXCH_OTHER,  # [infra-S6]
 }
 
 # [if-noise] plain keys written by PUT /api/settings as they come (validated by the schema)
@@ -651,6 +716,9 @@ def settings_out(
         **{k: bool(values[k]) for k in SQL_FLAGS},  # [infra-S5]
         **{k: values[k] for k in SQL_LIMITS},  # [infra-S5]
         **{k: copy.deepcopy(values[k]) for k in SQL_OTHER},  # [infra-S5]
+        **{k: bool(values[k]) for k in EXCH_FLAGS},  # [infra-S6]
+        **{k: values[k] for k in EXCH_LIMITS},  # [infra-S6]
+        **{k: values[k] for k in EXCH_OTHER},  # [infra-S6]
         # [infra-F0] IT-X9 read-only automatic signal
         "settings_automatic": automatic_out(set(ADAPTIVE) if automatic is None else automatic),
     }

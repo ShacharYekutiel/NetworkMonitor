@@ -341,6 +341,30 @@ async def db_rows(session: Any) -> list[Mapping[str, Any]]:
     return [r for r in (await session.execute(q)).scalars().all() if isinstance(r, Mapping)]
 
 
+async def psrp_rows(session: Any) -> list[Mapping[str, Any]]:
+    """[infra-S6] The stored `psrp` credentials (Kerberos only: no `auth` key stored, so
+    `auth: kerberos` is added here; plain keys `realm`, `username`, `kdc` only)."""
+    from sqlalchemy import text
+
+    q = text(
+        "SELECT data FROM connection_profiles WHERE kind = 'psrp' "
+        "UNION ALL SELECT data FROM node_credentials WHERE kind = 'psrp'"
+    )
+    return [
+        {**r, "auth": "kerberos"}
+        for r in (await session.execute(q)).scalars().all()
+        if isinstance(r, Mapping)
+    ]
+
+
+def mgmt_cmdlets_on(rt: Any) -> bool:
+    """[infra-S6] option B: `infra_applications` and `infra_mgmt_cmdlets` both ON."""
+    enabled = getattr(getattr(rt, "features", None), "enabled", None)
+    return bool(
+        enabled is not None and enabled("infra_applications") and enabled("infra_mgmt_cmdlets")
+    )
+
+
 def applications_on(rt: Any) -> bool:
     """[infra-S5] `infra_applications` (the area of the `db` credential kind)."""
     enabled = getattr(getattr(rt, "features", None), "enabled", None)
@@ -360,7 +384,7 @@ async def refresh(rt: Any) -> Path | None:
         gen = _state.started
     realms: list[WinrmRealm] = []
     warnings: list[str] = []
-    servers, apps = servers_on(rt), applications_on(rt)
+    servers, apps, mgmt = servers_on(rt), applications_on(rt), mgmt_cmdlets_on(rt)
     if servers or apps:
         async with rt.sessionmaker() as session:
             if servers:
@@ -369,6 +393,10 @@ async def refresh(rt: Any) -> Path | None:
                 db_realms, db_warnings = realms_of(await db_rows(session), "SQL Server")
                 realms = merge_realms([*realms, *db_realms])
                 warnings = [*warnings, *(w for w in db_warnings if w not in warnings)]
+            if mgmt:  # [infra-S6] the Exchange management cmdlets (PSRP) credentials
+                ps_realms, ps_warnings = realms_of(await psrp_rows(session), "Exchange cmdlets")
+                realms = merge_realms([*realms, *ps_realms])
+                warnings = [*warnings, *(w for w in ps_warnings if w not in warnings)]
     run_dir = Path(rt.settings.data_dir) / "run"
 
     def apply() -> tuple[Path | None, tuple[str, ...]]:

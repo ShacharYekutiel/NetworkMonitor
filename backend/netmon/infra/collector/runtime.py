@@ -164,6 +164,13 @@ SQL_CTX_KEYS = {
     "sql_privilege_db_batch": "infra_sql_privilege_db_batch",
 }
 
+# [infra-S6] the LDAP / probe limits (architecture § IT.11.13), read with them
+EXCH_CTX_KEYS = {
+    "ldap_page_size": "infra_ldap_page_size",
+    "ldap_timeout_s": "infra_ldap_timeout_s",
+    "probe_timeout_s": "infra_probe_timeout_s",
+}
+
 VSPHERE_CTX_KEYS = (
     "vsphere_update_interval_s",
     "vsphere_resync_interval_s",
@@ -562,7 +569,7 @@ class InfraCollector:
             async with self.rt.sessionmaker() as session:
                 vals = {
                     f: await settings_svc.get(session, key)
-                    for f, key in (SOURCE_CTX_KEYS | SQL_CTX_KEYS).items()  # [infra-S5] + SQL
+                    for f, key in (SOURCE_CTX_KEYS | SQL_CTX_KEYS | EXCH_CTX_KEYS).items()  # S5, S6
                 }
                 threads = await settings_svc.get(session, "infra_collect_threads_winrm")
         except Exception:  # noqa: BLE001 - the previous values stay in force

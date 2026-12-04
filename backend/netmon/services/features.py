@@ -82,6 +82,9 @@ FEATURES: tuple[str, ...] = (
     "infra_storage",
     "infra_hardware",
     "infra_applications",
+    # [infra-S6] option B of the applications area (management cmdlets, design § 9.1): not an
+    # area of its own; it needs `infra_applications` and a per-organisation opt-in as well
+    "infra_mgmt_cmdlets",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1), append-only. Network
 # tests count `FEATURES` without these, so neither line's additions break the other's count.
@@ -93,9 +96,12 @@ INFRA_FEATURES: tuple[str, ...] = (
     "infra_storage",
     "infra_hardware",
     "infra_applications",
+    "infra_mgmt_cmdlets",  # [infra-S6] not an area (INFRA_AREA_FEATURES stops before it)
 )
 # [infra-F0] the area toggles (data-model § [infra-F0] Settings keys)
-INFRA_AREA_FEATURES: tuple[str, ...] = INFRA_FEATURES[2:]
+INFRA_AREA_FEATURES: tuple[str, ...] = INFRA_FEATURES[
+    2 : INFRA_FEATURES.index("infra_mgmt_cmdlets")
+]
 PHASE3_FEATURES: tuple[str, ...] = FEATURES[
     FEATURES.index("config_backup") : FEATURES.index("chat_ack") + 1
 ]

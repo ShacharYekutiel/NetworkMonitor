@@ -45,12 +45,12 @@ router = APIRouter()
 
 # ---------------------------------------------------------------- helpers
 async def _exec_ctx(session: Any) -> ExecCtx:
-    from netmon.infra.collector.runtime import SOURCE_CTX_KEYS, SQL_CTX_KEYS
+    from netmon.infra.collector.runtime import EXCH_CTX_KEYS, SOURCE_CTX_KEYS, SQL_CTX_KEYS
     from netmon.services import settings as settings_svc
 
     # [infra-S3] QA2 S3-02 defect: the preview collects under the installation's WinRM
     # protections and limits too (unset → the ExecCtx defaults: HTTPS only, no NTLM)
-    keys = SOURCE_CTX_KEYS | SQL_CTX_KEYS  # [infra-S5] the SQL session limits too
+    keys = SOURCE_CTX_KEYS | SQL_CTX_KEYS | EXCH_CTX_KEYS  # [infra-S5] SQL, [infra-S6] LDAP
     vals = {f: await settings_svc.get(session, key) for f, key in keys.items()}
     return ExecCtx(
         response_max_bytes=await svc.setting(session, "infra_response_max_bytes"),

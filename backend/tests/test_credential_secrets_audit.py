@@ -23,7 +23,10 @@ from sqlalchemy import text
 from netmon.services import audit, conn_profiles
 from tests.conftest import make_device, requires_db
 
-FEATURES = ("infra_virtualization", "infra_storage", "infra_servers", "infra_applications")
+FEATURES = (
+    "infra_virtualization", "infra_storage", "infra_servers", "infra_applications",
+    "infra_mgmt_cmdlets",  # [infra-S6] the psrp kind
+)  # fmt: skip
 
 
 def _mark(kind: str, field: str) -> str:
@@ -117,6 +120,21 @@ BODIES: dict[str, Callable[[str], list[dict[str, Any]]]] = {
     "storage_api": _password_only,
     "winrm": _winrm,
     "db": _password_only,  # [infra-S5]
+    "ldap": lambda kind: [  # [infra-S6]
+        {
+            "hosts": ["dc1.corp.example"],
+            "username": "svc@corp.example",
+            "password": _mark(kind, "password"),
+        }
+    ],  # fmt: skip
+    "psrp": lambda kind: [  # [infra-S6] Kerberos only: a password and a keytab
+        {
+            "username": "svc@CORP.EXAMPLE",
+            "realm": "CORP.EXAMPLE",
+            "password": _mark(kind, "password"),
+            "keytab": _keytab("CORP.EXAMPLE"),
+        }
+    ],  # fmt: skip
 }
 
 
@@ -136,6 +154,8 @@ def test_every_kind_declares_its_secret_fields() -> None:
         "storage_api": cr.STORAGE_API_FIELDS,
         "winrm": cr.WINRM_FIELDS,
         "db": cr.DB_FIELDS,  # [infra-S5]
+        "ldap": cr.LDAP_FIELDS,  # [infra-S6]
+        "psrp": cr.PSRP_FIELDS,  # [infra-S6]
     }
     # the sealed form of every node-table kind covers exactly its declared fields
     for kind, fields in secretbox.NODE_TABLE_FIELDS.items():

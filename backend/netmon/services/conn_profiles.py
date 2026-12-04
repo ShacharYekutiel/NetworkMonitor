@@ -401,12 +401,53 @@ def _db_spec() -> KindSpec:
     )
 
 
+def _ldap_spec() -> KindSpec:
+    """[infra-S6] kind `ldap`: as `db` (node table, sealing, write-only `password`); the
+    data-specific parts dispatch on the input model / the stored `source` + `security`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.LdapIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "ldap",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.LDAP_FIELDS),
+            "secret_fields": cr.LDAP_FIELDS,
+        }
+    )
+
+
+def _psrp_spec() -> KindSpec:
+    """[infra-S6] kind `psrp`: as `winrm` (node table, sealing, write-only `password`,
+    `keytab`); the data-specific parts dispatch on the input model / the stored `transport`
+    without `auth`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.PsrpIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "psrp",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.PSRP_FIELDS),
+            "secret_fields": cr.PSRP_FIELDS,
+        }
+    )
+
+
 NODE_KINDS: dict[str, KindSpec] = {
     "http_api": _http_api_spec(),
     "vsphere": _vsphere_spec(),  # [infra-S1]
     "storage_api": _storage_spec(),  # [infra-S2]
     "winrm": _winrm_spec(),  # [infra-S3]
     "db": _db_spec(),  # [infra-S5]
+    "ldap": _ldap_spec(),  # [infra-S6]
+    "psrp": _psrp_spec(),  # [infra-S6]
 }
 ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
 

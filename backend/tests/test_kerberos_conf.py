@@ -627,3 +627,49 @@ async def test_db_and_winrm_same_realm_stable(db_stub: SimpleNamespace, tmp_path
         assert conf.read_text() == text
     assert conf.stat().st_mtime_ns == before
     assert db_stub.events == []
+
+
+# ---------------------------------------------------------------- [infra-S6] psrp credentials
+async def test_psrp_realms_only_while_both_toggles_on(
+    db_stub: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[infra-S6] A `psrp` credential (Kerberos only, no `auth` stored) adds its realm / KDCs
+    only while `infra_applications` and `infra_mgmt_cmdlets` are both ON; otherwise the SSO
+    file stays byte-identical; SSO wins a conflict."""
+    rows = [
+        {"username": "svc@EXCH.EXAMPLE", "realm": "EXCH.EXAMPLE", "kdc": ["dc1.exch.example"],
+         "transport": "https"},
+        {"realm": "EXAMPLE.NET", "kdc": ["evil.example.net"]},
+    ]  # fmt: skip
+
+    async def psrp_rows(_s: Any) -> list[Any]:
+        return [{**r, "auth": "kerberos"} for r in rows]
+
+    monkeypatch.setattr(kc, "psrp_rows", psrp_rows)
+    monkeypatch.setattr(
+        kc,
+        "mgmt_cmdlets_on",
+        lambda rt: (
+            bool(rt.features.values.get("infra_applications"))
+            and bool(rt.features.values.get("infra_mgmt_cmdlets"))
+        ),
+    )
+    run = tmp_path / "run"
+    conf = run / "krb5.conf"
+    feats = db_stub.rt.features.values
+    feats["infra_servers"] = False
+    kc.write_sso(run, ["EXAMPLE.NET"])
+    for apps, mgmt in ((False, False), (True, False), (False, True)):
+        feats["infra_applications"], feats["infra_mgmt_cmdlets"] = apps, mgmt
+        await kc.refresh(db_stub.rt)
+        assert conf.read_text() == GOLDEN_SSO, (apps, mgmt)
+    feats["infra_applications"], feats["infra_mgmt_cmdlets"] = True, True
+    await kc.refresh(db_stub.rt)
+    text = conf.read_text()
+    assert text.startswith(GOLDEN_SSO) and "EXCH.EXAMPLE = {" in text
+    assert "dc1.exch.example" in text and "evil.example.net" not in text  # SSO wins
+    assert any(_names_realm(e, "EXAMPLE.NET") for e in db_stub.events)
+    feats["infra_mgmt_cmdlets"] = False
+    await kc.refresh(db_stub.rt)
+    assert conf.read_text() == GOLDEN_SSO
+    feats.pop("infra_mgmt_cmdlets", None)

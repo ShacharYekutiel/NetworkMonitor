@@ -68,7 +68,7 @@ async def _unique_name(session: DB, kind: str, name: str, exclude: int | None) -
 
 async def _check_policy(session: DB, kind: str, pending: Any) -> None:
     """[infra-S5] the save rules of a node-table kind that read a setting (db / winrm: NTLM)."""
-    if kind in ("db", "winrm"):
+    if kind in ("db", "winrm", "ldap", "psrp"):  # [infra-S6] ldap / psrp
         from netmon.infra.credentials import check_policy
 
         await check_policy(session, kind, pending)
@@ -338,13 +338,20 @@ async def _run_test(
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
-    if kind not in ("http_api", "vsphere", "storage_api", "winrm", "db") and body.port is not None:
+    if (
+        kind not in ("http_api", "vsphere", "storage_api", "winrm", "db", "ldap", "psrp")
+        and body.port is not None
+    ):  # [infra-S6] ldap / psrp: the port went through the NL-1 gate
         raise validation_error(  # IT-X16; [infra-S3] winrm too
             ["body", "port"],
             "port is only valid for http_api, vsphere, storage_api and winrm profiles",
         )
     if kind != "db" and body.instance is not None:  # [infra-S5]
         raise validation_error(["body", "instance"], "instance is only valid for db profiles")
+    if kind != "psrp" and body.server_device_id is not None:  # [infra-S6]
+        raise validation_error(
+            ["body", "server_device_id"], "server_device_id is only valid for psrp profiles"
+        )
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
     elif kind != "http_api" and body.path is not None:
@@ -374,6 +381,15 @@ async def _run_test(
             out = await _winrm_test(rt, host, stored, profile_id, body.port)
         elif kind == "db":  # [infra-S5] S5-04 (never the SSH test; NL-1 gate already applied)
             out = await _db_test(rt, host, stored)
+        elif kind == "ldap":  # [infra-S6] S6-03 (the credential's own DCs; NL-1 gate applied)
+            from netmon.infra.exchange import conntest as exch_conntest
+
+            out = await exch_conntest.ldap_test(stored)
+        elif kind == "psrp":  # [infra-S6] S6-03 (a member server; NL-1 gate applied)
+            from netmon.infra.exchange import conntest as exch_conntest
+
+            out = await exch_conntest.psrp_test(rt, stored["server"], stored["secret"],
+                                                stored["limits"])  # fmt: skip
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -681,6 +697,20 @@ async def test_new_profile(
         )
         await _check_policy(session, body.kind, form)
         return await _run_test(rt, session, ctx, body.kind, form, None, None, body)
+    if body.kind in ("ldap", "psrp"):  # [infra-S6] NL-1: the stored-secret gate, no typed host
+        from netmon.infra import credentials as cr
+
+        form = await cr.device_form(
+            session,
+            body.kind,
+            device_id=body.device_id,
+            host=body.host,
+            credentials=body.credentials,
+            port=body.port,
+        )
+        await _check_policy(session, body.kind, form)
+        stored = await _exchange_test_input(session, body.kind, body, form)
+        return await _run_test(rt, session, ctx, body.kind, stored, None, None, body)
     if body.kind == "winrm" and body.device_id is not None and body.host is None:
         pending = await _winrm_device_form(session, body)
         if pending is not None:
@@ -757,12 +787,70 @@ def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
     entered in the request's `credentials` (a value or "" counts as entered, as 1.8.1)."""
     from netmon.infra import credentials as cr
 
-    fields = {cr.HTTP_API: cr.HTTP_API_FIELDS, cr.WINRM: cr.WINRM_FIELDS}.get(  # [infra-S3]
+    fields = {
+        cr.HTTP_API: cr.HTTP_API_FIELDS,
+        cr.WINRM: cr.WINRM_FIELDS,  # [infra-S3]
+        cr.PSRP: cr.PSRP_FIELDS,
+    }.get(  # [infra-S6]
         p.kind, ("password",)
     )
     entered = {k for k, v in (given if isinstance(given, dict) else {}).items() if v is not None}
     plain = cr.open_data(p.data, cr.profile_owner(p.id))[0] if p.data else {}
     return [f for f in fields if plain.get(f) and f not in entered]
+
+
+async def _exchange_test_input(
+    session: DB, kind: str, body: ProfileTestIn, form: dict[str, Any]
+) -> dict[str, Any]:
+    """[infra-S6] What the `ldap` / `psrp` test runs with, read before `_run_test` closes the
+    session. `ldap`: the session secret (`login_settings` → the login settings' connection).
+    `psrp` (NL-1): the server is a member (`member_of`, source `ldap`) of the organisation
+    device — `server_device_id`, else the first in the organisation's server order; a
+    non-member → `422 secret_required`, no connection; the PSRP limits."""
+    from netmon.infra import credentials as cr
+    from netmon.services import settings as settings_svc
+
+    if body.device_id is None:
+        raise validation_error(["body", "device_id"], "Field required")
+    if body.server_device_id is not None and body.server_device_id == body.device_id:
+        raise validation_error(
+            ["body", "server_device_id"], "a member server, not the organisation"
+        )
+    if kind == "ldap":
+        return await cr.ldap_test_secret(session, form)
+    members = await cr.psrp_members(session, body.device_id)
+    if body.server_device_id is not None:
+        server = next((m for m in members if int(m.id) == body.server_device_id), None)
+        if server is None:
+            raise ApiError(
+                422,
+                "secret_required",
+                "The cmdlet credential is used only for member servers of this organisation",
+                [{"loc": ["body", "server_device_id"], "msg": "not a member server of the "
+                  "organisation"}],
+            )  # fmt: skip
+    elif members:
+        server = members[0]
+    else:
+        raise validation_error(["body", "device_id"], "the organisation has no member servers yet")
+
+    async def get(key: str) -> Any:
+        return await settings_svc.get(session, key)
+
+    limits = {
+        "operation_timeout_s": int(await get("infra_psrp_operation_timeout_s")),
+        "max_objects": min(
+            int(await get("infra_psrp_max_objects")), int(await get("infra_query_max_rows"))
+        ),
+        "response_max_bytes": int(await get("infra_response_max_bytes")),
+        "https_only": bool(await get("infra_exchange_psrp_https_only")),
+        "block_excess": bool(await get("infra_mgmt_cmdlets_block_excess")),
+    }
+    return {
+        "secret": cr.psrp_session_secret(form),
+        "server": {"device_id": int(server.id), "name": server.name, "host": server.host},
+        "limits": limits,
+    }
 
 
 async def _check_node_secret_target(session: DB, p: ConnectionProfile, body: ProfileTestIn) -> None:
@@ -804,6 +892,19 @@ async def test_profile(
         await _check_node_secret_target(session, p, body)
     stored: Any = p.data
     pid: int | None = p.id
+    if p.kind in ("ldap", "psrp"):  # [infra-S6] NL-1: a changed travel rule needs the secret
+        from netmon.infra import credentials as cr
+
+        if body.host is not None:
+            raise validation_error(
+                ["body", "host"], f"a {p.kind} test has no typed host: name the device"
+            )
+        form = cr.profile_test_form(
+            p.kind, cr.open_data(p.data, cr.profile_owner(p.id))[0], body.credentials, body.port
+        )
+        await _check_policy(session, p.kind, form)
+        stored = await _exchange_test_input(session, p.kind, body, form)
+        return await _run_test(rt, session, ctx, p.kind, stored, None, p.name, body, profile_id)
     if p.kind == "db":  # [infra-S5] NL-1: a changed port / instance / ... needs the secret
         from netmon.infra import credentials as cr
 

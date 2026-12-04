@@ -66,6 +66,10 @@ WINRM_FIELDS = ("password", "keytab", "client_key_pem")
 DB = "db"  # [infra-S5]
 DB_FIELDS = ("password",)
 DB_DEFAULT_PORT = 1433
+LDAP = "ldap"  # [infra-S6]
+LDAP_FIELDS = ("password",)
+PSRP = "psrp"  # [infra-S6]
+PSRP_FIELDS = ("password", "keytab")
 # every secret field of the node-table kinds: sealing / opening is kind-free (absent = skipped)
 SECRET_FIELDS = ("password", "token", "keytab", "client_key_pem")
 KEYTAB_B64_MAX = 87_400  # 64 KiB of keytab, base64
@@ -77,6 +81,8 @@ SOURCE_KIND: dict[str, str] = {
     "storage_api": STORAGE_API,  # [infra-S2]
     "winrm": WINRM,  # [infra-S3]
     "db": DB,  # [infra-S5]
+    "ldap": LDAP,  # [infra-S6]
+    "psrp": PSRP,  # [infra-S6]
 }
 # [infra-S2] lead ruling (QA S2-05 defect): a node-table kind gated on its own area (profiles and
 # node credentials alike); a kind without an entry (F0's `http_api`) on any infra area
@@ -85,6 +91,8 @@ KIND_FEATURE: dict[str, str] = {
     STORAGE_API: "infra_storage",
     WINRM: "infra_servers",  # [infra-S3]
     DB: "infra_applications",  # [infra-S5]
+    LDAP: "infra_applications",  # [infra-S6]
+    PSRP: "infra_mgmt_cmdlets",  # [infra-S6] option B
 }
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
@@ -97,6 +105,8 @@ def require_kind(rt: Any, kind: str) -> None:
     from netmon.infra.bindings.service import require_feature, require_infra
 
     feature = KIND_FEATURE.get(kind)
+    if kind == PSRP:  # [infra-S6] option B lives inside the applications area: both ON
+        require_feature(rt, "infra_applications")
     if feature is None:
         require_infra(rt)
     else:
@@ -194,6 +204,10 @@ def prepare(
         return prepare_winrm(incoming, plain_stored, loc)
     if isinstance(incoming, DbIn):  # [infra-S5]
         return prepare_db(incoming, plain_stored, loc)
+    if isinstance(incoming, LdapIn):  # [infra-S6]
+        return prepare_ldap(incoming, plain_stored, loc)
+    if isinstance(incoming, PsrpIn):  # [infra-S6]
+        return prepare_psrp(incoming, plain_stored, loc)
 
     stored = dict(plain_stored or {})
     given = incoming.model_fields_set
@@ -559,6 +573,25 @@ async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> Non
     a credential that is certain to be refused at connect would be a silent trap). Both auth
     layers also refuse NTLM at connect while OFF (winrm since S3-02), so a credential saved
     while it was allowed is kept and fails visibly with the same reason."""
+    if kind == LDAP:  # [infra-S6] the login settings must be usable (LDAPS / StartTLS + bind)
+        if plain.get("source") == "login_settings" and await login_settings_secret(session) is None:
+            raise _login_settings_error()
+        return
+    if kind == PSRP:  # [infra-S6] owner item 28: HTTPS only while the protection is ON
+        if plain.get("transport") == "http":
+            from netmon.api.errors import ApiError
+            from netmon.services import settings as settings_svc
+
+            if bool(await settings_svc.get(session, "infra_exchange_psrp_https_only")):
+                l10n = HTTPS_REQUIRED_L10N
+                raise ApiError(
+                    422,
+                    "https_required",
+                    l10n["en"],
+                    [{"loc": ["body", "credentials", "transport"], "msg": l10n["en"],
+                      "message_l10n": l10n, "setting": "infra_exchange_psrp_https_only"}],
+                )  # fmt: skip
+        return
     if kind not in (DB, WINRM) or plain.get("auth") != "ntlm":
         return
     from netmon.api.errors import ApiError
@@ -729,6 +762,517 @@ def db_profile_test_form(
     return db_merge_gate(stored_plain, credentials, port, instance)
 
 
+# ====================================================================== [infra-S6] ldap data
+class LdapIn(BaseModel):
+    """API object of kind `ldap` (architecture § IT.11.4; the password is write-only: omitted /
+    null keep, "" clears). `security` parses any short text so a plain-LDAP value is refused by
+    name (`plain_ldap_refused`), not as a schema error."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Literal["credential", "login_settings"] = "credential"
+    hosts: list[str] | None = Field(default=None, max_length=4)
+    domain: str | None = Field(default=None, max_length=253)
+    security: str = Field(default="ldaps", max_length=16)
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+# every plain (non-secret) field; each one decides where or how the password travels (NL-1)
+LDAP_PLAIN = (
+    "source", "hosts", "domain", "security", "port", "username", "verify_tls", "ca_pem",
+    "pinned_sha256",
+)  # fmt: skip
+LDAP_SECURITIES = ("ldaps", "starttls")
+# NL-1: the fields a test may change while still sending the stored password (allow-list).
+# Empty: every `ldap` field decides the target (hosts / domain / port), the account or the
+# protection of the secret in transit (security, TLS check / CA / pin).
+LDAP_TEST_MAY_DIFFER: frozenset[str] = frozenset()
+_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,253}$|^[0-9A-Fa-f:.]{2,45}$")
+_DNS_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$")
+UPN_RE = re.compile(r"^[^@\s\\/]{1,128}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})+$")
+PLAIN_LDAP_L10N = {
+    "en": "Plain LDAP is not allowed: use LDAPS or StartTLS",
+    "he": "LDAP ללא הצפנה אינו מותר: יש להשתמש ב-LDAPS או StartTLS",
+}
+
+
+def _plain_ldap(loc: tuple[str, ...]) -> Exception:
+    from netmon.api.errors import ApiError
+
+    return ApiError(
+        422,
+        "plain_ldap_refused",
+        PLAIN_LDAP_L10N["en"],
+        [{"loc": [*loc, "security"], "msg": PLAIN_LDAP_L10N["en"],
+          "message_l10n": PLAIN_LDAP_L10N}],
+    )  # fmt: skip
+
+
+def prepare_ldap(
+    incoming: LdapIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `ldap` (data-model § Credential kind `ldap`): `credential` needs
+    `hosts` (1-4) or `domain` (not both), a UPN and a password; `login_settings` takes no other
+    field (its connection is the AD login settings', checked by `check_policy`); plain LDAP →
+    `422 plain_ldap_refused`; the TLS rule (`verify_tls: false` only with a pin)."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (getattr(incoming, k) if k in given else stored.get(k, LdapIn.model_fields[k].default))
+        for k in LDAP_PLAIN
+    }
+    out["password"] = merge_secret(
+        incoming.password if "password" in given else None, stored.get("password")
+    )
+    if out["source"] == "login_settings":
+        extra = [
+            k
+            for k in ("hosts", "domain", "port", "username", "password", "ca_pem", "pinned_sha256")
+            if k in given and getattr(incoming, k) not in (None, "", [])
+        ]
+        if "security" in given and incoming.security != "ldaps":
+            extra.append("security")
+        if "verify_tls" in given and incoming.verify_tls is not True:
+            extra.append("verify_tls")
+        if extra:
+            raise _err(loc, extra[0], "not allowed with source login_settings")
+        return {
+            "source": "login_settings", "hosts": None, "domain": None, "security": "ldaps",
+            "port": None, "username": None, "password": None, "verify_tls": True,
+            "ca_pem": None, "pinned_sha256": None,
+        }  # fmt: skip
+    sec = str(out["security"] or "").strip().lower()
+    if sec not in LDAP_SECURITIES:
+        raise _plain_ldap(loc)
+    out["security"] = sec
+    for k in ("domain", "username", "ca_pem", "pinned_sha256"):
+        if isinstance(out[k], str):
+            out[k] = out[k].strip() or None
+    out["hosts"] = [str(h).strip() for h in out["hosts"] or [] if str(h).strip()] or None
+    if out["hosts"] and out["domain"]:
+        raise _err(loc, "domain", "name the directory servers or the domain, not both")
+    if not out["hosts"] and not out["domain"]:
+        raise _err(loc, "hosts", "name 1 to 4 directory servers, or the domain")
+    if out["hosts"] and len(out["hosts"]) > 4:
+        raise _err(loc, "hosts", "at most 4 directory servers")
+    for i, host in enumerate(out["hosts"] or []):
+        if not _HOST_RE.match(host):
+            raise _loc_err(loc, ["hosts", i], "not a host name or address")
+        _check_kdc(host, [*loc, "hosts", i])  # the egress rules on the name (NL-2 at save)
+    if out["domain"] is not None:
+        out["domain"] = out["domain"].rstrip(".").lower()
+        if not _DNS_RE.match(out["domain"]):
+            raise _err(loc, "domain", "not a DNS domain name")
+    if not isinstance(out["port"], int) or not 1 <= out["port"] <= 65535:
+        out["port"] = None  # null = 636 (LDAPS) / 389 (StartTLS)
+    if not out["username"] or not UPN_RE.match(out["username"]):
+        raise _err(loc, "username", "a user principal name (user@domain) is required")
+    if not out["password"]:
+        raise _err(loc, "password", "a password is required")
+    out["verify_tls"] = bool(out["verify_tls"])
+    _tls(out, loc)
+    return out
+
+
+def _loc_err(loc: tuple[str, ...], tail: list[Any], msg: str) -> Exception:
+    from netmon.api.errors import ApiError
+
+    return ApiError(
+        422, "validation_error", "Request validation failed", [{"loc": [*loc, *tail], "msg": msg}]
+    )
+
+
+LOGIN_SETTINGS_NOT_CONFIGURED_L10N = {
+    "en": "The AD login settings are not configured with LDAPS or StartTLS and a bind account "
+    "(Settings › Active Directory)",
+    "he": "הגדרות ההתחברות ל-AD אינן מוגדרות עם LDAPS או StartTLS וחשבון התחברות "
+    "(הגדרות › Active Directory)",
+}
+
+
+def _login_settings_error(loc: tuple[str, ...] = ("body", "credentials")) -> Exception:
+    from netmon.api.errors import ApiError
+
+    l10n = LOGIN_SETTINGS_NOT_CONFIGURED_L10N
+    return ApiError(
+        422,
+        "login_settings_not_configured",
+        l10n["en"],
+        [{"loc": [*loc, "source"], "msg": l10n["en"], "message_l10n": l10n}],
+    )
+
+
+async def login_settings_secret(session: Any) -> dict[str, Any] | None:
+    """[infra-S6] The AD login settings' own connection in the `ldap` session fields (servers or
+    domain, security, TLS check, the bind name and its stored password); None when they are
+    absent, not LDAPS / StartTLS, or have no readable bind password. Read only, never changed;
+    the stored password goes only to the login settings' own servers (NL-1)."""
+    from netmon.auth import ldap_config, ldap_pure
+    from netmon.services import settings as settings_svc
+
+    key = secretbox.state()[0]
+    stored = await settings_svc.get(session, "ldap")
+    raw = ldap_config.normalize(stored)
+    if str(raw.get("security") or "") not in LDAP_SECURITIES or not key:
+        return None
+    cfg = ldap_config.to_config(stored, key)
+    if cfg.bind_password_unreadable or not cfg.bind_password or not cfg.bind_dn:
+        return None
+    hosts: list[str] = []
+    port: int | None = None
+    for srv in cfg.servers[:4]:
+        try:
+            host, p = ldap_pure.parse_server(srv, cfg.security)
+        except ValueError:
+            continue
+        hosts.append(host)
+        port = port or p  # one port for the list (the first server's)
+    if not hosts and not cfg.domain:
+        return None
+    return {
+        "source": "login_settings",
+        "hosts": hosts or None,
+        "domain": None if hosts else cfg.domain,
+        "security": cfg.security,
+        "port": port,
+        "username": cfg.bind_dn,
+        "password": cfg.bind_password,
+        "verify_tls": bool(cfg.tls_verify),
+        "ca_pem": None,
+        "pinned_sha256": None,
+    }
+
+
+def is_ldap_data(plain: Mapping[str, Any]) -> bool:
+    return "security" in plain and "source" in plain
+
+
+def ldap_out(plain: Mapping[str, Any], bad: bool) -> dict[str, Any]:
+    """API shape of an `ldap` credential (the password write-only)."""
+    return {
+        **{k: plain.get(k) for k in LDAP_PLAIN},
+        "source": plain.get("source") or "credential",
+        "hosts": list(plain.get("hosts") or []) or None,
+        "security": plain.get("security") or "ldaps",
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "password": None,
+        "password_set": bool(plain.get("password")),
+        "credentials_unreadable": bad,
+    }
+
+
+def ldap_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S6] What the `ldap` session receives (`infra/ldap/session.py`) for `source:
+    credential`; `login_settings` is swapped for the login settings' connection by
+    `open_handle`."""
+    return {**{k: plain.get(k) for k in LDAP_PLAIN}, "password": plain.get("password")}
+
+
+def ldap_merge_gate(
+    eff: Mapping[str, Any],
+    credentials: Mapping[str, Any] | None,
+    loc: tuple[str, ...] = ("body", "credentials"),
+) -> dict[str, Any]:
+    """NL-1 (pure): the values to test with when `eff` (a stored `ldap` credential, plaintext)
+    is the credential the target may use, with the request's unsaved `credentials` over it. If
+    the stored password would be sent (not typed) and any value of `LDAP_PLAIN` differs from the
+    stored one → `422 secret_required`. A typed password sends nothing stored."""
+    from netmon.services import conn_profiles as cp
+
+    raw = dict(credentials or {})
+    typed = {f for f in LDAP_FIELDS if raw.get(f) is not None}
+    from_store = [f for f in LDAP_FIELDS if eff.get(f) and f not in typed]
+    if eff.get("source") == "login_settings" and raw.get("source", "login_settings") == (
+        "login_settings"
+    ):
+        from_store = []  # the login settings' own secret: never in the credential
+    incoming = cp.validate_credentials(LDAP, raw, loc)
+    merged = prepare_ldap(incoming, eff, loc)  # type: ignore[arg-type]
+    if from_store:
+        changed = [
+            k
+            for k in LDAP_PLAIN
+            if _norm_cmp(k, merged.get(k)) != _norm_cmp(k, eff.get(k))
+            and k not in LDAP_TEST_MAY_DIFFER
+        ]
+        if changed:
+            raise _secret_required(changed, from_store, "they change how the stored secret is sent")
+    return merged
+
+
+def _norm_cmp(key: str, v: Any) -> Any:
+    if key == "ca_pem":
+        return normalise_pem(v)
+    if key == "hosts":
+        return [str(h).strip().lower() for h in v or []] or None
+    if key == "domain" and isinstance(v, str):
+        return v.rstrip(".").lower() or None
+    return v
+
+
+async def device_form(
+    session: Any,
+    kind: str,
+    *,
+    device_id: int | None,
+    host: str | None,
+    credentials: Mapping[str, Any] | None,
+    port: int | None = None,
+) -> dict[str, Any]:
+    """NL-1: the plaintext `ldap` / `psrp` credential an unsaved-profile connection test uses.
+    There is **no typed host** for these kinds (the `ldap` credential names its DCs; `psrp`
+    goes to member servers only): a `host` → `422 secret_required` when a stored secret would
+    be used, else a validation error. A device: its effective credential with the request's
+    values over it through the merge gate (none and no `credentials` → `422 no_credentials`).
+    `port` (the request's) counts as a change of how the secret travels. Raises before any
+    connection."""
+    from netmon.api.errors import ApiError, not_found, validation_error
+    from netmon.models import Device
+
+    loc = ("body", "credentials")
+    if host is not None:
+        raise validation_error(
+            ["body", "host"], f"a {kind} test has no typed host: name the device"
+        )
+    if device_id is None:
+        raise validation_error(["body", "device_id"], "Field required")
+    d = await session.get(Device, device_id)
+    if d is None:
+        raise not_found("Device")
+    res = await resolve_device(session, d, kind)
+    eff = await open_handle_plain(session, res.handle) if res.handle is not None else None
+    gate = ldap_merge_gate if kind == LDAP else psrp_merge_gate
+    if eff is not None:
+        raw = dict(credentials or {})
+        if port is not None:
+            raw["port"] = port
+        return gate(eff, raw, loc)
+    if credentials is None:
+        raise ApiError(
+            422, "no_credentials", f"No {kind} credentials: enter them, or assign a profile"
+        )
+    from netmon.services import conn_profiles as cp
+
+    raw = dict(credentials)
+    if port is not None:
+        raw["port"] = port
+    incoming = cp.validate_credentials(kind, raw, loc)
+    prep = prepare_ldap if kind == LDAP else prepare_psrp
+    return prep(incoming, None, loc)  # type: ignore[arg-type]
+
+
+def profile_test_form(
+    kind: str, stored_plain: Mapping[str, Any], credentials: Mapping[str, Any] | None,
+    port: int | None = None,
+) -> dict[str, Any]:  # fmt: skip
+    """NL-1: a saved `ldap` / `psrp` profile's test (after the target check
+    `_check_node_secret_target`): the request's values over the profile through the gate."""
+    raw = dict(credentials or {})
+    if port is not None:
+        raw["port"] = port
+    gate = ldap_merge_gate if kind == LDAP else psrp_merge_gate
+    return gate(stored_plain, raw)
+
+
+async def ldap_test_secret(session: Any, form: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S6] The session secret of an `ldap` test form: `login_settings` → the login
+    settings' own connection (`422 login_settings_not_configured` when unusable)."""
+    if form.get("source") == "login_settings":
+        sec = await login_settings_secret(session)
+        if sec is None:
+            raise _login_settings_error()
+        return sec
+    return ldap_session_secret(form)
+
+
+# ====================================================================== [infra-S6] psrp data
+class PsrpIn(BaseModel):
+    """API object of kind `psrp` (architecture § IT.11.4; Kerberos only, no `auth` field;
+    `password` and `keytab` write-only: omitted / null keep, "" clears)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=256)
+    password: str | None = Field(default=None, max_length=1024)
+    keytab: str | None = Field(default=None, max_length=KEYTAB_B64_MAX)
+    realm: str | None = Field(default=None, max_length=255)
+    kdc: list[str] | None = Field(default=None, max_length=4)
+    transport: Literal["https", "http"] = "https"
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    verify_tls: bool = Field(default=True, strict=True)
+    ca_pem: str | None = Field(default=None, max_length=CA_PEM_MAX)
+    pinned_sha256: str | None = Field(default=None, max_length=128)
+
+
+PSRP_PLAIN = (
+    "username", "realm", "kdc", "transport", "port", "verify_tls", "ca_pem", "pinned_sha256",
+)  # fmt: skip
+# NL-1: empty — the account / realm / KDC, the transport and port, and the TLS trust all decide
+# where or how the stored secret travels
+PSRP_TEST_MAY_DIFFER: frozenset[str] = frozenset()
+
+
+def prepare_psrp(
+    incoming: PsrpIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `psrp` (data-model § Credential kind `psrp`): a UPN, a password or a
+    keytab (S3 keytab rules), KDC hosts through the egress rules, the TLS rule. `transport:
+    http` while `infra_exchange_psrp_https_only` is ON is refused by `check_policy` (it reads
+    a setting)."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (getattr(incoming, k) if k in given else stored.get(k, PsrpIn.model_fields[k].default))
+        for k in PSRP_PLAIN
+    }
+    for f in PSRP_FIELDS:
+        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
+    for k in ("username", "realm", "ca_pem", "pinned_sha256"):
+        if isinstance(out[k], str):
+            out[k] = out[k].strip() or None
+    out["kdc"] = [h.strip() for h in out["kdc"] or [] if str(h).strip()] or None
+    if not isinstance(out["port"], int) or not 1 <= out["port"] <= 65535:
+        out["port"] = None  # null = 443 (https) / 80 (http)
+    if not out["username"] or not UPN_RE.match(out["username"]):
+        raise _err(loc, "username", "a user principal name (user@domain) is required")
+    if not (out["password"] or out["keytab"]):
+        raise _err(loc, "password", "kerberos authentication needs a password or a keytab")
+    if out["keytab"]:
+        _check_keytab(out["keytab"], loc)
+    for i, host in enumerate(out["kdc"] or []):
+        _check_kdc(host, [*loc, "kdc", i])
+    out["verify_tls"] = bool(out["verify_tls"])
+    _tls(out, loc)
+    return out
+
+
+HTTPS_REQUIRED_L10N = {
+    "en": "The management cmdlets connection must use HTTPS: allow HTTP with Kerberos message "
+    "encryption under Settings › Features › Protections (infra_exchange_psrp_https_only)",
+    "he": "חיבור פקודות הניהול חייב להשתמש ב-HTTPS: ניתן לאפשר HTTP עם הצפנת Kerberos בהגדרות "
+    "› תכונות › הגנות (infra_exchange_psrp_https_only)",
+}
+
+
+def is_psrp_data(plain: Mapping[str, Any]) -> bool:
+    # winrm data always has `auth`; psrp is Kerberos only and has none
+    return "transport" in plain and "auth" not in plain
+
+
+def psrp_warnings(plain: Mapping[str, Any]) -> list[str]:
+    from netmon import kerberos_conf
+
+    return ["kdc_required_with_sso"] if kerberos_conf.kdc_required_with_sso(plain) else []
+
+
+def psrp_out(plain: Mapping[str, Any], bad: bool) -> dict[str, Any]:
+    """API shape of a `psrp` credential (`password`, `keytab` write-only)."""
+    return {
+        **{k: plain.get(k) for k in PSRP_PLAIN},
+        "kdc": list(plain.get("kdc") or []),
+        "transport": plain.get("transport") or "https",
+        "verify_tls": bool(plain.get("verify_tls", True)),
+        "password": None,
+        "password_set": bool(plain.get("password")),
+        "keytab": None,
+        "keytab_set": bool(plain.get("keytab")),
+        "keytab_principals": keytab_principals(plain.get("keytab")),
+        "credentials_unreadable": bad,
+        "warnings": psrp_warnings(plain),
+    }
+
+
+def psrp_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S6] What the PSRP session receives (`infra/psrp`): every plain field and the
+    secrets, with `auth: kerberos` (the S3 Kerberos code reads it)."""
+    return {
+        **{k: plain.get(k) for k in PSRP_PLAIN},
+        "auth": "kerberos",
+        **{f: plain.get(f) for f in PSRP_FIELDS},
+    }
+
+
+def psrp_merge_gate(
+    eff: Mapping[str, Any],
+    credentials: Mapping[str, Any] | None,
+    loc: tuple[str, ...] = ("body", "credentials"),
+) -> dict[str, Any]:
+    """NL-1 (pure) for `psrp`: as `ldap_merge_gate` (a changed realm / KDC / transport / port /
+    TLS trust / account while a stored secret would be sent → `422 secret_required`)."""
+    from netmon.services import conn_profiles as cp
+
+    raw = dict(credentials or {})
+    typed = {f for f in PSRP_FIELDS if raw.get(f) is not None}
+    from_store = [f for f in PSRP_FIELDS if eff.get(f) and f not in typed]
+    incoming = cp.validate_credentials(PSRP, raw, loc)
+    merged = prepare_psrp(incoming, eff, loc)  # type: ignore[arg-type]
+    if from_store:
+        changed = [
+            k
+            for k in PSRP_PLAIN
+            if _norm_cmp(k, merged.get(k)) != _norm_cmp(k, eff.get(k))
+            and k not in PSRP_TEST_MAY_DIFFER
+        ]
+        if changed:
+            raise _secret_required(changed, from_store, "they change how the stored secret is sent")
+    return merged
+
+
+async def psrp_members(session: Any, org_device_id: int) -> list[Any]:
+    """[infra-S6] The organisation's member servers (`member_of`, source `ldap`), in the
+    organisation's server order (then device id): rows `(id, name, host)`."""
+    from sqlalchemy import text
+
+    order = (
+        await session.execute(
+            text(
+                "SELECT o.server_order FROM infra_exchange_orgs o JOIN template_bindings b "
+                "ON b.id = o.binding_id WHERE b.device_id = :o ORDER BY b.id LIMIT 1"
+            ),
+            {"o": org_device_id},
+        )
+    ).scalar_one_or_none() or []
+    rows = (
+        await session.execute(
+            text(
+                "SELECT d.id, d.name, d.host FROM infra_relations r JOIN devices d "
+                "ON d.id = r.from_device_id WHERE r.to_device_id = :o AND r.kind = 'member_of' "
+                "AND r.source = 'ldap' ORDER BY d.id"
+            ),
+            {"o": org_device_id},
+        )
+    ).all()
+    pos = {int(d): i for i, d in enumerate(order) if isinstance(d, int)}
+    return sorted(rows, key=lambda r: (pos.get(int(r.id), len(pos)), int(r.id)))
+
+
+async def psrp_server_allowed(session: Any, org_device: Any, server_device_id: int) -> bool:
+    """NL-1: a stored `psrp` secret goes only to an Exchange server device that is `member_of`
+    (source `ldap`) the organisation device whose effective `psrp` credential it is (the
+    caller resolved that credential on `org_device`)."""
+    from sqlalchemy import text
+
+    row = (
+        await session.execute(
+            text(
+                "SELECT 1 FROM infra_relations WHERE from_device_id = :s AND to_device_id = :o "
+                "AND kind = 'member_of' AND source = 'ldap'"
+            ),
+            {"s": server_device_id, "o": int(org_device.id)},
+        )
+    ).first()
+    return row is not None
+
+
 def seal(plain: Mapping[str, Any], owner: str) -> dict[str, Any]:
     """Stored form: encrypted copies only (no older release reads these rows)."""
     key = secretbox.state()[0]
@@ -755,6 +1299,10 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     plain, bad = open_data(stored, owner)
     if is_db_data(stored):  # [infra-S5] `encrypt` stored in clear
         return db_out(plain, bad)
+    if is_ldap_data(stored):  # [infra-S6] `source` / `security` stored in clear
+        return ldap_out(plain, bad)
+    if is_psrp_data(stored):  # [infra-S6] `transport` without `auth` (winrm always has it)
+        return psrp_out(plain, bad)
     if is_winrm_data(stored):  # [infra-S3] `transport` stored in clear
         return {
             **{k: plain.get(k) for k in WINRM_PLAIN},
@@ -818,6 +1366,7 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
         or is_storage_data(plain)
         or is_winrm_data(plain)
         or is_db_data(plain)  # [infra-S5]
+        or is_ldap_data(plain)  # [infra-S6]
     ) and "username" in plain:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
@@ -900,7 +1449,42 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
         return winrm_session_secret(plain)
     if handle.kind == DB:  # [infra-S5]
         return db_session_secret(plain)
+    if handle.kind == LDAP:  # [infra-S6] login_settings: the login settings' own connection
+        if plain.get("source") == "login_settings":
+            return await login_settings_secret(session)
+        return ldap_session_secret(plain)
+    if handle.kind == PSRP:  # [infra-S6]
+        return psrp_session_secret(plain)
     return session_secret(plain)
+
+
+async def open_handle_plain(session: Any, handle: CredentialHandle) -> dict[str, Any] | None:
+    """[infra-S6] The stored plaintext of a handle (no session-shape conversion: the NL-1 gates
+    compare stored values). None when gone or unreadable."""
+    from sqlalchemy import text
+
+    kind, _, sid = handle.ref.partition(":")
+    if not sid.isdigit():
+        return None
+    table, owner = (
+        ("connection_profiles", profile_owner(int(sid)))
+        if kind == "profile"
+        else ("node_credentials", node_owner(int(sid)))
+        if kind == "node"
+        else (None, "")
+    )
+    if table is None:
+        return None
+    row = (
+        await session.execute(
+            text(f"SELECT data FROM {table} WHERE id = :i AND kind = :k"),  # noqa: S608
+            {"i": int(sid), "k": handle.kind},
+        )
+    ).first()
+    if row is None:
+        return None
+    plain, bad = open_data(row.data, owner)
+    return None if bad else plain
 
 
 def vsphere_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:

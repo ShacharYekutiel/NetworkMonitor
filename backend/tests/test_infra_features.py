@@ -13,6 +13,7 @@ EXPECTED = (
     "infra_storage",
     "infra_hardware",
     "infra_applications",
+    "infra_mgmt_cmdlets",  # [infra-S6] option B (not an area)
 )
 
 
@@ -27,6 +28,15 @@ def test_infra_features_registered_after_the_network_ones() -> None:
     assert all(f in INFRA_FEATURES for f in FEATURES[first:])
     for f in INFRA_FEATURES:
         assert SETTING_KEYS[setting_key(f)] == f
+
+
+def test_mgmt_cmdlets_is_not_an_area() -> None:
+    """[infra-S6] `infra_mgmt_cmdlets` gates option B inside the applications area: a template's
+    `requires.feature` can never name it, and it does not count as "an infra area is ON"."""
+    from netmon.services.features import INFRA_AREA_FEATURES
+
+    assert "infra_mgmt_cmdlets" not in INFRA_AREA_FEATURES
+    assert INFRA_AREA_FEATURES[-1] == "infra_applications"
 
 
 def test_no_legacy_teams_feature_name() -> None:

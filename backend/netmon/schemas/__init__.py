@@ -1017,6 +1017,7 @@ class ProfileTestIn(BaseModel):
     path: str | None = Field(default=None, max_length=512)  # [infra-F0] http_api only
     port: int | None = Field(default=None, ge=1, le=65535)  # [infra-F0] IT-X16 http_api only
     instance: str | None = Field(default=None, max_length=128)  # [infra-S5] db only
+    server_device_id: int | None = None  # [infra-S6] psrp only: a member server
 
 
 class ProfileTestNewIn(ProfileTestIn):

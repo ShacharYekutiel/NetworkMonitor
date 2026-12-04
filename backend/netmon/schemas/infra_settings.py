@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field, field_validator
 
 from netmon.services.settings import (
     DASHBOARD_LIMITS,
+    EXCH_FLAGS,
+    EXCH_LIMITS,
+    EXCH_OTHER,
     INFRA_FLAGS,
     INFRA_LIMITS,
     SERVERS_FLAGS,
@@ -43,6 +46,7 @@ def _limit(key: str) -> Any:
         **STORAGE_LIMITS,
         **SERVERS_LIMITS,
         **SQL_LIMITS,
+        **EXCH_LIMITS,  # [infra-S6]
     }[key]
     return Field(default=None, ge=lo, le=hi, strict=True)  # strict: `true` is not 1
 
@@ -56,6 +60,7 @@ class InfraSettingsPut(BaseModel):
     feature_infra_storage_enabled: bool | None = None
     feature_infra_hardware_enabled: bool | None = None
     feature_infra_applications_enabled: bool | None = None
+    feature_infra_mgmt_cmdlets_enabled: bool | None = None  # [infra-S6] option B
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)
@@ -167,6 +172,25 @@ class InfraSettingsPut(BaseModel):
         default=None, max_length=SQL_SKIP_DATABASES_MAX
     )
     infra_sql_job_failed_status: Literal["warning", "down"] | None = None
+    # [infra-S6] architecture § IT.11.13 (owner items 24-28 as settings)
+    infra_mgmt_cmdlets_block_excess: bool | None = Field(default=None, strict=True)
+    infra_exchange_psrp_https_only: bool | None = Field(default=None, strict=True)
+    infra_ldap_page_size: int | None = _limit("infra_ldap_page_size")
+    infra_ldap_timeout_s: int | None = _limit("infra_ldap_timeout_s")
+    infra_probe_timeout_s: int | None = _limit("infra_probe_timeout_s")
+    infra_psrp_operation_timeout_s: int | None = _limit("infra_psrp_operation_timeout_s")
+    infra_psrp_max_objects: int | None = _limit("infra_psrp_max_objects")
+    infra_exchange_privilege_check_interval_s: int | None = _limit(
+        "infra_exchange_privilege_check_interval_s"
+    )
+    infra_exchange_psrp_server_retry_s: int | None = _limit("infra_exchange_psrp_server_retry_s")
+    infra_exchange_queue_warning: int | None = _limit("infra_exchange_queue_warning")
+    infra_exchange_queue_down: int | None = _limit("infra_exchange_queue_down")
+    infra_exchange_poison_warning: int | None = _limit("infra_exchange_poison_warning")
+    infra_exchange_cert_warning_days: int | None = _limit("infra_exchange_cert_warning_days")
+    infra_exchange_cert_down_days: int | None = _limit("infra_exchange_cert_down_days")
+    infra_exchange_db_not_preferred_status: Literal["warning", "down", "off"] | None = None
+    infra_exchange_maintenance_status: Literal["warning", "down", "off"] | None = None
 
     @field_validator("infra_sql_backup_skip_databases")
     @classmethod
@@ -193,6 +217,8 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
 
     await _check_lag_pair(body, fields, session)
     await _check_sql_backup_pairs(body, fields, session)  # [infra-S5]
+    await _check_mgmt_cmdlets_dependency(body, fields, session)  # [infra-S6]
+    await _check_exchange_pairs(body, fields, session)  # [infra-S6]
     for key in (
         *DASHBOARD_LIMITS,
         *TEAMS_SETTINGS,
@@ -201,17 +227,83 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
         *STORAGE_LIMITS,  # [infra-S2]
         *SERVERS_LIMITS,  # [infra-S3]
         *SQL_LIMITS,  # [infra-S5]
+        *EXCH_LIMITS,  # [infra-S6]
     ):
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, int(getattr(body, key)))
         elif key in fields and key in settings_svc.ADAPTIVE_KEYS:  # null -> automatic
             await settings_svc.reset(session, key)
-    for key in (*INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS, *SERVERS_FLAGS, *SQL_FLAGS):
-        if key in fields and getattr(body, key, None) is not None:  # F0, S1-S3, [infra-S5]
+    for key in (
+        *INFRA_FLAGS, *VSPHERE_FLAGS, *STORAGE_FLAGS, *SERVERS_FLAGS, *SQL_FLAGS, *EXCH_FLAGS,
+    ):  # fmt: skip
+        if key in fields and getattr(body, key, None) is not None:  # F0, S1-S3, S5, [infra-S6]
             await settings_svc.put(session, key, bool(getattr(body, key)))
     for key in SQL_OTHER:  # [infra-S5] the name list and the status choice
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
+    for key in EXCH_OTHER:  # [infra-S6] the status choices of items 26 / 27
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, getattr(body, key))
+
+
+async def _check_mgmt_cmdlets_dependency(
+    body: Any, fields: set[str], session: AsyncSession
+) -> None:
+    """[infra-S6] `infra_mgmt_cmdlets` (option B) needs `infra_applications`: turning it ON
+    while the area is (or turns) OFF → `422 feature_dependency`, nothing applied. Turning the
+    area OFF while the cmdlets toggle is ON is allowed: option B is then inactive (no PSRP
+    connection; its sensors unknown "Management cmdlets are off")."""
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    def wanted(key: str) -> bool | None:
+        v = getattr(body, key, None) if key in fields else None
+        return None if v is None else bool(v)
+
+    mgmt_key, area_key = "feature_infra_mgmt_cmdlets_enabled", "feature_infra_applications_enabled"
+    if wanted(mgmt_key) is not True:
+        return
+    area = wanted(area_key)
+    if area is None:
+        area = bool(await settings_svc.get(session, area_key))
+    if not area:
+        raise ApiError(
+            422,
+            "feature_dependency",
+            "Turn on Applications before the management cmdlets",
+            [{"feature": "infra_mgmt_cmdlets", "requires": "infra_applications"}],
+        )
+
+
+async def _check_exchange_pairs(body: Any, fields: set[str], session: AsyncSession) -> None:
+    """[infra-S6] architecture § IT.11.13 cross-key rules: `infra_exchange_queue_down` below
+    `_warning`, or `infra_exchange_cert_down_days` above `_warning_days` → 422 at the down key
+    (equal is allowed); checked against the stored value of the key not in the request.
+    Nothing applied."""
+    from netmon.api.errors import ApiError
+    from netmon.services import settings as settings_svc
+
+    for warn_key, down_key, side in settings_svc.EXCH_PAIRS:
+        given = {k: getattr(body, k, None) for k in (warn_key, down_key) if k in fields}
+        given = {k: v for k, v in given.items() if v is not None}
+        if not given:
+            continue
+        warn = given.get(warn_key)
+        down = given.get(down_key)
+        if warn is None:
+            warn = await settings_svc.get(session, warn_key)
+        if down is None:
+            down = await settings_svc.get(session, down_key)
+        bad = int(down) < int(warn) if side == "ge" else int(down) > int(warn)
+        if bad:
+            rel = "below" if side == "ge" else "above"
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{down_key} must not be {rel} {warn_key}",
+                [{"loc": ["body", down_key], "msg": f"the red value ({down}) must not be {rel} "
+                  f"the yellow value ({warn})"}],
+            )  # fmt: skip
 
 
 async def _check_sql_backup_pairs(body: Any, fields: set[str], session: AsyncSession) -> None:
@@ -292,6 +384,7 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     keys += (*STORAGE_FLAGS, *STORAGE_LIMITS)  # [infra-S2]
     keys += (*SERVERS_FLAGS, *SERVERS_LIMITS)  # [infra-S3]
     keys += (*SQL_FLAGS, *SQL_LIMITS, *SQL_OTHER)  # [infra-S5]
+    keys += (*EXCH_FLAGS, *EXCH_LIMITS, *EXCH_OTHER)  # [infra-S6]
     changed = {k for k in keys if before.get(k) != after.get(k)}
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:

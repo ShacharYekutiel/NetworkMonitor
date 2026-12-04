@@ -81,6 +81,7 @@ NEW_FEATURES = (
     "infra_storage",
     "infra_hardware",
     "infra_applications",
+    "infra_mgmt_cmdlets",  # [infra-S6] option B
 )
 # Settings keys the contract adds, with their code defaults. A callable checks a computed default.
 NEW_SETTINGS: dict[str, Any] = {
@@ -186,6 +187,23 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sql_database_sensor_max": 500,
     "infra_sql_backup_skip_databases": ["model", "tempdb"],
     "infra_sql_job_failed_status": "warning",
+    # [infra-S6] S6-03 (architecture § IT.11.13; owner items 24-28 as settings)
+    "infra_mgmt_cmdlets_block_excess": True,
+    "infra_exchange_psrp_https_only": True,
+    "infra_ldap_page_size": 500,
+    "infra_ldap_timeout_s": 30,
+    "infra_probe_timeout_s": 10,
+    "infra_psrp_operation_timeout_s": 60,
+    "infra_psrp_max_objects": 5000,
+    "infra_exchange_privilege_check_interval_s": 86_400,
+    "infra_exchange_psrp_server_retry_s": 300,
+    "infra_exchange_queue_warning": 100,
+    "infra_exchange_queue_down": 500,
+    "infra_exchange_poison_warning": 0,
+    "infra_exchange_cert_warning_days": 60,
+    "infra_exchange_cert_down_days": 14,
+    "infra_exchange_db_not_preferred_status": "warning",
+    "infra_exchange_maintenance_status": "warning",
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (
@@ -617,7 +635,9 @@ async def test_new_endpoints_off(app: Any, admin: httpx.AsyncClient) -> None:
         assert body["error"]["code"] == "feature_disabled", body
         names = {d.get("feature") for d in body["error"].get("details") or []}
         if feature is None:
-            assert {n for n in NEW_FEATURES if n.startswith("infra_")} <= names, body
+            # the area toggles ([infra-S6] `infra_mgmt_cmdlets` is not an area)
+            areas = {n for n in NEW_FEATURES if n.startswith("infra_")} - {"infra_mgmt_cmdlets"}
+            assert areas <= names, body
         else:
             assert feature in names, body
     r = await admin.get("/api/teams/mine")
