@@ -60,11 +60,15 @@ class GssKerberos:
         *,
         password: str | None = None,
         keytab: Callable[[], Any] | None = None,
+        spn: str | None = None,
     ) -> None:
         if (password is None) == (keytab is None):
             raise ValueError("a password or a keytab")
         self.principal = principal
         self.spn_host = spn_host
+        # [infra-S5] a full service principal (`MSSQLSvc/<host>:<port>`) instead of the WinRM
+        # `HTTP@<spn_host>`: a Kerberos principal name, so the `:port` is not canonicalised
+        self.spn = spn
         self._password = password
         self._keytab = keytab
         self._ctx: Any = None
@@ -97,7 +101,10 @@ class GssKerberos:
             | gssapi.RequirementFlag.integrity
             | gssapi.RequirementFlag.confidentiality
         )
-        spn = gssapi.Name(f"HTTP@{self.spn_host}", gssapi.NameType.hostbased_service)
+        if self.spn:
+            spn = gssapi.Name(self.spn, gssapi.NameType.kerberos_principal)
+        else:
+            spn = gssapi.Name(f"HTTP@{self.spn_host}", gssapi.NameType.hostbased_service)
         return gssapi.SecurityContext(
             name=spn, creds=creds, mech=mech, flags=flags, usage="initiate"
         )

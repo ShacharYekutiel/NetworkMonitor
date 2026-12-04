@@ -52,22 +52,27 @@ class SpnegoAuth:
         return bytes(self._ctx.unwrap_winrm(header, data))
 
 
-def ntlm(username: str, password: str, host: str) -> SpnegoAuth:
+def ntlm(username: str, password: str, host: str, service: str = "HTTP") -> SpnegoAuth:
+    """[infra-S5] `service`: the target service class (`MSSQLSvc` for SQL Server)."""
     import spnego
 
     def make() -> Any:
-        return spnego.client(username, password, hostname=host, service="HTTP", protocol="ntlm")
+        return spnego.client(username, password, hostname=host, service=service, protocol="ntlm")
 
     return SpnegoAuth(make)
 
 
-def sspi(host: str, username: str | None = None, password: str | None = None) -> SpnegoAuth:
-    """Native Windows: Kerberos through SSPI; without a username, the service's own identity."""
+def sspi(
+    host: str, username: str | None = None, password: str | None = None, service: str = "HTTP"
+) -> SpnegoAuth:
+    """Native Windows: Kerberos through SSPI; without a username, the service's own identity.
+    [infra-S5] `service`: the target service class (`MSSQLSvc` for SQL Server; with a port the
+    host is `<host>:<port>`)."""
     import spnego
 
     def make() -> Any:
         return spnego.client(
-            username, password, hostname=host, service="HTTP",
+            username, password, hostname=host, service=service,
             protocol="kerberos" if username else "negotiate",
         )  # fmt: skip
 

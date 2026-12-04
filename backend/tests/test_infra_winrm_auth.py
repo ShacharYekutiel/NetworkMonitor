@@ -450,3 +450,58 @@ def test_gssapi_missing_is_not_installed() -> None:
 def test_capability_with_gssapi() -> None:
     assert gss.available() == (True, None)
     assert os.environ.get("KRB5_TRACE") is None
+
+
+# ------------------------------------------------------------------ [infra-S5] service hooks
+@pytest.mark.parametrize(
+    ("kw", "want"),
+    [
+        ({}, ("HTTP@srv.example.test", "hostbased_service")),  # WinRM: unchanged
+        (
+            {"spn": "MSSQLSvc/sql1.example.test:1433"},
+            ("MSSQLSvc/sql1.example.test:1433", "kerberos_principal"),
+        ),
+    ],
+)
+def test_gss_target_name(
+    monkeypatch: pytest.MonkeyPatch, kw: dict[str, Any], want: tuple[str, str]
+) -> None:
+    """[infra-S5] `GssKerberos(spn=…)` targets that Kerberos principal (SQL Server's
+    `MSSQLSvc/<host>:<port>`); without it the WinRM `HTTP@<host>` hostbased name as before."""
+    import gssapi
+    import gssapi.raw as raw
+
+    seen: dict[str, Any] = {}
+
+    class Ctx:
+        def __init__(self, *, name: Any, **_kw: Any) -> None:
+            seen["name"] = name
+
+    monkeypatch.setattr(gssapi, "SecurityContext", Ctx)
+    monkeypatch.setattr(raw, "set_neg_mechs", lambda *_a: None, raising=False)
+    g = gss.GssKerberos("svc-read@EXAMPLE.TEST", "srv.example.test", password="x", **kw)
+    mech, _ = g._mechs()
+    g._context(object(), mech)
+    name = seen["name"]
+    nt = {
+        str(gssapi.NameType.hostbased_service): "hostbased_service",
+        str(gssapi.NameType.kerberos_principal): "kerberos_principal",
+    }
+    assert (str(name), nt[str(name.name_type)]) == want
+
+
+@pytest.mark.parametrize("which", ["ntlm", "sspi"])
+def test_spnego_service(monkeypatch: pytest.MonkeyPatch, which: str) -> None:
+    """[infra-S5] `ntlm.ntlm` / `ntlm.sspi` pass `service` through; default HTTP (WinRM)."""
+    import spnego
+
+    from netmon.infra.winrm import ntlm
+
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(spnego, "client", lambda *a, **k: calls.append(k) or object())
+    make = ntlm.ntlm if which == "ntlm" else ntlm.sspi
+    args = ("u", "p", "srv.example.test") if which == "ntlm" else ("srv.example.test", "u", "p")
+    make(*args)._factory()
+    make(*args, service="MSSQLSvc")._factory()
+    assert [c["service"] for c in calls] == ["HTTP", "MSSQLSvc"]
+    assert all(c["hostname"] == "srv.example.test" for c in calls)
