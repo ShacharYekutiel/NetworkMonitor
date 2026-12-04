@@ -211,6 +211,19 @@ OFF_ENDPOINTS = (
     ("DELETE", "/api/infra/storage/1/privileges/accept", "infra_storage"),
     ("PUT", "/api/devices/1/node-credentials/storage_api", "infra_storage"),
     ("PUT", "/api/groups/1/node-credentials/storage_api", "infra_storage"),
+    # [infra-S3] api.md § [infra-S3] Endpoints: every one 409 while infra_servers is OFF
+    ("GET", "/api/infra/servers", "infra_servers"),
+    ("GET", "/api/infra/servers/1", "infra_servers"),
+    ("POST", "/api/infra/servers/1/privileges/check", "infra_servers"),
+    ("POST", "/api/infra/servers/1/privileges/accept", "infra_servers"),
+    ("DELETE", "/api/infra/servers/1/privileges/accept", "infra_servers"),
+    ("POST", "/api/infra/servers/privileges/accept-bulk", "infra_servers"),
+    ("GET", "/api/discovery/ad-import/sources", "infra_servers"),
+    ("POST", "/api/discovery/ad-import/ou-tree", "infra_servers"),
+    ("POST", "/api/discovery/ad-import/preview", "infra_servers"),
+    ("POST", "/api/discovery/ad-import", "infra_servers"),
+    ("PUT", "/api/devices/1/node-credentials/winrm", "infra_servers"),
+    ("PUT", "/api/groups/1/node-credentials/winrm", "infra_servers"),
 )
 
 
@@ -479,6 +492,8 @@ def _route_exists(app: Any, method: str, path: str) -> bool:
             inner = getattr(route, "original_router", None)
             if inner is not None and walk(inner.routes):
                 return True
+            if getattr(route, "path", None) == "/{path:path}":
+                continue  # the SPA's catch-all (present when the built SPA is there) serves no API
             rx = getattr(route, "path_regex", None)  # `{id}` patterns too ([infra-S2] paths)
             matches = rx.match(path) if rx is not None else getattr(route, "path", None) == path
             if matches and method in (getattr(route, "methods", None) or ()):
@@ -692,6 +707,83 @@ async def test_infra_s2_storage_credential_needs_infra_storage(
         assert r.json()["error"]["details"] == [{"feature": "infra_storage"}], r.text
     finally:
         rt.features.values.pop("infra_virtualization", None)
+
+
+# [infra-S3] data-model § [infra-S3] "OFF is today" (S3-Q2)
+def _winrm_profile() -> dict[str, Any]:
+    import secrets
+
+    return {
+        "kind": "winrm",
+        "name": "off-windows",
+        "credentials": {
+            "auth": "basic",
+            "username": "off-user",
+            "transport": "https",
+            "password": secrets.token_urlsafe(18),
+        },  # fmt: skip
+    }
+
+
+async def test_infra_s3_servers_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
+    """[infra-S3] infra_servers OFF — also while another infra area is ON: the winrm credential
+    kind is refused (409 naming infra_servers, profile and node credentials); every [infra-S3]
+    route answers 409 once it exists; `GET /api/events` ignores `log` / `source` while
+    infra_servers and infra_storage are both OFF (no 422, today's rows) and no `Event` carries
+    `vendor`; the Windows templates are neither listed nor bindable; `GET /api/infra/kinds` has
+    no winrm capability while infra_servers is OFF; nothing is stored in the S3 tables."""
+    prof = _winrm_profile()
+    d = await make_device(admin, name="off-win", host="192.0.2.60")
+    for others_on in (False, True):
+        if others_on:
+            rt.features.values["infra_virtualization"] = True
+        try:
+            r = await admin.post("/api/connection-profiles", json=prof)
+            assert r.status_code == 409, (others_on, r.status_code, r.text)
+            assert {"feature": "infra_servers"} in r.json()["error"]["details"], r.text
+            for node in (f"/api/devices/{d['id']}", "/api/groups/1"):
+                r = await admin.put(
+                    f"{node}/node-credentials/winrm", json={"credentials": prof["credentials"]}
+                )
+                assert r.status_code == 409, (others_on, node, r.status_code, r.text)
+                assert {"feature": "infra_servers"} in r.json()["error"]["details"], r.text
+            for method, path in (
+                ("GET", "/api/infra/servers"),
+                ("GET", "/api/discovery/ad-import/sources"),
+            ):
+                if _route_exists(app, method, path):
+                    r = await admin.request(method, path)
+                    assert r.status_code == 409, (path, r.text)
+                    assert r.json()["error"]["details"] == [{"feature": "infra_servers"}], r.text
+            # the events list: log / source ignored (no 422 without device_id), the same rows
+            plain = (await admin.get("/api/events", params={"page_size": 50})).json()["items"]
+            for params in ({"log": "System"}, {"source": "Service Control Manager"},
+                           {"log": ["System", "Application"], "source": "x"}):  # fmt: skip
+                r = await admin.get("/api/events", params={"page_size": 50, **params})
+                assert r.status_code == 200, (params, r.text)
+                assert [e["id"] for e in r.json()["items"]] == [e["id"] for e in plain], params
+            assert all("vendor" not in e for e in plain), [e for e in plain if "vendor" in e][:1]
+            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+            assert "windows_server" not in ids and "windows_app_generic" not in ids, ids
+            r = await admin.post(
+                f"/api/devices/{d['id']}/bindings",
+                json={"template_id": "windows_server", "dry_run": True},
+            )
+            assert r.status_code in (404, 409, 422), (others_on, r.status_code, r.text)
+            if others_on:
+                caps = (await admin.get("/api/infra/kinds")).json().get("capabilities") or {}
+                assert not {k for k in caps if k.startswith("winrm")}, caps
+        finally:
+            rt.features.values.pop("infra_virtualization", None)
+    for table in ("infra_winrm_hosts", "infra_vendor_event_fields"):
+        exists = (await sql(rt, "SELECT to_regclass($1) IS NOT NULL", table))[0][0]
+        if exists:
+            assert (await sql(rt, f"SELECT count(*) FROM {table}"))[0][0] == 0, table
+    n = "SELECT count(*) FROM node_credentials WHERE kind = 'winrm'"
+    assert (await sql(rt, n))[0][0] == 0
+    n = "SELECT count(*) FROM connection_profiles WHERE kind = 'winrm'"
+    assert (await sql(rt, n))[0][0] == 0
+    await admin.delete(f"/api/devices/{d['id']}")
 
 
 # ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)

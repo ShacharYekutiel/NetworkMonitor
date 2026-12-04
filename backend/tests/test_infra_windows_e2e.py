@@ -464,10 +464,9 @@ async def test_service_stop_and_start(
     assert (
         sim.set_instances("Win32_Service", {"Name": "W32Time"}, State="Stopped", ProcessId=0) == 1
     )
-    # `State` is a `track: event` attribute: F0 confirms a change at the next collection before
-    # writing it, and the instance sensor reads the attribute, so the stop shows at the second
-    # collection (a question to the lead; neither timing is asserted here)
-    await lab.cycle(2)
+    # lead ruling 2ced62a: instance sensors and rollups read the value observed now (a `track:
+    # event` attribute's confirmation delays only the attribute and its event)
+    await lab.cycle()
     s = await sensors(rt, dev)
     assert s["Service Windows Time"].status == "down", s["Service Windows Time"].status_message
     roll = s["Automatic services stopped"]
@@ -483,7 +482,7 @@ async def test_service_stop_and_start(
     )
     assert evs, "no status change event for the stopped service"
     sim.set_instances("Win32_Service", {"Name": "W32Time"}, State="Running", ProcessId=1312)
-    await lab.cycle(2)
+    await lab.cycle()
     s = await sensors(rt, dev)
     assert (
         s["Service Windows Time"].status == "up"
