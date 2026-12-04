@@ -213,6 +213,8 @@ def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
         "microsoft/exchange_server.yaml",  # [infra-S6] S6-04
         "microsoft/exchange_org.yaml",
         "generic/exchange_endpoints.yaml",
+        "microsoft/sharepoint_server.yaml",  # [infra-S7] S7-04
+        "microsoft/sharepoint_farm.yaml",
     }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])
