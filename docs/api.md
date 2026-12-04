@@ -6123,8 +6123,18 @@ type AdImportRequest = { dc_host: string; port?: number; tls: "ldaps" | "starttl
     | { device_id: number };                         // a winrm credential (its UPN is the bind name)
   password?: string;                                 // the stored-secret rule (below): required unless the DC is a
                                                      // device whose effective winrm credential is that credential
-  base_dn: string; filter: { server_os_only: boolean; skip_disabled: boolean; stale_days: number | null;
-  name_regex: string | null }; verify_tls?: boolean; pinned_sha256?: string | null };
+  base_dn?: string | null;                           // omitted / null / "" = the domain root: the server reads
+                                                     // `defaultNamingContext` from the RootDSE after the bind (reading
+                                                     // FE2 0495056); otherwise a DN (RFC 4514 syntax, ≤ 1024) → 422 if malformed
+  filter: { server_os_only: boolean; skip_disabled: boolean; stale_days: number | null;
+  name_regex: string | null };
+  // TLS to the DC (reading FE2 0495056) — exactly the tlspin rules of every credential kind:
+  verify_tls?: boolean;                              // default true
+  ca_pem?: string | null;                            // the DC's issuing CA (an internal enterprise CA, ≤ 64 KiB PEM);
+                                                     // omitted / null → the winrm credential's own `ca_pem` when it has one,
+                                                     // else the system trust store. Sent only for this request, never stored
+  pinned_sha256?: string | null };                   // 64 lowercase hex; `verify_tls: false` is accepted ONLY with a pin
+                                                     // (422 at ["body","verify_tls"] otherwise) — no unverified mode
 type AdImportPreview = { items: { guid: string; name: string; dns_host_name: string | null; os: string | null;
     os_version: string | null; dn: string; last_logon: string | null;
     match: { device_id: number; device_name: string; by: "dns" | "name" } | null; ambiguous: boolean;
@@ -6145,9 +6155,9 @@ type AdImportPreview = { items: { guid: string; name: string; dns_host_name: str
 | `POST /api/infra/servers/{device_id}/privileges/accept` | admin | `{"digest", "confirm": "accept_risk"}` | `200 WinrmHost`; `409 privileges_changed` / `409 conflict`; audit `infra_servers.risk_accept` |
 | `DELETE /api/infra/servers/{device_id}/privileges/accept` | admin | — | `200 WinrmHost`; audit `infra_servers.risk_withdraw` |
 | `POST /api/infra/servers/privileges/accept-bulk` | admin | `{"items": [{"device_id", "digest"}] (1–500), "confirm": "accept_risk"}` | `200 {"accepted": [device_id], "refused": [{"device_id", "reason": "privileges_changed" \| "not_excess" \| "not_found"}]}` — each item exactly a single acceptance (one audit row each); nothing beyond the list (owner item 9) |
-| *(all three AD import calls)* | admin | — | **Stored-secret rule** (the node-table rule of profile tests, applied to the DC): the credential's stored password is sent only when `dc_host` is a device whose *effective* `winrm` credential is that credential; otherwise `password` must be entered again (`422 secret_required`). The password typed here is used for this request only and never stored or logged |
-| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` without `filter` + `"parent_dn"?` | `200 {"items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`) |
-| `POST /api/discovery/ad-import/preview` | admin | `AdImportRequest` | `200 AdImportPreview` (nothing stored); `502 ldap_error` `details[0] = {step: "connect" \| "tls" \| "bind" \| "search", reason, message_l10n}`; plain LDAP → `422` |
+| *(all three AD import calls)* | admin | — | **Stored-secret rule** (the node-table rule of profile tests, applied to the DC): the credential's stored password is sent only when `dc_host` is a device whose *effective* `winrm` credential is that credential; otherwise `password` must be entered again: `422 secret_required` with `details: [{"loc": ["body","password"], "msg": "…", "message_l10n": {…}}]` — the location of the top-level `password` field of these requests (the profile tests' `["body","credentials","password"]` does not apply here; reading FE2 0495056). The password typed here is used for this request only and never stored or logged. **TLS choices** (all three calls): the DC's enterprise CA (`ca_pem`, or inherited from the winrm credential), the system trust store, or a pinned certificate with `verify_tls: false`; a certificate check failure → `502 ldap_error` step `tls`, reason `tls`, with `certificate_sha256` of the DC's certificate in `details[0]` so the UI can offer the pin (as the connection tests do) and a hint to use the DC's FQDN (the certificate names it) |
+| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` without `filter` + `"parent_dn"?` (omitted = the children of the resolved base: `base_dn`, or the domain root) | `200 {"root_dn": "<the resolved base DN, e.g. DC=example,DC=test>", "items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`; organizational units and containers only) |
+| `POST /api/discovery/ad-import/preview` | admin | `AdImportRequest` | `200 AdImportPreview` (nothing stored); `502 ldap_error` `details[0] = {step: "connect" \| "tls" \| "rootdse" \| "bind" \| "search", reason, message_l10n, certificate_sha256}` (the same `details` for all three calls); plain LDAP → `422`; the answer carries `root_dn` as in the OU tree |
 | `POST /api/discovery/ad-import` | admin | `AdImportRequest` + `{"group_id", "templates": [id] (≤ 10), "overrides"?: {"<guid>": "create" \| "link" \| "skip"}}` | `201 {"created", "linked", "skipped", "bindings": {"ok", "failed"}}`; ≤ 100 devices per transaction; audit `infra_servers.ad_import` |
 
 ### [infra-S3] Errors
