@@ -33,6 +33,7 @@ pytest_plugins = [
     "tests.grouping_helpers",  # [grouping] clock / box of the alert grouping tests
     "tests.conftest_vcsim",  # [infra-S1] vcsim + privilege shim fixtures (tests/sim/vcsim)
     "tests.conftest_ontap",  # [infra-S2] ONTAP REST mock fixtures (tests/sim/ontap)
+    "tests.conftest_winrm",  # [infra-S3] WS-Man (WinRM) simulator fixtures (tests/sim/winrm)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)

@@ -1,0 +1,131 @@
+# WS-Man (WinRM) simulator (`tests/sim/winrm/`)
+
+[infra-S3] S3-Q0, architecture § IT.8.10. A Windows WinRM endpoint stand-in for the WS-Man client
+(`backend/netmon/infra/winrm/`), the `winrm` credential, the privilege check and the `windows_server` /
+`windows_app_generic` templates. It is built from the standard library, pyspnego (NTLM) and gssapi (Kerberos,
+optional), plus the `openssl` CLI for the per-run test CA.
+
+**The fixtures are synthetic.** They were written from Microsoft's WMI class documentation as the team remembers
+it. Nothing was recorded from a real server, and every class and property is unverified per version. The names are
+invented (`QA-WIN-01`, `qa-app-svc`), MAC addresses are locally administered (`02:00:…`), there are no IP addresses,
+and GUIDs are uuid5 values of the names. `backend/tests/test_infra_winrm_sim.py` asserts this.
+
+## Files
+
+| File | What |
+|---|---|
+| `server.py` | the simulator (HTTPS + HTTP listeners, auth, the five operations, faults, request log, control API) |
+| `wqlsim.py` | the WQL evaluator (the forms `netmon/infra/winrm/wql.py` emits, and a little more) |
+| `build_fixtures.py` | writes `fixtures/<version>/{classes,registry}.json` (deterministic; `--check` compares with the committed files) |
+| `fixtures/2012r2`, `2016`, `2019`, `2022`, `2025`, `win11` | WMI classes and `StdRegProv` keys per version |
+| `profiles.py` | the account name per profile (no password) and the Kerberos principal map |
+| `backend/tests/conftest_winrm.py` | pytest fixtures `winrm_sim_factory`, `winrm_sim` and `winrm_kdc` |
+
+## Run
+
+    PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
+    printf '%s\n' "$PW" | backend/.venv/bin/python tests/sim/winrm/server.py --password-stdin --version 2022 \
+        [--kdc-dir DIR] [--kerberos-user svc-read=nonadmin] [--host 127.0.0.1] [--state-dir DIR]
+
+**No password is stored in the repository.** The caller generates one per run and pipes it in on stdin (one line,
+at least 12 characters). Every Basic / NTLM account accepts it.
+- The NTLM acceptor gets an smbpasswd-format store in the state directory (0600). It holds the NT hash only, never
+  the password.
+- The READY line, the request log and the logs never hold the password.
+- The pytest fixture generates the password with `secrets.token_urlsafe` and hands it to the tests as
+  `WinrmSim.password`.
+
+`READY {"https_url", "http_url", "host", "https_port", "http_port", "server_name": "winrm.example.test", "ca_file",
+"cert_sha256", "client_certs": {profile: {cert_file, key_file}}, "version", "about", "profiles", "domain",
+"kerberos": {"enabled", "spn", "users"}, "login": "per_run", "control_url", "state_dir", "pid"}`. Start time is
+under 2 s. The server certificate covers `127.0.0.1`, `localhost`, `winrm.example.test` and the listen host. HTTPS
+has a TLS 1.2 floor.
+
+## Authentication
+
+| Path | How | Listener |
+|---|---|---|
+| Basic | `Authorization: Basic`; `<account>` and the run's password | HTTPS only (HTTP → 401, logged `basic over http`) |
+| NTLM | `NTLM` or `Negotiate` (SPNEGO with NTLM), pyspnego acceptor; user `EXAMPLE\<account>` | both; the connection is authenticated, as HTTP.sys does it |
+| Kerberos | `Kerberos` or `Negotiate` carrying a krb5 token; **raw gssapi** acceptor with `--kdc-dir`'s `winrm.keytab`. pyspnego's gssapi proxy needs the `krb5` package, so it is not used (lead ruling: the product's Kerberos path is raw gssapi too) | both |
+| Client certificate | `Authorization: http://schemas.dmtf.org/wbem/wsman/1/wsman/secprofile/https/mutual` and a TLS client certificate from `client_certs` (CN `qa-cert-<profile>`, issued by the test CA) | HTTPS only |
+
+**HTTP message encryption** (MS-WSMV, `multipart/encrypted; protocol="application/HTTP-SPNEGO-session-encrypted"`):
+- NTLM uses pyspnego's WinRM wrap / unwrap; Kerberos uses `gss_wrap_iov` / `gss_unwrap_iov` with HEADER, DATA and
+  PADDING buffers.
+- On HTTP an unencrypted body gets 401 (logged `unencrypted body over http`). On HTTPS encryption is optional.
+- An empty request finishes the authentication of an encrypted session (200).
+
+Kerberos needs the KDC sim: `tests/sim/kdc/setup_kdc.sh start DIR`, then `setup_kdc.sh winrm DIR < password`. That
+gives the service principal `HTTP/winrm.example.test` and the user `svc-read` (profile `nonadmin`). A client uses
+`KRB5_CONFIG=DIR/krb5.conf` and the SPN host `winrm.example.test` while connecting to `127.0.0.1`.
+
+## Profiles
+
+| Profile | Account | Answers |
+|---|---|---|
+| `nonadmin` | `qa-nonadmin` (also Kerberos `svc-read`) | every read; `CheckAccess` → `bGranted false`; not in a privileged group |
+| `local_admin` | `qa-local-admin` | direct member of Administrators in `Win32_GroupUser`; `CheckAccess` → false (UAC-filtered token) |
+| `domain_admin` | `qa-domain-admin` | `CheckAccess` → `bGranted true` (Domain Admins, nested in Administrators; not a direct member) |
+| `no_wmi_acl` | `qa-no-wmi-acl` | `Identify` works; every `root/cimv2` enumerate and every `root/default` invoke → WMI `0x80041003` |
+| `no_rmu` | `qa-no-rmu` | every request → `w:AccessDenied` (not in Remote Management Users) |
+
+## Operations (`POST /wsman`)
+
+- **Identify**: `IdentifyResponse`, vendor "Microsoft Corporation", `ProductVersion` "OS: <version> SP: 0.0
+  Stack: 3.0".
+- **Enumerate** (`…/wmi/<namespace>/*`, a WQL filter, `OptimizeEnumeration`, `MaxElements`), **Pull** and
+  **Release**: rows from the fixtures. Selected properties come back as `w:XmlFragment` items and `*` as class
+  elements. A datetime is sent as `<cim:Datetime>`, a null as `xsi:nil`.
+- WMI faults:
+  - an unknown class → `0x80041010`;
+  - an unknown property, or a WQL the evaluator cannot read → `0x80041017` (inside the WS-Man provider fault
+    `0x80338000`, as Windows sends it);
+  - `Win32_GroupUser` is built per profile.
+- **Invoke** of `root/default:StdRegProv`: `EnumKey`, `GetDWORDValue`, `GetStringValue`, `GetMultiStringValue`,
+  `CheckAccess`.
+- **Any other action** gets a SOAP fault (`a:ActionNotSupported`) and a log line with `op: "refused"`. That covers
+  Create, Put, Delete, Subscribe, the shell `Command` URIs, `Win32_Process.Create` and so on.
+- An answer larger than the request's `MaxEnvelopeSize` gets a `w:EncodingLimit` fault. A request with a DOCTYPE is
+  refused.
+
+**Per-version fixture differences** (synthetic choices for the tests, **not** facts about Windows):
+- **OS** (`Win32_OperatingSystem` Caption / Version / ProductType): 2012 R2 `6.3.9600`; 2016 `10.0.14393`; 2019
+  `10.0.17763`; 2022 `10.0.20348`; 2025 `10.0.26100`, ProductType 3; Windows 11 `10.0.26100`, ProductType 1.
+- **2012 R2** has no `Win32_Service.DelayedAutoStart`, so asking for it is an invalid query.
+- **Pending reboot** markers:
+  - 2019: `Component Based Servicing\RebootPending`;
+  - 2022: `Session Manager\PendingFileRenameOperations`;
+  - 2025: `WindowsUpdate\Auto Update\RebootRequired`;
+  - 2012 R2, 2016 and Windows 11: none.
+- **The same in every version:**
+  - volumes C:, D: (95 % used), a mount point `E:\Mount\Logs\` and a CD-ROM;
+  - services, including a stopped automatic `qa-app-svc`, a delayed-start one and design-excluded ones;
+  - two NICs; seven event-log records (System and Application);
+  - processes (`qa-app.exe` has a `CommandLine` that the product must never read);
+  - the local groups by well-known SID.
+
+## Control API (`/__sim/...` on the HTTPS listener; no login; never in the request log)
+
+| Call | Effect |
+|---|---|
+| `GET health` | `{"ok", "version"}` |
+| `GET log` / `DELETE log` | the request log. Each entry has `seq`, `ts`, `listener`, `auth`, `user`, `profile`, `encrypted`, `op` (auth, identify, enumerate, pull, release, invoke, refused), `action`, `resource_uri`, `wql`, `class`, `rows`, `wmi_method`, `fault`, `status`, `reason`. It never holds a header or a password |
+| `PUT faults` `{"faults": [{"fault", "times"?, "class"?, …}]}` / `DELETE faults` | `slow` (`seconds`), `envelope_too_large`, `invalid_class` (`class`), `oversized` (`bytes`), `doctype` (a DOCTYPE in the reply) |
+| `POST instances` | `{"class", "match", "set"}`, `{"class", "match", "delete": true}` or `{"class", "add"}`. Use it to stop a service, change a volume, and so on |
+| `POST eventlog` | `{"log", "add": [{type, code, source, message, time?}]}` appends records with the next RecordNumber; `{"log", "clear": true}` empties the log, and numbering restarts at 1 |
+| `POST registry` | `{"key", "value": {"subkeys", "values"}}` replaces a `StdRegProv` key |
+
+## Tests
+
+`backend/tests/test_infra_winrm_sim.py` (no database) covers:
+- **Start-up and transport:** start / stop under 2 s; the TLS 1.2 floor.
+- **Auth paths:** Basic with the product's `WsmanClient`; Basic refused on HTTP; NTLM over HTTPS and HTTP with
+  encryption; Kerberos (password and keytab) over HTTP with encryption against the KDC sim; client certificate.
+- **Profiles:** `CheckAccess` and Administrators membership; `no_wmi_acl` / `no_rmu`.
+- **Operations:** Enumerate / Pull / Release; every refused action logged; the builder's WQL forms.
+- **Faults:** every fault, and the request's own `MaxEnvelopeSize`.
+- **Data:** per-version fixtures, pending-reboot keys, event-log add and clear, instance changes.
+- **Fixture hygiene.**
+
+`backend/tests/test_infra_kdc_winrm.py` covers the KDC additions.
