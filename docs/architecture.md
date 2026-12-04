@@ -6314,14 +6314,21 @@ exactly today; every [infra-S4] endpoint `409 feature_disabled` (`details: [{"fe
 - **Collection node.** The binding's ordinary queries run in **one member node's** WinRM job: the first node in the
   binding's **node order** (default: the preview's order, editable) whose (device, `winrm`) collection is usable — not
   blocked by its privilege state, not in back-off, reachable. On a connect / TLS / auth / timeout failure the job
-  moves to the next node at once (same job deadline); a failed node is skipped for `infra_cluster_node_retry_s`. All
+  moves to the next node at once (same job deadline); a failed node is skipped for `infra_cluster_node_retry_s` (an
+  in-memory clock — a restart retries every node; `node_failures` is stored for display only). All
   nodes unusable → the cluster's collection fails with each node's reason listed ("node1: authentication failed (paused
-  1 h); node2: unreachable …"). The node's own credential, back-off pair and privilege state apply — a node blocked for
-  excess rights never serves cluster queries (S1 decision 4 holds per node). The cluster device's collection state
+  1 h); node2: unreachable …"). The node's own credential and privilege state apply — a node whose (device, `winrm`) state
+  is `blocked`, or whose account has unaccepted excess rights while the protection is ON, never serves cluster queries
+  (S1 decision 4 holds per node). A failure **inside a cluster pass does not count toward the node's own
+  authentication back-off** (only the node's own jobs count), and the cluster device never counts one; a node already
+  in back-off from its own jobs is skipped (runtime rules 2–3, 7a5c911). The cluster pass runs **no privilege check of
+  its own**: each node's check runs in its own `windows_server` jobs. The cluster device's collection state
   mirrors the serving node's with "via node <name>" (the S1 via-binding pattern).
 - **`each_node` queries** (new schema-2 key, IT.9.3): run in **every** member node's own job (each node's own
   session); used for what exists per node only — the node-local System log (cluster events) and the cluster service
-  state. Rows gain the field `node` (the node device's name); cursors are kept per node.
+  state. Rows gain the field `node` (the node device's name); cursors are kept per node. One **merged** result per
+  pass (every node's rows); a node that failed only its `each_node` query makes the pass `partial`, its name in the
+  query's message (runtime rule 5).
 - **Planner** (`collector/runtime.py`): a cluster binding contributes its ordinary queries to the collection node's
   job and its `each_node` queries to every member node's job (the S1 rule "queries of one target ride one job", in the
   other direction); results carry the cluster `binding_id`, so the writer attributes them to the cluster.
@@ -6370,13 +6377,15 @@ mirrored there — the stop compares both); so S4 reads System on **every** node
 
 - **Bind preview** (`cluster` block): the admin picks a **seed node** — a device with a usable `winrm` credential that
   is a member (`MSCluster_Cluster` readable there; else `422 seed_not_cluster_node`). The preview reads the cluster
-  once through it and lists every node with its match to an existing device (S1 rules: by DNS name, then name, then
-  address; ambiguous never linked), proposed `link` / `create` / `skip`. Created node devices get `infra_kind =
-  server`, the chosen group, and **optionally** a `windows_server` binding (dry-run first) — their WinRM credential is
-  inherited from the group as usual (nothing copied).
+  once through it and lists every node with its match to an existing device — **by name only** (`MSCluster_Node` has no
+  address; DNS name / short name compared case-insensitively; ambiguous never linked), proposed `link` / `create` /
+  `skip`. Created node devices get `infra_kind = server`, the chosen group, `host` = the node name plus the cluster's
+  DNS suffix when known, and **optionally** a `windows_server` binding **with its defaults and no per-device dry run**
+  (as the AD import; S4-06, 3aa257a) — their WinRM credential is inherited from the group as usual (nothing copied).
+  The cluster records which devices it **created** (`created_nodes`) so an unbind's delete / pause touches only those.
 - **Relations:** each linked / created node device gets `member_of` → the cluster device (`to_device_id`; source
   **`winrm`** — the `infra_relations.source` CHECK gains it). `scope=service` views of the cluster show its members.
-- **Later changes:** a node added to the cluster later → one `infra_sync` event and a "new node" line on the cluster
+- **Later changes** (announced once each, `node_notices`; only after the first confirm): a node added to the cluster later → one `infra_sync` event and a "new node" line on the cluster
   card with "add / link" (owner item 14 provisional default: **not** created automatically); a node evicted → the
   `member_of` row is kept with the node marked "no longer a member" (the device is never deleted or paused
   automatically; keep / unlink is the user's choice), mirroring S1's "source object no longer exists".
@@ -6384,8 +6393,9 @@ mirrored there — the stop compares both); so S4 reads System on **every** node
 
 #### IT.9.5 Excess rights for a cluster account
 
-Per node, the S3 check stands (registry write access, privileged local groups). **In addition** (S4-02), the
-collection node reads the cluster's security descriptor (`MSCluster_Cluster.Security_Descriptor`, a byte array —
+Per node, the S3 check stands (registry write access, privileged local groups). **In addition** (S4-02), **in that
+node's own privilege check** (its `windows_server` jobs — the cluster pass itself runs none, runtime rule 3), a member
+node reads the cluster's security descriptor (`MSCluster_Cluster.Security_Descriptor`, a byte array —
 **unverified** property name per version) and parses it in pure code: an ACE granting the account (by its SID, read
 once from `Win32_UserAccount` with an exact `Domain` + `Name` filter) **full** cluster access → an excess entry
 `cluster full access` on the **collection node's** privilege state (so it blocks there and, by the rule of IT.9.1, the

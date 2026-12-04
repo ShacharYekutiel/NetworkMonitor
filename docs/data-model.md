@@ -8433,12 +8433,20 @@ Upgrading changes no row (new table empty, widened CHECK and column accept every
 | quorum_type | varchar(64) | NULL |
 | node_order | jsonb | NOT NULL DEFAULT '[]' — device ids in the preferred collection order (≤ the cluster's node count; ids that are no longer members are skipped) |
 | collection_device_id | integer | NULL FK `devices.id` ON DELETE SET NULL — the node that served the last collection |
-| node_failures | jsonb | NOT NULL DEFAULT '{}' — `{"<device id>": {"at": iso, "step": str, "class": str}}` (the retry clock of `infra_cluster_node_retry_s`; sanitised, no secret) |
+| node_failures | jsonb | NOT NULL DEFAULT '{}' — `{"<device id>": {"at": iso, "step": str, "class": str}}`, **for display** (sanitised, no secret); the retry clock of `infra_cluster_node_retry_s` lives in the collector's memory (a restart retries every node at once — runtime rule 1, 7a5c911) |
 | nodes_confirmed_at | timestamptz | NULL — NULL = the node preview was not confirmed: no node device created or linked |
 | pending_nodes | jsonb | NULL — the bind dialog's node choice until applied after the first collection (the S1 `pending_hosts` pattern: `{"group_id", "templates", "overrides", "actor"}`) |
 | last_update_at | timestamptz | NULL |
+| created_nodes | jsonb | NOT NULL DEFAULT '[]' — **[S4-06, 3aa257a]** the device ids of node devices **this cluster setup created** (an array of integers), as opposed to linked pre-existing devices: an unbind's `devices` choice pauses / deletes only these; linked devices are only unlinked |
+| node_notices | jsonb | NOT NULL DEFAULT '{}' — **[S4-06]** `{"<node name>": "added" \| "evicted"}`: what was already announced, so each new-node / evicted-node change gives **one** `infra_sync` event and card line; notices start only after the first confirm (`nodes_confirmed_at` set) |
 
-Created with the binding (bind transaction), deleted with it.
+Created with the binding (bind transaction), deleted with it. **Runtime rules** (S4-05 / S4-06 readings, lead-accepted
+7a5c911; reversible implementation defaults, listed in `docs/dev/infra-s4-plan.md`): a node's failure inside a cluster
+pass does **not** count toward that node's own authentication back-off, and the cluster device never counts one;
+member nodes = `node_order`, then the `member_of` (source `winrm`) devices; an evicted node stays in the order until
+unlinked; created node devices are bound with template defaults and **no per-device dry run** (as the AD import), and
+their `host` is the node name plus the cluster's DNS suffix when known — `MSCluster_Node` carries no address, so nodes
+match devices **by name only**.
 
 ## [infra-S4] Relations, cursors, follow windows (shared-table changes)
 

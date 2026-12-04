@@ -6227,7 +6227,7 @@ credential of its own; nodes use theirs).
 ```ts
 type ClusterNodeItem = { name: string; state: "up" | "down" | "paused" | "joining" | "unknown";
   device_id: number | null;                  // already a member device of this cluster
-  match: { device_id: number; device_name: string; by: "dns" | "name" | "address" } | null;   // unique match only
+  match: { device_id: number; device_name: string; by: "name" } | null;   // unique match only; by name only (S4-06: MSCluster_Node has no address)
   ambiguous: boolean; proposed: "link" | "create" | "skip" | "existing";
   collecting: boolean | null;                // can serve the cluster's queries now (null in a dry run)
   privilege_state: PrivilegeReport["state"] | null; os_version: string | null };
