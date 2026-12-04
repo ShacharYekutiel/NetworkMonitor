@@ -344,7 +344,8 @@ PAGE_SQL = """
 SELECT b.id AS binding_id, b.device_id, b.template_id, b.resolved, b.detected_version,
        b.version_status, b.detected_facts, d.name AS device_name, s.binding_id AS s_id,
        s.product_version, s.product_level, s.edition, s.engine_edition, s.host_os,
-       s.instance_name, s.topology, s.encryption, s.privilege_state, s.privileges_excess,
+       s.instance_name, s.machine_name, s.topology, s.encryption, s.privilege_state,
+       s.privileges_excess,
        s.privilege_notes, s.privileges_digest, s.privileges_checked_at, s.privilege_method,
        s.risk_accepted_digest, s.risk_accepted_at, s.ag_offers, u.username AS accepted_by_name
 FROM template_bindings b
@@ -415,6 +416,18 @@ async def page(
         ).all()
     }
     ags = await _ag_memberships(session, [int(r.binding_id) for r in rows])
+    # S5-06: an FCI's owner node from the S4 cluster binding (cluster_role), never from SQL
+    from netmon.infra.views import engine as views_engine
+
+    owners = await views_engine.fci_owner_nodes(
+        session,
+        {
+            int(r.binding_id): r.machine_name
+            for r in rows
+            if r.topology in ("fci", "fci_ag") and r.machine_name
+        },
+        views_engine.Reader.of(None, rt.features.enabled),
+    )
     labels = await cr.credential_labels(
         session, {st.credential_ref for st in states.values()} - {None}
     )
@@ -451,9 +464,9 @@ async def page(
                 "version_status": status,
                 "support": support,
                 "topology": r.topology,
-                # S5-06 (cluster_role matcher, B1): the owner node comes from the S4 cluster
-                # binding through the view lookup; never read from SQL. Null until then.
-                "fci_owner_node": None,
+                # S5-06: the owner node comes from the S4 cluster binding (cluster_role
+                # matcher); never read from SQL; null without a cluster binding or a match
+                "fci_owner_node": owners.get(int(r.binding_id)),
                 "privileges": privileges_out(rep, blocking_now, admin),
                 "risk": {
                     "accepted": accepted is not None,

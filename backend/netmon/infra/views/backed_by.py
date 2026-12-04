@@ -11,6 +11,11 @@ build its statements and to pick the target row; nothing here touches the databa
   (`serial`). `naa.600a0980<hex>` → the ONTAP LUN serial (the hex is its ASCII; the NetApp
   prefix `600a0980` is **unverified**, recollection); other vendors' ids are ignored; the first
   extent that matches wins.
+- [infra-S5] `cluster_role`: source attribute `machine_name` (an SQL Server FCI's virtual network
+  name, `SERVERPROPERTY('MachineName')`) → target set `resources` of the S4 cluster template
+  (`Name`, `Type`, `OwnerNode`): the `Network Name` resource named the VNN or `… (<VNN>)` (the
+  default naming, e.g. `SQL Network Name (SQLVNN1)`; **unverified**, the owner's stop). The owner
+  node is that resource's `OwnerNode`, read from the cluster binding, never from SQL Server.
 - Several candidates → the first by instance id, flag `ambiguous`."""
 
 from __future__ import annotations
@@ -24,8 +29,15 @@ from typing import Any
 MATCHERS: dict[str, tuple[str, ...]] = {  # matcher → the source attributes the set must declare
     "nfs": ("nas_host", "nas_path"),
     "vmfs_naa": ("naa",),
+    "cluster_role": ("machine_name",),  # [infra-S5] S5-06
 }
-TARGET_SETS: dict[str, tuple[str, ...]] = {"nfs": ("lifs", "volumes"), "vmfs_naa": ("luns",)}
+TARGET_SETS: dict[str, tuple[str, ...]] = {
+    "nfs": ("lifs", "volumes"),
+    "vmfs_naa": ("luns",),
+    "cluster_role": ("resources",),
+}
+NETWORK_NAME_TYPE = "network name"  # MSCluster_Resource.Type, compared case-insensitively
+MAX_NAME = 253
 MAX_PREFIXES = 32
 MAX_EXTENTS = 16
 NETAPP_NAA_PREFIX = "600a0980"  # unverified (recollection): fixture + stop
@@ -161,3 +173,42 @@ def source_problem(match: Any, set_attributes: Sequence[str], set_id: str) -> st
     if any(a not in set_attributes for a in need):
         return f"backed_by {match} needs attributes {', '.join(need)} on set {set_id}"
     return None
+
+
+# ------------------------------------------------------------------ [infra-S5] cluster_role
+def normalise_name(v: Any) -> str | None:
+    """A network name compared case-insensitively, without a trailing dot or a DNS suffix
+    (`SQLVNN1.corp.example` and `sqlvnn1` are the same cluster network name); None when empty."""
+    if not isinstance(v, str):
+        return None
+    n = v.strip().rstrip(".").lower()
+    if not n or len(n) > MAX_NAME:
+        return None
+    return n.split(".", 1)[0] or None
+
+
+def network_name_of(resource_name: Any) -> str | None:
+    """The network name a cluster `Network Name` resource carries in its name: the whole name,
+    or the text of a trailing `(…)` (`SQL Network Name (SQLVNN1)` → `sqlvnn1`)."""
+    if not isinstance(resource_name, str):
+        return None
+    name = resource_name.strip()
+    if name.endswith(")") and "(" in name:
+        name = name[name.rindex("(") + 1 : -1]
+    return normalise_name(name)
+
+
+def pick_cluster_role(machine_name: Any, resources: Iterable[tuple[int, Any, Any]]) -> Pick:
+    """The `Network Name` resource of the instance's virtual network name; `resources`:
+    (instance id, Name, Type). Several → the first by instance id, ambiguous."""
+    want = normalise_name(machine_name)
+    if want is None:
+        return Pick(None, False)
+    ids = [
+        int(iid)
+        for iid, name, rtype in resources
+        if isinstance(rtype, str)
+        and rtype.strip().lower() == NETWORK_NAME_TYPE
+        and network_name_of(name) == want
+    ]
+    return pick_first(ids)

@@ -49,6 +49,7 @@ import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import (
@@ -670,6 +671,8 @@ async def _backed_by(
         return {}  # sees no group: no candidate
     if match == "nfs":
         return await _nfs(session, template, rows, reader.groups)
+    if match == "cluster_role":  # [infra-S5] S5-06
+        return await _cluster_role(session, template, rows, reader.groups)
     if match == "vmfs_naa":
         out: dict[int, _Backing] = {}
         wanted = {r.id: bb.naa_serials((r.attributes or {}).get("naa")) for r in rows}
@@ -693,6 +696,64 @@ async def _backed_by(
                 out[r.id] = _hit(by_id[pick.instance_id], pick.ambiguous)
         return out
     return {}  # a matcher this engine does not know (a newer snapshot): null cells
+
+
+CLUSTER_TEMPLATE = "windows_failover_cluster"  # [infra-S5] the S4 template (cluster_role)
+
+
+async def fci_owner_nodes(
+    session: Any, machine_names: Mapping[int, Any], reader: Reader
+) -> dict[int, str | None]:
+    """[infra-S5] S5-06 key → the owner node of the FCI whose virtual network name is the
+    value (`SqlSource.fci_owner_node`), from the S4 cluster bindings the reader sees, by the
+    `cluster_role` matcher (one statement); never read from SQL Server. No cluster binding, its
+    feature OFF or no match → absent."""
+    feature = _target_feature(CLUSTER_TEMPLATE)
+    if feature is None or (feature and not reader.enabled(feature)) or not machine_names:
+        return {}
+    if reader.groups is not None and not reader.groups:
+        return {}
+    rows = [SimpleNamespace(id=k, attributes={"machine_name": v}) for k, v in machine_names.items()]
+    hits = await _cluster_role(session, CLUSTER_TEMPLATE, rows, reader.groups)
+    out: dict[int, str | None] = {}
+    for k, hit in hits.items():
+        node = hit.attributes.get("OwnerNode")
+        out[k] = str(node) if node not in (None, "") else None
+    return out
+
+
+async def _cluster_role(
+    session: Any, template: str, rows: Sequence[Any], groups: frozenset[int] | None
+) -> dict[int, _Backing]:
+    """[infra-S5] S5-06 an SQL Server FCI's owner node: the `Network Name` resources of the
+    cluster bindings the reader sees (one statement; one such resource per clustered role), the
+    one carrying the row's `machine_name` chosen in `backed_by.pick_cluster_role`."""
+    from netmon.infra.views import backed_by as bb
+
+    wanted = {
+        r.id: n
+        for r in rows
+        if (n := bb.normalise_name((r.attributes or {}).get("machine_name"))) is not None
+    }
+    if not wanted:
+        return {}
+    rtype = func.lower(I.attributes.op("->>")("Type"))
+    res = await session.execute(
+        _target(template, "resources", groups, *_TARGET_COLS)
+        .where(rtype == bb.NETWORK_NAME_TYPE)
+        .order_by(I.id)
+    )
+    by_id = {t.id: t for t in res}
+    cands = [(t.id, (t.attributes or {}).get("Name"), (t.attributes or {}).get("Type"))
+             for t in by_id.values()]  # fmt: skip
+    out: dict[int, _Backing] = {}
+    for r in rows:
+        if r.id not in wanted:
+            continue
+        pick = bb.pick_cluster_role((r.attributes or {}).get("machine_name"), cands)
+        if pick.instance_id is not None:
+            out[r.id] = _hit(by_id[pick.instance_id], pick.ambiguous)
+    return out
 
 
 async def _nfs(

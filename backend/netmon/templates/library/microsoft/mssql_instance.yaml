@@ -288,6 +288,16 @@ sensors:
         name: {en: "User connections", he: "חיבורי משתמשים"}
         compute: {op: first, field: user_connections}
 instance_sets:
+  # the instance itself (one row): its virtual network name links an FCI to the S4 cluster's
+  # Network Name resource, whose owner node the `instance` view shows (cluster_role; S5-06)
+  - id: instance
+    name: {en: "Instance", he: "מופע"}
+    query: about
+    key: machine_name
+    label: machine_name
+    attributes: [machine_name, instance_name, product_version, product_level, edition, is_clustered, is_hadr_enabled]
+    max: 1
+    missing_policy: warning
   - id: databases
     name: {en: "Databases", he: "מסדי נתונים"}
     query: databases
@@ -501,6 +511,21 @@ rollups:
         warning_max: 0
         primary: true
 views:
+  - id: instance
+    title: {en: "Instance", he: "מופע"}
+    set: instance
+    # S5-06: an FCI's owner node from the S4 failover-cluster binding, never read from SQL Server
+    backed_by: {template: windows_failover_cluster, match: cluster_role}
+    columns:
+      - {field: label, title: {en: "Network name", he: "שם רשת"}}
+      - {field: attr.instance_name, title: {en: "Instance", he: "מופע"}}
+      - {field: attr.product_version, title: {en: "Version", he: "גרסה"}}
+      - {field: attr.edition, title: {en: "Edition", he: "מהדורה"}}
+      - {field: attr.is_clustered, title: {en: "Clustered", he: "באשכול"}}
+      - {field: backed_by.attr.OwnerNode, title: {en: "Owner node", he: "צומת מחזיק"}}
+      - {field: backed_by.device, title: {en: "Cluster", he: "אשכול"}}
+    default_sort: [{field: label, dir: asc}]
+    card_fields: [attr.product_version, backed_by.attr.OwnerNode]
   - id: databases
     title: {en: "Databases", he: "מסדי נתונים"}
     set: databases
