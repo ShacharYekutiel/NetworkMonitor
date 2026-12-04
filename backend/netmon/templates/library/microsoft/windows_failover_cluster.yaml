@@ -66,7 +66,8 @@ queries:
     variants:
       # 2012 R2: no ClusterFunctionalLevel (it came with rolling upgrades in 2016). Asking for a
       # property a class lacks fails the whole query, which would turn the quorum sensor red.
-      - when: {version: ">=6.3"}
+      # Bounded above: the FIRST variant whose `when` matches is chosen (version.choose_variant).
+      - when: {version: ">=6.3,<10.0"}
         verified: false
         kind: wmi_class
         namespace: root/MSCluster

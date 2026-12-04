@@ -136,7 +136,7 @@ def test_loads(source: str) -> None:
     )
     for q in t["queries"]:
         # `cluster` has a 2012 R2 variant without ClusterFunctionalLevel (that property came in 2016)
-        want = [">=6.3", ">=10.0"] if q["id"] == "cluster" else [">=6.3"]
+        want = [">=6.3,<10.0", ">=10.0"] if q["id"] == "cluster" else [">=6.3"]
         assert q["source"] == "winrm" and [v["when"]["version"] for v in q["variants"]] == want, q[
             "id"
         ]
@@ -144,6 +144,14 @@ def test_loads(source: str) -> None:
     props = [v["fields"]["properties"] for v in cl["variants"]]
     assert "ClusterFunctionalLevel" not in props[0] and "ClusterFunctionalLevel" in props[1]
     assert set(props[1]) - set(props[0]) == {"ClusterFunctionalLevel"}
+    # the variant actually chosen per version (the first `when` that matches wins)
+    from netmon.infra.bindings import version as bv
+
+    chosen = [
+        bv.choose_variant(cl["variants"], v, None, "supported")
+        for v in ((6, 3, 9600), (10, 0, 14393), (10, 0, 20348), (10, 0, 26100))
+    ]
+    assert chosen == [0, 1, 1, 1]
 
 
 def test_shipped_registry_and_dashboard() -> None:
