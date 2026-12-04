@@ -683,10 +683,14 @@ async def delete_binding(
 
     vs = inv_hosts.UnbindPlan()
     if b.template_id in ("vmware_vcenter", "vmware_esxi_host") and b.via_binding_id is None:
-        # devices (those `devices=delete` removes: FOR UPDATE), then the binding row (QA D1)
-        vs = await inv_hosts.unbind_plan(session, b.id)
-        await locks.lock_for_delete(session, b.id, vs.created if devices == "delete" else ())
-        vs = await inv_hosts.unbind_plan(session, b.id)
+        # devices (those `devices=delete` removes: FOR UPDATE), then the binding row (QA D1):
+        # a bounded loop until the plan holds still (locks.lock_unbind; 409 unbind_plan_changed)
+        bid = b.id
+        vs = await locks.lock_unbind(
+            session, bid, lambda: inv_hosts.unbind_plan(session, bid), devices == "delete"
+        )
+        if vs is None:
+            raise svc.not_found()
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(
                 ["query", "devices"],
@@ -696,9 +700,12 @@ async def delete_binding(
     elif (b.resolved or {}).get("members"):  # [infra-S4] a cluster: the node devices it created
         from netmon.infra.servers import cluster as cluster_nodes
 
-        cp = await cluster_nodes.unbind_plan(session, b.id)
-        await locks.lock_for_delete(session, b.id, cp.created if devices == "delete" else ())
-        cp = await cluster_nodes.unbind_plan(session, b.id)
+        bid = b.id
+        cp = await locks.lock_unbind(
+            session, bid, lambda: cluster_nodes.unbind_plan(session, bid), devices == "delete"
+        )
+        if cp is None:
+            raise svc.not_found()
         vs = inv_hosts.UnbindPlan(created=cp.created, linked=cp.linked)
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(

@@ -4669,7 +4669,18 @@ the per-source rows (`infra_vsphere_sources`, `infra_storage_sources`, `infra_sq
 (all `ON DELETE CASCADE`; the `SET NULL` references — `infra_objects.device_id`, `infra_instances.sensor_id`, … — are
 updates of the child in the same cascade order). A binding is below its device: binding → device is the inverted order.
 The helpers (`lock_batch`, `lock_for_delete`, `lock_binding_roots` / `lock_binding_root`, `share_sources`,
-`share_binding`) take steps 1–3 themselves; their callers take nothing before them. Reproducer:
+`share_binding`) take steps 1–3 themselves; their callers take nothing before them.
+
+An unbind whose plan names devices (a vCenter / ESXi source, a cluster; `locks.lock_unbind`) runs a **bounded loop**:
+each round reads the plan and locks the devices not yet locked (groups, then those devices ascending; `FOR UPDATE` for
+those a `devices=delete` unbind removes) — a later round still locks devices before the binding and the leaves, so
+it stays within the order; once a read names no new device the binding row is locked `FOR UPDATE` and the plan read
+once more. More than 3 device rounds, or a device appearing after the binding lock: rollback and `409
+unbind_plan_changed` ("try again"; nothing deleted). It never falls back to locking a device after the binding.
+
+Cost (timescaledb, one collector batch with N bindings of one sensor each, median of 5 after 2 warm-ups, before →
+after): N = 1: 13.5 → 24.8 ms (min 11.4 → 14.3 ms); N = 100 / 1 000 / 5 000: 275 → 291 ms, 2 985 → 2 813 ms,
+15.6 → 16.6 s — the totals are within noise. Reproducer:
 `tests/test_infra_delete_lock_order.py` (a collector batch against `DELETE /api/devices`, against a binding delete,
 and against a vCenter unbind with `devices=delete`).
 

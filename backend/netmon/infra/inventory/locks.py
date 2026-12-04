@@ -54,7 +54,7 @@ there to write. Two writers never block each other, because `KEY SHARE` locks ar
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from sqlalchemy import text
@@ -225,6 +225,76 @@ async def lock_for_delete(
         text("SELECT id FROM template_bindings WHERE id = :b FOR UPDATE"), {"b": binding_id}
     )
     return r.first() is not None
+
+
+UNBIND_MAX_ROUNDS = 3  # device-locking rounds of an unbind whose plan deletes devices
+UNBIND_PLAN_CHANGED_L10N = {
+    "en": "The devices of this source changed while it was being removed. Try again.",
+    "he": "ההתקנים של מקור זה השתנו בזמן ההסרה. נסו שוב.",
+}
+
+
+def unbind_plan_changed(binding_id: int) -> Exception:
+    """`409 unbind_plan_changed`: the unbind's device plan kept changing (`lock_unbind`)."""
+    from netmon.api.errors import ApiError
+
+    msg = UNBIND_PLAN_CHANGED_L10N
+    return ApiError(409, "unbind_plan_changed", msg["en"],
+                    [{"binding_id": binding_id, "message_l10n": dict(msg)}])  # fmt: skip
+
+
+async def lock_unbind(
+    session: Any,
+    binding_id: int,
+    plan: Callable[[], Awaitable[Any]],
+    deletes_devices: bool,
+    max_rounds: int = UNBIND_MAX_ROUNDS,
+) -> Any:
+    """The delete of a binding whose unbind plan names devices (a vCenter / ESXi source, a
+    cluster): a bounded loop, root first, never the old order. Each round reads the plan
+    (`plan()`: an object with `created` device ids) and locks the devices not yet locked —
+    the groups, then those devices ascending: FOR UPDATE for those a `devices=delete` unbind
+    removes, FOR KEY SHARE for the binding's and its via-bindings' devices. Once a read names
+    no new device, the binding row is locked FOR UPDATE and the plan read once more; it is
+    returned when nothing new appeared. A later round locks devices while holding earlier
+    device locks — still devices before the binding and the leaves, so within the order: the
+    rows a concurrent writer waits for are only ever devices we hold, and it holds no binding
+    or leaf lock we need before its own device step. More than `max_rounds` device rounds (the
+    plan keeps growing), or a device appearing after the binding lock (devices may not be
+    locked after it): rollback and `409 unbind_plan_changed` (nothing deleted). None when the
+    binding is gone."""
+    locked: set[int] = set()  # every device locked (either mode)
+    locked_gone: set[int] = set()  # the subset locked FOR UPDATE
+    rounds = 0
+    while True:
+        p = await plan()
+        rows = await session.execute(
+            text("SELECT device_id FROM template_bindings WHERE id = :b OR via_binding_id = :b"),
+            {"b": binding_id},
+        )
+        gone = {int(d) for d in (p.created if deletes_devices else [])}
+        keep = {int(r[0]) for r in rows} - gone
+        new_gone, new_keep = gone - locked_gone, keep - locked
+        if new_gone or new_keep:
+            if rounds >= max_rounds:
+                await session.rollback()
+                raise unbind_plan_changed(binding_id)
+            rounds += 1
+            await lock_devices_for_delete(session, new_keep, new_gone)
+            locked |= new_keep | new_gone
+            locked_gone |= new_gone
+            continue
+        r = await session.execute(
+            text("SELECT id FROM template_bindings WHERE id = :b FOR UPDATE"),
+            {"b": binding_id},
+        )
+        if r.first() is None:
+            return None
+        p = await plan()
+        if {int(d) for d in (p.created if deletes_devices else [])} <= locked_gone:
+            return p
+        await session.rollback()  # a device after the binding lock would invert the order
+        raise unbind_plan_changed(binding_id)
 
 
 # ------------------------------------------------------------------ any binding: its root

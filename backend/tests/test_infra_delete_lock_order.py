@@ -1,4 +1,4 @@
-"""[infra] Lock order root first (architecture § IT.3.10; `netmon.infra.inventory.locks`): an infra
+"""[infra] Lock order root first (architecture § IT.3.14; `netmon.infra.inventory.locks`): an infra
 collector batch must not deadlock with `DELETE /api/devices/{id}`, nor with the binding delete.
 
 `DELETE FROM devices` locks the device row, then its ON DELETE CASCADE children (template_bindings,
@@ -251,3 +251,124 @@ async def test_collector_batch_vs_unbind_deleting_host_devices(
     assert not isinstance(r, BaseException) and r.status_code == 204, r
     assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'lo-esx%'") == 0
     assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) == []
+
+
+# ------------------------------------------------------------------ the unbind's bounded loop
+async def _vc_with_hosts(rt: Runtime, admin: httpx.AsyncClient, name: str, linked: int,
+                         spare: int) -> dict[str, Any]:  # fmt: skip
+    """A vCenter whose first `linked` hosts are devices it created; `spare` more host objects
+    exist without a device (the hook links them, as a host confirm would)."""
+    lab = await _vc(rt, admin, name)
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    first = [host(f"{name}-h{i}", f"{name}-esx{i}") for i in range(linked)]
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=first, counts={"host": linked}), t0)
+    r = await admin.post(f"/api/infra/vsphere/{lab['binding']}/hosts/confirm",
+                         json={"group_id": gid, "auto_add": False})  # fmt: skip
+    assert r.json()["created"] == linked, r.text
+    more = [host(f"{name}-h{i}", f"{name}-esx{i}") for i in range(linked, linked + spare)]
+    await feed(rt, lab["vc"], InventoryDelta(full=False, added=more),
+               t0 + timedelta(minutes=1))  # fmt: skip
+    return {**lab, "group": gid, "name": name, "next": linked}
+
+
+async def _link_one(rt: Runtime, lab: dict[str, Any]) -> int:
+    """A host device created for the next spare host object, in its own committed
+    transaction (between two plan reads of the unbind)."""
+    from netmon.infra.inventory.hosts import ORIGIN_KEY
+
+    i = lab["next"]
+    lab["next"] += 1
+    async with rt.sessionmaker() as s:
+        did = (
+            await s.execute(
+                text(
+                    "INSERT INTO devices (group_id, name, host, enabled) VALUES "
+                    "(:g, :n, :n, true) RETURNING id"
+                ),
+                {"g": lab["group"], "n": f"{lab['name']}-esx{i}"},
+            )
+        ).scalar_one()
+        await s.execute(
+            text(
+                "UPDATE infra_objects SET device_id = :d, attributes = attributes || "
+                "CAST(:a AS jsonb) WHERE binding_id = :b AND ref = :r"
+            ),
+            {"d": did, "a": json.dumps({ORIGIN_KEY: "created"}), "b": lab["binding"],
+             "r": f"{lab['name']}-h{i}"},
+        )  # fmt: skip
+        await s.commit()
+    return int(did)
+
+
+def _hook_plan(monkeypatch: pytest.MonkeyPatch, after: Callable[[int], Awaitable[None]]) -> list:
+    """`hosts.unbind_plan` runs `after(n)` once its n-th read returned (n from 1)."""
+    from netmon.infra.inventory import hosts, locks
+
+    real = hosts.unbind_plan
+    reads: list[int] = []
+    rounds: list[tuple[set, set]] = []
+
+    async def plan(session: Any, bid: int) -> Any:
+        out = await real(session, bid)
+        reads.append(len(out.created))
+        await after(len(reads))
+        return out
+
+    real_lock = locks.lock_devices_for_delete
+
+    async def lock(session: Any, keep: Any, delete: Any) -> Any:
+        rounds.append((set(keep), set(delete)))
+        return await real_lock(session, keep, delete)
+
+    monkeypatch.setattr(hosts, "unbind_plan", plan)
+    monkeypatch.setattr(locks, "lock_devices_for_delete", lock)
+    return rounds
+
+
+async def test_unbind_host_added_between_reads_converges_in_round_2(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """A host device created between the unbind's first and second plan read is locked (FOR
+    UPDATE) in a second round, still before the binding; the unbind deletes all three hosts."""
+    lab = await _vc_with_hosts(rt, virt, "loop-a", linked=2, spare=1)
+    added: list[int] = []
+
+    async def after(n: int) -> None:
+        if n == 1:
+            added.append(await _link_one(rt, lab))
+
+    rounds = _hook_plan(monkeypatch, after)
+    r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                          params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+    assert r.status_code == 204, r.text
+    assert len(rounds) == 2 and rounds[1][1] == set(added), rounds  # round 2: the new host
+    assert len(rounds[0][1]) == 2 and not rounds[0][1] & rounds[1][1]
+    assert await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-a-esx%'") == 0
+    assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) == []
+
+
+async def test_unbind_plan_that_keeps_growing_is_409(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+) -> None:  # fmt: skip
+    """A plan that grows after every read: 3 device rounds, then rollback and `409
+    unbind_plan_changed` (en + he), nothing deleted — never a device locked after the binding."""
+    lab = await _vc_with_hosts(rt, virt, "loop-b", linked=1, spare=6)
+
+    async def after(n: int) -> None:
+        await _link_one(rt, lab)
+
+    rounds = _hook_plan(monkeypatch, after)
+    before = await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-b-esx%'")
+    r = await virt.delete(f"/api/bindings/{lab['binding']}",
+                          params={"sensors": "delete", "devices": "delete"})  # fmt: skip
+    assert r.status_code == 409, r.text
+    e = r.json()["error"]
+    assert e["code"] == "unbind_plan_changed"
+    l10n = e["details"][0]["message_l10n"]
+    assert l10n["en"].endswith("Try again.") and l10n["he"] and e["details"][0]["binding_id"]
+    assert len(rounds) == 3, rounds
+    # nothing deleted (the hook's own committed devices are the only change)
+    after_n = await _count(rt, "SELECT count(*) FROM devices WHERE name LIKE 'loop-b-esx%'")
+    assert after_n == before + 4  # one per plan read (4 reads), none deleted
+    assert await q(rt, "SELECT id FROM template_bindings WHERE id = :b", b=lab["binding"]) != []
