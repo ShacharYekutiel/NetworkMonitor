@@ -18,6 +18,7 @@ import { checkWidget, emptySelector, SCOPED_BLOCKS, TABLE_COLUMNS } from '../pal
 import { SelectorBuilder } from '../pickers/SelectorBuilder';
 import { GroupSelect, SensorPicker } from '../pickers/SensorPicker';
 import { l10n } from '../widgetUtil';
+import { forEachCodes, ForEachSettings, useForEachSensor } from './ForEachSettings';
 
 const RANGES: ChartRange[] = ['1h', '6h', '24h', '7d', '30d', '90d'];
 const num = (v: string): number | null =>
@@ -50,8 +51,14 @@ export function WidgetSettings({
   const setSel = (s: DashSelector) => setW((x) => ({ ...x, bind: { selector: s } }));
   const titleText = typeof w.title === 'string' ? w.title : l10n(w.title, i18n.language);
 
+  // [infra-S3] S3-F7: a widget bound to a for_each template sensor shows its copies
+  const ts = bind && 'template_sensor' in bind ? bind.template_sensor : null;
+  const fe = useForEachSensor(ts);
   const apply = () => {
-    const codes = checkWidget(w, variables);
+    const codes = [
+      ...(ts && fe.forEach ? [] : checkWidget(w, variables)),
+      ...forEachCodes(w, fe.forEach),
+    ];
     setErrors(codes);
     if (!codes.length) onApply(w);
   };
@@ -497,6 +504,8 @@ export function WidgetSettings({
       );
     }
   }
+
+  if (ts && fe.forEach) body = <ForEachSettings w={w} name={fe.name} setOpt={setOpt} />;
 
   const shown = [...new Set([...(serverErrors ?? []), ...errors])];
   return (

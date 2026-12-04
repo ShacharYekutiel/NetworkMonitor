@@ -98,7 +98,20 @@
       "problemsCount_other": "{{count}} תקלות",
       "noProblems": "אין תקלות",
       "noProblemsHint": "כל הפריטים ברשימה תקינים.",
-      "notBound": "לא הוגדר בשרת זה"
+      "notBound": "לא הוגדר בשרת זה",
+      "noItems": "לא הוגדרו פריטים",
+      "capSetting": "הרשימה נעצרת בהגדרה “פריטים לבורר” (dashboards_max_selector_items).",
+      "capTop": "התרשים מציג את {{top}} העותקים הראשונים (“Top” של הרכיב).",
+      "agg": {
+        "sum": "סכום",
+        "max": "הגבוה ביותר",
+        "min": "הנמוך ביותר",
+        "count_not_up": "לא פעילים"
+      },
+      "copies_one": "עותק אחד",
+      "copies_two": "{{n}} עותקים",
+      "copies_other": "{{n}} עותקים",
+      "withoutValue": "{{n}} ללא ערך"
     },
     "bpick": {
       "search": "חיפוש לפי התקן, כתובת או מופע",
@@ -302,7 +315,14 @@
       },
       "show": "הצגה",
       "showProblems": "תקלות בלבד",
-      "showAll": "כל הפריטים"
+      "showAll": "כל הפריטים",
+      "foreach": "מציג כל עותק של “{{name}}” (אחד לכל פריט ברשימה).",
+      "aggregate": "שילוב העותקים",
+      "copyOrder": "סדר העותקים",
+      "copyOrders": {
+        "item": "כמו ברשימה",
+        "status": "הגרועים קודם"
+      }
     },
     "code": {
       "binding_missing": "יש לבחור מה הרכיב מציג.",
@@ -331,7 +351,9 @@
       "top_required": "יש לקבוע כמה קווים להציג.",
       "columns_required": "יש לבחור 1 עד 9 עמודות.",
       "key_invalid": "המפתח לא תקין.",
-      "label_required": "יש להזין תווית."
+      "label_required": "יש להזין תווית.",
+      "foreach_aggregate_required": "יש לבחור איך לשלב את העותקים (ערך מציג מספר אחד).",
+      "foreach_needs_list": "מד מציג חיישן אחד: יש להשתמש ברכיב רשימה או בערך עם שילוב."
     },
     "conflict": {
       "title": "משתמש אחר שינה את הלוח",

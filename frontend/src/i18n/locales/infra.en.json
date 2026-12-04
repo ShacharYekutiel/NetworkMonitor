@@ -93,7 +93,19 @@
       "problemsCount_other": "{{count}} problems",
       "noProblems": "No problems",
       "noProblemsHint": "Everything in this list is fine.",
-      "notBound": "Not set up on this server"
+      "notBound": "Not set up on this server",
+      "noItems": "No items configured",
+      "capSetting": "The list stops at the setting “Items per selector” (dashboards_max_selector_items).",
+      "capTop": "The chart shows the first {{top}} copies (the widget's “Top”).",
+      "agg": {
+        "sum": "Sum",
+        "max": "Highest",
+        "min": "Lowest",
+        "count_not_up": "Not up"
+      },
+      "copies_one": "one copy",
+      "copies_other": "{{n}} copies",
+      "withoutValue": "{{n}} without a value"
     },
     "bpick": {
       "search": "Search by device, address or instance",
@@ -295,7 +307,14 @@
       },
       "show": "Show",
       "showProblems": "Problems only",
-      "showAll": "All items"
+      "showAll": "All items",
+      "foreach": "Shows every copy of “{{name}}” (one per item of the list).",
+      "aggregate": "Combine the copies",
+      "copyOrder": "Order of the copies",
+      "copyOrders": {
+        "item": "As in the list",
+        "status": "Worst first"
+      }
     },
     "code": {
       "binding_missing": "Choose what this widget shows.",
@@ -324,7 +343,9 @@
       "top_required": "Set how many lines to show.",
       "columns_required": "Choose 1 to 9 columns.",
       "key_invalid": "The key is not valid.",
-      "label_required": "Enter a label."
+      "label_required": "Enter a label.",
+      "foreach_aggregate_required": "Choose how to combine the copies (a value shows one number).",
+      "foreach_needs_list": "A gauge shows one sensor: use a list widget or a value with a combination."
     },
     "conflict": {
       "title": "Someone else changed this dashboard",

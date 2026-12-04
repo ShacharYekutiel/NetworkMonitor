@@ -395,7 +395,14 @@ export type ServiceTemplateDetail = {
   name: L10n | string;
   params?: TemplateParam[];
   queries?: TemplateQueryInfo[];
-  sensors?: { id: string; name: L10n | string; query: string; channels?: TemplateChannel[] }[];
+  sensors?: {
+    id: string;
+    name: L10n | string;
+    query: string;
+    channels?: TemplateChannel[];
+    /** [infra-S3] IT.8.5a: the list parameter a sensor is copied for */
+    for_each?: string | null;
+  }[];
   instance_sets?: {
     id: string;
     name: L10n | string;

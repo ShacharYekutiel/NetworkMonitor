@@ -23,12 +23,25 @@ import { StatusListWidget } from './StatusList';
 import { TableWidget } from './Table';
 import { ChartWidget } from './Chart';
 import { TopNWidget } from './TopN';
+import {
+  AggregateValue,
+  emptyReasonOf,
+  ForEachCapNote,
+  isAggregatePayload,
+  NoItems,
+} from './ForEach';
 
 type Renderer = (w: DashWidget, r: WidgetResult, ctx: WidgetCtx) => ReactNode;
 
 /** Renderers of the `ok` state per type (`builtin` renders bare, below). */
 export const RENDERERS: Record<Exclude<WidgetType, 'builtin'>, Renderer> = {
-  value: (w, r, ctx) => <ValueWidget widget={w} data={r.data as ValuePayload} kiosk={ctx.kiosk} />,
+  // [infra-S3] S3-F7: a value with `aggregate` over the copies of a for_each sensor
+  value: (w, r, ctx) =>
+    isAggregatePayload(r.data) ? (
+      <AggregateValue widget={w} data={r.data} />
+    ) : (
+      <ValueWidget widget={w} data={r.data as ValuePayload} kiosk={ctx.kiosk} />
+    ),
   gauge: (w, r, ctx) => <GaugeWidget widget={w} data={r.data as GaugePayload} kiosk={ctx.kiosk} />,
   text: (w, _r, ctx) => <TextWidget widget={w} kiosk={ctx.kiosk} />,
   status_grid: (w, r, ctx) => (
@@ -83,7 +96,15 @@ export function DashWidgetView({
   const render = RENDERERS[widget.type];
   return (
     <WidgetFrame widget={widget} result={result} ctx={ctx} fill={!AUTO_HEIGHT.has(widget.type)}>
-      {result?.state === 'ok' && render ? render(widget, result, ctx) : null}
+      {/* [infra-S3] S3-F7: zero copies of a for_each sensor → "No items configured" */}
+      {result?.state === 'ok' && emptyReasonOf(result) === 'no_items' ? (
+        <NoItems />
+      ) : result?.state === 'ok' && render ? (
+        <>
+          {render(widget, result, ctx)}
+          <ForEachCapNote widget={widget} result={result} />
+        </>
+      ) : null}
     </WidgetFrame>
   );
 }
