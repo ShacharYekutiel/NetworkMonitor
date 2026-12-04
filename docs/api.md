@@ -6535,6 +6535,21 @@ Web applications and SQL instances are **binding params** (`web_apps`, `sql_inst
 change (`PATCH /api/bindings/{id}` with `params`, removed items → the S3-12 `removed_items` choice). No dedicated
 endpoint.
 
+**Lead's decisions (2026-12-04, reversible; FE3 builds S7-F1 to them):**
+1. `SharePointPreview.web_apps[].checks` = every request for that application per pass: the farm address (`via_farm`)
+   + one per member (`via_members`) + the certificate check (`cert`). The runtime cap
+   `infra_each_member_requests_max` limits the **member** requests of one farm pass (Σ over applications of their
+   per-member requests, item-major in list order; architecture § IT.12.7): the rest are not checked and the query's
+   message names the setting (S7-06, as built).
+2. Members confirm: a created device goes to the item's `group_id` when given, else the farm device's group (as S6).
+3. Members `bind` on a `link` to a device that already has the asked `windows_server` / `sharepoint_server` binding:
+   that binding is skipped silently (not counted in `bound`), never `409`.
+4. `SharePointPreview.sql_instances[].content_dbs` is authoritative (server-side RE2 of `content_db_pattern` over the
+   stored S5 `databases` rows); a count the UI computes live is approximate.
+5. Seed choice: `GET /api/bindings?template=sharepoint_server`, plus `/api/infra/servers` while `infra_servers` is ON.
+   A seed without a stored farm identity gets one live `registry.sharepoint_setup` read at preview time (NL-1 / NL-2).
+   The `sharepoint` body (`seed_device_id`, `add_by_name` ≤ 50 DNS names) is sent on both the dry run and the apply.
+
 ### [infra-S7] Errors, audit, WebSocket, settings
 
 Errors: `409 feature_disabled`, `409 sharepoint_farm_bound`, `422 seed_not_sharepoint_server`,
