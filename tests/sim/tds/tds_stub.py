@@ -412,8 +412,17 @@ class TdsStub:
         keytab: str | Path | None = None,
         kerberos_users: list[str] | None = None,
         capture: dict[str, Any] | None = None,
+        allowed_contexts: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         self.version = version
+        # [infra-S7] S7-Q2: with a list, a database context outside it (LOGIN7's database, a `USE [x];`, a catalog
+        # statement run there) is a violation (logged, recorded, still answered). None = no such rule (as before).
+        # A capture file may carry it (`allowed_contexts`, the SharePoint fixtures: ["master", "msdb"]).
+        if allowed_contexts is None and capture is not None:
+            allowed_contexts = capture.get("allowed_contexts")
+        self.allowed_contexts = (
+            None if allowed_contexts is None else tuple(str(d).lower() for d in allowed_contexts)
+        )
         self.profile = profile
         self.topology = topology
         self.tables = tds_catalog.tables(version, profile, topology)
@@ -566,6 +575,9 @@ class TdsStub:
             "synthetic": tds_catalog.SYNTHETIC,
             "product_version": self._product_version(),
             "capture": self._product is not None,
+            "allowed_contexts": None
+            if self.allowed_contexts is None
+            else list(self.allowed_contexts),
             "state_dir": str(self.state_dir),
         }
 
@@ -1008,6 +1020,7 @@ class TdsStub:
         self, t: Plain | Tls, cid: int, addr: str, *, encrypted: bool, database: str = "master"
     ) -> str | None:
         current = {"database": database}  # DB_NAME() of this connection
+        self._context_check(cid, addr, database, "login database")
         tran = 0
         while True:
             typ, payload = read_message(t)
@@ -1064,6 +1077,7 @@ class TdsStub:
             db = m["db"].replace("]]", "]")
             old, current["database"] = current["database"], db
             self._log(cid, addr, "batch", kind="use", database=db, digest=digest)
+            self._context_check(cid, addr, db, "use")
             send_message(t, PKT_REPLY, tok_envchange(1, db, old) + tok_done())
             return
         qid = next(
@@ -1081,6 +1095,7 @@ class TdsStub:
             )
             return
         self._log(cid, addr, "batch", kind="catalog", query_id=qid, digest=digest)
+        self._context_check(cid, addr, current["database"], "statement", query_id=qid)
         if self._hang(cid, addr, "batch"):
             raise Closed()
         slow = self._fault(addr, "slow_query")
@@ -1109,6 +1124,17 @@ class TdsStub:
             for r in table
         ]
         send_message(t, PKT_REPLY, result_set(columns, rows))
+
+    def _context_check(self, cid: int, addr: str, db: str, how: str, **kw: Any) -> None:
+        """[infra-S7] S7-Q2 a database context outside ``allowed_contexts`` → a ``violation``
+        (``what: "database context"``, ``via``: login database | use | statement)."""
+        if self.allowed_contexts is None or db.lower() in self.allowed_contexts:
+            return
+        self._log(cid, addr, "violation", what="database context", via=how, database=db, **kw)
+        with self._lock:
+            self.violations.append(
+                {"conn": cid, "addr": addr, "what": "database context", "via": how, "database": db, **kw}
+            )
 
 
 # ------------------------------------------------------------------ CLI
@@ -1212,6 +1238,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--statements", help='JSON file {query_id: {"text": ..., "columns": [...]}}')
     ap.add_argument("--fault", action="append", default=[], help='NAME or NAME={"kw": ...}')
     ap.add_argument("--log", help="write the request log here (JSON lines) on exit")
+    ap.add_argument(
+        "--allowed-context",
+        action="append",
+        default=None,
+        help="[infra-S7] a database context allowed (repeatable); others are violations",
+    )
     a = ap.parse_args(argv)
     password = sys.stdin.readline().rstrip("\r\n")
     if len(password) < 12:
@@ -1233,6 +1265,7 @@ def main(argv: list[str] | None = None) -> int:
         state_dir=a.state_dir,
         server_name=a.server_name,
         capture=json.loads(Path(a.capture).read_text(encoding="utf-8")) if a.capture else None,
+        allowed_contexts=a.allowed_context,
     )
     del password
     if a.mssql_catalog:

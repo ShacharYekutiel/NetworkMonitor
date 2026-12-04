@@ -141,6 +141,46 @@ generates the overlays (`--check`). Use the overlay's `os_fixture` as `--version
 
 The OS fixture's own data (computer name `QA-WIN-01`, volumes, …) is unchanged.
 
+## SharePoint servers ([infra-S7] S7-Q0)
+
+`--sharepoint SERVER [--sharepoint-acl secure_denied]` (pytest: `winrm_sim_factory(version=..., sharepoint="QA-SPSE-01",
+sharepoint_acl=None)`) merges the overlay `sharepoint/<version>/<SERVER>.json` into the OS fixtures, the way
+`--exchange` does (exclusive with it). One overlay per server of the synthetic farms in `sharepoint/farm.py`, which
+also feeds the HTTP mock (`tests/sim/sharepoint_http.py`, sites in `sharepoint/http_sites.json`) and the TDS stub's
+`tests/sim/tds/fixtures/sharepoint_*.json`. Generators with `--check`: `sharepoint/build_overlays.py`,
+`sharepoint/build_http.py`, `tests/sim/tds/build_sharepoint.py`. Use the overlay's `os_fixture` as `--version`:
+SE → 2025, 2019 → 2019, 2016 → 2016. READY gains `"sharepoint": {server, fqdn, version, build, role, farm, farm_id,
+acl}`, or `null`.
+
+| Farm | Servers | Notes |
+|---|---|---|
+| `QA-SPFARM-SE` (SE 16.0.20326.20278) | QA-SPSE-01, -02 (WFE + Distributed Cache), -03 (application + search, Central Administration) | QA-SPSE-02 fails: `SPTimerV4` automatic and stopped, pool `SP-intranet` state 6 with 4 worker failures, ASP.NET 3 rejected |
+| `QA-SPFARM-SE2` (SE) | QA-SPSE-11 (`SingleServerFarm`) | the server of another farm: same version, another `farm_id` |
+| `QA-SPFARM-19` (2019 16.0.10417.20027) | QA-SP19-01 (WFE), -02 (application + search) | `ConfigDb\Id` stored as `{UPPER-CASE}` (normalisation) |
+| `QA-SPFARM-16` (2016 16.0.5565.1001) | QA-SP16-01 (`SingleServerFarm`) | `dsn` with Windows authentication (no password) |
+
+| Part | Content (SYNTHETIC; unverified per version, IT.12.15) |
+|---|---|
+| Registry | `SOFTWARE\Microsoft\Shared Tools\Web Server Extensions\16.0` `Version`, `…\16.0\WSS` `ServerRole`, `…\16.0\Secure\ConfigDb` `Id` and **`dsn`** (a connection string; its password is `QA-LEAK-MARKER-dsn-<random>`, generated per run from the `{dsn_password}` placeholder) |
+| `Win32_Service` | `SPAdminV4`, `SPTimerV4`, `SPTraceV4`, `SPWriterV4` (Manual), `SPSearchHostController` / `OSearch16` (Auto only on search servers), `W3SVC`, `WAS`, `IISADMIN`, `c2wts` (Manual); SE `SPCache` (guess); 2016 / 2019 `AppFabricCachingService`, `SPUserCodeV4`. Distributed Cache is Disabled where MinRole does not host it |
+| `Win32_Perf{Raw,Formatted}Data_APPPOOLCountersProvider_APPPOOLWAS` | per pool (+ `_Total`, state 0): `CurrentApplicationPoolState` (3 running; `SharePoint Web Services Root` 5; QA-SPSE-01 `QA-Retired-Pool` 4), `CurrentApplicationPoolUptime` (seconds, also in the raw class), `TotalWorkerProcessFailures`, `TotalApplicationPoolRecycles`, `CurrentWorkerProcesses` |
+| `Win32_PerfFormattedData_W3SVC_WebService` | `_Total`, `SharePoint Web Services`, `SharePoint - <host><port>` per web application, Central Administration, `Default Web Site` (stopped: `ServiceUptime` 0) |
+| `Win32_PerfFormattedData_ASPNET_ASPNET` | one row: `RequestsQueued`, `RequestsRejected`, `RequestWaitTime`, `ApplicationRestarts`, `WorkerProcessRestarts` |
+| `Win32_PerfFormattedData_SharePointFoundation_SharePointFoundation` | **guessed name** (`synthetic_guess: true` in the overlay): `ExecutingTimePageRequest`, `ExecutingSqlQueries`, `ActiveThreads` |
+| `CIM_DataFile` | `…\Web Server Extensions\16\ISAPI\Microsoft.SharePoint.dll` with `Version` = the build |
+| Application log | SharePoint errors / warnings per server (sources `SharePoint Foundation`, `SharePoint Server`, `SharePoint Server Search`, `SharePoint Foundation Search`, `Office Server Search`), an informational `SharePoint Foundation` record and a non-SharePoint `ASP.NET 4.0.30319.0` warning |
+
+**Registry-read log and violations** (additive, also without `--sharepoint`): every `StdRegProv` invoke's log entry
+has `reg_key` and `reg_value` (null for `EnumKey`); `WinrmSim.registry_reads()` lists them. A `Get*Value` of an
+overlay's `forbidden_values` (the `dsn`) is answered as Windows would **and** recorded: the log entry gets
+`violation: "forbidden_value_read"` and `GET /__sim/violations` lists `{ts, kind, key, value, method, profile}`
+(`DELETE` clears; `WinrmSim.violations()`). Never the value.
+
+**`--sharepoint-acl secure_denied`**: `…\16.0\Secure` and everything under it answer `ReturnValue 5` (access
+denied; `CheckAccess` → `bGranted false`) to every profile but `domain_admin` (the key's ACL: administrators /
+`WSS_ADMIN_WPG`, IT.12.15-1). Without an overlay the `16.0` key is missing (`ReturnValue 2`: SharePoint 2013 or not
+SharePoint). Tests: `backend/tests/test_infra_sharepoint_sims.py`.
+
 ## Tests
 
 `backend/tests/test_infra_winrm_sim.py` (no database) covers:

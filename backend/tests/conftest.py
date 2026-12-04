@@ -37,6 +37,7 @@ pytest_plugins = [
     "tests.conftest_mssql",  # [infra-S5] `mssql` marker: real SQL Server (nightly), else skip
     "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
     "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
+    "tests.conftest_sharepoint",  # [infra-S7] SharePoint HTTP mock + S7 sim data (tests/sim)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)

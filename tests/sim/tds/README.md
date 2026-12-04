@@ -170,6 +170,26 @@ Further options (browser E2E: `tests/e2e/lib/tdsSim.ts`):
 the stub stands in for the nightly server of the `NETMON_TEST_MSSQL_*` contract, which is how
 `test_infra_sql_mssql_server.py` was checked before its first nightly run.
 
+## SharePoint instances ([infra-S7] S7-Q2)
+
+`fixtures/sharepoint_{se,2019,2016}.json` (written by `build_sharepoint.py`, `--check`, from the synthetic farms in
+`tests/sim/winrm/sharepoint/farm.py`) are `netmon-capture/1` documents of a `db` binding: serve one with
+`tds_sim_factory(capture=sharepoint_tds("se"))` (`backend/tests/conftest_sharepoint.py`) or `--capture FILE`. They
+hold the `mssql_instance` answers (`about`, `databases`, the read-only privilege reads) of an instance with
+`SharePoint_Config`, `SharePoint_AdminContent_<guid>`, `WSS_Content_*` / `SP_Content_*` (and plain `WSS_Content` on
+2016) and the service-application databases (search, managed metadata, secure store, app management, BDC, usage,
+state, user profile). `content_dbs` / `service_dbs` / `other_dbs` name what the farm's `content_dbs` view must show
+and not show. QA-SQLSP-16 is shared with another application (`QA_ContentArchive`, `qa_hr_app`): the default
+`content_db_pattern` `(?i)content` matches `QA_ContentArchive` too (owner item 33). On SE, `WSS_Content_Legacy` is
+over 200 GB (owner item 34) and `SP_Content_Portal` is `RECOVERY_PENDING`.
+
+**Database-context rule** (additive): `TdsStub(allowed_contexts=[...])`, `--allowed-context DB` (repeatable), or a
+capture document's `allowed_contexts` (the SharePoint fixtures: `["master", "msdb"]`). A LOGIN7 database, a
+`USE [x];` or a catalog statement in a context outside the list is a `violation` log entry and a `stub.violations`
+item `{conn, addr, what: "database context", via: "login database" | "use" | "statement", database, query_id?}`;
+it is still answered. Without the list (every other stub) nothing changes; `info()` / READY gain
+`allowed_contexts` (null).
+
 ## Not yet
 
 - SSPI with SPNEGO carrying NTLM, and channel bindings.

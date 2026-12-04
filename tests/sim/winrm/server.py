@@ -75,6 +75,8 @@ HKLM = 0x80000002
 KEY_SET_VALUE, KEY_CREATE_SUB_KEY = 0x2, 0x4
 FAULTS = {"slow", "envelope_too_large", "invalid_class", "oversized", "doctype"}
 REG_METHODS = {"EnumKey", "GetDWORDValue", "GetStringValue", "GetMultiStringValue", "CheckAccess"}
+ERROR_ACCESS_DENIED = 5  # [infra-S7] StdRegProv ReturnValue of a key the account may not open
+LEAK_MARKER = "QA-LEAK-MARKER"  # [infra-S7] the SharePoint overlay's `dsn` password: f"{LEAK_MARKER}-dsn-<random>"
 
 
 def _crlf_free(v: str) -> str:
@@ -143,6 +145,11 @@ class State:
         self.password = password
         self.kerberos = kerberos
         self.exchange: dict[str, Any] | None = None
+        # [infra-S7] S7-Q0 SharePoint overlay: keys denied by the ACL profile, values whose read is a violation
+        self.sharepoint: dict[str, Any] | None = None
+        self.denied_keys: list[str] = []
+        self.forbidden_values: set[tuple[str, str]] = set()
+        self.violations: list[dict[str, Any]] = []
         self.lock = threading.Lock()
         self.log: list[dict[str, Any]] = []
         self.seq = 0
@@ -170,6 +177,31 @@ class State:
                 "TimeWritten": e["time"], "TimeGenerated": e["time"], "Message": e["message"],
                 "ComputerName": overlay["server"]})  # fmt: skip
         self.registry.update(copy.deepcopy(overlay["registry"]))
+
+    def apply_sharepoint(self, overlay: dict[str, Any], acl: str | None = None) -> None:
+        """[infra-S7] S7-Q0 a SharePoint-server overlay (tests/sim/winrm/sharepoint/<version>/<SERVER>.json): merged
+        as an Exchange overlay is (services, classes, Application records, registry keys); its `dsn` placeholder
+        gets a per-run password carrying LEAK_MARKER; `acl` (an `acl_profiles` name) denies those keys and
+        everything under them to every account but domain_admin; a read of a `forbidden_values` entry is answered
+        and recorded in `violations`."""
+        import secrets
+
+        ov = copy.deepcopy(overlay)
+        secret = f"{LEAK_MARKER}-dsn-{secrets.token_urlsafe(12)}"  # per run; never logged
+        for key in ov["registry"].values():
+            for v in key["values"].values():
+                if isinstance(v.get("value"), str):
+                    v["value"] = v["value"].replace("{dsn_password}", secret)
+        self.apply_exchange(ov)
+        self.exchange = None
+        self.sharepoint = ov
+        self.denied_keys = [k.lower() for k in (ov.get("acl_profiles", {}).get(acl, []) if acl else [])]
+        self.forbidden_values = {(k.lower(), v.lower()) for k, v in ov.get("forbidden_values", [])}
+
+    def key_denied(self, sub: str, profile: str) -> bool:
+        """[infra-S7] `sub` is a denied key or under one (case-insensitive, as the registry) for this account."""
+        low = sub.lower()
+        return profile != "domain_admin" and any(low == k or low.startswith(k + "\\") for k in self.denied_keys)
 
     def record(self, **kw: Any) -> None:
         with self.lock:
@@ -386,7 +418,7 @@ def handle_soap(st: State, raw: bytes, profile: str, entry: dict[str, Any]) -> t
         method = action[len(ruri) + 1:]
         if method in REG_METHODS:
             entry.update(op="invoke", wmi_method=method)
-            return 200, _invoke(st, body, ruri, method, profile, mid, max_env)
+            return 200, _invoke(st, body, ruri, method, profile, mid, max_env, entry)
     # Create / Put / Delete / Subscribe / the shell and command URIs / anything else: never served
     entry["op"] = "refused"
     raise Fault(fault("ActionNotSupported", f"The action is not supported by this simulator: {action}", ns="a"),
@@ -493,7 +525,8 @@ def _pull(st: State, body: ET.Element, mid: str, entry: dict[str, Any], max_env:
     return _check_size(_page_xml(st, f"{NS_ENUM}/PullResponse", "n:PullResponse", cid, page, done, mid), max_env)
 
 
-def _invoke(st: State, body: ET.Element, ruri: str, method: str, profile: str, mid: str, max_env: int) -> str:
+def _invoke(st: State, body: ET.Element, ruri: str, method: str, profile: str, mid: str, max_env: int,
+            entry: dict[str, Any] | None = None) -> str:  # fmt: skip
     inp = next((c for c in body if _local(c.tag) == f"{method}_INPUT"), None)
     if inp is None:
         raise Fault(fault("SchemaValidationError", f"no {method}_INPUT"), "bad_xml")
@@ -507,7 +540,19 @@ def _invoke(st: State, body: ET.Element, ruri: str, method: str, profile: str, m
     sub = args.get("sSubKeyName", "")
     key = st.registry.get(sub) if hive == HKLM else None
     out: list[tuple[str, Any]] = []
-    if method == "CheckAccess":
+    if entry is not None:  # [infra-S7] the registry-read log: which key / value was asked for
+        entry.update(reg_key=sub, reg_value=args.get("sValueName"))
+    vname = args.get("sValueName", "")
+    if hive == HKLM and (sub.lower(), vname.lower()) in st.forbidden_values and method.startswith("Get"):
+        with st.lock:  # [infra-S7] NL-3: e.g. the SharePoint `dsn` (answered as Windows would, and recorded)
+            st.violations.append({"ts": time.time(), "kind": "forbidden_value_read", "key": sub, "value": vname,
+                                  "method": method, "profile": profile})  # fmt: skip
+        if entry is not None:
+            entry["violation"] = "forbidden_value_read"
+    if hive == HKLM and st.key_denied(sub, profile):  # [infra-S7] --sharepoint-acl
+        out = [("bGranted", False)] if method == "CheckAccess" else []
+        out.append(("ReturnValue", ERROR_ACCESS_DENIED))
+    elif method == "CheckAccess":
         try:
             req = int(args.get("uRequired", "0"))
         except ValueError:
@@ -840,6 +885,13 @@ class Handler(BaseHTTPRequestHandler):
             ok(self._instances(body))
         elif cmd == "eventlog" and self.command == "POST":
             ok(self._eventlog(body))
+        elif cmd == "violations" and self.command == "GET":  # [infra-S7]
+            with st.lock:
+                ok({"items": list(st.violations)})
+        elif cmd == "violations" and self.command == "DELETE":
+            with st.lock:
+                st.violations.clear()
+            ok({"ok": True})
         elif cmd == "registry" and self.command == "POST":
             with st.lock:
                 st.registry[body["key"]] = body["value"]
@@ -932,7 +984,23 @@ def main() -> int:
                     help="serve a `netmon infra-capture` file of a winrm binding instead of the fixtures")  # fmt: skip
     ap.add_argument("--exchange", default=None, metavar="SERVER",
                     help="[infra-S6] merge the Exchange overlay tests/sim/winrm/exchange/<SERVER>.json")  # fmt: skip
+    ap.add_argument("--sharepoint", default=None, metavar="SERVER",
+                    help="[infra-S7] merge the SharePoint overlay tests/sim/winrm/sharepoint/<version>/<SERVER>.json")  # fmt: skip
+    ap.add_argument("--sharepoint-acl", default=None, metavar="PROFILE",
+                    help="[infra-S7] an overlay acl_profiles name, e.g. secure_denied")  # fmt: skip
     a = ap.parse_args()
+    sharepoint = None
+    if a.sharepoint is not None:
+        if a.exchange is not None:
+            ap.error("--sharepoint and --exchange are exclusive")
+        names = {p.stem.lower(): p for p in (HERE / "sharepoint").glob("*/*.json")}
+        if a.sharepoint.lower() not in names:
+            ap.error(f"--sharepoint: unknown server (one of {', '.join(sorted(p.stem for p in names.values()))})")
+        sharepoint = json.loads(names[a.sharepoint.lower()].read_text(encoding="utf-8"))
+        if a.sharepoint_acl is not None and a.sharepoint_acl not in sharepoint.get("acl_profiles", {}):
+            ap.error(f"--sharepoint-acl: unknown profile (one of {', '.join(sorted(sharepoint['acl_profiles']))})")
+    elif a.sharepoint_acl is not None:
+        ap.error("--sharepoint-acl needs --sharepoint")
     exchange = None
     if a.exchange is not None:
         names = {p.stem.lower(): p for p in (HERE / "exchange").glob("*.json")}
@@ -984,6 +1052,8 @@ def main() -> int:
     Handler.st = State(a.version, a.fixtures, password, kerberos, capture)
     if exchange is not None:
         Handler.st.apply_exchange(exchange)
+    if sharepoint is not None:
+        Handler.st.apply_sharepoint(sharepoint, a.sharepoint_acl)
     Handler.kdc = a.kdc_dir is not None
     https = TLSServer((a.host, 0), ctx)
     http = TLSServer((a.host, 0), None)
@@ -1010,6 +1080,9 @@ def main() -> int:
             "ProductType": bf.VERSIONS[a.version][2]},
         "profiles": PROFILES,
         "exchange": None if exchange is None else {k: exchange[k] for k in ("server", "fqdn", "version", "build")},
+        "sharepoint": None if sharepoint is None else {
+            **{k: sharepoint[k] for k in ("server", "fqdn", "version", "build", "role", "farm", "farm_id")},
+            "acl": a.sharepoint_acl},
         "domain": DOMAIN,
         "kerberos": {"enabled": a.kdc_dir is not None, "spn": f"HTTP/{SERVER_NAME}", "users": kerberos},
         "login": "per_run",

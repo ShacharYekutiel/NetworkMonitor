@@ -12,6 +12,9 @@ Fixtures:
                          winrm`` (the Kerberos acceptor with its ``winrm.keytab``). ``exchange``:
                          [infra-S6] an organisation server name (``"QA-EXSE-01"``): its
                          tests/sim/winrm/exchange overlay is merged into the OS fixtures.
+                         ``sharepoint``: [infra-S7] a farm server name (``"QA-SPSE-01"``):
+                         its tests/sim/winrm/sharepoint overlay; ``sharepoint_acl``: an
+                         overlay ACL profile (``"secure_denied"``).
   ``winrm_sim``          one 2022 instance, no Kerberos
   ``winrm_kdc``          (module) a KDC with the WinRM principal set; skips when krb5kdc / gssapi
                          are missing. ``.password`` is its svc-read password (generated per run).
@@ -146,6 +149,21 @@ class WinrmSim:
     def set_registry(self, key: str, value: dict[str, Any]) -> None:
         self._control("POST", "registry", {"key": key, "value": value})
 
+    # [infra-S7] S7-Q0 the registry-read log and the violations (a `forbidden_values` read)
+    def registry_reads(self) -> list[tuple[str, str | None]]:
+        """(key, value name) of every StdRegProv invoke, in order (value None for EnumKey)."""
+        return [
+            (e["reg_key"], e.get("reg_value"))
+            for e in self.log()
+            if e.get("op") == "invoke" and "reg_key" in e
+        ]
+
+    def violations(self) -> list[dict[str, Any]]:
+        return list(self._control("GET", "violations")["items"])
+
+    def clear_violations(self) -> None:
+        self._control("DELETE", "violations")
+
     def stop(self) -> None:
         if self.proc.poll() is None:
             self.proc.terminate()
@@ -169,6 +187,8 @@ def start_winrm_sim(
     kerberos_users: dict[str, str] | None = None,
     capture: Path | None = None,
     exchange: str | None = None,
+    sharepoint: str | None = None,
+    sharepoint_acl: str | None = None,
 ) -> WinrmSim:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
@@ -187,6 +207,10 @@ def start_winrm_sim(
         cmd += ["--capture", str(capture)]
     if exchange is not None:  # [infra-S6] an Exchange-server overlay (tests/sim/winrm/exchange)
         cmd += ["--exchange", exchange]
+    if sharepoint is not None:  # [infra-S7] a SharePoint overlay (tests/sim/winrm/sharepoint)
+        cmd += ["--sharepoint", sharepoint]
+    if sharepoint_acl is not None:
+        cmd += ["--sharepoint-acl", sharepoint_acl]
     for name, profile in (kerberos_users or {}).items():
         cmd += ["--kerberos-user", f"{name}={profile}"]
     err = open(state_dir / "server.err", "wb")  # noqa: SIM115 - closed by WinrmSim.stop
