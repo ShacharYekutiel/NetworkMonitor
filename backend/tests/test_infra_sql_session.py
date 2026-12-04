@@ -435,3 +435,30 @@ def test_driver_logs_quiet(caplog: pytest.LogCaptureFixture) -> None:
 def test_login_params_repr_hides_password() -> None:
     p = client.LoginParams(server_name="h", username="u", password="pw-secret-1")
     assert "pw-secret-1" not in repr(p)
+
+
+@pytest.mark.parametrize("number", [18456, 18470, 18486, 4060, 18452])
+async def test_login_error_number_kept(stub: Any, number: int) -> None:
+    """QA4 finding (i): pytds's connect() hides non-18456 login numbers in a TimeoutError's
+    `__cause__`; our own login step reports the server's number (connect() is never used)."""
+    stub.set_fault("login_failed", number=number, state=1)
+    s = await opened(stub)
+    with pytest.raises(SqlError) as e:
+        await s.connect(ExecCtx())
+    assert (e.value.step, e.value.number) == ("login", number)
+    want = "login_failed" if number in client.LOGIN_FAILED_NUMBERS else "login"
+    assert e.value.reason == want
+    assert s.auth_failed is (want == "login_failed")
+
+
+def test_pytds_host_check_never_used() -> None:
+    """QA4 finding (ii): pytds's validate_host breaks on SAN-only certificates with pyOpenSSL
+    26; it is never set (and no pytds CA file / context): our tls.check_peer checks the name."""
+    pytds = client.load()
+    p = client.LoginParams(server_name="sql.example.test", username="u", password="p")
+    login = client._login_object(pytds, p, tls.context(tls.TlsPolicy("sql.example.test")))
+    assert login.validate_host is False and login.cafile is None
+    assert login.enc_login_only is False and login.readonly is True
+    from pytds import tds_base
+
+    assert login.enc_flag == tds_base.PreLoginEnc.ENCRYPT_ON
