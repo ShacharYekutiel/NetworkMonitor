@@ -204,7 +204,10 @@ export type ExchangeRisk = {
   current: boolean;
 };
 export type ExchangeCmdlets = {
+  /** effective: true only when `feature_state` is "on" */
   feature_on: boolean;
+  /** lead ruling (B8): "inactive" = stored ON while infra_applications is OFF; absent on an older server */
+  feature_state?: 'on' | 'off' | 'inactive';
   opt_in: boolean;
   opt_in_by: string | null;
   opt_in_at: string | null;

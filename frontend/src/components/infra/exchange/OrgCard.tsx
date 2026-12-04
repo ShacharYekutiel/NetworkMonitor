@@ -335,7 +335,9 @@ function Cmdlets({ org }: { org: ExchangeOrg }) {
   });
   const r = c.risk;
   const state = !c.feature_on
-    ? 'feature_off'
+    ? c.feature_state === 'inactive'
+      ? 'feature_inactive'
+      : 'feature_off'
     : !c.opt_in
       ? 'not_opted'
       : cmdletsBlocked(c)
@@ -349,8 +351,14 @@ function Cmdlets({ org }: { org: ExchangeOrg }) {
     >
       <h3 className={h3}>{ti('s6.card.cmdletsTitle')}</h3>
       {!c.feature_on ? (
-        <p className="m-0 text-[13.5px] text-ink-muted" data-testid="ex-cmdlets-off">
-          {ti('s6.card.featureOff')}{' '}
+        <p
+          className="m-0 text-[13.5px] text-ink-muted"
+          data-testid="ex-cmdlets-off"
+          data-inactive={c.feature_state === 'inactive'}
+        >
+          {c.feature_state === 'inactive'
+            ? ti('s6.card.featureInactive')
+            : ti('s6.card.featureOff')}{' '}
           {isAdmin && (
             <Link
               to={`/settings?tab=features#${INFRA_FEATURES_ANCHOR}`}

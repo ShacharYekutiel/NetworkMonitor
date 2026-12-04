@@ -136,8 +136,9 @@ describe('[dash-D1] infra feature switches', () => {
     // stored ON, but Applications is OFF: shown OFF and disabled, with the reason
     expect(sw('Exchange management cmdlets')).toHaveAttribute('aria-checked', 'false');
     expect(sw('Exchange management cmdlets').disabled).toBe(true);
+    // stored ON: said as inactive (it resumes with Applications)
     expect(within(row).getByTestId('feature-needs')).toHaveTextContent(
-      'Needs Applications monitoring to be on.',
+      'Inactive — requires Applications monitoring.',
     );
     v.unmount();
     render(
@@ -154,5 +155,80 @@ describe('[dash-D1] infra feature switches', () => {
     expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
       feature_infra_mgmt_cmdlets_enabled: true,
     });
+  });
+
+  it.each(['en', 'he'] as const)(
+    '[infra-S6] stored ON while Applications is OFF: "inactive — requires Applications" (%s)',
+    async (lang) => {
+      await i18n.changeLanguage(lang);
+      setup(() => ({ status: 200, body: {} }));
+      render(
+        <DashWrap>
+          <InfraFeatureSection
+            settings={{ feature_infra_mgmt_cmdlets_enabled: true } as unknown as Settings}
+          />
+        </DashWrap>,
+      );
+      const n = screen.getByTestId('feature-needs');
+      expect(n).toHaveAttribute('data-inactive', 'true');
+      expect(n.textContent).toBe(
+        i18n.t('infra.features.inactive', {
+          lng: lang,
+          name: i18n.t('infra.features.name.infra_applications', { lng: lang }),
+        }),
+      );
+      expect(n.textContent).toMatch(
+        lang === 'en' ? /^Inactive — requires Applications/ : /^לא פעיל — דורש/,
+      );
+      await i18n.changeLanguage('en');
+    },
+  );
+
+  it('[infra-S6] turning Applications OFF asks first only while cmdlets are stored ON; the toast says it after the save', async () => {
+    // cmdlets not stored ON: no confirm, a direct PUT
+    let calls = setup((b) => ({ status: 200, body: { ...(b as object) } }));
+    const v = render(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={{ feature_infra_applications_enabled: true } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Applications' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(screen.queryByText(/resumes automatically/)).toBeNull();
+    v.unmount();
+    vi.unstubAllGlobals();
+    // stored ON: the confirm says it plainly; nothing is sent before it
+    calls = setup((b) => ({ status: 200, body: { ...(b as object) } }));
+    render(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={
+            {
+              feature_infra_applications_enabled: true,
+              feature_infra_mgmt_cmdlets_enabled: true,
+            } as unknown as Settings
+          }
+        />
+      </DashWrap>,
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Applications' }));
+    const dlg = await screen.findByRole('dialog');
+    expect(dlg).toHaveTextContent(
+      'Exchange management cmdlets is on and needs Applications: it stops now and resumes automatically when Applications is turned back on.',
+    );
+    expect(calls.some((c) => c.method === 'PUT')).toBe(false);
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Turn off' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      feature_infra_applications_enabled: false,
+    });
+    // after the save: the same text as a toast (from the saved values, no server notice)
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(/resumes automatically when Applications is turned back on/).length,
+      ).toBeGreaterThan(0),
+    );
   });
 });

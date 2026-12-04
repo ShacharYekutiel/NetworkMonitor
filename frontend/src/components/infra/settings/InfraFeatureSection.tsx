@@ -15,7 +15,8 @@ import {
   type InfraFeatureName,
 } from '../../../lib/infraFeatures';
 import { Toggle, useSaveSettings } from '../../features/common';
-import { Card, cx, ErrorBox } from '../../ui';
+import { Card, ConfirmDialog, cx, ErrorBox } from '../../ui';
+import { useToast } from '../../toast';
 import { InfraLimits } from './InfraLimits';
 import { InfraProtections, INFRA_PROTECTIONS_ANCHOR } from './InfraProtections';
 
@@ -24,6 +25,7 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const f = infraFeaturesFromSettings(settings);
   const save = useSaveSettings({ toast: false });
+  const toast = useToast();
   const [pending, setPending] = useState<InfraFeatureName | null>(null);
   const [errors, setErrors] = useState<Partial<Record<InfraFeatureName, unknown>>>({});
   const ref = useRef<HTMLDivElement>(null);
@@ -36,11 +38,38 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
       document.getElementById(INFRA_PROTECTIONS_ANCHOR)?.scrollIntoView?.({ block: 'start' });
   }, [hash]);
 
+  // [infra-S6] the raw stored value (a dependent toggle can be stored ON while its parent is OFF)
+  const stored = (n: InfraFeatureName) =>
+    (settings as unknown as Record<string, unknown>)[infraSettingKey(n)] === true;
+  // turning a parent OFF while a dependent one is stored ON asks first (it resumes with the parent)
+  const [confirmOff, setConfirmOff] = useState<InfraFeatureName | null>(null);
+  const dependentsOn = (n: InfraFeatureName) =>
+    (Object.entries(INFRA_FEATURE_PARENT) as [InfraFeatureName, InfraFeatureName][])
+      .filter(([child, parent]) => parent === n && stored(child))
+      .map(([child]) => child);
+
   const toggle = (name: InfraFeatureName, v: boolean) => {
+    if (!v && confirmOff !== name && dependentsOn(name).length) {
+      setConfirmOff(name);
+      return;
+    }
+    setConfirmOff(null);
+    const resuming = v ? [] : dependentsOn(name);
     setPending(name);
     setErrors((e) => ({ ...e, [name]: null }));
     save.mutate({ [infraSettingKey(name)]: v } as unknown as SettingsInput, {
       onError: (e) => setErrors((x) => ({ ...x, [name]: e })),
+      // [infra-S6] said again after the save, from the saved values (no server notice)
+      onSuccess: () => {
+        if (resuming.length)
+          toast.push(
+            'info',
+            ti('features.offResume', {
+              name: ti(`features.name.${name}`),
+              list: resuming.map((c) => ti(`features.name.${c}`)).join(', '),
+            }),
+          );
+      },
       onSettled: () => setPending(null),
     });
   };
@@ -81,8 +110,14 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
                   </div>
                   <p className="text-sm text-ink-muted">{ti(`features.desc.${n}`)}</p>
                   {blocked && (
-                    <p className="text-xs text-ink-subtle" data-testid="feature-needs">
-                      {ti('features.needs', { name: ti(`features.name.${parent}`) })}
+                    <p
+                      className="text-xs text-ink-subtle"
+                      data-testid="feature-needs"
+                      data-inactive={stored(n)}
+                    >
+                      {stored(n)
+                        ? ti('features.inactive', { name: ti(`features.name.${parent}`) })
+                        : ti('features.needs', { name: ti(`features.name.${parent}`) })}
                     </p>
                   )}
                   {!!errors[n] && <ErrorBox error={errors[n]} className="mt-1" />}
@@ -91,6 +126,26 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
             );
           })}
         </ul>
+        <ConfirmDialog
+          open={confirmOff !== null}
+          title={ti('features.offTitle', {
+            name: confirmOff ? ti(`features.name.${confirmOff}`) : '',
+          })}
+          message={
+            confirmOff
+              ? ti('features.offResume', {
+                  name: ti(`features.name.${confirmOff}`),
+                  list: dependentsOn(confirmOff)
+                    .map((c) => ti(`features.name.${c}`))
+                    .join(', '),
+                })
+              : ''
+          }
+          confirmLabel={ti('features.offDo')}
+          onConfirm={() => confirmOff && toggle(confirmOff, false)}
+          onClose={() => setConfirmOff(null)}
+          busy={pending === confirmOff}
+        />
         {/* [infra-F0] IT-X4: shown while any infra_* area toggle is ON */}
         {INFRA_FEATURE_NAMES.some((n) => n.startsWith('infra_') && f[n]) && (
           <>

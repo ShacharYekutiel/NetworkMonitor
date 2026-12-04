@@ -170,6 +170,24 @@ describe('[infra-S6] S6-F3 organisation card', () => {
     expect(within(c).queryByTestId('ex-optin')).toBeNull();
   });
 
+  it.each(['en', 'he'] as const)(
+    'cmdlets stored ON while Applications is OFF (feature_state inactive): the inactive text (%s)',
+    async (lang) => {
+      setup({
+        lang,
+        org: org({ cmdlets: cmdlets({ feature_on: false, feature_state: 'inactive' }) }),
+      });
+      show();
+      await waitFor(() => expect(i18n.language).toBe(lang));
+      const c = await screen.findByTestId('ex-cmdlets');
+      expect(c).toHaveAttribute('data-state', 'feature_inactive');
+      expect(within(c).getByTestId('ex-cmdlets-off')).toHaveTextContent(
+        i18n.t('infra.s6.card.featureInactive', { lng: lang }),
+      );
+      expect(within(c).queryByTestId('ex-optin')).toBeNull();
+    },
+  );
+
   it('opt-in: the fixed command list (not editable), the risk, an explicit confirm; the body carries the confirm', async () => {
     const calls = setup({}, (m, url) =>
       m === 'PUT' && url === '/api/infra/exchange/70/cmdlets'

@@ -540,7 +540,11 @@
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues."
     },
-    "needs": "Needs {{name}} monitoring to be on."
+    "needs": "Needs {{name}} monitoring to be on.",
+    "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
+    "offTitle": "Turn off {{name}}?",
+    "offResume": "{{list}} is on and needs {{name}}: it stops now and resumes automatically when {{name}} is turned back on.",
+    "offDo": "Turn off"
   },
   "teams": {
     "tab": {
@@ -2612,7 +2616,8 @@
       "membersTitle": "Servers of {{name}}",
       "membersDo": "Confirm",
       "membersNone": "No servers were read for this organisation yet.",
-      "membersDone": "Servers confirmed: {{linked}} linked, {{created}} created, {{skipped}} skipped."
+      "membersDone": "Servers confirmed: {{linked}} linked, {{created}} created, {{skipped}} skipped.",
+      "featureInactive": "Inactive — requires Applications monitoring: the management cmdlets are stored on and resume automatically when Applications is turned back on."
     },
     "settings": {
       "title": "Exchange (owner items 26, 27)",
