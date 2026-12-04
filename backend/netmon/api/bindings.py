@@ -32,6 +32,8 @@ from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
 from netmon.infra.servers import bind as server_bind  # [infra-S3] S3-09
 from netmon.infra.servers import hosts as server_hosts  # [infra-S3] S3-08
+from netmon.infra.sharepoint import farm as sharepoint_farm  # [infra-S7] S7-07
+from netmon.infra.sharepoint import store as sharepoint_store  # [infra-S7] S7-07
 from netmon.infra.sql import store as sql_store  # [infra-S5] S5-08
 from netmon.infra.storage import bind as storage_bind  # [infra-S2] S2-09
 from netmon.models import Device, Sensor
@@ -103,10 +105,19 @@ async def _preview(
     template: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
     via: Device | None = None,
+    sharepoint: Any = None,
 ) -> dict[str, Any]:
-    """`via`: [infra-S4] the device the queries run on (a cluster's seed node), else `device`."""
+    """`via`: [infra-S4] the device the queries run on (a cluster's seed node), else `device`.
+    `sharepoint`: [infra-S7] the bind body's `sharepoint` (a `sharepoint_farm` dry run)."""
     from netmon.infra.servers import cluster_bind
 
+    sp_hook = (  # [infra-S7] S7-07 first: the seed's live read may end the transaction
+        await sharepoint_farm.preview_hook(session, device, snapshot, params or {}, sharepoint)
+        if sharepoint_farm.applies(str(snapshot["template"]["id"]))
+        else None
+    )
+    if sp_hook is not None:
+        device = await svc.device_or_404(session, device.id)
     ctx = await _exec_ctx(session)
     cap = await svc.setting(session, "infra_set_max_instances")
     new_sources = await _new_status_sources(session, device.id, snapshot)
@@ -123,6 +134,7 @@ async def _preview(
         winrm=await server_bind.preview_hook(session, device, snapshot),  # [infra-S3] S3-09
         sql=await sql_store.preview_hook(session, device, snapshot),  # [infra-S5] S5-08
         exchange=await exchange_org.preview_hook(session, device, snapshot),  # [infra-S6]
+        sharepoint=sp_hook,  # [infra-S7] S7-07
         settings=await sql_store.preview_settings(session, snapshot),  # [infra-S5] set max
         cluster=(  # [infra-S4] S4-07
             await cluster_bind.preview_hook(session, device.id, via.id, snapshot)
@@ -131,6 +143,8 @@ async def _preview(
         ),
     )
     runner = await _runner(session, via or device, ctx, snapshot)
+    if sp_hook is not None:  # [infra-S7] no web-application request unless asked
+        runner = sharepoint_farm.preview_runner(runner, bool(getattr(sharepoint, "probe", False)))
     await session.rollback()  # no transaction stays open while the target answers
     out = await pv.run_preview(inp, runner)
     out.setdefault("companions", [])  # [infra-S3] S3-12: always present
@@ -234,7 +248,9 @@ async def create_binding(
     )
     seed_id = seed.id if seed is not None else None  # (the device rows expire at a rollback)
     if body.dry_run:
-        out = await _preview(session, device, snapshot, lang, template, params, via=seed)
+        out = await _preview(
+            session, device, snapshot, lang, template, params, via=seed, sharepoint=body.sharepoint
+        )
         out["companions"] = []
         for ct, cparams, _ck, csnap in comps:
             device = await svc.device_or_404(session, device_id)
@@ -270,6 +286,10 @@ async def create_binding(
         await exchange_org.check_org(
             session, exchange_org.org_of_rows(exchange_org.rows_of(exchange_read, "org"))
         )
+    sharepoint_ident = None  # [infra-S7] S7-07 one sharepoint_farm binding per farm id
+    if sharepoint_farm.applies(template["id"]):
+        sharepoint_ident = await sharepoint_farm.before_bind(session, device, body.sharepoint)
+        device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, seed or device, snapshot)
     about = None
     if seed is not None:  # [infra-S4] 422 seed_not_cluster_node before anything is created
@@ -337,6 +357,8 @@ async def create_binding(
         )
     if seed is not None:  # [infra-S4] S4-07 the cluster source row, the bind-time node choice
         await cluster_bind.after_bind(session, b, seed, about, body.cluster, actx)
+    if sharepoint_ident is not None:  # [infra-S7] the farm row in this transaction
+        await sharepoint_farm.after_bind(session, b, sharepoint_ident)
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     # [infra-S3] S3-12 companions in the same transaction (all or nothing)
     comp_ids = [
@@ -352,6 +374,7 @@ async def create_binding(
     storage_bind.frame(rt, b.template_id, b.id, "created")  # [infra-S2] S2-09
     sql_store.frame(rt, b.template_id, b.id, "created")  # [infra-S5] S5-08
     exchange_store.frame(rt, b.template_id, b.id, "created")  # [infra-S6]
+    sharepoint_store.frame(rt, b.template_id, b.id, "created")  # [infra-S7]
     return JSONResponse(out, status_code=201)
 
 
@@ -781,6 +804,7 @@ async def delete_binding(
     storage_bind.frame(rt, template_id, binding_id, "deleted")  # [infra-S2] S2-09
     sql_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S5] S5-08
     exchange_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S6]
+    sharepoint_store.frame(rt, template_id, binding_id, "deleted")  # [infra-S7]
     return Response(status_code=204)
 
 

@@ -6505,7 +6505,8 @@ type SharePointPreview = {
   version: { build: string | null; product: "se" | "2019" | "2016" | null;
              version_status: Binding["version_status"]; support: Binding["support"] };
   sql_instances: { binding_id: number; label: string; content_dbs: number }[];   // with the pattern applied
-  web_apps: { id: string; host: string; checks: number }[];                      // requests per pass
+  web_apps: { id: string; host: string; checks: number;                        // requests per pass
+              member_checks: number }[];   // the member part (what infra_each_member_requests_max limits)
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
 type SharePointWebApp = { id: string; host: string; path: string; status: SensorStatus | null; ms: number | null;
   health_score: number | null; sp_version: string | null; tls_ok: boolean | null;
@@ -6537,7 +6538,7 @@ of devices the reader may not see, never names.
 
 | Method & path | Role | Request | Response |
 |---|---|---|---|
-| `POST /api/devices/{id}/bindings` (`sharepoint_farm`, `dry_run`) | admin | F0 body (`params.web_apps`, `params.sql_instances`, `params.content_db_pattern`) + `"sharepoint": {"seed_device_id": number, "add_by_name"?: string[] (≤ 50 DNS names)}` | dry run `200 BindingPreview` with `sharepoint: SharePointPreview` — the seed's `farm_id` from its stored `sharepoint_server` row, else one live `registry.sharepoint_setup` read through the **seed's** `winrm` credential (**NL-1**: `resolve_device`; nothing typed); no web-application request is sent by a dry run unless `"probe": true` (then each `web_app` query once, NL-2); nothing stored. Apply `201 Binding` (`infra_sharepoint_farms` row in the transaction). `422 seed_not_sharepoint_server` (the seed has no `sharepoint_server` binding and the live read found no `16.0` key); `409 sharepoint_farm_bound` (`details: [{"device_id"}]`) |
+| `POST /api/devices/{id}/bindings` (`sharepoint_farm`, `dry_run`) | admin | F0 body (`params.web_apps`, `params.sql_instances`, `params.content_db_pattern`) + `"sharepoint": {"seed_device_id": number, "add_by_name"?: string[] (≤ 50 DNS names), "probe"?: boolean}` | dry run `200 BindingPreview` with `sharepoint: SharePointPreview` — the seed's `farm_id` from its stored `sharepoint_server` row, else one live `registry.sharepoint_setup` read through the **seed's** `winrm` credential (**NL-1**: `resolve_device`; nothing typed); no web-application request is sent by a dry run unless `sharepoint.probe: true` (then each `web_app` query once, NL-2; otherwise those queries read "not run by a dry run"); nothing stored. Apply `201 Binding` (`infra_sharepoint_farms` row in the transaction). `422 seed_not_sharepoint_server` (the seed has no `sharepoint_server` binding and the live read found no `16.0` key); `409 sharepoint_farm_bound` (`details: [{"device_id"}]`) |
 | `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
 | `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
 | `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |

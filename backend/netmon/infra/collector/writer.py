@@ -862,6 +862,10 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 events.extend(ex_events)
                 if mark:
                     marks_changed.append(dev.id)
+            if res.source == "winrm":  # [infra-S7] S7-07 farm member notices, builds seen
+                from netmon.infra.sharepoint import store as sharepoint_store
+
+                events.extend(await sharepoint_store.apply_result(session, rt, dev, res))
             if frame is not None:
                 state_frames.append(frame)
             item_unknown = unknown_on_failure and not grouped.get(dev.id, False)
@@ -1028,6 +1032,10 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         from netmon.infra.sql import ag as sql_ag
 
         sql_ag.flush_events(rt)
+    if getattr(rt, "_infra_sharepoint_frames", None):  # [infra-S7] farm frames
+        from netmon.infra.sharepoint import store as sharepoint_store
+
+        sharepoint_store.flush_frames(rt)
     if getattr(rt, "_infra_exchange_frames", None):  # [infra-S6] organisation frames
         from netmon.infra.exchange import store as exchange_store
 

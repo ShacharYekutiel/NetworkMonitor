@@ -49,6 +49,16 @@ class WinrmBindIn(_In):
     accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class SharePointBindIn(_In):
+    """[infra-S7] S7-07 `sharepoint` of the bind body (sharepoint_farm): the seed server, typed
+    DNS names (checked by `infra.sharepoint.farm.check_names`), and whether a dry run may send
+    the web-application requests once."""
+
+    seed_device_id: int | None = None
+    add_by_name: list[str] | None = Field(default=None, max_length=50)
+    probe: bool = False
+
+
 class CompanionIn(_In):
     """[infra-S3] S3-12 a companion template bound beside the main one (api.md, IT.8.5a)."""
 
@@ -68,6 +78,7 @@ class BindingCreate(_In):
     companions: list[CompanionIn] | None = Field(default=None, max_length=4)  # [infra-S3] S3-12
     cluster: ClusterBindIn | None = None  # [infra-S4] S4-07 (windows_failover_cluster)
     sql: WinrmBindIn | None = None  # [infra-S5] S5-08 (mssql_instance): same shape
+    sharepoint: SharePointBindIn | None = None  # [infra-S7] S7-07 (sharepoint_farm)
 
 
 class BindingPatch(_In):

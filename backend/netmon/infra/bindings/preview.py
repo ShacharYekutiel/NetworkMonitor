@@ -236,6 +236,10 @@ class PreviewInput:
     exchange: (
         Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None
     ) = None
+    # [infra-S7] S7-07 the `sharepoint` block (same contract as `storage`); None: `sharepoint: null`
+    sharepoint: (
+        Callable[[Runner, float, dict[str, QueryResult]], Awaitable[dict[str, Any]]] | None
+    ) = None
 
 
 async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
@@ -251,6 +255,7 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
     cluster_block = None
     sql_block = None
     exchange_block = None  # [infra-S6]
+    sharepoint_block = None  # [infra-S7]
     try:
         probe = await probe_version(snap, runner, deadline)
         results: dict[str, QueryResult] = {}
@@ -314,6 +319,8 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
             sql_block = await inp.sql(runner, deadline, results)
         if inp.exchange is not None:  # [infra-S6] S6-06
             exchange_block = await inp.exchange(runner, deadline, results)
+        if inp.sharepoint is not None:  # [infra-S7] S7-07
+            sharepoint_block = await inp.sharepoint(runner, deadline, results)
     finally:
         await runner.close()
 
@@ -386,11 +393,13 @@ async def run_preview(inp: PreviewInput, runner: Runner) -> dict[str, Any]:
         + list((winrm_block or {}).pop("warnings", []))
         + list((cluster_block or {}).pop("warnings", []))
         + list((sql_block or {}).pop("warnings", []))
-        + list((exchange_block or {}).pop("warnings", [])),
+        + list((exchange_block or {}).pop("warnings", []))
+        + list((sharepoint_block or {}).pop("warnings", [])),
         "vsphere": vsphere_block,  # [infra-S1] S1-14: null for every other template
         "storage": storage_block,  # [infra-S2] S2-09: null for every other template
         "winrm": winrm_block,  # [infra-S3] S3-09: null for templates of another source
         "cluster": cluster_block,  # [infra-S4] S4-07: null for every other template
         "sql": sql_block,  # [infra-S5] S5-08: null for every other template
         "exchange": exchange_block,  # [infra-S6] S6-06: null for every other template
+        "sharepoint": sharepoint_block,  # [infra-S7] S7-07: null for every other template
     }
