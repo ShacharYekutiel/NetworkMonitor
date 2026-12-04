@@ -7921,6 +7921,11 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
   | `N:M` (N ≤ M, any N) | < N or > M | `min = N`, `max = M` |
   | `~:` | never | nothing |
   | `@N:M`, `@N`, `@N:`, `@~:N` (inverted: alert **inside**) | inside the band | **not applied**: the data model's rule is "outside min..max" only and an inside band cannot be expressed; never approximated. The channel gets no default for that limit, the range text is shown on it, and the run carries the visible note "1 range alerting inside a band not applied" (code `inverted_range`). Script output is not user input, so this is a note, not a `422` |
+
+  **Alerting still works for `@` ranges:** the sensor's status for that output still comes from the script's **exit
+  code** (0 / 1 / 2 / 3 → up / warning / down / unknown; JSON: its `status`), which the plugin computed with its own
+  `@` range; only the per-channel default thresholds are missing. An admin can set thresholds by hand on such a
+  channel (the setup guide, S8-AR, says so; the channel shows the script's range text next to the threshold fields).
   | anything unreadable (`5:3`, `abc`, `~`, `@`) | — | not applied; note `invalid_limit` (as today) |
 
   **Tests (S8-01):** one table-driven case per form — `10`, `0:10`, `10:`, `~:10`, `5:10`, `-5:10`, `~:`, `@5:10`,

@@ -80,6 +80,8 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 4. להשוות למה שהמהנדס מקבל כשהוא מריץ את הסקריפט ידנית על אותו שרת: אותו מצב (תקין / אזהרה / תקלה), אותה הודעה,
    ואותם ערכים (ערוצים) בגרף.
 5. אם הסקריפט מחזיר ספים (warn / crit) — לבדוק שהם הופיעו כספי ברירת מחדל בערוצים, ושאפשר לשנות אותם.
+   ספים שמתחילים ב-`@` („התראה בתוך טווח”) לא מוחלים אוטומטית: הערוץ מציג את הטווח של הסקריפט והערה. המצב של החיישן
+   עדיין נקבע לפי קוד היציאה של הסקריפט, כך שההתראות ממשיכות לעבוד; ואפשר להגדיר לערוץ כזה ספים ידנית.
 
 ### 6. סיסמה לסקריפט (רק אם אחד הסקריפטים צריך סיסמה)
 1. בחלון האישור של הקובץ: „מקבל סיסמה דרך משתנה סביבה” (או stdin).
@@ -146,7 +148,7 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 | 2 | starting the runner per platform (compose profile, socket unit, Windows service under a virtual account — S8-D1 (5)); item 41 | S8-D2…D4 |
 | 3 | **NL-S / NL-5 / NL-7 (c)** on the real platform: `hello` reports a separate identity, the data directory unreadable, the scripts directory not writable by app or runner, `runner_env_clean`; a failing check → a `custom_script_runner` event and every script sensor `unknown`, never an in-process run; toggle audit with `audit` ON (item 42) | IT.13 isolation note |
 | 4 | listing hash = `sha256sum` / `Get-FileHash`; approval audit holds path, hash, size, secret mode, no content (item 51) | api § [infra-S8] |
-| 5 | Nagios / JSON contract on real plugins: status, first line, perf data → channels, units, default thresholds from simple ranges; `{host}` placeholder and the egress check (NL-2) | S8-01 fixtures |
+| 5 | Nagios / JSON contract on real plugins: status, first line, perf data → channels, units, default thresholds from Nagios ranges (an `@` range: not applied, note shown, status still from the exit code, thresholds settable by hand); `{host}` placeholder and the egress check (NL-2) | S8-01 fixtures |
 | 6 | **NL-1 / NL-3** with a real secret: env / stdin delivery, masking (plain and encodings), never in argv (process list), never in audit / API; granted profile path (item 44) | `tests/sim/scripts` |
 | 7 | default timeout and interval floor fit real scripts; timeout status (item 48); limits messages name their settings | items 48; settings table |
 | 8 | changed file stops before the next run and within `scan_interval_s`; re-approval resumes; audit shows both hashes (item 43) | IT.13 |
