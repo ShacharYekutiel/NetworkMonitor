@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 TOKEN = re.compile(
@@ -193,6 +194,28 @@ def properties_of(q: Query) -> set[str]:
     return names
 
 
+DMTF_RE = re.compile(r"^(\d{14})\.(\d{6})([+-])(\d{3})$")  # yyyymmddHHMMSS.mmmmmm+UUU (offset in minutes)
+
+
+def as_instant(v: Any) -> datetime | None:
+    """A datetime in either form WMI uses: DMTF (`20261204094500.000000+000`, WQL literals) or ISO 8601
+    (`2026-12-04T09:45:00Z`, how WinRM answers `<cim:Datetime>`); None for anything else."""
+    if not isinstance(v, str):
+        return None
+    m = DMTF_RE.match(v)
+    if m:
+        base = datetime.strptime(m.group(1), "%Y%m%d%H%M%S").replace(microsecond=int(m.group(2)))
+        off = int(m.group(4)) * (1 if m.group(3) == "+" else -1)
+        return base.replace(tzinfo=timezone(timedelta(minutes=off)))
+    if "T" in v and re.match(r"^\d{4}-\d\d-\d\dT", v):
+        try:
+            d = datetime.fromisoformat(v)
+        except ValueError:
+            return None
+        return d if d.tzinfo else d.replace(tzinfo=UTC)
+    return None
+
+
 def _norm(v: Any) -> Any:
     if isinstance(v, str):
         return v.casefold()
@@ -210,6 +233,10 @@ def _cmp(value: Any, op: str, lit: Any) -> bool:
         return False
     if op == "LIKE":
         return bool(like_regex(lit).match(str(value)))
+    ta, tb = as_instant(value), as_instant(lit)
+    if ta is not None and tb is not None:  # datetimes compare as instants, whatever their forms
+        a, b = ta, tb
+        return {"=": a == b, "<>": a != b, "<": a < b, ">": a > b, "<=": a <= b, ">=": a >= b}[op]
     a, b = _norm(value), _norm(lit)
     if isinstance(a, str) != isinstance(b, str):  # "3" vs 3: compare as text
         a, b = str(a).casefold(), str(b).casefold()

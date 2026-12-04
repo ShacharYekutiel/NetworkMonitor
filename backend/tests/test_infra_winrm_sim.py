@@ -537,6 +537,37 @@ def test_event_log_records_and_clear(winrm_sim: WinrmSim) -> None:
     assert sim.eventlog_add("System", {"type": 2})[0]["RecordNumber"] == 1  # numbering restarts
 
 
+def test_event_log_look_back_compares_dmtf_literals_as_instants(winrm_sim: WinrmSim) -> None:
+    """WQL datetime literals are DMTF (`yyyymmddHHMMSS.mmmmmm+UUU`) while WinRM answers ISO 8601: the simulator
+    compares them as instants (as WMI does), so an event_log look-back finds the records after the bound."""
+    sim = winrm_sim
+
+    def since(dmtf: str, op: str = "ge") -> list[str]:
+        q = wql.select("Win32_NTLogEvent", ["RecordNumber", "TimeWritten"], [
+            {"property": "Logfile", "op": "eq", "value": "System"},
+            {"property": "TimeWritten", "op": op, "value": dmtf}])  # fmt: skip
+        rows, _ = run(
+            basic(
+                sim,
+                "nonadmin",
+                lambda c: c.enumerate("root/cimv2", q, wsman.Limits(max_elements=50)),
+            )
+        )
+        return [r["RecordNumber"] for r in rows]
+
+    # System records at 22:10, 22:40, 23:00, 23:20 (UTC)
+    assert since("20261203230000.000000+000") == ["4003", "4004"]
+    assert since("20261203230000.000000+000", "gt") == ["4004"]
+    assert since("20261204010000.000000+120") == ["4003", "4004"]  # 01:00 at UTC+2 = 23:00 UTC
+    assert since("20261203223000.000000-060") == []  # 22:30 at UTC-1 = 23:30 UTC
+    # a record added now is found by a look-back of a few minutes
+    from datetime import UTC, datetime, timedelta
+
+    sim.eventlog_add("System", {"type": 1, "code": 7034, "message": "QA look-back"})
+    bound = (datetime.now(UTC) - timedelta(minutes=5)).strftime("%Y%m%d%H%M%S.000000+000")
+    assert since(bound) == ["4005"]
+
+
 def test_instances_change_for_e2e(winrm_sim: WinrmSim) -> None:
     sim = winrm_sim
     assert sim.set_instances("Win32_Service", {"Name": "W32Time"}, State="Stopped") == 1
