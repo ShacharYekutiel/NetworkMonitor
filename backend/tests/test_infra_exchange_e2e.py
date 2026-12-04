@@ -1011,6 +1011,7 @@ async def test_exchange_endpoints_probes_never_send_mail(
     certs = _endpoint_certs(tmp_path / "endpoint-certs", srv.fqdn, days=20)
     monkeypatch.setenv("NETMON_EXTRA_CA_FILE", str(certs["ca"]))
     tlsutil.trust_bundle_pem.cache_clear()
+    tlsutil.client_ssl_context.cache_clear()  # cached per process: an earlier test may build it
     tls_cert._store.cache_clear()
 
     def free() -> int:
@@ -1143,3 +1144,7 @@ async def test_exchange_endpoints_probes_never_send_mail(
         for p in procs:
             p.terminate()
             p.wait(10)
+        monkeypatch.delenv("NETMON_EXTRA_CA_FILE", raising=False)
+        tlsutil.trust_bundle_pem.cache_clear()
+        tlsutil.client_ssl_context.cache_clear()  # no later test keeps this test's CA
+        tls_cert._store.cache_clear()
