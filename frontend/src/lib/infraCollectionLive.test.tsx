@@ -47,11 +47,17 @@ describe('infra.collection and config.changed → card queries', () => {
       '["infra","vsphere","source"]',
     ]);
   });
-  it('winrm → the Windows host of that device and the servers list', () => {
+  it('winrm → the Windows host of that device, the servers list, the cluster cards', () => {
     expect(keysOf(frame('infra.collection', coll('winrm')))).toEqual([
       '["infra","servers","host",80]',
       '["infra","servers","list"]',
+      '["infra","clusters"]',
     ]);
+  });
+  it('config.changed infra_cluster_source → the cluster cards', () => {
+    expect(
+      keysOf(frame('config.changed', { entity: 'infra_cluster_source', id: 31, action: 'updated' })),
+    ).toEqual(['["infra","clusters"]', '["tree"]']);
   });
   it('another source → nothing', () => {
     expect(keysOf(frame('infra.collection', coll('db_query')))).toEqual([]);

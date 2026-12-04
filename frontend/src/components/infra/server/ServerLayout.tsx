@@ -23,6 +23,7 @@ import { InfraWarningLine } from '../vsphere/InfraWarningMark';
 import { SourceObjectStrip } from '../vsphere/SourceObjectStrip';
 import { ClusterCards } from '../storage/ClusterCard';
 import { useWinrmHost } from '../servers/PrivilegeCard';
+import { FailoverClusterCards } from '../cluster/ClusterCard';
 import { LogsTab } from './LogsTab';
 import { WindowsCard } from './WindowsCard';
 
@@ -92,6 +93,8 @@ export function ServerLayout({
       {(kind === 'service' || kind === 'hypervisor') && <VcenterCards deviceId={deviceId} />}
       {/* [infra-S2] the NetApp ONTAP card of a cluster device (nothing while the feature is OFF) */}
       {kind === 'service' && <ClusterCards deviceId={deviceId} />}
+      {/* [infra-S4] the failover cluster card of a cluster device (nothing while the feature is OFF) */}
+      {kind === 'service' && <FailoverClusterCards deviceId={deviceId} />}
       {/* [infra-S3] the Windows server card (nothing while the feature is OFF or without a winrm binding) */}
       {kind === 'server' && win.data && <WindowsCard host={win.data} />}
       <div className="sm:hidden">

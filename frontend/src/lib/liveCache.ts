@@ -4,6 +4,7 @@ import { qk3 } from '../api/endpoints3';
 import { qkp } from '../api/profiles';
 import { qkStorage } from '../api/infraStorage';
 import { qkServers } from '../api/infraServers';
+import { qkClusters } from '../api/infraClusters';
 import { qkVsphere } from '../api/infraVsphere';
 import type { Severity } from '../api/severity';
 import type {
@@ -137,6 +138,8 @@ export function applyLiveMessage(
     } else if (c?.source === 'winrm') {
       if (typeof c.device_id === 'number') batch.add(qkServers.host(c.device_id));
       batch.add([...qkServers.all, 'list']);
+      // [infra-S4] a cluster device's state follows its serving node ("via node")
+      batch.add(qkClusters.all);
     }
     return;
   }
@@ -380,6 +383,12 @@ export function applyLiveMessage(
       // [infra-S1] a vCenter source changed (check, accept, withdraw, …; `id` = binding id)
       if ((entity as string) === 'infra_vsphere_source') {
         batch.add(qkVsphere.all);
+        batch.add(qk.tree);
+        break;
+      }
+      // [infra-S4] a cluster source changed (`id` = binding id): its card, the node order, nodes
+      if ((entity as string) === 'infra_cluster_source') {
+        batch.add(qkClusters.all);
         batch.add(qk.tree);
         break;
       }

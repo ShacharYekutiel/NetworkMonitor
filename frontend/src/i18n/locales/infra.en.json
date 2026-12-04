@@ -2068,6 +2068,37 @@
       "networks": "Networks",
       "interfaces": "Network interfaces",
       "disks": "Disks and CSVs"
+    },
+    "card": {
+      "title": "Failover cluster",
+      "via": "Collected via node {{node}}",
+      "failedVia": "Collection through node {{node}} failed:",
+      "failed": "No node can collect the cluster:",
+      "stale": "The data may be out of date: collection from this cluster is not running.",
+      "collectingYes": "can collect",
+      "collectingNo": "cannot collect now",
+      "notDevice": "not a device yet",
+      "unlink": "Unlink…",
+      "unlinkTitle": "Unlink {{name}} from the cluster",
+      "unlinkBody": "Only the membership is removed; the node's device, its sensors and its history stay as they are.",
+      "newNodes_one": "One node of the cluster is not set up as a device yet.",
+      "newNodes_other": "{{n}} nodes of the cluster are not set up as devices yet.",
+      "addNodes": "Add / link…",
+      "evicted_one": "One linked device is no longer a member of the cluster (kept; unlink it if it should go).",
+      "evicted_other": "{{n}} linked devices are no longer members of the cluster (kept; unlink them if they should go).",
+      "nodesTitle": "Nodes of {{name}}",
+      "confirm": "Apply",
+      "confirmed": "Nodes set up: {{created}} added, {{linked}} linked.",
+      "failuresTitle": "Node failures",
+      "failure": "failed at “{{step}}” ({{class}}) at {{time}}; the next node in the order collects meanwhile",
+      "orderTitle": "Collection order",
+      "orderHint": "The first node in this order that can collect serves the cluster's queries; the next one takes over at once when it fails.",
+      "orderKeys": "Drag a node, use the arrows, or Alt+↑ / Alt+↓.",
+      "orderUp": "Move {{name}} up",
+      "orderDown": "Move {{name}} down",
+      "orderSave": "Save the order",
+      "orderReset": "Reset",
+      "orderSaved": "Collection order saved."
     }
   }
 }
