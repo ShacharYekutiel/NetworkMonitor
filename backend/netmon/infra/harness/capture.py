@@ -2353,7 +2353,6 @@ async def capture_binding(
                 sql_statement_timeout_s="infra_sql_statement_timeout_s",
                 sql_lock_timeout_ms="infra_sql_lock_timeout_ms",
                 sql_privilege_db_batch="infra_sql_privilege_db_batch",
-                sql_privilege_skip_dbs="infra_sql_privilege_skip_dbs",
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
         cmdlets_on = False
@@ -2397,6 +2396,11 @@ async def capture_binding(
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
         ctx = ExecCtx(**{k: await svc.setting(session, key) for k, key in lim.items()})
+        if source == DB_SOURCE:  # owner item 40: a text rule (not a number limit)
+            import dataclasses
+
+            rule = await settings_svc.get(session, "infra_sql_privilege_skip_dbs")
+            ctx = dataclasses.replace(ctx, sql_privilege_skip_dbs=str(rule or ""))
         choice = dict(b.variant_choice or {})
         release = b.detected_version
         device = DeviceRef(id=dev.id, name=dev.name, host=dev.host, infra_kind=dev.infra_kind)

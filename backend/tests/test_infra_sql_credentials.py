@@ -294,6 +294,7 @@ FLAGS_CONTRACT = {"infra_sql_block_excess_privileges": True, "infra_sql_ag_devic
 OTHER_CONTRACT = {
     "infra_sql_backup_skip_databases": ["model", "tempdb"],
     "infra_sql_job_failed_status": "warning",
+    "infra_sql_privilege_skip_dbs": "",  # owner item 40
 }
 
 
@@ -415,6 +416,7 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
         "infra_sql_lock_timeout_ms": 0,
         "infra_sql_browser_timeout_ms": 700,
         "infra_sql_privilege_db_batch": 7,
+        "infra_sql_privilege_skip_dbs": "^WSS_",  # owner item 40
     }
     assert set(SQL_CTX_KEYS.values()) == set(vals)
     c = InfraCollector(rt, clock=lambda: 1000.0)
@@ -434,7 +436,13 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
             assert getattr(pctx, field) == vals[key], field
     finally:
         await c.end()
-        await admin.put("/api/settings", json={k: LIMITS_CONTRACT[k][0] for k in vals})
+        await admin.put(
+            "/api/settings",
+            json={
+                k: LIMITS_CONTRACT[k][0] if k in LIMITS_CONTRACT else OTHER_CONTRACT[k]
+                for k in vals
+            },
+        )
 
 
 # ---------------------------------------------------------------- NTLM (network lead a / b)
