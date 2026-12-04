@@ -53,12 +53,13 @@ NETMON_DISABLE_TIMESCALE=1 TEST_DATABASE_URL=… .venv/bin/pytest -m vcsim -rs
 | `VCSIM_GO` | `go` | bootstrap Go for the build path (≥ 1.21; it downloads `go1.25.5` via `GOTOOLCHAIN`) |
 | `VCSIM_GOPROXY` | `https://proxy.golang.org` | module proxy; `GOSUMDB` is forced to `sum.golang.org` |
 
-**TODO (DevOps): `RELEASE_SHA256` in `VERSION`.** `github.com` answers 403 from the development machine, so the
-release's `checksums.txt` could not be read there. Fill the line of `vcsim_Linux_x86_64.tar.gz` from
-`https://github.com/vmware/govmomi/releases/download/v0.56.2/checksums.txt` on a machine that reaches GitHub and set
-`RELEASE_SHA256_SOURCE` (where / when read). Until then `--release` exits 4 and `--auto` builds from the module proxy
-(hosts: `proxy.golang.org`, `sum.golang.org`; about 40 s with a cold cache). The module path checks both module
-hashes against `VERSION` in addition to Go's checksum database. A build is **not** byte-comparable to the release
+**`RELEASE_SHA256` in `VERSION`** is the line of `vcsim_Linux_x86_64.tar.gz` from the release's `checksums.txt`
+(`https://github.com/vmware/govmomi/releases/download/v0.56.2/checksums.txt`, read 2026-12-04; recorded in
+`RELEASE_SHA256_SOURCE`), so `--release` and `--auto` use the verified release tarball. `--auto` falls back to the
+module-proxy build only when the download fails (exit 4; a mismatch exits 3 and is never papered over); the build
+(hosts: `proxy.golang.org`, `sum.golang.org`; about 40 s with a cold cache) checks both module hashes against
+`VERSION` in addition to Go's checksum database. Bumping `GOVMOMI_TAG` means reading the new release's
+`checksums.txt` into `RELEASE_SHA256` again. A build is **not** byte-comparable to the release
 binary (different toolchain / flags); `<cache>/bin/vcsim.origin` says which one the cache holds.
 
 ## Running it: `run.sh` / `vcsimctl.py`

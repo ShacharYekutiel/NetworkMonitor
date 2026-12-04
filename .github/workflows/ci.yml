@@ -941,7 +941,7 @@ jobs:
           echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
           case "$origin" in
             release*) ;;
-            *) echo "::warning::vcsim was built from the Go module proxy ($origin): RELEASE_SHA256 in tests/sim/vcsim/VERSION is still to be filled from the release's checksums.txt (owner / lead)" ;;
+            *) echo "::warning::vcsim was built from the Go module proxy ($origin), not the verified release tarball: the release download failed (see fetch.sh's log above)" ;;
           esac
 
       # run.sh's output goes to the log unchanged and, stamped per line, to e2e-infra.log for the
@@ -1103,9 +1103,9 @@ jobs:
   #
   # Checksum: `fetch.sh --auto` downloads the release tarball of the pinned tag and verifies
   # it against RELEASE_SHA256 COMMITTED in VERSION (a mismatch exits 3 and fails the job; it
-  # is never papered over by a build). That value is still the placeholder: OWNER / LEAD
-  # ACTION, fill it from the release's checksums.txt on a machine that reaches github.com
-  # and set RELEASE_SHA256_SOURCE. Until then fetch.sh builds vcsim from the Go module proxy:
+  # is never papered over by a build). The value is the release's checksums.txt line, read from
+  # the official govmomi release (URL and date in RELEASE_SHA256_SOURCE). Only when the
+  # download fails does fetch.sh build vcsim from the Go module proxy (with a warning):
   # module archives verified by Go's checksum database (sum.golang.org) and against the h1:
   # hashes in VERSION, toolchain pinned by GOTOOLCHAIN from VERSION (go1.25.5). The job does
   # NOT fetch checksums.txt at run time to compare with: it comes from the same release as
@@ -1188,7 +1188,7 @@ jobs:
           echo "VCSIM_BIN=$bin" >>"$GITHUB_ENV"
           case "$origin" in
             release*) ;;
-            *) echo "::warning::vcsim was built from the Go module proxy ($origin): RELEASE_SHA256 in tests/sim/vcsim/VERSION is still to be filled from the release's checksums.txt (owner / lead)" ;;
+            *) echo "::warning::vcsim was built from the Go module proxy ($origin), not the verified release tarball: the release download failed (see fetch.sh's log above)" ;;
           esac
 
       - name: Tests marked vcsim
