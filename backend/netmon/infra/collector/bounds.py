@@ -27,6 +27,9 @@ from typing import Any
 
 BOUNDS = ("warning_min", "warning_max", "down_min", "down_max")
 STATUSES = ("warning", "down")
+# [infra-S6] items 26 / 27: a status setting may be `off` — the channel is collected and shown,
+# its crossed bound never drives the status
+STATUS_OFF = "off"
 
 
 def _number(v: Any) -> float | None:
@@ -118,6 +121,14 @@ def effective(
                 "setting": str(ref["setting"]),
                 "param": pkey,
             }
+        sref = _ref(c.get("status_from"))
+        if sref is not None:  # [infra-S6] the crossed status (warning / down / off) and its setting
+            out.setdefault(key, {})["status"] = {
+                "value": status_from(c, settings),
+                "source": "setting",
+                "setting": str(sref["setting"]),
+                "param": None,
+            }
     return out
 
 
@@ -188,12 +199,13 @@ def kept_rows(
 # ---------------------------------------------------------------- status_from (item 21)
 def status_from(c: Mapping[str, Any], settings: Mapping[str, Any]) -> str | None:
     """A rollup channel's `status_from: {"setting"}` → the status a crossed bound gives
-    (`warning` | `down`); None when absent or not a status."""
+    (`warning` | `down`), or `off` ([infra-S6] shown only: the channel never drives the status);
+    None when absent or not a status."""
     r = _ref(c.get("status_from"))
     if r is None:
         return None
     v = settings.get(str(r["setting"]))
-    return v if v in STATUSES else None
+    return v if v in (*STATUSES, STATUS_OFF) else None
 
 
 def uses_settings(defs: Iterable[Mapping[str, Any]]) -> bool:

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import httpx
+import pytest
 from sqlalchemy import event, text
 
 from netmon.infra.bindings import service as bsvc
@@ -481,3 +482,87 @@ async def test_patch_of_a_setting_backed_max_is_refused(
     assert r.status_code == 200 and r.json()["sync_interval_s"] == 600
     r = await admin.patch(f"/api/infra/sets/{sets['inv']['id']}", json={"max_instances": 4})
     assert r.status_code == 200 and r.json()["max_instances"] == 4
+
+
+# ------------------------------------------------------------------ [infra-S6] items 26 / 27: `off`
+def _rollup_eval(status_setting: Any) -> Any:
+    sf = {
+        "key": "n",
+        "compute": {"op": "count"},
+        "warning_max": 0,
+        "status_from": {"setting": "infra_exchange_db_not_preferred_status"},
+    }
+    res = CollectResult(
+        "j", "ldap", 1, "2026-12-04T10:00:00Z", "2026-12-04T10:00:01Z", "ok",
+        results=[QueryResult("q", 7, "ok", rows=[{"name": "DB-SE-02"}])],
+    )  # fmt: skip
+    t = writer.Target(1, "rollup", "q", 7, {"id": "databases_not_preferred", "channels": [sf]})
+    nrow = SimpleNamespace(
+        key="n", unit="", warning_min=None, warning_max=0.0, down_min=None, down_max=None
+    )
+    settings = {"infra_exchange_db_not_preferred_status": status_setting}
+    ev = writer.evaluate_target(t, writer.WriteItem(res, [t]), [nrow], {},
+                                bound_values=({}, settings))  # fmt: skip
+    return ev, bounds.effective([sf], {"n": nrow}, {}, settings)
+
+
+@pytest.mark.parametrize(("setting", "status"), [("off", "up"), ("warning", "warning"),
+                                                 ("down", "down")])  # fmt: skip
+def test_status_from_off_is_shown_only(setting: str, status: str) -> None:
+    ev, eff = _rollup_eval(setting)
+    assert ev.status == status and ev.channels[0].status == status
+    assert ev.channels[0].value == 1.0  # collected and shown in every case
+    assert eff["n"]["status"] == {
+        "value": setting, "source": "setting",
+        "setting": "infra_exchange_db_not_preferred_status", "param": None,
+    }  # fmt: skip
+    sf = {"status_from": {"setting": "infra_exchange_db_not_preferred_status"}}
+    assert bounds.status_from(sf, {"infra_exchange_db_not_preferred_status": setting}) == setting
+
+
+@requires_db
+async def test_status_off_applies_at_the_next_collection(
+    rt: Any,
+    admin: httpx.AsyncClient,
+    sets_template: None,  # noqa: F811 (the fixture)
+    coll: Any,  # noqa: F811 (the fixture)
+) -> None:
+    """Item 26 through the real writer: warning → off (shown, `up`) → down, each a settings
+    change applied at the next collection, never a rebind."""
+    from datetime import timedelta
+
+    from tests.test_infra_sets import T0, _bind, _feed, _q, _rows, _sensors
+
+    b = await _bind(admin, "exoff1")
+    snap = (await _q(rt, "SELECT resolved FROM template_bindings WHERE id = :b", b=b["id"]))[0][
+        "resolved"
+    ]
+    hot = next(r for r in snap["rollups"] if r["id"] == "hot")
+    hot["channels"][0]["status_from"] = {"setting": "infra_exchange_db_not_preferred_status"}
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE template_bindings SET resolved = CAST(:r AS jsonb) WHERE id = :b"),
+            {"r": json.dumps(snap), "b": b["id"]},
+        )
+        await s.commit()
+    rows = _rows(6)
+    key = "infra_exchange_db_not_preferred_status"
+    try:
+        await _feed(rt, coll, b, rows, T0)  # the first collection creates the set's sensors
+        seen = []
+        for i, value in enumerate(("warning", "off", "down")):
+            assert (await admin.put("/api/settings", json={key: value})).status_code == 200
+            await _feed(rt, coll, b, rows, T0 + timedelta(seconds=60 * (i + 1)))
+            hs = (await _sensors(rt, b["device_id"]))["Hot"]
+            seen.append(hs["status"])
+        assert seen == ["warning", "up", "down"]
+        hid = (await _sensors(rt, b["device_id"]))["Hot"]["id"]
+        r = await admin.get(f"/api/sensors/{hid}")
+        assert r.status_code == 200, r.text
+        ch = r.json()["channels"][0]
+        assert ch["last_value"] is not None  # shown
+        assert ch["effective_thresholds"]["status"] == {
+            "value": "down", "source": "setting", "setting": key, "param": None,
+        }  # fmt: skip
+    finally:
+        await admin.put("/api/settings", json={key: "warning"})

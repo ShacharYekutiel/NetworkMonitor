@@ -273,6 +273,8 @@ def evaluate_values(
         st = cv.status if cv is not None and cv.status else channel_status(value, t)
         if crossed and st in ("warning", "down") and row.key in crossed:
             st = crossed[row.key]  # [infra-S5] `status_from`: the setting decides the status
+            if st == "off":  # [infra-S6] items 26 / 27: shown only, never a warning / down
+                st = "up"
         chans.append(ChannelEval(row.key, row.unit, value, st, t))
     statuses = [c.status for c in chans if c.status != "unknown"]
     if not statuses:
