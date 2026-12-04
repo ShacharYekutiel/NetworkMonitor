@@ -191,7 +191,19 @@ describe('[infra-S3] S3-F7 editor', () => {
     fireEvent.change(sel, { target: { value: 'status' } });
     fireEvent.click(screen.getByTestId('settings-apply'));
     await waitFor(() => expect(onApply).toHaveBeenCalled());
-    expect(onApply.mock.calls[0][0].options.order).toBe('status');
+    expect(onApply.mock.calls[0][0].options.copy_order).toBe('status');
+    expect(onApply.mock.calls[0][0].options.order).toBeUndefined();
+  });
+  it('a chart over copies: copy_order beside the chart’s own desc / asc order (kept)', async () => {
+    const onApply = open(fe('chart', { order: 'asc', top: 3 }));
+    fireEvent.change(await screen.findByTestId('set-copy-order'), { target: { value: 'status' } });
+    fireEvent.click(screen.getByTestId('settings-apply'));
+    await waitFor(() => expect(onApply).toHaveBeenCalled());
+    expect(onApply.mock.calls[0][0].options).toMatchObject({
+      copy_order: 'status',
+      order: 'asc',
+      top: 3,
+    });
   });
   it('a plain template sensor: no for_each options', async () => {
     open(

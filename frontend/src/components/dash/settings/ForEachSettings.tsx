@@ -1,6 +1,6 @@
 // [infra-S3] S3-F7: the widget editor's options for a widget bound to a `for_each` template sensor
 // (data-model § [infra-S3] "Widgets over for_each copies"; api.md 8f643fd): `aggregate` (sum / max /
-// min / count_not_up, required on a `value`), `order` (item / status) on the list types and the
+// min / count_not_up, required on a `value`), `copy_order` (item / status; `order` stays the chart's desc / asc) on the list types and the
 // chart, the chart's `top`. Replaces the type's own pickers (the binding stays the template's).
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -77,8 +77,8 @@ export function ForEachSettings({
           <Field label={ti('dash.set.copyOrder')}>
             <Select
               data-testid="set-copy-order"
-              value={String(opt('order') ?? 'item')}
-              onChange={(e) => setOpt('order', e.target.value)}
+              value={String(opt('copy_order') ?? 'item')}
+              onChange={(e) => setOpt('copy_order', e.target.value)}
             >
               {ORDERS.map((o) => (
                 <option key={o} value={o}>
