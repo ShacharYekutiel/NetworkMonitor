@@ -8758,7 +8758,9 @@ that no LDAP / cmdlet row has — `servers.dns_name` / `version` / `roles` / `da
 `mounted_on` / `on_preferred` (and option B `mounted` / `size_mb` / `last_full_backup_at`), and the key fields
 `component_state.state_key` (`<server>/<Component>`) and `certificates.cert_key` (`<server>/<Thumbprint>`) — are added
 by the writer join `netmon.infra.exchange.join.enrich`, called from `writer.apply_batch` **before the set sync**, with
-**at most 3 statements per batch** (architecture § IT.11.8). The loader accepts these names **only on the shipped
+**at most 3 statements per batch** (architecture § IT.11.8). Value forms: `mounted_on` is the server's **short name in
+lower case**; `preferred_server` is the server name **as Exchange reports it**; `on_preferred` compares the two by
+short name (before the first dot), **case-insensitively**. The loader accepts these names **only on the shipped
 `exchange_org`** (`schema2.derived_row_fields(template_id, file_source)` → `join.DERIVED`; empty for any other template
 and for user / community / imported files, where they are `unknown field`).
 

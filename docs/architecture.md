@@ -6975,7 +6975,11 @@ cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: 
 - **Mounted-on (part of the join, nothing read twice).** `databases.mounted_on` comes from the **stored**
   `mounted_databases` rows of the member servers' `exchange_server` bindings, or — when option B ran in that pass —
   from `MountedOnServer` (this pass's `database_status` rows, else the stored `database_status` set), which wins. Then
-  `on_preferred = (mounted_on == preferred_server)`; null when either is unknown. Rollup `databases_not_preferred`
+  `on_preferred = (mounted_on == preferred_server)`; null when either is unknown. **Name forms (as built, QA8):**
+  `mounted_on` is stored as the server's **short name in lower case** (from either source), while `preferred_server`
+  keeps the server name **as Exchange reports it** (the copy's `msExchHostServerLink` CN, e.g. `EX2`); the comparison
+  takes the short name of both (the part before the first dot) and is **case-insensitive**, so `ex2` equals `EX2` and
+  `ex2.example.com`. Rollup `databases_not_preferred`
   (`count_where on_preferred = false`, list field `name`, message "DB03 on EX2") has `status_from: {setting:
   infra_exchange_db_not_preferred_status}` (item 26; the S5 item-21 pattern).
 - **Maintenance (item 27):** as built, **only** option B rows with `Component = ServerWideOffline`, `State =
