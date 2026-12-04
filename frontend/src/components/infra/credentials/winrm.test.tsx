@@ -20,7 +20,7 @@ import type { NodeCredentialState } from '../../../api/infra';
 import { WINRM_REASONS, WINRM_SI_REASONS, type WinrmCredentials } from '../../../api/infraServers';
 import type { PrivilegeReport } from '../../../api/infraVsphere';
 import type { Device } from '../../../api/types';
-import { WinrmFields } from './WinrmFields';
+import { serviceIdentityReasonText, WinrmFields } from './WinrmFields';
 import { WinrmTestDialog } from './WinrmTestDialog';
 import { storedSecretsUsed } from './testSecrets';
 import {
@@ -507,19 +507,24 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
     await i18n.changeLanguage('en');
   });
 
-  it('every reason has its own text in en and he', async () => {
-    for (const lang of ['en', 'he'] as const) {
-      await i18n.changeLanguage(lang);
-      const texts = new Set<string>();
-      for (const r of [...WINRM_SI_REASONS, null]) {
-        const { unmount } = show(<Fields p={SI_OFF(r)} />);
-        const t = screen.getByTestId('winrm-si-reason').textContent ?? '';
-        expect(t).not.toMatch(/s3\.si\./);
-        texts.add(t);
-        unmount();
-      }
-      expect(texts.size).toBe(WINRM_SI_REASONS.length + 1);
+  // The texts come from the pure `serviceIdentityReasonText` (one render per reason made this test
+  // slow enough to pass the 5 s test limit under a loaded CI); one render shows the field uses it.
+  it.each(['en', 'he'] as const)('every reason has its own text (%s)', async (lang) => {
+    await i18n.changeLanguage(lang);
+    const ti = ((k: string, o?: Record<string, unknown>) =>
+      i18n.t(`infra.${k}`, o ?? {})) as Parameters<typeof serviceIdentityReasonText>[0];
+    const texts = new Set<string>();
+    for (const r of [...WINRM_SI_REASONS, null]) {
+      const t = serviceIdentityReasonText(ti, SI_OFF(r).serviceIdentity);
+      expect(t).not.toMatch(/s3\.si\./);
+      expect(t).not.toBe('');
+      texts.add(t);
     }
+    expect(texts.size).toBe(WINRM_SI_REASONS.length + 1);
+    show(<Fields p={SI_OFF('container')} />);
+    expect(screen.getByTestId('winrm-si-reason')).toHaveTextContent(
+      serviceIdentityReasonText(ti, SI_OFF('container').serviceIdentity),
+    );
   });
 
   it('KDC with SSO Kerberos (b7346f3): the help line; the saved warning at the field until a KDC is entered', () => {

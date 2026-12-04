@@ -2,7 +2,7 @@
 // strips, Views (table / cards), Templates tab (bind preview states, apply, upgrade, unbind choices),
 // the device form's infra_kind field.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import i18n from '../../../i18n';
@@ -217,6 +217,11 @@ function wrap(node: React.ReactNode, path = '/devices/7') {
 }
 
 const ON = { infra_applications: true };
+
+// Each test renders the whole device page (layout, tabs, bindings with their dialogs). Under a
+// loaded CI run that first render alone can take longer than Testing Library's default 1 s for
+// `findBy*` / `waitFor`, so the queries here wait up to 5 s (still well inside the test timeout).
+configure({ asyncUtilTimeout: 5000 });
 
 beforeEach(async () => {
   stubViewport(1280);
