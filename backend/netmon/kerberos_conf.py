@@ -1,0 +1,318 @@
+"""[infra-S3] S3-07 The one `krb5.conf` of the process (architecture § IT.8.3 "One krb5.conf for
+the process"): MIT krb5 reads one configuration per process (`KRB5_CONFIG`), so the SSO acceptor
+(`auth/kerberos.py`) and the WinRM Kerberos client share the file this module composes.
+
+Rules (network lead's conditions for S3-07):
+
+- With `infra_servers` OFF (or no WinRM Kerberos realm) the file is exactly the SSO text of
+  `kerberos_pure.krb5_conf` — byte-identical to the file SSO wrote before this module.
+- With it ON, `[libdefaults]` (default_realm included) and every SSO realm stay exactly as SSO
+  defines them; WinRM only *adds* `[realms]` and `[domain_realm]` entries.
+- A WinRM realm (or domain) that is an SSO realm (or its domain): SSO wins, the WinRM entry is not
+  written, and a visible warning is raised (log + system event, once per distinct warning set).
+- Without SSO, a WinRM-only file is written with its own `[libdefaults]` (`dns_lookup_kdc =
+  true`, `rdns = false`, `dns_canonicalize_hostname = false`, `udp_preference_limit = 0`).
+- Written atomically (temporary file + `os.replace`) with the permissions SSO's plain write had
+  (default mode under the 0700 run directory); never holds a secret (realm names and KDC hosts
+  only); `KRB5_TRACE` is never set.
+
+Process-wide state (like `KRB5_CONFIG` itself): the SSO side calls `write_sso` / `clear_sso`, the
+WinRM side `refresh(rt)` (collector settings load, feature change, a winrm credential change).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import re
+import threading
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from netmon.auth import kerberos_pure
+
+log = logging.getLogger("netmon.kerberos_conf")
+
+CONF_NAME = "krb5.conf"
+MAX_KDCS = 8  # per realm in the file (a credential holds at most 4)
+# a KDC as written into the file: a DNS name or IPv4 literal, optionally `:port`, or a bracketed
+# IPv6 literal with an optional port; nothing that could add a line, a relation or a section
+KDC_RE = re.compile(
+    r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,62})(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}))*"
+    r"|\[[0-9A-Fa-f:.]{2,45}\])(?::[0-9]{1,5})?$"
+)
+
+
+@dataclass(frozen=True)
+class WinrmRealm:
+    name: str  # upper case (kerberos_pure.safe_realm)
+    kdcs: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Composed:
+    text: str
+    warnings: tuple[str, ...] = ()
+    winrm_realms: tuple[str, ...] = ()  # the realms WinRM added
+
+
+# ---------------------------------------------------------------- pure
+def safe_kdc(host: Any) -> str | None:
+    h = str(host or "").strip()
+    return h if len(h) <= 261 and KDC_RE.match(h) else None
+
+
+def merge_realms(realms: Iterable[WinrmRealm]) -> list[WinrmRealm]:
+    """One entry per realm name (first-seen order), the KDC lists joined without duplicates."""
+    order: dict[str, list[str]] = {}
+    for r in realms:
+        kdcs = order.setdefault(r.name, [])
+        kdcs += [k for k in r.kdcs if k not in kdcs]
+    return [WinrmRealm(n, tuple(k[:MAX_KDCS])) for n, k in order.items()]
+
+
+def realms_of(rows: Iterable[Mapping[str, Any]]) -> tuple[list[WinrmRealm], list[str]]:
+    """The WinRM Kerberos realms of stored `winrm` credentials (plain, non-secret keys only:
+    `auth`, `realm`, `username`, `kdc`). Realm: the credential's, else the user's `@REALM`; a
+    credential with neither uses the SSO / default realm and adds nothing. Unsafe values are
+    skipped with a warning (they never reach the file)."""
+    out: list[WinrmRealm] = []
+    warnings: list[str] = []
+    for data in rows:
+        if not isinstance(data, Mapping) or data.get("auth") != "kerberos":
+            continue
+        user = str(data.get("username") or "")
+        raw = data.get("realm") or (user.rpartition("@")[2] if "@" in user else "")
+        if not raw:
+            continue
+        realm = kerberos_pure.safe_realm(str(raw))
+        if realm is None:
+            warnings.append("A WinRM Kerberos realm is not a valid realm name; it is not written")
+            continue
+        kdcs: list[str] = []
+        for k in data.get("kdc") or []:
+            ok = safe_kdc(k)
+            if ok is None:
+                warnings.append(
+                    f"A KDC of realm {realm} is not a valid host name; it is not written"
+                )
+            else:
+                kdcs.append(ok)
+        out.append(WinrmRealm(realm, tuple(kdcs)))
+    return merge_realms(out), warnings
+
+
+def _winrm_libdefaults() -> list[str]:
+    return [
+        "[libdefaults]",
+        "    dns_canonicalize_hostname = false",
+        "    rdns = false",
+        "    dns_lookup_kdc = true",
+        "    dns_lookup_realm = false",
+        "    udp_preference_limit = 0",
+        "",
+    ]
+
+
+def _sections(realms: Sequence[WinrmRealm]) -> list[str]:
+    lines = ["[realms]"]
+    for r in realms:
+        lines.append(f"    {r.name} = {{")
+        lines += [f"        kdc = {k}" for k in r.kdcs]
+        lines.append("    }")
+    lines += ["", "[domain_realm]"]
+    for r in realms:
+        domain = r.name.lower()
+        lines += [f"    .{domain} = {r.name}", f"    {domain} = {r.name}"]
+    lines.append("")
+    return lines
+
+
+def compose(
+    sso_realms: Sequence[str] | None, winrm: Sequence[WinrmRealm], warnings: Sequence[str] = ()
+) -> Composed | None:
+    """The file text. `sso_realms`: the SSO realms (the first is `default_realm`, as SSO wrote
+    it), None while SSO is not running; `winrm`: the WinRM realms (empty while `infra_servers` is
+    OFF). None = no file at all (neither side needs one: the process keeps its own config)."""
+    warns = list(warnings)
+    if sso_realms is None and not winrm:
+        return None
+    if sso_realms is None:
+        realms = merge_realms(winrm)
+        text = "\n".join(_winrm_libdefaults() + _sections(realms))
+        return Composed(text, tuple(warns), tuple(r.name for r in realms))
+    default = sso_realms[0] if sso_realms else ""
+    base = kerberos_pure.krb5_conf(default)  # exactly SSO's text (byte-identical when alone)
+    sso = {r for r in (kerberos_pure.safe_realm(x) for x in sso_realms) if r}
+    added: list[WinrmRealm] = []
+    for r in merge_realms(winrm):
+        if r.name in sso:
+            warns.append(
+                f"WinRM realm {r.name} is also an SSO realm: the SSO configuration is kept and "
+                "the WinRM entry for it is not written"
+            )
+            continue
+        added.append(r)
+    for r in added:
+        if not r.kdcs:  # SSO's [libdefaults] keeps dns_lookup_kdc = false
+            warns.append(
+                f"WinRM realm {r.name} has no KDC listed and Kerberos SSO turns DNS KDC lookup "
+                "off: enter the KDC in the WinRM credential"
+            )
+    if not added:
+        return Composed(base, tuple(warns))
+    text = base + "\n" + "\n".join(_sections(added))
+    return Composed(text, tuple(warns), tuple(r.name for r in added))
+
+
+# ---------------------------------------------------------------- file
+def write_atomic(path: Path, text: str) -> None:
+    """Temporary file + `os.replace`: a reader never sees a half-written file. Mode as SSO's
+    plain `write_text` (the process default under the 0700 run directory)."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:  # noqa: PTH123 - same mode as write_text
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+
+
+@dataclass
+class _State:
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    run_dir: Path | None = None
+    sso_realms: list[str] | None = None
+    winrm: list[WinrmRealm] = field(default_factory=list)
+    winrm_warnings: list[str] = field(default_factory=list)
+    text: str | None = None  # what was last written
+    owns_env: bool = False  # KRB5_CONFIG set for a WinRM-only file (SSO sets its own)
+    warned: tuple[str, ...] = ()
+    pending_warnings: tuple[str, ...] = ()
+
+
+_state = _State()
+
+
+def reset() -> None:
+    """Tests: forget the process state (the file is left alone)."""
+    global _state
+    _state = _State()
+
+
+def current() -> Composed | None:
+    s = _state
+    return compose(s.sso_realms, s.winrm, s.winrm_warnings)
+
+
+def _apply(run_dir: Path, force: bool = False) -> Path | None:
+    """Write the composed text when it changed (`force`: always, as SSO's start did); set /
+    restore `KRB5_CONFIG`. The caller holds the lock."""
+    s = _state
+    s.run_dir = run_dir
+    comp = compose(s.sso_realms, s.winrm, s.winrm_warnings)
+    conf = run_dir / CONF_NAME
+    if comp is None:
+        if s.owns_env:  # the WinRM-only file is no longer needed: back to the process default
+            with contextlib.suppress(OSError):
+                conf.unlink()
+            if os.environ.get("KRB5_CONFIG") == str(conf):
+                os.environ.pop("KRB5_CONFIG", None)
+            s.owns_env = False
+        s.text = None
+        s.pending_warnings = ()
+        return None
+    run_dir.mkdir(parents=True, exist_ok=True)
+    with contextlib.suppress(OSError):
+        os.chmod(run_dir, 0o700)
+    if force or comp.text != s.text or not conf.is_file():
+        write_atomic(conf, comp.text)
+        s.text = comp.text
+    if s.sso_realms is None:
+        os.environ["KRB5_CONFIG"] = str(conf)
+        s.owns_env = True
+    else:
+        s.owns_env = False  # SSO's call site sets KRB5_CONFIG / KRB5RCACHEDIR as before
+    if comp.warnings != s.warned:
+        for w in comp.warnings:
+            if w not in s.warned:
+                log.warning("krb5.conf: %s", w)
+        s.warned = comp.warnings
+        s.pending_warnings = comp.warnings
+    return conf
+
+
+# ---------------------------------------------------------------- SSO side
+def write_sso(run_dir: Path, realms: Sequence[str]) -> Path:
+    """SSO acceptor start (sync, in a worker thread): SSO's realms (the first one is the
+    `default_realm`) plus whatever WinRM added; returns the file path."""
+    with _state.lock:
+        _state.sso_realms = [str(r) for r in realms] or [""]
+        out = _apply(run_dir, force=True)
+    assert out is not None
+    return out
+
+
+def clear_sso() -> None:
+    """SSO acceptor stopped: the file keeps only WinRM's realms, or is left as it is when
+    WinRM needs none (exactly as before: SSO's stop never touched the file)."""
+    with _state.lock:
+        if _state.sso_realms is None:
+            return
+        _state.sso_realms = None
+        if _state.winrm and _state.run_dir is not None:
+            _apply(_state.run_dir)
+        else:
+            _state.text = None
+
+
+# ---------------------------------------------------------------- WinRM side
+async def winrm_rows(session: Any) -> list[Mapping[str, Any]]:
+    from sqlalchemy import text
+
+    q = text(
+        "SELECT data FROM connection_profiles WHERE kind = 'winrm' "
+        "UNION ALL SELECT data FROM node_credentials WHERE kind = 'winrm'"
+    )
+    return [r for r in (await session.execute(q)).scalars().all() if isinstance(r, Mapping)]
+
+
+async def refresh(rt: Any) -> Path | None:
+    """Re-read the WinRM Kerberos realms (none while `infra_servers` is OFF) and rewrite the file
+    when its text changes. A new warning set is raised as a system event."""
+    import asyncio
+
+    from netmon.infra.servers import servers_on
+
+    realms: list[WinrmRealm] = []
+    warnings: list[str] = []
+    if servers_on(rt):
+        async with rt.sessionmaker() as session:
+            rows = await winrm_rows(session)
+        realms, warnings = realms_of(rows)
+    run_dir = Path(rt.settings.data_dir) / "run"
+
+    def apply() -> tuple[Path | None, tuple[str, ...]]:
+        with _state.lock:
+            unchanged = _state.winrm == realms and _state.winrm_warnings == warnings
+            _state.winrm, _state.winrm_warnings = realms, warnings
+            if unchanged or (_state.sso_realms is None and not realms and not _state.owns_env):
+                # nothing new (or nothing composed before and nothing now): file untouched
+                out = run_dir / CONF_NAME if _state.text is not None else None
+            else:
+                out = _apply(run_dir)
+            pending, _state.pending_warnings = _state.pending_warnings, ()
+            return out, pending
+
+    out, pending = await asyncio.to_thread(apply)
+    if pending:
+        from netmon.services import events as events_svc
+
+        await events_svc.write_system_event(
+            rt, "Kerberos configuration: " + "; ".join(pending)[:900]
+        )
+    return out

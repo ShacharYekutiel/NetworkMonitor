@@ -470,6 +470,7 @@ class InfraCollector:
         self.writer.batch_max = max(1, int(new["infra_write_batch_max"]))
         await self._vsphere_threads()
         await self._source_ctx()  # [infra-S2] / [infra-S3]
+        await self.kerberos_conf()  # [infra-S3] S3-07
         # a new queue size needs an empty queue: until then the old size stays and the change
         # is applied at a later reload (every RELOAD_S)
         if (
@@ -500,6 +501,16 @@ class InfraCollector:
             return
         THREADS.resize(n)
         self.vsphere_ctx = {k: v for k, v in vs.items() if v is not None}
+
+    async def kerberos_conf(self) -> None:
+        """[infra-S3] S3-07 The shared krb5.conf follows the WinRM Kerberos realms (none while
+        `infra_servers` is OFF: then SSO's file exactly). A failure keeps the file as it is."""
+        from netmon import kerberos_conf
+
+        try:
+            await kerberos_conf.refresh(self.rt)
+        except Exception:  # noqa: BLE001 - the previous file stays in force
+            log.warning("Cannot rewrite krb5.conf for the WinRM realms; the previous one stays")
 
     async def _source_ctx(self) -> None:
         """[infra-S2] / [infra-S3] The vendor REST and WinRM limits and protections for
@@ -558,6 +569,7 @@ class InfraCollector:
             # unknown "Feature off: <feature>" (and the collection-status sensors), so no stale
             # "up" / "warning" (or an open alert) stays behind
             await self.end()
+            await self.kerberos_conf()  # [infra-S3] S3-07: the WinRM realms leave the file
             try:
                 await self.reload()
             except Exception:  # noqa: BLE001 - stopping never fails
@@ -1084,6 +1096,10 @@ class InfraCollector:
     def credentials_changed(self) -> None:
         """[F0-08] A credential, an assignment or a back-off changed: resolve again."""
         self._creds.clear()
+        if self.running:  # [infra-S3] S3-07: a winrm realm / KDC may have changed
+            task = asyncio.create_task(self.kerberos_conf())
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
 
     def run_device_soon(self, device_id: int, source: str) -> None:
         """[F0-08] "Retry now": the (device, source)'s queries are due at once."""
