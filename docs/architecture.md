@@ -6136,6 +6136,12 @@ stored; the stored-secret rule applies.
   transaction (the S1 rule), audited `infra_servers.ad_import` (counts, OU, filter — no credential). Devices get
   `infra_kind = server`. The import is one-off (no sync); re-running it offers only what is not a device yet.
 
+- **Second source (lead, 2026-12-04): the AD login settings' connection** (`source: "login_settings"`): their
+  servers (or DNS SRV of their domain), TLS, bind account and stored password, through the login code's own connection
+  helper (`auth/ldap.py`, called, not changed). The request carries no connection field at all, so the stored login
+  password can reach **only** the login settings' own servers (the stored-secret rule, api.md). Availability is read by
+  the wizard from `GET /api/discovery/ad-import/sources` (admin; no bind identity in it).
+
 #### IT.8.9 Server page (frontend; F0 skeleton)
 
 Header strip: OS caption and version with the support badge, last boot / uptime, pending-reboot badge, collection

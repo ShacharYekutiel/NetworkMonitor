@@ -6133,7 +6133,18 @@ type WinrmPreview = {
   privileges: PrivilegeReport;
   services: { name: string; display_name: string; start_mode: string; state: string }[] | null;   // windows_app_generic picker; ≤ infra_query_max_rows
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
-type AdImportRequest = { dc_host: string; port?: number; tls: "ldaps" | "starttls"; credential: { profile_id: number }
+// Two sources (reading: lead, 2026-12-04). `source` absent = "winrm_credential" (the shape below, unchanged).
+type AdImportRequest = AdImportByCredential | AdImportByLoginSettings;
+type AdImportByLoginSettings = {
+  source: "login_settings";                          // the AD login settings' connection ([2b-3] LDAP settings, key `ldap`):
+                                                     // their servers (or DNS SRV of their domain), security, tls_verify,
+                                                     // bind_dn + stored bind password, timeout. Nothing of the connection
+                                                     // may be given here: dc_host, port, tls, credential, password, ca_pem,
+                                                     // verify_tls, pinned_sha256 → 422 at ["body","<field>"]
+                                                     // "not allowed with source login_settings"
+  base_dn?: string | null;                           // as below; default: the login settings' base_dn, else the RootDSE
+  filter: AdImportByCredential["filter"] };
+type AdImportByCredential = { source?: "winrm_credential"; dc_host: string; port?: number; tls: "ldaps" | "starttls"; credential: { profile_id: number }
     | { device_id: number };                         // a winrm credential (its UPN is the bind name)
   password?: string;                                 // the stored-secret rule (below): required unless the DC is a
                                                      // device whose effective winrm credential is that credential
@@ -6169,14 +6180,16 @@ type AdImportPreview = { items: { guid: string; name: string; dns_host_name: str
 | `POST /api/infra/servers/{device_id}/privileges/accept` | admin | `{"digest", "confirm": "accept_risk"}` | `200 WinrmHost`; `409 privileges_changed` / `409 conflict`; audit `infra_servers.risk_accept` |
 | `DELETE /api/infra/servers/{device_id}/privileges/accept` | admin | — | `200 WinrmHost`; audit `infra_servers.risk_withdraw` |
 | `POST /api/infra/servers/privileges/accept-bulk` | admin | `{"items": [{"device_id", "digest"}] (1–500), "confirm": "accept_risk"}` | `200 {"accepted": [device_id], "refused": [{"device_id", "reason": "privileges_changed" \| "not_excess" \| "not_found"}]}` — each item exactly a single acceptance (one audit row each); nothing beyond the list (owner item 9) |
+| `GET /api/discovery/ad-import/sources` | admin | — | `200 {"login_settings": {"available": boolean, "reason": "not_configured" \| "password_unreadable" \| null, "domain": string \| null, "servers": string[], "servers_from_dns": boolean, "security": "ldaps" \| "starttls", "tls_verify": boolean}}` — what the wizard shows for "use the AD login settings' connection". `available` = the stored `ldap` settings pass their own save validation (servers or domain, `bind_dn`, a readable stored password) — `feature_ldap_enabled` itself is not required (as `POST /api/ldap/test`); `servers` = the configured list (`[]` with `servers_from_dns: true` when they come from DNS SRV of `domain`). **Never** `bind_dn`, the password or `*_set` flags. Needs `infra_servers` ON (`409` otherwise) |
+| *(all three AD import calls, `source: "login_settings"`)* | admin | — | **Stored-secret rule for the login settings:** their stored bind password is sent **only** to their own servers — the configured `servers`, or, when that list is empty, the domain controllers DNS SRV returns for their `domain` at request time (exactly the login code's server choice, `auth/ldap.py`, reused, with its order / failover); never to a typed host (the request cannot carry one). TLS is the settings' own (`security`, `tls_verify`); no pin or CA override in this mode — a certificate failure → `502 ldap_error` step `tls`, reason `login_settings_tls`, "fix the TLS settings of the AD login (Settings › Active Directory)". Every server passes the 1.8.1 egress filter at connect (`connect` / `refused` otherwise). Unavailable settings → `409 login_settings_unavailable` (`details: [{"reason"}]`). Same read-only search, attributes, caps, preview-first and import rules as the credential source. The bind password is never returned, logged or audited; the audit row `infra_servers.ad_import` records `source: "login_settings"` and the server used (host only) |
 | *(all three AD import calls)* | admin | — | **Stored-secret rule** (the node-table rule of profile tests, applied to the DC): the credential's stored password is sent only when `dc_host` is a device whose *effective* `winrm` credential is that credential; otherwise `password` must be entered again: `422 secret_required` with `details: [{"loc": ["body","password"], "msg": "…", "message_l10n": {…}}]` — the location of the top-level `password` field of these requests (the profile tests' `["body","credentials","password"]` does not apply here; reading FE2 0495056). The password typed here is used for this request only and never stored or logged. **TLS choices** (all three calls): the DC's enterprise CA (`ca_pem`, or inherited from the winrm credential), the system trust store, or a pinned certificate with `verify_tls: false`; a certificate check failure → `502 ldap_error` step `tls`, reason `tls`, with `certificate_sha256` of the DC's certificate in `details[0]` so the UI can offer the pin (as the connection tests do) and a hint to use the DC's FQDN (the certificate names it) |
-| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` without `filter` + `"parent_dn"?` (omitted = the children of the resolved base: `base_dn`, or the domain root) | `200 {"root_dn": "<the resolved base DN, e.g. DC=example,DC=test>", "items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`; organizational units and containers only) |
+| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` (either source) without `filter` + `"parent_dn"?` (omitted = the children of the resolved base: `base_dn`, or the domain root) | `200 {"root_dn": "<the resolved base DN, e.g. DC=example,DC=test>", "items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`; organizational units and containers only) |
 | `POST /api/discovery/ad-import/preview` | admin | `AdImportRequest` | `200 AdImportPreview` (nothing stored); `502 ldap_error` `details[0] = {step: "connect" \| "tls" \| "rootdse" \| "bind" \| "search", reason, message_l10n, certificate_sha256}` (the same `details` for all three calls); plain LDAP → `422`; the answer carries `root_dn` as in the OU tree |
 | `POST /api/discovery/ad-import` | admin | `AdImportRequest` + `{"group_id", "templates": [id] (≤ 10), "overrides"?: {"<guid>": "create" \| "link" \| "skip"}}` | `201 {"created", "linked", "skipped", "bindings": {"ok", "failed"}}`; ≤ 100 devices per transaction; audit `infra_servers.ad_import` |
 
 ### [infra-S3] Errors
 
-`409 feature_disabled`, `409 privileges_changed` (reused), `422 basic_needs_https`, `422 not_available_here`,
+`409 feature_disabled`, `409 privileges_changed` (reused), `409 login_settings_unavailable`, `422 basic_needs_https`, `422 not_available_here`,
 `422 not_winrm_device`, `502 winrm_error`, `502 ldap_error`.
 
 ### [infra-S3] Audit, WebSocket, settings
