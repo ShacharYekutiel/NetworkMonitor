@@ -36,6 +36,7 @@ import {
 import { useHttpApiProfiles } from './profiles';
 import { useVsphereNodeField } from './NodeVsphereSection';
 import { useStorageNodeField } from './NodeStorageSection';
+import { useWinrmNodeField } from './NodeWinrmSection';
 
 export const HTTP_API = 'http_api';
 
@@ -65,7 +66,8 @@ function choiceFrom(s: NodeCredentialState | undefined): NodeChoice {
 /**
  * The infrastructure credential sections of the group / device form: `http_api` (while an infra area
  * is ON), [infra-S1] `vsphere` (while `infra_virtualization` is ON) and [infra-S2] `storage_api`
- * (while `infra_storage` is ON), saved one after the other.
+ * (while `infra_storage` is ON) and [infra-S3] `winrm` (while `infra_servers` is ON), saved one after
+ * the other.
  */
 export function useHttpApiNodeField(
   type: NodeType,
@@ -75,20 +77,23 @@ export function useHttpApiNodeField(
   const http = useHttpApiOnlyField(type, node, open);
   const vs = useVsphereNodeField(type, node, open);
   const sto = useStorageNodeField(type, node, open);
+  const win = useWinrmNodeField(type, node, open);
   return {
     node:
-      http.node || vs.node || sto.node ? (
+      http.node || vs.node || sto.node || win.node ? (
         <>
           {http.node}
           {vs.node}
           {sto.node}
+          {win.node}
         </>
       ) : null,
-    valid: http.valid && vs.valid && sto.valid,
+    valid: http.valid && vs.valid && sto.valid && win.valid,
     save: async (id) => {
       await http.save(id);
       await vs.save(id);
       await sto.save(id);
+      await win.save(id);
     },
   };
 }

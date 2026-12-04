@@ -5487,7 +5487,8 @@
       "ssh": "SSH",
       "http_api": "API ב-HTTPS",
       "vsphere": "vSphere",
-      "storage_api": "API אחסון"
+      "storage_api": "API אחסון",
+      "winrm": "WinRM"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

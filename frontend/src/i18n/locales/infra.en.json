@@ -874,7 +874,8 @@
         "query": "Request",
         "parse": "Reading the answer",
         "about": "Version",
-        "privileges": "Privileges"
+        "privileges": "Privileges",
+        "identify": "WS-Management identify"
       },
       "fingerprint": "Server certificate fingerprint (SHA-256)",
       "pin": "Pin this certificate",
@@ -1503,6 +1504,10 @@
         "broad_read": {
           "title": "Information: the built-in readonly role reads more than needed",
           "body": "It cannot change anything, but it can also read the cluster's security settings (users, roles, certificates). For a stricter account, create a custom role with readonly access to only the REST paths the template reads, plus /api/security/accounts and /api/security/roles so the role can still be checked."
+        },
+        "uac_filtered": {
+          "title": "Information: a local administrator whose remote rights are filtered",
+          "body": "The account is a member of the local Administrators group, but Windows (UAC) gives remote sign-ins a filtered token. It is reported as an excess right all the same: the filter can be switched off on the server."
         }
       }
     },
@@ -1571,6 +1576,105 @@
       "maxHint": "From 1 to {{ceiling}} (the setting “Items per list (ceiling)”).",
       "save": "Save the limit",
       "saved": "The list's limit was saved; it applies at the next sync."
+    }
+  },
+  "s3": {
+    "cred": {
+      "title": "WinRM credentials (Windows)",
+      "kindName": "WinRM",
+      "intro": "Used to read Windows servers over WinRM (read-only WS-Management requests). Use an account that is not an administrator, in the Remote Management Users and Performance Monitor Users groups: an account that can change the server is reported, and collection there waits until an administrator accepts it.",
+      "auth": "Sign-in method",
+      "authOff": "{{name}} — not allowed (protection)",
+      "username": "User name",
+      "usernameHint": "user, DOMAIN\\user or user@REALM.",
+      "keytab": "Keytab file",
+      "keytabHint": "Optional instead of the password: a keytab file of the account (up to 64 KiB). It is stored encrypted and never shown.",
+      "keytabStored": "A keytab is stored (hidden). Choose a file to replace it.",
+      "keytabNew": "Keytab file to save: {{name}}",
+      "keytabPrincipals": "Principals in the stored keytab:",
+      "keytabReady": "Keytab read for this test.",
+      "realm": "Realm",
+      "realmHint": "Empty = the realm of the user name, else the sign-in (SSO) realm.",
+      "spnHost": "SPN host name",
+      "spnHint": "Empty = the device's DNS name (Kerberos needs a name, not an IP address).",
+      "kdc": "Key distribution centers (KDC)",
+      "kdcHint": "Up to {{max}}, one per line. Empty = found through DNS.",
+      "clientCert": "Client certificate (PEM)",
+      "clientKey": "Client private key (PEM)",
+      "clientKeyHint": "Stored encrypted and never shown.",
+      "serviceIdentity": "Signs in with the NetworkMonitor service's own Windows identity (a group managed service account). Only on a NetworkMonitor installed on Windows; nothing else to enter.",
+      "transport": "Transport",
+      "https": "HTTPS (port {{port}})",
+      "http": "HTTP (port {{port}})",
+      "httpsOnly": "HTTP is off by the protection “WinRM over HTTPS only”.",
+      "httpNote": "Over HTTP only Kerberos and NTLM are used, with their message encryption.",
+      "protectionLink": "Settings › Protections",
+      "port": "Port",
+      "portHint": "Empty = {{port}}.",
+      "err": {
+        "username": "Enter a user name (up to 256 characters).",
+        "password": "Enter the password.",
+        "kerberosSecret": "Kerberos needs a password or a keytab file.",
+        "clientCert": "Paste the client certificate (PEM).",
+        "clientKey": "Paste the client private key (PEM).",
+        "keytabSize": "The keytab file is too large (at most 64 KiB once encoded). It was not kept.",
+        "kdc": "At most 4 host names, one per line, without spaces.",
+        "port": "A port from 1 to 65535.",
+        "ntlmNotAllowed": "NTLM is not allowed: turn on “Allow NTLM” first, or use Kerberos.",
+        "httpNotAllowed": "HTTP is not allowed: turn off “WinRM over HTTPS only” first, or use HTTPS.",
+        "basicNeedsHttps": "Basic and certificate sign-in work only over HTTPS.",
+        "pinRequired": "With the certificate check off, a pinned certificate is required.",
+        "pinFormat": "A SHA-256 fingerprint: 64 hexadecimal characters.",
+        "caFormat": "Paste a PEM certificate."
+      }
+    },
+    "auth": {
+      "kerberos": "Kerberos (recommended)",
+      "ntlm": "NTLM",
+      "basic": "Basic (local account)",
+      "certificate": "Client certificate",
+      "service_identity": "Service identity (Windows install)"
+    },
+    "authHint": {
+      "kerberos": "A domain account; the server is reached by its DNS name.",
+      "ntlm": "Weaker than Kerberos; only while the protection allows it.",
+      "basic": "A local account, HTTPS only; Basic must be enabled in the server's WinRM service.",
+      "certificate": "A certificate mapped to a local account on the server, HTTPS only.",
+      "service_identity": "No stored secret."
+    },
+    "test": {
+      "title": "Test WinRM connection: {{name}}",
+      "titleUnsaved": "Test WinRM connection",
+      "hint": "Signs in once, reads the Windows version and the account's rights with read-only requests, then signs out. Nothing is stored or changed.",
+      "hostHint": "A DNS name (Kerberos needs one).",
+      "portHint": "Empty = the credential's port (5986 over HTTPS).",
+      "selfSigned": "The server certificate is not trusted. For a self-signed certificate, compare the fingerprint with the server's, turn off “Check the server certificate” in the form, then pin it."
+    },
+    "productType": {
+      "1": "workstation",
+      "2": "domain controller",
+      "3": "server"
+    },
+    "priv": {
+      "warnOnly": "The account can change the server. NetworkMonitor never does; the warning stays until the account is not an administrator.",
+      "unknownHint": "The account's rights could not be read on this server. Collection continues; check the account's groups."
+    },
+    "reason": {
+      "ip_address_kerberos": "Kerberos needs the server's DNS name, not an IP address. Test with the name, or set the SPN host name.",
+      "kdc_unreachable": "No Kerberos key distribution center (KDC) answered. Check the KDC names or DNS.",
+      "clock_skew": "The clocks of this server and the domain differ by more than 5 minutes.",
+      "spn_unknown": "The domain does not know this server's name (SPN). Check the name or the SPN host name.",
+      "realm_unknown": "The Kerberos realm is unknown. Check the realm or the user name.",
+      "ntlm_disabled": "NTLM is not allowed here (protection “Allow NTLM”).",
+      "http_not_allowed": "HTTP is not allowed (protection “WinRM over HTTPS only”).",
+      "basic_needs_https": "Basic and certificate sign-in work only over HTTPS.",
+      "auth_failed": "Sign-in failed: wrong user name or password, or the account is locked.",
+      "access_denied": "WinRM refused the account: add it to the server's Remote Management Users group.",
+      "wmi_access_denied": "The account may not read WMI on this server (namespace permissions).",
+      "envelope_too_large": "The answer is larger than the server allows (MaxEnvelopeSizekb). Lower “Largest WS-Man answer” or raise the server's limit.",
+      "tls": "The secure connection failed: the server certificate was not accepted.",
+      "unreachable": "The server did not answer on this address and port.",
+      "timeout": "The server did not answer in time."
     }
   }
 }

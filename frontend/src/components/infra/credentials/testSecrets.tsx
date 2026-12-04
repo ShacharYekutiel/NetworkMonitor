@@ -5,15 +5,17 @@
 // token). The dialog then asks for each one, write-only, and the retry sends them as `credentials`
 // merged over the unsaved values. Pattern and wording as the network line's ProfileTestDialog
 // (rel-1.8.1): never prefilled, never stored, never echoed; cleared with the target and on close.
+// [infra-S3] `winrm` adds `keytab` (a file, sent as base64) and `client_key_pem` (a PEM text).
 import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { profilesApi, qkp } from '../../../api/profiles';
 import { isApiError } from '../../../api/client';
 import { useInfraT } from '../../../i18n/infra';
-import { Field, Input, Notice } from '../../ui';
+import { Field, Input, Notice, Textarea } from '../../ui';
+import { keytabBase64 } from './winrmForm';
 
 /** The fields this build can ask for (an unknown field named by the server is ignored). */
-export const TEST_SECRET_FIELDS = ['password', 'token'] as const;
+export const TEST_SECRET_FIELDS = ['password', 'token', 'keytab', 'client_key_pem'] as const;
 export type TestSecretField = (typeof TEST_SECRET_FIELDS)[number];
 
 /** The fields a `422 secret_required` names; null for any other answer. */
@@ -29,8 +31,8 @@ export function secretRequiredFields(e: unknown): TestSecretField[] | null {
  * [1.8.1 parity] The stored secrets a test of a saved profile would take from storage, so a typed
  * address (which never gets them: the server always answers 422) is asked for them up front. Same
  * rule as rel-1.8.1's `storedSecretsUsed`: set in the profile (`<field>_set`), relevant to its sign-in
- * (http_api: `basic` → password, `bearer` → token, the unsaved `auth` wins), and not entered in the
- * unsaved values.
+ * (http_api: `basic` → password, `bearer` → token; winrm: kerberos → password and keytab, ntlm → password,
+ * certificate → client key; the unsaved `auth` wins), and not entered in the unsaved values.
  */
 export function storedSecretsUsed(
   stored: { credentials?: unknown } | undefined,
@@ -41,16 +43,35 @@ export function storedSecretsUsed(
   const g = (given ?? {}) as Record<string, unknown>;
   const entered = (f: string) => typeof g[f] === 'string';
   const auth = (g.auth ?? c.auth) as string | undefined;
-  const relevant: TestSecretField[] =
-    auth === undefined
-      ? ['password']
-      : auth === 'basic'
-        ? ['password']
-        : auth === 'bearer'
-          ? ['token']
-          : [];
-  return relevant.filter((f) => c[`${f}_set`] === true && !entered(f));
+  const relevant: readonly TestSecretField[] =
+    auth === undefined ? ['password'] : (SECRETS_BY_AUTH[auth] ?? []);
+  return relevant.filter((f) => c[STORED_FLAG[f]] === true && !entered(f));
 }
+
+/** The secrets a sign-in method uses (http_api `basic` / `bearer` / `none`; winrm auths). */
+const SECRETS_BY_AUTH: Record<string, readonly TestSecretField[]> = {
+  none: [],
+  basic: ['password'],
+  bearer: ['token'],
+  kerberos: ['password', 'keytab'],
+  ntlm: ['password'],
+  certificate: ['client_key_pem'],
+  service_identity: [],
+};
+/** The write-only flag of each secret in the stored form. */
+const STORED_FLAG: Record<TestSecretField, string> = {
+  password: 'password_set',
+  token: 'token_set',
+  keytab: 'keytab_set',
+  client_key_pem: 'client_key_set',
+};
+/** The label key of each secret field. */
+const SECRET_LABEL: Record<TestSecretField, string> = {
+  password: 'f0.cred.password',
+  token: 'f0.cred.token',
+  keytab: 's3.cred.keytab',
+  client_key_pem: 's3.cred.clientKey',
+};
 
 /** The predicted fields of a typed address with a saved profile (none for a device target). */
 export function usePredictedSecrets(
@@ -155,7 +176,7 @@ export function TestSecretInputs({
           return (
             <Field
               key={f}
-              label={ti(`f0.cred.${f}`)}
+              label={ti(SECRET_LABEL[f])}
               hint={
                 bad ? (
                   <span className="text-status-down">{ti('f0.secret.missing')}</span>
@@ -163,17 +184,50 @@ export function TestSecretInputs({
               }
               required
             >
-              <Input
-                type="password"
-                className="font-mono"
-                value={secrets.values[f] ?? ''}
-                onChange={(e) => secrets.set(f, e.target.value)}
-                dir="ltr"
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={bad}
-                data-testid={`${prefix}-secret-${f}`}
-              />
+              {f === 'keytab' ? (
+                // a file: read as base64 for this test only (the name is not shown back)
+                <input
+                  type="file"
+                  aria-label={ti(SECRET_LABEL[f])}
+                  aria-invalid={bad}
+                  className="block w-full min-w-0 text-[13px]"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) void keytabBase64(file).then((b) => secrets.set(f, b ?? ''));
+                  }}
+                  data-testid={`${prefix}-secret-${f}`}
+                />
+              ) : f === 'client_key_pem' ? (
+                <Textarea
+                  rows={3}
+                  className="font-mono text-xs"
+                  value={secrets.values[f] ?? ''}
+                  onChange={(e) => secrets.set(f, e.target.value)}
+                  dir="ltr"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={bad}
+                  data-testid={`${prefix}-secret-${f}`}
+                />
+              ) : (
+                <Input
+                  type="password"
+                  className="font-mono"
+                  value={secrets.values[f] ?? ''}
+                  onChange={(e) => secrets.set(f, e.target.value)}
+                  dir="ltr"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={bad}
+                  data-testid={`${prefix}-secret-${f}`}
+                />
+              )}
+              {f === 'keytab' && secrets.values[f] && (
+                <span className="mt-1 block text-xs text-ink-subtle">
+                  {ti('s3.cred.keytabReady')}
+                </span>
+              )}
             </Field>
           );
         })}

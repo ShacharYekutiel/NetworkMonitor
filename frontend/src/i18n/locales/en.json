@@ -5381,7 +5381,8 @@
       "ssh": "SSH",
       "http_api": "HTTPS API",
       "vsphere": "vSphere",
-      "storage_api": "Storage API"
+      "storage_api": "Storage API",
+      "winrm": "WinRM"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

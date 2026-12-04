@@ -901,7 +901,8 @@
         "query": "בקשה",
         "parse": "קריאת התשובה",
         "about": "גרסה",
-        "privileges": "הרשאות"
+        "privileges": "הרשאות",
+        "identify": "זיהוי WS-Management"
       },
       "fingerprint": "טביעת האצבע של אישור השרת (SHA-256)",
       "pin": "הצמדת האישור הזה",
@@ -1538,6 +1539,10 @@
         "broad_read": {
           "title": "לידיעה: התפקיד המובנה readonly קורא יותר מהנדרש",
           "body": "הוא לא יכול לשנות דבר, אבל הוא קורא גם את הגדרות האבטחה של האשכול (משתמשים, תפקידים, אישורים). לחשבון מחמיר יותר, צרו תפקיד מותאם עם גישת readonly רק לנתיבי ה-REST שהתבנית קוראת, ובנוסף ‎/api/security/accounts ו-‎/api/security/roles כדי שעדיין יהיה אפשר לבדוק את התפקיד."
+        },
+        "uac_filtered": {
+          "title": "לידיעה: מנהל מקומי שהרשאותיו המרוחקות מסוננות",
+          "body": "החשבון חבר בקבוצת המנהלים (Administrators) המקומית, אבל Windows ‏(UAC) נותן לכניסה מרחוק אסימון מסונן. הוא מדווח בכל זאת כהרשאה עודפת: אפשר לכבות את הסינון בשרת."
         }
       }
     },
@@ -1608,6 +1613,105 @@
       "maxHint": "מ-1 עד {{ceiling}} (ההגדרה „פריטים ברשימה (תקרה)”).",
       "save": "לשמור את המגבלה",
       "saved": "המגבלה של הרשימה נשמרה; היא תחול בסנכרון הבא."
+    }
+  },
+  "s3": {
+    "cred": {
+      "title": "פרטי התחברות ל-WinRM ‏(Windows)",
+      "kindName": "WinRM ‏(Windows)",
+      "intro": "משמשים לקריאת שרתי Windows דרך WinRM (בקשות WS-Management לקריאה בלבד). השתמשו בחשבון שאינו מנהל, בקבוצות Remote Management Users ו-Performance Monitor Users: חשבון שיכול לשנות את השרת מדווח, והאיסוף ממנו ממתין עד שמנהל מערכת יאשר אותו.",
+      "auth": "שיטת כניסה",
+      "authOff": "{{name}} — לא מותר (הגנה)",
+      "username": "שם משתמש",
+      "usernameHint": "user, ‏DOMAIN\\user או user@REALM.",
+      "keytab": "קובץ keytab",
+      "keytabHint": "אפשרות במקום הסיסמה: קובץ keytab של החשבון (עד 64 KiB). נשמר מוצפן ולעולם אינו מוצג.",
+      "keytabStored": "שמור קובץ keytab (מוסתר). בחרו קובץ כדי להחליף אותו.",
+      "keytabNew": "קובץ keytab לשמירה: {{name}}",
+      "keytabPrincipals": "ישויות בקובץ ה-keytab השמור:",
+      "keytabReady": "קובץ ה-keytab נקרא לצורך הבדיקה.",
+      "realm": "תחום (Realm)",
+      "realmHint": "ריק = התחום שבשם המשתמש, אחרת תחום הכניסה (SSO).",
+      "spnHost": "שם מארח ל-SPN",
+      "spnHint": "ריק = שם ה-DNS של ההתקן (Kerberos צריך שם, לא כתובת IP).",
+      "kdc": "מרכזי הפצת מפתחות (KDC)",
+      "kdcHint": "עד {{max}}, אחד בכל שורה. ריק = מאותרים דרך DNS.",
+      "clientCert": "אישור לקוח (PEM)",
+      "clientKey": "מפתח פרטי של הלקוח (PEM)",
+      "clientKeyHint": "נשמר מוצפן ולעולם אינו מוצג.",
+      "serviceIdentity": "נכנס עם זהות ה-Windows של שירות NetworkMonitor עצמו (חשבון שירות מנוהל-קבוצה). רק כש-NetworkMonitor מותקן על Windows; אין מה להזין.",
+      "transport": "תעבורה",
+      "https": "HTTPS (פורט {{port}})",
+      "http": "HTTP (פורט {{port}})",
+      "httpsOnly": "HTTP כבוי בגלל ההגנה „WinRM רק ב-HTTPS”.",
+      "httpNote": "ב-HTTP משתמשים רק ב-Kerberos וב-NTLM, עם הצפנת ההודעות שלהם.",
+      "protectionLink": "הגדרות › הגנות",
+      "port": "פורט",
+      "portHint": "ריק = {{port}}.",
+      "err": {
+        "username": "הזינו שם משתמש (עד 256 תווים).",
+        "password": "הזינו את הסיסמה.",
+        "kerberosSecret": "Kerberos צריך סיסמה או קובץ keytab.",
+        "clientCert": "הדביקו את אישור הלקוח (PEM).",
+        "clientKey": "הדביקו את המפתח הפרטי של הלקוח (PEM).",
+        "keytabSize": "קובץ ה-keytab גדול מדי (לכל היותר 64 KiB אחרי קידוד). הוא לא נשמר.",
+        "kdc": "לכל היותר 4 שמות מארחים, אחד בכל שורה, בלי רווחים.",
+        "port": "פורט בין 1 ל-65535.",
+        "ntlmNotAllowed": "NTLM אינו מותר: הפעילו קודם את „לאפשר NTLM”, או השתמשו ב-Kerberos.",
+        "httpNotAllowed": "HTTP אינו מותר: כבו קודם את „WinRM רק ב-HTTPS”, או השתמשו ב-HTTPS.",
+        "basicNeedsHttps": "כניסת Basic וכניסה באישור עובדות רק ב-HTTPS.",
+        "pinRequired": "כשבדיקת האישור כבויה, נדרש אישור נעוץ.",
+        "pinFormat": "טביעת אצבע SHA-256: ‏64 תווים הקסדצימליים.",
+        "caFormat": "הדביקו אישור PEM."
+      }
+    },
+    "auth": {
+      "kerberos": "Kerberos (מומלץ)",
+      "ntlm": "NTLM (חלש יותר)",
+      "basic": "Basic (חשבון מקומי)",
+      "certificate": "אישור לקוח",
+      "service_identity": "זהות השירות (התקנה על Windows)"
+    },
+    "authHint": {
+      "kerberos": "חשבון דומיין; השרת מושג לפי שם ה-DNS שלו.",
+      "ntlm": "חלש יותר מ-Kerberos; רק כשההגנה מאפשרת.",
+      "basic": "חשבון מקומי, רק ב-HTTPS; צריך להפעיל Basic בשירות ה-WinRM של השרת.",
+      "certificate": "אישור שממופה לחשבון מקומי בשרת, רק ב-HTTPS.",
+      "service_identity": "בלי סוד שמור."
+    },
+    "test": {
+      "title": "בדיקת חיבור WinRM: {{name}}",
+      "titleUnsaved": "בדיקת חיבור WinRM",
+      "hint": "מתחבר פעם אחת, קורא את גרסת ה-Windows ואת הרשאות החשבון בבקשות לקריאה בלבד, ומתנתק. דבר אינו נשמר או משתנה.",
+      "hostHint": "שם DNS (Kerberos צריך שם).",
+      "portHint": "ריק = הפורט של פרטי ההתחברות (5986 ב-HTTPS).",
+      "selfSigned": "אישור השרת אינו מהימן. לאישור בחתימה עצמית, השוו את טביעת האצבע לזו של השרת, כבו בטופס את „בדיקת אישור השרת” ואז נעצו אותו."
+    },
+    "productType": {
+      "1": "תחנת עבודה",
+      "2": "בקר תחום",
+      "3": "שרת"
+    },
+    "priv": {
+      "warnOnly": "החשבון יכול לשנות את השרת. NetworkMonitor לעולם לא עושה זאת; האזהרה נשארת עד שהחשבון לא יהיה מנהל.",
+      "unknownHint": "לא ניתן היה לקרוא את הרשאות החשבון בשרת הזה. האיסוף ממשיך; בדקו את הקבוצות של החשבון."
+    },
+    "reason": {
+      "ip_address_kerberos": "Kerberos צריך את שם ה-DNS של השרת, לא כתובת IP. בדקו עם השם, או הגדירו שם מארח ל-SPN.",
+      "kdc_unreachable": "אף מרכז הפצת מפתחות (KDC) של Kerberos לא ענה. בדקו את שמות ה-KDC או את ה-DNS.",
+      "clock_skew": "השעונים של השרת הזה ושל הדומיין שונים ביותר מ-5 דקות.",
+      "spn_unknown": "הדומיין אינו מכיר את שם השרת הזה (SPN). בדקו את השם או את שם המארח ל-SPN.",
+      "realm_unknown": "תחום ה-Kerberos אינו מוכר. בדקו את התחום או את שם המשתמש.",
+      "ntlm_disabled": "NTLM אינו מותר כאן (ההגנה „לאפשר NTLM”).",
+      "http_not_allowed": "HTTP אינו מותר (ההגנה „WinRM רק ב-HTTPS”).",
+      "basic_needs_https": "כניסת Basic וכניסה באישור עובדות רק ב-HTTPS.",
+      "auth_failed": "הכניסה נכשלה: שם משתמש או סיסמה שגויים, או שהחשבון נעול.",
+      "access_denied": "WinRM דחה את החשבון: הוסיפו אותו לקבוצה Remote Management Users של השרת.",
+      "wmi_access_denied": "החשבון אינו רשאי לקרוא WMI בשרת הזה (הרשאות מרחב השמות).",
+      "envelope_too_large": "התשובה גדולה ממה שהשרת מתיר (MaxEnvelopeSizekb). הקטינו את „תשובת WS-Man הגדולה ביותר” או הגדילו את המגבלה בשרת.",
+      "tls": "החיבור המאובטח נכשל: אישור השרת לא התקבל.",
+      "unreachable": "השרת לא ענה בכתובת ובפורט האלה.",
+      "timeout": "השרת לא ענה בזמן."
     }
   }
 }

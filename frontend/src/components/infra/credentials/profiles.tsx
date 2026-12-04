@@ -31,6 +31,16 @@ import {
   storedPasswordUnused as storageStoredPasswordUnused,
   type StorageForm,
 } from './storageForm';
+import type { WinrmCredentials, WinrmCredentialsInput } from '../../../api/infraServers';
+import { useWinrmProtections, WinrmFields } from './WinrmFields';
+import { WinrmTestDialog } from './WinrmTestDialog';
+import {
+  storedSecretsUnused as winrmStoredSecretsUnused,
+  winrmFormErrors,
+  winrmFormFrom,
+  winrmFormToInput,
+  type WinrmForm,
+} from './winrmForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -93,9 +103,28 @@ export type StorageProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   credentials: StorageCredentials;
 };
 
+/** [infra-S3] Admin-only list of the `winrm` profiles. */
+export function useWinrmProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'winrm' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<WinrmProfile>>('/connection-profiles', { kind: 'winrm', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+
+export type WinrmProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'winrm';
+  credentials: WinrmCredentials;
+};
+
 /** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
-export function isInfraProfileKind(kind: string): kind is 'http_api' | 'vsphere' | 'storage_api' {
-  return kind === 'http_api' || kind === 'vsphere' || kind === 'storage_api';
+export function isInfraProfileKind(
+  kind: string,
+): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' {
+  return kind === 'http_api' || kind === 'vsphere' || kind === 'storage_api' || kind === 'winrm';
 }
 export function isInfraProfile(p: { kind: string } | null | undefined): boolean {
   return !!p && isInfraProfileKind(p.kind);
@@ -103,16 +132,19 @@ export function isInfraProfile(p: { kind: string } | null | undefined): boolean 
 
 /**
  * The kinds a new profile can have: `http_api` only while an infra area is ON, [infra-S1] `vsphere`
- * only while `infra_virtualization` is ON, [infra-S2] `storage_api` only while `infra_storage` is ON.
+ * only while `infra_virtualization` is ON, [infra-S2] `storage_api` only while `infra_storage` is ON,
+ * [infra-S3] `winrm` only while `infra_servers` is ON.
  */
 export function useProfileKinds(): ProfileKind[] {
   const on = useInfraAreasOn();
   const vs = useInfraFeature('infra_virtualization').on;
   const sto = useInfraFeature('infra_storage').on;
+  const srv = useInfraFeature('infra_servers').on;
   const out: ProfileKind[] = [...CREDENTIAL_KINDS];
   if (on) out.push('http_api');
   if (vs) out.push('vsphere');
   if (sto) out.push('storage_api');
+  if (srv) out.push('winrm');
   return out;
 }
 
@@ -278,9 +310,65 @@ export function useStorageProfileForm(
   };
 }
 
+/** [infra-S3] The `winrm` part of the profile form (same shape as `useStorageProfileForm`). */
+export function useWinrmProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const stored = profile?.kind === 'winrm' ? (profile.credentials as WinrmCredentials) : null;
+  const [form, setForm] = useState<WinrmForm>(winrmFormFrom(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const protections = useWinrmProtections(open);
+  useEffect(() => {
+    if (!open) return;
+    setForm(winrmFormFrom(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = winrmFormErrors(form, stored, protections);
+  const input = (): WinrmCredentialsInput => winrmFormToInput(form);
+  const fields: ReactNode = (
+    <WinrmFields
+      value={form}
+      onChange={(f) => {
+        setForm(f);
+        setTouched(true);
+      }}
+      existing={stored}
+      protections={protections}
+    />
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <WinrmTestDialog
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? input() : undefined}
+        storedSecretsUnused={!!stored && touched && winrmStoredSecretsUnused(form, stored)}
+        verifyTls={form.verify_tls}
+        onPin={(sha) => {
+          setForm((f) => ({ ...f, pinned_sha256: sha }));
+          setTouched(true);
+        }}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
 /**
- * The profile form part of a node-table kind: `http_api`, [infra-S1] `vsphere` or [infra-S2]
- * `storage_api` (every hook runs, the kind picks one), with the legend of its fieldset.
+ * The profile form part of a node-table kind: `http_api`, [infra-S1] `vsphere`, [infra-S2]
+ * `storage_api` or [infra-S3] `winrm` (every hook runs, the kind picks one), with the legend of its
+ * fieldset.
  */
 export function useInfraProfileForm(
   kind: ProfileKind,
@@ -291,7 +379,9 @@ export function useInfraProfileForm(
   const http = useHttpApiProfileForm(profile, open);
   const vs = useVsphereProfileForm(profile, open);
   const sto = useStorageProfileForm(profile, open);
-  const part = kind === 'vsphere' ? vs : kind === 'storage_api' ? sto : http;
+  const win = useWinrmProfileForm(profile, open && kind === 'winrm');
+  const part =
+    kind === 'vsphere' ? vs : kind === 'storage_api' ? sto : kind === 'winrm' ? win : http;
   return {
     ...part,
     input: part.input as () => unknown,
@@ -300,7 +390,9 @@ export function useInfraProfileForm(
         ? 's1.cred.title'
         : kind === 'storage_api'
           ? 's2.cred.title'
-          : 'f0.cred.title',
+          : kind === 'winrm'
+            ? 's3.cred.title'
+            : 'f0.cred.title',
     ),
   };
 }
@@ -317,6 +409,8 @@ export function InfraProfileTestDialog({
     <VsphereTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : profile.kind === 'storage_api' ? (
     <StorageTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : profile.kind === 'winrm' ? (
+    <WinrmTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : (
     <HttpApiTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   );

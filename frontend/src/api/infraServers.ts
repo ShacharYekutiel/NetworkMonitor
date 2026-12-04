@@ -1,0 +1,201 @@
+// [infra-S3] Windows servers over WinRM: the types and endpoints of the server line (docs/api.md
+// § [infra-S3], data-model § [infra-S3], architecture § IT.8). Paths and fields as the contract;
+// nothing invented. Every endpoint needs the `infra_servers` feature (OFF → 409 feature_disabled):
+// callers only ask while it is ON.
+import { api } from './client';
+import type { L10n } from './dashboards';
+import type { Binding, CollectionState } from './infra';
+import type { SetCap } from './infraStorage';
+import type { PrivilegeReport } from './infraVsphere';
+
+/** The node-table kind (data-model § [infra-S3] Credential kind `winrm`). */
+export const WINRM = 'winrm';
+
+/** architecture § IT.8.3; `kerberos` is the default. */
+export const WINRM_AUTHS = [
+  'kerberos',
+  'ntlm',
+  'basic',
+  'certificate',
+  'service_identity',
+] as const;
+export type WinrmAuth = (typeof WINRM_AUTHS)[number];
+export type WinrmTransport = 'https' | 'http';
+export const WINRM_PORT: Record<WinrmTransport, number> = { https: 5986, http: 5985 };
+/** `kdc` holds at most 4 hosts; a keytab is at most 64 KiB (base64). */
+export const WINRM_KDC_MAX = 4;
+export const WINRM_KEYTAB_MAX_BYTES = 64 * 1024;
+
+// ---------------------------------------------------------------------------------------------
+// S3-F1: the `winrm` credential kind and its connection test
+// ---------------------------------------------------------------------------------------------
+
+/** The stored form as the API returns it: secrets always null; `*_set` says one is stored. */
+export type WinrmCredentials = {
+  auth: WinrmAuth;
+  username: string | null;
+  password: null;
+  password_set: boolean;
+  realm: string | null;
+  kdc: string[] | null;
+  spn_host: string | null;
+  keytab: null;
+  keytab_set: boolean;
+  /** principal names in the stored keytab (names only) */
+  keytab_principals?: string[];
+  client_cert_pem: string | null;
+  client_key_pem: null;
+  client_key_set: boolean;
+  transport: WinrmTransport;
+  port: number | null;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+  credentials_unreadable?: boolean;
+};
+/** Request form: a secret omitted / null keeps the stored one, "" clears it, a string replaces it. */
+export type WinrmCredentialsInput = {
+  auth: WinrmAuth;
+  username: string | null;
+  password?: string | null;
+  realm: string | null;
+  kdc: string[] | null;
+  spn_host: string | null;
+  /** base64 of the keytab file */
+  keytab?: string | null;
+  client_cert_pem: string | null;
+  client_key_pem?: string | null;
+  transport: WinrmTransport;
+  port: number | null;
+  verify_tls: boolean;
+  ca_pem: string | null;
+  pinned_sha256: string | null;
+};
+
+export type WinrmTestStep = {
+  step: 'resolve' | 'connect' | 'tls' | 'auth' | 'identify' | 'query' | 'privileges' | string;
+  ok: boolean;
+  detail: string;
+  ms: number;
+};
+export type WinrmTestInput = ({ device_id: number } | { host: string }) & { port?: number };
+/** `about` of the test: `Win32_OperatingSystem` Caption, Version, ProductType (1 workstation, 2 DC, 3 server). */
+export type WinrmAbout = { caption: string; version: string; product_type: 1 | 2 | 3 };
+export type WinrmTestResult = {
+  ok: true;
+  kind: 'winrm';
+  host: string;
+  port: number;
+  ms: number;
+  steps: WinrmTestStep[];
+  about: WinrmAbout | null;
+  privileges: PrivilegeReport;
+  certificate_sha256: string | null;
+};
+/** architecture § IT.8.7 reason codes of a failed test (and of `WinrmPreview.about_error`). */
+export const WINRM_REASONS = [
+  'ip_address_kerberos',
+  'kdc_unreachable',
+  'clock_skew',
+  'spn_unknown',
+  'realm_unknown',
+  'ntlm_disabled',
+  'http_not_allowed',
+  'basic_needs_https',
+  'auth_failed',
+  'access_denied',
+  'wmi_access_denied',
+  'envelope_too_large',
+  'tls',
+  'unreachable',
+  'timeout',
+] as const;
+export type WinrmReason = (typeof WINRM_REASONS)[number];
+/** `details[0]` of a `502 winrm_error`. */
+export type WinrmTestFailure = {
+  step?: string;
+  steps?: WinrmTestStep[];
+  certificate_sha256?: string | null;
+  reason?: WinrmReason | string | null;
+  message_l10n?: L10n | null;
+};
+
+export const winrmCredApi = {
+  /** a saved profile (unsaved edits merged over it, nothing stored) */
+  testProfile: (
+    id: number,
+    body: WinrmTestInput & { credentials?: Partial<WinrmCredentialsInput> },
+  ) => api.post<WinrmTestResult>(`/connection-profiles/${id}/test`, body),
+  /** credentials not saved anywhere */
+  testCredentials: (body: WinrmTestInput & { credentials: WinrmCredentialsInput }) =>
+    api.post<WinrmTestResult>('/connection-profiles/test', { kind: WINRM, ...body }),
+};
+
+// ---------------------------------------------------------------------------------------------
+// S3-F2…F5: bind block, server page, privileges list, AD import (api.md § [infra-S3] Types)
+// ---------------------------------------------------------------------------------------------
+
+export type WinrmHost = {
+  device_id: number;
+  device_name: string;
+  os: { caption: string | null; version: string | null; product_type: 1 | 2 | 3 | null };
+  version_status: Binding['version_status'];
+  support: Binding['support'];
+  /** never the username */
+  account_kind: 'domain' | 'local' | 'service' | null;
+  privileges: PrivilegeReport;
+  risk: {
+    accepted: boolean;
+    accepted_at: string | null;
+    accepted_by: string | null;
+    digest: string | null;
+    current: boolean;
+  };
+  stale: boolean;
+  collection:
+    (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;
+};
+export type WinrmService = {
+  name: string;
+  display_name: string;
+  start_mode: string;
+  state: string;
+};
+export type WinrmPreview = {
+  about: WinrmAbout | null;
+  about_error: { step: string; reason: string | null; message_l10n: L10n } | null;
+  privileges: PrivilegeReport;
+  /** the `windows_app_generic` services picker (≤ infra_query_max_rows); null for other templates */
+  services: WinrmService[] | null;
+  counts: Record<
+    string,
+    { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }
+  >;
+};
+/** The `winrm` part of the bind apply body (omitted / null / {} = no acceptance). */
+export type WinrmBindBody = { accept_risk_digest?: string };
+
+export const qkServers = {
+  all: ['infra', 'servers'] as const,
+  list: (q: object) => ['infra', 'servers', 'list', q] as const,
+  host: (d: number) => ['infra', 'servers', 'host', d] as const,
+};
+const sv = (d: number) => `/infra/servers/${d}`;
+export const serversApi = {
+  list: (q: {
+    q?: string;
+    cursor?: string;
+    limit?: number;
+    state?: 'blocked' | 'excess' | 'unknown';
+  }) => api.get<{ items: WinrmHost[]; next_cursor: string | null }>('/infra/servers', q),
+  host: (d: number) => api.get<WinrmHost>(sv(d)),
+  checkPrivileges: (d: number) => api.post<WinrmHost>(`${sv(d)}/privileges/check`),
+  acceptRisk: (d: number, digest: string) =>
+    api.post<WinrmHost>(`${sv(d)}/privileges/accept`, { digest, confirm: 'accept_risk' }),
+  withdrawRisk: (d: number) => api.del<WinrmHost>(`${sv(d)}/privileges/accept`),
+  acceptBulk: (items: { device_id: number; digest: string }[]) =>
+    api.post<{
+      accepted: number[];
+      refused: { device_id: number; reason: 'privileges_changed' | 'not_excess' | 'not_found' }[];
+    }>('/infra/servers/privileges/accept-bulk', { items, confirm: 'accept_risk' }),
+};
