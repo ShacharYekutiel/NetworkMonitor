@@ -1662,7 +1662,8 @@
         "basicNeedsHttps": "כניסת Basic וכניסה באישור עובדות רק ב-HTTPS.",
         "pinRequired": "כשבדיקת האישור כבויה, נדרש אישור נעוץ.",
         "pinFormat": "טביעת אצבע SHA-256: ‏64 תווים הקסדצימליים.",
-        "caFormat": "הדביקו אישור PEM."
+        "caFormat": "הדביקו אישור PEM.",
+        "serviceIdentityUnavailable": "זהות השירות אינה זמינה בשרת NetworkMonitor זה: יש לבחור שיטת כניסה אחרת."
       }
     },
     "auth": {
@@ -1712,6 +1713,20 @@
       "tls": "החיבור המאובטח נכשל: אישור השרת לא התקבל.",
       "unreachable": "השרת לא ענה בכתובת ובפורט האלה.",
       "timeout": "השרת לא ענה בזמן."
+    },
+    "si": {
+      "authOff": "{{name}} — לא זמין כאן",
+      "unavailable": "זהות השירות אינה זמינה: {{reason}}",
+      "switch": "יש לבחור שיטת כניסה אחרת כדי לשמור את פרטי הגישה.",
+      "identity": "נכנס בשם",
+      "reason": {
+        "not_windows": "NetworkMonitor אינו מותקן כאן על Windows; שיטת כניסה זו דורשת התקנה ישירה על Windows.",
+        "container": "NetworkMonitor פועל כאן בתוך קונטיינר; שיטת כניסה זו דורשת התקנה ישירה על Windows.",
+        "sspi_missing": "לא ניתן היה לטעון את רכיב הכניסה של Windows ‏(SSPI) בשרת NetworkMonitor זה.",
+        "builtin_account": "שירות NetworkMonitor פועל בחשבון מובנה (LocalSystem,‏ NetworkService או LocalService). יש להפעיל אותו בחשבון שירות של הדומיין (gMSA) ולהפעיל אותו מחדש.",
+        "not_domain_account": "שירות NetworkMonitor פועל בחשבון מקומי. יש להפעיל אותו בחשבון שירות של הדומיין (gMSA) ולהפעיל אותו מחדש.",
+        "unknown": "שרת NetworkMonitor זה אינו מציע אותה."
+      }
     }
   }
 }

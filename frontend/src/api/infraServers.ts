@@ -120,6 +120,33 @@ export type WinrmTestFailure = {
   message_l10n?: L10n | null;
 };
 
+/**
+ * The `service_identity` capability (api.md § [infra-S3] `GET /api/infra/kinds` `capabilities`,
+ * 7bfa1ce): evaluated once at the server's start-up; `identity` is the service account's name
+ * (`DOMAIN\\name$`, not a secret) for admins, null for viewers.
+ */
+export const WINRM_SI_REASONS = [
+  'not_windows',
+  'container',
+  'sspi_missing',
+  'builtin_account',
+  'not_domain_account',
+] as const;
+export type WinrmServiceIdentity = {
+  available: boolean;
+  reason: (typeof WINRM_SI_REASONS)[number] | string | null;
+  identity: string | null;
+};
+export type InfraKindsAnswer = {
+  items: unknown[];
+  /** always present on a server with 7bfa1ce; `winrm_service_identity` while `infra_servers` is ON */
+  capabilities?: { winrm_service_identity?: WinrmServiceIdentity };
+};
+export const qkInfraKinds = ['infra', 'kinds'] as const;
+export const infraKindsApi = {
+  kinds: () => api.get<InfraKindsAnswer>('/infra/kinds'),
+};
+
 export const winrmCredApi = {
   /** a saved profile (unsaved edits merged over it, nothing stored) */
   testProfile: (

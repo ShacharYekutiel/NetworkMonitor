@@ -17,7 +17,7 @@ import { ProfileForm } from '../../profiles/ProfileForm';
 import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { stubViewport } from '../../../test/dash';
 import type { NodeCredentialState } from '../../../api/infra';
-import { WINRM_REASONS, type WinrmCredentials } from '../../../api/infraServers';
+import { WINRM_REASONS, WINRM_SI_REASONS, type WinrmCredentials } from '../../../api/infraServers';
 import type { PrivilegeReport } from '../../../api/infraVsphere';
 import type { Device } from '../../../api/types';
 import { WinrmFields } from './WinrmFields';
@@ -30,6 +30,7 @@ import {
   winrmFormToInput,
   winrmProtectionsOf,
   type WinrmForm,
+  type WinrmProtections,
 } from './winrmForm';
 
 const PIN = 'ef'.repeat(32);
@@ -312,7 +313,7 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
   }: {
     init?: Partial<WinrmForm>;
     existing?: WinrmCredentials | null;
-    p?: typeof SAFE;
+    p?: WinrmProtections;
   }) {
     const [v, setV] = useStateLike({ ...winrmFormFrom(existing), ...init });
     return <WinrmFields value={v} onChange={setV} existing={existing} protections={p} />;
@@ -402,17 +403,84 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
     expect(await screen.findByTestId('winrm-err-keytabSize')).toBeInTheDocument();
   });
 
-  it('service identity is offered only for a credential that already uses it', () => {
-    const { unmount } = show(<Fields />);
-    expect(
-      within(screen.getByTestId('winrm-auth')).queryByRole('option', { name: /Service identity/ }),
-    ).toBeNull();
-    unmount();
-    show(<Fields existing={{ ...stored, auth: 'service_identity' }} />);
-    expect(
-      within(screen.getByTestId('winrm-auth')).getByRole('option', { name: /Service identity/ }),
-    ).toBeInTheDocument();
+  const siOption = () =>
+    within(screen.getByTestId('winrm-auth')).getByRole('option', {
+      name: /Service identity/,
+    }) as HTMLOptionElement;
+  const SI_OFF = (reason: string | null) => ({
+    ...SAFE,
+    serviceIdentity: { available: false, reason, identity: null },
+  });
+  const SI_ON = {
+    ...SAFE,
+    serviceIdentity: { available: true, reason: null, identity: 'EXAMPLE\\netmon-gmsa$' },
+  };
+
+  it('service identity is always listed: disabled with the reason when the server says it is not available', () => {
+    show(<Fields p={SI_OFF('container')} />);
+    expect(siOption().disabled).toBe(true);
+    expect(siOption().textContent).toBe('Service identity (Windows install) — not available here');
+    expect(screen.getByTestId('winrm-si-reason')).toHaveTextContent(
+      'Service identity is not available: NetworkMonitor runs in a container here',
+    );
+  });
+
+  it('not read yet / older server: listed, disabled, the generic text; nothing blocked', () => {
+    show(<Fields />);
+    expect(siOption().disabled).toBe(true);
+    expect(screen.getByTestId('winrm-si-reason')).toHaveTextContent(
+      'not offered by this NetworkMonitor server',
+    );
+    expect(winrmFormErrors(winrmFormFrom(null), null, SAFE)).not.toContain(
+      'serviceIdentityUnavailable',
+    );
+  });
+
+  it('available: selectable, nothing to enter, admins see the identity it signs in as', () => {
+    show(<Fields p={SI_ON} />);
+    expect(siOption().disabled).toBe(false);
+    expect(screen.queryByTestId('winrm-si-reason')).toBeNull();
+    fireEvent.change(screen.getByTestId('winrm-auth'), { target: { value: 'service_identity' } });
     expect(screen.getByTestId('winrm-service-identity')).toBeInTheDocument();
+    expect(screen.getByTestId('winrm-si-identity')).toHaveTextContent(
+      'Signs in as EXAMPLE\\netmon-gmsa$',
+    );
+    expect(screen.queryByTestId('winrm-username')).toBeNull();
+    expect(
+      winrmFormErrors({ ...winrmFormFrom(null), auth: 'service_identity' }, null, SI_ON),
+    ).toEqual([]);
+  });
+
+  it('a credential that already uses it stays editable when not available: save blocked, switch allowed', () => {
+    const existing = { ...stored, auth: 'service_identity' as const };
+    show(<Fields existing={existing} p={SI_OFF('not_windows')} />);
+    expect(siOption().disabled).toBe(false);
+    expect(screen.getByTestId('winrm-err-serviceIdentityUnavailable')).toHaveTextContent(
+      'NetworkMonitor is not installed on Windows here',
+    );
+    expect(winrmFormErrors(winrmFormFrom(existing), existing, SI_OFF('not_windows'))).toContain(
+      'serviceIdentityUnavailable',
+    );
+    fireEvent.change(screen.getByTestId('winrm-auth'), { target: { value: 'kerberos' } });
+    expect(screen.getByTestId('winrm-fields')).toHaveAttribute('data-auth', 'kerberos');
+    expect(screen.queryByTestId('winrm-err-serviceIdentityUnavailable')).toBeNull();
+    // still listed and still selectable (the stored credential uses it)
+    expect(siOption().disabled).toBe(false);
+  });
+
+  it('every reason has its own text in en and he', async () => {
+    for (const lang of ['en', 'he'] as const) {
+      await i18n.changeLanguage(lang);
+      const texts = new Set<string>();
+      for (const r of [...WINRM_SI_REASONS, null]) {
+        const { unmount } = show(<Fields p={SI_OFF(r)} />);
+        const t = screen.getByTestId('winrm-si-reason').textContent ?? '';
+        expect(t).not.toMatch(/s3\.si\./);
+        texts.add(t);
+        unmount();
+      }
+      expect(texts.size).toBe(WINRM_SI_REASONS.length + 1);
+    }
   });
 
   it('Hebrew at phone width: the fields in Hebrew, user name LTR', async () => {
@@ -696,13 +764,49 @@ describe('[infra-S3] S3-F1 winrm connection test', () => {
 
 describe('[infra-S3] S3-F1 profile kind and node section', () => {
   it('the kind is offered only while infra_servers is ON', async () => {
-    mockFetch(routes({ features: { infra_storage: true } }));
+    const calls = mockFetch(routes({ features: { infra_storage: true } }));
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
     await waitFor(() =>
       expect(within(kinds).getByRole('radio', { name: 'Storage API' })).toBeInTheDocument(),
     );
     expect(within(kinds).queryByRole('radio', { name: 'WinRM' })).toBeNull();
+    expect(calls.some((c) => c.url.startsWith('/api/infra/kinds'))).toBe(false);
+  });
+
+  it('the profile form reads the capability from GET /api/infra/kinds (ON only)', async () => {
+    const calls = mockFetch(
+      routes({}, (_m, url) =>
+        url === '/api/infra/kinds'
+          ? {
+              status: 200,
+              body: {
+                items: [],
+                capabilities: {
+                  winrm_service_identity: {
+                    available: true,
+                    reason: null,
+                    identity: 'EXAMPLE\\netmon-gmsa$',
+                  },
+                },
+              },
+            }
+          : undefined,
+      ),
+    );
+    wrap(<ProfileForm open onClose={() => undefined} />);
+    const kinds = await screen.findByTestId('profile-kind');
+    fireEvent.click(await within(kinds).findByRole('radio', { name: 'WinRM' }));
+    await waitFor(() =>
+      expect(
+        (
+          within(screen.getByTestId('winrm-auth')).getByRole('option', {
+            name: /Service identity/,
+          }) as HTMLOptionElement
+        ).disabled,
+      ).toBe(false),
+    );
+    expect(calls.filter((c) => c.url === '/api/infra/kinds')).toHaveLength(1);
   });
 
   it('ON: a new winrm profile (Kerberos with a password); the request', async () => {

@@ -11,6 +11,7 @@ import {
   type WinrmCredentials,
   type WinrmCredentialsInput,
   type WinrmTestFailure,
+  type WinrmServiceIdentity,
   type WinrmTransport,
 } from '../../../api/infraServers';
 import { normalisePin, parsePort, PIN_RE } from './httpApiForm';
@@ -43,8 +44,16 @@ export type WinrmForm = {
   pinned_sha256: string;
 };
 
-/** The two protections the form follows (data-model § [infra-S3] Settings keys). */
-export type WinrmProtections = { httpsOnly: boolean; ntlmAllowed: boolean };
+/**
+ * The two protections the form follows (data-model § [infra-S3] Settings keys), and the server's
+ * `service_identity` capability (`GET /api/infra/kinds`, 7bfa1ce; absent = not read yet or an older
+ * server: the option is offered disabled without a reason and nothing is blocked here).
+ */
+export type WinrmProtections = {
+  httpsOnly: boolean;
+  ntlmAllowed: boolean;
+  serviceIdentity?: WinrmServiceIdentity | null;
+};
 /** Absent keys (an older server) read as their protective defaults. */
 export function winrmProtectionsOf(settings: object | undefined): WinrmProtections {
   const s = (settings ?? {}) as Record<string, unknown>;
@@ -99,7 +108,8 @@ export type WinrmFormError =
   | 'basicNeedsHttps'
   | 'pinRequired'
   | 'pinFormat'
-  | 'caFormat';
+  | 'caFormat'
+  | 'serviceIdentityUnavailable';
 
 /** Which secrets the auth uses (the others are kept but not required). */
 const USES_USERNAME: WinrmAuth[] = ['kerberos', 'ntlm', 'basic'];
@@ -128,6 +138,9 @@ export function winrmFormErrors(
   if (kdc.length > WINRM_KDC_MAX || kdc.some((h) => /\s/.test(h) || h.length > 255)) e.push('kdc');
   if (parsePort(f.port) === 'invalid') e.push('port');
   if (f.auth === 'ntlm' && !p.ntlmAllowed) e.push('ntlmNotAllowed');
+  // the server would answer 422 not_available_here; the stored choice stays switchable
+  if (f.auth === 'service_identity' && p.serviceIdentity?.available === false)
+    e.push('serviceIdentityUnavailable');
   if (f.transport === 'http') {
     if (p.httpsOnly) e.push('httpNotAllowed');
     if (f.auth === 'basic' || f.auth === 'certificate') e.push('basicNeedsHttps');
@@ -195,4 +208,20 @@ export function winrmFailureOf(err: unknown): WinrmTestFailure | null {
   if (!isApiError(err) || err.code !== 'winrm_error') return null;
   const d = (err.details as unknown[] | null | undefined)?.[0];
   return d && typeof d === 'object' ? (d as WinrmTestFailure) : null;
+}
+
+/**
+ * Whether the `service_identity` option can be chosen: the server says it is available, or the
+ * credential (stored or being edited) already uses it, so it can still be switched to another method.
+ */
+export function serviceIdentitySelectable(
+  p: WinrmProtections,
+  current: WinrmAuth,
+  existing: WinrmCredentials | null | undefined,
+): boolean {
+  return (
+    p.serviceIdentity?.available === true ||
+    current === 'service_identity' ||
+    existing?.auth === 'service_identity'
+  );
 }

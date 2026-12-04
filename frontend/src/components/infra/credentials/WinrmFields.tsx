@@ -2,19 +2,27 @@
 // architecture § IT.8.3): the sign-in method with its own fields — Kerberos (password or keytab,
 // realm, KDCs, SPN host), NTLM / Basic (user name and password), certificate (client certificate
 // and key) — the transport and the certificate checks. Secrets are write-only. NTLM and HTTP follow
-// their protections (shown, never silently dropped); `service_identity` is offered only for a
-// credential that already uses it (the contract gives no "available here" signal; see S3-F1 notes).
+// their protections (shown, never silently dropped); `service_identity` is always listed and can be
+// chosen only when the server's capability says it is available (`GET /api/infra/kinds`
+// `capabilities.winrm_service_identity`, 7bfa1ce) — else disabled with the reason; a credential that
+// already uses it stays editable so it can be switched to another method.
 import { useId, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../../../api/endpoints';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
+  infraKindsApi,
+  qkInfraKinds,
+  WINRM_AUTHS,
   WINRM_KDC_MAX,
   WINRM_PORT,
+  WINRM_SI_REASONS,
   type WinrmAuth,
   type WinrmCredentials,
+  type WinrmServiceIdentity,
 } from '../../../api/infraServers';
+import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { Checkbox, cx, Input, Notice, Select, Textarea } from '../../ui';
 import { ModeRadios } from '../../CredentialModePicker';
@@ -22,6 +30,7 @@ import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
 import { Secret, TlsFields } from './HttpApiFields';
 import {
   keytabBase64,
+  serviceIdentitySelectable,
   winrmFormErrors,
   winrmProtectionsOf,
   type WinrmForm,
@@ -42,14 +51,32 @@ export function useWinrmProtections(enabled: boolean): WinrmProtections {
     enabled,
     staleTime: 30_000,
   });
-  return winrmProtectionsOf(q.data);
+  // the capability is asked only while `infra_servers` is ON (OFF: no request)
+  const srv = useInfraFeature('infra_servers').on;
+  const kinds = useQuery({
+    queryKey: qkInfraKinds,
+    queryFn: infraKindsApi.kinds,
+    enabled: enabled && srv,
+    staleTime: 60_000,
+  });
+  const si = kinds.data?.capabilities?.winrm_service_identity ?? null;
+  return { ...winrmProtectionsOf(q.data), serviceIdentity: si };
 }
 
-/** Which auths the selector offers: `service_identity` only when the credential already uses it. */
-export function winrmAuthOptions(existing: WinrmCredentials | null | undefined): WinrmAuth[] {
-  const out: WinrmAuth[] = ['kerberos', 'ntlm', 'basic', 'certificate'];
-  if (existing?.auth === 'service_identity') out.push('service_identity');
-  return out;
+/** Every sign-in method is listed; `service_identity` may be disabled (serviceIdentitySelectable). */
+export function winrmAuthOptions(): WinrmAuth[] {
+  return [...WINRM_AUTHS];
+}
+
+/** Why `service_identity` cannot be used here, in the viewer's language (one text per reason). */
+export function serviceIdentityReasonText(
+  ti: ReturnType<typeof useInfraT>,
+  si: WinrmServiceIdentity | null | undefined,
+): string {
+  const r = si?.reason;
+  return r && (WINRM_SI_REASONS as readonly string[]).includes(r)
+    ? ti(`s3.si.reason.${r}`)
+    : ti('s3.si.reason.unknown');
 }
 
 function Err({ id, code }: { id: string; code: WinrmFormError }) {
@@ -232,6 +259,10 @@ export function WinrmFields({
   const a = value.auth;
   const usesUser = a === 'kerberos' || a === 'ntlm' || a === 'basic';
   const pinErr = has('pinRequired') ? 'pinRequired' : has('pinFormat') ? 'pinFormat' : null;
+  const si = protections.serviceIdentity;
+  const siAvailable = si?.available === true;
+  const siSelectable = serviceIdentitySelectable(protections, a, existing);
+  const siReason = serviceIdentityReasonText(ti, si);
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="winrm-fields" data-auth={a}>
       <p className="m-0 text-xs text-ink-muted sm:col-span-2">{ti('s3.cred.intro')}</p>
@@ -246,17 +277,29 @@ export function WinrmFields({
           onChange={(e) => set('auth', e.target.value as WinrmAuth)}
           data-testid="winrm-auth"
         >
-          {winrmAuthOptions(existing).map((x) => (
-            <option key={x} value={x}>
+          {winrmAuthOptions().map((x) => (
+            <option
+              key={x}
+              value={x}
+              disabled={x === 'service_identity' && !siSelectable}
+              data-testid={`winrm-auth-${x}`}
+            >
               {x === 'ntlm' && !protections.ntlmAllowed
                 ? ti('s3.cred.authOff', { name: ti(`s3.auth.${x}`) })
-                : ti(`s3.auth.${x}`)}
+                : x === 'service_identity' && !siAvailable
+                  ? ti('s3.si.authOff', { name: ti(`s3.auth.${x}`) })
+                  : ti(`s3.auth.${x}`)}
             </option>
           ))}
         </Select>
         <span className="mt-1.5 block text-xs text-ink-subtle" data-testid="winrm-auth-hint">
           {ti(`s3.authHint.${a}`)}
         </span>
+        {!siAvailable && a !== 'service_identity' && (
+          <span className="mt-1 block text-xs text-ink-subtle" data-testid="winrm-si-reason">
+            {ti('s3.si.unavailable', { reason: siReason })}
+          </span>
+        )}
       </label>
       {has('ntlmNotAllowed') && (
         <Notice tone="warning" className="text-[13px] sm:col-span-2">
@@ -400,7 +443,22 @@ export function WinrmFields({
           data-testid="winrm-service-identity"
         >
           {ti('s3.cred.serviceIdentity')}
+          {siAvailable && si?.identity && (
+            <>
+              {' '}
+              <span data-testid="winrm-si-identity">
+                {ti('s3.si.identity')} <bdi dir="ltr">{si.identity}</bdi>
+              </span>
+            </>
+          )}
         </p>
+      )}
+      {a === 'service_identity' && has('serviceIdentityUnavailable') && (
+        <Notice tone="warning" className="text-[13px] sm:col-span-2">
+          <span data-testid="winrm-err-serviceIdentityUnavailable">
+            {ti('s3.si.unavailable', { reason: siReason })} {ti('s3.si.switch')}
+          </span>
+        </Notice>
       )}
 
       <div className="grid gap-1.5 sm:col-span-2">

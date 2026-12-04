@@ -1625,7 +1625,8 @@
         "basicNeedsHttps": "Basic and certificate sign-in work only over HTTPS.",
         "pinRequired": "With the certificate check off, a pinned certificate is required.",
         "pinFormat": "A SHA-256 fingerprint: 64 hexadecimal characters.",
-        "caFormat": "Paste a PEM certificate."
+        "caFormat": "Paste a PEM certificate.",
+        "serviceIdentityUnavailable": "Service identity is not available on this NetworkMonitor server: choose another sign-in method."
       }
     },
     "auth": {
@@ -1675,6 +1676,20 @@
       "tls": "The secure connection failed: the server certificate was not accepted.",
       "unreachable": "The server did not answer on this address and port.",
       "timeout": "The server did not answer in time."
+    },
+    "si": {
+      "authOff": "{{name}} — not available here",
+      "unavailable": "Service identity is not available: {{reason}}",
+      "switch": "Choose another sign-in method to save this credential.",
+      "identity": "Signs in as",
+      "reason": {
+        "not_windows": "NetworkMonitor is not installed on Windows here; this sign-in needs the native Windows install.",
+        "container": "NetworkMonitor runs in a container here; this sign-in needs the native Windows install.",
+        "sspi_missing": "Windows sign-in support (SSPI) could not be loaded on this NetworkMonitor server.",
+        "builtin_account": "The NetworkMonitor service runs as a built-in account (LocalSystem, NetworkService or LocalService). Run it under a domain service account (gMSA), then restart it.",
+        "not_domain_account": "The NetworkMonitor service runs under a local account. Run it under a domain service account (gMSA), then restart it.",
+        "unknown": "not offered by this NetworkMonitor server."
+      }
     }
   }
 }
