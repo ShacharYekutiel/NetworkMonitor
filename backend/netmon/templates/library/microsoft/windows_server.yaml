@@ -185,7 +185,7 @@ sensors:
       - key: uptime
         name: {en: "Since last boot", he: "מאז האתחול האחרון"}
         unit: s
-        compute: {op: age_s, field: LastBootUpTime, format: wmi_datetime}
+        compute: {op: age_s, field: LastBootUpTime, format: iso}  # WS-Man answers xs:dateTime
         primary: true
       - key: processes
         name: {en: "Processes", he: "תהליכים"}

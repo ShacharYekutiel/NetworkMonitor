@@ -331,10 +331,6 @@ async def test_every_query_against_the_simulator(sim_factory: Any, version: str)
                 params.update(services=["W32Time"], processes=["lsass.exe"])
             for rq in _resolved(t, params):
                 res = await kinds.get(rq.kind).execute(s, rq, ExecCtx())  # type: ignore[union-attr]
-                if rq.query_id == "memory_perf" and res.status != "ok":
-                    # QA fixture gap (lead, 2026-12-04): the simulator's PerfOS_Memory has no Name
-                    assert "Invalid query" in (res.message or ""), res.message
-                    continue
                 assert res.status == "ok", (tid, rq.query_id, res.message)
                 if tid == "windows_server" and rq.query_id == "os":
                     row = res.rows[0]

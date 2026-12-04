@@ -769,6 +769,9 @@ def test_cim_datetimes() -> None:
     assert event_log.iso_of_cim("20261204095500.250000+120") == "2026-12-04T07:55:00.250000Z"
     assert event_log.iso_of_cim("20261204095500.000000-060") == "2026-12-04T10:55:00Z"
     assert event_log.iso_of_cim("yesterday") is None
+    # WS-Man's CIM binding: xs:dateTime
+    assert event_log.iso_of_cim("2026-12-04T09:55:00.25+02:00") == "2026-12-04T07:55:00.250000Z"
+    assert event_log.iso_of_cim("2026-12-04T09:55:00Z") == "2026-12-04T09:55:00Z"
 
 
 async def test_event_log_first_run_reads_the_lookback() -> None:

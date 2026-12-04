@@ -70,10 +70,19 @@ def cim_datetime(dt: datetime) -> str:
 
 
 def iso_of_cim(v: Any) -> str | None:
-    """A CIM DATETIME (offset in minutes) → ISO 8601 UTC; None when it is not one."""
-    m = _CIM.match(str(v or ""))
+    """TimeWritten → ISO 8601 UTC. WinRM's WS-Man CIM binding answers datetimes as
+    `<cim:Datetime>` xs:dateTime (ISO 8601, with `Z` or an offset); the DMTF form
+    (`yyyymmddHHMMSS.ffffff+UUU`, offset in minutes) is read too. None otherwise."""
+    text = str(v or "").strip()
+    m = _CIM.match(text)
     if m is None:
-        return None
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
     y, mo, d, h, mi, s, frac, sign, off = m.groups()
     dt = datetime(int(y), int(mo), int(d), int(h), int(mi), int(s), tzinfo=UTC)
     offset = timedelta(minutes=int(off)) * (1 if sign == "+" else -1)
