@@ -117,6 +117,7 @@ export type PrivilegeReport = {
     | 'ontap_role'
     | 'check_access'
     | 'sql_permissions'
+    | 'exchange_rbac'
     | 'none'
     | null;
   excess: { privilege: string; entities: string[]; more: number }[];

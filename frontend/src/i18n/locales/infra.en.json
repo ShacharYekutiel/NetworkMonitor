@@ -527,7 +527,8 @@
       "infra_virtualization": "Virtualization",
       "infra_storage": "Storage",
       "infra_hardware": "Server hardware",
-      "infra_applications": "Applications"
+      "infra_applications": "Applications",
+      "infra_mgmt_cmdlets": "Exchange management cmdlets"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
@@ -536,7 +537,8 @@
       "infra_virtualization": "Collect from vSphere, Hyper-V and clusters: inventory and VM list. Off: collection stops, the inventory is kept.",
       "infra_storage": "Collect from storage systems over their management APIs: capacity and health. Off: collection stops, data is kept.",
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
-      "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected."
+      "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
+      "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues."
     }
   },
   "teams": {
@@ -2381,6 +2383,101 @@
       "byList": "capped by the list's limit of {{max}}",
       "raise": "Raise:",
       "follows": "The list’s limit follows the setting"
+    }
+  },
+  "s6": {
+    "upnHint": "A UPN: user@example.test.",
+    "ldap": {
+      "title": "Directory credentials (LDAP, Exchange)",
+      "kindName": "LDAP",
+      "intro": "Used to read the Exchange organisation from Active Directory (read-only LDAP searches over LDAPS or StartTLS). Set it on the organisation device or its group.",
+      "source": "Connection",
+      "sourceLogin": "Use the AD login settings",
+      "sourceOwn": "Own settings",
+      "sourceLoginHint": "The servers, TLS and bind account of Settings › Authentication (AD login). Nothing else to enter.",
+      "sourceOwnHint": "Domain controllers (or a domain found through DNS) and a read account for this organisation.",
+      "hosts": "Domain controllers",
+      "hostsHint": "Up to {{max}}, one per line. Or leave empty and enter a domain.",
+      "domain": "Domain",
+      "domainHint": "Domain controllers are found through DNS (_ldap._tcp.dc._msdcs.<domain>). Use either domain controllers or a domain.",
+      "security": "Security",
+      "ldaps": "LDAPS (port {{port}})",
+      "starttls": "StartTLS (port {{port}})",
+      "plainRefused": "Plain LDAP (without TLS) is not offered: the password would travel unencrypted.",
+      "username": "Bind account (UPN)",
+      "org": "Exchange organisation:",
+      "orgDevice": "Organisation device",
+      "testTitle": "Test directory connection: {{name}}",
+      "testTitleUnsaved": "Test directory connection",
+      "testHint": "Binds once, reads the Exchange organisation with a read-only search, then disconnects. Nothing is stored or changed.",
+      "err": {
+        "target": "Enter domain controllers or a domain.",
+        "both": "Enter domain controllers or a domain, not both.",
+        "hosts": "At most 4 host names or addresses, one per line.",
+        "domain": "A DNS domain name, e.g. example.test.",
+        "username": "A UPN: user@example.test.",
+        "password": "Enter the password.",
+        "port": "A port from 1 to 65535."
+      },
+      "reason": {
+        "plain_ldap_refused": "Plain LDAP is refused: use LDAPS or StartTLS.",
+        "login_settings_not_configured": "The AD login settings are not set up, or do not use LDAPS / StartTLS. Set them up in Settings › Authentication, or use own settings.",
+        "tls": "The secure connection failed: the domain controller's certificate was not accepted.",
+        "bind_failed": "The bind failed: wrong account or password, or the account is locked.",
+        "no_exchange_org": "No Exchange organisation was found in this directory.",
+        "srv_not_found": "No domain controller was found in DNS for this domain.",
+        "refused": "The domain controller refused the connection.",
+        "unreachable": "The domain controller did not answer on this address and port.",
+        "timeout": "The domain controller did not answer in time."
+      }
+    },
+    "psrp": {
+      "title": "Exchange management credentials (PowerShell)",
+      "kindName": "Exchange PowerShell",
+      "intro": "A dedicated account for the Exchange management cmdlets (option B): only the approved Get-* cmdlets, through a custom Exchange role. Never the Windows server account. Kerberos only.",
+      "username": "Account (UPN)",
+      "usernameHint": "The dedicated account in the custom Exchange role, e.g. netmon-exch@example.test.",
+      "httpsOnly": "HTTP is off by the protection “Exchange cmdlets over HTTPS only”.",
+      "httpNote": "Over HTTP the cmdlet connection relies on Kerberos message encryption; the server's identity is not checked by a certificate.",
+      "pinShared": "A pinned certificate is one value for every Exchange server of the organisation (a shared SAN certificate); otherwise add the CA.",
+      "orgDevice": "Organisation device",
+      "serverDevice": "Through member server (optional)",
+      "serverDeviceHint": "Empty = the first server in the organisation's serving order.",
+      "testTitle": "Test Exchange PowerShell connection: {{name}}",
+      "testTitleUnsaved": "Test Exchange PowerShell connection",
+      "testHint": "Signs in once, opens the Exchange management session and lists the commands the account may run (compared with the approved ones), then closes it. No cmdlet is run; nothing is stored or changed.",
+      "err": {
+        "username": "A UPN: user@example.test.",
+        "secret": "Kerberos needs a password or a keytab file.",
+        "keytabSize": "The keytab file is too large (at most 64 KiB once encoded). It was not kept.",
+        "kdc": "At most 4 host names, one per line, without spaces.",
+        "port": "A port from 1 to 65535.",
+        "httpsRequired": "HTTP is not allowed: turn off “Exchange cmdlets over HTTPS only” first, or use HTTPS."
+      },
+      "reason": {
+        "https_required": "HTTP is not allowed (protection “Exchange cmdlets over HTTPS only”).",
+        "kdc_required_with_sso": "Kerberos sign-in for the NetworkMonitor web login is on, so domain controllers are not looked up in DNS: enter the KDC in this credential.",
+        "clock_skew": "The clocks of this server and the domain differ by more than 5 minutes.",
+        "ip_address_kerberos": "Kerberos needs the server's DNS name, not an IP address.",
+        "auth_failed": "Sign-in failed: wrong account or password, or the account is locked.",
+        "endpoint_not_found": "The Exchange PowerShell endpoint (/PowerShell) was not found on this server.",
+        "runspace_refused": "Exchange refused the management session for this account: check its role assignment.",
+        "tls": "The secure connection failed: the server certificate was not accepted.",
+        "refused": "The server refused the connection.",
+        "unreachable": "The server did not answer on this address and port.",
+        "timeout": "The server did not answer in time.",
+        "not_installed": "The PowerShell remoting client is not installed with this NetworkMonitor server."
+      }
+    },
+    "save": {
+      "https_required": "Not saved: HTTP is not allowed for the Exchange cmdlets (protection “Exchange cmdlets over HTTPS only”).",
+      "plain_ldap_refused": "Not saved: plain LDAP is refused; use LDAPS or StartTLS.",
+      "login_settings_not_configured": "Not saved: the AD login settings are not set up or do not use LDAPS / StartTLS (Settings › Authentication)."
+    },
+    "priv": {
+      "warnOnly": "The account can run more than the approved commands. NetworkMonitor runs only those; the warning stays until the role is narrowed.",
+      "unknownHint": "The account's commands could not be listed. Check its Exchange role assignment.",
+      "missing": "Approved commands the account cannot run (their data stays empty):"
     }
   }
 }

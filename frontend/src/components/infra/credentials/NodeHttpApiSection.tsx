@@ -2,7 +2,7 @@
 // node-credentials; the [profiles] mode table applies unchanged). Shown only to admins while an infra
 // area is ON; `save(id)` runs after the form's own save and sends a PUT only when the choice changed,
 // so with every area OFF the form behaves exactly as before.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -38,6 +38,7 @@ import { useVsphereNodeField } from './NodeVsphereSection';
 import { useStorageNodeField } from './NodeStorageSection';
 import { useWinrmNodeField } from './NodeWinrmSection';
 import { useDbNodeField } from './NodeDbSection';
+import { useLdapNodeField, usePsrpNodeField } from './NodeExchangeSections';
 
 export const HTTP_API = 'http_api';
 
@@ -81,24 +82,21 @@ export function useHttpApiNodeField(
   const sto = useStorageNodeField(type, node, open);
   const win = useWinrmNodeField(type, node, open);
   const db = useDbNodeField(type, node, open);
+  // [infra-S6] `ldap` (infra_applications) and `psrp` (also infra_mgmt_cmdlets)
+  const ldap = useLdapNodeField(type, node, open);
+  const psrp = usePsrpNodeField(type, node, open);
+  const parts = [http, vs, sto, win, db, ldap, psrp];
   return {
-    node:
-      http.node || vs.node || sto.node || win.node || db.node ? (
-        <>
-          {http.node}
-          {vs.node}
-          {sto.node}
-          {win.node}
-          {db.node}
-        </>
-      ) : null,
-    valid: http.valid && vs.valid && sto.valid && win.valid && db.valid,
+    node: parts.some((x) => x.node) ? (
+      <>
+        {parts.map((x, i) => (
+          <Fragment key={i}>{x.node}</Fragment>
+        ))}
+      </>
+    ) : null,
+    valid: parts.every((x) => x.valid),
     save: async (id) => {
-      await http.save(id);
-      await vs.save(id);
-      await sto.save(id);
-      await win.save(id);
-      await db.save(id);
+      for (const x of parts) await x.save(id);
     },
   };
 }

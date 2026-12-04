@@ -5489,7 +5489,9 @@
       "vsphere": "vSphere",
       "storage_api": "API אחסון",
       "winrm": "WinRM",
-      "db": "SQL Server"
+      "db": "SQL Server",
+      "ldap": "LDAP ‏(Exchange)",
+      "psrp": "PowerShell של Exchange"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

@@ -11,6 +11,8 @@ export const INFRA_FEATURE_NAMES = [
   'infra_storage',
   'infra_hardware',
   'infra_applications',
+  // [infra-S6] option B: the Exchange management cmdlets (each organisation also opts in on its card)
+  'infra_mgmt_cmdlets',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 

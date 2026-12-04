@@ -164,15 +164,26 @@ function SecretPem({
   );
 }
 
+/** The keytab part of a form (winrm, [infra-S6] psrp). */
+export type KeytabState = {
+  keytab: string;
+  keytabName: string;
+  keytabTooBig: boolean;
+  keytabClear: boolean;
+};
+
 /** The keytab: uploaded as a file (base64, ≤ 64 KiB), never shown; the stored principals by name. */
-function KeytabField({
+export function KeytabField<T extends KeytabState>({
   value,
   onChange,
   existing,
+  prefix = 'winrm',
 }: {
-  value: WinrmForm;
-  onChange: (f: WinrmForm) => void;
-  existing: WinrmCredentials | null | undefined;
+  value: T;
+  onChange: (f: T) => void;
+  existing: { keytab_set: boolean; keytab_principals?: string[] } | null | undefined;
+  /** test id prefix */
+  prefix?: string;
 }) {
   const { t } = useTranslation();
   const ti = useInfraT();
@@ -190,7 +201,7 @@ function KeytabField({
     if (input.current) input.current.value = '';
   };
   return (
-    <div className="grid min-w-0 gap-1.5 sm:col-span-2" data-testid="winrm-keytab">
+    <div className="grid min-w-0 gap-1.5 sm:col-span-2" data-testid={`${prefix}-keytab`}>
       <span className={label}>{ti('s3.cred.keytab')}</span>
       <input
         ref={input}
@@ -199,9 +210,9 @@ function KeytabField({
         disabled={value.keytabClear}
         onChange={(e) => void pick(e.target.files?.[0])}
         className="block w-full min-w-0 text-[13px]"
-        data-testid="winrm-keytab-file"
+        data-testid={`${prefix}-keytab-file`}
       />
-      <span className="text-xs text-ink-subtle" data-testid="winrm-keytab-state">
+      <span className="text-xs text-ink-subtle" data-testid={`${prefix}-keytab-state`}>
         {value.keytab
           ? ti('s3.cred.keytabNew', { name: value.keytabName })
           : stored && !value.keytabClear
@@ -209,7 +220,7 @@ function KeytabField({
             : ti('s3.cred.keytabHint')}
       </span>
       {stored && principals.length > 0 && !value.keytab && !value.keytabClear && (
-        <span className="text-xs text-ink-muted" data-testid="winrm-keytab-principals">
+        <span className="text-xs text-ink-muted" data-testid={`${prefix}-keytab-principals`}>
           {ti('s3.cred.keytabPrincipals')}{' '}
           <bdi dir="ltr" className="font-mono">
             {principals.join(', ')}
@@ -217,7 +228,7 @@ function KeytabField({
         </span>
       )}
       {value.keytabTooBig && (
-        <span className="text-xs text-status-down" data-testid="winrm-err-keytabSize">
+        <span className="text-xs text-status-down" data-testid={`${prefix}-err-keytabSize`}>
           {ti('s3.cred.err.keytabSize')}
         </span>
       )}

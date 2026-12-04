@@ -451,7 +451,8 @@ export type UnbindChoice = 'keep' | 'pause' | 'delete';
 
 /** Profile kinds: the [profiles] kinds plus the node-table kinds `http_api` (shown while infra is ON)
  * and [infra-S1] `vsphere` (shown while `infra_virtualization` is ON). */
-export type ProfileKind = CredentialKind | 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db';
+export type ProfileKind =
+  CredentialKind | 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' | 'ldap' | 'psrp';
 export type HttpApiAuth = 'none' | 'basic' | 'bearer';
 /** The stored form as the API returns it: secrets are always null, `*_set` says one is stored. */
 export type HttpApiCredentials = {

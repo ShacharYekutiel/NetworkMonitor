@@ -53,7 +53,7 @@ export function PrivilegeReportView({
   /** show the "Account privileges" heading */
   title?: boolean;
   /** [infra-S2] [infra-S3] [infra-S5] whose account: the vendor-specific hints follow it */
-  source?: 'vsphere' | 'storage' | 'winrm' | 'db';
+  source?: 'vsphere' | 'storage' | 'winrm' | 'db' | 'exchange';
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -66,9 +66,14 @@ export function PrivilegeReportView({
           ? `s3.priv.${k}`
           : source === 'db'
             ? `s5.priv.${k}`
-            : `s1.priv.${k}`,
+            : source === 'exchange'
+              ? `s6.priv.${k}`
+              : `s1.priv.${k}`,
     );
   const notes = privilegeNotesOf(report);
+  const missing = (((report as { notes?: unknown }).notes as unknown[] | undefined) ?? [])
+    .filter((x): x is string => typeof x === 'string' && x.startsWith('missing: '))
+    .map((x) => x.slice('missing: '.length));
   return (
     <section className="grid gap-2" data-testid="vs-priv">
       <div className="flex flex-wrap items-center gap-2">
@@ -128,6 +133,25 @@ export function PrivilegeReportView({
           <span className="text-ink-muted">{ti(`s2.priv.note.${n}.body`)}</span>
         </div>
       ))}
+      {/* [infra-S6] approved commands the account cannot run (`missing: <cmdlet>`): never blocking */}
+      {missing.length > 0 && (
+        <div
+          className="grid gap-1 rounded-lg border border-line px-3 py-2 text-[13px]"
+          data-testid="priv-missing"
+        >
+          <span className="font-medium">{ti('s6.priv.missing')}</span>
+          <span className="text-ink-muted">
+            {missing.map((m, i) => (
+              <span key={m}>
+                {i > 0 && ', '}
+                <code dir="ltr" className="font-mono text-[12.5px]">
+                  {m}
+                </code>
+              </span>
+            ))}
+          </span>
+        </div>
+      )}
     </section>
   );
 }

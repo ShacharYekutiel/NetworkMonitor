@@ -5383,7 +5383,9 @@
       "vsphere": "vSphere",
       "storage_api": "Storage API",
       "winrm": "WinRM",
-      "db": "SQL Server"
+      "db": "SQL Server",
+      "ldap": "LDAP (Exchange)",
+      "psrp": "Exchange PowerShell"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

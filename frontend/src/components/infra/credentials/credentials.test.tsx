@@ -649,8 +649,8 @@ describe('[infra-F0] F0-F3 profile kind', () => {
     );
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    // snmp, ssh, http_api and [infra-S5] db (infra_applications is ON)
-    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(4));
+    // snmp, ssh, http_api, [infra-S5] db and [infra-S6] ldap (infra_applications is ON)
+    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(5));
     fireEvent.click(within(kinds).getByRole('radio', { name: 'HTTPS API' }));
     fireEvent.change(screen.getByRole('textbox', { name: /Name/ }), {
       target: { value: 'Appliance API' },

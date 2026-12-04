@@ -51,6 +51,26 @@ import {
   dbStoredSecretsUnused,
   type DbForm,
 } from './dbForm';
+import type {
+  LdapCredentials,
+  LdapCredentialsInput,
+  PsrpCredentials,
+  PsrpCredentialsInput,
+} from '../../../api/infraExchange';
+import { LdapFields, PsrpFields, usePsrpHttpsOnly } from './ExchangeFields';
+import { ExchangeTestDialog } from './ExchangeTestDialog';
+import {
+  ldapFormErrors,
+  ldapFormFrom,
+  ldapFormToInput,
+  ldapStoredSecretsUnused,
+  psrpFormErrors,
+  psrpFormFrom,
+  psrpFormToInput,
+  psrpStoredSecretsUnused,
+  type LdapForm,
+  type PsrpForm,
+} from './ldapForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -147,16 +167,44 @@ export type DbProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   credentials: DbCredentials;
 };
 
+/** [infra-S6] Admin-only lists of the `ldap` / `psrp` profiles. */
+export function useLdapProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'ldap' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<ExProfile>>('/connection-profiles', { kind: 'ldap', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+export function usePsrpProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'psrp' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<ExProfile>>('/connection-profiles', { kind: 'psrp', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+export type ExProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'ldap' | 'psrp';
+  credentials: LdapCredentials | PsrpCredentials;
+};
+
 /** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
 export function isInfraProfileKind(
   kind: string,
-): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' {
+): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' | 'ldap' | 'psrp' {
   return (
     kind === 'http_api' ||
     kind === 'vsphere' ||
     kind === 'storage_api' ||
     kind === 'winrm' ||
-    kind === 'db'
+    kind === 'db' ||
+    kind === 'ldap' ||
+    kind === 'psrp'
   );
 }
 export function isInfraProfile(p: { kind: string } | null | undefined): boolean {
@@ -174,12 +222,16 @@ export function useProfileKinds(): ProfileKind[] {
   const sto = useInfraFeature('infra_storage').on;
   const srv = useInfraFeature('infra_servers').on;
   const app = useInfraFeature('infra_applications').on;
+  const cmdlets = useInfraFeature('infra_mgmt_cmdlets').on;
   const out: ProfileKind[] = [...CREDENTIAL_KINDS];
   if (on) out.push('http_api');
   if (vs) out.push('vsphere');
   if (sto) out.push('storage_api');
   if (srv) out.push('winrm');
   if (app) out.push('db');
+  // [infra-S6] `ldap` with infra_applications; `psrp` (option B) also needs infra_mgmt_cmdlets
+  if (app) out.push('ldap');
+  if (app && cmdlets) out.push('psrp');
   return out;
 }
 
@@ -463,6 +515,104 @@ export function useDbProfileForm(
   };
 }
 
+/** [infra-S6] The `ldap` / `psrp` part of the profile form (same shape as `useDbProfileForm`). */
+function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string }, C>(
+  kind: 'ldap' | 'psrp',
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+  spec: {
+    from: (c: C | null) => F;
+    errors: (f: F, c: C | null) => string[];
+    toInput: (f: F) => unknown;
+    unused: (f: F, c: C | null) => boolean;
+    fields: (f: F, onChange: (f: F) => void, c: C | null, kdcRequired: boolean) => ReactNode;
+  },
+) {
+  const stored = profile?.kind === kind ? (profile.credentials as C) : null;
+  const [form, setForm] = useState<F>(spec.from(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [kdcRequired, setKdcRequired] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm(spec.from(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = spec.errors(form, stored);
+  const input = () => spec.toInput(form);
+  const fields = spec.fields(
+    form,
+    (f) => {
+      setForm(f);
+      setTouched(true);
+    },
+    stored,
+    kdcRequired,
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <ExchangeTestDialog
+        kind={kind}
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? (input() as never) : undefined}
+        storedSecretsUnused={!!stored && touched && spec.unused(form, stored)}
+        verifyTls={form.verify_tls}
+        onPin={(sha) => {
+          setForm((f) => ({ ...f, pinned_sha256: sha }));
+          setTouched(true);
+        }}
+        onReason={(r) => r === 'kdc_required_with_sso' && setKdcRequired(true)}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
+export function useLdapProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  return useExProfileForm<LdapForm, LdapCredentials>('ldap', profile, open, {
+    from: ldapFormFrom,
+    errors: ldapFormErrors,
+    toInput: (f): LdapCredentialsInput => ldapFormToInput(f),
+    unused: ldapStoredSecretsUnused,
+    fields: (f, onChange, c) => <LdapFields value={f} onChange={onChange} existing={c} />,
+  });
+}
+
+export function usePsrpProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const httpsOnly = usePsrpHttpsOnly(open);
+  return useExProfileForm<PsrpForm, PsrpCredentials>('psrp', profile, open, {
+    from: psrpFormFrom,
+    errors: (f, c) => psrpFormErrors(f, c, httpsOnly),
+    toInput: (f): PsrpCredentialsInput => psrpFormToInput(f),
+    unused: psrpStoredSecretsUnused,
+    fields: (f, onChange, c, kdcRequired) => (
+      <PsrpFields
+        value={f}
+        onChange={onChange}
+        existing={c}
+        httpsOnly={httpsOnly}
+        kdcRequired={kdcRequired}
+      />
+    ),
+  });
+}
+
 /**
  * The profile form part of a node-table kind: `http_api`, [infra-S1] `vsphere`, [infra-S2]
  * `storage_api` or [infra-S3] `winrm` (every hook runs, the kind picks one), with the legend of its
@@ -479,6 +629,8 @@ export function useInfraProfileForm(
   const sto = useStorageProfileForm(profile, open);
   const win = useWinrmProfileForm(profile, open && kind === 'winrm');
   const db = useDbProfileForm(profile, open && kind === 'db');
+  const ldap = useLdapProfileForm(profile, open && kind === 'ldap');
+  const psrp = usePsrpProfileForm(profile, open && kind === 'psrp');
   const part =
     kind === 'vsphere'
       ? vs
@@ -488,7 +640,11 @@ export function useInfraProfileForm(
           ? win
           : kind === 'db'
             ? db
-            : http;
+            : kind === 'ldap'
+              ? ldap
+              : kind === 'psrp'
+                ? psrp
+                : http;
   return {
     ...part,
     input: part.input as () => unknown,
@@ -501,7 +657,9 @@ export function useInfraProfileForm(
             ? 's3.cred.title'
             : kind === 'db'
               ? 's5.cred.title'
-              : 'f0.cred.title',
+              : kind === 'ldap' || kind === 'psrp'
+                ? `s6.${kind}.title`
+                : 'f0.cred.title',
     ),
   };
 }
@@ -520,6 +678,14 @@ export function InfraProfileTestDialog({
     <StorageTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : profile.kind === 'winrm' ? (
     <WinrmTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : profile.kind === 'ldap' || profile.kind === 'psrp' ? (
+    <ExchangeTestDialog
+      kind={profile.kind}
+      open
+      onClose={onClose}
+      name={profile.name}
+      profileId={profile.id}
+    />
   ) : profile.kind === 'db' ? (
     <DbTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : (

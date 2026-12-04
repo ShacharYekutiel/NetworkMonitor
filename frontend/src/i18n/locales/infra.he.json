@@ -539,7 +539,8 @@
       "infra_virtualization": "וירטואליזציה",
       "infra_storage": "אחסון",
       "infra_hardware": "חומרת שרתים",
-      "infra_applications": "יישומים"
+      "infra_applications": "יישומים",
+      "infra_mgmt_cmdlets": "פקודות ניהול של Exchange"
     },
     "desc": {
       "dashboards": "בניית לוחות מחוונים משלכם מחיישנים, התקנים וקבוצות, שיתוף שלהם עם צוות או עם כולם והצגתם על מסכי קיר. כשהתכונה כבויה, דף הבית נשאר בדיוק כמו היום.",
@@ -548,7 +549,8 @@
       "infra_virtualization": "איסוף מ-vSphere,‏ Hyper-V ואשכולות: מלאי ורשימת מכונות וירטואליות. כבוי: האיסוף נעצר, המלאי נשמר.",
       "infra_storage": "איסוף ממערכות אחסון דרך ממשקי הניהול שלהן: קיבולת ותקינות. כבוי: האיסוף נעצר, הנתונים נשמרים.",
       "infra_hardware": "תקינות חומרת שרתים דרך Redfish ו-IPMI. כבוי: האיסוף נעצר; תבניות ה-SNMP הקיימות ל-iLO / iDRAC אינן מושפעות.",
-      "infra_applications": "תבניות שירות ליישומים (SQL Server,‏ Exchange,‏ SharePoint ועוד), שאילתות מסד נתונים ומדריך, ובדיקות זמינות. כבוי: האיסוף נעצר; חיישני HTTP,‏ DNS ותעודות קיימים אינם מושפעים."
+      "infra_applications": "תבניות שירות ליישומים (SQL Server,‏ Exchange,‏ SharePoint ועוד), שאילתות מסד נתונים ומדריך, ובדיקות זמינות. כבוי: האיסוף נעצר; חיישני HTTP,‏ DNS ותעודות קיימים אינם מושפעים.",
+      "infra_mgmt_cmdlets": "אפשרות B ל-Exchange: ‏NetworkMonitor מריץ 7 פקודות Get-* מאושרות לקריאה בלבד דרך PowerShell remoting, עם חשבון ייעודי בתפקיד Exchange מותאם. כל ארגון Exchange חייב גם להצטרף בכרטיס שלו. סיכון: ‏Exchange מאפשר לחשבון הזה להריץ פקודות; NetworkMonitor בודק שהוא יכול להריץ רק את המאושרות וחוסם את האיסוף אחרת. כבוי: אין חיבור PowerShell; האיסוף מהספרייה ומהבדיקות ממשיך."
     }
   },
   "teams": {
@@ -2431,6 +2433,101 @@
       "byList": "מוגבל על ידי המגבלה של הרשימה, {{max}}",
       "raise": "להגדלה:",
       "follows": "המגבלה של הרשימה נקבעת לפי ההגדרה"
+    }
+  },
+  "s6": {
+    "upnHint": "UPN: ‏user@example.test.",
+    "ldap": {
+      "title": "פרטי התחברות לספרייה (LDAP, ‏Exchange)",
+      "kindName": "LDAP ספרייה",
+      "intro": "משמשים לקריאת ארגון Exchange מ-Active Directory (חיפושי LDAP לקריאה בלבד ב-LDAPS או StartTLS). הגדירו אותם בהתקן הארגון או בקבוצה שלו.",
+      "source": "חיבור",
+      "sourceLogin": "שימוש בהגדרות הכניסה של AD",
+      "sourceOwn": "הגדרות משלו",
+      "sourceLoginHint": "השרתים, ה-TLS וחשבון הקישור של הגדרות › אימות (כניסת AD). אין מה להזין.",
+      "sourceOwnHint": "בקרי תחום (או תחום שמאותר ב-DNS) וחשבון קריאה לארגון הזה.",
+      "hosts": "בקרי תחום",
+      "hostsHint": "עד {{max}}, אחד בכל שורה. או השאירו ריק והזינו תחום.",
+      "domain": "תחום",
+      "domainHint": "בקרי התחום מאותרים ב-DNS ‏(_ldap._tcp.dc._msdcs.<domain>). השתמשו בבקרי תחום או בתחום.",
+      "security": "אבטחה",
+      "ldaps": "LDAPS (פורט {{port}})",
+      "starttls": "StartTLS (פורט {{port}})",
+      "plainRefused": "LDAP רגיל (ללא TLS) אינו מוצע: הסיסמה הייתה עוברת ללא הצפנה.",
+      "username": "חשבון קישור (UPN)",
+      "org": "ארגון Exchange:",
+      "orgDevice": "התקן הארגון",
+      "testTitle": "בדיקת חיבור לספרייה: {{name}}",
+      "testTitleUnsaved": "בדיקת חיבור לספרייה",
+      "testHint": "מתחבר פעם אחת, קורא את ארגון Exchange בחיפוש לקריאה בלבד, ומתנתק. דבר אינו נשמר או משתנה.",
+      "err": {
+        "target": "הזינו בקרי תחום או תחום.",
+        "both": "הזינו בקרי תחום או תחום, לא את שניהם.",
+        "hosts": "עד 4 שמות מארח או כתובות, אחד בכל שורה.",
+        "domain": "שם תחום DNS, למשל example.test.",
+        "username": "UPN: ‏user@example.test.",
+        "password": "הזינו את הסיסמה.",
+        "port": "פורט בין 1 ל-65535."
+      },
+      "reason": {
+        "plain_ldap_refused": "LDAP רגיל נדחה: השתמשו ב-LDAPS או ב-StartTLS.",
+        "login_settings_not_configured": "הגדרות הכניסה של AD אינן מוגדרות, או אינן משתמשות ב-LDAPS / StartTLS. הגדירו אותן בהגדרות › אימות, או השתמשו בהגדרות משלו.",
+        "tls": "החיבור המאובטח נכשל: האישור של בקר התחום לא התקבל.",
+        "bind_failed": "הקישור נכשל: חשבון או סיסמה שגויים, או שהחשבון נעול.",
+        "no_exchange_org": "לא נמצא ארגון Exchange בספרייה הזו.",
+        "srv_not_found": "לא נמצא בקר תחום ב-DNS לתחום הזה.",
+        "refused": "בקר התחום דחה את החיבור.",
+        "unreachable": "בקר התחום לא ענה בכתובת ובפורט אלה.",
+        "timeout": "בקר התחום לא ענה בזמן."
+      }
+    },
+    "psrp": {
+      "title": "פרטי התחברות לניהול Exchange ‏(PowerShell)",
+      "kindName": "PowerShell של Exchange",
+      "intro": "חשבון ייעודי לפקודות הניהול של Exchange (אפשרות B): רק פקודות ה-Get-* המאושרות, דרך תפקיד Exchange מותאם. לעולם לא חשבון שרת ה-Windows. Kerberos בלבד.",
+      "username": "חשבון (UPN)",
+      "usernameHint": "החשבון הייעודי בתפקיד ה-Exchange המותאם, למשל netmon-exch@example.test.",
+      "httpsOnly": "HTTP כבוי על ידי ההגנה „פקודות Exchange ב-HTTPS בלבד”.",
+      "httpNote": "ב-HTTP חיבור הפקודות נשען על הצפנת ההודעות של Kerberos; זהות השרת אינה נבדקת באישור.",
+      "pinShared": "אישור מוצמד הוא ערך אחד לכל שרתי ה-Exchange של הארגון (אישור SAN משותף); אחרת הוסיפו את ה-CA.",
+      "orgDevice": "התקן הארגון",
+      "serverDevice": "דרך שרת חבר (לא חובה)",
+      "serverDeviceHint": "ריק = השרת הראשון בסדר השירות של הארגון.",
+      "testTitle": "בדיקת חיבור PowerShell של Exchange: ‏{{name}}",
+      "testTitleUnsaved": "בדיקת חיבור PowerShell של Exchange",
+      "testHint": "נכנס פעם אחת, פותח את סשן הניהול של Exchange ומפרט את הפקודות שהחשבון רשאי להריץ (בהשוואה למאושרות), ואז סוגר אותו. אף פקודה לא מורצת; דבר אינו נשמר או משתנה.",
+      "err": {
+        "username": "UPN: ‏user@example.test.",
+        "secret": "‏Kerberos צריך סיסמה או קובץ keytab.",
+        "keytabSize": "קובץ ה-keytab גדול מדי (לכל היותר 64 KiB אחרי קידוד). הוא לא נשמר.",
+        "kdc": "עד 4 שמות מארח, אחד בכל שורה, ללא רווחים.",
+        "port": "פורט בין 1 ל-65535.",
+        "httpsRequired": "HTTP אינו מותר: כבו קודם את „פקודות Exchange ב-HTTPS בלבד”, או השתמשו ב-HTTPS."
+      },
+      "reason": {
+        "https_required": "HTTP אינו מותר (הגנה „פקודות Exchange ב-HTTPS בלבד”).",
+        "kdc_required_with_sso": "כניסת Kerberos לממשק הרשת של NetworkMonitor פעילה, ולכן בקרי תחום אינם מאותרים ב-DNS: הזינו את ה-KDC בפרטי התחברות אלה.",
+        "clock_skew": "השעונים של השרת הזה ושל התחום שונים ביותר מ-5 דקות.",
+        "ip_address_kerberos": "‏Kerberos צריך את שם ה-DNS של השרת, לא כתובת IP.",
+        "auth_failed": "הכניסה נכשלה: חשבון או סיסמה שגויים, או שהחשבון נעול.",
+        "endpoint_not_found": "נקודת הקצה של PowerShell של Exchange ‏(/PowerShell) לא נמצאה בשרת הזה.",
+        "runspace_refused": "‏Exchange דחה את סשן הניהול לחשבון הזה: בדקו את שיוך התפקיד שלו.",
+        "tls": "החיבור המאובטח נכשל: אישור השרת לא התקבל.",
+        "refused": "השרת דחה את החיבור.",
+        "unreachable": "השרת לא ענה בכתובת ובפורט אלה.",
+        "timeout": "השרת לא ענה בזמן.",
+        "not_installed": "לקוח ה-PowerShell remoting אינו מותקן בשרת NetworkMonitor זה."
+      }
+    },
+    "save": {
+      "https_required": "לא נשמר: HTTP אינו מותר לפקודות Exchange (הגנה „פקודות Exchange ב-HTTPS בלבד”).",
+      "plain_ldap_refused": "לא נשמר: LDAP רגיל נדחה; השתמשו ב-LDAPS או ב-StartTLS.",
+      "login_settings_not_configured": "לא נשמר: הגדרות הכניסה של AD אינן מוגדרות או אינן משתמשות ב-LDAPS / StartTLS (הגדרות › אימות)."
+    },
+    "priv": {
+      "warnOnly": "החשבון יכול להריץ יותר מהפקודות המאושרות. NetworkMonitor מריץ רק אותן; האזהרה נשארת עד שהתפקיד יצומצם.",
+      "unknownHint": "לא ניתן היה לפרט את הפקודות של החשבון. בדקו את שיוך תפקיד ה-Exchange שלו.",
+      "missing": "פקודות מאושרות שהחשבון אינו יכול להריץ (הנתונים שלהן נשארים ריקים):"
     }
   }
 }

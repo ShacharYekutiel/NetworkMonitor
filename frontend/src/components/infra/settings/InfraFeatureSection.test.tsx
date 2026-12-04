@@ -34,6 +34,8 @@ describe('[dash-D1] infra feature switches', () => {
       'infra_storage',
       'infra_hardware',
       'infra_applications',
+      // [infra-S6] option B
+      'infra_mgmt_cmdlets',
     ]);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
     const off = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, false]));
@@ -66,6 +68,7 @@ describe('[dash-D1] infra feature switches', () => {
       'Storage',
       'Server hardware',
       'Applications',
+      'Exchange management cmdlets',
     ]);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(sw[0]);
@@ -114,6 +117,7 @@ describe('[dash-D1] infra feature switches', () => {
       'אחסון',
       'חומרת שרתים',
       'יישומים',
+      'פקודות ניהול של Exchange',
     ]);
   });
 });

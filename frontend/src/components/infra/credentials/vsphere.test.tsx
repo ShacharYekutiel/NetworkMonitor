@@ -393,8 +393,8 @@ describe('[infra-S1] S1-F5 profile kind and node section', () => {
     mockFetch(routes({ infra_applications: true }));
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    // snmp, ssh, http_api and [infra-S5] db (infra_applications is ON)
-    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(4));
+    // snmp, ssh, http_api, [infra-S5] db and [infra-S6] ldap (infra_applications is ON)
+    await waitFor(() => expect(within(kinds).getAllByRole('radio')).toHaveLength(5));
     expect(within(kinds).queryByRole('radio', { name: 'vSphere' })).toBeNull();
   });
 
