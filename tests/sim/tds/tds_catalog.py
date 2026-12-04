@@ -13,9 +13,7 @@ statement. A table may also be ``{"error": (number, class, message)}``: the stat
 catalog but fails on that version (e.g. ``sys.dm_os_host_info`` before 2017 → 208).
 
 Column names are the shipped statements' result names (snake_case, ``AS product_version`` …; the
-``columns`` maps of ``mssql_instance.yaml`` and ``netmon/infra/sql``). The ``about`` row also keeps
-its SERVERPROPERTY names (``ProductVersion`` …) as aliases for older tests; new tests use
-snake_case.
+``columns`` maps of ``mssql_instance.yaml`` and ``netmon/infra/sql``).
 
 - ``databases``: ONE joined row per database, as the shipped statement returns it (sys.databases +
   master_files / dm_os_volume_stats + dm_db_log_stats ≥ 13.0.5026 or the perf-counter fallback +
@@ -226,11 +224,6 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
         "is_hadr_enabled": 0,
         "encrypt_option": None,
     }
-    # SERVERPROPERTY-name aliases (older tests); new tests use the snake_case columns
-    about.update({k: v[k] for k in ("ProductVersion", "ProductLevel", "Edition", "EngineEdition")})
-    about.update(
-        {"InstanceName": None, "MachineName": MACHINE, "IsClustered": 0, "IsHadrEnabled": 0}
-    )
     out: dict[str, Any] = {
         "about": [about],
         "host": (

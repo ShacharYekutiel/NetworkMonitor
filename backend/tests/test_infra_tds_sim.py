@@ -580,7 +580,8 @@ def test_about_columns_are_snake_case() -> None:
         "is_hadr_enabled",
     ]
     assert all(k in about for k in snake)
-    assert about["product_version"] == about["ProductVersion"] == "15.0.4410.1"  # alias kept
+    assert about["product_version"] == "15.0.4410.1"
+    assert not any(k[:1].isupper() for k in about)  # no SERVERPROPERTY-name aliases
     assert (about["engine_edition"], about["machine_name"], about["is_hadr_enabled"]) == (
         3,
         "QA-SQL-01",

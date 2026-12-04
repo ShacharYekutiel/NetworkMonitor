@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.sql import session as S
 from netmon.infra.sql.client import SqlError
 from netmon.util import egress
@@ -29,6 +30,17 @@ import tds_sspi  # noqa: E402  (tests/sim/tds is on sys.path via conftest_tds)
 import tds_stub  # noqa: E402
 
 NAME = "sql.example.test"
+DBS = "SELECT name, state_desc FROM sys.databases"
+
+
+def _dbs_query(columns: dict[str, str]) -> Any:
+    from netmon.infra.collector.interface import ResolvedQuery
+    from netmon.infra.kinds import sql_query
+
+    f = sql_query.validate_fields(
+        {"engine": "mssql", "statement": DBS, "columns": columns}, "q"
+    ).fields
+    return ResolvedQuery(binding_id=7, query_id="databases", kind="sql_query", fields=f)
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +143,43 @@ async def test_ntlm_off_sends_nothing(tds_sim_factory: Any) -> None:
         await login(stub, secret(stub), ntlm=False)
     assert exc.value.reason == "ntlm_disabled"
     assert stub.entries() == []
+
+
+async def test_ntlm_collection_through_the_sql_session(tds_sim_factory: Any) -> None:
+    """The collector path end to end with NTLM: SqlSession.open → run_query (one connection per
+    query, our session batch, then the catalog statement) → rows; no password anywhere."""
+    stub = tds_sim_factory(statements={"databases": (DBS, ["name", "state_desc"])})
+    q = _dbs_query({"name": "name", "state": "state_desc"})
+    s = S.SqlSession()
+    await s.open(DeviceRef(1, "sql1", NAME), secret(stub))
+    try:
+        ctx = ExecCtx(winrm_ntlm_allowed=True)
+        r1 = await S.run_query(s, q, ctx)
+        r2 = await S.run_query(s, q, ctx)
+    finally:
+        await s.close()
+    assert r1.status == "ok" and r2.status == "ok", (r1.message, r2.message)
+    assert [row["name"] for row in r1.rows][:4] == ["master", "tempdb", "model", "msdb"]
+    # one connection per query, each its own NTLM login; never a password in LOGIN7
+    done = stub.wait_for("sspi_done", 2)
+    assert len(done) == 2 and all(e["mechanism"] == "ntlm" for e in done)
+    assert stub.login7_with_password() == 0
+    assert [e["kind"] for e in stub.entries("batch")] == ["session", "catalog"] * 2
+    assert stub.violations == []
+    no_secret(stub)
+    assert stub.password not in repr(r1) + repr(r2)
+
+
+async def test_ntlm_collection_refused_while_ntlm_is_off(tds_sim_factory: Any) -> None:
+    stub = tds_sim_factory(statements={"databases": (DBS, ["name", "state_desc"])})
+    s = S.SqlSession()
+    await s.open(DeviceRef(1, "sql1", NAME), secret(stub))
+    try:
+        r = await S.run_query(s, _dbs_query({"name": "name"}), ExecCtx(winrm_ntlm_allowed=False))
+    finally:
+        await s.close()
+    assert r.status == "error"
+    assert stub.entries() == []  # nothing sent
 
 
 def test_ntlm_store_holds_no_password(tds_sim_factory: Any) -> None:

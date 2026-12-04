@@ -64,8 +64,7 @@ Nothing was recorded from a real server, and every column is unverified per vers
 - **Catalog.** `statements={query_id: (text, [columns])}`. The answer is the query id's table projected on those
   columns. Column names are the shipped statements' result names (snake_case).
   - `about`: `product_version`, `product_level`, `edition`, `engine_edition`, `instance_name`, `machine_name`,
-    `is_clustered`, `is_hadr_enabled`. The SERVERPROPERTY names (`ProductVersion` …) stay as aliases for older
-    tests.
+    `is_clustered`, `is_hadr_enabled`.
   - `databases`: one joined row per database, as the single shipped statement returns it: state, recovery model,
     log reuse wait, `size_mb`, `volume_free_mb`, `log_used_pct`, `full_backup_at` / `diff_backup_at` /
     `log_backup_at` (NULL = never). There is no separate backups table.
