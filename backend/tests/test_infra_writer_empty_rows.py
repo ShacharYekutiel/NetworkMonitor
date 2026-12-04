@@ -99,6 +99,7 @@ def test_which_shipped_sensors_change() -> None:
         "exchange_server.events",
         "mssql_instance.instance",  # S5: an instance that answers no `about` row is down
         "netapp_ontap.ems",  # S2: the EMS error count, the same defect (0 events is data)
+        "sharepoint_server.sp_events",  # S7: SharePoint error / warning counts, 0 events is data
         "windows_app_generic.eventlog",
         "windows_app_generic.processes",
         "windows_failover_cluster.cluster_events",  # S4: error / warning counts, 0 events is data
