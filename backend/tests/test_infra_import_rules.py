@@ -23,6 +23,7 @@ RULED = sorted(
         *(NETMON / "infra" / "kinds").glob("*.py"),
         *(NETMON / "infra" / "vsphere").glob("*.py"),  # [infra-S1] collector code (IT.6.1)
         *(NETMON / "infra" / "rest").glob("*.py"),  # [infra-S2] collector code (IT.7.1)
+        *(NETMON / "infra" / "winrm").glob("*.py"),  # [infra-S3] collector code (IT.8.1)
         NETMON / "infra" / "collector" / "sessions.py",
         NETMON / "infra" / "collector" / "cache.py",  # [F0-03] pure: QueryResults only
         NETMON / "infra" / "collector" / "interface.py",

@@ -343,6 +343,9 @@ class ExecCtx:
     rest_page_size: int = 1000  # infra_rest_page_size
     rest_server_timeout_s: float = 15.0  # infra_rest_server_timeout_s
     rest_cursor_lookback_s: float = 900.0  # infra_rest_cursor_lookback_s
+    # [infra-S3] WS-Man limits (data-model § [infra-S3] Settings keys)
+    winrm_max_envelope_bytes: int = 512_000  # infra_winrm_max_envelope_bytes
+    winrm_max_elements: int = 100  # infra_winrm_max_elements
 
 
 class SourceSession(Protocol):
