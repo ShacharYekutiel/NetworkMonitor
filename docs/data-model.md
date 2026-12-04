@@ -7211,6 +7211,21 @@ total}`, `rate` / `delta: {field}`, `age_s: {field, format: iso | wmi_datetime |
 `min` / `max: {field?, where?}`, `first: {field}`, `value_map: {field, map, default}`) — `missing argument X for op
 Y`. `value_map` values ∈ status names or numbers.
 
+**[infra-S5] Setting-backed bound.** Each of `warning_min` / `warning_max` / `down_min` / `down_max` (here, in
+`instance_sets[].channels` and in `rollups[].channels`) is either a number (as before) or
+`{setting: <settings key>, param: <param key>}`:
+- `setting` must be a registered **integer or number** settings key (`unknown setting: X` /
+  `setting X is not numeric`); `param` must be a declared `integer` (or `number`) param of the template (`unknown
+  param: X` / `param X is not numeric`). Both are required.
+- **Value at evaluation** (read each evaluation, never copied into the snapshot as a number): the per-sensor channel
+  override (`PATCH` of the channel / bind-time `ChannelOverride`) wins; else the binding's param value when it is set
+  and not **null / 0**; else the setting's current value. So a settings change applies at the next evaluation to
+  every binding and sensor that did not set its own value — no rebind, no re-resolve.
+- The snapshot (`template_bindings.resolved`) keeps the object as written; the sensor's stored channel threshold is
+  null while it follows the setting / param, and the API shows the effective value plus its source (`sensor` /
+  `param` / `setting`) where it shows thresholds.
+- Loader: B5 (S5-B5); evaluation: B6 (S5-B6). First user: `mssql_instance` backup channels (owner item 19).
+
 ### `instance_sets[]`
 
 `{id, name, description?, query, key, label, attributes: [fields ≤ 16], track: [fields ⊆ attributes]?, auto_add: [[rule …] …]?,
@@ -8585,9 +8600,11 @@ The table of architecture § IT.10.11 (normative there): `infra_sql_block_excess
 `infra_sql_backup_full_warning_h` / `_down_h`, `infra_sql_backup_log_warning_h` / `_down_h`,
 `infra_sql_backup_skip_databases`, `infra_sql_database_sensor_max`, `infra_sql_job_failed_status`,
 `infra_sql_ag_device_auto` (Limits). Cross-key rule: a `_down_h` below its `_warning_h` → `422` at the down key.
-Binding params of `mssql_instance` with the same meaning (`backup_full_warning_h`, …, `critical_jobs`) default to
-**null = follow the setting**, read at evaluation, so a settings change applies to every binding that did not set its
-own value.
+Binding params of `mssql_instance` with the same meaning (`backup_full_warning_h`, …) default to null; the backup
+channels' bounds are written `{setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}` etc. (§ Schema 2
+`sensors[]`, setting-backed bound): param **null / 0 = follow the setting**, read at evaluation, the per-sensor override
+still wins, so a settings change applies to every binding that did not set its own value without a rebind.
+`critical_jobs` (a `string_list`) is not a bound; empty = none.
 
 ## [infra-S5] Migration (`0036_infra_sql`, provisional)
 

@@ -6605,10 +6605,7 @@ Digest, block / accept / withdraw, marks: the shared state (`PrivilegeSource` fo
 |---|---|---|---|
 | `about` | `SERVERPROPERTY('ProductVersion' / 'ProductLevel' / 'Edition' / 'EngineEdition' / 'IsClustered' / 'IsHadrEnabled' / 'InstanceName' / 'MachineName')` | 2012 | version probe (`parse: dotted`, `edition_field: Edition`, `platform_field: EngineEdition`); facts |
 | `host` | `sys.dm_os_host_info` | 2017 | attribute host OS (variant `>=14.0`; older → "Windows") |
-| `databases` | `sys.databases` (`name`, `state_desc`, `recovery_model_desc`, `log_reuse_wait_desc`, `is_read_only`, `database_id`) | 2005 | set `databases` |
-| `db_files` | `sys.master_files` + `sys.dm_os_volume_stats` | 2008 R2 SP1 | size / volume free per database (`forecast_days`) |
-| `log_space` | `sys.dm_db_log_stats` (variant `>=13.0.5026`) / `sys.dm_os_performance_counters` 'Log File(s) Size / Used' (older) | 2016 SP2 / 2005 | log used % per database |
-| `backups` | `msdb.dbo.backupset` (last `backup_finish_date` per database and `type` D / I / L) | all | backup ages (item 19) |
+| `databases` | **one joined query per version variant** (a schema-2 instance set reads one query): `sys.databases` (`name`, `state_desc`, `recovery_model_desc`, `log_reuse_wait_desc`, `is_read_only`, `database_id`) + `sys.master_files` / `sys.dm_os_volume_stats` (size, volume free) + log used % from `sys.dm_db_log_stats` (variant `>=13.0.5026`) or `sys.dm_os_performance_counters` 'Log File(s) Size / Used' (older variant) + `msdb.dbo.backupset` (last `backup_finish_date` per database for `type` D / I / L) | 2008 R2 SP1 (volume stats); log stats 2016 SP2 / older variant | set `databases`: state, size / volume free (`forecast_days`), log used %, backup ages (item 19) |
 | `jobs` | `msdb.dbo.sysjobs` + `sysjobhistory` (last outcome per job, step 0) | all; **skipped on Express** (`EngineEdition` 4) | set `jobs` attributes-only + rollup `jobs_failed` (item 21) |
 | `blocking` | `sys.dm_exec_requests` where `blocking_session_id <> 0` (session id, blocker id, `wait_type`, `wait_time`, `database_id`; **no SQL text**, NL-3) | 2005 | rollup `blocked_sessions` (count, longest wait) |
 | `long_tx` | `sys.dm_tran_active_transactions` + `sys.dm_tran_session_transactions` (begin time, session id) | 2005 | rollup `long_transactions` |
@@ -6622,8 +6619,7 @@ Sets: `databases` (key `name`; sensor per database by auto-add — user database
 names of `infra_sql_backup_skip_databases` from backup channels; `max` from `infra_sql_database_sensor_max`;
 `missing_policy` `warning` (item 20); channels state, log used %, size, `days_to_full`, `full_backup_age_h`,
 `log_backup_age_h` (log only for FULL / BULK_LOGGED)), `jobs`, `ag_replicas`, `ag_databases`. Thresholds of the backup
-channels default to the item 19 **settings** (IT.10.11) — a binding param left empty follows the setting; a value set
-on the binding or the sensor overrides it. Dashboard "SQL Server instance".
+channels are **setting-backed bounds** (IT.10.11): `{setting: <settings key>, param: <integer param key>}`. Dashboard "SQL Server instance".
 
 #### IT.10.9 Topologies
 
@@ -6667,6 +6663,13 @@ in the preview.
 | `infra_sql_database_sensor_max` | 500 (1–100 000; clamped to `infra_set_max_instances`) | Limits | **item 20**: databases per instance with their own sensor; the rest are rows covered by rollups |
 | `infra_sql_job_failed_status` | `warning` (`warning` \| `down`) | Limits | **item 21**: status of "jobs whose last run failed"; jobs in a binding's `critical_jobs` param are always `down` |
 | `infra_sql_ag_device_auto` | **false** | Limits | **item 22**: false = an AG device is only offered; true = created automatically with one event |
+
+**Setting-backed bounds (how item 19's settings take effect without a rebind).** A schema-2 channel bound
+(`warning_min` / `warning_max` / `down_min` / `down_max`) may be `{setting: <settings key>, param: <integer param
+key>}` (data-model § Schema 2 `sensors[]`). At evaluation: the per-sensor channel override wins; else the binding's
+param when set and not null / 0; else the setting's current value. `mssql_instance`'s backup channels use it, e.g.
+`warning_max: {setting: infra_sql_backup_full_warning_h, param: backup_full_warning_h}`. B5 does the loader, B6 the
+evaluation.
 
 #### IT.10.12 Simulators
 
