@@ -55,6 +55,8 @@ export function useWinrmNodeField(
   const [choice, setChoice] = useState<NodeChoice>(choiceFrom(state));
   const [form, setForm] = useState<WinrmForm>(winrmFormFrom(credsOf(state)));
   const [touched, setTouched] = useState(false);
+  // b7346f3: a test said the KDC must be entered (SSO Kerberos is on)
+  const [kdcRequired, setKdcRequired] = useState(false);
   const stateKey = state ? JSON.stringify(state) : '';
   useEffect(() => {
     if (!open) return;
@@ -129,7 +131,13 @@ export function useWinrmNodeField(
         )
       }
       fields={
-        <WinrmFields value={form} onChange={edit} existing={existing} protections={protections} />
+        <WinrmFields
+          value={form}
+          onChange={edit}
+          existing={existing}
+          protections={protections}
+          kdcRequired={kdcRequired}
+        />
       }
       testDialog={(onClose) => (
         <WinrmTestDialog
@@ -144,6 +152,7 @@ export function useWinrmNodeField(
           onPin={
             choice.mode === 'manual' ? (sha) => edit({ ...form, pinned_sha256: sha }) : undefined
           }
+          onReason={(r) => r === 'kdc_required_with_sso' && setKdcRequired(true)}
         />
       )}
     />

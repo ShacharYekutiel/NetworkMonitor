@@ -319,6 +319,8 @@ export function useWinrmProfileForm(
   const [form, setForm] = useState<WinrmForm>(winrmFormFrom(stored));
   const [touched, setTouched] = useState(false);
   const [testing, setTesting] = useState(false);
+  // b7346f3: a test said the KDC must be entered (SSO Kerberos is on)
+  const [kdcRequired, setKdcRequired] = useState(false);
   const protections = useWinrmProtections(open);
   useEffect(() => {
     if (!open) return;
@@ -337,6 +339,7 @@ export function useWinrmProfileForm(
       }}
       existing={stored}
       protections={protections}
+      kdcRequired={kdcRequired}
     />
   );
   const testDialog = (name: string): ReactNode =>
@@ -353,6 +356,7 @@ export function useWinrmProfileForm(
           setForm((f) => ({ ...f, pinned_sha256: sha }));
           setTouched(true);
         }}
+        onReason={(r) => r === 'kdc_required_with_sso' && setKdcRequired(true)}
       />
     ) : null;
   return {

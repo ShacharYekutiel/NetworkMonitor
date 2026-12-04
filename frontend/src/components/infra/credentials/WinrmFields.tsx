@@ -30,6 +30,7 @@ import { ModeRadios } from '../../CredentialModePicker';
 import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
 import { Secret, TlsFields } from './HttpApiFields';
 import {
+  kdcList,
   keytabBase64,
   serviceIdentitySelectable,
   winrmFormErrors,
@@ -246,12 +247,15 @@ export function WinrmFields({
   onChange,
   existing,
   protections,
+  kdcRequired,
 }: {
   value: WinrmForm;
   onChange: (f: WinrmForm) => void;
   /** the stored object the request merges over (null = a new object) */
   existing: WinrmCredentials | null | undefined;
   protections: WinrmProtections;
+  /** b7346f3: a connection test answered `kdc_required_with_sso` */
+  kdcRequired?: boolean;
 }) {
   const ti = useInfraT();
   const id = useId();
@@ -418,9 +422,18 @@ export function WinrmFields({
               <Err id={`${id}-kdc`} code="kdc" />
             ) : (
               <span className="mt-1.5 block text-xs text-ink-subtle">
-                {ti('s3.cred.kdcHint', { max: WINRM_KDC_MAX })}
+                {ti('s3.cred.kdcHint', { max: WINRM_KDC_MAX })} {ti('s3.cred.kdcSso')}
               </span>
             )}
+            {(kdcRequired || existing?.warnings?.includes('kdc_required_with_sso')) &&
+              kdcList(value.kdc).length === 0 && (
+                <span
+                  className="mt-1 block text-xs text-status-warning"
+                  data-testid="winrm-kdc-required"
+                >
+                  {ti('s3.reason.kdc_required_with_sso')}
+                </span>
+              )}
           </label>
         </>
       )}

@@ -52,6 +52,8 @@ export type WinrmCredentials = {
   ca_pem: string | null;
   pinned_sha256: string | null;
   credentials_unreadable?: boolean;
+  /** b7346f3: `kdc_required_with_sso` — Kerberos without a KDC while SSO Kerberos is on (save succeeds) */
+  warnings?: string[];
 };
 /** Request form: a secret omitted / null keeps the stored one, "" clears it, a string replaces it. */
 export type WinrmCredentialsInput = {
@@ -102,6 +104,8 @@ export const WINRM_REASONS = [
   'ntlm_disabled',
   'http_not_allowed',
   'basic_needs_https',
+  // b7346f3: SSO Kerberos is on, so the KDC is not looked up in DNS
+  'kdc_required_with_sso',
   'auth_failed',
   'access_denied',
   'wmi_access_denied',

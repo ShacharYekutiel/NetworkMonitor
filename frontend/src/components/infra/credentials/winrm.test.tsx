@@ -310,13 +310,23 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
     init,
     existing = null,
     p = SAFE,
+    kdcRequired,
   }: {
     init?: Partial<WinrmForm>;
     existing?: WinrmCredentials | null;
     p?: WinrmProtections;
+    kdcRequired?: boolean;
   }) {
     const [v, setV] = useStateLike({ ...winrmFormFrom(existing), ...init });
-    return <WinrmFields value={v} onChange={setV} existing={existing} protections={p} />;
+    return (
+      <WinrmFields
+        value={v}
+        onChange={setV}
+        existing={existing}
+        protections={p}
+        kdcRequired={kdcRequired}
+      />
+    );
   }
   const show = (node: ReactNode) => {
     mockFetch(routes({}));
@@ -512,6 +522,31 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
     }
   });
 
+  it('KDC with SSO Kerberos (b7346f3): the help line; the saved warning at the field until a KDC is entered', () => {
+    const { unmount } = show(<Fields />);
+    expect(
+      screen.getByText(/If the NetworkMonitor web login uses Kerberos \(SSO\)/),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('winrm-kdc-required')).toBeNull();
+    unmount();
+    show(
+      <Fields
+        existing={{ ...stored, kdc: null, warnings: ['kdc_required_with_sso'] }}
+        init={{ kdc: '' }}
+      />,
+    );
+    expect(screen.getByTestId('winrm-kdc-required')).toHaveTextContent(
+      'domain controllers are not looked up in DNS: enter the KDC',
+    );
+    fireEvent.change(screen.getByTestId('winrm-kdc'), { target: { value: 'dc01.example.test' } });
+    expect(screen.queryByTestId('winrm-kdc-required')).toBeNull();
+  });
+
+  it('a test answering kdc_required_with_sso shows the hint at the field (prop)', () => {
+    show(<Fields kdcRequired init={{ kdc: '' }} />);
+    expect(screen.getByTestId('winrm-kdc-required')).toBeInTheDocument();
+  });
+
   it('Hebrew at phone width: the fields in Hebrew, user name LTR', async () => {
     stubViewport(390);
     await i18n.changeLanguage('he');
@@ -643,6 +678,30 @@ describe('[infra-S3] S3-F1 winrm connection test', () => {
       expect(t2.textContent).toMatch(/[֐-׿]/);
     },
   );
+
+  it('the test reports its reason to the form (kdc_required_with_sso)', async () => {
+    const got: string[] = [];
+    mockFetch(
+      routes({}, (m, url) =>
+        m === 'POST' && url === '/api/connection-profiles/test'
+          ? failWith('kdc_required_with_sso', null)
+          : undefined,
+      ),
+    );
+    wrap(
+      <WinrmTestDialog
+        open
+        onClose={() => undefined}
+        name="srv01"
+        deviceId={8}
+        credentials={input}
+        onReason={(r) => got.push(r)}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('winrm-test-run'));
+    await screen.findByTestId('winrm-test-reason');
+    expect(got).toContain('kdc_required_with_sso');
+  });
 
   it('message_l10n wins over the own text; an unknown reason without it → the plain error', async () => {
     const v = await runFail(

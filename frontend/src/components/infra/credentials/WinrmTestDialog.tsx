@@ -75,6 +75,7 @@ export function WinrmTestDialog({
   storedSecretsUnused,
   verifyTls,
   onPin,
+  onReason,
 }: {
   open: boolean;
   onClose: () => void;
@@ -91,6 +92,8 @@ export function WinrmTestDialog({
   verifyTls?: boolean;
   /** "pin this certificate": puts the fingerprint into the form */
   onPin?: (sha: string) => void;
+  /** b7346f3: the failure reason, so the form can show a hint at its field (KDC) */
+  onReason?: (reason: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const ti = useInfraT();
@@ -158,6 +161,10 @@ export function WinrmTestDialog({
   const reasonText = fail ? winrmReasonText(ti, i18n.language, fail.reason, fail.message_l10n) : '';
   const sha = r?.certificate_sha256 ?? fail?.certificate_sha256 ?? null;
   const tlsFailed = fail?.step === 'tls';
+  const failReason = fail?.reason ?? null;
+  useEffect(() => {
+    if (failReason) onReason?.(failReason);
+  }, [failReason, onReason]);
   const canPin = !!onPin && verifyTls === false;
   return (
     <Modal

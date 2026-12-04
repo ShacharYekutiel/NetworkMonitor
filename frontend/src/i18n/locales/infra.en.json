@@ -1653,7 +1653,8 @@
         "pinFormat": "A SHA-256 fingerprint: 64 hexadecimal characters.",
         "caFormat": "Paste a PEM certificate.",
         "serviceIdentityUnavailable": "Service identity is not available on this NetworkMonitor server: choose another sign-in method."
-      }
+      },
+      "kdcSso": "If the NetworkMonitor web login uses Kerberos (SSO), domain controllers are not looked up in DNS: then enter the KDC here."
     },
     "auth": {
       "kerberos": "Kerberos (recommended)",
@@ -1701,7 +1702,8 @@
       "envelope_too_large": "The answer is larger than the server allows (MaxEnvelopeSizekb). Lower “Largest WS-Man answer” or raise the server's limit.",
       "tls": "The secure connection failed: the server certificate was not accepted.",
       "unreachable": "The server did not answer on this address and port.",
-      "timeout": "The server did not answer in time."
+      "timeout": "The server did not answer in time.",
+      "kdc_required_with_sso": "Kerberos sign-in for the NetworkMonitor web login is on, so domain controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential."
     },
     "si": {
       "authOff": "{{name}} — not available here",
