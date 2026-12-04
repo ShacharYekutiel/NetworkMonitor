@@ -219,7 +219,7 @@ async def _bindings_of(session: Any, device_id: int) -> list[Any]:
         (
             await session.execute(
                 text(
-                    "SELECT id, template_id FROM template_bindings WHERE device_id = :d "
+                    "SELECT id, template_id, params FROM template_bindings WHERE device_id = :d "
                     "AND template_id = ANY(:t) ORDER BY id"
                 ),
                 {"d": device_id, "t": list(TEMPLATES)},
@@ -265,16 +265,30 @@ async def apply_report(
     )
 
 
+def report_for(params: Mapping[str, Any], facts: Mapping[str, Any]) -> dict[str, Any]:
+    """[S5-04] The report of one instance binding from a job's facts: its own target's
+    (`privileges_by_target`, keyed by `session.key_str`); a binding whose target was not in
+    the job gets none; a job without per-target facts: the device's report."""
+    from netmon.infra.sql.session import binding_key_str
+
+    by_target = facts.get("privileges_by_target")
+    if isinstance(by_target, Mapping):
+        return dict(by_target.get(binding_key_str(params)) or {})
+    return dict(facts.get("privileges") or {})
+
+
 async def apply_result(session: Any, rt: Any, dev: Any, res: Any) -> bool:
     """The writer's hook for a `db` result. For each `mssql_instance` binding of the device:
     the instance facts of an `about` row of this job, the AG offers of its `ag_listeners` rows
-    (S5-09), and the privilege report when the check ran now (the session is the device's, so
-    the report is every instance binding's). Returns whether the device's mark changed."""
-    rep = dict(((res.facts or {}).get("privileges")) or {})
-    ran = bool(rep.pop("checked", False))
+    (S5-09), and the privilege report when the check ran now ([S5-04] each binding the report
+    of its own target, `facts["privileges_by_target"]`).
+    Returns whether the device's mark changed."""
+    facts = res.facts or {}
     changed = False
     for b in await _bindings_of(session, dev.id):
         bid = int(b.id)
+        rep = report_for(b.params or {}, facts)
+        ran = bool(rep.pop("checked", False))
         about_rows = _first_rows(res, bid, ABOUT_QUERY)
         about = about_of(about_rows[0] if about_rows else None)
         if about is not None:
@@ -508,28 +522,49 @@ def _sql_reason(res: Any) -> dict[str, Any]:
 
 
 async def check_instance_gate(session: Any, device: Any, params: Mapping[str, Any]) -> None:
-    """NL-1 for the bind: the binding's `instance` param against an instance fixed in the
-    device's effective `db` credential (else the stored password would be sent to another
-    instance than the one it was saved for) → `422 secret_required`."""
+    """NL-1 for the bind (network lead's ruling, S5-04): the binding's `instance` / `port`
+    params are travel values. When the device's effective `db` credential stores a password and
+    **fixes** an instance or a port, a binding naming another instance or port would send that
+    password elsewhere → `422 secret_required`. A credential that fixes neither is a device-wide
+    login by the admin's choice: several instances of the same device may be bound under it
+    (the target is always the device record's own host; a bind has no host override)."""
     from netmon.infra import credentials as cr
 
-    want = params.get("instance")
-    if not isinstance(want, str) or not want.strip():
+    inst = params.get("instance")
+    want_inst = inst.strip() if isinstance(inst, str) and inst.strip() else None
+    port = params.get("port")
+    want_port = port if isinstance(port, int) and not isinstance(port, bool) and port > 0 else None
+    if want_inst is None and want_port is None:
         return
     res = await cr.resolve_device(session, device, cr.DB)
     plain = await cr.open_handle(session, res.handle) if res.handle is not None else None
-    fixed = (plain or {}).get("instance")
-    if plain and plain.get("password") and fixed and fixed.lower() != want.strip().lower():
-        from netmon.api.errors import ApiError
+    if not plain or not plain.get("password"):
+        return
+    fixed_inst = plain.get("instance") or None
+    fixed_port = plain.get("port") or None
+    loc: str | None = None
+    if want_inst is not None and fixed_inst and fixed_inst.lower() != want_inst.lower():
+        loc = "instance"
+    elif want_port is not None and fixed_port and int(fixed_port) != want_port:
+        loc = "port"
+    elif (
+        want_inst is not None
+        and want_port is None
+        and fixed_port
+        and not (fixed_inst and fixed_inst.lower() == want_inst.lower())
+    ):
+        loc = "instance"  # another instance, while the credential fixes a port
+    if loc is None:
+        return
+    from netmon.api.errors import ApiError
 
-        raise ApiError(
-            422,
-            "secret_required",
-            "The device's database credential is saved for another instance: enter the "
-            "credential for this instance (or leave the credential's instance empty)",
-            [{"loc": ["body", "params", "instance"], "msg": "another instance than the "
-              "credential's"}],
-        )  # fmt: skip
+    raise ApiError(
+        422,
+        "secret_required",
+        "The device's database credential is saved for another instance or port: enter the "
+        "credential for this one (or leave the credential's instance and port empty)",
+        [{"loc": ["body", "params", loc], "msg": f"another {loc} than the credential's"}],
+    )
 
 
 async def preview_settings(session: Any, snapshot: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -625,9 +660,12 @@ async def preview_block(
         remaining = deadline - loop.time()
         if remaining > 1:
             try:
-                rep, _ran = await asyncio.wait_for(
-                    check.maybe_check(sess, True, 0.0, check.checker_for(SOURCE)), remaining
-                )
+                from netmon.infra.sql import privileges as sql_privileges
+                from netmon.infra.sql.session import binding_key
+
+                # [S5-04] the binding's own instance (params.instance / params.port)
+                key = binding_key(facts.snapshot.get("params") or {})
+                rep = await asyncio.wait_for(sql_privileges.run_checker(sess, key), remaining)
             except Exception as exc:  # noqa: BLE001 - the block says what it could read
                 warnings.append(f"The privileges could not be checked: {type(exc).__name__}")
                 rep = check.unknown_report("the check failed")
@@ -663,7 +701,9 @@ def check_body(template_id: str, body: Any) -> None:
         raise validation_error(["body", "sql"], "only for mssql_instance")
 
 
-async def fresh_check(session: Any, device: Any) -> dict[str, Any]:
+async def fresh_check(
+    session: Any, device: Any, params: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
     """A privilege check on its own short SQL session with the device's effective `db`
     credential (no transaction open while the server answers). `502 db_error` names the step
     (never the server's text with literals: the session's messages are sanitised, NL-3)."""
@@ -671,7 +711,6 @@ async def fresh_check(session: Any, device: Any) -> dict[str, Any]:
     from netmon.infra import credentials as cr
     from netmon.infra import kinds
     from netmon.infra.collector.interface import CollectFailure, DeviceRef
-    from netmon.infra.privileges import check
 
     spec = kinds.get("sql_query")
     if spec is None or spec.session_factory is None:
@@ -690,7 +729,11 @@ async def fresh_check(session: Any, device: Any) -> dict[str, Any]:
     sess = spec.session_factory()
     try:
         await sess.open(ref, secret)
-        rep, _ran = await check.maybe_check(sess, True, 0.0, check.checker_for(SOURCE))
+        from netmon.infra.sql import privileges as sql_privileges
+        from netmon.infra.sql.session import binding_key
+
+        # [S5-04] the binding's own instance (params.instance / params.port)
+        rep = await sql_privileges.run_checker(sess, binding_key(params or {}))
     except CollectFailure as exc:
         raise ApiError(
             502,
@@ -703,14 +746,16 @@ async def fresh_check(session: Any, device: Any) -> dict[str, Any]:
     return dict(rep or {})
 
 
-async def before_bind(session: Any, device: Any, body: Any) -> dict[str, Any] | None:
+async def before_bind(
+    session: Any, device: Any, body: Any, params: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
     """With `accept_risk_digest`: a fresh check — another digest → `409 privileges_changed`
     (nothing created). Returns the report to store."""
     if body is None or not getattr(body, "accept_risk_digest", None):
         return None
     from netmon.api.errors import ApiError
 
-    rep = await fresh_check(session, device)
+    rep = await fresh_check(session, device, params)
     if rep.get("digest") != body.accept_risk_digest:
         raise ApiError(
             409,

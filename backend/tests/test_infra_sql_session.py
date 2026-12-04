@@ -462,3 +462,57 @@ def test_pytds_host_check_never_used() -> None:
     from pytds import tds_base
 
     assert login.enc_flag == tds_base.PreLoginEnc.ENCRYPT_ON
+
+
+# ------------------------------------------------------------------ S5-04 several instances
+def test_secret_for_targets() -> None:
+    base = {"port": 1433, "instance": None, "use_browser": False, "password": "x"}
+    assert S.secret_for(base, S.CREDENTIAL) == base
+    assert S.secret_for(base, (None, 1500))["port"] == 1500
+    t = S.secret_for(base, ("INST2", 1501))
+    assert (t["instance"], t["port"]) == ("INST2", 1501)
+    with pytest.raises(SqlError) as e:  # a named instance without a port and no Browser
+        S.secret_for(base, ("INST2", None))
+    assert e.value.reason == "instance_not_found"
+    t = S.secret_for({**base, "use_browser": True}, ("INST2", None))
+    assert (t["instance"], t["port"]) == ("INST2", None)  # the Browser answers the port
+    own = {**base, "instance": "INST1", "port": 1600}
+    assert S.secret_for(own, ("inst1", None))["port"] == 1600  # its own instance: its port
+
+
+async def test_two_instances_one_device(tds_sim_factory: Any, names: dict[str, list[str]]) -> None:
+    """Two instances on one host (ports): each query reaches its own; a TLS failure of one
+    marks only that one; privilege reports are kept per instance."""
+    from netmon.infra.sql import privileges as P
+    from tests.test_infra_sql_conntest import register_privileges
+
+    a = tds_sim_factory("2022", statements={"databases": (DBS, ["name", "state_desc"])})
+    b = tds_sim_factory("2019", statements={"databases": (DBS, ["name", "state_desc"])},
+                        profile="sysadmin", password=a.password)  # fmt: skip
+    b.pki, b.cert_sha256 = a.pki, a.cert_sha256  # one machine: one certificate
+    for st in (a, b):
+        register_privileges(st)
+    names[NAME] = [a.host]
+    s = await opened(a)
+    qa, qb = query(port=a.port), query(instance="INST2", port=b.port)
+    ctx = ExecCtx()
+    await s.prepare_job([qa, qb], ctx)  # two targets: nothing pre-opened
+    assert s._ready is None
+    ra, rb = await S.run_query(s, qa, ctx), await S.run_query(s, qb, ctx)
+    assert ra.status == "ok" and rb.status == "ok", (ra.message, rb.message)
+    assert len(a.entries("login7")) == 1 and len(b.entries("login7")) == 1
+    assert s.target_keys([qa, qb, qa]) == [(None, a.port), ("INST2", b.port)]
+    reps = await P.check_targets(s, s.target_keys([qa, qb]))
+    assert reps[(None, a.port)]["state"] == "read_only"
+    assert reps[("INST2", b.port)]["state"] == "excess"
+    assert s.privilege_reports == reps
+    # a TLS failure of instance B: B is marked, A keeps working in the same job
+    b.set_fault("tls_cert", "wrong_ca")
+    s2 = await opened(a)
+    rb2 = await S.run_query(s2, qb, ctx)
+    assert rb2.status == "error"
+    assert ("INST2", b.port) in s2.downs and (None, a.port) not in s2.downs
+    assert (await S.run_query(s2, qa, ctx)).status == "ok"
+    rb3 = await S.run_query(s2, qb, ctx)
+    assert rb3.message.startswith("not run:")
+    assert a.violations == [] and b.violations == []

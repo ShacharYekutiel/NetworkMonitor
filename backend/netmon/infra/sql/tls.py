@@ -31,10 +31,11 @@ ENCRYPT_MODES = ("mandatory", "strict")
 
 
 class TlsRefused(Exception):
-    def __init__(self, reason: str, message: str) -> None:
+    def __init__(self, reason: str, message: str, cert_sha256: str | None = None) -> None:
         super().__init__(message)
         self.reason = reason
         self.message = message
+        self.cert_sha256 = cert_sha256  # the server's certificate (shown, so it can be pinned)
 
 
 @dataclass(frozen=True)
@@ -173,7 +174,7 @@ def check_peer(tls_conn: Any, policy: TlsPolicy) -> str:
         raise TlsRefused("tls", "the server sent no certificate")
     digest = leaf_sha256(leaf)
     if policy.pinned_sha256 and digest != policy.pinned_sha256:
-        raise TlsRefused("tls", PIN_MISMATCH)
+        raise TlsRefused("tls", PIN_MISMATCH, digest)
     if policy.verify:
         store = _store(policy)
         intermediates = [
@@ -185,7 +186,9 @@ def check_peer(tls_conn: Any, policy: TlsPolicy) -> str:
             ).verify_certificate()
         except crypto.X509StoreContextError as exc:
             detail = str(exc.args[0]) if exc.args else "verification failed"
-            raise TlsRefused("tls", f"certificate verify failed: {detail}"[:200]) from None
+            raise TlsRefused("tls", f"certificate verify failed: {detail}"[:200], digest) from None
         if not _name_matches(leaf, policy.server_name):
-            raise TlsRefused("tls", f"the certificate does not name {policy.server_name[:100]}")
+            raise TlsRefused(
+                "tls", f"the certificate does not name {policy.server_name[:100]}", digest
+            )
     return digest

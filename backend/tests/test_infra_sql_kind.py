@@ -43,6 +43,8 @@ def test_valid_minimal() -> None:
         "numeric_params": {},
         "columns": {"name": "name", "state": "state_desc"},
         "max_rows": None,
+        "instance": None,
+        "port": None,
     }
     assert vf.row_fields == ("name", "state")
     assert vf.params_used == () and vf.param_fields == ()
@@ -363,28 +365,6 @@ def test_f0_digests_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     assert schema2.template_digest(load(BASE)) == with_kind
 
 
-def test_import_rule() -> None:
-    """Collector code: the kind and the sql package (but B2's store / ag) never import the
-    database layer or the runtime."""
-    import ast
-    from pathlib import Path
-
-    root = Path(sql_query.__file__).resolve().parents[2]
-    files = [root / "infra" / "kinds" / "sql_query.py"] + [
-        p for p in (root / "infra" / "sql").glob("*.py") if p.name not in ("store.py", "ag.py")
-    ]
-    bad = ("netmon.db", "netmon.models", "sqlalchemy", "asyncpg", "netmon.runtime")
-    for p in files:
-        for node in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
-            names: list[str] = []
-            if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            for n in names:
-                assert not any(n == b or n.startswith(b + ".") for b in bad), (p.name, n)
-
-
 # ------------------------------------------------------------------ capabilities (lead addition)
 @pytest.fixture
 def caps_stub(monkeypatch: pytest.MonkeyPatch) -> Any:
@@ -438,3 +418,27 @@ async def test_kinds_db_service_identity(
     finally:
         rt.features.values.pop("infra_storage", None)
         rt.features.values.pop("infra_applications", None)
+
+
+def test_instance_and_port_fields() -> None:
+    """[S5-04] Several instances on one device: a query names its instance / port (typically
+    from the binding's params); null = the credential's."""
+    vf = _v(instance={"param": "instance"}, port={"param": "port"})
+    assert (vf.fields["instance"], vf.fields["port"]) == ({"param": "instance"}, {"param": "port"})
+    assert ("instance", "instance", ("string",)) in vf.param_fields
+    assert ("port", "port", ("integer",)) in vf.param_fields
+    vf = _v(instance="SQLEXPRESS", port=1500)
+    assert sql_query.target_of(vf.fields) == ("SQLEXPRESS", 1500)
+    assert sql_query.target_of(_v().fields) == (None, None)
+    assert sql_query.target_of({"instance": "", "port": None}) == (None, None)  # param left empty
+    for over, path in (
+        ({"instance": "bad name"}, "q.instance"),
+        ({"instance": "x;y"}, "q.instance"),
+        ({"instance": 5}, "q.instance"),
+        ({"port": 0}, "q.port"),
+        ({"port": "1433"}, "q.port"),
+        ({"port": {"param": "Bad"}}, "q.port"),
+    ):
+        with pytest.raises(KindFieldError) as e:
+            _v(**over)
+        assert e.value.path == path

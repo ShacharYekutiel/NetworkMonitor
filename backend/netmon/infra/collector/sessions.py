@@ -140,6 +140,61 @@ async def _storage_privileges(
     return None
 
 
+async def _sql_privileges(
+    sess: Any, job: CollectJob, ctx: ExecCtx, extra: dict[str, Any]
+) -> tuple[str, list[QueryResult]] | None:
+    """[infra-S5] S5-04 the SQL Server check **per target** (instance, port) of the job: one
+    device can hold several instances, each with its own grants. `facts["privileges"]` = the
+    first target's report (as the other sources), `facts["privileges_by_target"]` = every
+    target's (`netmon.infra.sql.session.key_str`). A blocked target's queries are not run
+    (`sess.blocked`); only when every target is blocked does the job stop here, as the other
+    sources. `previous_facts["privileges"]["by_target"]`: each target's accepted digest."""
+    from netmon.infra.privileges import state
+    from netmon.infra.sql import privileges as sql_privileges
+    from netmon.infra.sql.session import key_str
+
+    src = state.SOURCES[job.source]
+    want = dict((job.previous_facts or {}).get("privileges") or {})
+    accepted = dict(want.get("by_target") or {})
+    from netmon.infra.sql.session import CREDENTIAL
+
+    target_keys = getattr(sess, "target_keys", None)
+    keys = target_keys(job.queries) if target_keys is not None else [CREDENTIAL]
+    try:
+        got = await sql_privileges.maybe_check_targets(
+            sess,
+            keys,
+            bool(want.get("force")) or not job.queries,
+            float(want.get("interval_s") or sql_privileges.DEFAULT_INTERVAL_S),
+        )
+    except Exception as exc:  # noqa: BLE001 - the check failed: nothing is collected
+        extra["error"] = CollectError(
+            "privileges",
+            "protocol",
+            clip_message(f"privilege check failed: {type(exc).__name__}") or "",
+        )
+        return "failed", []
+    by_target = {key_str(k): {**(rep or {}), "checked": ran} for k, (rep, ran) in got.items()}
+    first = by_target[key_str(keys[0])]
+    extra["facts"] = {"privileges": first, "privileges_by_target": by_target}
+    block = bool(want.get("block", True))
+    blocked = {
+        k
+        for k, (rep, _ran) in got.items()
+        if state.blocking(rep, accepted.get(key_str(k), want.get("accepted_digest")), block)
+    }
+    sess.blocked = blocked
+    if blocked and len(blocked) == len(keys):
+        rep = got[keys[0]][0]
+        extra["error"] = CollectError(
+            "privileges", "excess_privileges", state.blocked_message(src, rep or {})
+        )
+        return "failed", []
+    if not job.queries:
+        return "ok", []
+    return None
+
+
 def utc_iso(ts: float | None = None) -> str:
     dt = datetime.fromtimestamp(time.time() if ts is None else ts, UTC)
     return dt.isoformat().replace("+00:00", "Z")
@@ -303,7 +358,13 @@ class SessionPool:
                     # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the
                     # runtime always asks for it; a job built elsewhere, e.g. a test, runs
                     # without it)
-                    hook = _vsphere_privileges if source == "vsphere" else _storage_privileges
+                    hook = (
+                        _vsphere_privileges
+                        if source == "vsphere"
+                        else _sql_privileges
+                        if source == "db"  # [infra-S5] per instance (target) of the device
+                        else _storage_privileges
+                    )
                     stop = await hook(sess, job, ctx, extra)
                     if stop is not None:
                         keep = False  # login, check, logout: nothing else is sent

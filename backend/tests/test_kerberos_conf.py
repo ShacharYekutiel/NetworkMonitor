@@ -604,3 +604,26 @@ async def test_db_realm_conflict_sso_wins(db_stub: SimpleNamespace, tmp_path: Pa
     assert "evil.example.net" not in text and "BAD" not in text
     assert db_stub.events and any(_names_realm(e, "EXAMPLE.NET") for e in db_stub.events)
     assert any("SQL Server Kerberos realm" in e for e in db_stub.events)
+
+
+async def test_db_and_winrm_same_realm_stable(db_stub: SimpleNamespace, tmp_path: Path) -> None:
+    """[infra-S5] A winrm and a db credential naming the same realm with different KDCs: one
+    realm entry, the KDC list in a stable order (winrm's first); refreshes with nothing changed
+    neither rewrite the file (mtime unchanged) nor raise a warning event."""
+    run = tmp_path / "run"
+    conf = run / "krb5.conf"
+    kc.write_sso(run, ["EXAMPLE.NET"])
+    db_stub.rt.features.values["infra_servers"] = True
+    db_stub.rt.features.values["infra_applications"] = True
+    db_stub.rows = [{"auth": "kerberos", "realm": "CORP.EXAMPLE", "kdc": ["dc1.corp.example"]}]
+    db_stub.db_rows = [{"auth": "kerberos", "realm": "corp.example", "kdc": ["dc9.corp.example"]}]
+    await kc.refresh(db_stub.rt)
+    text = conf.read_text()
+    assert text.count("CORP.EXAMPLE = {") == 1
+    assert text.index("dc1.corp.example") < text.index("dc9.corp.example")
+    before = conf.stat().st_mtime_ns
+    for _ in range(3):
+        await kc.refresh(db_stub.rt)
+        assert conf.read_text() == text
+    assert conf.stat().st_mtime_ns == before
+    assert db_stub.events == []

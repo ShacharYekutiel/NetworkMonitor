@@ -182,14 +182,6 @@ def test_kerberos_login_plain_pytds_with_the_plugin(
     no_secret(stub, tds_kdc.password)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=SqlError,
-    reason="product defect (QA4, 2026-12-04): pytds calls authentication.close() on LOGINACK "
-    "(pytds/tds_session.py:1570-1572); TdsAuth.close() resets the context (sql/auth.py), so "
-    "client.py's verify() after process_login_tokens() always reports 'the server did not "
-    "complete Kerberos mutual authentication'. Remove this marker with the fix.",
-)
 async def test_kerberos_login_through_the_session(
     tds_sim_factory: Any, tds_kdc: TdsKdc, monkeypatch: pytest.MonkeyPatch
 ) -> None:

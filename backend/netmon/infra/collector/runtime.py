@@ -1298,8 +1298,25 @@ class InfraCollector:
                 "LEFT JOIN infra_collection_state cs ON cs.device_id = s.device_id "
                 "AND cs.source = :src WHERE s.device_id = :d"
             )
+        by_target: dict[str, str | None] | None = None
         async with self.rt.sessionmaker() as session:
             row = (await session.execute(text(sql), {"d": gk[0], "src": src.source})).first()
+            if src.source == "db":  # [infra-S5] S5-04 each instance binding's acceptance
+                from netmon.infra.sql.session import binding_key_str
+
+                by_target = {
+                    binding_key_str(r.params or {}): r.risk_accepted_digest
+                    for r in (
+                        await session.execute(
+                            text(
+                                "SELECT b.params, s.risk_accepted_digest FROM template_bindings b "
+                                f"JOIN {src.table} s ON s.binding_id = b.id "
+                                "WHERE b.device_id = :d ORDER BY b.id"
+                            ),
+                            {"d": gk[0]},
+                        )
+                    ).all()
+                }
             block = bool(await settings_svc.get(session, src.protection_key))
             interval = float(await settings_svc.get(session, src.interval_key))
             batch = (
@@ -1317,6 +1334,8 @@ class InfraCollector:
             "interval_s": interval,
             "batch": batch,
         }
+        if by_target is not None:
+            facts["by_target"] = by_target
         if row is None or row.state != "blocked":
             return facts, None
         now = self.clock()

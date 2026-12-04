@@ -345,8 +345,6 @@ async def _run_test(
         )
     if kind != "db" and body.instance is not None:  # [infra-S5]
         raise validation_error(["body", "instance"], "instance is only valid for db profiles")
-    if kind == "db":  # [infra-S5] the db connection test is S5-04's; never the SSH test
-        raise ApiError(422, "not_implemented", "The database connection test is not available yet")
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
     elif kind != "http_api" and body.path is not None:
@@ -374,6 +372,8 @@ async def _run_test(
             out = await _storage_test(rt, host, stored, profile_id, body.port)
         elif kind == "winrm":  # [infra-S3] S3-04 (never the SSH test)
             out = await _winrm_test(rt, host, stored, profile_id, body.port)
+        elif kind == "db":  # [infra-S5] S5-04 (never the SSH test; NL-1 gate already applied)
+            out = await _db_test(rt, host, stored)
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -508,6 +508,55 @@ async def _winrm_test(
     if not ok:
         keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
         raise ApiError(502, "winrm_error", out["message"], [{k: out[k] for k in keys}])
+    rep = out["privileges"]
+    out["privileges"] = privileges_out(rep, rep["blocking"], True)
+    return out
+
+
+async def _db_test(rt: RT, host: str, plain: Any) -> dict[str, Any]:
+    """[infra-S5] S5-04 `db` connection test (api.md § [infra-S5] Endpoints; architecture
+    § IT.10.3 / IT.10.4 / IT.10.7). `plain`: the plaintext credential the NL-1 gate built
+    (`db_test_form` / `db_profile_test_form`: a stored secret only for the device whose effective
+    `db` credential it is, with unchanged travel rules), the request's port / instance merged.
+    The installation's limits and protections, krb5.conf brought up to date for Kerberos, then
+    `netmon.infra.sql.conntest.run`. Reads only; nothing stored, never pins, never accepts.
+    `502 db_error` names the step and the reason; no message carries credential material."""
+    from netmon import kerberos_conf
+    from netmon.infra import credentials as cr
+    from netmon.infra.sql import conntest as sql_conntest
+    from netmon.infra.sql.session import SqlLimits
+    from netmon.infra.storage.sources import privileges_out
+    from netmon.services import settings as settings_svc
+
+    plain = dict(plain or {})
+    secret = cr.db_session_secret(plain)
+    async with rt.sessionmaker() as session:
+
+        async def get(key: str) -> Any:
+            return await settings_svc.get(session, key)
+
+        protection = bool(await get("infra_sql_block_excess_privileges"))
+        limits = SqlLimits(
+            statement_timeout_s=float(await get("infra_sql_statement_timeout_s")),
+            lock_timeout_ms=int(await get("infra_sql_lock_timeout_ms")),
+            browser_timeout_ms=int(await get("infra_sql_browser_timeout_ms")),
+            max_rows=int(await get("infra_query_max_rows")),
+            privilege_db_batch=int(await get("infra_sql_privilege_db_batch")),
+            ntlm_allowed=bool(await get("infra_ntlm_allowed")),
+        )
+    if secret.get("auth") == "kerberos":
+        await kerberos_conf.refresh(rt)
+    ok, out = await sql_conntest.run(
+        host,
+        secret,
+        limits,
+        protection_on=protection,
+        kdc_required_with_sso=secret.get("auth") == "kerberos"
+        and kerberos_conf.kdc_required_with_sso(plain),
+    )
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "db_error", out["message"], [{k: out[k] for k in keys}])
     rep = out["privileges"]
     out["privileges"] = privileges_out(rep, rep["blocking"], True)
     return out

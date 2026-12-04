@@ -69,6 +69,7 @@ class SqlError(Exception):
         self.message = message
         self.number = number
         self.final = final
+        self.cert_sha256: str | None = None  # set by a TLS refusal (the server's certificate)
 
 
 def installed() -> bool:
@@ -319,7 +320,9 @@ def prelogin_and_login(
         raise
     except sql_tls.TlsRefused as exc:
         ts.close()
-        raise _err("tls", exc.reason, exc.message) from None
+        err = _err("tls", exc.reason, exc.message)
+        err.cert_sha256 = exc.cert_sha256
+        raise err from None
     except tds_base.Error as exc:
         ts.close()
         text = str(exc).lower()

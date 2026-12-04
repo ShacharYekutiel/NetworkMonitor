@@ -48,10 +48,16 @@ class TdsAuth:
         self._ctx = ctx
         self.mechanism = mechanism
         self.mutual = mutual  # Kerberos: the server must prove its identity
+        # recorded when the context completes: pytds calls close() (which resets the context)
+        # as soon as LOGINACK arrives, before our verify() runs (QA4 finding on S5-03)
+        self.completed = False
 
     def _step(self, token: bytes | None) -> bytes:
         try:
-            return bytes(self._ctx.step(token) or b"")
+            out = bytes(self._ctx.step(token) or b"")
+            if getattr(self._ctx, "complete", False):
+                self.completed = True
+            return out
         except kerberos.KerberosError as exc:
             raise _login_error(exc) from None
         except SqlError:
@@ -76,7 +82,7 @@ class TdsAuth:
 
     @property
     def complete(self) -> bool:
-        return bool(getattr(self._ctx, "complete", False))
+        return self.completed or bool(getattr(self._ctx, "complete", False))
 
     def verify(self) -> None:
         """After LOGINACK: mutual authentication done (Kerberos)."""

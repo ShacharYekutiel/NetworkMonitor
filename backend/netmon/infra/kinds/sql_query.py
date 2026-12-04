@@ -16,6 +16,10 @@ Fields:
 - `columns`: `{<row field>: <result column name>}` (1–32) — the rows carry exactly these
   fields;
 - `max_rows?`: 1–1 000 000, also capped by `infra_query_max_rows`.
+- [S5-04] `instance?` / `port?`: the SQL Server instance this query reads (a name or a string
+  `{param: key}`; a port 1–65535 or an integer `{param: key}`; null = the credential's). Several
+  instances on one device are bound separately: each binding's queries name their own instance,
+  and the session keeps one target (and one privilege report) per (instance, port).
 
 `describe` never shows a literal (NL-3): literals and numbers become `?`.
 
@@ -47,7 +51,8 @@ from netmon.infra.kinds.base import (
 SOURCE = "db"
 ENGINES = ("mssql",)
 DIALECT = {"mssql": "mssql"}
-KEYS = ("engine", "database", "statement", "columns", "max_rows", "cursor")
+KEYS = ("engine", "database", "statement", "columns", "max_rows", "instance", "port", "cursor")
+INSTANCE_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#-]{0,127}$")  # never interpolated anywhere
 MAX_COLUMNS = 32
 MAX_ROWS = 1_000_000  # the range of infra_query_max_rows
 DATABASE_MAX = 128  # sysname
@@ -150,6 +155,16 @@ def render(fields: Mapping[str, Any]) -> str:
     return PLACEHOLDER_RE.sub(one, statement)
 
 
+def target_of(fields: Mapping[str, Any]) -> tuple[str | None, int | None]:
+    """(instance, port) a query names after its params are substituted (None: the
+    credential's). An empty instance (a param left empty) is the default instance's."""
+    inst = fields.get("instance")
+    port = fields.get("port")
+    i = inst if isinstance(inst, str) and INSTANCE_RE.match(inst) else None
+    p = port if is_int(port) and 1 <= int(port) <= 65535 else None
+    return i, (int(p) if p is not None else None)
+
+
 def database_name(v: Any) -> str | None:
     """The database to switch to (None = the login's default); raises ValueError otherwise."""
     if v is None:
@@ -229,6 +244,32 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         raise KindFieldError(spath, str(exc)) from None
     numeric = {k: {"param": k} for k in keys}
     param_fields.extend((f"numeric_params.{k}", k, NUMERIC_TYPES) for k in keys)
+    instance = d.get("instance")
+    iref = param_ref(instance)
+    if iref is not None:
+        if not PARAM_KEY_RE.match(iref):
+            raise KindFieldError(
+                join(path, "instance"), f"invalid value: invalid parameter name: {iref}"
+            )
+        param_fields.append(("instance", iref, ("string",)))
+        instance = {"param": iref}
+    elif instance is not None and (
+        not isinstance(instance, str) or not INSTANCE_RE.match(instance)
+    ):
+        raise KindFieldError(
+            join(path, "instance"), "invalid value: not a SQL Server instance name"
+        )
+    port = d.get("port")
+    pref = param_ref(port)
+    if pref is not None:
+        if not PARAM_KEY_RE.match(pref):
+            raise KindFieldError(
+                join(path, "port"), f"invalid value: invalid parameter name: {pref}"
+            )
+        param_fields.append(("port", pref, ("integer",)))
+        port = {"param": pref}
+    elif port is not None:
+        port = int_in(port, join(path, "port"), 1, 65535)
     columns = _columns(d["columns"], join(path, "columns"))
     max_rows = d.get("max_rows")
     if max_rows is not None:
@@ -241,6 +282,8 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
             "numeric_params": numeric,
             "columns": columns,
             "max_rows": max_rows,
+            "instance": instance,
+            "port": port,
         },
         row_fields=tuple(columns),
         params_used=tuple(dict.fromkeys(k for _p, k, _t in param_fields)),

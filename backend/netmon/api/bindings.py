@@ -255,7 +255,7 @@ async def create_binding(
     winrm_report = await server_bind.before_bind(session, device, body.winrm)  # [infra-S3]
     if winrm_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
-    sql_report = await sql_store.before_bind(session, device, body.sql)  # [infra-S5] S5-08
+    sql_report = await sql_store.before_bind(session, device, body.sql, params)  # [infra-S5]
     if sql_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, seed or device, snapshot)

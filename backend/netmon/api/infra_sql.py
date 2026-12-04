@@ -106,7 +106,8 @@ async def sql_check(binding_id: int, _: Admin, rt: RT, session: DB) -> dict[str,
     dev = await session.get(Device, b.device_id)
     who = SimpleNamespace(id=dev.id, name=dev.name)
     bid = b.id
-    rep = await sql.fresh_check(session, dev)  # ends the transaction before the server answers
+    params = dict(b.params or {})  # [S5-04] the binding's own instance
+    rep = await sql.fresh_check(session, dev, params)  # the transaction ends before the answer
     out = await sql.apply_report(session, rt, bid, who, rep)
     await session.commit()
     b = await sql.sql_binding(session, bid)

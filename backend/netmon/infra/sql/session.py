@@ -323,18 +323,82 @@ def error_text(err: SqlError) -> str:
 
 
 # ------------------------------------------------------------------ the session
+TargetKey = tuple[str | None, int | None]  # a query's (instance, port); (None, None) = credential's
+CREDENTIAL: TargetKey = (None, None)
+
+
+def key_str(key: TargetKey) -> str:
+    """A target key as JSON text (facts, store): `<instance>|<port>`, empty parts = the
+    credential's."""
+    inst, port = key
+    return f"{inst or ''}|{port or ''}"
+
+
+def binding_key(params: Mapping[str, Any]) -> TargetKey:
+    """The target of an `mssql_instance` binding from its params (`instance`, `port`; ""/0 =
+    the credential's), as its queries name it after substitution."""
+    return sql_query.target_of({"instance": params.get("instance"), "port": params.get("port")})
+
+
+def binding_key_str(params: Mapping[str, Any]) -> str:
+    return key_str(binding_key(params))
+
+
+def secret_for(secret: Mapping[str, Any], key: TargetKey) -> dict[str, Any]:
+    """The credential pointed at one instance of its device (S5-04: several instances on one
+    device, each binding naming its own): the query's port wins; a named instance without a port
+    needs the SQL Browser (`use_browser`) unless it is the credential's own instance."""
+    inst, port = key
+    s = dict(secret)
+    if port is not None:
+        s["port"] = port
+        if inst is not None:
+            s["instance"] = inst
+    elif inst is not None and inst.lower() != str(s.get("instance") or "").lower():
+        if not s.get("use_browser"):
+            raise SqlError(
+                "resolve", "instance_not_found",
+                "this instance needs a port (the binding's port, or the SQL Browser)",
+            )  # fmt: skip
+        s["instance"], s["port"] = inst, None
+    return s
+
+
 class SqlSession:
+    """One per (device, `db`): the credential, and per target (instance, port) its resolved
+    address list, its failure mark and its privilege report. No connection is kept between
+    queries (one per query)."""
+
     def __init__(self) -> None:
         self.device: DeviceRef | None = None
         self._secret: dict[str, Any] = {}
-        self.target: Target | None = None
+        self.targets: dict[TargetKey, Target] = {}
         self.auth_failed = False
-        self.down: SqlError | None = None  # the job's connect / TLS failure (not repeated)
+        self.downs: dict[TargetKey, SqlError] = {}  # connect / TLS failures (not repeated)
         self.limits = SqlLimits()
-        self._ready: client.Connection | None = None
+        self._ready: tuple[TargetKey, client.Connection] | None = None
         self.address: str | None = None
         self.addresses_tried = 0
         self.cert_sha256: str | None = None
+        self.privilege_reports: dict[TargetKey, dict[str, Any]] = {}
+        self.privilege_checked: dict[TargetKey, float] = {}  # monotonic time of each check
+        self.blocked: set[TargetKey] = set()  # targets blocked by excess rights (this job)
+
+    # the credential's own target (the connection test, the bind preview, one-instance devices)
+    @property
+    def target(self) -> Target | None:
+        return self.targets.get(CREDENTIAL)
+
+    @target.setter
+    def target(self, t: Target | None) -> None:
+        if t is None:
+            self.targets.pop(CREDENTIAL, None)
+        else:
+            self.targets[CREDENTIAL] = t
+
+    @property
+    def down(self) -> SqlError | None:
+        return self.downs.get(CREDENTIAL)
 
     def apply_ctx(self, ctx: ExecCtx) -> None:
         self.limits = SqlLimits.of(ctx)
@@ -347,6 +411,14 @@ class SqlSession:
     def login(self) -> str | None:
         return self._secret.get("username") or None
 
+    @staticmethod
+    def key_of(q: ResolvedQuery) -> TargetKey:
+        return sql_query.target_of(q.fields)
+
+    def target_keys(self, queries: list[ResolvedQuery]) -> list[TargetKey]:
+        """The distinct targets of a job's queries, in order (privilege check per target)."""
+        return list(dict.fromkeys(self.key_of(q) for q in queries)) or [CREDENTIAL]
+
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
         client.load()  # NotInstalled → connect / not_installed
         s = dict(secret or {})
@@ -355,7 +427,8 @@ class SqlSession:
         self.device = device
         self._secret = s
         self.auth_failed = False
-        self.down = None
+        self.downs = {}
+        self.targets = {}
         try:
             check_policy(TlsPolicy.from_secret(device.host, s))
             self.target = await resolve_target(device.host, s, self.limits)  # request time
@@ -364,45 +437,58 @@ class SqlSession:
         except SqlError as exc:
             raise CollectFailure(exc.message, step=exc.step, cls=exc.reason) from None
 
-    async def connect(self, ctx: ExecCtx | None = None) -> client.Connection:
-        """A new logged-in connection (raises `SqlError`); marks the session on a failure."""
+    async def connect(
+        self, ctx: ExecCtx | None = None, key: TargetKey = CREDENTIAL
+    ) -> client.Connection:
+        """A new logged-in connection to one target (raises `SqlError`); marks the session on a
+        failure (a refused login: every target; a connect / TLS failure: that target)."""
         if ctx is not None:
             self.limits = SqlLimits.of(ctx)
         assert self.device is not None
         try:
+            sec = secret_for(self._secret, key)
             conn, target, addr, tried = await open_connection(
-                self.device.host, self._secret, self.limits, target=self.target
+                self.device.host, sec, self.limits, target=self.targets.get(key)
             )
         except SqlError as exc:
             if exc.reason == "login_failed":
                 self.auth_failed = True
             elif exc.step in ("resolve", "connect", "tls"):
-                self.down = exc
+                self.downs[key] = exc
             raise
-        self.target, self.address, self.addresses_tried = target, addr, tried
+        self.targets[key] = target
+        self.address, self.addresses_tried = addr, tried
         self.cert_sha256 = conn.cert_sha256
         return conn
 
-    async def take_connection(self, ctx: ExecCtx | None = None) -> client.Connection:
-        """The job's pre-opened connection, else a new one."""
-        if self._ready is not None:
-            conn, self._ready = self._ready, None
+    async def take_connection(
+        self, ctx: ExecCtx | None = None, key: TargetKey = CREDENTIAL
+    ) -> client.Connection:
+        """The job's pre-opened connection to that target, else a new one."""
+        if self._ready is not None and self._ready[0] == key:
+            conn = self._ready[1]
+            self._ready = None
             return conn
-        return await self.connect(ctx)
+        return await self.connect(ctx, key)
 
     async def prepare_job(self, queries: list[ResolvedQuery], ctx: ExecCtx) -> None:
-        """The first connection of the job: its failure fails the job with its step."""
+        """The first connection of a job whose queries all read one instance: its failure fails
+        the job with its step. With several instances each query reports its own."""
         if not queries or self._ready is not None:
             return
+        keys = self.target_keys(queries)
+        if len(keys) != 1:
+            return
         try:
-            self._ready = await self.connect(ctx)
+            self._ready = (keys[0], await self.connect(ctx, keys[0]))
         except SqlError as exc:
             cls = "auth_failed" if exc.reason == "login_failed" else (exc.reason or "error")
             raise CollectFailure(error_text(exc), step=exc.step, cls=cls) from None
 
     async def close(self) -> None:
         if self._ready is not None:
-            conn, self._ready = self._ready, None
+            conn = self._ready[1]
+            self._ready = None
             await client.in_thread(conn.close)
 
 
@@ -421,8 +507,11 @@ async def run_query(session: SqlSession, q: ResolvedQuery, ctx: ExecCtx) -> Quer
     started = time.monotonic()
     if session.auth_failed:
         return _result(q, started, "error", message="not run: the login was refused")
-    if session.down is not None:
-        return _result(q, started, "error", message=f"not run: {error_text(session.down)}")
+    key = session.key_of(q)
+    if key in session.blocked:
+        return _result(q, started, "error", message="not run: blocked by excess rights")
+    if key in session.downs:
+        return _result(q, started, "error", message=f"not run: {error_text(session.downs[key])}")
     f = q.fields
     try:
         statement = sql_query.prepare(f)
@@ -436,7 +525,7 @@ async def run_query(session: SqlSession, q: ResolvedQuery, ctx: ExecCtx) -> Quer
     wanted = f.get("max_rows")
     max_rows = min(int(wanted), limits.max_rows) if wanted else limits.max_rows
     try:
-        conn = await session.take_connection(ctx)
+        conn = await session.take_connection(ctx, key)
     except SqlError as exc:
         return _result(q, started, "error", message=error_text(exc))
     try:
