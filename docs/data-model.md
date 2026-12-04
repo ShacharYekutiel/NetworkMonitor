@@ -8858,14 +8858,19 @@ actor `system`). Never deleted automatically; `DELETE …/members/{device_id}` r
   0 on a `{setting}` down bound = none). Columns are checked against the target at read time (unknown → null cell).
 - **`wmi_method_read`** catalog gains `registry.sharepoint_setup` (composite; reads exactly `…\16.0` `Version`, `…\16.0\WSS`
   `ServerRole`, `…\16.0\Secure\ConfigDb` `Id`; architecture § IT.12.4). F0 WMI class deny-list gains `Win32_Product`.
+- **As built (S7-01…05, lead 2026-12-04):** with `vhost`, `http_get` rows gain `alive`, `status_code`, `ms`, `tls_ok`,
+  `tls_error`; a TLS certificate failure is the row (`tls_ok: 0`, `alive: 0`, `status_code: null`) and no GET is sent.
+  A set's `key` / `label` may be a list of 2–4 fields (joined `/` / ` / `). `{setting, item}` bounds only in `for_each`
+  sensors. `row_filter` / `cell_bounds` only on foreign views (`X is only for foreign views`). NL-V 5 at save in both
+  directions (binding → `422` at `template_id`; credential / profile → `422` at `credentials`).
 
 ## [infra-S7] Sets
 
 | Template | Set | key | label | attributes | sensor |
 |---|---|---|---|---|---|
-| `sharepoint_server` | `setup` | `setup` (one row) | version | `version`, `server_role`, `farm_id`, `build_month` | attributes-only (read by the farm's member logic and the `servers` foreign view) |
+| `sharepoint_server` | `setup` | `present` (one row) | version | `version`, `server_role`, `farm_id`, `farm_id_note` (`unreadable` \| `not_present` \| null), `build_month` | attributes-only (read by the farm's member logic and the `servers` foreign view) |
 | `sharepoint_server` | `services` | `Name` | `DisplayName` | `State`, `StartMode` | attributes-only; rollup `services_stopped` (Auto and not Running) |
-| `sharepoint_server` | `app_pools` | counter instance | same | `state`, `uptime_s`, `failures`, `recycles`, `worker_processes` | per pool (skip `infra_sharepoint_app_pools_ignore`), `max_from: {setting: infra_sharepoint_app_pool_sensor_max}`, `missing_policy: warning`; rollup `app_pools_not_running` (`status_from: {setting: infra_sharepoint_app_pool_stopped_status}`) |
+| `sharepoint_server` | `app_pools` | counter instance (`_Total` excluded) | same | the counter names `CurrentApplicationPoolState`, `CurrentApplicationPoolUptime`, `TotalWorkerProcessFailures`, `TotalApplicationPoolRecycles`, `CurrentWorkerProcesses` (sensor channels `state`, `uptime_s`, `failures`, `recycles`) | per pool (skip `infra_sharepoint_app_pools_ignore`), `max_from: {setting: infra_sharepoint_app_pool_sensor_max}`, `missing_policy: warning`; rollup `app_pools_not_running` (`status_from: {setting: infra_sharepoint_app_pool_stopped_status}`) |
 | `sharepoint_server` | `iis_sites` | counter instance | same | `current_connections`, `service_uptime` | attributes-only; rollup `sites_stopped` |
 | `sharepoint_farm` | `web_app_servers` | `item` + `member` | `<item host> on <member>` | `alive`, `ms`, `health_score`, `tls_ok`, `tls_error`, `status_code` | per row; rollup `web_app_server_failures` (`count_where alive = 0`) |
 

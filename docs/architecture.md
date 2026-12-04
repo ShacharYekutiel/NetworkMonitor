@@ -7195,11 +7195,18 @@ No new library. Import rule unchanged (httpx only in `infra/kinds/*` and `infra/
 - **No credential with a vhost (NL-1, by construction):** `http_auth` is forced false; no `Authorization` header and
   no client certificate are ever sent, and the device's `http_api` secret is never resolved for such a query. The
   device's `http_api` credential, when one exists, contributes **trust only** (`ca_pem`, `pinned_sha256`).
-- **TLS is reported, not fatal** (the S6 `probe` rule: no secret is at stake, and the point is to see the farm):
-  the verify step runs as usual (system store + the credential's `ca_pem`, or its pin); a failure gives the row
-  fields `tls_ok: 0` and `tls_error: chain | name | expired | pin` and the GET still runs. With no vhost the F0 rule
-  (failure aborts) is unchanged.
-- `http_get` rows gain `tls_ok` / `tls_error` only when `vhost` is set; `status`, `ms` as before.
+- **TLS is reported, not fatal, and never relaxed** (NL-V 3; S7-01 as built, lead 2026-12-04): the verify step runs
+  as usual (system store + the credential's `ca_pem`, or its pin); a certificate failure **is the result**: the query
+  is `ok` with one row `tls_ok: 0`, `tls_error: chain | name | expired | pin`, `alive: 0`, `status_code: null`, and
+  **no GET is sent** (never over an unverified connection). With no vhost the F0 rule (failure aborts) is unchanged.
+- With `vhost`, `http_get` rows gain `alive` (1 when the status is in `expect_status`), `status_code`, `ms`, `tls_ok`,
+  `tls_error`; any HTTP answer is the row (a status outside the list is `alive: 0`, a 3xx is never followed), never a
+  query failure. Each vhost request uses a client of its own (the credential's trust only), so no pooled TLS
+  connection is reused across vhosts (with the egress guard's per-name pools, ff1d173). Without vhost: unchanged.
+- **NL-V 5 at save, both directions:** binding / params change of a template with a vhost check on a device whose
+  effective `http_api` credential would authenticate (`auth` basic / bearer, or a user name / password / token) →
+  `422` at `["body","template_id"]`; saving such a credential (device, group, a chosen profile, a profile edit) that
+  reaches a device with a vhost binding → `422` at `["body","credentials"]`. Trust only (CA / pin) is allowed.
 - **S7-D1 check (2026-12-04, verified; no new dependency):** httpx 0.29.0, httpcore 1.0.9, h11 0.16.0, Python
   3.14.6, OpenSSL 3.5.7 (`backend/tests/test_infra_http_sni.py`, a local TLS server recording the SNI and `Host`). The
   vhost goes as httpcore's `sni_hostname` request extension plus an explicit `Host: vhost[:port]` header, the URL host
@@ -7514,6 +7521,21 @@ in a fixed number of statements.
    absent; columns are checked at read time against the target, unknown → null), `views[].row_filter`,
    `views[].cell_bounds` (IT.12.8). Only on `applies_to: [service]` templates.
 8. `wmi_method_read` catalog `registry.sharepoint_setup`; F0 WMI deny-list + `Win32_Product`.
+
+**As built (S7-01…05; lead's acceptance 2026-12-04, reversible):**
+- A set's `key` / `label` may list 2–4 row fields (`key: [item, member]`): the values joined with `/` (key) and ` / `
+  (label); a row missing one has no key.
+- `{setting, item}` bounds stand in `for_each` **sensors** only (a set over a `for_each` query uses `{setting}` bounds);
+  the copy carries the item's value, `effective_thresholds.source: "item"`.
+- `row_filter` / `cell_bounds` only on foreign views (`X is only for foreign views`); `row_filter` runs as a SQL
+  condition of the page (PostgreSQL `~` on a pattern checked as a safe RE2 subset; `(?i)` at its start).
+- `registry.sharepoint_setup` row: `version`, `server_role`, `farm_id`, **`farm_id_note`** (`unreadable` |
+  `not_present` | null), `present`, `build_month`; the `setup` set's key is `present` (one row), label `version`.
+- `sharepoint_server` `app_pools` set attributes are the counter names (`CurrentApplicationPoolState`, …); its sensor's
+  channels carry the short names (`state`, `uptime_s`, `failures`, `recycles`); `_Total` is excluded.
+- The `CIM_DataFile` version fallback of IT.12.4 is not shipped (a variant is chosen by version, it cannot stand in
+  for a null version); a stop step.
+- `web_app_cert` follows the item's `cert` (default true) whatever the scheme: an `http` item should set it false.
 
 #### IT.12.12 Settings (every limit / threshold a setting with a reason; owner items as settings)
 
