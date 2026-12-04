@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from netmon.services import secretbox
+from netmon.services import audit, secretbox
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -111,6 +111,9 @@ class KindSpec:
     # [infra-F0] F0-08: the manual data lives in `node_credentials` (no node column); such a
     # kind is in NODE_KINDS, not KINDS, so every reader of the node columns is unchanged
     node_table: bool = False
+    # [infra-S3] the kind's write-only secret fields: masked in every audit row / export of the
+    # kind whatever they are named (audit.register_secret_fields, on top of SECRET_NAMES)
+    secret_fields: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------- snmp
@@ -232,6 +235,12 @@ def _ssh_unreadable(stored: Any, profile_id: int, secret_key: str) -> bool:
     return unreadable(stored, secret_key)
 
 
+def _ssh_secrets() -> tuple[str, ...]:
+    from netmon.configbackup.credentials import SECRET_FIELDS
+
+    return SECRET_FIELDS
+
+
 KINDS: dict[str, KindSpec] = {
     "snmp": KindSpec(
         kind="snmp",
@@ -246,6 +255,7 @@ KINDS: dict[str, KindSpec] = {
         effective=_snmp_effective,
         to_node=_snmp_to_node,
         unreadable=_snmp_unreadable,
+        secret_fields=SNMP_SECRETS,
     ),
     "ssh": KindSpec(
         kind="ssh",
@@ -260,6 +270,7 @@ KINDS: dict[str, KindSpec] = {
         effective=_ssh_effective,
         to_node=_ssh_to_node,
         unreadable=_ssh_unreadable,
+        secret_fields=_ssh_secrets(),
     ),
 }
 
@@ -309,6 +320,7 @@ def _http_api_spec() -> KindSpec:
         to_node=lambda data, pid, _t, _n: cr.open_data(data, cr.profile_owner(pid))[0],
         unreadable=lambda stored, pid, _k: cr.open_data(stored, cr.profile_owner(pid))[1],
         node_table=True,
+        secret_fields=cr.HTTP_API_FIELDS,
     )
 
 
@@ -326,6 +338,7 @@ def _vsphere_spec() -> KindSpec:
             "kind": "vsphere",
             "input_model": model,
             "strip": lambda pending: secretbox.strip_fields(pending, cr.VSPHERE_FIELDS),
+            "secret_fields": cr.VSPHERE_FIELDS,
         }
     )
 
@@ -344,6 +357,7 @@ def _storage_spec() -> KindSpec:
             "kind": "storage_api",
             "input_model": model,
             "strip": lambda pending: secretbox.strip_fields(pending, cr.STORAGE_API_FIELDS),
+            "secret_fields": cr.STORAGE_API_FIELDS,
         }
     )
 
@@ -363,6 +377,7 @@ def _winrm_spec() -> KindSpec:
             "kind": "winrm",
             "input_model": model,
             "strip": lambda pending: secretbox.strip_fields(pending, cr.WINRM_FIELDS),
+            "secret_fields": cr.WINRM_FIELDS,
         }
     )
 
@@ -374,6 +389,16 @@ NODE_KINDS: dict[str, KindSpec] = {
     "winrm": _winrm_spec(),  # [infra-S3]
 }
 ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
+
+
+def secret_keys(kind: str) -> tuple[str, ...]:
+    """The kind's declared secret fields and their stored `_enc` forms (audit `secret_keys`)."""
+    sp = ALL_KINDS.get(kind)
+    fields = sp.secret_fields if sp is not None else ()
+    return tuple(fields) + tuple(f"{f}_enc" for f in fields)
+
+
+audit.register_secret_fields(f for sp in ALL_KINDS.values() for f in sp.secret_fields)
 
 
 def spec(kind: str) -> KindSpec:

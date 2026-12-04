@@ -141,9 +141,12 @@ async def _after_change(
     session: Any, rt: Any, ctx: Any, node_type: str, node: Any, kind: str, before: dict
 ) -> dict[str, Any]:
     after = await _audit_state(session, node_type, node, kind)
-    changes = audit.diff(before, after)
+    sk = cp.secret_keys(kind)  # [infra-S3] the kind's declared secret fields, whatever named
+    changes = audit.diff(before, after, sk)
     if changes:
-        await audit.record(session, ctx, f"{node_type}.update", _entity(node_type, node), changes)
+        await audit.record(
+            session, ctx, f"{node_type}.update", _entity(node_type, node), changes, secret_keys=sk
+        )
         row = await _row(session, node_type, node.id, kind)
         if row is not None:  # an edit of the manual data clears its back-off
             await backoff.clear_credential(session, f"node:{row.id}")

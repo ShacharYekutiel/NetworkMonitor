@@ -162,8 +162,14 @@ async def create_profile(
     session.add(p)
     await flush_or_conflict(session)
     p.data = sp.store(pending, p.id)
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
     await audit.record(
-        session, ctx, "connection_profile.create", _entity(p), audit.created(_audit_values(p))
+        session,
+        ctx,
+        "connection_profile.create",
+        _entity(p),
+        audit.created(_audit_values(p), sk),
+        secret_keys=sk,
     )
     await commit_or_conflict(session)
     await session.refresh(p)
@@ -225,9 +231,12 @@ async def patch_profile(
                 p.data = new
         elif new != p.data:
             p.data = new
-    changes = audit.diff(before, _audit_values(p))
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
+    changes = audit.diff(before, _audit_values(p), sk)
     if changes:
-        await audit.record(session, ctx, "connection_profile.update", _entity(p), changes)
+        await audit.record(
+            session, ctx, "connection_profile.update", _entity(p), changes, secret_keys=sk
+        )
         if sp.node_table:  # [infra-F0] a profile edit clears its authentication back-off
             from netmon.infra import backoff
 
@@ -246,8 +255,14 @@ async def delete_profile(profile_id: int, _: Admin, rt: RT, session: DB, ctx: Au
     if any(counts.values()):
         raise ApiError(409, "profile_in_use", "The connection profile is in use", [counts])
     p = await _get(session, profile_id)
+    sk = conn_profiles.secret_keys(p.kind)  # [infra-S3] the kind's declared secret fields
     await audit.record(
-        session, ctx, "connection_profile.delete", _entity(p), audit.deleted(_audit_values(p))
+        session,
+        ctx,
+        "connection_profile.delete",
+        _entity(p),
+        audit.deleted(_audit_values(p), sk),
+        secret_keys=sk,
     )
     await session.execute(text("DELETE FROM connection_profiles WHERE id = :i"), {"i": profile_id})
     try:

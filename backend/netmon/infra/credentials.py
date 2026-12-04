@@ -490,7 +490,7 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
 
 
 def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
-    """For the audit diff only: `password` / `token` are SECRET_NAMES (written as "***")."""
+    """For the audit diff only: every declared secret field of the kind is written as "***"."""
     if not isinstance(stored, dict):
         return None
     plain = open_data(stored, owner)[0]
@@ -500,9 +500,8 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
         plain["username_enc"] = plain.pop("username")
-    for f in ("keytab", "client_key_pem"):  # [infra-S3] secrets the audit's names do not cover
-        if f in plain:
-            plain[f"{f}_enc"] = plain.pop(f)
+    # [infra-S3] the kind's declared secret fields (keytab, client_key_pem, ...) are masked by
+    # the audit itself (KindSpec.secret_fields -> audit.register_secret_fields / secret_keys)
     return plain
 
 
