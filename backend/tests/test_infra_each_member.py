@@ -284,8 +284,8 @@ async def test_members_of_other_binding_not_used(
 LIMITS_CONTRACT = {
     "infra_sharepoint_web_app_warning_ms": (2000, 1, 600_000),
     "infra_sharepoint_web_app_down_ms": (10_000, 1, 600_000),
-    "infra_sharepoint_health_score_warning": (7, 0, 10),
-    "infra_sharepoint_health_score_down": (10, 0, 10),
+    "infra_sharepoint_health_score_warning": (6, 0, 10),
+    "infra_sharepoint_health_score_down": (9, 0, 10),
     "infra_sharepoint_cert_warning_days": (60, 1, 3650),
     "infra_sharepoint_cert_down_days": (14, 0, 3650),
     "infra_each_member_requests_max": (400, 1, 10_000),
@@ -343,7 +343,7 @@ async def test_settings_defaults_ranges_and_pairs(admin: httpx.AsyncClient) -> N
             assert r.json()["error"]["details"][0]["loc"] == ["body", down]
         after = (await admin.get("/api/settings")).json()
         assert after["infra_sharepoint_web_app_down_ms"] == 10_000
-        assert after["infra_sharepoint_health_score_warning"] == 7
+        assert after["infra_sharepoint_health_score_warning"] == 6
         # equal is allowed; content-db red 0 = none whatever the yellow
         r = await admin.put(
             "/api/settings",

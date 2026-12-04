@@ -341,8 +341,9 @@ SP_FLAGS: dict[str, bool] = {
 SP_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_sharepoint_web_app_warning_ms": (2000, 1, 600_000),  # item 30
     "infra_sharepoint_web_app_down_ms": (10_000, 1, 600_000),  # item 30 (>= warning)
-    "infra_sharepoint_health_score_warning": (7, 0, 10),  # item 30
-    "infra_sharepoint_health_score_down": (10, 0, 10),  # item 30 (>= warning)
+    # item 30: yellow from 7, red at 10; a bound turns a value above it (">"), so 6 / 9
+    "infra_sharepoint_health_score_warning": (6, 0, 10),  # item 30
+    "infra_sharepoint_health_score_down": (9, 0, 10),  # item 30 (>= warning)
     "infra_sharepoint_cert_warning_days": (60, 1, 3650),  # item 32
     "infra_sharepoint_cert_down_days": (14, 0, 3650),  # item 32 (<= warning)
     "infra_each_member_requests_max": (400, 1, 10_000),
@@ -374,9 +375,9 @@ SP_REASONS: dict[str, str] = {
     "infra_sharepoint_web_app_down_ms": "owner item 30: a web application slower than this turns "
     "red",
     "infra_sharepoint_health_score_warning": "owner item 30: SharePoint's own load score (0-10) "
-    "at or above this turns yellow",
-    "infra_sharepoint_health_score_down": "owner item 30: SharePoint's load score at or above "
-    "this turns red (10 = the server is throttling requests)",
+    "above this turns yellow (above 6 = 7-10 yellow)",
+    "infra_sharepoint_health_score_down": "owner item 30: SharePoint's load score above this "
+    "turns red (above 9 = 10 red: the server is throttling requests)",
     "infra_sharepoint_cert_warning_days": "owner item 32: a web application's certificate "
     "expiring within this many days turns yellow",
     "infra_sharepoint_cert_down_days": "owner item 32: a web application's certificate expiring "

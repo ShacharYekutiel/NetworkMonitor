@@ -7521,8 +7521,8 @@ in a fixed number of statements.
 |---|---|---|---|
 | `infra_sharepoint_web_app_warning_ms` | 2000 (1–600 000) | Limits | **owner item 30**: a web application slower than this turns yellow |
 | `infra_sharepoint_web_app_down_ms` | 10 000 (1–600 000; ≥ warning) | Limits | item 30: … turns red |
-| `infra_sharepoint_health_score_warning` | 7 (0–10) | Limits | item 30: SharePoint's own load score (0–10) at or above this turns yellow |
-| `infra_sharepoint_health_score_down` | 10 (0–10; ≥ warning) | Limits | item 30: … red (10 = the server is throttling requests) |
+| `infra_sharepoint_health_score_warning` | 6 (0–10) | Limits | item 30: SharePoint's own load score (0–10) **above** this turns yellow (above 6 = 7–10 yellow; bounds are crossed by `>`) |
+| `infra_sharepoint_health_score_down` | 9 (0–10; ≥ warning) | Limits | item 30: … above this red (above 9 = 10 red: the server is throttling requests) |
 | `infra_sharepoint_cert_warning_days` | 60 (1–3650) | Limits | **owner item 32**: a web application's certificate expiring within this many days turns yellow |
 | `infra_sharepoint_cert_down_days` | 14 (0–3650; ≤ warning) | Limits | item 32: … red |
 | `infra_each_member_requests_max` | 400 (1–10 000) | Limits | requests one farm pass may send to member servers (web applications × servers); the rest are reported as not checked |

@@ -371,3 +371,38 @@ async def test_farm_web_apps_through_the_load_balancer(sharepoint_http: Any) -> 
     assert reqs and all(e.get("method") == "GET" for e in reqs)
     assert not any(e.get("authorization") for e in reqs)
     assert sharepoint_http.violations() == []
+
+
+def test_bounds_with_the_default_settings_hit_the_owner_items() -> None:
+    """Bounds are crossed by ">" / "<" (`poller.types.channel_status`), so integer scales need the
+    setting one below the owner's "from" value: item 30 health score 7-10 yellow, 10 red (6 / 9);
+    item 32 days left: below 60 yellow, below 14 red; item 30 ms above 2000 / 10 000."""
+    from netmon.infra.collector import bounds
+    from netmon.poller.types import channel_status
+    from netmon.services import settings as st
+
+    defaults = st.defaults()
+    t = _tpl("sharepoint_farm")
+
+    def status(sensor: str, key: str, value: float) -> str:
+        s = next(x for x in t["sensors"] if x["id"] == sensor)
+        ch = next(c for c in s["channels"] if c["key"] == key)
+        lim = {b: ch.get(b) for b in bounds.BOUNDS}
+        lim.update(bounds.dynamic_bounds([ch], {}, defaults).get(key, {}))
+        return channel_status(value, lim)
+
+    assert [status("web_app", "health_score", v) for v in (0, 6, 7, 9, 10)] == [
+        "up", "up", "warning", "warning", "down",
+    ]  # fmt: skip
+    wa = next(x for x in t["instance_sets"] if x["id"] == "web_app_servers")["sensor"]
+    hs = next(c for c in wa["channels"] if c["key"] == "health_score")
+    lim = {**{b: hs.get(b) for b in bounds.BOUNDS},
+           **bounds.dynamic_bounds([hs], {}, defaults)["health_score"]}  # fmt: skip
+    assert [channel_status(v, lim) for v in (6, 7, 10)] == ["up", "warning", "down"]
+    assert [status("web_app", "ms", v) for v in (2000, 2001, 10_000, 10_001)] == [
+        "up", "warning", "warning", "down",
+    ]  # fmt: skip
+    assert [status("cert", "days_left", v) for v in (60, 59, 14, 13)] == [
+        "up", "warning", "warning", "down",
+    ]  # fmt: skip
+    assert [status("web_app", "alive", v) for v in (1, 0)] == ["up", "down"]

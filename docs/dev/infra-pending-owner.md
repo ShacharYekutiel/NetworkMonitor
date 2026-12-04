@@ -569,7 +569,9 @@ Versions: Microsoft supports only SharePoint Subscription Edition (SE) today; 20
 **Recommendation:** a. A SharePoint page that takes more than 2 seconds is noticed by users; 10 seconds is a real
 outage. Each site can have its own values.
 
-**Provisional default:** a, as settings (per-site override in the site list). Reversible: a settings change.
+**Provisional default:** a, as settings (per-site override in the site list). A setting is crossed when a value is
+**above** it, so the load-score settings are 6 (7–10 yellow) and 9 (10 red); the response-time settings are 2000 / 10 000
+ms. Reversible: a settings change.
 
 ## 31. Check each site on every SharePoint server too (not only through the load balancer)?
 
