@@ -32,11 +32,29 @@ import { ParamsEditDialog } from './ParamsEditDialog';
 import { CLUSTER_TEMPLATE } from '../../../api/infraClusters';
 import { ClusterBindBlock, clusterBindBody, clusterBindInvalid, ClusterSeedPicker, initialClusterChoice, isSeedNotClusterNode, type ClusterBindChoice } from './ClusterBindBlock';
 import { SetCapNotes } from './SetCapNotes';
+import { exchangeApi, type ExchangeMemberItem } from '../../../api/infraExchange';
+import { endpoints } from '../../../api/endpoints';
+import { errorMessage } from '../../../lib/errors';
+import {
+  ExchangeBindBlock,
+  exchangeBindInvalid,
+  exchangeMembersBody,
+  initialExchangeChoice,
+  orgBoundDevice,
+  OrgBoundNotice,
+  type ExchangeBindChoice,
+} from './ExchangeBindBlock';
 import { initialSqlChoice, SqlBindBlock, sqlBindBody, type SqlBindChoice } from './SqlBindBlock';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
 /** [infra-S3] IT.8.5a: the companion template a template's bind dialog offers beside it. */
-export const COMPANION_OFFERS: Record<string, string> = { windows_app_generic: 'http_paths' };
+export const COMPANION_OFFERS: Record<string, string> = {
+  windows_app_generic: 'http_paths',
+  // [infra-S6] the Exchange server's endpoint and certificate checks
+  exchange_server: 'exchange_endpoints',
+};
+/** The offer's texts per companion (infra keys). */
+const COMPANION_TEXT: Record<string, string> = { exchange_endpoints: 's6.companion' };
 
 /** The messages of a `422` at `["body","companions",i,…]`. */
 export function companionErrors(e: unknown): string[] {
@@ -90,6 +108,11 @@ export function BindDialog({
   const [win, setWin] = useState<WinrmBindChoice>(initialWinrmChoice());
   // [infra-S5] the SQL Server block's choice (reset with every preview)
   const [sql, setSql] = useState<SqlBindChoice>(initialSqlChoice());
+  // [infra-S6] the Exchange servers' choices (reset with every preview); new devices go to the
+  // organisation device's own group
+  const [ex, setEx] = useState<ExchangeBindChoice>({});
+  const orgDevice = useQuery({ queryKey: qk.device(deviceId), queryFn: () => endpoints.device(deviceId) });
+  const { t } = useTranslation();
   const [privChanged, setPrivChanged] = useState(false);
   // [infra-S4] the cluster block: the seed node before the dry run, the node choice after it
   const isCluster = template === CLUSTER_TEMPLATE;
@@ -127,10 +150,11 @@ export function BindDialog({
       setSto(initialStorageChoice());
       setWin(initialWinrmChoice());
       setSql(initialSqlChoice());
+      setEx(initialExchangeChoice(p.exchange));
       setCl((c) => ({ ...c, overrides: {} }));
     },
   });
-  const applyBody = (p: BindingPreview): BindBody => ({
+  const applyBody = (p: BindingPreview): BindBody & { members?: ExchangeMemberItem[] } => ({
     ...body(),
     // api.md: `infra_kind` = the answer to `infra_kind_change`; omitted = unchanged (the "keep" answer)
     ...(p.infra_kind_change && kind === 'change' ? { infra_kind: p.infra_kind_change.to } : {}),
@@ -140,9 +164,26 @@ export function BindDialog({
     ...(p.sql ? { sql: sqlBindBody(p.sql, sql) } : {}),
     // [infra-S4] the seed and, when confirmed now, the node choice
     ...(isCluster ? { cluster: clusterBindBody(cl, p.cluster) } : {}),
+    // [infra-S6] the member confirm that follows the binding (not part of the binding's body)
+    ...(p.exchange?.servers.length
+      ? { members: exchangeMembersBody(p.exchange, ex, orgDevice.data?.group_id ?? null) }
+      : {}),
   });
   const apply = useMutation({
-    mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
+    // [infra-S6] the members confirm goes right after the organisation's binding is created; a
+    // refusal there keeps the binding (said in a toast: the organisation card can confirm again)
+    // (the items are built by the click with the body: `members`, never sent with the binding)
+    mutationFn: async ({ members, ...b }: BindBody & { members?: ExchangeMemberItem[] }) => {
+      const created = await infraApi.createBinding(deviceId, b);
+      if (members?.length) {
+        try {
+          await exchangeApi.members(created.id, members);
+        } catch (e) {
+          toast.push('error', ti('s6.bind.membersFailed', { reason: errorMessage(t, e) }));
+        }
+      }
+      return created;
+    },
     onError: (e, b) => {
       // [infra-S1] [infra-S2] the account's privileges changed since the preview: read it again, accept again
       if (isApiError(e) && e.code === 'privileges_changed') {
@@ -170,7 +211,9 @@ export function BindDialog({
   const kc = preview?.infra_kind_change;
   const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
   const errorOf = (e: unknown) =>
-    (isApiError(e) && e.code === 'privileges_changed') || isSeedNotClusterNode(e) ? null : isApiError(e) && e.code === 'binding_exists' ? (
+    (isApiError(e) && e.code === 'privileges_changed') || isSeedNotClusterNode(e) ? null : orgBoundDevice(e) !== null ? (
+      <OrgBoundNotice deviceId={orgBoundDevice(e)!} />
+    ) : isApiError(e) && e.code === 'binding_exists' ? (
       <ErrorBox error={new Error(ti('f0.bind.exists'))} />
     ) : Object.keys(serverParamErrors(e)).length ? null : (
       <ErrorBox error={e} />
@@ -199,7 +242,7 @@ export function BindDialog({
             <Button
               variant="primary"
               busy={apply.isPending || dry.isPending}
-              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid || (isCluster && clusterBindInvalid(cl, preview.cluster))}
+              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid || (isCluster && clusterBindInvalid(cl, preview.cluster)) || exchangeBindInvalid(preview.exchange, ex)}
               onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"
             >
@@ -320,10 +363,11 @@ export function BindDialog({
             privilegesChanged={privChanged}
           />
         )}
+        {preview?.exchange && <ExchangeBindBlock preview={preview.exchange} value={ex} onChange={setEx} />}
         {companionListed && (
           <section className="grid gap-2 rounded-xl border border-line p-4" data-testid="bind-companion">
             <Checkbox
-              label={ti('s3.companion.offer')}
+              label={ti(`${COMPANION_TEXT[companionId!] ?? 's3.companion'}.offer`)}
               checked={withCompanion}
               onChange={(v) => {
                 setWithCompanion(v);
@@ -331,7 +375,7 @@ export function BindDialog({
                 setPreview(null);
               }}
             />
-            <p className="m-0 text-xs text-ink-muted">{ti('s3.companion.hint')}</p>
+            <p className="m-0 text-xs text-ink-muted">{ti(`${COMPANION_TEXT[companionId!] ?? 's3.companion'}.hint`)}</p>
             {withCompanion && companion.isLoading && <Loading />}
             <ErrorBox error={companion.error} />
             {withCompanion && companion.data && (

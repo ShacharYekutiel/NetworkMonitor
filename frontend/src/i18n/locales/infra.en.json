@@ -2479,6 +2479,46 @@
       "warnOnly": "The account can run more than the approved commands. NetworkMonitor runs only those; the warning stays until the role is narrowed.",
       "unknownHint": "The account's commands could not be listed. Check its Exchange role assignment.",
       "missing": "Approved commands the account cannot run (their data stays empty):"
+    },
+    "bind": {
+      "title": "Exchange organisation",
+      "noOrg": "The organisation could not be read with this directory credential. The binding can still be created; it collects once the directory read works.",
+      "servers_one": "{{n}} server",
+      "servers_other": "{{n}} servers",
+      "dags_one": "{{n}} DAG",
+      "dags_other": "{{n}} DAGs",
+      "databases_one": "{{n}} database",
+      "databases_other": "{{n}} databases",
+      "serversTitle": "Exchange servers",
+      "serversHint": "Each server of the organisation becomes a member: linked to its device, a new device, or skipped. Its own checks (services, queues, endpoints) are bound to it.",
+      "counts": "Link {{link}} · create {{create}} · skip {{skip}}",
+      "inDag": "DAG",
+      "ambiguous": "More than one device matches: skipped unless you choose one to link.",
+      "actionFor": "What to do with {{name}}",
+      "action": {
+        "link": "Link to the existing device",
+        "create": "Create a device",
+        "skip": "Skip"
+      },
+      "candidate": "Device to link",
+      "candidatePick": "Choose a device…",
+      "bindServer": "Monitor this server (Exchange server template)",
+      "bindEndpoints": "Also check its endpoints and certificates",
+      "orgBound": "This Exchange organisation is already monitored by another device.",
+      "orgBoundLink": "Open that device",
+      "membersFailed": "The organisation is bound, but its servers were not linked: {{reason}} You can confirm them on the organisation card."
+    },
+    "set": {
+      "servers": "Servers",
+      "dags": "Database availability groups",
+      "databases": "Databases",
+      "copies": "Database copies",
+      "copy_status": "Copy status",
+      "component_state": "Server components"
+    },
+    "companion": {
+      "offer": "Also check this server's endpoints and certificates",
+      "hint": "Adds the Exchange endpoints binding beside this one (OWA, ECP, EWS, Autodiscover, SMTP and the certificates' expiry); it has its own preview and audit entry."
     }
   }
 }

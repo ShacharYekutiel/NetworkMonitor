@@ -8,6 +8,7 @@ import type { StorageBindBody, StoragePreview } from './infraStorage';
 import type { WinrmBindBody, WinrmPreview } from './infraServers';
 import type { ClusterBindBody, ClusterPreview } from './infraClusters';
 import type { SqlBindBody, SqlPreview } from './infraSql';
+import type { ExchangePreview } from './infraExchange';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -169,6 +170,8 @@ export type BindingPreview = {
   cluster?: ClusterPreview | null;
   /** [infra-S5] non-null for `mssql_instance`; null for other schema-2 templates */
   sql?: SqlPreview | null;
+  /** [infra-S6] non-null for `exchange_org`; null for other schema-2 templates */
+  exchange?: ExchangePreview | null;
 };
 
 export type UpgradePreview = {
