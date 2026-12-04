@@ -6,6 +6,11 @@
 #   tests/sim/kdc/setup_kdc.sh stop DIR
 #   tests/sim/kdc/setup_kdc.sh kinit DIR USER [CCACHE]   get a TGT for USER (password from DIR/passwords)
 #   tests/sim/kdc/setup_kdc.sh env DIR
+#   tests/sim/kdc/setup_kdc.sh winrm DIR [USER...] < password   [infra-S3] S3-Q0, additive: the WinRM principal set
+#       (after `start`): service HTTP/winrm.example.test (keytab DIR/winrm.keytab, aes256 + aes128) and the users
+#       (default svc-read) with the password read from stdin (one line, generated per run by the caller — never
+#       stored in the repository, never printed); a client keytab per user DIR/<user>.keytab (-norandkey: the
+#       password keeps working). Run again to set a new password. Prints the extra env lines.
 #
 # Principals: HTTP/localhost, HTTP/127.0.0.1, HTTP/netmon.test (service; keytab DIR/http.keytab, aes256 + aes128),
 # users jdoe, asmith, nogroup, olduser (the 2b-3 fake-AD fixture names; password "Kerb-pass-1"), and a second
@@ -57,6 +62,9 @@ start)
   localhost = $REALM
   127.0.0.1 = $REALM
   netmon.test = $REALM
+  # [infra-S3] the WinRM service names (winrm.example.test)
+  example.test = $REALM
+  .example.test = $REALM
 CONF
   cat >"$DIR/kdc.conf" <<CONF
 [kdcdefaults]
@@ -104,5 +112,38 @@ kinit)
   echo "$PASS" | kinit -c "$CC" "$USER" >/dev/null
   echo "export KRB5CCNAME=$CC" ;;
 env) print_env ;;
-*) echo "usage: $0 start|stop|kinit|env DIR" >&2; exit 2 ;;
+winrm)
+  need kadmin.local
+  [ -f "$DIR/principal" ] || { echo "setup_kdc: run start first" >&2; exit 2; }
+  shift 2
+  USERS=("$@"); [ ${#USERS[@]} -gt 0 ] || USERS=(svc-read)
+  IFS= read -r WPASS || true
+  [ ${#WPASS} -ge 12 ] || { echo "setup_kdc: winrm needs a password of at least 12 characters on stdin" >&2; exit 2; }
+  # the password reaches kadmin.local on stdin (`addprinc` / `cpw` without -pw prompt twice), never on a command line
+  kq() { "$(bin kadmin.local)" -r "$REALM" -q "$1" >/dev/null 2>&1; }
+  kpw() { printf '%s\n%s\n' "$WPASS" "$WPASS" | "$(bin kadmin.local)" -r "$REALM" -q "$1" >/dev/null 2>&1; }
+  # kadmin.local exits 0 also when a request failed: existence is read from its output
+  exists() { "$(bin kadmin.local)" -r "$REALM" -q "getprinc $1" 2>/dev/null | grep -q '^Principal:'; }
+  SPN=HTTP/winrm.example.test
+  exists "$SPN" || kq "addprinc -randkey $SPN"
+  rm -f "$DIR/winrm.keytab"
+  kq "ktadd -k $DIR/winrm.keytab -e aes256-cts-hmac-sha1-96:normal,aes128-cts-hmac-sha1-96:normal $SPN"
+  for u in "${USERS[@]}"; do
+    if exists "$u"; then kpw "cpw $u"; else kpw "addprinc $u"; fi
+    rm -f "$DIR/$u.keytab"
+    kq "ktadd -norandkey -k $DIR/$u.keytab $u"  # -norandkey takes the stored keys (no -e list)
+  done
+  for k in winrm "${USERS[@]}"; do
+    [ -s "$DIR/$k.keytab" ] || { echo "setup_kdc: keytab $k.keytab not written" >&2; exit 1; }
+    chmod 600 "$DIR/$k.keytab"
+  done
+  printf '%s\n' "$WPASS" | kinit -c "FILE:$DIR/ccache_winrm_probe" "${USERS[0]}" >/dev/null 2>&1 \
+    || { echo "setup_kdc: winrm user ${USERS[0]} cannot get a ticket" >&2; exit 1; }
+  kvno -c "FILE:$DIR/ccache_winrm_probe" "$SPN" >/dev/null 2>&1 \
+    || { echo "setup_kdc: no service ticket for $SPN" >&2; exit 1; }
+  rm -f "$DIR/ccache_winrm_probe"
+  echo "export KDC_WINRM_SPN=$SPN"
+  echo "export KDC_WINRM_KEYTAB=$DIR/winrm.keytab"
+  echo "export KDC_WINRM_USERS=${USERS[*]}" ;;
+*) echo "usage: $0 start|stop|kinit|env|winrm DIR" >&2; exit 2 ;;
 esac
