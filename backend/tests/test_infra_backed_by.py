@@ -296,8 +296,7 @@ def test_read_path_through_a_list_of_data_objects() -> None:
 
 
 # ------------------------------------------------------------------ part 4: the two templates
-def _shipped(tid: str, rev: str | None = None) -> dict[str, Any]:
-    import subprocess
+def _shipped(tid: str, before: bool = False) -> dict[str, Any]:
     from pathlib import Path
 
     import yaml
@@ -305,20 +304,21 @@ def _shipped(tid: str, rev: str | None = None) -> dict[str, Any]:
     from netmon.templates import library, schema2
 
     sub = {"vmware_vcenter": "vmware", "netapp_ontap": "netapp"}[tid]
-    rel = f"backend/netmon/templates/library/{sub}/{tid}.yaml"
-    root = Path(__file__).resolve().parents[2]
-    if rev is None:
-        text = (root / rel).read_text()
+    if before:  # kept as fixtures: CI clones are shallow and the history is rewritten at the merge
+        f = Path(__file__).resolve().parent / "fixtures/templates_infra/previous" / BEFORE[tid]
     else:
-        text = subprocess.run(
-            ["git", "show", f"{rev}:{rel}"], capture_output=True, text=True, check=True, cwd=root
-        ).stdout
+        f = (
+            Path(__file__).resolve().parents[2]
+            / f"backend/netmon/templates/library/{sub}/{tid}.yaml"
+        )
+    text = f.read_text(encoding="utf-8")
     return library.validate_template(
         yaml.safe_load(text), tid, schema2.LoadContext(source="shipped")
     )
 
 
-BEFORE = "ea323cf"  # vmware_vcenter v2, netapp_ontap v1 (before S2-15 part 4)
+# the versions shipped before S2-15 part 4 (taken from ea323cf)
+BEFORE = {"vmware_vcenter": "vmware_vcenter-v2.yaml", "netapp_ontap": "netapp_ontap-v1.yaml"}
 
 
 def test_vcenter_datastores_backing() -> None:
@@ -368,7 +368,7 @@ def test_upgrade_preview_only_adds(tid: str) -> None:
 
     from netmon.infra.bindings import resolve, upgrade
 
-    old, new = _shipped(tid, BEFORE), _shipped(tid)
+    old, new = _shipped(tid, before=True), _shipped(tid)
     assert new["version"] == old["version"] + 1
     params = {p["key"]: p.get("default") for p in old["params"]}
     b = SimpleNamespace(

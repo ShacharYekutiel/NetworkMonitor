@@ -403,13 +403,10 @@ async def test_dashboards_copy(rt: Any, admin: Any, tid: str, dash: str) -> None
 
 # ------------------------------------------------------------------ [infra-S4] S4-04 cluster member hint
 def _ws_v1() -> dict[str, Any]:
-    import subprocess
-
-    text = subprocess.run(
-        ["git", "show", "7bb27a6:backend/netmon/templates/library/microsoft/windows_server.yaml"],
-        capture_output=True, text=True, check=True, cwd=Path(__file__).resolve().parents[2],
-    ).stdout  # fmt: skip
-    return load(yaml.safe_load(text), "shipped")
+    # windows_server v1 as shipped before S4-04 (kept as a fixture: CI clones are shallow and the
+    # history is rewritten at the merge, so never `git show` an old revision in a test)
+    f = Path(__file__).resolve().parent / "fixtures/templates_infra/previous/windows_server-v1.yaml"
+    return load(yaml.safe_load(f.read_text(encoding="utf-8")), "shipped")
 
 
 def test_cluster_probe_and_fact_declaration() -> None:
