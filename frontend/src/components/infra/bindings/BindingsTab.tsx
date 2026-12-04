@@ -31,6 +31,7 @@ import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBi
 import { ParamsEditDialog } from './ParamsEditDialog';
 import { CLUSTER_TEMPLATE } from '../../../api/infraClusters';
 import { ClusterBindBlock, clusterBindBody, clusterBindInvalid, ClusterSeedPicker, initialClusterChoice, isSeedNotClusterNode, type ClusterBindChoice } from './ClusterBindBlock';
+import { initialSqlChoice, SqlBindBlock, sqlBindBody, type SqlBindChoice } from './SqlBindBlock';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
 /** [infra-S3] IT.8.5a: the companion template a template's bind dialog offers beside it. */
@@ -86,6 +87,8 @@ export function BindDialog({
   const [sto, setSto] = useState<StorageBindChoice>(initialStorageChoice());
   // [infra-S3] the WinRM block's choice (reset with every preview)
   const [win, setWin] = useState<WinrmBindChoice>(initialWinrmChoice());
+  // [infra-S5] the SQL Server block's choice (reset with every preview)
+  const [sql, setSql] = useState<SqlBindChoice>(initialSqlChoice());
   const [privChanged, setPrivChanged] = useState(false);
   // [infra-S4] the cluster block: the seed node before the dry run, the node choice after it
   const isCluster = template === CLUSTER_TEMPLATE;
@@ -122,6 +125,7 @@ export function BindDialog({
       setVs(initialVsphereChoice(p.vsphere));
       setSto(initialStorageChoice());
       setWin(initialWinrmChoice());
+      setSql(initialSqlChoice());
       setCl((c) => ({ ...c, overrides: {} }));
     },
   });
@@ -132,6 +136,7 @@ export function BindDialog({
     ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
     ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
     ...(p.winrm ? { winrm: winrmBindBody(p.winrm, win) } : {}),
+    ...(p.sql ? { sql: sqlBindBody(p.sql, sql) } : {}),
     // [infra-S4] the seed and, when confirmed now, the node choice
     ...(isCluster ? { cluster: clusterBindBody(cl, p.cluster) } : {}),
   });
@@ -302,6 +307,16 @@ export function BindDialog({
                   onServices: (names: string[]) => setValues({ ...values, [WINRM_SERVICES_PARAM]: names.join('\n') }),
                 }
               : {})}
+          />
+        )}
+        {preview?.sql && (
+          <SqlBindBlock
+            preview={preview.sql}
+            versionStatus={preview.version_status}
+            support={preview.support}
+            value={sql}
+            onChange={setSql}
+            privilegesChanged={privChanged}
           />
         )}
         {companionListed && (
