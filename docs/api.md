@@ -6545,7 +6545,13 @@ type SharePointFarm = {
   content_dbs: { count: number; hidden: number; over_warning: number; over_down: number;
                  largest: { name: string; size_mb: number } | null };
   problems: { services_stopped: number; app_pools_not_running: number; web_apps_down: number;
-              member_checks_failing: number; certs_expiring: number };
+              member_checks_failing: number;
+              certs_expiring: number;    // web-application certificates whose stored days_left is within
+                                         //   infra_sharepoint_cert_warning_days (owner item 32) and not past
+                                         //   (0 < days_left <= setting), whatever the sensor's status
+              certs_invalid: number };   // [infra-S7] additive (DEFECT_S7_CERTS_EXPIRING): certificates failing as
+                                         //   certificates: wrong name (name_ok 0), untrusted chain (chain_ok 0) or
+                                         //   expired (days_left <= 0); one may be in both counts
   member_checks_capped: { checked: number; skipped: number } | null;
   stale: boolean; collection: CollectionState | null };
 ```

@@ -69,6 +69,39 @@ async def _sensor(rt: Any, device_id: int, bid: int, sid: str, status: str,
         await s.commit()
 
 
+def _cert(sid: str, status: str, **vals: float) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(binding_id=1, sensor=sid, status=status, vals=vals)
+
+
+def test_certs_expiring_is_days_left_against_the_setting() -> None:
+    """DEFECT_S7_CERTS_EXPIRING (pure `problems_out`): `certs_expiring` is the stored
+    `days_left` within `infra_sharepoint_cert_warning_days` (and not past), not the sensor
+    status; a certificate red only for its name (364 days left) is not expiring but is in
+    `certs_invalid` (wrong name, untrusted chain, expired), so it is never dropped."""
+    sensors = [
+        _cert("cert__portal", "down", days_left=364, name_ok=0, chain_ok=1),
+        _cert("cert__my", "warning", days_left=20, name_ok=1, chain_ok=1),
+    ]
+    p = card.problems_out([], [], [], set(), sensors, 60)
+    assert (p["certs_expiring"], p["certs_invalid"]) == (1, 1)
+    more = [
+        *sensors,
+        _cert("cert__legacy", "down", days_left=300, name_ok=1, chain_ok=0),  # untrusted
+        _cert("cert__old", "down", days_left=-3, name_ok=1, chain_ok=1),  # expired: invalid
+        _cert("cert__edge", "warning", days_left=60, name_ok=1, chain_ok=1),  # = the setting
+        _cert("cert__far", "up", days_left=61, name_ok=1, chain_ok=1),
+        _cert("cert__both", "down", days_left=5, name_ok=0, chain_ok=1),  # both counters
+        _cert("cert__unread", "unknown"),  # no stored value: neither
+        _cert("web_app__my", "down", days_left=1),  # not a certificate sensor
+    ]
+    p = card.problems_out([], [], [], set(), more, 60)
+    assert (p["certs_expiring"], p["certs_invalid"]) == (3, 4)  # my, edge, both / portal,
+    # legacy, old, both
+    assert card.problems_out([], [], [], set(), more, 365)["certs_expiring"] == 6
+
+
 async def _set(rt: Any, bid: int, device_id: int, key: str, rows: list[tuple[str, dict]]) -> None:
     async with rt.sessionmaker() as s:
         sid = (
@@ -189,7 +222,7 @@ async def test_farm_card(rt: Any, apps: httpx.AsyncClient, viewer: httpx.AsyncCl
     }
     assert f["problems"] == {"services_stopped": 1, "app_pools_not_running": 1,
                              "web_apps_down": 1, "member_checks_failing": 2,
-                             "certs_expiring": 1}  # fmt: skip
+                             "certs_expiring": 1, "certs_invalid": 0}  # fmt: skip
     assert f["member_checks_capped"] is None
     assert f["stale"] is False and f["collection"]["state"] == "ok"
     assert len(f["member_notices"]) == 1

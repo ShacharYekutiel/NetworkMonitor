@@ -462,9 +462,10 @@ async def _step5_certificates(lab: SpLab) -> None:
     card = await lab.api("GET", f"/api/infra/sharepoint/{lab.farm['binding']}")
     wa = {w["id"]: w for w in card["web_apps"]}
     assert wa["my"]["cert_days_left"] <= 10 and wa["intranet"]["cert_days_left"] > 300
-    # `my` is counted; that portal / legacy (wrong name / untrusted, 364 days left) are counted too
-    # is DEFECT_S7_CERTS_EXPIRING (test_certs_expiring_counts_expiring_certificates_only below)
-    assert card["problems"]["certs_expiring"] >= 1
+    # expiring: `my` only (days left within the setting); portal / legacy (wrong name /
+    # untrusted, a year left) are invalid, not expiring (DEFECT_S7_CERTS_EXPIRING fixed)
+    assert card["problems"]["certs_expiring"] == 1
+    assert card["problems"]["certs_invalid"] == 2
     lab.nl()
 
 
@@ -585,14 +586,6 @@ async def test_sharepoint_farm_end_to_end(
 
 
 # ------------------------------------------------------------------ defects found by the flow
-@pytest.mark.xfail(
-    strict=True,
-    reason="DEFECT_S7_CERTS_EXPIRING: SharePointFarm.problems.certs_expiring counts every cert__ "
-    "sensor in warning / down (card.py problems_out), so a certificate with a wrong name or an "
-    "untrusted chain and a year left is counted as expiring; documented: certificates expiring "
-    "(architecture IT.12.8 / IT.12.10, api.md SharePointFarm.problems; days_left against owner "
-    "item 32's infra_sharepoint_cert_warning_days)",
-)
 @requires_db
 async def test_certs_expiring_counts_expiring_certificates_only(
     rt: Runtime, admin: httpx.AsyncClient
@@ -613,5 +606,6 @@ async def test_certs_expiring_counts_expiring_certificates_only(
         r = await admin.get(f"/api/infra/sharepoint/{bid}")
         assert r.status_code == 200, r.text
         assert r.json()["problems"]["certs_expiring"] == 1
+        assert r.json()["problems"]["certs_invalid"] == 1  # the wrong name: never dropped
     finally:
         rt.features.values.pop("infra_applications", None)

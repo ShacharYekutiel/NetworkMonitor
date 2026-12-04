@@ -22,8 +22,9 @@ Sources (nothing is read from a server):
   `content_dbs` (S7-05): its `row_filter` pattern and its `cell_bounds` on `attr.size_mb`
   (`foreign.cell_status`; the size settings, 0 = no red).
 - **problems**: members' `services` rows (auto-start, not running), `app_pools` rows not running
-  (state values **unverified**), web applications down, failing member checks, certificates in
-  warning / down.
+  (state values **unverified**), web applications down, failing member checks, certificates
+  expiring (stored `days_left` within `infra_sharepoint_cert_warning_days`, not past) and
+  certificates invalid (wrong name, untrusted chain, expired).
 - **member_checks_capped**: the collector's last pass (`checks.note_caps`), null when nothing
   was skipped or the collector has not run it."""
 
@@ -38,6 +39,9 @@ from typing import Any
 from sqlalchemy import text
 
 from netmon.infra.sharepoint import farm as spfarm
+
+CERT_SENSOR_PREFIX = "cert__"
+CERT_WARNING_SETTING = "infra_sharepoint_cert_warning_days"  # owner item 32
 
 AREA_FEATURE = "infra_applications"
 WEB_APP_SET = "web_app_servers"
@@ -365,6 +369,7 @@ async def page(
     views = {int(r.binding_id): content_view(r.resolved or {}) for r in rows}
     keys = set().union(*(view_settings_keys(v) for v in views.values()))
     bound_values = {k: await settings_svc.get(session, k) for k in sorted(keys)}
+    cert_warning_days = int(await settings_svc.get(session, CERT_WARNING_SETTING))
     now = rt.clock.now()
     sctx = await ver.support_ctx(session, now)
     on = rt.features.enabled(AREA_FEATURE)
@@ -455,6 +460,7 @@ async def page(
                     srv_rows,
                     {m.name for m in visible},
                     [s for s in sensors if int(s.binding_id) == bid],
+                    cert_warning_days,
                 ),  # fmt: skip
                 "member_checks_capped": caps.get(bid),
                 "stale": not on or fstate is None or fstate.state != "ok",
@@ -472,7 +478,29 @@ def problems_out(
     server_rows: Sequence[Any],
     member_names: set[str],
     sensors: Sequence[Any] = (),
+    cert_warning_days: int = 60,
 ) -> dict[str, int]:
+    """`SharePointFarm.problems` (pure). [infra-S7] DEFECT_S7_CERTS_EXPIRING: `certs_expiring`
+    counts the `cert__<id>` sensors whose stored `days_left` is within owner item 32's
+    `infra_sharepoint_cert_warning_days` and not yet past (0 < days_left <= setting: "a
+    certificate expiring within this many days"), whatever the sensor's status;
+    `certs_invalid` counts those that fail as certificates — a wrong name (`name_ok` 0), an
+    untrusted chain (`chain_ok` 0) or already expired (days_left <= 0). A certificate can be in
+    both (e.g. a wrong name and 20 days left); one with no stored value is in neither."""
+    certs = [dict(s.vals or {}) for s in sensors if str(s.sensor).startswith(CERT_SENSOR_PREFIX)]
+
+    def expiring(v: Mapping[str, Any]) -> bool:
+        days = _num(v.get("days_left"))
+        return days is not None and 0 < days <= cert_warning_days
+
+    def invalid(v: Mapping[str, Any]) -> bool:
+        days = _num(v.get("days_left"))
+        return (
+            _num(v.get("name_ok")) == 0
+            or _num(v.get("chain_ok")) == 0
+            or (days is not None and days <= 0)
+        )
+
     def auto_stopped(r: Any) -> bool:
         mode = str(_attr(r, "StartMode") or "").lower()
         state = str(_attr(r, "State") or "").lower()
@@ -498,11 +526,8 @@ def problems_out(
             for r in web_rows
             if _num(_attr(r, "alive")) == 0 and str(_attr(r, "member")) in member_names
         ),
-        "certs_expiring": sum(
-            1
-            for s in sensors
-            if str(s.sensor).startswith("cert__") and s.status in ("warning", "down")
-        ),
+        "certs_expiring": sum(1 for v in certs if expiring(v)),
+        "certs_invalid": sum(1 for v in certs if invalid(v)),  # [infra-S7] additive
     }
 
 
