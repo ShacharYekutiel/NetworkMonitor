@@ -323,22 +323,31 @@ class Runspace:
             await self.transport.delete()
 
 
+def _record_text(rec: Any) -> str:
+    """An ErrorRecord's exception text, category reason and error id (sanitised by the caller)."""
+    if rec is None:
+        return ""
+    parts: list[str] = []
+    try:
+        exc = getattr(rec, "Exception", None)
+        msg = getattr(exc, "Message", None) if exc is not None else None
+        parts.append(str(msg if msg is not None else exc or ""))
+        parts.append(str(getattr(getattr(rec, "CategoryInfo", None), "Reason", "") or ""))
+        parts.append(str(getattr(rec, "FullyQualifiedErrorId", "") or ""))
+    except Exception:  # noqa: BLE001
+        return "error record"
+    return " ".join(x for x in parts if x and x != "None")
+
+
 def _error_text(ev: Any) -> str:
     try:
-        rec = ev.record
-        parts = [
-            str(getattr(rec, "Exception", "") or ""),
-            str(getattr(getattr(rec, "CategoryInfo", None), "Reason", "") or ""),
-            str(getattr(rec, "FullyQualifiedErrorId", "") or ""),
-        ]
-        return " ".join(x for x in parts if x) or "error record"
+        return _record_text(ev.record) or "error record"
     except Exception:  # noqa: BLE001
         return "error record"
 
 
 def _state_reason(ev: Any) -> str:
     try:
-        r = getattr(ev.ps_object, "ExceptionAsErrorRecord", None)
-        return str(r) if r is not None else ""
+        return _record_text(ev.reason)
     except Exception:  # noqa: BLE001
         return ""

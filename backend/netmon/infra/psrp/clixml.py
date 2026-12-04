@@ -4,7 +4,8 @@ psrpcore deserialises each output object; `reduce` keeps **only** the catalog en
 properties (`catalog.properties(ref)`) and renders each value by fixed code:
 - null → None; bool / int / float as they are; strings cut to the cell size;
 - date-times → ISO 8601 UTC text; time spans → seconds;
-- enums → their name; `ByteQuantifiedSize` (`"1.5 GB (1,610,612,736 bytes)"`) → the byte count;
+- enums → their name (a known .NET enum: the member name; an Exchange enum, a `PSInt`: its
+  ToString text); `ByteQuantifiedSize` (`"1.5 GB (1,610,612,736 bytes)"`) → the byte count;
 - lists → a JSON array text of the rendered items (≤ 64 items);
 - any other object → its `ToString()` text.
 
@@ -77,8 +78,15 @@ def value(v: Any, depth: int = 0) -> Any:
     if isinstance(v, bool):
         return bool(v)
     if isinstance(v, enum.Enum):
+        # a known .NET enum (e.g. CommandTypes): psrpcore shares one PSObject among its values,
+        # so its ToString is unreliable; the member name is not (QA6's finding)
         return str(v.name)
     if isinstance(v, int):
+        if type(v) is not int:
+            # an Exchange enum (unknown to psrpcore) is a PSInt whose str() is its ToString
+            text = str(v)
+            if text and not text.lstrip("-").isdigit():
+                return text
         return int(v)
     if isinstance(v, float):
         return float(v)
