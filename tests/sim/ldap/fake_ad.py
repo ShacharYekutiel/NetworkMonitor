@@ -308,6 +308,41 @@ def load_directory(path: str | Path | dict) -> Directory:
         e.set("accountExpires", [str(int(u.get("account_expires", 9223372036854775807)))])
         e.set("primaryGroupID", ["513"])
         link(e, u.get("groups", []))
+
+    # [infra-S3] S3-Q1 computer objects for the AD computer import (additive; architecture § IT.8.8):
+    # {name, ou, dns (dNSHostName, default <name>.<domain>; null = none), os, os_version, uac (4096
+    # workstation trust account; | 2 = disabled), last_logon_days (lastLogonTimestamp that many days
+    # before `now`; null = never)}. objectClass ends with `computer`, objectCategory CN=Computer.
+    category_computer = f"CN=Computer,CN=Schema,CN=Configuration,{base}"
+    now_ft = int((time.time() + 11_644_473_600) * 10_000_000)  # Windows FILETIME of now
+    for c in data.get("computers", []):
+        ou = c.get("ou", "CN=Computers")
+        if ou.upper().startswith("OU="):
+            ensure_ous(ou)
+        if ou.upper().startswith("CN=") and norm_dn(f"{ou},{base}") not in entries:
+            ce = add(Entry(f"{ou},{base}"))
+            ce.set("objectClass", ["top", "container"])
+            ce.set("distinguishedName", [f"{ou},{base}"])
+            ce.set("cn", [ou.split("=", 1)[1].split(",", 1)[0]])
+        dn = f"CN={c['name']},{ou},{base}"
+        e = add(Entry(dn))
+        e.set("objectClass", ["top", "person", "organizationalPerson", "user", "computer"])
+        e.set("objectCategory", [category_computer])
+        e.set("cn", [c["name"]])
+        e.set("name", [c["name"]])
+        e.set("distinguishedName", [dn])
+        e.set("sAMAccountName", [c["name"].upper() + "$"])
+        dns = c.get("dns", f"{c['name'].lower()}.{domain}")
+        if dns:
+            e.set("dNSHostName", [dns])
+        if c.get("os"):
+            e.set("operatingSystem", [c["os"]])
+        if c.get("os_version"):
+            e.set("operatingSystemVersion", [c["os_version"]])
+        e.set("userAccountControl", [str(int(c.get("uac", 4096)))])
+        if c.get("last_logon_days", 1) is not None:
+            e.set("lastLogonTimestamp", [str(now_ft - int(c.get("last_logon_days", 1)) * 864_000_000_000)])
+        e.set("objectGUID", [_guid("computer:" + c["name"].lower())])
     return Directory(domain=domain, netbios=netbios, base_dn=base, entries=entries)
 
 
@@ -914,7 +949,16 @@ def main() -> None:
     p.add_argument("--hang", action="store_true", help="accept connections, never answer")
     p.add_argument("--wrong-cert", action="store_true", help="serve the wrong-name certificate")
     p.add_argument("--record", default="", help="append bind records (JSON lines) to this file")
+    p.add_argument("--password-stdin", action="store_true",
+                   help="[infra-S3] read the users' default password (one line) from stdin instead of the data file")
     a = p.parse_args()
+    if a.password_stdin:
+        pw = sys.stdin.readline().rstrip("\r\n")
+        if len(pw) < 12:
+            p.error("the password from stdin must have at least 12 characters")
+        data = yaml.safe_load(Path(a.data).read_text())
+        data["default_password"] = pw
+        a.data = data
     with contextlib.suppress(KeyboardInterrupt):
         asyncio.run(_main(a))
 

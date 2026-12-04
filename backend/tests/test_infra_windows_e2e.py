@@ -39,12 +39,12 @@ S3-xx: …"); they are written against the contract and turn on by themselves wh
 from __future__ import annotations
 
 import importlib.util
-import json
 import logging
 import secrets
 import types
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -812,31 +812,177 @@ async def test_auth_failure_backoff_and_cross_target_pause(
 
 
 # ------------------------------------------------------------------ 9. AD computer import (S3-10)
-async def test_ad_import_from_the_fake_ad(rt: Runtime, servers: httpx.AsyncClient) -> None:
+LDAP_SIM = Path(__file__).resolve().parents[2] / "tests" / "sim" / "ldap"
+
+
+@pytest.fixture
+def windows_ad(tmp_path: Path) -> Iterator[tuple[Any, str, str]]:
+    """tests/sim/ldap with the Windows computers (windows.yaml): (server, CA PEM, the run's password)."""
+    import sys
+
+    sys.path.insert(0, str(LDAP_SIM))
+    try:
+        import yaml
+        from fake_ad import FakeAD, FakeADThread, load_directory
+        from make_certs import make_certs
+    finally:
+        sys.path.remove(str(LDAP_SIM))
+    data = yaml.safe_load((LDAP_SIM / "windows.yaml").read_text(encoding="utf-8"))
+    pw = secrets.token_urlsafe(18)  # per run: the fixture holds no password
+    data["default_password"] = pw
+    certs = make_certs(tmp_path / "ad-certs")
+    with FakeADThread(FakeAD(load_directory(data), certs)) as ad:
+        yield ad, certs.ca.read_text(encoding="ascii"), pw
+
+
+def test_fake_ad_serves_the_windows_computers(windows_ad: tuple[Any, str, str]) -> None:
+    """The additive computer objects (tests/sim/ldap/windows.yaml) over LDAPS, read the way the
+    import reads them (architecture § IT.8.8): the filter, the eight attributes, the OU tree."""
+    import ssl
+
+    import ldap3
+
+    ad, ca, pw = windows_ad
+    tls = ldap3.Tls(validate=ssl.CERT_REQUIRED, ca_certs_data=ca, version=ssl.PROTOCOL_TLS_CLIENT)
+    srv = ldap3.Server("localhost", port=ad.ldaps_port, use_ssl=True, tls=tls)
+    with ldap3.Connection(srv, user="svc-read@example.test", password=pw, auto_bind=True) as c:
+        attrs = ["name", "dNSHostName", "operatingSystem", "operatingSystemVersion", "userAccountControl",
+                 "lastLogonTimestamp", "distinguishedName", "objectGUID"]  # fmt: skip
+        c.search(
+            "OU=Example,DC=example,DC=test",
+            "(&(objectCategory=computer)(objectClass=computer))",
+            attributes=attrs,
+        )
+        names = sorted(str(e.name) for e in c.entries)
+        assert len(names) == 30 and names.count("qa-dup") == 2, (
+            names
+        )  # + qa-default-01 under CN=Computers
+        by = {str(e.distinguishedName): e for e in c.entries}
+        assert (
+            int(str(by["CN=qa-srv-03,OU=Servers,OU=Example,DC=example,DC=test"].userAccountControl))
+            & 2
+        )
+        assert not by["CN=qa-srv-05,OU=Servers,OU=Example,DC=example,DC=test"].dNSHostName.values
+        c.search(
+            "DC=example,DC=test",
+            "(objectClass=organizationalUnit)",
+            search_scope=ldap3.LEVEL,
+            attributes=["ou"],
+        )
+        assert {str(e.ou) for e in c.entries} == {"Example", "Groups"}
+    with pytest.raises(ldap3.core.exceptions.LDAPBindError):
+        ldap3.Connection(srv, user="svc-read@example.test", password=pw + "x", auto_bind=True)
+
+
+async def test_ad_import_from_the_fake_ad(
+    rt: Runtime, servers: httpx.AsyncClient, windows_ad: tuple[Any, str, str], guard: SecretGuard
+) -> None:
     need_credential_kind()
     need(
         _mod("netmon.infra.servers.adimport"),
         "S3-10",
         "AD computer import (infra/servers/adimport.py)",
     )
-    need(
-        False,
-        "S3-10",
-        "the computer objects in tests/sim/ldap are added with the import's first commit (QA, additive)",
+    admin = servers
+    ad, ca, pw = windows_ad
+    await admin.put("/api/settings", json={"infra_ad_import_max": 100})
+    r = await admin.post("/api/connection-profiles", json={"kind": "winrm", "name": "AD read", "credentials": {
+        "auth": "kerberos", "username": "svc-read@example.test", "password": pw, "realm": "EXAMPLE.TEST"}})  # fmt: skip
+    assert r.status_code == 201, r.text
+    pid = int(r.json()["id"])
+    flt = {"server_os_only": True, "skip_disabled": True, "stale_days": 90, "name_regex": None}
+    body = {"dc_host": "localhost", "port": ad.ldaps_port, "tls": "ldaps", "credential": {"profile_id": pid},
+            "base_dn": "OU=Servers,OU=Example,DC=example,DC=test", "filter": flt, "ca_pem": ca}  # fmt: skip
+    # the DC is not a device using the credential: the stored password is not sent → typed again
+    r = await admin.post("/api/discovery/ad-import/preview", json=body)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "secret_required", r.text
+    assert r.json()["error"]["details"][0]["loc"] == ["body", "password"]
+    assert ad.binds == [] or all(b["password_empty"] for b in ad.binds), ad.binds
+    body["password"] = pw
+    # the OU tree, then the preview
+    r = await admin.post(
+        "/api/discovery/ad-import/ou-tree", json={k: v for k, v in body.items() if k != "filter"}
     )
+    assert r.status_code == 200, r.text
+    assert r.json()["root_dn"] == "OU=Servers,OU=Example,DC=example,DC=test"
+    assert [i["name"] for i in r.json()["items"]] == ["Branch"], r.json()
+    existing = await make_device(admin, name="qa-srv-01", host="qa-srv-01.example.test")
+    r = await admin.post("/api/discovery/ad-import/preview", json=body)
+    assert r.status_code == 200, r.text
+    pv = r.json()
+    assert pv["skipped"] == {"disabled": 1, "stale": 1, "not_server": 0}, pv["skipped"]
+    items = {(i["name"], i["dn"]): i for i in pv["items"]}
+    assert (
+        pv["total"] == len(pv["items"]) == 25 and pv["capped"] is False
+    )  # 25 servers + branch + qa-dup − 2 skipped
+    first = next(i for i in pv["items"] if i["name"] == "qa-srv-01")
+    assert first["match"]["device_id"] == existing["id"] and first["proposed"] == "link", first
+    dups = [i for i in pv["items"] if i["name"] == "qa-dup"]
+    assert len(dups) == 1 and dups[0]["match"] is None  # only the Branch one is under the base
+    assert all(i["guid"] for i in items.values())
+    # the domain root (base DN omitted → defaultNamingContext): the desktops counted as not servers
+    r = await admin.post("/api/discovery/ad-import/preview", json={**body, "base_dn": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["root_dn"] == "DC=example,DC=test" and r.json()["skipped"]["not_server"] == 2, (
+        r.json()["skipped"]
+    )
+    # a cap below the result names its setting (never a silent cut)
+    await admin.put("/api/settings", json={"infra_ad_import_max": 10})
+    r = await admin.post("/api/discovery/ad-import/preview", json=body)
+    cp = r.json()
+    assert (cp["capped"], cp["cap"], cp["setting"], len(cp["items"])) == (
+        True,
+        10,
+        "infra_ad_import_max",
+        10,
+    ), cp
+    assert cp["total"] == 25
+    await admin.put("/api/settings", json={"infra_ad_import_max": 100})
+    # import into a group, no template: created / linked / skipped counted, audited without the username
+    g = (await admin.post("/api/groups", json={"name": "AD servers", "parent_id": None})).json()
+    r = await admin.post(
+        "/api/discovery/ad-import", json={**body, "group_id": g["id"], "templates": []}
+    )
+    assert r.status_code == 201, r.text
+    res = r.json()
+    assert res["created"] == 24 and res["linked"] == 1, res
+    kinds = await q(rt, "SELECT DISTINCT infra_kind FROM devices WHERE group_id = :g", g=g["id"])
+    assert [k.infra_kind for k in kinds] == ["server"]
+    audit = await q(
+        rt,
+        "SELECT CAST(changes AS text) AS c FROM audit_log WHERE action = 'infra_servers.ad_import'",
+    )
+    assert len(audit) == 1 and "svc-read" not in audit[0].c and pw not in audit[0].c, audit
+    # plain LDAP is refused
+    r = await admin.post("/api/discovery/ad-import/preview", json={**body, "tls": "none"})
+    assert r.status_code == 422, r.text
+    assert all(b["tls"] for b in ad.binds), "a bind went over plain LDAP"
+    await assert_no_secret(rt, guard, pw)
 
 
-# ------------------------------------------------------------------ 10. Kerberos against the KDC sim
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA defect (S3-02 session, reported 2026-12-04): WinrmSession.open builds the client under "
-    "the default protections (infra/winrm/session.py open → `_build(self.policy or auth.Policy())`), "
-    "so HTTP with encryption is refused at open although infra_winrm_https_only is OFF",
-)
-async def test_kerberos_bind_and_collect_over_http_with_encryption(
+# ------------------------------------------------------------------ 10. Kerberos, NTLM, HTTP with encryption
+def krb_cred(kdc: WinrmKdc, sim: WinrmSim, transport: str = "https") -> dict[str, Any]:
+    """A `kerberos` credential for the KDC sim's svc-read (realm and KDC from its krb5.conf, the
+    SPN host the simulator's acceptor has; the password generated per run by the fixture)."""
+    import re
+
+    conf = kdc.krb5_conf.read_text()
+    realm = re.search(r"default_realm\s*=\s*(\S+)", conf).group(1)  # type: ignore[union-attr]
+    kdc_host = re.search(r"^\s*kdc\s*=\s*(\S+)", conf, re.M).group(1)  # type: ignore[union-attr]
+    port = urlsplit(sim.https_url if transport == "https" else sim.http_url).port
+    out = {"auth": "kerberos", "username": f"{kdc.user}@{realm}", "password": kdc.password, "realm": realm,
+           "kdc": [kdc_host], "spn_host": "winrm.example.test", "transport": transport, "port": port}  # fmt: skip
+    if transport == "https":
+        out.update(verify_tls=True, ca_pem=sim.ca_pem)
+    return out
+
+
+async def test_kerberos_bind_and_collect(
     rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_kdc: WinrmKdc,
-    winrm_sim_factory: Callable[..., WinrmSim], monkeypatch: pytest.MonkeyPatch, guard: SecretGuard,
+    winrm_sim_factory: Callable[..., WinrmSim], guard: SecretGuard,
 ) -> None:  # fmt: skip
+    """The default auth (Kerberos, raw gssapi, password → MEMORY: ccache) over HTTPS against the
+    KDC sim: bound and collected; never an NTLM attempt."""
     need_credential_kind()
     need(
         _mod("netmon.kerberos_conf"),
@@ -844,21 +990,63 @@ async def test_kerberos_bind_and_collect_over_http_with_encryption(
         "the shared krb5.conf composer (netmon/kerberos_conf.py)",
     )
     admin = servers
+    winrm_kdc.ensure_up()  # the module's KDC still answers (restarted on its port if not)
     sim = winrm_sim_factory(kdc=winrm_kdc.dir, kerberos_users={winrm_kdc.user: "nonadmin"})
-    await admin.put("/api/settings", json={"infra_winrm_https_only": False})
-    monkeypatch.setenv("KRB5_CONFIG", str(winrm_kdc.krb5_conf))
-    realm = winrm_kdc.krb5_conf.read_text().split("default_realm", 1)[1].split("=", 1)[1].split()[0]
-    cred = {"auth": "kerberos", "username": f"{winrm_kdc.user}@{realm}", "password": winrm_kdc.password,
-            "realm": realm, "spn_host": "winrm.example.test", "transport": "http",
-            "port": urlsplit(sim.http_url).port}  # fmt: skip
-    dev = await server_device(admin, sim, "win-krb", cred)
+    dev = await server_device(admin, sim, "win-krb", krb_cred(winrm_kdc, sim))
     await bind(admin, dev)
     await lab.cycle(2)
-    assert (await collection(rt, dev)).state == "ok"
+    st = await collection(rt, dev)
+    assert st.state == "ok", (st.state, st.error_step, st.error_class, st.error, sim.log()[-3:])
     assert (await sensors(rt, dev))["CPU"].status == "up"
     log = sim.log()
-    assert any(e.get("auth") == "kerberos" and e.get("encrypted") for e in log), log[-3:]
+    assert any(e.get("auth") == "kerberos" for e in log), log[-3:]
     assert not any(e.get("auth") == "ntlm" for e in log)
     assert_read_only(sim)
     await assert_no_secret(rt, guard, winrm_kdc.password)
-    json.dumps(cred)  # nothing else to do with it
+
+
+async def test_kerberos_over_http_with_encryption_when_https_only_is_off(
+    rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_kdc: WinrmKdc,
+    winrm_sim_factory: Callable[..., WinrmSim], guard: SecretGuard,
+) -> None:  # fmt: skip
+    """HTTP with MS-WSMV encryption while infra_winrm_https_only is OFF (regression test of the QA
+    defect of 2026-12-04: the session opened under the default protections; fixed in 6ee48d1)."""
+    need_credential_kind()
+    need(
+        _mod("netmon.kerberos_conf"),
+        "S3-07",
+        "the shared krb5.conf composer (netmon/kerberos_conf.py)",
+    )
+    admin = servers
+    winrm_kdc.ensure_up()  # the module's KDC still answers (restarted on its port if not)
+    sim = winrm_sim_factory(kdc=winrm_kdc.dir, kerberos_users={winrm_kdc.user: "nonadmin"})
+    r = await admin.put("/api/settings", json={"infra_winrm_https_only": False})
+    assert r.status_code == 200 and r.json()["infra_winrm_https_only"] is False, r.text
+    dev = await server_device(admin, sim, "win-krb-http", krb_cred(winrm_kdc, sim, "http"))
+    await bind(admin, dev)
+    await lab.cycle(2)
+    st = await collection(rt, dev)
+    assert st.state == "ok", (st.state, st.error_step, st.error_class, st.error)
+    log = sim.log()
+    assert any(e.get("auth") == "kerberos" and e.get("encrypted") for e in log), log[-3:]
+    assert_read_only(sim)
+    await assert_no_secret(rt, guard, winrm_kdc.password)
+
+
+async def test_ntlm_collects_when_allowed(
+    rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_sim: WinrmSim, guard: SecretGuard
+) -> None:
+    """NTLM while infra_ntlm_allowed is ON (regression test of the same defect, fixed in 6ee48d1)."""
+    need_credential_kind()
+    admin, sim = servers, winrm_sim
+    r = await admin.put("/api/settings", json={"infra_ntlm_allowed": True})
+    assert r.status_code == 200 and r.json()["infra_ntlm_allowed"] is True, r.text
+    cred = {**basic_cred(sim), "auth": "ntlm", "username": sim.username(domain=True)}
+    dev = await server_device(admin, sim, "win-ntlm", cred)
+    await bind(admin, dev)
+    await lab.cycle(2)
+    st = await collection(rt, dev)
+    assert st.state == "ok", (st.state, st.error_step, st.error_class, st.error)
+    assert any(e.get("auth") == "ntlm" for e in sim.log())
+    assert_read_only(sim)
+    await assert_no_secret(rt, guard, sim.password)

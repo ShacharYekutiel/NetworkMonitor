@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import queue
 import secrets
 import shutil
@@ -241,6 +242,39 @@ class WinrmKdc:
     dir: Path
     password: str = field(repr=False)
     user: str = "svc-read"
+    port: int = 0
+
+    def ensure_up(self) -> None:
+        """The KDC answers (a TGT for the WinRM user over TCP, as the product asks); a KDC that died
+        or stopped answering under load is restarted on the same port (`setup_kdc.sh start` is
+        idempotent and waits up to 10 s for an answer). Called by each Kerberos test: the fixture is
+        module-scoped and a long run can lose the process."""
+        if self._answers():
+            return
+        subprocess.run(["bash", str(KDC_SH), "stop", str(self.dir)], capture_output=True)
+        r = subprocess.run(
+            ["bash", str(KDC_SH), "start", str(self.dir), str(self.port)],
+            capture_output=True, text=True,
+        )  # fmt: skip
+        assert r.returncode == 0, f"KDC restart failed: {r.stderr[-1000:]}"
+        deadline = time.monotonic() + 15
+        while not self._answers():
+            assert time.monotonic() < deadline, "the KDC does not answer after a restart"
+            time.sleep(0.3)
+
+    def _answers(self) -> bool:
+        cc = self.dir / "ccache_health"
+        env = {**os.environ, "KRB5_CONFIG": str(self.krb5_conf)}
+        try:
+            r = subprocess.run(
+                ["kinit", "-c", f"FILE:{cc}", self.user], input=self.password + "\n",
+                capture_output=True, text=True, env=env, timeout=10,
+            )  # fmt: skip
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        finally:
+            cc.unlink(missing_ok=True)
+        return r.returncode == 0
 
     @property
     def krb5_conf(self) -> Path:
@@ -249,6 +283,28 @@ class WinrmKdc:
     @property
     def client_keytab(self) -> Path:
         return self.dir / f"{self.user}.keytab"
+
+
+def free_tcp_udp_port(lo: int = 20000, hi: int = 32000) -> int:
+    """A port in [lo, hi) that is free for TCP and UDP on 127.0.0.1 right now."""
+    import random
+    import socket
+
+    for _ in range(500):
+        p = random.randrange(lo, hi)
+        socks = []
+        try:
+            for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+                s = socket.socket(socket.AF_INET, kind)
+                socks.append(s)
+                s.bind(("127.0.0.1", p))
+        except OSError:
+            continue
+        finally:
+            for s in socks:
+                s.close()
+        return p
+    raise RuntimeError("no free TCP+UDP port for the KDC")
 
 
 @pytest.fixture(scope="module")
@@ -260,7 +316,13 @@ def winrm_kdc(tmp_path_factory: pytest.TempPathFactory) -> Iterator[WinrmKdc]:
     ):
         pytest.skip("needs Linux, python-gssapi and tests/sim/kdc")
     d = tmp_path_factory.mktemp("kdc-winrm")
-    r = subprocess.run(["bash", str(KDC_SH), "start", str(d)], capture_output=True, text=True)
+    # a port below the ephemeral range, free for TCP and UDP (as tests/e2e/run.sh picks them): a
+    # port the kernel handed out for bind(0) and released can be taken by any outgoing connection
+    # before krb5kdc binds it, and krb5kdc listens on both protocols
+    port = free_tcp_udp_port()
+    r = subprocess.run(
+        ["bash", str(KDC_SH), "start", str(d), str(port)], capture_output=True, text=True
+    )
     if r.returncode == 3:
         pytest.skip("krb5kdc / kdb5_util not installed")
     assert r.returncode == 0, r.stderr
@@ -269,5 +331,5 @@ def winrm_kdc(tmp_path_factory: pytest.TempPathFactory) -> Iterator[WinrmKdc]:
         ["bash", str(KDC_SH), "winrm", str(d)], input=pw + "\n", capture_output=True, text=True
     )
     assert r.returncode == 0, r.stderr
-    yield WinrmKdc(d, pw)
+    yield WinrmKdc(d, pw, port=port)
     subprocess.run(["bash", str(KDC_SH), "stop", str(d)], capture_output=True)
