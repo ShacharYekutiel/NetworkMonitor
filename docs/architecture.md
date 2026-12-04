@@ -4218,7 +4218,7 @@ the apply request is unchanged. Without port inventory only the description filt
 ## IT. Infrastructure line (second team): teams, dashboard builder, foundations
 
 Sections of the infrastructure line are numbered **IT.n** so they never collide with the network line's next
-section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7). Design: [infra-monitoring.md](infra-monitoring.md)
+section numbers. Tags: **[teams-T]**, **[dash-D1]**, **[infra-F0]**, **[infra-S1]** (§ IT.6), **[infra-S2]** (§ IT.7), **[infra-S3]** (§ IT.8). Design: [infra-monitoring.md](infra-monitoring.md)
 (revision 2.1). Data model: data-model.md § [teams-T], § [dash-D1], § [infra-F0]. API: api.md § [teams-T],
 § [dash-D1], § [infra-F0]. Team environment and working rules: [dev/infra-team.md](dev/infra-team.md).
 
@@ -5821,3 +5821,319 @@ The task list with owners, files and done criteria is `docs/dev/infra-s2-plan.md
 S2-Q0 … Q4, S2-AR). The migration is **`0033_infra_netapp`** (provisional, after `0032_infra_vmware`; renumbered with
 the chain at the next main merge). "Done (every task)" of IT.4 and the S1 additions apply: feature `infra_storage` OFF
 → nothing new happens; backend tests in both DB modes; nothing under `netmon/infra/rest/` imports the database layer.
+
+### IT.8 [infra-S3] Windows servers over WinRM
+
+Tag **[infra-S3]**. Design: infra-monitoring.md § 2.2, § 2.11, § 3.1–3.4, § 4.4 (kinds `wmi_class`, `perf_counter`,
+`event_log`, `wmi_method_read`, `service_state`, `process`), § 4.4.2 (`windows_app_generic`), § 4.7 (Windows row),
+§ 4.7.3, § 6.1 (server page), § 6.5 (AD computer import), § 7.5, § 8.1–8.6, § 8.8, § 10.1 (row S3), § 11 / § 12
+(Windows rows); decisions D2 (agentless, free libraries), D6, D16, D18, S1 decisions 4, 6 and 7. Data model:
+data-model.md § [infra-S3]; API: api.md § [infra-S3]. Tasks: `docs/dev/infra-s3-plan.md`. Product questions:
+`docs/dev/infra-pending-owner.md` items 9–13 (built behind reversible provisional defaults).
+
+**Feature toggle:** the existing area toggle **`infra_servers`** (`feature_infra_servers_enabled`, OFF by default,
+also after an upgrade). OFF = exactly today: no WinRM connection, no AD import, no privilege check; stored hosts,
+cursors and sets are kept; every [infra-S3] endpoint answers `409 feature_disabled` (`details: [{"feature":
+"infra_servers"}]`); the two templates are not listed, suggested or bindable; the credential kind `winrm` is written
+only while `infra_servers` is ON (the per-kind area gate of 0f3ddbb: `KIND_FEATURE["winrm"] = "infra_servers"`).
+
+**Reuse (nothing parallel):**
+
+| Built by | S3 use |
+|---|---|
+| F0 collector, runtime, writer, back-off (§ 8.6 lockout protection incl. the cross-target credential pause), collection-status sensor, sensor type `win_query`, source `winrm` | unchanged |
+| F0 node credentials + the per-kind area gate (0f3ddbb) + the stored-secret rule of node-table kinds' profile tests (eccdae2 / api.md) | credential kind **`winrm`** — the third node-table kind under these rules |
+| `infra/kinds/tlspin.py` + `util.egress` | the WS-Man client's httpx transport is built by `tlspin.client(...)` (verify / CA / pin after the handshake, before any byte), redirects off, egress-checked address |
+| S2 shared privilege state (`infra/privileges/`) | the WinRM excess-rights check, keyed per **device** (a `key_column` added to `PrivilegeSource`) |
+| F0 instance sets, rollups, views, S1-15 forecast | volumes (with `days_to_full`), services, NICs |
+| S2 `infra_query_cursors` + `queries[].events` + vendor events (`infra_vendor_event`, cap, summary, redaction) | the Windows event log (System, Application), cursor = record number per log |
+| S2-Q4 capture tool (`netmon infra-capture`) | extended to `winrm` bindings (WS-Man answers → simulator fixtures, sanitised) |
+| S1 / S2 support phases (`mainstream`, `extended`; `paid_esu` not counted — S1 decision 7) | Windows Server lifecycle dates |
+| F0 server page skeleton (IT.3.11) | header strip and the *Logs* tab get their data |
+| existing `tests/sim/kdc` (MIT KDC, phase 3) and `ldap3` | Kerberos initiator tests; AD computer import |
+
+Shared with the network line (additive, flagged for the network architect):
+
+| Shared piece | Change | Guard |
+|---|---|---|
+| `auth/kerberos.py` (SSO acceptor writes the process-wide `krb5.conf` and sets `KRB5_CONFIG`) | the file is written by one new composer, `netmon/kerberos_conf.py`, that joins the SSO realm and every WinRM realm into one `krb5.conf`; SSO calls it instead of writing its own text | SSO tests unchanged (`tests/test_sso_kerberos*.py`); with `infra_servers` OFF the composed file is byte-identical to today's |
+| `services/conn_profiles.py` `NODE_KINDS`, `services/settings.py`, `services/features.py` (no change), discovery menu | one kind, append-only keys, one menu entry "Import from Active Directory" | as S1 / S2 |
+| `backend/pyproject.toml` | one dependency (IT.8.12) | DevOps task |
+
+#### IT.8.1 Package layout
+
+```
+netmon/infra/winrm/              collector code (no database; import-rule test)
+  wsman.py                       async WS-Man client on httpx: Identify, Enumerate (+ WQL filter), Pull, Release,
+                                 Invoke (allow-listed read-only methods only); SOAP built by our code, values escaped;
+                                 replies parsed with xml.etree after refusing any DOCTYPE / entity declaration
+  auth.py                        the ONLY module that imports pyspnego (lazily): Negotiate (Kerberos), NTLM, Basic,
+                                 client certificate; message encryption for HTTP (pyspnego wrap/unwrap for WinRM)
+  kerberos.py                    initiator credentials: password → in-memory ccache (gssapi acquire_cred_with_password),
+                                 keytab → materialised under <data>/run only while used, 0600; realm / KDC / SPN rules
+  session.py                     WinrmSession(SourceSession): one per (device, winrm); shell / command URIs never built
+  wql.py                         pure: typed where-terms → WQL text with escaping; identifier syntax
+  catalog.py                     pure: the reference-only method catalog (registry reads, CheckAccess)
+  privileges.py                  pure: CheckAccess answers + local-group membership → PrivilegeReport
+  conntest.py                    the `winrm` connection test (steps and reason codes, IT.8.7)
+netmon/infra/kinds/wmi_class.py, perf_counter.py, event_log.py, wmi_method_read.py, service_state.py, process.py
+netmon/infra/servers/            database side: hosts.py (infra_winrm_hosts, privilege store via infra/privileges),
+                                 adimport.py (AD computer import: preview / import)
+netmon/kerberos_conf.py          shared krb5.conf composer (SSO + WinRM realms)
+netmon/api/infra_servers.py, netmon/schemas/infra_servers.py
+netmon/templates/library/microsoft/windows_server.yaml, windows_app_generic.yaml
+docs/setup/windows-read-access.md (+ .he.md)     the GPO / WMI-ACL guide (owner item 10)
+deploy/windows-read-access/Test-NetmonReadAccess.ps1   read-only check script (owner item 10)
+tests/sim/winrm/                 the WS-Man simulator (IT.8.10)
+```
+
+#### IT.8.2 The WS-Man client (`infra/winrm/wsman.py`) — read-only by construction
+
+- **Operations sent:** `Identify`, `Enumerate` (with `wsman:Filter` dialect WQL, `OptimizeEnumeration`,
+  `MaxElements`), `Pull`, `Release`, and `Invoke` of a method **only** when its resource URI + method are in
+  `catalog.py` (code; IT.8.4). The code has no builder for `Create`, `Put`, `Delete`, `Subscribe`, the `cmd` /
+  PowerShell shell URIs or `Command` / `Send` / `Signal`; a test scans the module for those action URIs and the
+  simulator's request log asserts none ever arrives.
+- **Resource URI** `http://schemas.microsoft.com/wbem/wsman/1/wmi/<namespace>/*` (class in the filter) or
+  `…/<namespace>/<class>` for an `Invoke`. Namespace and class come from validated template fields (identifier
+  syntax), never from row data.
+- **Limits:** `MaxEnvelopeSize` = `infra_winrm_max_envelope_bytes` (sent; the server's own `MaxEnvelopeSizekb` may be
+  smaller — its `EncodingLimit` fault is reported as "answer larger than the server allows; lower
+  infra_winrm_max_envelope_bytes"); `MaxElements` = `infra_winrm_max_elements`; `OperationTimeout` = the query's
+  timeout; every answer ≤ `infra_response_max_bytes`; rows ≤ `infra_query_max_rows` (then `truncated` and `Release`).
+- **XML safety:** replies are parsed by `xml.etree.ElementTree` only after a byte scan refuses `<!DOCTYPE` and
+  `<!ENTITY` (no entity expansion, no external fetch); no new XML package.
+- **Transport:** `https` (default, port 5986) or `http` (5985) — HTTP only when `infra_winrm_https_only` (protection,
+  ON) is OFF **and** the credential's auth is Kerberos or NTLM with message encryption (MS-WSMV encrypted bodies via
+  pyspnego's WinRM wrap / unwrap); Basic and client-certificate auth over HTTP are refused (`422` at save, `error`
+  at run time). Redirects never followed; egress guard on every connect; TLS / pin through `tlspin`.
+- **Faults:** `wsman:AccessDenied` / HTTP 401 with sent credentials → `auth_failed` (F0 back-off); a WMI
+  `0x80041003` (access denied on the namespace / class) → query `denied` with the grant text; `0x80041010` / invalid
+  class → `not_present` (triggers the F0 version re-probe); other faults → `error` with the fault's sanitised text
+  (≤ 300; usernames may appear, passwords never).
+
+#### IT.8.3 Authentication and credentials (`winrm` node kind)
+
+`{"auth": "kerberos" | "ntlm" | "basic" | "certificate" | "service_identity", "username": str | null (1–256;
+`user`, `DOMAIN\user` or `user@REALM`), "password": secret | null, "realm": str | null, "kdc": [host] (≤ 4) | null,
+"spn_host": str | null, "keytab": secret | null (base64, ≤ 64 KiB), "client_cert_pem": str | null, "client_key_pem":
+secret | null, "transport": "https" | "http" (default https), "port": 1–65535 | null (default 5986 / 5985),
+"verify_tls": true, "ca_pem": str | null, "pinned_sha256": str | null}` — registered in `NODE_KINDS`, area
+`infra_servers`; sealing, write-only, rekey, "copy into manual", usage counts, the stored-secret rule of profile
+tests (secret fields `password`, `keytab`, `client_key_pem`).
+
+| auth | How | Rules |
+|---|---|---|
+| `kerberos` (**default**) | pyspnego Negotiate over gssapi (Linux / container: MIT krb5, the existing `kerberos` extra) or SSPI (native Windows) | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV (`dns_lookup_kdc = true` in the composed config) |
+| `ntlm` | pyspnego NTLM (pure Python) | only while `infra_ntlm_allowed` (protection OFF = NTLM refused; design § 8.8) |
+| `basic` | HTTP Basic | HTTPS only; local accounts; needs Basic enabled on the server's WinRM service by its admin (the guide says so) |
+| `certificate` | TLS client certificate mapped to a local account on the server | HTTPS only; the key is a sealed secret, held in memory |
+| `service_identity` | native Windows install only: SSPI with the NetworkMonitor service's own identity (a gMSA) — no stored password | elsewhere `422 not_available_here` |
+
+**One `krb5.conf` for the process** (`netmon/kerberos_conf.py`): MIT krb5 reads one configuration per process
+(`KRB5_CONFIG`, set by the SSO acceptor today). The composer writes `<run>/krb5.conf` with the SSO realm (as today)
+plus a `[realms]` / `[domain_realm]` entry per WinRM realm that names KDCs, `dns_lookup_kdc = true`, `rdns = false`,
+`dns_canonicalize_hostname = false` (the SPN is the configured name), `udp_preference_limit = 0`; rewritten on a
+credential or SSO change (MIT re-reads a changed profile for new contexts — **unverified** per krb5 version, tested
+against `tests/sim/kdc`). Clock skew → test reason `clock_skew` ("time differs by more than 5 minutes"). No
+credential cache, keytab or password is ever logged; `KRB5_TRACE` is never set by the product.
+
+#### IT.8.4 Kinds (all source `winrm`, sensor type `win_query`)
+
+| Kind | Class | User-authorable | Typed fields (no free text reaches the server) |
+|---|---|---|---|
+| `wmi_class` | R1 | yes | `namespace` (`^root(/[A-Za-z0-9_]{1,64}){0,6}$`), `class` (`^[A-Za-z_][A-Za-z0-9_]{0,127}$`), `properties` (1–32 identifiers; F0 WMI deny-list), `where` (≤ 8 terms `{property, op: eq ne lt gt le ge prefix in, value: scalar \| list ≤ 50 \| {param}}`), `key_property?` |
+| `perf_counter` | R1 | yes | `provider`, `object` (identifiers → `Win32_PerfFormattedData_<provider>_<object>` or `…PerfRawData…` with `raw: true`), `counters` (1–32), `instances` (`all` \| `total` \| a name list ≤ 50); raw rows add `Timestamp_PerfTime`, `Frequency_PerfTime` for the F0 `rate` op |
+| `event_log` | R1 | yes | `log` (`System`, `Application`, or a classic log name declared in the template's `event_logs:` list, `^[A-Za-z0-9 ._-]{1,128}$`), `types` (`error` 1, `warning` 2, `information` 3, `audit_failure` 5; default error + warning), `event_ids` (≤ 50), `sources` (≤ 20, exact), `max_rows` (1–`infra_query_max_rows`, default 200), message ≤ 1 KiB; **cursor** `{"log": "<name>", "record": <RecordNumber>}`; first run and a lost cursor: `TimeWritten` ≥ now − `infra_eventlog_lookback_s`; a newest record below the cursor (log cleared) → restart from the look-back, one status note |
+| `wmi_method_read` | R1 (catalog in code) | reference only | `ref` ∈ `registry.enum_key`, `registry.get_dword`, `registry.get_string`, `registry.get_multi_string` with `args.key` from the catalog's allowed roots (pending reboot: `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing`, `…\WindowsUpdate\Auto Update`, `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager` value `PendingFileRenameOperations`, `HKLM\SOFTWARE\Microsoft\Updates`), `args.value` names from the catalog; `registry.check_access` is **code-only** (privilege check, never in a template) |
+| `service_state` | R1 | yes | shorthand for `wmi_class` `Win32_Service` (`Name`, `DisplayName`, `State`, `StartMode`, `DelayedAutoStart`, `ProcessId`) with an optional `names` filter (≤ 64 exact names or one RE2 applied **locally**, never sent) |
+| `process` | R1 | yes | shorthand for `Win32_Process` (`Name`, `ProcessId`, `WorkingSetSize`, `HandleCount`, `ThreadCount`; `CommandLine` and `ExecutablePath` are never read) with `names` (≤ 64) |
+
+**WQL is built by our code** (`wql.py`): `SELECT <properties> FROM <class> [WHERE …]`; strings in double quotes with
+`\` and `"` escaped; `prefix` → `LIKE "abc%"` with `%`, `_`, `[` escaped as `[%]`, `[_]`, `[[]`; numbers as
+literals; booleans `TRUE` / `FALSE`; a param value is typed by its declaration. An instance name or any row value is
+never put into a request. Deny-lists of F0 apply at load and to returned rows.
+
+#### IT.8.5 Templates (`templates/library/microsoft/`)
+
+Both `schema: 2`, `vendor: microsoft`, `requires: {source: winrm, feature: infra_servers}`, `applies_to:
+{infra_kind: [server]}`, `verified: false`, `coverage_date: 2026-12-04`, `coverage_note` "Microsoft Lifecycle pages
+(learn.microsoft.com), read 2026-12-02".
+
+**Version probe** `{query: os, field: Version, parse: dotted, platform_field: ProductType, edition_field: Caption}`
+(`Version` = `10.0.<build>`; `ProductType` 1 = workstation, 2 = domain controller, 3 = server).
+
+**Supported versions** (rule (b); counted phases `mainstream`, `extended`; ESU not counted, S1 decision 7). Additive
+loader key (S3-03): a `supported_versions` item may carry **`platform: [..]`** — it then matches only a binding whose
+detected platform is listed, because Windows 11 24H2 and Server 2025 share build 26100:
+
+| Range (`Version`) | platform | Product | mainstream ends | extended ends | Status 2026-12-04 |
+|---|---|---|---|---|---|
+| `>=10.0.26100,<10.0.26101` | `["2","3"]` | Server 2025 | 2029-11-13 | 2034-11-14 | supported |
+| `>=10.0.20348,<10.0.20349` | `["2","3"]` | Server 2022 | 2026-10-13 | 2031-10-14 | supported (extended) |
+| `>=10.0.17763,<10.0.17764` | `["2","3"]` | Server 2019 | 2024-01-09 (**recollection**) | 2029-01-09 | supported (extended) |
+| `>=10.0.14393,<10.0.14394` | `["2","3"]` | Server 2016 | 2022-01-11 (**recollection**) | **2027-01-12** | supported until 2027-01-12, then best effort by date (owner item 13) |
+
+`best_effort_below: "10.0.14393"` (2012 R2 `6.3.9600` and older: best effort). Any other build (Server semi-annual /
+annual channel builds, Windows 10 / 11 clients with `ProductType` 1) falls into a gap → `best_effort` (F0 rule); a
+build above every range → `newer`. Desktops: owner item 12. Extended-support end dates verified at Microsoft
+(design § 12); the two mainstream dates are recollection and change no status.
+
+**Variants:** one family `>=6.3` for every query (the classes used exist since Server 2012 R2 — **unverified** per
+class; the WS-Man simulator fixtures per version and the stop check them); a class a version lacks answers
+`not_present` per query, never failing the binding.
+
+**`windows_server`** (design § 4.3 example, § 4.7 row):
+- queries: `os` (`Win32_OperatingSystem`: Caption, Version, BuildNumber, ProductType, LastBootUpTime,
+  TotalVisibleMemorySize, FreePhysicalMemory, NumberOfProcesses), `cpu` (`perf_counter` PerfOS Processor `_Total`
+  `PercentProcessorTime`, 60 s), `memory_perf` (PerfOS Memory: `PagesPersec`, `AvailableMBytes`, `CommittedBytes`,
+  `CommitLimit`), `volumes` (`Win32_Volume` where `DriveType eq 3`: `DeviceID`, `Name`, `Label`, `FileSystem`,
+  `Capacity`, `FreeSpace`; 300 s), `services` (`service_state`, 120 s), `nics` (`perf_counter` Tcpip NetworkInterface
+  `BytesTotalPersec`, `CurrentBandwidth`, `PacketsReceivedErrors`, `PacketsOutboundErrors` + `Win32_NetworkAdapter`
+  where `NetEnabled eq true` for names and speed), `pending_reboot` (three `wmi_method_read` refs, 3600 s),
+  `eventlog_system` / `eventlog_application` (`event_log`, error + critical-mapped, 300 s, `events` declaration →
+  vendor events with prefix `System` / `Application`, owner item 11);
+- sensors: `cpu` (80 / 95 %), `memory` (`pct_used` 85 / 95 %, commit %), `uptime` (`age_s` of LastBootUpTime, no
+  threshold; `availability: true`), `pending_reboot` (0 / 1 warning, reason in the status text), `eventlog`
+  (counts per collection; warning ≥ 1 by default, owner item 11);
+- sets: `volumes` (key `DeviceID` — the volume GUID path, stable across drive-letter changes; label `Name`; sensor
+  `used_pct` 85 / 95, `free`, `days_to_full` (S1-15 `forecast_days`); `missing_policy: warning`), `services` (key
+  `Name`; auto-add `StartMode equals Auto` minus the design's exclude regex and `DelayedAutoStart equals true`, plus
+  param `critical_services`; `max: 64`; sensor `state` value map; `missing_policy: pause_after_days`), `nics`
+  (attributes-only + per-NIC sensor for enabled adapters: throughput, errors);
+- rollups: `auto_stopped` (automatic services not running, warning ≥ 1 — design § 4.3), `volumes_full`;
+- views: `volumes`, `services`, `nics`; dashboard **"Windows server"** (variable `server`: gauges CPU / memory, volumes
+  table with days to full, stopped services, last event-log errors, uptime / pending reboot values).
+
+**`windows_app_generic`** (design § 4.4.2): params `services` (names or one RE2), `processes` (names), `counters`
+(≤ 32 `{provider, object, counter, instances, unit, warning, down}`), `event_logs` (log, sources, ids, types),
+`urls` (paths on the same host, `http_get`); `tcp_ports` waits for S6's `probe` kind (said in the template's
+description). The bind dialog reads the services list live (one `services` query in the dry run) so the user picks
+names. Dashboard **"Service on Windows"**.
+
+#### IT.8.6 Excess rights (S1 decision 4 applied to Windows) — per device
+
+**Rule (the S1 decision, mirrored):** an account that can **change** the server blocks collection on that server
+(protection `infra_winrm_block_excess_privileges`, ON) until an admin accepts the risk (audited, permanent mark,
+withdrawable); where the rights cannot be read → `unknown`, warning only.
+
+**The check** (`winrm/privileges.py`, R1 calls; at the connection test, the bind preview, the first connect of a
+session, then every `infra_winrm_privilege_check_interval_s`):
+1. **Effective write access** — `StdRegProv.CheckAccess` (an `Invoke` of a read-only method that only *answers*
+   whether the caller holds an access right) for `KEY_SET_VALUE | KEY_CREATE_SUB_KEY` on
+   `HKLM\SYSTEM\CurrentControlSet\Services` and `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run` (both writable
+   only by Administrators / SYSTEM by default). Granted → excess entry `registry write: <key>`. This sees nested
+   domain groups (Domain Admins) because it is evaluated on the account's own token — **unverified** that the WMI
+   provider evaluates it with the remote caller's impersonated token on every version (simulator + stop).
+2. **Direct membership** of privileged local groups by well-known SID — Administrators (S-1-5-32-544), Server
+   Operators (549), Backup Operators (551), Print Operators (550), Account Operators (548), Hyper-V Administrators
+   (578): `Win32_GroupUser` restricted by `GroupComponent` to those groups (each found by `Win32_Group WHERE
+   LocalAccount = TRUE AND SID = …`), compared with the account's `DOMAIN\name` → excess entry `member of <group>`.
+   This catches a **local** administrator whose remote token UAC filters (step 1 would say "no write").
+3. Both unreadable (`0x80041003`) → `unknown`, method `none`; else method `check_access`.
+4. Digest, subset rule, block / accept / withdraw, marks: the shared `infra/privileges` rules; the state lives in
+   `infra_winrm_hosts` keyed by **device** (all bindings of the device's `winrm` source share it — one session, one
+   account). `PrivilegeSource` gains `key_column` (`binding_id` for S1 / S2, `device_id` here); S1 / S2 tests run
+   unmodified.
+5. **Bulk accept** (owner item 9, provisional default): `POST /api/infra/servers/privileges/accept-bulk` takes a list
+   of `{device_id, digest}` from a preview of blocked servers (≤ 500 per call); each is accepted exactly as a single
+   acceptance (per-server audit rows). No acceptance covers a server that is not in the list (future servers block on
+   their own).
+
+A blocked server's job runs only the privilege calls. Status sensor text: "Collection blocked: the Windows account can
+change this server (member of Administrators) — accept the risk or use a non-admin account".
+
+#### IT.8.7 Connection test `winrm` (steps and reason codes)
+
+Steps `resolve`, `connect`, `tls`, `auth`, `identify` (authenticated WS-Man `Identify`: product vendor / version),
+`query` (one `Win32_OperatingSystem` enumerate), `privileges`. `200` with the steps, `about` (`Caption`, `Version`,
+`ProductType`), `privileges: PrivilegeReport`, `certificate_sha256`; `502 winrm_error` with `details[0] = {step,
+steps, certificate_sha256, reason, message_l10n}` (the S2 shape). Reasons: `ip_address_kerberos`, `kdc_unreachable`,
+`clock_skew`, `spn_unknown` (KDC: server not found in database), `realm_unknown`, `ntlm_disabled`,
+`http_not_allowed`, `basic_needs_https`, `auth_failed`, `access_denied` (WinRM refused: not in Remote Management Users),
+`wmi_access_denied` (namespace ACL), `envelope_too_large`, `tls`, `unreachable`, `timeout`, or `null`. Nothing is
+stored; the stored-secret rule applies.
+
+#### IT.8.8 AD computer import (design § 6.5 item 2)
+
+- **Source:** a domain controller the admin names (host, checked by `netguard` at request time and by the egress guard
+  at connect), **LDAPS (636) or StartTLS (389) only** (protection; plain LDAP refused), TLS verify / CA / pin as
+  `tlspin`; bind = **simple bind with the `winrm` credential's UPN** (`user@realm`) over that TLS (ldap3, already a
+  dependency — the same identity a domain user may use to read computer objects; NTLM and SASL binds are not used:
+  ldap3's NTLM needs MD4, which current OpenSSL builds disable). Only `kerberos` / `ntlm` / `basic` credentials with a
+  password qualify.
+- **Read:** paged search (`infra_ad_import_page_size`) under a base DN (the user picks an OU from an OU tree read the
+  same way) of `(&(objectCategory=computer)(objectClass=computer)<filter terms>)`; attributes `name`, `dNSHostName`,
+  `operatingSystem`, `operatingSystemVersion`, `userAccountControl`, `lastLogonTimestamp`, `distinguishedName`,
+  `objectGUID` — nothing else (the F0 LDAP deny-list applies). Filter terms typed: OS contains "Server" (default ON),
+  skip disabled (UAC bit 2, default ON), skip stale (`lastLogonTimestamp` older than N days, default 90), name RE2
+  applied locally. All values escaped by RFC 4515 in our code. At most `infra_ad_import_max` objects per preview; more
+  → `capped: true` with the count, "narrow the OU or the filter" — never a silent cut.
+- **Preview** (nothing stored): per computer the proposed device (name, host = `dNSHostName`), match against existing
+  devices (by DNS name, else name; ambiguous never linked — the S1 host-preview rules), proposed action `create` /
+  `link` / `skip`.
+- **Import:** into a chosen group, with chosen templates bound (each binding dry-run first, as F0), ≤ 100 devices per
+  transaction (the S1 rule), audited `infra_servers.ad_import` (counts, OU, filter — no credential). Devices get
+  `infra_kind = server`. The import is one-off (no sync); re-running it offers only what is not a device yet.
+
+#### IT.8.9 Server page (frontend; F0 skeleton)
+
+Header strip: OS caption and version with the support badge, last boot / uptime, pending-reboot badge, collection
+state of `winrm` (or its blocked / failed step). *Logs* tab: `infra_vendor_event` rows of the device (24 h default,
+filters level / log / source), from the existing events endpoint. *Views*, *Bindings*: generic. Privilege card
+(accept / withdraw) as S2's cluster card. AD import dialog under Discovery.
+
+#### IT.8.10 Simulators
+
+- **WS-Man simulator** `tests/sim/winrm/` (S3-Q0), standard library + pyspnego / gssapi already needed by the
+  product: HTTPS (test CA) and HTTP listeners; auth Basic, NTLM (pyspnego acceptor with a test credential file),
+  Kerberos (gssapi acceptor with the `HTTP/<name>` keytab from `tests/sim/kdc/setup_kdc.sh`), client certificate;
+  HTTP message encryption (pyspnego unwrap / wrap); `Identify`, `Enumerate` with WQL (a small evaluator for the WHERE
+  forms our builder emits — eq / ne / lt / gt / le / ge / LIKE prefix / OR lists), `Pull` with `MaxElements`,
+  `Release`, `Invoke` of the catalog methods (registry fixtures, `CheckAccess` answers per profile); every other
+  action → a SOAP fault **and** a log line (the "never sent" assertion). Fixtures per version **2016 / 2019 / 2022 /
+  2025** (and a 2012 R2 and a Windows 11 `ProductType 1` fixture for the best-effort cases), synthetic and marked so in
+  `README.md`; profiles `nonadmin` (read OK), `local_admin` (UAC-filtered: CheckAccess denied, member of
+  Administrators), `domain_admin` (CheckAccess granted), `no_wmi_acl` (`0x80041003` on `root\cimv2`), `no_rmu`
+  (WinRM 401 / AccessDenied); faults: envelope too large, slow, invalid class, cleared event log, oversized answer,
+  DOCTYPE in a reply.
+- **KDC:** the existing `tests/sim/kdc/setup_kdc.sh` gains a `winrm` principal set (`HTTP/winrm.example.test`, user
+  `svc-read`) — additive; skipped with a reason when `krb5kdc` is missing (exit 3, as today).
+
+#### IT.8.11 Limits and settings (data-model § [infra-S3] Settings keys) — every limit a setting with a reason
+
+`infra_winrm_https_only`, `infra_ntlm_allowed`, `infra_winrm_block_excess_privileges` (Protections);
+`infra_collect_threads_winrm` (automatic; Kerberos ticket and gssapi calls are synchronous),
+`infra_winrm_max_envelope_bytes`, `infra_winrm_max_elements`, `infra_winrm_privilege_check_interval_s`,
+`infra_eventlog_lookback_s`, `infra_ad_import_page_size`, `infra_ad_import_max` (Limits). Reused: response / row caps,
+set ceilings, vendor events cap, back-off keys.
+
+#### IT.8.12 Dependencies (new)
+
+| Package | Version (PyPI, read 2026-12-04) | Licence | Where |
+|---|---|---|---|
+| `pyspnego` | **0.12.4** (2026-10-06); 0.13.0 was published 2026-12-02 and is taken once it is ≥ 2 weeks old | MIT | **main dependency** `"pyspnego>=0.12.4,<1"` (pure Python; requires `cryptography`, already present; on Windows it pulls `sspilib` 0.6.0, MIT); Kerberos through the existing `gssapi` extra (ISC); imported lazily by `infra/winrm/auth.py` only — missing → "collector not installed" (the S1 pattern) |
+
+Not used: `pypsrp` (MIT, but synchronous on `requests`; we need only WS-Man, which is a small async client on httpx),
+`pywinrm` (MIT, `requests` + shell-oriented), `impacket` (DCOM, later and on request only). `pyspnego[kerberos]`'s
+optional `krb5` package (MIT) is **not** required: password → ticket uses gssapi's `acquire_cred_with_password`
+(MIT krb5 extension, present in the image's libgssapi-krb5-2 — **unverified** on the native Linux installer's
+distributions; without it, keytab-only Kerberos and the other auths still work).
+
+#### IT.8.13 Open technical questions (not product questions)
+
+1. `StdRegProv.CheckAccess` evaluated with the remote caller's token on every supported version (simulator cannot
+   prove it; stop).
+2. `Win32_NTLogEvent` cost on large logs with `RecordNumber > N` filters (WMI may scan the log); if slow, the event
+   query interval rises and `max_rows` falls — stop measurement.
+3. Operational (crimson) channels (`Microsoft-Windows-*/Operational`) are **not** in `Win32_NTLogEvent`; S4's cluster
+   events need another path (e.g. `MSFT_*` classes or a cmdlet) — recorded for the S4 contract.
+4. Whether `Identify` answers unauthenticated on default listeners (design § 6.5) — used only by discovery later.
+5. MIT krb5 re-reading the composed `krb5.conf` for new contexts after a rewrite (test against `tests/sim/kdc`).
+6. `DelayedAutoStart` on `Win32_Service` (Server 2016+?) and its absence on 2012 R2 (best effort).
+
+#### IT.8.14 Work breakdown
+
+`docs/dev/infra-s3-plan.md` (S3-M, S3-01 … S3-12, S3-F1 … F5, S3-Q0 … Q4, S3-D1, S3-AR). Migration **`0034_infra_windows`**
+(provisional, after `0033_infra_netapp`). Done criteria: IT.4 + S1 / S2 additions; nothing under `netmon/infra/winrm/`
+imports the database layer; the WS-Man request log of every test shows only the allowed actions.

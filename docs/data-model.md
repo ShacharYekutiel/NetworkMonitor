@@ -8223,3 +8223,107 @@ existing row. ORM: both tables in `models/infra_netapp.py`.
 `0032` list. Credentials of kind `storage_api` (`node_credentials`, `connection_profiles`) are **kept**, exactly as
 `0032`'s downgrade keeps `vsphere` ones (no DDL names the kind; the code registry decides what is listed). Sensors of `netapp_ontap` bindings are
 ordinary F0 rows and stay (their type exists below).
+
+# **[infra-S3]** Windows servers over WinRM (infrastructure line, slice S3)
+
+Design: infra-monitoring.md § 2.2, § 3.1–3.4, § 4.4, § 4.4.2, § 4.7.3, § 6.1, § 6.5, § 8, § 10.1 (S3); S1 decisions 4,
+6, 7. API: [api.md § [infra-S3]](api.md#infra-s3-windows-servers-over-winrm). Architecture and tasks: architecture.md
+§ IT.8, `docs/dev/infra-s3-plan.md`. Migration `0034_infra_windows` (provisional). Owner items: `infra-pending-owner.md`
+9–13 (reversible provisional defaults).
+
+**OFF is today.** Gated by the existing **`feature_infra_servers_enabled`** (OFF by default, also after an upgrade).
+OFF: no WinRM connection, no privilege check, no AD import, no event cursor advanced; stored rows kept; every
+[infra-S3] endpoint `409 feature_disabled` (`details: [{"feature": "infra_servers"}]`); the `winrm` credential kind is
+written only while the area is ON (per-kind area gate). Upgrading changes no existing row. Test: S3-Q2.
+
+## [infra-S3] Credential kind `winrm` (node table)
+
+Fields and rules: architecture § IT.8.3 (normative). Stored form: `{"auth", "username", "password": sealed | null,
+"realm", "kdc": [...], "spn_host", "keytab": sealed | null, "client_cert_pem", "client_key_pem": sealed | null,
+"transport", "port", "verify_tls", "ca_pem", "pinned_sha256"}`; secrets sealed with owner `node_credential:<id>` /
+`conn_profile:<id>` (field AAD as F0), write-only (`password_set`, `keytab_set`, `client_key_set`). Validation (`422`
+with `loc`): `auth` required fields (`kerberos`: username + (password or keytab); `ntlm` / `basic`: username +
+password; `certificate`: cert + key; `service_identity`: nothing else, and only on a native Windows install — else
+`not_available_here`); `transport: http` with `basic` / `certificate` → `basic_needs_https`; `verify_tls: false` only
+with `pinned_sha256`; `kdc` hosts pass `netguard`; `keytab` ≤ 64 KiB base64 and parseable (MIT keytab format,
+entries counted, principals listed in the answer as names only). `KIND_FEATURE["winrm"] = "infra_servers"`.
+No credential resolved → `error_step: auth`, `error_class: no_credentials` ("No WinRM credentials"), no back-off.
+`auth_failed` (401 / Kerberos pre-auth failure) counts for the F0 back-off and the cross-target pause (design § 8.6:
+a changed domain password never locks the account through many servers).
+
+## [infra-S3] `infra_winrm_hosts` (one per device with a `winrm` binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| device_id | integer | PK, FK `devices.id` ON DELETE CASCADE |
+| os_caption | varchar(256) | NULL — `Win32_OperatingSystem.Caption` |
+| os_version | varchar(64) | NULL — `Version` (`10.0.20348`) |
+| product_type | smallint | NULL `CHECK (product_type IN (1,2,3))` — workstation / domain controller / server |
+| account_kind | text | NULL `CHECK (account_kind IN ('domain','local','service'))` |
+| privilege_state | text | NOT NULL DEFAULT 'not_checked' `CHECK (privilege_state IN ('not_checked','read_only','excess','unknown'))` |
+| privileges_excess | jsonb | NOT NULL DEFAULT '[]' — `[{"privilege": "registry write: HKLM\\…" \| "member of Administrators", "entities": [], "more": 0}]`, sorted |
+| privilege_notes | jsonb | NOT NULL DEFAULT '[]' — e.g. `uac_filtered` (a local administrator whose remote token is filtered) |
+| privileges_digest | char(64) | NULL |
+| privileges_checked_at | timestamptz | NULL |
+| privilege_method | text | NULL — `check_access` \| `none` |
+| risk_accepted_digest | char(64) | NULL |
+| risk_accepted_at | timestamptz | NULL |
+| risk_accepted_by | integer | NULL FK `users.id` ON DELETE SET NULL |
+
+Created with the device's first `winrm` binding (in the bind transaction), deleted with the device or when its last
+`winrm` binding goes. The privilege rules, states, marks, protection switch and audit are those of § [infra-S1]
+`infra_vsphere_sources` through the shared `infra/privileges` module, **keyed by device** (one account and session
+per device and source); protection key `infra_winrm_block_excess_privileges`, interval
+`infra_winrm_privilege_check_interval_s`, audit prefix `infra_servers`. Blocked: `infra_collection_state` (device,
+`winrm`) `state = 'blocked'`, `error_class = 'excess_privileges'`.
+
+## [infra-S3] Schema-2 additions (additive)
+
+- Kinds `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read` (reference only), `service_state`, `process`:
+  fields and messages in architecture § IT.8.4 (`invalid namespace: X`, `invalid class name: X`, `property X is on the
+  deny-list`, `unknown wmi_method_read reference: X`, `event log X is not declared in event_logs`, …).
+- Top-level **`event_logs: [name]`** (≤ 10; classic log names beyond `System` / `Application` the template may read).
+- **`supported_versions[].platform: [str]`** (optional, map items only, 1–8 values): the item matches only when the
+  binding's detected platform fact is listed (Windows: `ProductType`); without it, as before. Present in the
+  normalised form only when declared (digests unchanged).
+- `event_log` queries carry a cursor `{"log", "record"}` stored in `infra_query_cursors` (S2 rules: ≤ 1 KiB, only ok
+  and not truncated advances it); with an `events` declaration their rows become `infra_vendor_event` rows (S2 rules:
+  cap `infra_vendor_events_max_per_poll`, most severe then newest, one summary, redaction). Event `time` =
+  `TimeWritten`.
+
+## [infra-S3] Sets of `windows_server`
+
+| Set | key | label | attributes | sensor |
+|---|---|---|---|---|
+| `volumes` | `DeviceID` (volume GUID path) | `Name` (drive letter or mount path) | `label`, `file_system`, `capacity`, `free`, `used_pct` | `used_pct` 85 / 95, `free`, `days_to_full`; missing → warning |
+| `services` | `Name` | `DisplayName` | `start_mode`, `delayed`, `state`, `pid` (`track: event` on `state`) | `state` (Running up, Stopped down, others warning) for auto-add matches (≤ 64) |
+| `nics` | adapter `Name` | adapter `Name` | `speed`, `bandwidth`, `errors_in`, `errors_out` | throughput / errors for enabled adapters |
+
+## [infra-S3] Settings keys
+
+| Key | Default (range) | Where | Reason / meaning |
+|---|---|---|---|
+| `infra_winrm_https_only` | **true** | Protections | WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM message encryption (never Basic or certificate over HTTP) |
+| `infra_ntlm_allowed` | **false** | Protections | NTLM is weaker than Kerberos; ON allows `auth: ntlm` |
+| `infra_winrm_block_excess_privileges` | **true** | Protections | a Windows account that can change the server collects nothing there until an admin accepts the risk (S1 decision 4 applied to Windows); OFF = warning only |
+| `infra_collect_threads_winrm` | automatic `min(8, max(2, CPUs))` (1–64) | Limits | threads for the synchronous Kerberos / GSSAPI calls; more help only with many servers whose tickets renew at once |
+| `infra_winrm_max_envelope_bytes` | 512 000 (153 600–8 388 608) | Limits | largest WS-Man answer asked for; must not exceed the servers' `MaxEnvelopeSizekb` (Windows default 500 KB) |
+| `infra_winrm_max_elements` | 100 (1–10 000) | Limits | items per WS-Man page; fewer keeps each answer under the envelope size |
+| `infra_winrm_privilege_check_interval_s` | 86 400 (3600–604 800) | Limits | how often the Windows account's rights are re-checked per server |
+| `infra_eventlog_lookback_s` | 900 (60–86 400) | Limits | how far back an event-log query reads at its first collection or after the log was cleared |
+| `infra_ad_import_page_size` | 500 (50–5000) | Limits | LDAP page size of the AD computer import; AD's own MaxPageSize is 1000 by default |
+| `infra_ad_import_max` | 5000 (100–1 000 000) | Limits | computer objects shown in one import preview; a larger result asks the user to narrow the OU or filter (said, never cut silently) |
+
+`infra_collect_threads_winrm` is automatic (`settings_automatic` gains it).
+
+## [infra-S3] Event kinds
+
+None new: Windows event-log entries are `infra_vendor_event` rows (S2); AD imports and acceptances are audit actions.
+
+## [infra-S3] Migration (`0034_infra_windows`, provisional)
+
+`revision = "0034"`, `down_revision = "0033"` (tests: `revision_of("infra_windows")`). Plain DDL, both DB modes,
+idempotent: table `infra_winrm_hosts`. No sensor type (`win_query` since F0), no event kind, no credential DDL.
+Upgrade changes no row. `downgrade()`: drops the table; `infra_collection_state` rows of source `winrm` with `state =
+'blocked'` become `failed` (as S1's downgrade does); `winrm` credentials kept (as `vsphere` / `storage_api`). ORM:
+`models/infra_windows.py`.

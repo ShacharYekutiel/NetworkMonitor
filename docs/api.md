@@ -6081,3 +6081,84 @@ credential's name is logged).
 The keys of data-model § [infra-S2] Settings keys are top-level `Settings` keys (always present, at their defaults
 while the feature is OFF). None is automatic (`settings_automatic` unchanged); QA's OFF golden `NEW_SETTINGS` gains the
 six keys.
+
+## [infra-S3] Windows servers over WinRM
+
+Slice S3: credential kind `winrm`, the WinRM kinds, `windows_server` / `windows_app_generic`, the per-server excess
+rights check, the AD computer import. Data model: [data-model.md § [infra-S3]](data-model.md#infra-s3-windows-servers-over-winrm-infrastructure-line-slice-s3).
+Architecture: § IT.8. **Feature:** `infra_servers`; OFF → `409 feature_disabled` (`details: [{"feature":
+"infra_servers"}]`). No endpoint, frame, audit value, export or log line carries a password, keytab, client key,
+Kerberos ticket or `Authorization` header.
+
+### [infra-S3] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `ConnectionProfile.kind` / `CredentialKind` | gains `"winrm"`; write-only flags `password_set`, `keytab_set`, `client_key_set`; `keytab_principals: string[]` (names only) |
+| `QueryKindInfo` | entries `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read` (`user_authorable: "reference_only"`, catalog refs listed), `service_state`, `process`; `installed: false` without `pyspnego` |
+| `PrivilegeReport` | `method` gains `"check_access"`; `notes` may hold `"uac_filtered"` |
+| `BindingPreview` | **`winrm: WinrmPreview \| null`** — non-null for templates with `requires.source: winrm`; always present (`null`) for other schema-2 templates |
+| `Device.infra_warnings`, tree | the S1 marks may mark a Windows server |
+| `ServiceTemplateListItem.support_phases` | items may carry `platform: string[]` |
+
+### [infra-S3] Types
+
+```ts
+type WinrmHost = {
+  device_id: number; device_name: string;
+  os: { caption: string | null; version: string | null; product_type: 1 | 2 | 3 | null };
+  version_status: Binding["version_status"]; support: Binding["support"];   // of its windows_server binding, if any
+  account_kind: "domain" | "local" | "service" | null;                     // never the username
+  privileges: PrivilegeReport;
+  risk: { accepted: boolean; accepted_at: string | null; accepted_by: string | null; digest: string | null; current: boolean };
+  stale: boolean; collection: CollectionState | null };
+type WinrmPreview = {
+  about: { caption: string; version: string; product_type: 1 | 2 | 3 } | null;
+  about_error: { step: string; reason: string | null; message_l10n: L10n } | null;   // reasons as the connection test
+  privileges: PrivilegeReport;
+  services: { name: string; display_name: string; start_mode: string; state: string }[] | null;   // windows_app_generic picker; ≤ infra_query_max_rows
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type AdImportRequest = { dc_host: string; port?: number; tls: "ldaps" | "starttls"; credential: { profile_id: number }
+    | { device_id: number };                         // a winrm credential (its UPN is the bind name)
+  password?: string;                                 // the stored-secret rule (below): required unless the DC is a
+                                                     // device whose effective winrm credential is that credential
+  base_dn: string; filter: { server_os_only: boolean; skip_disabled: boolean; stale_days: number | null;
+  name_regex: string | null }; verify_tls?: boolean; pinned_sha256?: string | null };
+type AdImportPreview = { items: { guid: string; name: string; dns_host_name: string | null; os: string | null;
+    os_version: string | null; dn: string; last_logon: string | null;
+    match: { device_id: number; device_name: string; by: "dns" | "name" } | null; ambiguous: boolean;
+    proposed: "create" | "link" | "skip" | "existing" }[];
+  total: number; capped: boolean; cap: number; setting: "infra_ad_import_max"; skipped: { disabled: number; stale: number; not_server: number } };
+```
+
+### [infra-S3] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/connection-profiles/test`, `…/{id}/test` | admin | kind `winrm`: `{"device_id" \| "host", "port"?, "credentials"?}` (stored-secret rule of node-table kinds: `password`, `keytab`, `client_key_pem`) | `200 {"ok", "kind": "winrm", "host", "port", "ms", "steps": [{"step": "resolve" \| "connect" \| "tls" \| "auth" \| "identify" \| "query" \| "privileges", "ok", "detail", "ms"}], "about", "privileges": PrivilegeReport, "certificate_sha256"}`; `502 winrm_error` `details[0] = {step, steps, certificate_sha256, reason, message_l10n}` (reasons: architecture § IT.8.7). Nothing stored |
+| `PUT /api/{groups\|devices}/{id}/node-credentials/winrm` | admin | F0 shape | as F0; `422` per data-model § Credential kind |
+| `POST /api/devices/{id}/bindings` (`windows_server` / `windows_app_generic`, `dry_run`) | admin | F0 body + `"winrm"?: {"accept_risk_digest"?: string}` (omitted / `null` / `{}` = no acceptance, as S2) | dry run `200 BindingPreview` with `winrm: WinrmPreview`; apply `201 Binding` (`infra_winrm_hosts` row in the same transaction; `409 privileges_changed` for a stale digest) |
+| `GET /api/infra/servers` | viewer | `q`, `cursor`, `limit` (1–200), `state` (`blocked` \| `excess` \| `unknown`) | `{"items": WinrmHost[], "next_cursor"}` (visible devices) |
+| `GET /api/infra/servers/{device_id}` | viewer | — | `WinrmHost`; `404` invisible or no `winrm` binding |
+| `POST /api/infra/servers/{device_id}/privileges/check` | admin | — | `200 WinrmHost` |
+| `POST /api/infra/servers/{device_id}/privileges/accept` | admin | `{"digest", "confirm": "accept_risk"}` | `200 WinrmHost`; `409 privileges_changed` / `409 conflict`; audit `infra_servers.risk_accept` |
+| `DELETE /api/infra/servers/{device_id}/privileges/accept` | admin | — | `200 WinrmHost`; audit `infra_servers.risk_withdraw` |
+| `POST /api/infra/servers/privileges/accept-bulk` | admin | `{"items": [{"device_id", "digest"}] (1–500), "confirm": "accept_risk"}` | `200 {"accepted": [device_id], "refused": [{"device_id", "reason": "privileges_changed" \| "not_excess" \| "not_found"}]}` — each item exactly a single acceptance (one audit row each); nothing beyond the list (owner item 9) |
+| *(all three AD import calls)* | admin | — | **Stored-secret rule** (the node-table rule of profile tests, applied to the DC): the credential's stored password is sent only when `dc_host` is a device whose *effective* `winrm` credential is that credential; otherwise `password` must be entered again (`422 secret_required`). The password typed here is used for this request only and never stored or logged |
+| `POST /api/discovery/ad-import/ou-tree` | admin | `AdImportRequest` without `filter` + `"parent_dn"?` | `200 {"items": [{dn, name, children: bool}]}` (one level, ≤ `infra_ad_import_page_size`) |
+| `POST /api/discovery/ad-import/preview` | admin | `AdImportRequest` | `200 AdImportPreview` (nothing stored); `502 ldap_error` `details[0] = {step: "connect" \| "tls" \| "bind" \| "search", reason, message_l10n}`; plain LDAP → `422` |
+| `POST /api/discovery/ad-import` | admin | `AdImportRequest` + `{"group_id", "templates": [id] (≤ 10), "overrides"?: {"<guid>": "create" \| "link" \| "skip"}}` | `201 {"created", "linked", "skipped", "bindings": {"ok", "failed"}}`; ≤ 100 devices per transaction; audit `infra_servers.ad_import` |
+
+### [infra-S3] Errors
+
+`409 feature_disabled`, `409 privileges_changed` (reused), `422 basic_needs_https`, `422 not_available_here`,
+`422 not_winrm_device`, `502 winrm_error`, `502 ldap_error`.
+
+### [infra-S3] Audit, WebSocket, settings
+
+Audit: `infra_servers.risk_accept` / `.risk_withdraw` (device, entries, digest; bulk = one row per device),
+`infra_servers.blocked` / `.unblocked` (actor `system`), `infra_servers.ad_import` (DC host, base DN, filter, counts —
+no credential, no username). WebSocket: `config.changed` `{"entity": "infra_winrm_host", "id": <device id>,
+"action"}` (one frame per device, the S1 / S2 shape); devices created by an import use the existing `device` entity.
+Settings: data-model § [infra-S3] Settings keys as top-level `Settings` keys; `infra_collect_threads_winrm` in
+`settings_automatic`; QA's OFF golden gains the keys.
