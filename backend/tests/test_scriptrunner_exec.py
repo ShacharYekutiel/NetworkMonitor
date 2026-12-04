@@ -176,6 +176,99 @@ def test_multi_call_binary_dispatches_on_argv0(
     assert (bye["exit_code"], bye["stdout"]) == (1, "WARNING - bye applet | argc=2\n"), bye
 
 
+# System binaries from the sealed copy and the open-fd fallback: never skipped. On ubuntu-26.04
+# /bin/echo (the Rust coreutils 0.8) exited 1 with no output under the runner; if a system
+# binary fails here, the message says why (exit, stderr, the real path, `file`, and whether
+# the same binary works when started by its real path).
+SYSTEM_BINARIES = [("/bin/echo", ["OK - echo | a=1"], "OK - echo | a=1\n")] + [
+    (path, argv, out)
+    for path, argv, out in (
+        ("/usr/bin/true", [], ""),
+        ("/usr/bin/printf", ["%s|%s\\n", "a", "b"], "a|b\n"),
+    )
+    if os.path.exists(path)
+]
+
+
+def _diagnose(binary: str, argv: list[str], resp: dict) -> str:
+    real = os.path.realpath(binary)
+    lines = [
+        f"runner: exit={resp.get('exit_code')} signal={resp.get('signal')} "
+        f"result={resp.get('result')} reason={resp.get('reason')} detail={resp.get('detail')}",
+        f"runner stdout={resp.get('stdout')!r} stderr={resp.get('stderr')!r}",
+        f"readlink -f {binary} = {real}",
+    ]
+    file_tool = shutil.which("file")
+    if file_tool:
+        out = subprocess.run([file_tool, "-b", real], capture_output=True, text=True, check=False)
+        lines.append(f"file: {out.stdout.strip()}")
+    direct = subprocess.run(
+        [os.path.basename(binary), *argv], executable=real, capture_output=True, text=True,
+        env={"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "TZ": "UTC"}, check=False,
+    )  # fmt: skip
+    lines.append(
+        f"by its real path: exit={direct.returncode} "
+        f"stdout={direct.stdout!r} stderr={direct.stderr!r}"
+    )
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("sealed", [True, False], ids=["sealed_copy", "open_fd"])
+@pytest.mark.parametrize(
+    ("binary", "argv", "expected"),
+    SYSTEM_BINARIES,
+    ids=[os.path.basename(b[0]) for b in SYSTEM_BINARIES],
+)
+def test_system_binary_runs_under_the_runner(
+    cfg: ExecConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    binary: str,
+    argv: list[str],
+    expected: str,
+    sealed: bool,
+) -> None:
+    name = os.path.basename(binary)
+    shutil.copy2(os.path.realpath(binary), cfg.scripts_dir / name)
+    (cfg.scripts_dir / name).chmod(0o755)
+    if not sealed:
+
+        def no_memfd(_fd: int, _max: int) -> int:
+            raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
+
+        monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
+    resp = run(cfg, name, argv=argv, require_sealed_copy=sealed)
+    ok = resp.get("exit_code") == 0 and resp.get("stdout") == expected
+    assert ok, _diagnose(binary, argv, resp)
+
+
+EXE_PROBE_C = r"""
+#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    char buf[4096];
+    ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    buf[n < 0 ? 0 : n] = 0;
+    printf("argv0=%s\nexe=%s\n", argv[0], buf);
+    return 0;
+}
+"""
+
+
+def test_proc_self_exe_under_the_sealed_copy(cfg: ExecConfig, tmp_path: Path) -> None:
+    """What a binary that looks at /proc/self/exe sees (a candidate cause for multi-call tools
+    that dispatch on it): the memfd, not the file. argv[0] stays the script's name."""
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        pytest.skip("no C compiler here")
+    (tmp_path / "exe.c").write_text(EXE_PROBE_C)
+    subprocess.run(
+        [cc, "-o", str(cfg.scripts_dir / "exeprobe"), str(tmp_path / "exe.c")], check=True
+    )
+    (cfg.scripts_dir / "exeprobe").chmod(0o755)
+    resp = run(cfg, "exeprobe")
+    assert resp["stdout"] == "argv0=exeprobe\nexe=/memfd:netmon-script (deleted)\n", resp
+
+
 def test_shebang_script_gets_its_arguments_after_the_change(cfg: ExecConfig) -> None:
     """For a #! script the kernel hands the interpreter the script as /proc/self/fd/<n> and the
     request's arguments after it, unchanged."""
