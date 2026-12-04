@@ -26,6 +26,7 @@ import ctypes
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -90,8 +91,10 @@ def _force_kill(pid: int) -> None:
         pass
 
 
-def _unused_uid(start: int) -> int:
-    """A UID no process runs as (no /etc/passwd entry is created: setuid takes any number)."""
+def _unused_uid() -> int:
+    """A throwaway UID no process runs as (no /etc/passwd entry is created: setuid takes any
+    number). Random in a wide range, as conftest_scriptrunner.unused_uid (8ca640d): a fixed start
+    let two runs in parallel pick the same UID and share its RLIMIT_NPROC budget."""
     used = set()
     for p in os.listdir("/proc"):
         if p.isdigit():
@@ -99,10 +102,10 @@ def _unused_uid(start: int) -> int:
                 used.add(os.stat(f"/proc/{p}").st_uid)
             except OSError:
                 pass
-    uid = start
-    while uid in used:
-        uid += 1
-    return uid
+    while True:
+        uid = 100_000 + secrets.randbelow(1_000_000_000)
+        if uid not in used:
+            return uid
 
 
 def _as_uid(uid: int, nproc: int | None = None) -> Callable[[], None]:
@@ -376,7 +379,7 @@ def test_spike2_peercred_reports_the_connecting_process(sock_dir: Path) -> None:
 def test_spike2_peercred_tells_two_uids_apart(sock_dir: Path) -> None:
     """App UID vs runner UID (10001 / 10002 in Docker): the server sees the client's real
     credentials, taken by the kernel at connect(); the client cannot choose them."""
-    uid = _unused_uid(10002)
+    uid = _unused_uid()
     py = _python_for(uid)
     with _server(sock_dir / "r.sock") as srv:
         p = _client(py, sock_dir / "r.sock", preexec_fn=_as_uid(uid))
@@ -453,7 +456,7 @@ def test_spike2_uids_are_translated_into_the_servers_user_namespace(sock_dir: Pa
         srv.stdin.write("go\n")
         srv.stdin.flush()
         assert srv.stdout.readline().strip() == "listening"
-        other = _unused_uid(10002)
+        other = _unused_uid()
         seen = []
         for kw in ({}, {"preexec_fn": _as_uid(other)}):
             py = sys.executable if not kw else _python_for(other)
@@ -668,7 +671,7 @@ def test_spike4_rlimit_nproc_is_a_per_uid_budget() -> None:
     if IS_ROOT:
         base, forked = _bomb(sys.executable, 50, _set_nproc(5))
         assert forked == 50, "root is not limited by RLIMIT_NPROC"
-        uid = _unused_uid(10003)
+        uid = _unused_uid()
         py = _python_for(uid)
         base, forked = _bomb(py, 50, _as_uid(uid, nproc=10))
         assert (base, forked) == (1, 9)  # dedicated UID: exactly the limit (incl. itself)
@@ -696,7 +699,7 @@ def test_spike4_threads_count_java_needs_headroom(probes: dict[str, list[str]]) 
     """Threads are tasks: a JVM needs ~20 tasks on 4 CPUs (more on bigger hosts: GC and JIT
     threads scale with CPUs), so a per-run limit of 16 kills Java while Go / Python fit."""
     java = _probe(probes, "java")
-    uid = _unused_uid(10004)
+    uid = _unused_uid()
     # the probe directory lives under a root-only tmp: hand Java the class via a jar on an fd
     d = Path(java[java.index("-cp") + 1])
     jar = shutil.which("jar")
@@ -763,7 +766,7 @@ def run_cgroup(request: pytest.FixtureRequest) -> Iterator[Callable[[str], Path]
         parent = _pids_cgroup_parent() if kind == "pids" else _v2_own_cgroup()
         if parent is None:
             pytest.skip(f"no writable {kind} cgroup here (needs root and a delegated subtree)")
-        cg = parent / f"netmon-spike-{os.getpid()}-{len(made)}"
+        cg = parent / f"netmon-spike-{secrets.token_hex(6)}"
         try:
             cg.mkdir()
         except OSError as e:
@@ -1419,7 +1422,7 @@ def test_spike5_virtual_account_via_sc() -> None:
     password= (ChangeServiceConfigW: the password must be NULL for a virtual account)."""
     if not _is_admin():
         pytest.skip("needs an elevated shell")
-    name = "NetMonSpikeVA1"
+    name = f"NetMonSpikeVA1-{secrets.token_hex(3)}"
     _sc("delete", name, check=False)
     _sc("create", name, "binPath=", f'{_q(_base_python())} -c "pass"', "start=", "demand")
     try:
@@ -1453,7 +1456,8 @@ def test_spike5_nssm_cannot_set_a_virtual_account(record_property) -> None:  # n
     banner = subprocess.run([nssm], capture_output=True, check=False)
     first = (_console_text(banner.stdout + banner.stderr).strip().splitlines() or [""])[0]
     record_property("nssm_banner", first)
-    name = "NetMonSpikeVA2"  # a deleted service name can stay "marked for deletion" for a while
+    # own name per run: a deleted service name can stay "marked for deletion" for a while
+    name = f"NetMonSpikeVA2-{secrets.token_hex(3)}"
     subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
     inst = subprocess.run([nssm, "install", name, _base_python(), "-c", "pass"],
                           capture_output=True, check=False)  # fmt: skip
@@ -1625,8 +1629,9 @@ def test_spike5_virtual_account_service_runs_isolated(record_property) -> None: 
     non-SYSTEM client (this test, an elevated administrator) but admits SYSTEM."""
     if not _is_admin():
         pytest.skip("needs an elevated shell")
-    name, pipe, task = "NetMonSpikeVA3", f"netmon-spike-{os.getpid()}", "NetMonSpikeSysClient"
-    base = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / f"NetMonSpike-{os.getpid()}"
+    tag = secrets.token_hex(3)  # nothing shared with a parallel run on the same host
+    name, pipe, task = f"NetMonSpikeVA3-{tag}", f"netmon-spike-{tag}", f"NetMonSpikeSys-{tag}"
+    base = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / f"NetMonSpike-{tag}"
     res, data = base / "res", base / "data"
     for d in (res, data):
         d.mkdir(parents=True)
@@ -1692,6 +1697,10 @@ def test_spike5_virtual_account_service_runs_isolated(record_property) -> None: 
         assert not (res / "error.json").exists(), (res / "error.json").read_text()
     finally:
         _sc("stop", name, check=False)
-        time.sleep(1)
+        for _ in range(100):  # bounded: up to 20 s for STOPPED (or gone) before the delete
+            q = _sc("query", name, check=False).stdout
+            if "STOPPED" in q or "RUNNING" not in q and "PENDING" not in q:
+                break
+            time.sleep(0.2)
         _sc("delete", name, check=False)
         shutil.rmtree(base, ignore_errors=True)
