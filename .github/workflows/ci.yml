@@ -704,8 +704,12 @@ jobs:
           if ($files.Count -eq 0) { Write-Host '::error::no tests/test_scriptrunner_*.py file'; exit 1 }
           Write-Host "$($files.Count) test files: $($files -join ', ')"
           # exit code 5 (no test selected) fails the job like any other failure
+          # faulthandler_timeout (core pytest, no plugin): a test still running after 300 s gets
+          # every thread's stack dumped to the log, so a hang shows its line long before the
+          # job's 20-minute cancel (the tests bound each command at 30 s themselves)
           python -m pytest --noconftest -p no:cacheprovider -m windows `
             -o 'markers=windows: runs on Windows (S8-D6 job)' -o junit_family=xunit1 `
+            -o faulthandler_timeout=300 `
             -rs -v --junitxml="$env:RUNNER_TEMP/windows-junit.xml" @files
           exit $LASTEXITCODE
 
