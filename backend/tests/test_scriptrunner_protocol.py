@@ -87,6 +87,7 @@ def test_run_request_defaults_are_the_safe_side() -> None:
     )
     assert req.windows_powershell is False and req.argv == () and req.stdin is None
     assert req.limits.concurrency == 4 and req.limits.kill_deadline_s == 5.0
+    assert req.limits.sealed_suspect_ms == 100  # custom_scripts_sealed_suspect_ms default
 
 
 @pytest.mark.parametrize(
@@ -121,6 +122,8 @@ def test_run_request_defaults_are_the_safe_side() -> None:
         ({"limits": limits(max_processes=0)}, "bad_request"),
         ({"limits": limits(concurrency=True)}, "bad_request"),
         ({"limits": {k: v for k, v in limits().items() if k != "kill_deadline_s"}}, "bad_request"),
+        ({"limits": limits(sealed_suspect_ms=-1)}, "bad_request"),
+        ({"limits": limits(sealed_suspect_ms=0.5)}, "bad_request"),
         ({"require_sealed_copy": "yes"}, "bad_request"),
     ],
 )

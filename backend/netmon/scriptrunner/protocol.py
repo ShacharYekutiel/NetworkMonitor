@@ -13,7 +13,9 @@ carry `lost_runs` (runs a previous server never answered, swept at its restart).
 
 Fields beyond IT.13.3 (sent by the app; the defaults are the safe side):
 - `run.limits`: `concurrency` (IT.13.3 text), `kill_grace_s`, `kill_deadline_s` (settings of
-  IT.13.11) and `max_file_bytes` (`custom_scripts_max_file_mb`, the sealed copy's size cap);
+  IT.13.11), `max_file_bytes` (`custom_scripts_max_file_mb`, the sealed copy's size cap) and
+  `sealed_suspect_ms` (`custom_scripts_sealed_suspect_ms`, optional, default 100, 0 = off: the
+  window of the `sealed_exec_suspect` run note);
 - `run`: `require_sealed_copy` (default true), `require_admin_owned` (default true),
   `follow_symlinks` (default false), `windows_powershell` (default false), the protections of
   IT.13.11 the runner enforces itself;
@@ -34,6 +36,7 @@ MAX_REQUEST_BYTES = 1 << 20  # IT.13.3: a request is at most 1 MiB
 RESPONSE_SLACK_BYTES = 64 * 1024  # IT.13.3: response <= stdout_max + stderr_max + 64 KiB
 HEADER = struct.Struct(">I")
 PATH_MAX_CHARS = 512  # IT.13.3: a listed path is at most 512 characters
+SEALED_SUSPECT_MS_DEFAULT = 100  # custom_scripts_sealed_suspect_ms (IT.13.11 default; 0 = off)
 
 OPS = ("hello", "list", "read", "run")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -188,6 +191,7 @@ class RunLimits:
     kill_grace_s: float
     kill_deadline_s: float
     max_file_bytes: int
+    sealed_suspect_ms: int = SEALED_SUSPECT_MS_DEFAULT
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +225,11 @@ def parse_limits(v: Any) -> RunLimits:
         kill_grace_s=_num(v, "kill_grace_s"),
         kill_deadline_s=_num(v, "kill_deadline_s", minimum=0.001),
         max_file_bytes=_int(v, "max_file_bytes", minimum=1),
+        sealed_suspect_ms=(
+            SEALED_SUSPECT_MS_DEFAULT
+            if v.get("sealed_suspect_ms") is None
+            else _int(v, "sealed_suspect_ms")
+        ),
     )
 
 

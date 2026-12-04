@@ -101,7 +101,7 @@ def test_shebang_script_runs_from_the_sealed_memfd(cfg: ExecConfig) -> None:
     out = resp["stdout"]
     assert out.startswith("OK - approved")
     assert re.search(r"^argv0: /proc/self/fd/\d+$", out, re.M)
-    assert re.search(r"^target: /memfd:netmon-script \(deleted\)$", out, re.M), out
+    assert re.search(r"^target: /memfd:probe\.sh \(deleted\)$", out, re.M), out
     assert f"path: {cfg.scripts_dir / 'sub' / 'probe.sh'}\n" in out
     assert f"dir: {cfg.scripts_dir / 'sub'}\n" in out
 
@@ -161,7 +161,7 @@ def test_multi_call_binary_dispatches_on_argv0(
     copy and from the open-fd fallback alike."""
     if not sealed:
 
-        def no_memfd(_fd: int, _max: int) -> int:
+        def no_memfd(*_a: object) -> int:
             raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
 
         monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
@@ -232,7 +232,7 @@ def test_system_binary_runs_under_the_runner(
     (cfg.scripts_dir / name).chmod(0o755)
     if not sealed:
 
-        def no_memfd(_fd: int, _max: int) -> int:
+        def no_memfd(*_a: object) -> int:
             raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
 
         monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
@@ -266,7 +266,157 @@ def test_proc_self_exe_under_the_sealed_copy(cfg: ExecConfig, tmp_path: Path) ->
     )
     (cfg.scripts_dir / "exeprobe").chmod(0o755)
     resp = run(cfg, "exeprobe")
-    assert resp["stdout"] == "argv0=exeprobe\nexe=/memfd:netmon-script (deleted)\n", resp
+    assert resp["stdout"] == "argv0=exeprobe\nexe=/memfd:exeprobe (deleted)\n", resp
+
+
+def test_memfd_name_is_the_file_name_cut_to_249_bytes() -> None:
+    """The memfd is named after the script's file name; a name over the kernel's 249 bytes is
+    cut on a UTF-8 character boundary (never EINVAL, never a broken character)."""
+    assert exec_posix.memfd_name("sub/check_disk") == "check_disk"
+    assert exec_posix.memfd_name("a" * 249) == "a" * 249
+    assert exec_posix.memfd_name("a" * 255) == "a" * 249
+    cut = exec_posix.memfd_name("é" * 127)  # 254 bytes: 124 characters (248 bytes) fit
+    assert cut == "é" * 124 and len(cut.encode()) == 248
+    assert exec_posix.memfd_name("ab" + "€" * 83) == "ab" + "€" * 82  # 251 -> 248 bytes
+
+
+def test_long_file_name_runs_from_a_memfd_with_the_cut_name(cfg: ExecConfig) -> None:
+    """A 255-byte file name (the longest a file system allows) runs from the sealed copy; the
+    memfd carries its first 249 bytes."""
+    name = "p" * 252 + ".sh"
+    write_exec(cfg.scripts_dir / name, PROBE)
+    resp = run(cfg, name)
+    assert resp["result"] == "ran" and resp["exit_code"] == 0, resp
+    assert f"\ntarget: /memfd:{'p' * 249} (deleted)\n" in resp["stdout"], resp
+
+
+# A program that checks its own executable name, as the Rust coreutils do: from the sealed copy
+# /proc/self/exe is "/memfd:<name> (deleted)", so it refuses at once with no stdout.
+SELF_CHECK_C = r"""
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    exe[n < 0 ? 0 : n] = 0;
+    const char *e = strrchr(exe, '/'), *a = strrchr(argv[0], '/');
+    e = e ? e + 1 : exe;
+    a = a ? a + 1 : argv[0];
+    if (argc > 1 && strcmp(argv[1], "fail") == 0) return 1;
+    if (argc > 1 && strcmp(argv[1], "slow") == 0) { usleep(400000); return 1; }
+    if (strcmp(e, a) != 0) {
+        fprintf(stderr, "Security violation: %s does not match executable name: %s\n", a, exe);
+        return 1;
+    }
+    printf("OK - self check | exe=%s\n", e);
+    return 0;
+}
+"""
+
+
+@pytest.fixture(scope="module")
+def self_check(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        pytest.skip("no C compiler here (the ELF fixtures are built from source)")
+    d = tmp_path_factory.mktemp("selfcheck")
+    (d / "selfcheck.c").write_text(SELF_CHECK_C)
+    r = subprocess.run(
+        [cc, "-O2", "-o", str(d / "selfcheck"), str(d / "selfcheck.c")], capture_output=True
+    )
+    if r.returncode != 0:
+        pytest.skip(f"cannot build the ELF fixture: {r.stderr.decode()[:200]}")
+    return d / "selfcheck"
+
+
+def _notes(resp: dict) -> list[str]:
+    return [n["code"] for n in resp["notes"]]
+
+
+def test_sealed_exec_suspect_note_for_an_elf_that_refuses_the_sealed_copy(
+    cfg: ExecConfig, self_check: Path
+) -> None:
+    """IT.13.4: an ELF that exits non-zero at once with no stdout from the sealed copy gets the
+    `sealed_exec_suspect` note. Only a note: the run is reported as it ended (exit 1, its
+    stderr), and it was not run again from the open fd (that run would have printed OK)."""
+    _install(cfg, self_check, "selfcheck")
+    resp = run(cfg, "selfcheck", limits={"sealed_suspect_ms": 5000})
+    assert (resp["result"], resp["exit_code"], resp["stdout"]) == ("ran", 1, ""), resp
+    assert "does not match executable name: /memfd:selfcheck (deleted)" in resp["stderr"]
+    assert {"code": "sealed_exec_suspect", "n": 1, "run_id": resp["run_id"]} in resp["notes"]
+
+
+def test_sealed_exec_suspect_off_with_the_setting_zero(cfg: ExecConfig, self_check: Path) -> None:
+    _install(cfg, self_check, "selfcheck")
+    resp = run(cfg, "selfcheck", limits={"sealed_suspect_ms": 0})
+    assert resp["exit_code"] == 1 and "sealed_exec_suspect" not in _notes(resp), resp
+
+
+def test_sealed_exec_suspect_window_defaults_to_100_ms(cfg: ExecConfig) -> None:
+    """Without `sealed_suspect_ms` in the request, the setting's default (100 ms) applies."""
+    write_exec(cfg.scripts_dir / "x.sh", "#!/bin/sh\n")
+    assert run_req(cfg.scripts_dir, "x.sh").limits.sealed_suspect_ms == 100
+    lim = {"sealed_suspect_ms": 0}
+    assert run_req(cfg.scripts_dir, "x.sh", limits=lim).limits.sealed_suspect_ms == 0
+
+
+@pytest.mark.parametrize(
+    ("argv", "why"),
+    [(["slow"], "fails after the window"), ([], "exits 0 from the open fd")],
+)
+def test_no_sealed_exec_suspect_note_when_slow_or_open_fd(
+    cfg: ExecConfig,
+    self_check: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    why: str,
+) -> None:
+    _install(cfg, self_check, "selfcheck")
+    if not argv:
+
+        def no_memfd(*_a: object) -> int:
+            raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
+
+        monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
+        resp = run(cfg, "selfcheck", require_sealed_copy=False)
+        assert resp["exit_code"] == 0 and resp["stdout"].startswith("OK - self check"), resp
+    else:
+        resp = run(cfg, "selfcheck", argv=argv, limits={"sealed_suspect_ms": 100})
+        assert resp["exit_code"] == 1, resp
+    assert "sealed_exec_suspect" not in _notes(resp), why
+
+
+def test_no_sealed_exec_suspect_note_for_a_fast_failure_from_the_open_fd(
+    cfg: ExecConfig, self_check: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hint is about the sealed copy only: the same fast silent failure from the open fd
+    gets no note."""
+
+    def no_memfd(*_a: object) -> int:
+        raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
+
+    monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
+    _install(cfg, self_check, "selfcheck")
+    resp = run(
+        cfg, "selfcheck", argv=["fail"], require_sealed_copy=False,
+        limits={"sealed_suspect_ms": 5000},
+    )  # fmt: skip
+    assert resp["exit_code"] == 1 and "sealed_exec_suspect" not in _notes(resp), resp
+
+
+def test_no_sealed_exec_suspect_note_with_stdout_or_for_a_script(
+    cfg: ExecConfig, elf_probe: Path
+) -> None:
+    """An ELF that fails at once but prints (a plugin's CRITICAL) and a `#!` script that fails
+    at once with no output get no note: the hint is for silent ELF programs only."""
+    _install(cfg, elf_probe, "bye")
+    bye = run(cfg, "bye", limits={"sealed_suspect_ms": 5000})
+    assert bye["exit_code"] == 1 and bye["stdout"], bye
+    write_exec(cfg.scripts_dir / "quiet.sh", "#!/bin/sh\nexit 2\n")
+    quiet = run(cfg, "quiet.sh", limits={"sealed_suspect_ms": 5000})
+    assert quiet["exit_code"] == 2 and quiet["stdout"] == "", quiet
+    assert "sealed_exec_suspect" not in _notes(bye) + _notes(quiet)
 
 
 def test_shebang_script_gets_its_arguments_after_the_change(cfg: ExecConfig) -> None:
@@ -311,7 +461,7 @@ def test_open_fd_fallback_lets_an_in_place_write_in(
     executable): the same inode can be written after the hash."""
     script = write_exec(cfg.scripts_dir / "probe.sh", "#!/bin/sh\necho approved\n")
 
-    def no_memfd(_fd: int, _max: int) -> int:
+    def no_memfd(*_a: object) -> int:
         raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
 
     monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
@@ -325,7 +475,7 @@ def test_sealed_copy_required_and_unavailable_is_refused(
 ) -> None:
     write_exec(cfg.scripts_dir / "probe.sh", "#!/bin/sh\necho ran\n")
 
-    def no_memfd(_fd: int, _max: int) -> int:
+    def no_memfd(*_a: object) -> int:
         raise PermissionError(errno.EACCES, "denied")
 
     monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)

@@ -119,15 +119,31 @@ def memfd_noexec() -> int:
         return 0  # kernels before 6.3 have no such switch
 
 
-def sealed_copy(src: int, max_bytes: int) -> int:
-    """A sealed, executable, inheritable memfd holding the file's bytes. OSError when the kernel
-    refuses an executable memfd; Refused when the file is over `max_bytes`."""
+MEMFD_NAME_MAX = 249  # bytes: NAME_MAX (255) less the "memfd:" prefix the kernel adds
+ELF_MAGIC = b"\x7fELF"
+
+
+def memfd_name(path: str) -> str:
+    """The memfd's name: the script's file name (the last path component), so /proc/self/exe
+    reads `/memfd:<name> (deleted)`. Cut to MEMFD_NAME_MAX bytes on a UTF-8 character
+    boundary (a longer name is EINVAL)."""
+    name = os.path.basename(path).replace("\0", "") or "script"
+    raw = name.encode("utf-8", "surrogateescape")
+    if len(raw) <= MEMFD_NAME_MAX:
+        return name
+    return raw[:MEMFD_NAME_MAX].decode("utf-8", "ignore") or "script"
+
+
+def sealed_copy(src: int, max_bytes: int, name: str = "script") -> int:
+    """A sealed, executable, inheritable memfd named `name` (see memfd_name) holding the file's
+    bytes. OSError when the kernel refuses an executable memfd; Refused when the file is over
+    `max_bytes`."""
     try:
-        m = os.memfd_create("netmon-script", MFD_ALLOW_SEALING | MFD_EXEC)
+        m = os.memfd_create(name, MFD_ALLOW_SEALING | MFD_EXEC)
     except OSError as e:
         if e.errno != errno.EINVAL:  # EACCES: vm.memfd_noexec = 2
             raise
-        m = os.memfd_create("netmon-script", MFD_ALLOW_SEALING)  # kernel < 6.3
+        m = os.memfd_create(name, MFD_ALLOW_SEALING)  # kernel < 6.3
     try:
         off = 0
         while True:
@@ -230,6 +246,7 @@ class _Child:
     pid: int
     status: int | None = None
     rusage: Any = None
+    ended: float | None = None  # time.monotonic() when the script was reaped
 
     def reap(self) -> None:
         """Reap every finished child (orphans re-parented to the supervisor included)."""
@@ -242,6 +259,7 @@ class _Child:
                 return
             if pid == self.pid:
                 self.status, self.rusage = status, ru
+                self.ended = time.monotonic()
 
 
 def build_env(req: RunRequest, cfg: ExecConfig) -> dict[str, str]:
@@ -342,7 +360,7 @@ def run_script(req: RunRequest, cfg: ExecConfig) -> dict[str, Any]:
             return refused("not_runnable", "no execute permission bit")
         max_bytes = req.limits.max_file_bytes
         try:
-            exec_fd = sealed_copy(fd, max_bytes)
+            exec_fd = sealed_copy(fd, max_bytes, memfd_name(req.path))
             opened.append(exec_fd)
             mode = "sealed_copy"
         except Refused as r:
@@ -411,6 +429,7 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
             os.waitpid(pid, 0)
             return refused("not_runnable", f"the run record could not be written ({errno_name(e)})")
         os.write(go_w, b"1")
+        went = time.monotonic()
         os.close(go_w)
         go_w = -1
         failed = os.read(errp_r, 64)  # EOF at a successful execve (close-on-exec)
@@ -429,6 +448,9 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
         # after a normal end, what the script left running is a leftover (IT.13.5)
         result["leftover_killed"] = 0 if result["timed_out"] else killed
         duration_ms = int((time.monotonic() - start) * 1000)
+        result["sealed_suspect"] = mode == "sealed_copy" and sealed_exec_suspect(
+            exec_fd, child, result, went, lim.sealed_suspect_ms
+        )
         return _response(req, cg, child, result, masker, duration_ms)
     finally:
         if go_w >= 0:
@@ -445,6 +467,28 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
             op="run", path=req.path, sha=req.sha256[:12], exec_mode=mode,
             exit=None if child.status is None else os.waitstatus_to_exitcode(child.status),
         )  # fmt: skip
+
+
+def sealed_exec_suspect(
+    exec_fd: int, child: _Child, result: dict[str, Any], went: float, threshold_ms: int
+) -> bool:
+    """The `sealed_exec_suspect` hint (IT.13.4): an ELF program run from the sealed copy that
+    exited non-zero within `threshold_ms` (custom_scripts_sealed_suspect_ms; 0 = off) of being
+    let go, with no stdout. Some programs check their own executable name (/proc/self/exe is
+    the memfd) and refuse at once. Only a note: the status is unchanged and there is never a
+    fallback to the open-fd mode."""
+    if threshold_ms <= 0 or result["timed_out"] or child.status is None or child.ended is None:
+        return False
+    if os.waitstatus_to_exitcode(child.status) <= 0:  # success, or ended by a signal
+        return False
+    if result["totals"][result["fds"][0]]:
+        return False
+    if (child.ended - went) * 1000 > threshold_ms:
+        return False
+    try:
+        return os.pread(exec_fd, 4, 0) == ELF_MAGIC
+    except OSError:
+        return False
 
 
 def _record(req: RunRequest, cfg: ExecConfig, pid: int, cg: RunCgroup | None) -> None:
@@ -656,6 +700,8 @@ def _response(
         notes.append({"code": "leftover_killed", "n": leftover, "run_id": req.run_id})
     if survivors:
         notes.append({"code": "survivors", "n": survivors, "run_id": req.run_id})
+    if result.get("sealed_suspect"):
+        notes.append({"code": "sealed_exec_suspect", "n": 1, "run_id": req.run_id})
     return {
         "result": "ran",
         "run_id": req.run_id,
