@@ -2015,5 +2015,59 @@
       "hint": "Adds a second binding beside this one (web addresses on the same host, each with status, response time and an optional keyword); each binding has its own preview and audit entry.",
       "previewTitle": "{{name}} (companion)"
     }
+  },
+  "s4": {
+    "bind": {
+      "title": "Failover cluster",
+      "seed": "Read the cluster through this node",
+      "seedHint": "A member server with WinRM monitoring; the cluster is read through its nodes, never through the cluster name.",
+      "seedChoose": "Choose a server…",
+      "seedNone": "No server with WinRM monitoring yet: bind “Windows server” to a cluster node first.",
+      "seedNotNode": "This server is not a member of a failover cluster (the cluster could not be read there). Choose one of the cluster's nodes.",
+      "noRead": "The cluster could not be read through this node, so nothing was found.",
+      "nodeCount_one": "one node",
+      "nodeCount_other": "{{n}} nodes",
+      "osVia": "Windows {{version}} (read on the seed node)",
+      "quorum": "quorum: {{type}}",
+      "level": "functional level {{level}}",
+      "nodesTitle": "Nodes",
+      "nodesHint": "Each node of the cluster as a server device: link it to an existing device, add a new one, or skip it. Nothing is created before you apply.",
+      "ambiguous": "Several devices match — never linked automatically",
+      "matches": "Matches {{name}} (by {{by}})",
+      "by": {
+        "dns": "DNS name",
+        "name": "name",
+        "address": "address"
+      },
+      "existing": "Already a member",
+      "actionFor": "Action for {{name}}",
+      "action": {
+        "link": "Link to the existing device",
+        "create": "Add as a new device",
+        "skip": "Skip"
+      },
+      "nodesNow": "Set up the node devices now",
+      "nodesLater": "The nodes can be confirmed later on the cluster card; until then no node device is created or linked.",
+      "group": "Group of new node devices",
+      "serverTemplate": "Also monitor each new node with “Windows server”",
+      "credHint": "New node devices take the WinRM credential of their group; nothing is copied."
+    },
+    "node": {
+      "state": {
+        "up": "Up",
+        "down": "Down",
+        "paused": "Paused",
+        "joining": "Joining",
+        "unknown": "Unknown"
+      }
+    },
+    "set": {
+      "nodes": "Nodes",
+      "roles": "Roles",
+      "resources": "Resources",
+      "networks": "Networks",
+      "interfaces": "Network interfaces",
+      "disks": "Disks and CSVs"
+    }
   }
 }

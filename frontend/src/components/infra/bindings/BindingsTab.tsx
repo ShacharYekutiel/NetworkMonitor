@@ -29,6 +29,8 @@ import { SupportText } from './SupportText';
 import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
 import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBindChoice } from './StorageBindBlock';
 import { ParamsEditDialog } from './ParamsEditDialog';
+import { CLUSTER_TEMPLATE } from '../../../api/infraClusters';
+import { ClusterBindBlock, clusterBindBody, clusterBindInvalid, ClusterSeedPicker, initialClusterChoice, isSeedNotClusterNode, type ClusterBindChoice } from './ClusterBindBlock';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
 /** [infra-S3] IT.8.5a: the companion template a template's bind dialog offers beside it. */
@@ -42,14 +44,25 @@ export function companionErrors(e: unknown): string[] {
     .map((d) => d.msg ?? e.message);
 }
 
-function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
+export function BindDialog({
+  deviceId,
+  onClose,
+  initialTemplate = '',
+  initialSeed = null,
+}: {
+  deviceId: number;
+  onClose: () => void;
+  /** [infra-S4] opened from a node's banner: the cluster template and that node as seed */
+  initialTemplate?: string;
+  initialSeed?: number | null;
+}) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const toast = useToast();
   const qc = useQueryClient();
   const templates = useQuery({ queryKey: ['infra', 'templates'], queryFn: infraApi.templates });
   const options = (templates.data?.items ?? []).filter((t) => t.schema === 2);
-  const [template, setTemplate] = useState('');
+  const [template, setTemplate] = useState(initialTemplate);
   const detail = useQuery({
     queryKey: ['infra', 'template', template],
     queryFn: () => infraApi.template(template),
@@ -71,6 +84,9 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   // [infra-S3] the WinRM block's choice (reset with every preview)
   const [win, setWin] = useState<WinrmBindChoice>(initialWinrmChoice());
   const [privChanged, setPrivChanged] = useState(false);
+  // [infra-S4] the cluster block: the seed node before the dry run, the node choice after it
+  const isCluster = template === CLUSTER_TEMPLATE;
+  const [cl, setCl] = useState<ClusterBindChoice>(initialClusterChoice(initialSeed));
   // [infra-S3] IT.8.5a: the companion offer ("also check web addresses on this server")
   const companionId = COMPANION_OFFERS[template];
   const companionListed = !!companionId && (templates.data?.items ?? []).some((t) => t.id === companionId);
@@ -93,6 +109,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     template_id: template,
     params: paramsBody(params, values),
     ...(companionOn ? { companions: [{ template_id: companionId!, params: paramsBody(cParams, cValues) }] } : {}),
+    // [infra-S4] the dry run reads the cluster through the seed only
+    ...(isCluster ? { cluster: clusterBindBody(cl, null) } : {}),
   });
   const dry = useMutation({
     mutationFn: (b: Parameters<typeof infraApi.previewBinding>[1]) => infraApi.previewBinding(deviceId, b),
@@ -101,6 +119,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
       setVs(initialVsphereChoice(p.vsphere));
       setSto(initialStorageChoice());
       setWin(initialWinrmChoice());
+      setCl((c) => ({ ...c, overrides: {} }));
     },
   });
   const applyBody = (p: BindingPreview): BindBody => ({
@@ -110,6 +129,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
     ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
     ...(p.winrm ? { winrm: winrmBindBody(p.winrm, win) } : {}),
+    // [infra-S4] the seed and, when confirmed now, the node choice
+    ...(isCluster ? { cluster: clusterBindBody(cl, p.cluster) } : {}),
   });
   const apply = useMutation({
     mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
@@ -117,7 +138,12 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
       // [infra-S1] [infra-S2] the account's privileges changed since the preview: read it again, accept again
       if (isApiError(e) && e.code === 'privileges_changed') {
         setPrivChanged(true);
-        dry.mutate({ template_id: b.template_id, params: b.params, ...(b.companions ? { companions: b.companions } : {}) });
+        dry.mutate({
+          template_id: b.template_id,
+          params: b.params,
+          ...(b.companions ? { companions: b.companions } : {}),
+          ...(b.cluster ? { cluster: { seed_device_id: b.cluster.seed_device_id } } : {}),
+        });
       }
     },
     onSuccess: () => {
@@ -134,7 +160,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   const kc = preview?.infra_kind_change;
   const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
   const errorOf = (e: unknown) =>
-    isApiError(e) && e.code === 'privileges_changed' ? null : isApiError(e) && e.code === 'binding_exists' ? (
+    (isApiError(e) && e.code === 'privileges_changed') || isSeedNotClusterNode(e) ? null : isApiError(e) && e.code === 'binding_exists' ? (
       <ErrorBox error={new Error(ti('f0.bind.exists'))} />
     ) : Object.keys(serverParamErrors(e)).length ? null : (
       <ErrorBox error={e} />
@@ -152,7 +178,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
           {!preview ? (
             <Button
               variant="primary"
-              disabled={!template || !detail.data || invalid}
+              disabled={!template || !detail.data || invalid || (isCluster && cl.seedDeviceId === null)}
               busy={dry.isPending}
               onClick={() => dry.mutate(body())}
               data-testid="bind-preview-run"
@@ -163,7 +189,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             <Button
               variant="primary"
               busy={apply.isPending || dry.isPending}
-              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid}
+              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid || (isCluster && clusterBindInvalid(cl, preview.cluster))}
               onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"
             >
@@ -209,6 +235,17 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             setPrivChanged(false);
           }}
         />
+        {isCluster && (
+          <ClusterSeedPicker
+            value={cl.seedDeviceId}
+            onChange={(id) => {
+              setCl({ ...cl, seedDeviceId: id, overrides: {} });
+              setPreview(null);
+              dry.reset();
+            }}
+            error={dry.error}
+          />
+        )}
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
         {errorOf(dry.error)}
         {preview && <BindPreview p={preview} tpl={detail.data} />}
@@ -225,6 +262,15 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
         ))}
         {preview?.vsphere && (
           <VsphereBindBlock preview={preview.vsphere} value={vs} onChange={setVs} privilegesChanged={privChanged} />
+        )}
+        {preview?.cluster && (
+          <ClusterBindBlock
+            preview={preview.cluster}
+            versionStatus={preview.version_status}
+            support={preview.support}
+            value={cl}
+            onChange={setCl}
+          />
         )}
         {preview?.storage && (
           <StorageBindBlock

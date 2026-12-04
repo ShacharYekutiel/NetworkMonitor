@@ -6,6 +6,7 @@ import type { CredentialKind, CredentialMode, CredentialOrigin, Status } from '.
 import type { VspherePreview, VsphereBindBody } from './infraVsphere';
 import type { StorageBindBody, StoragePreview } from './infraStorage';
 import type { WinrmBindBody, WinrmPreview } from './infraServers';
+import type { ClusterBindBody, ClusterPreview } from './infraClusters';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -143,6 +144,8 @@ export type BindingPreview = {
   winrm?: WinrmPreview | null;
   /** [infra-S3] IT.8.5a (0654ed3): one full preview per companion, in request order; [] without */
   companions?: (BindingPreview & { template_id: string })[];
+  /** [infra-S4] non-null for `windows_failover_cluster`; null for other schema-2 templates */
+  cluster?: ClusterPreview | null;
 };
 
 export type UpgradePreview = {
@@ -554,6 +557,8 @@ export const infraApi = {
       params: Record<string, unknown>;
       /** [infra-S3] IT.8.5a: previewed with the main template (0654ed3) */
       companions?: { template_id: string; params: Record<string, unknown> }[];
+      /** [infra-S4] required for `windows_failover_cluster` */
+      cluster?: ClusterBindBody;
     },
   ) => api.post<BindingPreview>(`/devices/${deviceId}/bindings`, { ...body, dry_run: true }),
   createBinding: (
@@ -570,6 +575,8 @@ export const infraApi = {
       winrm?: WinrmBindBody;
       /** [infra-S3] IT.8.5a companion bindings created in the same request (≤ 4) */
       companions?: { template_id: string; params: Record<string, unknown> }[];
+      /** [infra-S4] required for `windows_failover_cluster` */
+      cluster?: ClusterBindBody;
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (
