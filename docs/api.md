@@ -6217,6 +6217,7 @@ credential of its own; nodes use theirs).
 | `CollectionState` of the cluster device | `via_device_id: number \| null`, `via_device_name: string \| null` — the node that served (present only on cluster devices) |
 | `PrivilegeReport.notes` | may hold `cluster_access_unknown`, `cluster_access_via_group_unknown`; an excess entry may be `cluster full access` |
 | Event list | `infra_vendor_event` rows with prefix `Cluster` carry `vendor.subject` = the node name |
+| `WinrmHost` (`GET /api/infra/servers`, `/{device_id}`; reading S4-F1, 46ca724) | gains **`cluster_member: {"cluster_device_id": number \| null, "cluster_name": string \| null} \| null`** — `null` = not known to be a cluster node; otherwise: when the device has a `member_of` relation to a `windows_failover_cluster` device (S4) → that device's id and its stored cluster name (`infra_cluster_sources.cluster_name`, else the device name); else, when its `windows_server` binding's S4-04 fact `cluster_member` is true (the `ClusSvc` probe) → both `null` ("in a failover cluster, not set up yet" — the probe reads no cluster name: `MSCluster` needs cluster read access the server binding does not assume). Derived **in the page statement** (LEFT JOINs on the binding's `detected_facts` and the relation; no statement per row). `GET /api/infra/servers` gains the filter **`cluster_member=true \| false`** and the sort **`sort=cluster_member`** (members first, then name) for the seed picker |
 
 ### [infra-S4] Types
 
