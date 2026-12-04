@@ -338,7 +338,10 @@ test('Settings › Users and the kiosk screen form are 1.8.0\'s while OFF (en 12
 // nothing else new (the rest of the tab is compared with 1.8.0 above).
 test('F0 pieces are invisible while OFF: server page, Templates, sensor types, Features section (he / en, 1280 / 390)', async ({ browser }) => {
   const dev = fx!.deviceIds[0];
-  const registered = Object.keys(await publicFeatures(admin)).filter((n) => (INFRA_FEATURES as readonly string[]).includes(n));
+  // [infra-S6] + infra_mgmt_cmdlets: a switch in the same section (nested under Applications), not an area, so not in
+  // dash.ts INFRA_FEATURES (whose users turn areas ON)
+  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets'];
+  const registered = Object.keys(await publicFeatures(admin)).filter((n) => sectionFeatures.includes(n));
   const types = (await admin.get('/api/sensor-types')).items as any[];
   expect(types.filter((t) => 'binding_only' in t || 'source' in t), 'no binding-only type listed while OFF').toEqual([]);
   try {
