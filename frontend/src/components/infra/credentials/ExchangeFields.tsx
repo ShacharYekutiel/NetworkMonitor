@@ -19,6 +19,7 @@ import {
 } from '../../../api/infraExchange';
 import { WINRM_KDC_MAX } from '../../../api/infraServers';
 import { useInfraT } from '../../../i18n/infra';
+import { KerberosFqdnHint } from './KerberosHint';
 import { cx, Input, Notice, Textarea } from '../../ui';
 import { ModeRadios } from '../../CredentialModePicker';
 import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
@@ -316,6 +317,7 @@ export function PsrpFields({
         invalid={has('secret')}
         testId="psrp-password"
       />
+      <KerberosFqdnHint testId="psrp-krb-fqdn" />
       <KeytabField value={value} onChange={onChange} existing={existing} prefix="psrp" />
       {has('secret') && (
         <p className="m-0 sm:col-span-2">

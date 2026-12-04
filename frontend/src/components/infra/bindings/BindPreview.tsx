@@ -5,6 +5,7 @@
 import { useTranslation } from 'react-i18next';
 import type { BindingPreview, PreviewSet, QueryStatus, ServiceTemplateDetail } from '../../../api/infra';
 import { useInfraT } from '../../../i18n/infra';
+import { otherWarnings } from '../credentials/KerberosHint';
 import { l10n } from '../../dash/widgetUtil';
 import { cx, Notice } from '../../ui';
 import { VersionBadge } from './VersionBadge';
@@ -189,11 +190,12 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
           {ti('f0.bind.tables')}: <bdi dir="auto">{list(p.views.map(names.viewName))}</bdi>
         </p>
       )}
-      {p.warnings.length > 0 && (
+      {/* [infra-S3] the Kerberos short-name code is said by the bind dialog in the reader's language */}
+      {otherWarnings(p.warnings).length > 0 && (
         <Notice tone="warning">
           <b>{ti('f0.bind.warnings')}</b>
           <ul className="m-0 ps-5">
-            {p.warnings.map((w, i) => (
+            {otherWarnings(p.warnings).map((w, i) => (
               <li key={i}>
                 <bdi dir="auto">{w}</bdi>
               </li>

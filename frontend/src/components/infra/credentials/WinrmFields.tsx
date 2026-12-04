@@ -25,6 +25,7 @@ import {
 } from '../../../api/infraServers';
 import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
+import { KerberosFqdnHint } from './KerberosHint';
 import { Checkbox, cx, Input, Notice, Select, Textarea } from '../../ui';
 import { ModeRadios } from '../../CredentialModePicker';
 import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
@@ -383,6 +384,7 @@ export function WinrmFields({
       )}
       {a === 'kerberos' && (
         <>
+          <KerberosFqdnHint testId="winrm-krb-fqdn" />
           <KeytabField value={value} onChange={onChange} existing={existing} />
           {has('kerberosSecret') && (
             <p

@@ -2917,5 +2917,12 @@
       "text_other": "Credentials won't be sent to: {{devices}}: they have a site-name (vhost) check.",
       "more": "{{list}} (+{{n}} more)"
     }
+  },
+  "krb": {
+    "fqdnHint": "Kerberos: register the device by its full DNS name (FQDN).",
+    "shortHostBefore": "Kerberos needs the device's full DNS name (FQDN), but this device is registered as",
+    "shortHostAfter": ". Change its address to the FQDN, or the sign-in may fail. The binding can still be created.",
+    "shortHostNoName": "Kerberos needs the device's full DNS name (FQDN), but this device is registered by a short name. Change its address to the FQDN, or the sign-in may fail.",
+    "shortHostToast": "Bound. Kerberos needs the device's full DNS name: change “{{host}}” to the FQDN, or the sign-in may fail."
   }
 }

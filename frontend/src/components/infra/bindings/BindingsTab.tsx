@@ -32,6 +32,7 @@ import { ParamsEditDialog } from './ParamsEditDialog';
 import { CLUSTER_TEMPLATE } from '../../../api/infraClusters';
 import { ClusterBindBlock, clusterBindBody, clusterBindInvalid, ClusterSeedPicker, initialClusterChoice, isSeedNotClusterNode, type ClusterBindChoice } from './ClusterBindBlock';
 import { SetCapNotes } from './SetCapNotes';
+import { hasKerberosShortHost, KerberosShortHostNotice } from '../credentials/KerberosHint';
 import { exchangeApi, type ExchangeMemberItem } from '../../../api/infraExchange';
 import { endpoints } from '../../../api/endpoints';
 import { errorMessage } from '../../../lib/errors';
@@ -244,10 +245,13 @@ export function BindDialog({
         });
       }
     },
-    onSuccess: () => {
+    onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) });
       void qc.invalidateQueries({ queryKey: qk.device(deviceId) });
       toast.push('success', ti('f0.bind.applied'));
+      // [infra-S3] Kerberos and a short device name: said again after the apply (never blocking)
+      if (hasKerberosShortHost(created))
+        toast.push('info', ti('krb.shortHostToast', { host: orgDevice.data?.host ?? '' }));
       onApplied?.();
       onClose();
     },
@@ -365,6 +369,7 @@ export function BindDialog({
         {dry.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.previewing')}</p>}
         {errorOf(dry.error)}
         {preview && <BindPreview p={preview} tpl={detail.data} />}
+        {preview && hasKerberosShortHost(preview) && <KerberosShortHostNotice host={orgDevice.data?.host ?? null} />}
         {/* [infra-S3] IT.8.5a: each companion's own preview, in request order */}
         {preview?.companions?.map((c, i) => (
           <section key={`${c.template_id}-${i}`} className="grid gap-2" data-testid="bind-companion-preview" data-template={c.template_id}>

@@ -13,6 +13,7 @@ import { infraKindsApi, qkInfraKinds, WINRM_KDC_MAX } from '../../../api/infraSe
 import { DB_AUTHS, DB_PORT, type DbAuth, type DbCredentials } from '../../../api/infraSql';
 import { useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
+import { KerberosFqdnHint } from './KerberosHint';
 import { Checkbox, cx, Input, Notice, Select, Textarea } from '../../ui';
 import { INFRA_PROTECTIONS_ANCHOR } from '../settings/InfraProtections';
 import { Secret, TlsFields } from './HttpApiFields';
@@ -222,6 +223,7 @@ export function DbFields({
       )}
       {a === 'kerberos' && (
         <>
+          <KerberosFqdnHint testId="db-krb-fqdn" />
           <label className="block min-w-0">
             <span className={label}>{ti('s3.cred.realm')}</span>
             <Input
