@@ -10,8 +10,8 @@ does not run anything on your servers. This guide and the check script only desc
 grant nothing by themselves.
 
 > Status (2026-12-04): this guide is the S3 draft. The steps are checked against Microsoft documentation, but not yet
-> on a lab server. The read-only check script `deploy/windows-read-access/Test-NetmonReadAccess.ps1` is part of the
-> same task (S3-AR) and is not published yet. Until it is, the connection test in NetworkMonitor (step 7) is the check.
+> on a lab server. The check script (section 7) has not been run on Windows yet; the owner's S3 test round runs it
+> first.
 
 ## 1. One dedicated domain account, without administrator rights
 
@@ -89,7 +89,23 @@ changes access rights.
 
 ## 7. Check
 
-In NetworkMonitor: *Settings › Connection profiles › (the WinRM profile) › Test* against one server by FQDN. Every step
+**On the server (optional, read-only):** run `deploy/windows-read-access/Test-NetmonReadAccess.ps1` in PowerShell as
+an administrator of that server, for example `.\Test-NetmonReadAccess.ps1 -Account EXAMPLE\svc-netmon-read
+-NetworkMonitorAddress 10.0.0.15`. **It changes nothing**: it only reads (Get-* cmdlets, WMI reads, and the read-only
+method that returns a namespace's access list), connects to no other computer and prints no secret. A test in the
+NetworkMonitor repository fails if a writing command ever appears in it. It checks:
+- the WinRM service, the HTTPS listener on 5986 and its certificate (name, expiry), and that unencrypted traffic and
+  Basic authentication are off;
+- the firewall rule for 5986 and its address scope;
+- the account's direct membership of the three groups in section 2, and that it is not in a privileged group;
+- Enable Account + Remote Enable on `root\cimv2`, `root\default` and (when present) `root\MSCluster`;
+- on a cluster node, `Get-ClusterAccess` (read-only, never full).
+
+It prints a PASS / WARN / FAIL table and exits with 0 (all pass), 1 (warnings), 2 (a failure) or 3 (it could not run).
+Membership through domain groups is reported as a warning, not expanded: the connection test below gives the final
+answer.
+
+**In NetworkMonitor:** *Settings › Connection profiles › (the WinRM profile) › Test* against one server by FQDN. Every step
 should pass:
 1. resolve
 2. connect
