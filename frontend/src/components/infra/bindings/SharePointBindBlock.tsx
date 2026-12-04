@@ -63,15 +63,39 @@ import { VersionBadge } from './VersionBadge';
 // ---------------------------------------------------------------------------------------------
 
 /** Before the dry run: the seed and the servers to add by name. */
-export type SharePointSeedChoice = { seedDeviceId: number | null; addByName: string[] };
+export type SharePointSeedChoice = {
+  seedDeviceId: number | null;
+  addByName: string[];
+  /** the dry run also sends one request to each web application (no credential) */
+  probe?: boolean;
+};
 export function initialSharePointSeed(seed: number | null = null): SharePointSeedChoice {
-  return { seedDeviceId: seed, addByName: [] };
+  return { seedDeviceId: seed, addByName: [], probe: false };
 }
 export function sharePointBindBody(c: SharePointSeedChoice): SharePointBindBody {
   return {
     seed_device_id: c.seedDeviceId!,
     ...(c.addByName.length ? { add_by_name: c.addByName } : {}),
+    ...(c.probe ? { probe: true } : {}),
   };
+}
+
+/** The member requests of one pass (what the setting limits); the total for an older answer. */
+export function memberRequestsOf(p: SharePointPreview): number {
+  return p.web_apps.reduce((a, w) => a + (typeof w.member_checks === 'number' ? w.member_checks : w.checks), 0);
+}
+
+/** A 422 at `["body","sharepoint","seed_device_id"]` (no seed, the farm device itself, …): its text. */
+export function seedFieldError(e: unknown): string | null {
+  if (!isApiError(e) || !e.details) return null;
+  const d = (e.details as { loc?: unknown[]; msg?: string }[]).find(
+    (x) =>
+      Array.isArray(x.loc) &&
+      x.loc[0] === 'body' &&
+      x.loc[1] === 'sharepoint' &&
+      x.loc[2] === 'seed_device_id',
+  );
+  return d ? (d.msg ?? e.message) : null;
 }
 
 export type SpMember = {
@@ -142,6 +166,7 @@ export function farmBoundDevice(e: unknown): number | null {
 export function sharePointOwnError(e: unknown): boolean {
   return (
     isSeedNotSharePoint(e) ||
+    seedFieldError(e) !== null ||
     farmBoundDevice(e) !== null ||
     (isApiError(e) && e.code === 'secret_required')
   );
@@ -291,6 +316,19 @@ export function SharePointSeedPicker({
           <span data-testid="sp-seed-error">{ti('s7.seed.notSharePoint')}</span>
         </Notice>
       )}
+      {!isSeedNotSharePoint(error) && seedFieldError(error) && (
+        <p role="alert" className="m-0 text-xs text-status-down" data-testid="sp-seed-field-error">
+          <bdi dir="auto">{seedFieldError(error)}</bdi>
+        </p>
+      )}
+      <Checkbox
+        label={ti('s7.seed.probe')}
+        checked={!!value.probe}
+        onChange={(v) => onChange({ ...value, probe: v })}
+      />
+      <p className="m-0 -mt-2 ms-7 text-xs text-ink-subtle" data-testid="sp-probe-hint">
+        {ti('s7.seed.probeHint')}
+      </p>
       {isApiError(error) && error.code === 'secret_required' && (
         <Notice tone="warning" className="text-[13px]">
           <span data-testid="sp-seed-secret">{ti('s7.seed.secretRequired')}</span>
@@ -474,6 +512,9 @@ export function SharePointBindBlock({
   const err = p.seed_error;
   const errText = err ? serverText(err.reason, err.message_l10n, i18n.language) : '';
   const checks = p.web_apps.reduce((a, w) => a + w.checks, 0);
+  // the setting limits the member part only (api.md decision 1, bfdf4d4)
+  const member = memberRequestsOf(p);
+  const over = member > cap;
   const sets = Object.keys(p.counts).sort();
   return (
     <div className="grid gap-5 rounded-xl border border-line p-4" data-testid="sp-bind">
@@ -545,6 +586,9 @@ export function SharePointBindBlock({
                 </bdi>
                 <span className="text-ink-muted">
                   {ti('s7.bind.checks', { count: w.checks, n: formatNumber(w.checks, 0) })}
+                  {typeof w.member_checks === 'number' && (
+                    <> · {ti('s7.bind.memberChecks', { n: formatNumber(w.member_checks, 0) })}</>
+                  )}
                 </span>
               </li>
             ))}
@@ -553,19 +597,21 @@ export function SharePointBindBlock({
         <p
           className={cx(
             'm-0 flex items-start gap-1.5 text-[13px]',
-            checks > cap ? 'text-status-warning' : 'text-ink-muted',
+            over ? 'text-status-warning' : 'text-ink-muted',
           )}
           data-testid="sp-bind-member-cap"
-          data-over={checks > cap}
+          data-over={over}
+          data-member={member}
         >
-          {checks > cap && (
+          {over && (
             <span className="mt-0.5 shrink-0">
               <StatusGlyph status="warning" size={14} />
             </span>
           )}
           <span>
-            {ti(checks > cap ? 's7.bind.memberCapOver' : 's7.bind.memberCap', {
+            {ti(over ? 's7.bind.memberCapOver' : 's7.bind.memberCap', {
               n: formatNumber(checks, 0),
+              m: formatNumber(member, 0),
               cap: formatNumber(cap, 0),
             })}{' '}
             <SettingName setting={SP_SETTING.memberRequestsMax} testId="sp-bind-member-cap-setting" />

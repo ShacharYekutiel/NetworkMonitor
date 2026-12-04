@@ -71,7 +71,7 @@ const spPreview = (extra: Partial<SharePointPreview> = {}): SharePointPreview =>
     support: null,
   },
   sql_instances: [{ binding_id: 61, label: 'SQL1 / SQL Server (MSSQLSERVER)', content_dbs: 2 }],
-  web_apps: [{ id: 'intranet_example_test', host: 'intranet.example.test', checks: 4 }],
+  web_apps: [{ id: 'intranet_example_test', host: 'intranet.example.test', checks: 4, member_checks: 2 }],
   counts: {},
   ...extra,
 });
@@ -453,10 +453,13 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     const rows = within(blk).getAllByTestId('sp-server');
     expect(within(rows[1]).getByTestId('sp-source')).toHaveAttribute('data-source', 'by_name');
     expect(within(rows[2]).getByTestId('sp-ambiguous')).toBeInTheDocument();
-    expect(within(blk).getByTestId('sp-bind-webapp')).toHaveTextContent('intranet.example.test4 requests per pass');
+    expect(within(blk).getByTestId('sp-bind-webapp')).toHaveTextContent(
+      'intranet.example.test4 requests per pass · 2 on member servers',
+    );
     expect(within(blk).getByTestId('sp-bind-sql-row')).toHaveTextContent('2 content databases (pattern applied)');
     const cap = within(blk).getByTestId('sp-bind-member-cap');
     expect(cap).toHaveAttribute('data-over', 'false');
+    expect(cap).toHaveTextContent('4 requests per pass in all, 2 of them to member servers; at most 400');
     expect(within(cap).getByTestId('sp-bind-member-cap-setting')).toHaveAttribute(
       'href',
       '/settings?tab=features#infra-limit-infra_each_member_requests_max',
@@ -590,16 +593,65 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
     expect(within(dlg).getByTestId('sp-bind-noservers')).toBeInTheDocument();
   });
 
-  it('member checks over the setting: said, with the setting to raise', async () => {
-    flow([ok(spPreview({ web_apps: [{ id: 'a', host: 'a.example.test', checks: 450 }] }))]);
+  it('member checks over the setting: the member part against the cap (bfdf4d4), with the setting', async () => {
+    flow([ok(spPreview({ web_apps: [{ id: 'a', host: 'a.example.test', checks: 500, member_checks: 450 }] }))]);
     render();
     const dlg = await openFarm();
     await chooseSeed(dlg);
     fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
     const cap = await within(dlg).findByTestId('sp-bind-member-cap');
     expect(cap).toHaveAttribute('data-over', 'true');
-    expect(cap).toHaveTextContent('more than the 400 member checks one pass may send');
+    expect(cap).toHaveTextContent('450 member requests per pass (500 in all): more than the 400');
     expect(cap).toHaveTextContent('Member checks per farm pass');
+  });
+
+  it('a total over the cap with the member part under it is not a warning', async () => {
+    flow([ok(spPreview({ web_apps: [{ id: 'a', host: 'a.example.test', checks: 450, member_checks: 300 }] }))]);
+    render();
+    const dlg = await openFarm();
+    await chooseSeed(dlg);
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    const cap = await within(dlg).findByTestId('sp-bind-member-cap');
+    expect(cap).toHaveAttribute('data-over', 'false');
+    expect(cap).toHaveAttribute('data-member', '300');
+  });
+
+  it('probe: off by default (no web-application request); on → `sharepoint.probe: true`', async () => {
+    const calls = flow([ok(spPreview()), ok(spPreview())]);
+    render();
+    const dlg = await openFarm();
+    await chooseSeed(dlg);
+    expect(within(dlg).getByTestId('sp-probe-hint')).toHaveTextContent('no credentials');
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await within(dlg).findByTestId('sp-bind');
+    expect((calls.filter(isDry)[0].body as { sharepoint: object }).sharepoint).toEqual({ seed_device_id: 21 });
+    fireEvent.click(within(dlg).getByLabelText('Also check the web applications once now'));
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    await waitFor(() => expect(calls.filter(isDry)).toHaveLength(2));
+    expect((calls.filter(isDry)[1].body as { sharepoint: object }).sharepoint).toEqual({
+      seed_device_id: 21,
+      probe: true,
+    });
+  });
+
+  it('a 422 at the seed (e.g. the farm device itself) is said at the seed picker', async () => {
+    flow([
+      {
+        status: 422,
+        body: {
+          error: {
+            code: 'validation_error',
+            message: 'invalid',
+            details: [{ loc: ['body', 'sharepoint', 'seed_device_id'], msg: 'the seed cannot be the farm device' }],
+          },
+        },
+      },
+    ]);
+    render();
+    const dlg = await openFarm();
+    await chooseSeed(dlg);
+    fireEvent.click(within(dlg).getByTestId('bind-preview-run'));
+    expect(await within(dlg).findByTestId('sp-seed-field-error')).toHaveTextContent('the seed cannot be the farm device');
   });
 
   it('422 seed_not_sharepoint_server at the seed; 409 sharepoint_farm_bound names the device, no members', async () => {

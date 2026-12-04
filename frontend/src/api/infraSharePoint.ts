@@ -90,8 +90,9 @@ export type SharePointPreview = {
   };
   /** with the pattern applied */
   sql_instances: { binding_id: number; label: string; content_dbs: number }[];
-  /** requests per pass */
-  web_apps: { id: string; host: string; checks: number }[];
+  /** requests per pass: `checks` all of them (farm + members + certificate), `member_checks` the
+   *  member part, which `infra_each_member_requests_max` limits (bfdf4d4) */
+  web_apps: { id: string; host: string; checks: number; member_checks: number }[];
   counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }>;
 };
 
@@ -159,7 +160,12 @@ export type SharePointFarm = {
 };
 
 /** The `sharepoint` key of the bind body (`POST /api/devices/{id}/bindings`, `sharepoint_farm`). */
-export type SharePointBindBody = { seed_device_id: number; add_by_name?: string[] };
+export type SharePointBindBody = {
+  seed_device_id: number;
+  add_by_name?: string[];
+  /** a dry run sends one request per web application only with this (NL-2); never a credential */
+  probe?: boolean;
+};
 
 export type SharePointMemberBind = typeof WINDOWS_SERVER_TEMPLATE | typeof SHAREPOINT_SERVER_TEMPLATE;
 export type SharePointMemberItem = {

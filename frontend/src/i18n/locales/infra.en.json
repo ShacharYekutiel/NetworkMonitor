@@ -2659,7 +2659,9 @@
       "none": "No Windows server with a WinRM credential yet. Bind SharePoint Server to a server first, or add the servers by name below.",
       "noCredential": "Nothing is typed here: no user name or password. The seed server's own stored credential is used.",
       "notSharePoint": "This server has no SharePoint Server binding and no SharePoint installation was found on it. Choose another server.",
-      "secretRequired": "The seed server has no stored WinRM credential, so the farm cannot be read through it. Add the credential on that server first."
+      "secretRequired": "The seed server has no stored WinRM credential, so the farm cannot be read through it. Add the credential on that server first.",
+      "probe": "Also check the web applications once now",
+      "probeHint": "One unauthenticated request to each web application from this preview (no credentials). Without it the preview sends none."
     },
     "byName": {
       "label": "Add servers by name",
@@ -2695,15 +2697,16 @@
       "webAppsNone": "No web application yet. Add them in the parameters above.",
       "checks_one": "{{n}} request per pass",
       "checks_other": "{{n}} requests per pass",
-      "memberCap": "{{n}} requests per pass in all; at most {{cap}} go to member servers per pass, set by",
-      "memberCapOver": "{{n}} requests per pass in all: more than the {{cap}} member checks one pass may send. The rest are not checked, and the farm says so. Raise",
+      "memberCap": "{{n}} requests per pass in all, {{m}} of them to member servers; at most {{cap}} member requests per pass, set by",
+      "memberCapOver": "{{m}} member requests per pass ({{n}} in all): more than the {{cap}} one pass may send to member servers. The rest are not checked, and the farm says so. Raise",
       "sqlTitle": "SQL Server instances",
       "sqlHint": "The farm's databases are never read with SQL: the content databases are the stored rows of these SQL Server instance bindings.",
       "sqlNone": "No SQL Server instance picked.",
       "contentDbs_one": "{{n}} content database (pattern applied)",
       "contentDbs_other": "{{n}} content databases (pattern applied)",
       "farmBound": "This SharePoint farm is already monitored by another device.",
-      "membersFailed": "The farm is bound, but its servers were not linked: {{reason}} You can confirm them on the farm card."
+      "membersFailed": "The farm is bound, but its servers were not linked: {{reason}} You can confirm them on the farm card.",
+      "memberChecks": "{{n}} on member servers"
     },
     "product": {
       "se": "SharePoint Server Subscription Edition",
