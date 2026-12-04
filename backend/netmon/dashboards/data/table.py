@@ -155,6 +155,10 @@ def _row(ctx: WidgetCtx, i: Item, detail: dict[int, Any], values: dict[int, Any]
 
 
 async def table_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "template_sensor" in (w["bind"] or {}):  # [infra-S3] S3-14
+        from netmon.dashboards.data import copies
+
+        return await copies.table(ctx, w)
     if "view" in (w["bind"] or {}):  # a view table ([infra-F0] F0-06): the ViewPage
         from netmon.infra.views.widgets import view_table
 

@@ -112,6 +112,10 @@ def sensor_bind(ctx: WidgetCtx, bind: dict[str, Any]) -> dict[str, Any]:
 
 
 async def value_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "template_sensor" in w["bind"] and w["options"].get("aggregate"):  # [infra-S3] S3-14
+        from netmon.dashboards.data import copies
+
+        return await copies.value_aggregate(ctx, w)
     bind = sensor_bind(ctx, w["bind"])
     sensor, channel = await load_sensor_channel(ctx, bind)
     spark = None

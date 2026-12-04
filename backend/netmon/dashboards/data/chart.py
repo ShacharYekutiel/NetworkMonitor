@@ -57,6 +57,9 @@ async def chart_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
     bind = w["bind"]
     opts = w["options"]
     truncated, outside = False, 0
+    copies: Any = None  # [infra-S3] S3-14: a chart over every copy of a for_each sensor
+    total = 0
+    bids: list[int] = []
     if "series" in bind:
         wanted = [(s["sensor_id"], s["channel"]) for s in bind["series"]]
         visible = [
@@ -73,13 +76,22 @@ async def chart_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
         top = opts["top"] or ctx.limits["dashboards_max_chart_series"]
         visible, truncated, outside = await _series_of_selector(ctx, sel, top, opts["order"])
     else:  # template_sensor ([infra-F0] F0-06): its sensors in the scope, up to `top`
-        from netmon.infra.views.widgets import template_sensor_ids
+        from netmon.infra.views.widgets import is_for_each, template_sensor_ids
 
         ts = bind["template_sensor"]
-        sids, _bids = template_sensor_ids(ctx, ts)
-        top = opts["top"] or ctx.limits["dashboards_max_chart_series"]
-        truncated = len(sids) > top
-        sids = sids[:top]
+        if is_for_each(ctx, ts["template"], ts["sensor"]) or "copy_order" in opts:
+            # [infra-S3] S3-14 every copy, in `copy_order`
+            from netmon.dashboards.data import copies as copies_mod
+
+            copies, sids, truncated, total = copies_mod.chart_copies(ctx, w)
+            if not sids:
+                return copies_mod.empty_chart(w, copies, ctx)
+            bids = copies.binding_ids
+        else:
+            sids, _bids = template_sensor_ids(ctx, ts)
+            top = opts["top"] or ctx.limits["dashboards_max_chart_series"]
+            truncated = len(sids) > top
+            sids = sids[:top]
         if ts["channel"] is not None:
             visible = [(sid, ts["channel"]) for sid in sids]
         else:  # the primary channel of each
@@ -140,21 +152,26 @@ async def chart_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
     for sid, ch in visible:
         s = ctx.inv.sensors[sid]
         d = ctx.inv.devices[s["device_id"]]
-        series.append(
-            {
-                "sensor_id": sid,
-                "sensor_name": s["name"],
-                "device_name": d["name"],
-                "channel": ch,
-                "unit": chans[(sid, ch)],
-                "points": points[(sid, ch)][-max_points:],
-                "downsampled": multi[(sid, ch)],
-            }
-        )
+        one = {
+            "sensor_id": sid,
+            "sensor_name": s["name"],
+            "device_name": d["name"],
+            "channel": ch,
+            "unit": chans[(sid, ch)],
+            "points": points[(sid, ch)][-max_points:],
+            "downsampled": multi[(sid, ch)],
+        }
+        if copies is not None and copies.item_ids.get(sid) is not None:
+            one["item_id"] = copies.item_ids[sid]
+        series.append(one)
+    data = {"range": opts["range"], "from": iso(start), "to": iso(end), "series": series}
+    if copies is not None:
+        data["total"] = total
     return result(
         "ok",
-        data={"range": opts["range"], "from": iso(start), "to": iso(end), "series": series},
+        data=data,
         sensor_ids=sorted({sid for sid, _ in visible}),
         truncated=truncated,
         outside_scope=outside,
+        binding_ids=bids,
     )

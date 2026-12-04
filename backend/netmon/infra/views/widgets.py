@@ -11,10 +11,16 @@ without `show_addresses`. A dashboard never shows more than the API would give i
 binding (so a dashboard without one costs exactly what it cost before): the bindings (id,
 device, template, instance key) and the template-made sensors (template, binding, template
 sensor / rollup id) — two statements, no snapshot.
+
+[infra-S3] S3-14: the index also holds, per `for_each` copy, its base key and item (the copy's
+`config.sensor` is `<base id>__<item id>`, `config.item` = `{param, id}`), and per binding its
+list parameters (the item order of `copy_order: "item"`), so widgets over every copy of a
+`for_each` sensor add no statement per copy.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -39,6 +45,10 @@ class InfraIndex:
     bindings: dict[int, tuple[int, str, str]] = field(default_factory=dict)
     # sensor id -> (template id, binding id | None, template sensor / rollup id | None)
     sensors: dict[int, tuple[str, int | None, str | None]] = field(default_factory=dict)
+    # [infra-S3] S3-14 for_each copies: sensor id -> (base key, item id, list param key)
+    copies: dict[int, tuple[str, str, str]] = field(default_factory=dict)
+    # [infra-S3] S3-14 binding id -> {param key: [item, ...]} (its object_list params only)
+    lists: dict[int, dict[str, list[Any]]] = field(default_factory=dict)
 
 
 def uses_infra(definition: Mapping[str, Any]) -> bool:
@@ -61,20 +71,45 @@ def uses_infra(definition: Mapping[str, Any]) -> bool:
 async def load_index(session: Any) -> InfraIndex:
     idx = InfraIndex()
     for r in await session.execute(
-        text("SELECT id, device_id, template_id, instance_key FROM template_bindings")
+        text("SELECT id, device_id, template_id, instance_key, params FROM template_bindings")
     ):
         idx.bindings[r.id] = (r.device_id, r.template_id, r.instance_key)
+        lists = _object_lists(r.params)
+        if lists:
+            idx.lists[r.id] = lists
     for r in await session.execute(
         text(
             "SELECT id, substr(origin, 10) AS template, "
             "CASE WHEN config->>'binding_id' ~ '^[0-9]{1,9}$' "
             "THEN (config->>'binding_id')::int END AS binding_id, "
-            "COALESCE(config->>'sensor', config->>'rollup') AS key "
+            "COALESCE(config->>'sensor', config->>'rollup') AS key, "
+            "config->'item'->>'id' AS item_id, config->'item'->>'param' AS item_param "
             "FROM sensors WHERE origin LIKE 'template:%'"
         )
     ):
         idx.sensors[r.id] = (r.template, r.binding_id, r.key)
+        if r.item_id is not None and r.key:
+            # the base key as `bindings.service.sensor_identity` splits it
+            suffix = f"__{r.item_id}"
+            base = r.key[: -len(suffix)] if r.key.endswith(suffix) else r.key
+            idx.copies[r.id] = (base, r.item_id, r.item_param or "")
     return idx
+
+
+def _object_lists(params: Any) -> dict[str, list[Any]]:
+    """The list-of-objects parameters of a binding's `params` (the others are not kept)."""
+    if isinstance(params, str):
+        try:
+            params = json.loads(params)
+        except ValueError:
+            return {}
+    if not isinstance(params, Mapping):
+        return {}
+    return {
+        k: v
+        for k, v in params.items()
+        if isinstance(v, list) and v and all(isinstance(x, Mapping) for x in v)
+    }
 
 
 # ---------------------------------------------------------------- visibility and scope
@@ -410,9 +445,9 @@ async def view_status_list(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- template sensors
-def template_sensor_ids(ctx: WidgetCtx, bind: Mapping[str, Any]) -> tuple[list[int], list[int]]:
-    """(the visible sensors of `template_sensor` in its scope — ordered by device name, then
-    sensor id —, the bindings they come from); raises WidgetProblem."""
+def _template_bindings(ctx: WidgetCtx, bind: Mapping[str, Any]) -> set[int]:
+    """The visible bindings of a `template_sensor`'s template in its scope; raises
+    WidgetProblem (feature off, unset / invisible scope, `device_of` not bound)."""
     problem = _feature_problem(ctx, bind["template"])
     if problem is not None:
         raise WidgetProblem(problem)
@@ -425,9 +460,14 @@ def template_sensor_ids(ctx: WidgetCtx, bind: Mapping[str, Any]) -> tuple[list[i
     bids = set(target_bindings(ctx, bind["template"], scope))
     if not bids and "device_of" in (bind.get("scope") or {}):
         # [infra-S3] S3-12: a companion template not bound on that device (no new widget state)
-        from netmon.dashboards.data.engine import result
-
         raise WidgetProblem(result("unavailable", reason="not_bound", detail=bind["template"]))
+    return bids
+
+
+def template_sensor_ids(ctx: WidgetCtx, bind: Mapping[str, Any]) -> tuple[list[int], list[int]]:
+    """(the visible sensors of `template_sensor` in its scope — ordered by device name, then
+    sensor id —, the bindings they come from); raises WidgetProblem."""
+    bids = _template_bindings(ctx, bind)
     idx = ctx.infra
     assert idx is not None
     found = [
@@ -448,3 +488,111 @@ def template_sensor_ids(ctx: WidgetCtx, bind: Mapping[str, Any]) -> tuple[list[i
 
     found.sort(key=order)
     return found, sorted(bids)
+
+
+# ---------------------------------------------------------------- [infra-S3] S3-14 for_each copies
+# `copy_order: "status"`: worst first (api.md: down, warning, unknown, paused, up)
+COPY_STATUS_ORDER = {"down": 0, "unreachable": 1, "warning": 2, "unknown": 3, "paused": 4, "up": 5}
+
+
+def is_for_each(ctx: WidgetCtx, template: str, sensor: str) -> bool:
+    """Whether `sensor` is a `for_each` sensor of `template` (the registry's template; a
+    template no longer installed: whether a copy of that base id exists)."""
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id.get(template)
+    if t is not None:
+        return any(s.get("id") == sensor and s.get("for_each") for s in t.get("sensors") or [])
+    idx = ctx.infra
+    return idx is not None and any(
+        base == sensor and idx.sensors[sid][0] == template
+        for sid, (base, _i, _p) in idx.copies.items()
+    )
+
+
+@dataclass
+class Copies:
+    """The copies of a `template_sensor` in its scope, visible to the principal, in
+    `copy_order`; `item_ids` holds the copy's item id (None for a sensor that is not a copy)."""
+
+    for_each: bool
+    sensor_ids: list[int]
+    item_ids: dict[int, str | None]
+    binding_ids: list[int]
+
+
+def _item_keys(template: str) -> dict[str, str]:
+    """param key -> item_key of the template's list-of-objects params (default `id`)."""
+    from netmon.templates import registry
+
+    t = registry.current().service_by_id.get(template) or {}
+    return {
+        p["key"]: p.get("item_key") or "id"
+        for p in t.get("params") or []
+        if isinstance(p, Mapping) and p.get("type") == "object_list"
+    }
+
+
+def template_copies(ctx: WidgetCtx, bind: Mapping[str, Any], copy_order: str | None) -> Copies:
+    """Every copy of a `template_sensor` (api.md § [infra-S3] "template_sensor over all copies"):
+    binding sensors whose base key is the sensor id, of the template's bindings in the scope,
+    visible to the principal (`device_of`: that device's bindings only); detached sensors
+    (`binding_id` null) are never copies. A sensor that is not `for_each` gives its sensors in
+    the scope (not found when none); a `for_each` sensor with no copy gives an empty list.
+    Order `item` (default): the item's position in its binding's list parameter, then device
+    name, then sensor id; `status`: worst first, then as `item`. No statement: the InfraIndex
+    and the inventory only. Raises WidgetProblem."""
+    bids = _template_bindings(ctx, bind)
+    idx = ctx.infra
+    assert idx is not None
+    template, sensor = bind["template"], bind["sensor"]
+    for_each = is_for_each(ctx, template, sensor)
+    found: list[int] = []
+    items: dict[int, str | None] = {}
+    for sid, (tid, bid, key) in idx.sensors.items():
+        if tid != template or bid is None or bid not in bids:
+            continue
+        copy = idx.copies.get(sid)
+        if for_each:
+            if copy is None or copy[0] != sensor:
+                continue
+        elif key != sensor:
+            continue
+        if sid not in ctx.inv.sensors or not ctx.principal.sees_sensor(
+            ctx.inv, sid, ctx.allowed_groups
+        ):
+            continue
+        found.append(sid)
+        items[sid] = copy[1] if (for_each and copy is not None) else None
+    if not found and not for_each:
+        raise WidgetProblem(not_found())
+    item_keys = _item_keys(template)
+    positions: dict[tuple[int, str], dict[str, int]] = {}
+
+    def position(sid: int) -> int:
+        copy = idx.copies.get(sid) if for_each else None
+        if copy is None:
+            return 0
+        bid = idx.sensors[sid][1]
+        assert bid is not None
+        pk = (bid, copy[2])
+        if pk not in positions:
+            ik = item_keys.get(copy[2], "id")
+            lst = (idx.lists.get(bid) or {}).get(copy[2]) or []
+            positions[pk] = {str(it.get(ik)): i for i, it in enumerate(lst) if it.get(ik)}
+        return positions[pk].get(copy[1], 1 << 30)  # an item no longer listed: last
+
+    def by_item(sid: int) -> tuple[int, str, int]:
+        d = ctx.inv.devices.get(ctx.inv.sensors[sid]["device_id"], {})
+        return (position(sid), (d.get("name") or "").lower(), sid)
+
+    if copy_order == "status":
+        found.sort(
+            key=lambda sid: (
+                COPY_STATUS_ORDER.get(ctx.inv.sensors[sid]["status"], 9),
+                *by_item(sid),
+            )
+        )
+    else:
+        found.sort(key=by_item)
+    return Copies(for_each, found, items, sorted(bids))

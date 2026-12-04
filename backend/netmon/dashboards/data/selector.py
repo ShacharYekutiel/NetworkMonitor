@@ -180,6 +180,10 @@ def _deps(items: list[Item]) -> dict[str, list[int]]:
 
 # ---------------------------------------------------------------- status_grid
 async def status_grid_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "template_sensor" in w["bind"]:  # [infra-S3] S3-14 every copy of a for_each sensor
+        from netmon.dashboards.data import copies
+
+        return await copies.status_grid(ctx, w)
     if "view" in w["bind"]:  # [infra-F0] F0-06
         from netmon.infra.views.widgets import view_status_grid
 
@@ -227,6 +231,10 @@ async def status_grid_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
 
 # ---------------------------------------------------------------- status_list
 async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
+    if "template_sensor" in w["bind"]:  # [infra-S3] S3-14
+        from netmon.dashboards.data import copies
+
+        return await copies.status_list(ctx, w)
     if "view" in w["bind"]:  # [infra-F0] F0-06
         from netmon.infra.views.widgets import view_status_list
 
