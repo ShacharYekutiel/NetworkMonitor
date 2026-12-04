@@ -9,6 +9,9 @@ import { l10n } from '../../dash/widgetUtil';
 import { cx, Notice } from '../../ui';
 import { VersionBadge } from './VersionBadge';
 import { SupportText } from './SupportText';
+import { Link } from 'react-router';
+import { useAuth } from '../../../hooks/auth';
+import { limitAnchor } from '../settings/InfraLimits';
 
 /** Names for what the preview lists: query `name` (optional; the id otherwise), set `name` (in the
  * preview itself), view `title` (data-model § "Human-facing texts", 9d279d5). */
@@ -170,6 +173,8 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                     <span className="text-[13px] text-status-warning" data-testid="preview-capped">
                       {ti('f0.bind.capped', { count: s.capped, max: s.max })}
                       {s.max_clamped_from !== null && <> {ti('f0.bind.clamped', { from: s.max_clamped_from, max: s.max })}</>}
+                      {/* [infra-S5] the setting the max follows (item 20), linked */}
+                      {s.max_setting && <> <MaxSettingLink setting={s.max_setting} /></>}
                     </span>
                   )}
                 </li>
@@ -197,5 +202,24 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
         </Notice>
       )}
     </div>
+  );
+}
+
+/** [infra-S5] "Raise: <setting>" — the setting a preview set's max follows (`max_setting`). */
+function MaxSettingLink({ setting }: { setting: string }) {
+  const ti = useInfraT();
+  const { isAdmin } = useAuth();
+  const name = ti(`limits.name.${setting}`, { defaultValue: setting });
+  return (
+    <span className="text-ink-muted" data-testid="preview-max-setting">
+      {ti('s5.cap.raise')}{' '}
+      {isAdmin ? (
+        <Link to={`/settings?tab=features#${limitAnchor(setting)}`} className="text-accent-ink underline underline-offset-2">
+          {name}
+        </Link>
+      ) : (
+        <span className="font-medium">{name}</span>
+      )}
+    </span>
   );
 }

@@ -2367,6 +2367,19 @@
       "created_one": "Device created; {{n}} replica linked.",
       "created_other": "Device created; {{n}} replicas linked.",
       "offer": "Create device…"
+    },
+    "bound": {
+      "effective": "In force:",
+      "none": "none",
+      "fromSetting": "from setting",
+      "fromParam": "from this binding's parameter",
+      "fromSensor": "set on this sensor"
+    },
+    "cap": {
+      "showing": "showing {{n}} of {{total}}",
+      "bySetting": "capped by",
+      "byList": "capped by the list's limit of {{max}}",
+      "raise": "Raise:"
     }
   }
 }

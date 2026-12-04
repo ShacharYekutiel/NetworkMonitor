@@ -96,6 +96,23 @@ export type Binding = {
   updated_at: string;
 };
 
+/**
+ * An instance set (api.md § [infra-F0] `InstanceSet`), the fields the UI reads. `last_sync_result`:
+ * `capped` = matching instances left without a sensor by the cap; [infra-S5] `limit_setting` = the
+ * setting the max follows, present when that cap bit.
+ */
+export type InstanceSet = {
+  id: number;
+  binding_id: number;
+  set_key: string;
+  name: L10n;
+  max_instances: number;
+  capped: boolean;
+  last_sync_at: string | null;
+  last_sync_result: ({ capped?: number; limit_setting?: string } & Record<string, unknown>) | null;
+  counts: { present: number; missing: number; monitored: number; ignored: number };
+};
+
 /** A set of the dry-run preview (api.md § [infra-F0] BindingPreview, 9d279d5 / bd18a18). Invariants:
  * instances = with_sensor + capped + rows_only; rows = instances + Σ dropped. */
 export type PreviewSet = {
@@ -111,6 +128,8 @@ export type PreviewSet = {
   max: number;
   max_clamped_from: number | null;
   sample: { key: string; label: string; will_monitor: boolean }[];
+  /** [infra-S5] the setting the set's max follows (e.g. `infra_sql_database_sensor_max`) */
+  max_setting?: string;
 };
 
 export type BindingPreview = {
@@ -545,6 +564,7 @@ export const f0Api = {
 
 export const qkInfra = {
   bindings: (deviceId: number) => ['infra', 'bindings', deviceId] as const,
+  bindingSets: (bindingId: number) => ['infra', 'bindingSets', bindingId] as const,
   collection: (deviceId: number) => ['infra', 'collection', deviceId] as const,
   view: (bindingId: number, view: string, q: object) =>
     ['infra', 'view', bindingId, view, q] as const,
@@ -553,6 +573,9 @@ export const qkInfra = {
 
 export const infraApi = {
   bindings: (deviceId: number) => api.get<{ items: Binding[] }>(`/devices/${deviceId}/bindings`),
+  /** [infra-S5] a binding's instance sets (one request per binding) */
+  bindingSets: (bindingId: number) =>
+    api.get<{ items: InstanceSet[] }>(`/bindings/${bindingId}/sets`),
   /** IT-X20 `GET /api/bindings`; a server without it answers 404 / 405 (`isOlderServer`) */
   bindingList: ({ ids, cursor, q, ...rest }: BindingListQuery) =>
     api.get<BindingListPage>('/bindings', {

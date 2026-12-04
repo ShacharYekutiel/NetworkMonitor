@@ -124,7 +124,8 @@ export type SetCap = {
   matching: number | null;
   max_instances: number;
   ceiling: number;
-  setting: 'infra_set_max_instances' | 'infra_query_max_rows';
+  /** [infra-S5] or the setting a set's max follows (`max_setting`, e.g. `infra_sql_database_sensor_max`) */
+  setting: 'infra_set_max_instances' | 'infra_query_max_rows' | (string & {});
 };
 export type StoragePreviewCount = {
   rows: number;

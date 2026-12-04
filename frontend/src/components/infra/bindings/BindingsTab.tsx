@@ -31,6 +31,7 @@ import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBi
 import { ParamsEditDialog } from './ParamsEditDialog';
 import { CLUSTER_TEMPLATE } from '../../../api/infraClusters';
 import { ClusterBindBlock, clusterBindBody, clusterBindInvalid, ClusterSeedPicker, initialClusterChoice, isSeedNotClusterNode, type ClusterBindChoice } from './ClusterBindBlock';
+import { SetCapNotes } from './SetCapNotes';
 import { initialSqlChoice, SqlBindBlock, sqlBindBody, type SqlBindChoice } from './SqlBindBlock';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
 
@@ -631,6 +632,8 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                   {ti('f0.bind.pausedNote')}
                 </p>
               )}
+              {/* [infra-S5] a cap that bit, with the setting to raise (one request per row, when seen) */}
+              <SetCapNotes bindingId={x.id} enabled={x.set_count > 0} />
               <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[13px]">
                 {x.queries.map((q) => (
                   <li key={q.id} data-testid="binding-query" data-status={q.last_status ?? 'none'}>
