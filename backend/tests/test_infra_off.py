@@ -241,6 +241,13 @@ OFF_ENDPOINTS = (
     ("POST", "/api/discovery/ad-import", "infra_servers"),
     ("PUT", "/api/devices/1/node-credentials/winrm", "infra_servers"),
     ("PUT", "/api/groups/1/node-credentials/winrm", "infra_servers"),
+    # [infra-S4] api.md § [infra-S4] Endpoints: every one 409 while infra_servers is OFF
+    ("GET", "/api/infra/clusters", "infra_servers"),
+    ("GET", "/api/infra/clusters/1", "infra_servers"),
+    ("GET", "/api/infra/clusters/1/nodes/preview", "infra_servers"),
+    ("POST", "/api/infra/clusters/1/nodes/confirm", "infra_servers"),
+    ("POST", "/api/infra/clusters/1/nodes/2/unlink", "infra_servers"),
+    ("PUT", "/api/infra/clusters/1/node-order", "infra_servers"),
 )
 
 
@@ -801,6 +808,57 @@ async def test_infra_s3_servers_off(rt: Runtime, app: Any, admin: httpx.AsyncCli
     n = "SELECT count(*) FROM connection_profiles WHERE kind = 'winrm'"
     assert (await sql(rt, n))[0][0] == 0
     await admin.delete(f"/api/devices/{d['id']}")
+
+
+# [infra-S4] data-model § [infra-S4] / api.md § [infra-S4]: OFF is today (S4-Q2)
+async def test_infra_s4_clusters_off(rt: Runtime, app: Any, admin: httpx.AsyncClient) -> None:
+    """[infra-S4] infra_servers OFF — also while another infra area is ON: every cluster route
+    answers 409 naming infra_servers; `windows_failover_cluster` is neither listed nor bindable
+    (with or without the `cluster` body, dry run or not); the servers list with the S4 filter /
+    sort is refused as the list is; nothing is stored in `infra_cluster_sources` and no
+    `member_of` relation with source `winrm` exists."""
+    clu = await make_device(admin, name="off-cluster", host="192.0.2.70", infra_kind="service")
+    seed = await make_device(admin, name="off-node1", host="192.0.2.71", infra_kind="server")
+    body = {"template_id": "windows_failover_cluster", "cluster": {"seed_device_id": seed["id"]}}
+    for others_on in (False, True):
+        if others_on:
+            rt.features.values["infra_virtualization"] = True
+        try:
+            for method, path in (
+                ("GET", "/api/infra/clusters"),
+                ("GET", "/api/infra/clusters/1"),
+                ("GET", "/api/infra/clusters/1/nodes/preview"),
+                ("POST", "/api/infra/clusters/1/nodes/confirm"),
+                ("POST", "/api/infra/clusters/1/nodes/2/unlink"),
+                ("PUT", "/api/infra/clusters/1/node-order"),
+            ):
+                if not _route_exists(app, method, path):
+                    continue
+                r = await admin.request(
+                    method, path, json={} if method in ("POST", "PUT") else None
+                )
+                assert r.status_code == 409, (others_on, path, r.status_code, r.text)
+                assert r.json()["error"]["details"] == [{"feature": "infra_servers"}], r.text
+            for params in ({"cluster_member": "true"}, {"sort": "cluster_member"}):
+                r = await admin.get("/api/infra/servers", params=params)
+                assert r.status_code == 409, (params, r.text)
+            ids = [t.get("id") for t in (await admin.get("/api/device-templates")).json()["items"]]
+            assert "windows_failover_cluster" not in ids, ids
+            for dry in (True, False):
+                for b in (body, {"template_id": "windows_failover_cluster"}):
+                    r = await admin.post(
+                        f"/api/devices/{clu['id']}/bindings", json={**b, "dry_run": dry}
+                    )
+                    assert r.status_code in (404, 409, 422), (others_on, dry, r.text)
+        finally:
+            rt.features.values.pop("infra_virtualization", None)
+    assert (await sql(rt, "SELECT count(*) FROM infra_cluster_sources"))[0][0] == 0
+    q = "SELECT count(*) FROM infra_relations WHERE source = 'winrm'"
+    assert (await sql(rt, q))[0][0] == 0
+    q = "SELECT count(*) FROM template_bindings WHERE device_id = $1"
+    assert (await sql(rt, q, clu["id"]))[0][0] == 0
+    for d in (clu, seed):
+        await admin.delete(f"/api/devices/{d['id']}")
 
 
 # ------------------------------------ golden: network objects (api.md § [infra-F0] Type changes)

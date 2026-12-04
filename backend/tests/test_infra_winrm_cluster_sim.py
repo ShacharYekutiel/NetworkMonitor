@@ -608,3 +608,17 @@ def test_state_path_stays_inside_the_temporary_directory(tmp_path: Path) -> None
     )  # fmt: skip
     assert r.returncode == 2 and "--state-dir" in r.stderr, r.stderr
     assert not Path("/etc/qa-cluster").exists()
+
+
+def test_name_prefix() -> None:
+    """`--name-prefix`: the cluster `<prefix>-01`, its nodes `<prefix>-N<i>` everywhere in the model
+    (owners, interfaces, the nodes' own records); a prefix outside the pattern is refused."""
+    st = model.build("2022", 2, prefix="Q27ab12")
+    assert st["cluster"] == "Q27ab12-01" and set(st["nodes"]) == {"Q27ab12-N1", "Q27ab12-N2"}
+    text = json.dumps(st)
+    assert "QA-CL-" not in text
+    owners = {r["OwnerNode"] for r in st["classes"]["MSCluster_ResourceGroup"]["instances"]}
+    assert owners <= {"Q27ab12-N1", "Q27ab12-N2"}
+    for bad in ("../x", "a b", "-x", ""):
+        with pytest.raises(ValueError):
+            model.build("2022", 2, prefix=bad)

@@ -131,6 +131,7 @@ def main() -> int:
     ap.add_argument("--node-versions", default="", help="comma list, one OS version per node (rolling upgrade)")
     ap.add_argument("--base-address", default="127.0.0.140", help="the cluster's address; node i is base + 1 + i")
     ap.add_argument("--state-dir", type=Path, default=None)
+    ap.add_argument("--name-prefix", default=model.PREFIX, help="cluster <prefix>-01, nodes <prefix>-N1 … (default QA-CL)")
     ap.add_argument("--full-ace", action="store_true", help="the descriptor grants qa-cl-full (cluster_full) full access")
     ap.add_argument("--capture", type=Path, default=None,
                     help="serve a `netmon infra-capture` file of a cluster binding (one node per captured node)")  # fmt: skip
@@ -152,7 +153,9 @@ def main() -> int:
     if len(versions) != a.nodes or any(v not in model.VERSIONS for v in versions):
         ap.error(f"--node-versions: {a.nodes} values from {sorted(model.VERSIONS)}")
     base_ip = ipaddress.IPv4Address(a.base_address)
-    names = [n["name"] for n in capture["nodes"]] if capture is not None else model.node_names(a.nodes)
+    if not model.PREFIX_RE.match(a.name_prefix):
+        ap.error(f"--name-prefix must match {model.PREFIX_RE.pattern}")
+    names = [n["name"] for n in capture["nodes"]] if capture is not None else model.node_names(a.nodes, a.name_prefix)
     if not all(model.NODE_NAME_RE.match(n) for n in names):  # each is a directory name of this run
         ap.error(f"node names must match {model.NODE_NAME_RE.pattern}")
     hosts = [str(base_ip + 1 + i) for i in range(a.nodes)]
@@ -168,11 +171,11 @@ def main() -> int:
     state_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
     suffix = model.DNS_SUFFIX if capture is None else "example.invalid"
-    fqdns = [f"{n.lower()}.{suffix}" for n in names] + [f"{model.CLUSTER.lower()}.{model.DNS_SUFFIX}"]
+    fqdns = [f"{n.lower()}.{suffix}" for n in names] + [f"{model.cluster_name(a.name_prefix).lower()}.{model.DNS_SUFFIX}"]
     certs = base.make_certs(state_dir / "certs", [cluster_addr, *hosts, *fqdns])
     certs_file = state_dir / "certs.json"
     certs_file.write_text(json.dumps(certs))
-    model.save(state_file, initial if capture is not None else model.build(a.version, a.nodes, full_ace=a.full_ace))
+    model.save(state_file, initial if capture is not None else model.build(a.version, a.nodes, full_ace=a.full_ace, prefix=a.name_prefix))
     https_port, http_port = free_ports([cluster_addr, *hosts])
     viol = Violations()
     viol.listen(cluster_addr, https_port, "cluster address (https port)")
@@ -298,7 +301,7 @@ def main() -> int:
             "state_dir": str(state_dir / name),
         })  # fmt: skip
     info = {
-        "cluster": model.load(state_file)["cluster"], "fqdn": f"{model.CLUSTER}.{model.DNS_SUFFIX}",
+        "cluster": model.load(state_file)["cluster"], "fqdn": f"{model.load(state_file)['cluster']}.{model.DNS_SUFFIX}",
         "address": cluster_addr, "version": "capture" if capture is not None else a.version, "https_port": https_port, "http_port": http_port, "server_name": base.SERVER_NAME,
         "ca_file": certs["ca_file"], "cert_sha256": certs["cert_sha256"], "client_certs": certs["clients"],
         "profiles": base.PROFILES, "domain": base.DOMAIN, "login": "per_run", "synthetic": capture is None,

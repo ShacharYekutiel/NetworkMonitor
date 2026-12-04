@@ -26,7 +26,7 @@ names, SIDs use the made-up domain identifier `S-1-5-21-1111111111-2222222222-33
 
     PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
     printf '%s\n' "$PW" | backend/.venv/bin/python tests/sim/winrm/cluster/cluster_sim.py --password-stdin \
-        [--nodes 3] [--version 2022] [--node-versions 2019,2022,2022] [--base-address 127.0.0.140] [--full-ace] [--state-dir DIR] \
+        [--nodes 3] [--version 2022] [--node-versions 2019,2022,2022] [--base-address 127.0.0.140] [--name-prefix QA-CL] [--full-ace] [--state-dir DIR] \
         [--capture FILE]
 
 No password is stored anywhere: the caller generates one per run and pipes it in (as `../README.md`).
@@ -34,6 +34,8 @@ No password is stored anywhere: the caller generates one per run and pipes it in
 - **State directory.** `--state-dir` (and node.py's `--state`) must lie inside the system temporary directory,
   with plain directory names, and the state file is always `cluster.json` (`model.state_path`); anything else is
   refused. Node names (also from a capture file) must match `^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`.
+- **Names.** `--name-prefix P` (default `QA-CL`) names the cluster `P-01` and its nodes `P-N1` …: the E2E specs share
+  one database, so each starts its cluster under its own prefix (`tests/e2e/lib/winrmSim.ts` `startWinrmCluster`).
 - **Addresses.** The cluster's own address is `--base-address` (`127.0.0.140`); node *i* (`QA-CL-N<i+1>`) listens
   on base + 1 + *i* (`127.0.0.141`, …).
 - **One credential for every node.** One HTTPS port and one HTTP port, free on every address. One test CA and one

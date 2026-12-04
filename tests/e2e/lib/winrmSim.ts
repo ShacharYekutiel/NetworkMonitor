@@ -159,3 +159,123 @@ export async function windowsBackendMissing(api: Api, needs: ('credential' | 'se
   }
   return null;
 }
+
+// ------------------------------------------------------------------------------------------------ [infra-S4] cluster
+// The multi-node failover-cluster simulator (tests/sim/winrm/cluster, S4-Q0; README.md there): N node instances on
+// `<base + 1 + i>` sharing one cluster model, one port pair / CA for every node, a violation listener on the
+// cluster's own address (`<base>`), scripted changes through the launcher's control API (127.0.0.1, plain HTTP).
+export const CLUSTER_SIM = join(WINRM_DIR, 'cluster', 'cluster_sim.py');
+
+export type ClusterNode = { name: string; host: string; control_url: string; os_version: string };
+export type WinrmCluster = {
+  ready: any;
+  password: string;
+  /** profile → account name: cluster_read (the expected setup), cluster_none, cluster_full, and the S3 profiles */
+  user: (profile?: string) => string;
+  name: string;
+  /** the cluster's own address: a cluster device's host; nothing may connect to it */
+  address: string;
+  httpsPort: number;
+  nodes: ClusterNode[];
+  proc: ChildProcess;
+  stop: () => void;
+};
+
+/**
+ * Starts `cluster_sim.py` with a fresh random password on stdin. `prefix` names the cluster (`<prefix>-01`) and its
+ * nodes (`<prefix>-N1` …): give each spec its own, the E2E specs share one database.
+ */
+export async function startWinrmCluster(opts: { prefix: string; nodes?: number; version?: string; base?: string; fullAce?: boolean }): Promise<WinrmCluster> {
+  const password = `qa-${randomBytes(12).toString('hex')}`;
+  const argv = [CLUSTER_SIM, '--password-stdin', '--nodes', String(opts.nodes ?? 3), '--version', opts.version ?? '2022',
+    '--base-address', opts.base ?? '127.0.0.150', '--name-prefix', opts.prefix];
+  if (opts.fullAce) argv.push('--full-ace');
+  const proc = spawn(PY, argv, { stdio: ['pipe', 'pipe', 'pipe'] });
+  proc.stdin!.end(`${password}\n`);
+  let err = '';
+  proc.stderr!.on('data', (d) => (err += String(d)));
+  const ready = await new Promise<any>((resolve, reject) => {
+    let buf = '';
+    const t = setTimeout(() => reject(new Error(`WinRM cluster simulator did not start: ${err}`)), 60_000);
+    proc.on('exit', (code) => {
+      clearTimeout(t);
+      reject(new Error(`WinRM cluster simulator exited (${code}): ${err}`));
+    });
+    proc.stdout!.on('data', (d) => {
+      buf += String(d);
+      const m = /^READY (\{.*\})$/m.exec(buf);
+      if (m) {
+        clearTimeout(t);
+        resolve(JSON.parse(m[1]));
+      }
+    });
+  });
+  return {
+    ready,
+    password,
+    user: (p = 'cluster_read') => ready.profiles[p],
+    name: ready.cluster,
+    address: ready.address,
+    httpsPort: Number(ready.https_port),
+    nodes: ready.nodes,
+    proc,
+    stop: () => proc.kill('SIGTERM'),
+  };
+}
+
+/** The launcher's control API (plain HTTP on 127.0.0.1). */
+export async function clusterControl(c: WinrmCluster, method: string, path: string, body?: unknown): Promise<any> {
+  const r = await fetch(c.ready.control_url + path, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  if (r.status !== 200) throw new Error(`cluster sim ${path}: ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+/** One scripted change of the shared model (failover, node_down, node_up, pause, fail_resource, add_event, …). */
+export const clusterScenario = async (c: WinrmCluster, op: string, kw: Record<string, unknown> = {}): Promise<any> =>
+  (await clusterControl(c, 'POST', 'scenario', { op, ...kw })).result;
+export const clusterViolations = async (c: WinrmCluster): Promise<any[]> => (await clusterControl(c, 'GET', 'violations')).items;
+
+/** A node as a `WinrmSim`-shaped handle for the S3 control helpers (log, eventlog, …) on its own control listener. */
+export function clusterNode(c: WinrmCluster, name: string): WinrmSim {
+  const n = c.nodes.find((x) => x.name === name);
+  if (!n) throw new Error(`no node ${name}`);
+  return {
+    ready: { ...c.ready, control_url: n.control_url },
+    password: c.password,
+    user: c.user,
+    httpsPort: c.httpsPort,
+    proc: c.proc,
+    stop: () => undefined,
+  };
+}
+
+/** No connection to the cluster's own address, and only read-only WS-Man operations on every node. */
+export async function expectClusterReadOnly(c: WinrmCluster): Promise<void> {
+  expect(await clusterViolations(c), "nothing connects to the cluster's own address").toEqual([]);
+  for (const n of c.nodes) await expectReadOnly(clusterNode(c, n.name));
+}
+
+/** The `winrm` credential body for the cluster's nodes (one port, one CA for all of them). */
+export function clusterCredentials(c: WinrmCluster, profile = 'cluster_read'): Record<string, unknown> {
+  return {
+    auth: 'basic',
+    username: c.user(profile),
+    password: c.password,
+    transport: 'https',
+    port: c.httpsPort,
+    verify_tls: true,
+    ca_pem: readFileSync(c.ready.ca_file, 'ascii'),
+  };
+}
+
+/** A server device for a node (named as the node — matching is by name —, host = the node's address, its credential). */
+export async function clusterNodeDevice(api: Api, c: WinrmCluster, node: string, groupId: number, profile = 'cluster_read'): Promise<number> {
+  const n = c.nodes.find((x) => x.name === node)!;
+  const d = await api.post('/api/devices', { group_id: groupId, name: node, host: n.host, auto_sensors: [], infra_kind: 'server' });
+  await api.put(`/api/devices/${d.id}/node-credentials/winrm`, { credentials: clusterCredentials(c, profile) });
+  return d.id;
+}

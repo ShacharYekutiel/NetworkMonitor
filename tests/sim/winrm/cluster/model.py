@@ -34,6 +34,8 @@ FORMAT = "netmon-winrm-cluster/1"
 NS = uuid.UUID("3c7a2f60-9d1e-4b5a-8e44-0a7e00000004")
 NAMESPACE = "root/MSCluster"
 CLUSTER = "QA-CL-01"
+PREFIX = "QA-CL"  # the default name prefix: cluster `<prefix>-01`, nodes `<prefix>-N1` …
+PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]{0,40}$")
 DNS_SUFFIX = "example.test"
 SOURCE = "Microsoft-Windows-FailoverClustering"
 DOMAIN_SID = "S-1-5-21-1111111111-2222222222-3333333333"
@@ -116,8 +118,12 @@ def guid(*parts: str) -> str:
     return str(uuid.uuid5(NS, "/".join(parts)))
 
 
-def node_names(n: int) -> list[str]:
-    return [f"QA-CL-N{i + 1}" for i in range(n)]
+def node_names(n: int, prefix: str = PREFIX) -> list[str]:
+    return [f"{prefix}-N{i + 1}" for i in range(n)]
+
+
+def cluster_name(prefix: str = PREFIX) -> str:
+    return f"{prefix}-01"
 
 
 def account_sid(account: str) -> str:
@@ -129,15 +135,19 @@ def _row(cls: str, **values: Any) -> dict[str, Any]:
     return {p: values.get(p) for p in PROPERTIES[cls]}
 
 
-def build(version: str, n: int = 3, full_ace: bool = False) -> dict[str, Any]:
+def build(version: str, n: int = 3, full_ace: bool = False, prefix: str = PREFIX) -> dict[str, Any]:
     """The initial state of an `n`-node cluster on `version` (deterministic: no clock, no randomness).
-    `full_ace`: the descriptor also grants `qa-cl-full` (profile `cluster_full`) full access."""
+    `full_ace`: the descriptor also grants `qa-cl-full` (profile `cluster_full`) full access; `prefix`: the
+    cluster's and nodes' names (a run of its own: E2E specs share one database)."""
+    if not PREFIX_RE.match(prefix):
+        raise ValueError(f"prefix must match {PREFIX_RE.pattern}")
+    clu = cluster_name(prefix)
     if version not in VERSIONS:
         raise ValueError(f"unknown cluster version {version!r} (known: {sorted(VERSIONS)})")
     if not 1 <= n <= 16:
         raise ValueError("the simulator runs 1 to 16 nodes")
     level, sd_prop, has_level = VERSIONS[version]
-    names = node_names(n)
+    names = node_names(n, prefix)
     owner = lambda i: names[i % n]  # noqa: E731
     groups = [
         # name, GroupType (synthetic: 1 cluster, 2 available storage, 5 file server, 102 generic, 111 VM), IsCore, owner
@@ -192,7 +202,7 @@ def build(version: str, n: int = 3, full_ace: bool = False) -> dict[str, Any]:
         cluster_props.remove("ClusterFunctionalLevel")
     cluster_props.append(sd_prop)
     c_row = {p: v for p, v in {
-        "Name": CLUSTER, "Fqdn": f"{CLUSTER}.{DNS_SUFFIX}", "QuorumType": "Node and File Share Majority",
+        "Name": clu, "Fqdn": f"{clu}.{DNS_SUFFIX}", "QuorumType": "Node and File Share Majority",
         "QuorumTypeValue": 3, "QuorumPath": "\\\\qa-fsw.example.test\\qa-witness$", "DynamicQuorumEnabled": 1,
         "WitnessDynamicWeight": 1 if n % 2 == 0 else 0, "ClusterFunctionalLevel": level, sd_prop: None,
     }.items() if p in cluster_props}  # fmt: skip
@@ -222,12 +232,12 @@ def build(version: str, n: int = 3, full_ace: bool = False) -> dict[str, Any]:
     for i, nm in enumerate(names):
         nodes[nm] = {"down": False, "clussvc": "Running", "events": []}
         for et, code, t, msg in INITIAL_EVENTS.get(i, []):
-            _add_event(nodes[nm], nm, et, code, msg, t)
+            _add_event(nodes[nm], nm, et, code, msg.replace("QA-CL-", f"{prefix}-"), t)
     return {
         "format": FORMAT,
         "synthetic": True,
         "version": version,
-        "cluster": CLUSTER,
+        "cluster": clu,
         "dns_suffix": DNS_SUFFIX,
         "classes": classes,
         "sd": {"property": sd_prop, "readable_by": "all", "aces": aces},
