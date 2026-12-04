@@ -117,7 +117,10 @@ def _winrm_libdefaults() -> list[str]:
     ]
 
 
-def _sections(realms: Sequence[WinrmRealm]) -> list[str]:
+def _sections(realms: Sequence[WinrmRealm], sso_maps: Sequence[str] = ()) -> list[str]:
+    """`sso_maps`: SSO realms whose domain lies under an added WinRM realm's domain — their own
+    (more specific) mapping is written too, derived from the SSO realm, so a host of the SSO
+    domain keeps its realm (MIT takes the longest matching `[domain_realm]` suffix)."""
     lines = ["[realms]"]
     for r in realms:
         lines.append(f"    {r.name} = {{")
@@ -127,8 +130,17 @@ def _sections(realms: Sequence[WinrmRealm]) -> list[str]:
     for r in realms:
         domain = r.name.lower()
         lines += [f"    .{domain} = {r.name}", f"    {domain} = {r.name}"]
+    for name in sso_maps:
+        domain = name.lower()
+        lines += [f"    .{domain} = {name}", f"    {domain} = {name}"]
     lines.append("")
     return lines
+
+
+def sso_under_winrm(sso: Iterable[str], added: Sequence[WinrmRealm]) -> list[str]:
+    """The SSO realms whose domain is a sub-domain of an added WinRM realm's domain."""
+    parents = [r.name.lower() for r in added]
+    return sorted(r for r in sso if any(r.lower().endswith("." + p) for p in parents))
 
 
 def compose(
@@ -164,7 +176,7 @@ def compose(
             )
     if not added:
         return Composed(base, tuple(warns))
-    text = base + "\n" + "\n".join(_sections(added))
+    text = base + "\n" + "\n".join(_sections(added, sso_under_winrm(sso, added)))
     return Composed(text, tuple(warns), tuple(r.name for r in added))
 
 

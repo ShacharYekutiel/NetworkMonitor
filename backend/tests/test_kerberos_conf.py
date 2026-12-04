@@ -268,7 +268,13 @@ async def test_winrm_only_sets_and_restores_env(stub: SimpleNamespace, tmp_path:
 
 # ---------------------------------------------------------------- SSO sign-in, infra ON
 @requires_db
-@pytest.mark.parametrize(("realm", "kdc"), [("CORP.EXAMPLE", "dc1.corp.example")])
+@pytest.mark.parametrize(
+    ("realm", "kdc"),
+    [
+        ("CORP.EXAMPLE", "dc1.corp.example"),
+        ("NET", "dc1.net"),  # the parent of SSO's example.net (network lead follow-up 2)
+    ],
+)
 async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
     app: Any, admin: httpx.AsyncClient, rt: Any, feats: Any, fake_ad: Any, realm: str, kdc: str
 ) -> None:
@@ -308,6 +314,8 @@ async def test_sso_sign_in_with_infra_on_and_a_winrm_realm(
         assert text.startswith(kp.krb5_conf("EXAMPLE.NET"))  # SSO's part untouched
         assert f"    {realm} = {{" in text and f"kdc = {kdc}" in text
         assert "winrm-test-only" not in text
+        if realm == "NET":  # SSO's own domain keeps its realm under the WinRM parent domain
+            assert "    .example.net = EXAMPLE.NET\n" in text
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
             r = await c.get("/api/auth/sso/kerberos", headers=neg("jdoe@EXAMPLE.NET"))
@@ -415,3 +423,107 @@ async def test_concurrent_refreshes_newer_wins(stub: SimpleNamespace, tmp_path: 
     calls = 1
     await kc.refresh(stub.rt)
     assert "NEW.TEST = {" in _read(conf)
+
+
+def test_parent_domain_keeps_sso_domain_mapping() -> None:
+    parent = kc.WinrmRealm("EXAMPLE.COM", ("dc1.example.com",))
+    c = kc.compose(["CORP.EXAMPLE.COM"], [parent])
+    assert c is not None and c.warnings == ()
+    assert c.text.startswith(kp.krb5_conf("CORP.EXAMPLE.COM"))  # SSO's part untouched
+    tail = c.text[len(kp.krb5_conf("CORP.EXAMPLE.COM")) :]
+    assert tail.endswith(
+        "[domain_realm]\n"
+        "    .example.com = EXAMPLE.COM\n"
+        "    example.com = EXAMPLE.COM\n"
+        "    .corp.example.com = CORP.EXAMPLE.COM\n"
+        "    corp.example.com = CORP.EXAMPLE.COM\n"
+    )
+    # unrelated domains add no SSO mapping (the earlier outputs are unchanged)
+    c = kc.compose(["EXAMPLE.NET"], [CORP])
+    assert ".example.net" not in c.text  # type: ignore[union-attr]
+    # a child of the SSO domain needs none either (its own entry is the longer match)
+    c = kc.compose(["EXAMPLE.COM"], [kc.WinrmRealm("CORP.EXAMPLE.COM", ("dc.corp.example.com",))])
+    assert "    .example.com = EXAMPLE.COM" not in c.text  # type: ignore[union-attr]
+
+
+HOST_REALM = r"""
+import ctypes, ctypes.util, sys
+lib = ctypes.CDLL(ctypes.util.find_library("krb5") or "libkrb5.so.3")
+ctx = ctypes.c_void_p()
+assert lib.krb5_init_context(ctypes.byref(ctx)) == 0
+out = []
+for host in sys.argv[1:]:
+    realms = ctypes.POINTER(ctypes.c_char_p)()
+    rc = lib.krb5_get_host_realm(ctx, host.encode(), ctypes.byref(realms))
+    out.append(realms[0].decode() if rc == 0 and realms and realms[0] else f"error {rc}")
+    if rc == 0:
+        lib.krb5_free_host_realm(ctx, realms)
+print(" ".join(out))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="MIT krb5 (libkrb5) on Linux")
+def test_mit_maps_each_domain_to_its_realm(tmp_path: Path) -> None:
+    """MIT's own host → realm lookup over the composed file: hosts of SSO's child domain keep
+    SSO's realm, hosts of the WinRM parent domain (and its other children) get the WinRM one."""
+    import ctypes.util
+
+    if ctypes.util.find_library("krb5") is None:
+        pytest.skip("libkrb5 not installed")
+    with kc._state.lock:  # noqa: SLF001 - the WinRM side, as refresh() sets it
+        kc._state.winrm = [kc.WinrmRealm("EXAMPLE.COM", ("dc1.example.com",))]  # noqa: SLF001
+    conf = kc.write_sso(tmp_path / "run", ["CORP.EXAMPLE.COM"])
+    env = dict(os.environ, KRB5_CONFIG=str(conf))
+    env.pop("KRB5_TRACE", None)
+    hosts = ["web.corp.example.com", "corp.example.com", "srv1.example.com", "db.lab.example.com"]
+    r = subprocess.run(
+        [sys.executable, "-c", HOST_REALM, *hosts], capture_output=True, text=True, env=env
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.split() == [
+        "CORP.EXAMPLE.COM",
+        "CORP.EXAMPLE.COM",
+        "EXAMPLE.COM",
+        "EXAMPLE.COM",
+    ]
+
+
+ACCEPT = r"""
+import base64, sys
+from netmon.auth.kerberos import gss_accept
+tok = base64.b64decode(sys.stdin.readline().strip())
+print(gss_accept(sys.argv[1], tok)[0])
+"""
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or importlib.util.find_spec("gssapi") is None,
+    reason="needs Linux and python-gssapi",
+)
+def test_real_sso_acceptor_with_a_winrm_parent_realm(winrm_kdc: Any, tmp_path: Path) -> None:
+    """The real SSO acceptor (no-name keytab credentials, ignore_acceptor_hostname) over the
+    composed file with SSO's realm EXAMPLE.TEST and a WinRM realm TEST (its parent domain)."""
+    port = (winrm_kdc.dir / "port").read_text().strip()
+    with kc._state.lock:  # noqa: SLF001
+        kc._state.winrm = [kc.WinrmRealm("TEST", (f"127.0.0.1:{port}",))]  # noqa: SLF001
+    run = tmp_path / "run"
+    conf = kc.write_sso(run, ["EXAMPLE.TEST"])
+    text = _read(conf)
+    assert "    .test = TEST" in text and "    .example.test = EXAMPLE.TEST" in text
+    client = Path(__file__).resolve().parents[2] / "tests" / "sim" / "kdc" / "client_token.py"
+    cenv = dict(os.environ, KRB5_CONFIG=str(winrm_kdc.krb5_conf))
+    tok = subprocess.run(
+        [sys.executable, str(client), "spnego", "--user", "jdoe", "--kdc-dir", str(winrm_kdc.dir)],
+        capture_output=True, text=True, env=cenv,
+    )  # fmt: skip
+    assert tok.returncode == 0, tok.stderr
+    b64 = tok.stdout.strip().split()[-1]
+    aenv = dict(os.environ, KRB5_CONFIG=str(conf), KRB5RCACHEDIR=str(run))
+    aenv.pop("KRB5_TRACE", None)
+    r = subprocess.run(
+        [sys.executable, "-c", ACCEPT, str(winrm_kdc.dir / "http.keytab")],
+        input=b64 + "\n", capture_output=True, text=True, env=aenv,
+        cwd=Path(__file__).resolve().parents[1],
+    )  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "jdoe@EXAMPLE.TEST"
