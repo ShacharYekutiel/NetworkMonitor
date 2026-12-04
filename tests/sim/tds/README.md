@@ -19,8 +19,10 @@ Nothing was recorded from a real server, and every column is unverified per vers
 | `tds_stub.py` | the stub (`TdsStub`) and its CLI |
 | `tds_catalog.py` | synthetic tables per version (`2016`, `2017`, `2019`, `2022`, `2025`, `express`) and login profile (`readonly`, `sysadmin`, `db_owner_in_one`, `write_grant`, `unreadable`) |
 | `tds_pki.py` | one throwaway CA per stub. Leaf variants: `good`, `wrong_ca`, `wrong_name`, `expired` |
-| `backend/tests/conftest_tds.py` | pytest fixtures `tds_sim_factory`, `tds_sim`, `loopback_addresses` |
+| `tds_sspi.py` | the SSPI path: token classification, the SPN read from the tokens, the Kerberos (gssapi) and NTLM (pyspnego) acceptors |
+| `backend/tests/conftest_tds.py` | pytest fixtures `tds_sim_factory` (`kdc=`), `tds_sim`, `loopback_addresses`, `tds_kdc` |
 | `backend/tests/test_infra_tds_sim.py` | the stub against pytds 1.17.1 |
+| `backend/tests/test_infra_tds_sspi.py` | NTLM and Kerberos logins of S5-03 (`netmon/infra/sql/auth.py`) through the real session path |
 
 ## Protocol
 
@@ -38,6 +40,21 @@ Nothing was recorded from a real server, and every column is unverified per vers
   constant time, never logged and never kept beyond the comparison.
   - A wrong user or password → error 18456, class 14, state 8, `Login failed for user '<user>'.`
   - Success → ENVCHANGE database + packet size, LOGINACK (TDS 7.4, the version's build), DONE.
+- **Integrated authentication (SSPI).** A LOGIN7 with `fIntSecurity` carries the first token. The server answers
+  with SSPI tokens (`0xED`). The client's continuation tokens are accepted as packet type 0x10 (LOGIN7) or 0x11
+  (SSPI), and the type that arrived is logged. pytds 1.17.1 sends them as 0x10 (`process_auth` writes without
+  `begin_packet`). The final server token (the Kerberos AP-REP) goes in the LOGINACK response.
+  - **Kerberos**, raw krb5 or SPNEGO carrying krb5: a real gssapi accept with the stub's keytab
+    (`set_keytab`, or `tds_sim_factory(kdc=tds_kdc)`, which adds `MSSQLSvc/<server_name>:<port>` to the KDC sim).
+    `kerberos_users=[...]` limits the principals that may log in (else → 18456).
+  - **NTLM** (raw NTLMSSP): pyspnego's acceptor. Accounts are `<username>` and `EXAMPLE\<username>` with the
+    run's password, stored as an NT-hash-only file (0600). pyspnego reads its store only from the process-wide
+    `NTLM_USER_FILE`, so the stub sets it around each acceptor step under a lock and restores it.
+  - **SPN.** The SPN the client asked for is read from the tokens before any acceptor runs, so it is known even when
+    acceptance fails: the ticket's `sname@realm` for Kerberos, and `MsvAvTargetName` for NTLM, which is
+    `MSSQLSvc/<host>` with no port.
+  - **Refusals.** Kerberos (no keytab, wrong key, a reject) → 18452 "untrusted domain". NTLM (wrong password) →
+    18456. SPNEGO with NTLM inside is not supported (→ 18452).
 - **SQL batches.** The client shapes agreed with B5 (2026-12-04), each its own batch:
   1. the session batch, exactly `SET NOCOUNT ON; SET LOCK_TIMEOUT <ms>; SET DEADLOCK_PRIORITY LOW;`;
   2. optionally `USE [<db>];` (bracket-quoted, `]]` escaped);
@@ -45,7 +62,16 @@ Nothing was recorded from a real server, and every column is unverified per vers
 
   Anything else is a **violation**: error 50000, a `violation` log entry and a `stub.violations` item.
 - **Catalog.** `statements={query_id: (text, [columns])}`. The answer is the query id's table projected on those
-  columns.
+  columns. Column names are the shipped statements' result names (snake_case).
+  - `about`: `product_version`, `product_level`, `edition`, `engine_edition`, `instance_name`, `machine_name`,
+    `is_clustered`, `is_hadr_enabled`. The SERVERPROPERTY names (`ProductVersion` …) stay as aliases for older
+    tests.
+  - `databases`: one joined row per database, as the single shipped statement returns it: state, recovery model,
+    log reuse wait, `size_mb`, `volume_free_mb`, `log_used_pct`, `full_backup_at` / `diff_backup_at` /
+    `log_backup_at` (NULL = never). There is no separate backups table.
+  - Privileges: `server_roles`, `server_permissions`, `privilege_databases` (online databases), and the
+    per-database `db_roles` / `db_permissions`. Those two answer with the current database's rows only
+    (`DB_NAME()`: LOGIN7's database or the last `USE [x];`). Role checks are ints 1 / 0, as on the server.
   - Column types are inferred: bool → BIT, int → BIGINT, float → FLOAT, datetime → DATETIME, else NVARCHAR(4000).
   - A table `{"error": (number, class, message)}` is a version error, not a violation. Example: `host` before 2017
     → 208.
@@ -83,7 +109,10 @@ can listen on several 127.0.0.x addresses on one port, which is the next-address
 | `login7` | `encrypted`, `has_password`, `user`, `tds_version`, `option_flags1/2/3`, `type_flags`, `readonly_intent` (ApplicationIntent bit), `integrated_security`, `database`, `server_name`, `app_name`, `host_name`, `language`, `sspi_len` |
 | `login_ack` / `login_failed` / `routing_sent` | `database` / `number`, `state` / `to` |
 | `batch` | `kind` (`session` + `lock_timeout_ms`, `use` + `database`, `catalog` + `query_id`), `digest` |
+| `sspi` | `seq` (0 = in LOGIN7), `packet_type` (16 / 17), `packet`, `mechanism` (`ntlm`, `krb5`, `spnego-krb5`, …), `length`, `spn`, NTLM `user` / `domain` |
+| `sspi_done` / `sspi_failed` | `mechanism`, `initiator`, `spn`, `rounds`, `final_token` / `mechanism`, `error`, `spn`, `rounds` |
 | `trans`, `attention`, `violation`, `hang`, `close` | `request` / — / `what`, `digest` / `at` / `reason` |
+| `stub_error` | `error`: a bug in the stub, logged instead of a crashed thread (the connection is closed) |
 
 Helpers:
 - `entries(stage=None, addr=None)`, `stages(conn=None)`;
@@ -123,8 +152,6 @@ the stub stands in for the nightly server of the `NETMON_TEST_MSSQL_*` contract,
 
 ## Not yet
 
-- SSPI (Kerberos via `tests/sim/kdc`, NTLM): with S5-03. pytds's `process_auth` writes continuation tokens
-  without `begin_packet`, so they may arrive as type 0x10 (LOGIN7) rather than 0x11 (SSPI). The stub will accept
-  both and log the type it saw, so a test can record which one pytds really uses.
+- SSPI with SPNEGO carrying NTLM, and channel bindings.
 - The SQL Browser (UDP 1434): with S5-02's `browser.py`.
 - The shipped catalog texts: with S5-05.

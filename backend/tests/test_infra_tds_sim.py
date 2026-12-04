@@ -35,7 +35,7 @@ ABOUT = (
     " CAST(SERVERPROPERTY('EngineEdition') AS int),"
     " (SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID)"
 )
-ABOUT_COLS = ["ProductVersion", "Edition", "EngineEdition", "encrypt_option"]
+ABOUT_COLS = ["product_version", "edition", "engine_edition", "encrypt_option"]
 HOST = "SELECT host_platform, host_distribution FROM sys.dm_os_host_info"
 JOBS = "SELECT job_id, name, last_run_outcome FROM msdb.dbo.sysjobs"
 CATALOG = {
@@ -452,14 +452,14 @@ def test_privilege_profiles(tds_sim_factory: Factory, profile: str) -> None:
         assert exc.value.msg_no == 229
         return
     roles = dict(query(stub, CATALOG["server_roles"][0]))
-    assert roles["sysadmin"] is (profile == "sysadmin")
+    assert roles["sysadmin"] == int(profile == "sysadmin")  # IS_SRVROLEMEMBER: an int
     t = tds_catalog.tables("2022", profile)
     writable = {r["database_name"] for r in t["db_roles"] if r["db_datawriter"]}
     assert (
         writable
         == {
             "readonly": set(),
-            "sysadmin": {"qa_app", "qa_reports"},
+            "sysadmin": set(tds_catalog.online_databases()),
             "db_owner_in_one": {"qa_app"},
             "write_grant": {"qa_app"},
         }[profile]
@@ -548,3 +548,78 @@ def test_server_name_option_sets_the_certificate_cn(tds_sim_factory: Factory) ->
     assert stub.server_name == "localhost"
     assert query(stub, ABOUT, server="localhost")[0][3] == "TRUE"
     assert stub.wait_for("tls_done")[0]["server_name"] == "localhost"
+
+
+# ------------------------------------------------------------------ catalog shapes (B5, 2026-12-04)
+DB_ROLES_SQL = "SELECT DB_NAME() AS database_name, IS_ROLEMEMBER('db_owner') AS db_owner"
+DATABASES_JOINED = [
+    "name",
+    "state_desc",
+    "recovery_model_desc",
+    "log_reuse_wait_desc",
+    "is_read_only",
+    "size_mb",
+    "volume_free_mb",
+    "log_used_pct",
+    "full_backup_at",
+    "diff_backup_at",
+    "log_backup_at",
+]
+
+
+def test_about_columns_are_snake_case() -> None:
+    about = tds_catalog.tables("2019")["about"][0]
+    snake = [
+        "product_version",
+        "product_level",
+        "edition",
+        "engine_edition",
+        "instance_name",
+        "machine_name",
+        "is_clustered",
+        "is_hadr_enabled",
+    ]
+    assert all(k in about for k in snake)
+    assert about["product_version"] == about["ProductVersion"] == "15.0.4410.1"  # alias kept
+    assert (about["engine_edition"], about["machine_name"], about["is_hadr_enabled"]) == (
+        3,
+        "QA-SQL-01",
+        0,
+    )
+
+
+def test_databases_is_one_joined_row_per_database(tds_sim_factory: Factory) -> None:
+    text = "SELECT " + ", ".join(DATABASES_JOINED) + " FROM qa_joined_databases"
+    stub = tds_sim_factory(statements={"databases": (text, DATABASES_JOINED)})
+    rows = {r[0]: dict(zip(DATABASES_JOINED, r, strict=True)) for r in query(stub, text)}
+    assert list(rows) == ["master", "tempdb", "model", "msdb", "qa_app", "qa_reports"]
+    app = rows["qa_app"]
+    assert app["full_backup_at"] < app["diff_backup_at"] < app["log_backup_at"]
+    assert (tds_catalog.NOW - app["full_backup_at"]).total_seconds() / 3600 == 200
+    assert rows["tempdb"]["full_backup_at"] is None and rows["model"]["log_backup_at"] is None
+    assert rows["qa_reports"]["state_desc"] == "OFFLINE"
+    assert "backups" not in tds_catalog.tables("2022")  # folded into `databases`
+
+
+@pytest.mark.parametrize("profile", ["readonly", "db_owner_in_one"])
+def test_per_database_reads_follow_use(tds_sim_factory: Factory, profile: str) -> None:
+    stub = tds_sim_factory(
+        profile=profile,
+        statements={
+            "db_roles": (DB_ROLES_SQL, ["database_name", "db_owner"]),
+            "privilege_databases": ("SELECT name FROM qa_dbs", ["name"]),
+        },
+    )
+    with connect(stub) as conn, conn.cursor() as cur:
+        cur.execute("SELECT name FROM qa_dbs")
+        dbs = [r[0] for r in cur.fetchall()]
+        seen = {}
+        for db in dbs:
+            cur.execute(f"USE [{db}];")
+            cur.execute(DB_ROLES_SQL)
+            seen[db] = cur.fetchall()
+    assert dbs == tds_catalog.online_databases()  # qa_reports (offline) is not listed
+    assert all(len(rows) == 1 and rows[0][0] == db for db, rows in seen.items())
+    assert seen["qa_app"][0][1] == int(profile == "db_owner_in_one")
+    assert seen["master"][0][1] == 0
+    assert stub.violations == []

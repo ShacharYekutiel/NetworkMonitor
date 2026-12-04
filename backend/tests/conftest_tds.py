@@ -12,6 +12,13 @@ Fixtures:
   ``tds_sim``          one 2022 stub on 127.0.0.1, empty catalog
   ``loopback_addresses``  ``take(n)`` → n distinct 127.0.0.x addresses this host can bind (skips
                        where only 127.0.0.1 exists, e.g. macOS)
+  ``tds_kdc``          (session) an MIT KDC (tests/sim/kdc, realm EXAMPLE.TEST) with the user
+                       ``svc-read`` (per-run password ``.password``); ``.service_keytab(spn)`` adds
+                       a service principal and returns its keytab. Skips without krb5kdc /
+                       python-gssapi. A Kerberos client in the test process needs
+                       ``KRB5_CONFIG=tds_kdc.krb5_conf`` (``tds_kdc.client_env(monkeypatch)``).
+  ``tds_sim_factory(..., kdc=tds_kdc)`` also puts ``MSSQLSvc/<server_name>:<port>`` in the KDC
+                       and gives the stub its keytab (the port is known only after start).
 
 The login password is generated per stub (``secrets.token_urlsafe``) and handed to the test as
 ``stub.password``; it is never logged and never stored in the repository.
@@ -19,9 +26,14 @@ The login password is generated per stub (``secrets.token_urlsafe``) and handed 
 
 from __future__ import annotations
 
+import importlib.util
+import os
+import secrets
 import socket
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -34,15 +46,98 @@ if str(TDS_DIR) not in sys.path:
 
 from tds_stub import TdsStub  # noqa: E402
 
+KDC_SH = REPO / "tests" / "sim" / "kdc" / "setup_kdc.sh"
+KDC_REALM = "EXAMPLE.TEST"
+KDC_USER = "svc-read"
+
+
+@dataclass
+class TdsKdc:
+    dir: Path
+    _password: str = field(repr=False)
+    user: str = KDC_USER
+    realm: str = KDC_REALM
+
+    @property
+    def password(self) -> str:
+        """svc-read's password, generated per run (piped to setup_kdc.sh, never stored)."""
+        return self._password
+
+    @property
+    def krb5_conf(self) -> Path:
+        return self.dir / "krb5.conf"
+
+    @property
+    def principal(self) -> str:
+        return f"{self.user}@{self.realm}"
+
+    def _env(self) -> dict[str, str]:
+        return dict(
+            os.environ, KRB5_CONFIG=str(self.krb5_conf), KRB5_KDC_PROFILE=str(self.dir / "kdc.conf")
+        )
+
+    def service_keytab(self, spn: str) -> Path:
+        """Adds ``spn`` (random key) to the KDC and exports it to its own keytab (aes256)."""
+        keytab = self.dir / ("svc-" + secrets.token_hex(6) + ".keytab")
+        for q in (
+            f"addprinc -randkey {spn}",
+            f"ktadd -k {keytab} -e aes256-cts-hmac-sha1-96:normal {spn}",
+        ):
+            r = subprocess.run(
+                ["/usr/sbin/kadmin.local", "-r", self.realm, "-q", q],
+                capture_output=True,
+                text=True,
+                env=self._env(),
+                check=False,
+            )
+            if r.returncode != 0 or "error" in r.stderr.lower():
+                raise RuntimeError(f"kadmin.local {q.split()[0]} failed: {r.stderr[-300:]}")
+        return keytab
+
+    def client_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A Kerberos initiator in this process: the KDC's krb5.conf, an in-memory ccache."""
+        monkeypatch.setenv("KRB5_CONFIG", str(self.krb5_conf))
+        monkeypatch.setenv("KRB5CCNAME", "MEMORY:tds-" + secrets.token_hex(4))
+
+
+@pytest.fixture(scope="session")
+def tds_kdc(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TdsKdc]:
+    if (
+        sys.platform == "win32"
+        or importlib.util.find_spec("gssapi") is None
+        or not KDC_SH.is_file()
+    ):
+        pytest.skip("needs Linux, python-gssapi and tests/sim/kdc")
+    d = tmp_path_factory.mktemp("tds-kdc")
+    r = subprocess.run(["bash", str(KDC_SH), "start", str(d)], capture_output=True, text=True)
+    if r.returncode == 3:
+        pytest.skip("krb5kdc / kdb5_util not installed (tests/sim/kdc/setup_kdc.sh)")
+    assert r.returncode == 0, r.stderr[-2000:]
+    pw = secrets.token_urlsafe(18)
+    try:
+        r = subprocess.run(
+            ["bash", str(KDC_SH), "winrm", str(d), KDC_USER],
+            input=pw + "\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert r.returncode == 0, r.stderr[-2000:]
+        yield TdsKdc(d, pw)
+    finally:
+        subprocess.run(["bash", str(KDC_SH), "stop", str(d)], capture_output=True, check=False)
+
 
 @pytest.fixture
 def tds_sim_factory(tmp_path: Path) -> Iterator[Callable[..., TdsStub]]:
     started: list[TdsStub] = []
 
-    def start(version: str = "2022", **kw: Any) -> TdsStub:
+    def start(version: str = "2022", *, kdc: TdsKdc | None = None, **kw: Any) -> TdsStub:
         kw.setdefault("state_dir", tmp_path / f"tds-{len(started)}")
         stub = TdsStub(version, **kw).start()
         started.append(stub)
+        if kdc is not None:
+            stub.set_keytab(kdc.service_keytab(stub.kerberos_spn))
         return stub
 
     yield start

@@ -3,8 +3,9 @@
 
 A SQL Server stand-in for the client safety rules of § IT.10.3 / § IT.10.5 (S5-02 … S5-05). It
 speaks just enough TDS 7.4 for pytds 1.17.1: PRELOGIN, TLS inside PRELOGIN packets (a per-instance
-test CA, TLS 1.2 floor), LOGIN7 (SQL login), SQL batches answered from the synthetic tables of
-``tds_catalog.py``, transaction-manager requests and ATTENTION. It also accepts a TLS ClientHello
+test CA, TLS 1.2 floor), LOGIN7 (SQL login, or SSPI: Kerberos / NTLM, ``tds_sspi.py``), SQL
+batches answered from the synthetic tables of ``tds_catalog.py``, transaction-manager requests and
+ATTENTION. It also accepts a TLS ClientHello
 as the first bytes (TDS 8 / strict, ALPN ``tds/8.0``).
 
 In process (the pytest fixtures in ``backend/tests/conftest_tds.py``)::
@@ -31,9 +32,10 @@ Faults (``set_fault(name, address=None, **kw)``; ``address`` limits it to one li
 
 Log (``stub.log``, list of dicts; never the password): stages ``connect`` (per TCP accept and
 listen address), ``prelogin``, ``tls_done``, ``tls_failed``, ``login7``, ``login_ack``,
-``login_failed``, ``routing_sent``, ``batch``, ``trans``, ``attention``, ``violation``, ``hang``,
-``close``. ``violations`` lists every batch that is neither an accepted session batch nor exactly
-one catalog statement; each is answered with error 50000.
+``login_failed``, ``routing_sent``, ``sspi``, ``sspi_done``, ``sspi_failed``, ``batch``,
+``trans``, ``attention``, ``violation``, ``hang``, ``stub_error``, ``close``. ``violations``
+lists every batch that is neither an accepted session batch nor exactly one catalog statement;
+each is answered with error 50000.
 """
 
 from __future__ import annotations
@@ -62,6 +64,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import tds_catalog  # noqa: E402
 import tds_pki  # noqa: E402
+import tds_sspi  # noqa: E402
 
 # packet types
 PKT_SQL_BATCH, PKT_RPC, PKT_REPLY, PKT_ATTENTION = 0x01, 0x03, 0x04, 0x06
@@ -81,7 +84,7 @@ ENCRYPT_OFF, ENCRYPT_ON, ENCRYPT_NOT_SUP, ENCRYPT_REQ = 0, 1, 2, 3
 ENC_NAMES = {0: "off", 1: "on", 2: "not_sup", 3: "req"}
 # tokens
 TOK_COLMETADATA, TOK_ERROR, TOK_INFO, TOK_LOGINACK = 0x81, 0xAA, 0xAB, 0xAD
-TOK_ROW, TOK_ENVCHANGE, TOK_DONE = 0xD1, 0xE3, 0xFD
+TOK_ROW, TOK_ENVCHANGE, TOK_SSPI, TOK_DONE = 0xD1, 0xE3, 0xED, 0xFD
 DONE_MORE, DONE_ERROR, DONE_COUNT, DONE_ATTN = 0x01, 0x02, 0x10, 0x20
 TDS74 = 0x74000004
 FREADONLY_INTENT = 0x20  # LOGIN7 TypeFlags bit 5 (ApplicationIntent=ReadOnly)
@@ -108,6 +111,11 @@ FAULTS = (
 )
 HANG_STAGES = ("prelogin", "tls", "login", "batch")
 LOGIN_FAILED_TEXT = "Login failed for user '{user}'."
+UNTRUSTED_DOMAIN_TEXT = (
+    "Login failed. The login is from an untrusted domain and cannot be used with Integrated "
+    "authentication."
+)
+DOMAIN = "EXAMPLE"  # NTLM accounts: <username> and EXAMPLE\<username> (one backslash)
 
 
 def normalise_statement(text: str) -> str:
@@ -236,6 +244,10 @@ def tok_routing(host: str, port: int) -> bytes:
     return struct.pack("<BH", TOK_ENVCHANGE, len(body)) + body
 
 
+def tok_sspi(data: bytes) -> bytes:
+    return struct.pack("<BH", TOK_SSPI, len(data)) + data
+
+
 def tok_loginack(version: str) -> bytes:
     major, minor, build = (int(x) for x in version.split(".")[:3])
     body = (
@@ -350,7 +362,9 @@ def parse_login7(p: bytes) -> dict[str, Any]:
         return p[off : off + 2 * cch].decode("utf-16-le")
 
     pw_off, pw_cch = field(2)
-    sspi_len = struct.unpack_from("<H", p, 80)[0] if len(p) >= 82 else 0
+    sspi_off, sspi_len = struct.unpack_from("<HH", p, 78) if len(p) >= 82 else (0, 0)
+    if sspi_len == 0xFFFF and len(p) >= 94:  # cbSSPILong (TDS 7.2+)
+        sspi_len = struct.unpack_from("<I", p, 90)[0]
     return {
         "tds_version": f"0x{tds_version:08x}",
         "packet_size": packet_size,
@@ -369,6 +383,7 @@ def parse_login7(p: bytes) -> dict[str, Any]:
         "language": text(7),
         "database": text(8),
         "sspi_len": sspi_len,
+        "_sspi": p[sspi_off : sspi_off + sspi_len],  # the first SSPI token (not logged)
     }
 
 
@@ -393,6 +408,8 @@ class TdsStub:
         state_dir: str | Path | None = None,
         pki: tds_pki.StubPki | None = None,
         server_name: str = tds_pki.SERVER_NAME,
+        keytab: str | Path | None = None,
+        kerberos_users: list[str] | None = None,
     ) -> None:
         self.version = version
         self.profile = profile
@@ -415,6 +432,11 @@ class TdsStub:
         self.statements: dict[str, tuple[str, list[str]]] = {}
         for qid, (text, cols) in (statements or {}).items():
             self.add_statement(qid, text, cols)
+        # SSPI: Kerberos needs a keytab with MSSQLSvc/<name>:<port> (set_keytab once the port is
+        # known); NTLM accepts <username> / EXAMPLE\\<username> with the run's password
+        self.keytab = str(keytab) if keytab else None
+        self.kerberos_users = list(kerberos_users) if kerberos_users is not None else None
+        self._ntlm_store: str | None = None
         self.log: list[dict[str, Any]] = []
         self.violations: list[dict[str, Any]] = []
         self.batches: list[str] = []
@@ -446,6 +468,18 @@ class TdsStub:
         if query_id not in self.tables:
             raise ValueError(f"no table for query id {query_id!r}; known: {sorted(self.tables)}")
         self.statements[query_id] = (text, list(columns))
+
+    def set_keytab(self, keytab: str | Path, kerberos_users: list[str] | None = None) -> None:
+        """The Kerberos acceptor's keytab (``MSSQLSvc/<name>:<port>``); ``kerberos_users``:
+        the initiator principals allowed to log in (None: any principal the keytab accepts)."""
+        self.keytab = str(keytab)
+        if kerberos_users is not None:
+            self.kerberos_users = list(kerberos_users)
+
+    @property
+    def kerberos_spn(self) -> str:
+        """The SPN a client should ask for: ``MSSQLSvc/<server_name>:<port>``."""
+        return f"MSSQLSvc/{self.server_name}:{self.port}"
 
     def set_fault(self, name: str, *args: Any, address: str | None = None, **kw: Any) -> None:
         if name not in FAULTS:
@@ -617,6 +651,9 @@ class TdsStub:
             reason = "peer_closed"
         except (OSError, ssl.SSLError) as e:
             reason = "stopped" if self._stopping.is_set() else f"error: {e.__class__.__name__}"
+        except Exception as e:  # noqa: BLE001 - a stub bug: logged, never a crashed thread
+            reason = f"stub_error: {e.__class__.__name__}"
+            self._log(cid, addr, "stub_error", error=e.__class__.__name__)
         finally:
             with self._lock:
                 self._conns.discard(c)
@@ -795,27 +832,41 @@ class TdsStub:
             return "protocol"
         login = parse_login7(payload)
         given = login.pop("_password")
+        first_token = login.pop("_sspi")
         self._log(cid, addr, "login7", encrypted=t.encrypted, **login)
         if login_only and plain is not None:
             t = plain  # ENCRYPT_OFF on both sides: TLS for LOGIN7 only
         if self._hang(cid, addr, "login"):
             return "hang"
         failed = self._fault(addr, "login_failed")
-        user_ok = hmac.compare_digest(login["user"].encode(), self.username.encode())
-        pw_ok = hmac.compare_digest(given.encode(), self._password.encode())
-        del given
-        if failed is not None or not (user_ok and pw_ok):
+        reply = b""
+        if login["integrated_security"]:
+            del given
+            done = self._sspi_login(t, cid, addr, first_token)
+            if done is None:
+                return "login_failed"
+            who, final_token = done
+            ok = True
+            if final_token:  # e.g. the Kerberos AP-REP (mutual authentication)
+                reply += tok_sspi(final_token)
+        else:
+            who = login["user"]
+            user_ok = hmac.compare_digest(login["user"].encode(), self.username.encode())
+            pw_ok = hmac.compare_digest(given.encode(), self._password.encode())
+            del given
+            ok = user_ok and pw_ok
+        if failed is not None or not ok:
             f = failed or {}
             number = f.get("number", 18456)
             state = f.get("state", 1 if failed is not None else 8)
-            message = f.get("message") or LOGIN_FAILED_TEXT.format(user=login["user"])
+            message = f.get("message") or LOGIN_FAILED_TEXT.format(user=who)
             self._log(cid, addr, "login_failed", number=number, state=state)
             send_message(
                 t, PKT_REPLY, tok_error(number, message, cls=14, state=state) + tok_done(DONE_ERROR)
             )
             return "login_failed"
         db = login["database"] or "master"
-        reply = (
+        reply += (
             tok_envchange(1, db, "master")
             + tok_envchange(4, "4096", "4096")
             + tok_loginack(self._product_version())
@@ -827,14 +878,120 @@ class TdsStub:
             reply += tok_routing(host, int(port))
             self._log(cid, addr, "routing_sent", to=f"{host}:{port}")
         send_message(t, PKT_REPLY, reply + tok_done())
-        return self._requests(t, cid, addr, encrypted=t.encrypted)
+        return self._requests(t, cid, addr, encrypted=t.encrypted, database=db)
 
-    def _requests(self, t: Plain | Tls, cid: int, addr: str, *, encrypted: bool) -> str | None:
+    def _acceptor(self, mech: str) -> Any:
+        if mech in ("krb5", "spnego-krb5"):
+            if not self.keytab:
+                raise tds_sspi.SspiError("kerberos: the stub has no keytab")
+            return tds_sspi.KerberosAcceptor(self.keytab)
+        if mech == "ntlm":
+            with self._lock:
+                if self._ntlm_store is None:
+                    store = self.state_dir / "ntlm.users"
+                    users = [self.username, f"{DOMAIN}\\{self.username}"]
+                    tds_sspi.write_ntlm_store(store, users, self._password)
+                    self._ntlm_store = str(store)
+            return tds_sspi.NtlmAcceptor(self._ntlm_store, self.server_name)
+        raise tds_sspi.SspiError(f"unsupported mechanism {mech}")
+
+    def _sspi_login(
+        self, t: Plain | Tls, cid: int, addr: str, token: bytes
+    ) -> tuple[str, bytes] | None:
+        """Integrated authentication: the first token came in LOGIN7, continuations arrive as
+        packet type 0x10 (LOGIN7) or 0x11 (SSPI), whichever the client uses (logged). Returns
+        (initiator, final server token) or None after sending the login error."""
+        mech = tds_sspi.mechanism(token)
+        spn = tds_sspi.kerberos_spn(token) if "krb5" in mech else None
+        facts: dict[str, Any] = {}
+        self._log(
+            cid,
+            addr,
+            "sspi",
+            seq=0,
+            packet_type=PKT_LOGIN7,
+            mechanism=mech,
+            length=len(token),
+            spn=spn,
+        )
+        acc: Any = None
+        seq = 0
+        try:
+            acc = self._acceptor(mech)
+            while True:
+                out = acc.step(token)
+                if acc.complete:
+                    break
+                if not out:
+                    raise tds_sspi.SspiError("the acceptor has no token to send")
+                send_message(t, PKT_REPLY, tok_sspi(out))
+                typ, token = read_message(t)
+                seq += 1
+                if typ not in (PKT_LOGIN7, PKT_SSPI):
+                    self._log(cid, addr, "violation", what="expected an SSPI token", packet=typ)
+                    raise tds_sspi.SspiError(f"packet type {typ} during SSPI")
+                if "ntlm" in mech:
+                    facts = tds_sspi.ntlm_facts(token)
+                    spn = facts.get("target", spn)
+                self._log(
+                    cid,
+                    addr,
+                    "sspi",
+                    seq=seq,
+                    packet_type=typ,
+                    packet=PACKET_NAMES.get(typ, str(typ)),
+                    mechanism=mech,
+                    length=len(token),
+                    spn=spn,
+                    **{k: facts[k] for k in ("user", "domain") if k in facts},
+                )
+        except tds_sspi.SspiError as e:
+            self._log(cid, addr, "sspi_failed", mechanism=mech, error=e.reason, spn=spn, rounds=seq)
+            if "ntlm" in mech:
+                who = "\\".join(x for x in (facts.get("domain"), facts.get("user")) if x)
+                number, text = 18456, LOGIN_FAILED_TEXT.format(user=who)
+            else:
+                number, text = 18452, UNTRUSTED_DOMAIN_TEXT
+            send_message(
+                t, PKT_REPLY, tok_error(number, text, cls=14, state=1) + tok_done(DONE_ERROR)
+            )
+            return None
+        initiator = acc.initiator
+        target = acc.target or spn
+        self._log(
+            cid,
+            addr,
+            "sspi_done",
+            mechanism=mech,
+            initiator=initiator,
+            spn=target,
+            rounds=seq + 1,
+            final_token=bool(out),
+        )
+        if (
+            self.kerberos_users is not None
+            and "krb5" in mech
+            and initiator not in self.kerberos_users
+        ):
+            self._log(cid, addr, "login_failed", number=18456, state=5)
+            send_message(
+                t,
+                PKT_REPLY,
+                tok_error(18456, LOGIN_FAILED_TEXT.format(user=initiator), cls=14, state=5)
+                + tok_done(DONE_ERROR),
+            )
+            return None
+        return initiator, out
+
+    def _requests(
+        self, t: Plain | Tls, cid: int, addr: str, *, encrypted: bool, database: str = "master"
+    ) -> str | None:
+        current = {"database": database}  # DB_NAME() of this connection
         tran = 0
         while True:
             typ, payload = read_message(t)
             if typ == PKT_SQL_BATCH:
-                self._batch(t, cid, addr, parse_batch(payload), encrypted)
+                self._batch(t, cid, addr, parse_batch(payload), encrypted, current)
             elif typ == PKT_TRANS:
                 req = struct.unpack_from("<H", payload, struct.unpack_from("<I", payload, 0)[0])[0]
                 self._log(cid, addr, "trans", request=req)
@@ -860,7 +1017,16 @@ class TdsStub:
                     + tok_done(DONE_ERROR),
                 )
 
-    def _batch(self, t: Plain | Tls, cid: int, addr: str, text: str, encrypted: bool) -> None:
+    def _batch(
+        self,
+        t: Plain | Tls,
+        cid: int,
+        addr: str,
+        text: str,
+        encrypted: bool,
+        current: dict[str, str] | None = None,
+    ) -> None:
+        current = current if current is not None else {"database": "master"}
         with self._lock:
             self.batches.append(text)
         norm = normalise_statement(text)
@@ -875,8 +1041,9 @@ class TdsStub:
         m = USE_BATCH.fullmatch(text)
         if m:
             db = m["db"].replace("]]", "]")
+            old, current["database"] = current["database"], db
             self._log(cid, addr, "batch", kind="use", database=db, digest=digest)
-            send_message(t, PKT_REPLY, tok_envchange(1, db, "master") + tok_done())
+            send_message(t, PKT_REPLY, tok_envchange(1, db, old) + tok_done())
             return
         qid = next(
             (q for q, (s, _) in self.statements.items() if normalise_statement(s) == norm), None
@@ -911,6 +1078,8 @@ class TdsStub:
             send_message(t, PKT_REPLY, tok_error(number, message, cls=cls) + tok_done(DONE_ERROR))
             return
         _, columns = self.statements[qid]
+        if qid in tds_catalog.PER_DATABASE:  # DB_NAME(): the current database's rows only
+            table = [r for r in table if r.get("database_name") == current["database"]]
         rows = [
             {**r, "encrypt_option": "TRUE" if encrypted else "FALSE"}
             if "encrypt_option" in r

@@ -12,6 +12,20 @@ statement by projecting the table onto the statement's declared column list
 statement. A table may also be ``{"error": (number, class, message)}``: the statement exists in the
 catalog but fails on that version (e.g. ``sys.dm_os_host_info`` before 2017 → 208).
 
+Column names are the shipped statements' result names (snake_case, ``AS product_version`` …; the
+``columns`` maps of ``mssql_instance.yaml`` and ``netmon/infra/sql``). The ``about`` row also keeps
+its SERVERPROPERTY names (``ProductVersion`` …) as aliases for older tests; new tests use
+snake_case.
+
+- ``databases``: ONE joined row per database, as the shipped statement returns it (sys.databases +
+  master_files / dm_os_volume_stats + dm_db_log_stats ≥ 13.0.5026 or the perf-counter fallback +
+  msdb backupset): state, recovery model, log reuse wait, size, volume free, log used %, and the
+  last full / differential / log backup times (NULL when there is none).
+- Per-database tables (``PER_DATABASE``: ``db_roles``, ``db_permissions``) are answered with the
+  rows of the connection's current database only (``DB_NAME()``: LOGIN7's database or the last
+  ``USE [x];``), as the real per-database reads return them.
+- ``IS_SRVROLEMEMBER`` / ``IS_ROLEMEMBER`` results are ints 1 / 0, as on the server.
+
 Dynamic columns filled by the stub per connection: ``encrypt_option`` ("TRUE" / "FALSE").
 """
 
@@ -92,6 +106,7 @@ READ_SERVER_PERMS = (
 READ_DB_PERMS = ("CONNECT", "SELECT", "VIEW DATABASE STATE", "VIEW DEFINITION")
 USER_DBS = ("qa_app", "qa_reports")
 PERMISSION_DENIED = (229, 14, "The SELECT permission was denied on the object.")
+PER_DATABASE = frozenset({"db_roles", "db_permissions"})
 INVALID_OBJECT = (208, 16, "Invalid object name.")
 
 
@@ -124,17 +139,24 @@ def _databases() -> list[dict[str, Any]]:
         )
     rows[-1]["state_desc"] = "OFFLINE"  # qa_reports: one database not online
     rows[-2]["log_reuse_wait_desc"] = "LOG_BACKUP"
+    # msdb backupset, last finish per type (D full, I differential, L log); None = never
+    backups = {
+        "master": {"full_backup_at": _ago(20)},
+        "msdb": {"full_backup_at": _ago(20)},
+        "qa_app": {  # full overdue (item 19 defaults: 168 h), differential and log recent
+            "full_backup_at": _ago(200),
+            "diff_backup_at": _ago(30),
+            "log_backup_at": _ago(2),
+        },
+    }
+    for r in rows:
+        for col in ("full_backup_at", "diff_backup_at", "log_backup_at"):
+            r[col] = backups.get(r["name"], {}).get(col)
     return rows
 
 
-def _backups() -> list[dict[str, Any]]:
-    return [
-        {"database_name": "master", "type": "D", "backup_finish_date": _ago(20)},
-        {"database_name": "msdb", "type": "D", "backup_finish_date": _ago(20)},
-        {"database_name": "qa_app", "type": "D", "backup_finish_date": _ago(200)},  # overdue
-        {"database_name": "qa_app", "type": "I", "backup_finish_date": _ago(30)},
-        {"database_name": "qa_app", "type": "L", "backup_finish_date": _ago(2)},
-    ]
+def online_databases() -> list[str]:
+    return [r["name"] for r in _databases() if r["state_desc"] == "ONLINE"]
 
 
 def _privileges(profile: str) -> dict[str, Any]:
@@ -142,24 +164,30 @@ def _privileges(profile: str) -> dict[str, Any]:
     if profile == "unreadable":
         return {
             q: {"error": PERMISSION_DENIED}
-            for q in ("server_roles", "server_permissions", "db_roles", "db_permissions")
+            for q in (
+                "server_roles",
+                "server_permissions",
+                "privilege_databases",
+                "db_roles",
+                "db_permissions",
+            )
         }
-    roles = {r: profile == "sysadmin" for r in SERVER_ROLES}
+    roles = {r: int(profile == "sysadmin") for r in SERVER_ROLES}
     server_perms = list(READ_SERVER_PERMS)
     if profile == "sysadmin":
         server_perms += ["CONTROL SERVER", "ALTER ANY LOGIN"]
     db_roles, db_perms = [], []
-    for db in USER_DBS:
+    for db in online_databases():
         owner = profile == "sysadmin" or (profile == "db_owner_in_one" and db == "qa_app")
         writer = profile == "write_grant" and db == "qa_app"
         db_roles.append(
             {
                 "database_name": db,
-                "db_owner": owner,
-                "db_ddladmin": owner,
-                "db_datawriter": owner or writer,
-                "db_securityadmin": owner,
-                "db_accessadmin": owner,
+                "db_owner": int(owner),
+                "db_ddladmin": int(owner),
+                "db_datawriter": int(owner or writer),
+                "db_securityadmin": int(owner),
+                "db_accessadmin": int(owner),
             }
         )
         perms = list(READ_DB_PERMS)
@@ -171,6 +199,8 @@ def _privileges(profile: str) -> dict[str, Any]:
     return {
         "server_roles": [{"role": r, "is_member": m} for r, m in roles.items()],
         "server_permissions": [{"permission_name": p} for p in server_perms],
+        # online databases the login can open (HAS_DBACCESS), in database_id order
+        "privilege_databases": [{"name": n} for n in online_databases()],
         "db_roles": db_roles,
         "db_permissions": db_perms,
     }
@@ -185,15 +215,21 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
     v = VERSIONS[version]
     express = v["EngineEdition"] == 4
     major = version_tuple(version)[0]
-    about = {k: v[k] for k in ("ProductVersion", "ProductLevel", "Edition", "EngineEdition")}
+    about: dict[str, Any] = {
+        "product_version": v["ProductVersion"],
+        "product_level": v["ProductLevel"],
+        "edition": v["Edition"],
+        "engine_edition": v["EngineEdition"],
+        "instance_name": None,
+        "machine_name": MACHINE,
+        "is_clustered": 0,
+        "is_hadr_enabled": 0,
+        "encrypt_option": None,
+    }
+    # SERVERPROPERTY-name aliases (older tests); new tests use the snake_case columns
+    about.update({k: v[k] for k in ("ProductVersion", "ProductLevel", "Edition", "EngineEdition")})
     about.update(
-        {
-            "IsClustered": 0,
-            "IsHadrEnabled": 0,
-            "InstanceName": None,
-            "MachineName": MACHINE,
-            "encrypt_option": None,
-        }
+        {"InstanceName": None, "MachineName": MACHINE, "IsClustered": 0, "IsHadrEnabled": 0}
     )
     out: dict[str, Any] = {
         "about": [about],
@@ -211,7 +247,6 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
             else {"error": INVALID_OBJECT}
         ),
         "databases": _databases(),
-        "backups": _backups(),
         "jobs": []
         if express
         else [
