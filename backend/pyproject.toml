@@ -52,6 +52,12 @@ dependencies = [
     # `kerberos` extra (krb5) is not used. No system package is needed (IT.8.12).
     # Capped below 0.13 until 0.13.0 (released 2026-12-02) is two weeks old; lift the cap then.
     "pyspnego>=0.12.4,<0.13",
+    # [infra-S5] SQL Server TDS client (python-tds, MIT, pure Python, no dependencies). Imported
+    # lazily by the SQL Server collector only. Its TLS layer needs pyOpenSSL (Apache-2.0); pytds
+    # has no stdlib-ssl path. Read-only use, wrapped by netmon (no connect retry, no routing).
+    "python-tds>=1.17.1,<1.18",
+    # Capped below 26.5 until 26.5.1 (released 2026-12-02) is two weeks old; lift the cap then.
+    "pyOpenSSL>=26.4,<26.5",
 ]
 
 [project.optional-dependencies]

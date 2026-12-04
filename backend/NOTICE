@@ -20,3 +20,13 @@ sspilib (https://pypi.org/project/sspilib/), Windows SSPI bindings, installed by
 Windows only: Copyright (c) 2023 Jordan Borean, Red Hat. Licensed under the MIT License; the full text
 ships with the package (sspilib-<version>.dist-info/licenses/LICENSE). Used unmodified as a
 library.
+
+python-tds (https://pypi.org/project/python-tds/), a pure-Python client for the Microsoft SQL
+Server TDS protocol: Copyright (c) 2014 Mikhail Denisenko. Licensed under the MIT License; the
+full text ships with the package (python_tds-<version>.dist-info/licenses/LICENSE.txt). Used unmodified
+as a library (SQL Server monitoring, [infra-S5]).
+
+pyOpenSSL (https://pypi.org/project/pyOpenSSL/), Python bindings for OpenSSL used by python-tds
+for TLS: licensed under the Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0);
+the full text ships with the package (pyopenssl-<version>.dist-info/licenses/LICENSE). Used
+unmodified as a library ([infra-S5]).
