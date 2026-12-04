@@ -88,6 +88,10 @@ const SERVERS = [21, 22].map((id) => ({
     notes: [],
   },
   risk: { accepted: false, accepted_at: null, accepted_by: null, digest: null, current: false },
+  cluster_member:
+    id === 21
+      ? { cluster_device_id: 90, cluster_name: 'CL1' }
+      : { cluster_device_id: null, cluster_name: null },
   stale: false,
   collection: null,
 }));
@@ -213,6 +217,22 @@ describe('[infra-S4] S4-F1 pure', () => {
 });
 
 describe('[infra-S4] S4-F1 bind dialog', () => {
+  it('seed candidates: asked members first; the cluster name, or "in a cluster, not set up yet"', async () => {
+    const calls = setup();
+    show();
+    const dlg = await openWithSeed();
+    const q = calls.find((c) => c.url.startsWith('/api/infra/servers?'))!;
+    expect(new URL(q.url, 'http://x').searchParams.get('sort')).toBe('cluster_member');
+    const opts = [
+      ...(within(dlg).getByTestId('cluster-seed-select') as HTMLSelectElement).options,
+    ].map((o) => o.textContent);
+    expect(opts).toEqual([
+      'Choose a server…',
+      'node1 — in cluster CL1',
+      'node2 — in a cluster, not set up yet',
+    ]);
+  });
+
   it('seed → dry run with `cluster.seed_device_id`; node preview; apply with the node choice', async () => {
     const calls = setup();
     show();

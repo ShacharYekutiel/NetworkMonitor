@@ -116,13 +116,12 @@ export function ClusterSeedPicker({
 }) {
   const ti = useInfraT();
   const servers = useQuery({
-    queryKey: qkServers.list({ limit: 200, seed: true }),
-    queryFn: () => serversApi.list({ limit: 200 }),
+    // cluster members first, then by name (6e3d396)
+    queryKey: qkServers.list({ limit: 200, sort: 'cluster_member' }),
+    queryFn: () => serversApi.list({ limit: 200, sort: 'cluster_member' }),
     staleTime: 30_000,
   });
-  const items = [...(servers.data?.items ?? [])].sort((a, b) =>
-    a.device_name.localeCompare(b.device_name),
-  );
+  const items = servers.data?.items ?? [];
   return (
     <div className="grid gap-1.5" data-testid="cluster-seed">
       <Field label={ti('s4.bind.seed')} hint={ti('s4.bind.seedHint')} required>
@@ -136,6 +135,13 @@ export function ClusterSeedPicker({
           {items.map((h) => (
             <option key={h.device_id} value={h.device_id}>
               {h.device_name}
+              {h.cluster_member
+                ? ` — ${
+                    h.cluster_member.cluster_name
+                      ? ti('s4.bind.seedIn', { name: h.cluster_member.cluster_name })
+                      : ti('s4.bind.seedInUnset')
+                  }`
+                : ''}
             </option>
           ))}
         </Select>

@@ -196,6 +196,8 @@ export type WinrmHost = {
     reasons: ('component_servicing' | 'windows_update' | 'file_rename_operations' | string)[];
     checked_at: string;
   } | null;
+  /** [infra-S4] 6e3d396: null = not known as a cluster node; both null = in a cluster, not set up yet */
+  cluster_member?: { cluster_device_id: number | null; cluster_name: string | null } | null;
   stale: boolean;
   collection:
     (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;
@@ -232,6 +234,9 @@ export const serversApi = {
     cursor?: string;
     limit?: number;
     state?: 'blocked' | 'excess' | 'unknown';
+    /** [infra-S4] 6e3d396 */
+    cluster_member?: boolean;
+    sort?: 'cluster_member';
   }) => api.get<{ items: WinrmHost[]; next_cursor: string | null }>('/infra/servers', q),
   host: (d: number) => api.get<WinrmHost>(sv(d)),
   checkPrivileges: (d: number) => api.post<WinrmHost>(`${sv(d)}/privileges/check`),

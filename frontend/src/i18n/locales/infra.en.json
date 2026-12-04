@@ -2050,7 +2050,9 @@
       "nodesLater": "The nodes can be confirmed later on the cluster card; until then no node device is created or linked.",
       "group": "Group of new node devices",
       "serverTemplate": "Also monitor each new node with “Windows server”",
-      "credHint": "New node devices take the WinRM credential of their group; nothing is copied."
+      "credHint": "New node devices take the WinRM credential of their group; nothing is copied.",
+      "seedIn": "in cluster {{name}}",
+      "seedInUnset": "in a cluster, not set up yet"
     },
     "node": {
       "state": {
