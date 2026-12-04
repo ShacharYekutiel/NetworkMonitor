@@ -46,6 +46,11 @@ dependencies = [
     "google-re2>=1.1.20251105",
     # [infra-S1] vSphere SOAP API (Apache-2.0); imported lazily by netmon.infra.vsphere.client only
     "pyvmomi>=9.1.2.0",
+    # [infra-S3] SPNEGO / NTLM / Kerberos for WinRM (MIT; pure Python on top of `cryptography`;
+    # on Windows it pulls sspilib, MIT). Imported lazily by netmon.infra.winrm.auth only.
+    # Kerberos itself goes through the optional `kerberos` extra (gssapi); pyspnego's own
+    # `kerberos` extra (krb5) is not used. No system package is needed (IT.8.12).
+    "pyspnego>=0.12.4,<1",
 ]
 
 [project.optional-dependencies]

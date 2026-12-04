@@ -166,7 +166,10 @@ RUN pip install --upgrade pip \
  && python -c "import asyncssh, gssapi, ldap3, re2; print('asyncssh', asyncssh.__version__, '/ gssapi ok / re2 ok')" \
  # [infra-S1] pyvmomi (vSphere SOAP API, Apache-2.0) is a main dependency: the vSphere
  # collector imports it lazily, so only an explicit import here proves it is in the image.
- && python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))"
+ && python -c "import pyVmomi, importlib.metadata as m; print('pyvmomi', m.version('pyvmomi'))" \
+ # [infra-S3] pyspnego (WinRM SPNEGO / NTLM / Kerberos, MIT) is a main dependency, pure
+ # Python; imported lazily by the WinRM collector, so prove it here (no system package).
+ && python -c "import spnego, importlib.metadata as m; print('pyspnego', m.version('pyspnego'))"
 
 # ---------------------------------------------------------------------------
 # Stage 3: runtime
@@ -198,7 +201,7 @@ RUN groupadd --system --gid "${NETMON_GID}" netmon \
 COPY --from=backend /opt/netmon/venv /opt/netmon/venv
 # The compiled gssapi extension must load against the runtime's shared libraries (a
 # missing libgssapi-krb5-2 would otherwise only show up when Kerberos SSO is turned on).
-RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2, pyVmomi" \
+RUN /opt/netmon/venv/bin/python -c "import gssapi.raw, asyncssh, re2, pyVmomi, spnego" \
  && /opt/netmon/venv/bin/pip check
 
 ENV PATH=/opt/netmon/venv/bin:$PATH \

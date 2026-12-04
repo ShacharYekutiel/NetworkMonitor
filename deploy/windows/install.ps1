@@ -611,6 +611,9 @@ try {
     # lazily, so check it here rather than when VMware monitoring is first turned on.
     try { Invoke-Native $venvPython @('-c', 'import pyVmomi') }
     catch { throw "pyvmomi (VMware vSphere support) was not installed into ${VenvDir}: $_" }
+    # [infra-S3] pyspnego (WinRM authentication; on Windows it brings sspilib) likewise.
+    try { Invoke-Native $venvPython @('-c', 'import spnego, sspilib') }
+    catch { throw "pyspnego / sspilib (Windows server monitoring) was not installed into ${VenvDir}: $_" }
 
     # The SPA must sit next to the installed package (NETMON_FRONTEND_DIST default).
     $pkgDir = (& $venvPython -c 'import netmon, pathlib; print(pathlib.Path(netmon.__file__).resolve().parent)' | Out-String).Trim()
