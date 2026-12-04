@@ -114,7 +114,7 @@ New perf labels create channels (key sanitised, `custom_scripts_max_channels` ca
 
 ### Settings (each with a reason; normative table: architecture § IT.13.11)
 
-The contract adds `custom_scripts_max_args`, `_max_depth`, `_content_view_max_bytes`, `_json_max_depth`, `_failure_status` and the
+The contract adds `custom_scripts_max_args`, `_max_depth`, `_content_view_max_bytes`, `_json_max_depth`, `_sealed_suspect_ms`, `_failure_status` and the
 owner-item switches `_show_content`, `_two_admin_approval`, `_windows_powershell`, `_badge_in_notifications`; the
 table below is the core set.
 
@@ -233,7 +233,7 @@ size, secret mode), `.file_state` (actor `system`: changed / missing / back), `.
 | ID | Task |
 |---|---|
 | S8-AR0 | **Done** (this series of commits). Contract: architecture § IT.13 (runner, protocol, executors, isolation, results, the "one exception" text), data-model § [infra-S8] (tables, sensor config, settings with reasons, audit actions, migration), api § [infra-S8] (endpoints, errors: `custom_script_sensor_type`, `secret_in_argv`, `secret_required`, `script_takes_no_secrets`, `script_not_approved`, `script_hash_mismatch`, `script_runner_unavailable`, `interval_below_floor`, `settings_conflict`, …), NL-4′ / NL-S accepted, NL-5…NL-10 folded in, every shared-file point marked "[needs NL approval]". Owner items 41–56. Stop draft done. |
-| S8-AR | Setup guide `docs/setup/custom-scripts.md` (+ `.he.md`): where files go per platform and who owns them, starting the runner (Docker profile / `systemctl enable --now netmon-script-runner.socket` / Windows service), the Nagios and JSON contracts with two vendor-neutral examples (owner item 54), secrets by env / stdin, limits, what is not allowed, the honest promise and the egress statement; **script-author notes from S8-D1**: `$0` is `/proc/self/fd/N` (use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` to find sibling files), the interpreter binary and sibling files are not hashed, memory is a heap limit (`RLIMIT_DATA`) with the container / service limit as the hard total, threads count as tasks, `@` ranges and hand-set thresholds. Reviews; renumber `0039`. |
+| S8-AR | Setup guide `docs/setup/custom-scripts.md` (+ `.he.md`): where files go per platform and who owns them, starting the runner (Docker profile / `systemctl enable --now netmon-script-runner.socket` / Windows service), the Nagios and JSON contracts with two vendor-neutral examples (owner item 54), secrets by env / stdin, limits, what is not allowed, the honest promise and the egress statement; **script-author notes from S8-D1**: `$0` is `/proc/self/fd/N` (use `NETMON_SCRIPT_PATH` / `NETMON_SCRIPT_DIR` to find sibling files), the interpreter binary and sibling files are not hashed, memory is a heap limit (`RLIMIT_DATA`) with the container / service limit as the hard total, threads count as tasks, `@` ranges and hand-set thresholds; **the `#!` wrapper route** (`#!/bin/sh` + `exec /usr/bin/<program> "$@"`) for programs that check their own executable name and refuse to run from the sealed copy (run note `sealed_exec_suspect`). Reviews; renumber `0039`. |
 
 ## Order, parallel start, collisions
 

@@ -7811,13 +7811,26 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     because for a `#!` script the interpreter opens `/proc/self/fd/<n>` after `exec` — then `fcntl(fd, F_ADD_SEALS
     (1033, not in Python's `fcntl`), F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL)`, hash **the memfd**,
     compare with `run.sha256`, and `execve("/proc/self/fd/<memfd>")` with the memfd inherited (`pass_fds`). No window:
-    what runs is exactly what was hashed. Blocked only by `vm.memfd_noexec = 2`; `hello` reads
+    what runs is exactly what was hashed. **The memfd is named exactly the script's basename** (e.g. `check_disk`),
+    truncated to the 249-byte memfd name limit (at a UTF-8 character boundary): a program that checks its own
+    executable name (`/proc/self/exe` → `/memfd:<name> (deleted)`) then still sees its own name — Ubuntu 26.04's Rust
+    coreutils (an Ubuntu patch) refuse to run otherwise, as CI showed with the name `netmon-script`; whether the
+    basename is accepted is confirmed by CI. Blocked only by `vm.memfd_noexec = 2`; `hello` reads
     `/proc/sys/vm/memfd_noexec` and does one sealed exec of a two-line `#!/bin/sh` test script → `sealed_copy_available`.
   - **`open_fd` (fallback):** hash the opened descriptor and `execve("/proc/self/fd/<n>")` with it inherited (not
     close-on-exec). An **in-place write to the same inode** after the hash still gets in. Used only when
     `sealed_copy_available` is false **and** the protection `custom_scripts_require_sealed_copy` is OFF; with it ON
     (default) the runner verdict is `not_isolated: sealed_copy_unavailable`. The runner card always shows the active
-    mode.
+    mode. Turning `custom_scripts_require_sealed_copy` OFF is audited (`custom_scripts.settings`, old / new value) and
+    the runner card shows a **visible warning** for as long as it is OFF ("sealed copy not required: a change to a
+    script after its hash can get into a run").
+  - **`sealed_exec_suspect` (a hint, never a status change):** an ELF program run from the sealed copy that exits
+    non-zero within `custom_scripts_sealed_suspect_ms` with no stdout gets the run note "this program may refuse to run
+    from a sealed copy; see the guide". The status follows the contract as usual; there is **never** a silent fallback
+    to the open-fd mode. The remedy (setup guide, S8-AR) is the `#!` wrapper route: a small approved script
+    `#!/bin/sh` + `exec /usr/bin/<program> "$@"` in the scripts directory — the wrapper is sealed and hashed, the
+    program runs from its own path (like an interpreter, not hashed). Test: a fixture ELF that checks its executable
+    name and exits 1 at once → the note, status per contract, no fallback; with the setting 0 → no note.
   - **`argv[0]`:** the runner execs `/proc/self/fd/<n>` (sealed copy or inherited fd) with **`argv[0]` = the script's
     file name** (the last path component, e.g. `check_disk`), so multi-call binaries that dispatch on `argv[0]` work.
     `NETMON_SCRIPT_PATH` carries the real path.
@@ -8193,11 +8206,12 @@ code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-
 | `custom_scripts_max_files` | 1 000 (1–100 000) | Limits | files listed from the scripts directory |
 | `custom_scripts_max_depth` | 4 (1–16) | Limits | **owner item 53**: subfolder levels listed |
 | `custom_scripts_max_file_mb` | 64 (1–4 096) | Limits | largest file hashed (hashing cost per scan and run) |
+| `custom_scripts_sealed_suspect_ms` | 100 (0–10 000; 0 = off) | Limits | a hint for programs that check their own executable name and refuse to run from the sealed copy |
 | `custom_scripts_json_max_depth` | 64 (1–1 000) | Limits | deeply nested output is rejected before parsing, so the result never depends on the interpreter's recursion limit |
 | `custom_scripts_content_view_max_bytes` | 262 144 (1 024–4 194 304) | Limits | largest content shown in the approve dialog when owner item 51 is ON |
 | `custom_scripts_failure_status` | `unknown` (`unknown` \| `down`) | Limits | **owner item 48**: status of a timeout / crash / unknown exit / unparseable output; per-sensor override |
 | `custom_scripts_check_host_egress` | **true** | Protections | a run whose `{host}` placeholder the egress filter blocks does not start; this does **not** limit what a script connects to (UI and guide text say so; never labelled "egress protection for scripts") |
-| `custom_scripts_require_sealed_copy` | **true** | Protections | a script runs only from a sealed in-memory copy, so a write to the file after the hash cannot get in; OFF allows the open-file fallback (an in-place write after the hash can get in) where the kernel forbids executable memfds (`vm.memfd_noexec = 2`); the runner card shows the mode |
+| `custom_scripts_require_sealed_copy` | **true** | Protections | a script runs only from a sealed in-memory copy, so a write to the file after the hash cannot get in; OFF allows the open-file fallback (an in-place write after the hash can get in) where the kernel forbids executable memfds (`vm.memfd_noexec = 2`); the runner card shows the mode, and a warning while OFF; turning it OFF is audited |
 | `custom_scripts_require_admin_owned` | **true** | Protections | a file (and its folders) not owned by root / Administrators, or writable by others, is not runnable |
 | `custom_scripts_follow_symlinks` | **false** | Protections | **owner item 53**: links in the scripts directory are not followed; ON hashes and checks the target |
 | `custom_scripts_show_content` | **false** | Protections | **owner item 51**: a script's content is not shown in the approve dialog (it may hold a hard-coded password); ON shows it to system admins, never stored |
