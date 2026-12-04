@@ -250,6 +250,7 @@ def _tls(host: str, ca_pem: str | None, verify: bool, pin: str | None) -> Any:
                 self.error = f"certificate verify failed: {exc.verify_message or exc}"
                 with contextlib.suppress(Exception):  # the DC's certificate, for the pin offer
                     probe = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    probe.minimum_version = ssl.TLSVersion.TLSv1_2
                     probe.check_hostname = False
                     probe.verify_mode = ssl.CERT_NONE
                     import socket
