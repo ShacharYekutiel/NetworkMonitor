@@ -179,6 +179,58 @@ async def test_manual_promote(rt: Runtime, virt: httpx.AsyncClient) -> None:
     assert any(a["action"] == "infra_object.promote" for a in audit)
 
 
+async def test_promote_schedules_the_first_probe_at_once(
+    rt: Runtime, virt: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[infra-S6] DEFECT_CONFIRM_BIND, the promote path: a schema-2 template bound by the
+    promotion (`bind_defaults`) gets its instance sets and, after the commit, the collector's
+    first run for exactly the new bindings (`probe_and_run_soon`: the version probe at once,
+    then the first collection) — not the daily probe."""
+    import types
+
+    from netmon.templates import registry
+
+    admin = virt
+    lab = await _vc(rt, admin, "VC-first-run")
+    gid = await default_group_id(admin)
+    t0 = datetime.now(UTC) - timedelta(minutes=5)
+    await feed(rt, lab["vc"], InventoryDelta(full=True, added=[HOST, vm("vm-1", "ex01",
+               ip="10.5.0.21")], counts={}), t0)  # fmt: skip
+    o = await _objects(rt, lab["binding"])
+    calls: list[list[int]] = []
+
+    async def reload() -> None:
+        return None
+
+    fake = types.SimpleNamespace(probe_and_run_soon=calls.append, reload=reload)
+    monkeypatch.setattr(rt, "infra_collector", fake, raising=False)
+    tid = "exchange_server"  # a schema-2 template with a version probe and instance sets
+    t = registry.current().service_by_id[tid]
+    assert t.get("version_probe") and t.get("instance_sets")
+    body = {"object_ids": [o["vm-1"]["id"]], "group_id": gid, "templates": [tid],
+            "add_ping": False}  # fmt: skip
+    r = await admin.post("/api/infra/objects/promote", json=body)
+    assert r.status_code == 201, r.text
+    (c,) = r.json()["created"]
+    assert c["templates"] == [{"id": tid, "ok": True, "message": None}]
+    async with rt.sessionmaker() as s:
+        b = (
+            await s.execute(
+                text(
+                    "SELECT b.id, b.detected_at, (SELECT count(*) FROM infra_instance_sets t "
+                    "WHERE t.binding_id = b.id) AS n FROM template_bindings b "
+                    "WHERE b.device_id = :d AND b.template_id = :t"
+                ),
+                {"d": c["device_id"], "t": tid},
+            )
+        ).one()
+    assert int(b.n) == len(t["instance_sets"]) and b.detected_at is None
+    assert calls == [[int(b.id)]]
+    # a dry run binds nothing and schedules nothing
+    r = await admin.post("/api/infra/objects/promote", json={**body, "dry_run": True})
+    assert r.status_code == 200 and calls == [[int(b.id)]], r.text
+
+
 async def test_rules_preview_enable_cap(rt: Runtime, virt: httpx.AsyncClient) -> None:
     admin = virt
     lab = await _vc(rt, admin, "VC2")

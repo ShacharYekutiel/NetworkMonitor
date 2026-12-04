@@ -157,6 +157,7 @@ async def promote(
     skipped: list[dict[str, Any]] = []
     ping_ids: list[int] = []
     schema1: list[tuple[int, int, str]] = []  # (created index, device id, template id)
+    new_bindings: list[int] = []  # [infra-S6] their first probe and collection after the commit
     bid = None
     vc_id = None
     async with rt.sessionmaker() as session:
@@ -288,8 +289,14 @@ async def promote(
                 },
             )
             await session.commit()
+            from netmon.infra.bindings import service as svc
+
+            new_bindings = svc.take_new_bindings(session)
     if not req.dry_run:
         await _after(rt, created, linked, ping_ids, schema1, lang)
+        from netmon.infra.bindings import service as svc
+
+        svc.first_run(rt, new_bindings)  # as the members / nodes confirms (DEFECT_CONFIRM_BIND)
     return {
         "created": created,
         "linked": linked,
