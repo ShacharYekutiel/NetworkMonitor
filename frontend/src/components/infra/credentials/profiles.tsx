@@ -41,6 +41,16 @@ import {
   winrmFormToInput,
   type WinrmForm,
 } from './winrmForm';
+import type { DbCredentials, DbCredentialsInput } from '../../../api/infraSql';
+import { DbFields, useDbProtections } from './DbFields';
+import { DbTestDialog } from './DbTestDialog';
+import {
+  dbFormErrors,
+  dbFormFrom,
+  dbFormToInput,
+  dbStoredSecretsUnused,
+  type DbForm,
+} from './dbForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -120,11 +130,34 @@ export type WinrmProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   credentials: WinrmCredentials;
 };
 
+/** [infra-S5] Admin-only list of the `db` profiles. */
+export function useDbProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'db' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<DbProfile>>('/connection-profiles', { kind: 'db', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+
+export type DbProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'db';
+  credentials: DbCredentials;
+};
+
 /** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
 export function isInfraProfileKind(
   kind: string,
-): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' {
-  return kind === 'http_api' || kind === 'vsphere' || kind === 'storage_api' || kind === 'winrm';
+): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' {
+  return (
+    kind === 'http_api' ||
+    kind === 'vsphere' ||
+    kind === 'storage_api' ||
+    kind === 'winrm' ||
+    kind === 'db'
+  );
 }
 export function isInfraProfile(p: { kind: string } | null | undefined): boolean {
   return !!p && isInfraProfileKind(p.kind);
@@ -133,18 +166,20 @@ export function isInfraProfile(p: { kind: string } | null | undefined): boolean 
 /**
  * The kinds a new profile can have: `http_api` only while an infra area is ON, [infra-S1] `vsphere`
  * only while `infra_virtualization` is ON, [infra-S2] `storage_api` only while `infra_storage` is ON,
- * [infra-S3] `winrm` only while `infra_servers` is ON.
+ * [infra-S3] `winrm` only while `infra_servers` is ON, [infra-S5] `db` only while `infra_applications` is ON.
  */
 export function useProfileKinds(): ProfileKind[] {
   const on = useInfraAreasOn();
   const vs = useInfraFeature('infra_virtualization').on;
   const sto = useInfraFeature('infra_storage').on;
   const srv = useInfraFeature('infra_servers').on;
+  const app = useInfraFeature('infra_applications').on;
   const out: ProfileKind[] = [...CREDENTIAL_KINDS];
   if (on) out.push('http_api');
   if (vs) out.push('vsphere');
   if (sto) out.push('storage_api');
   if (srv) out.push('winrm');
+  if (app) out.push('db');
   return out;
 }
 
@@ -369,6 +404,65 @@ export function useWinrmProfileForm(
   };
 }
 
+/** [infra-S5] The `db` part of the profile form (same shape as `useWinrmProfileForm`). */
+export function useDbProfileForm(
+  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  open: boolean,
+) {
+  const stored = profile?.kind === 'db' ? (profile.credentials as DbCredentials) : null;
+  const [form, setForm] = useState<DbForm>(dbFormFrom(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  // a test said the KDC must be entered (SSO Kerberos is on)
+  const [kdcRequired, setKdcRequired] = useState(false);
+  const protections = useDbProtections(open);
+  useEffect(() => {
+    if (!open) return;
+    setForm(dbFormFrom(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = dbFormErrors(form, stored, protections);
+  const input = (): DbCredentialsInput => dbFormToInput(form);
+  const fields: ReactNode = (
+    <DbFields
+      value={form}
+      onChange={(f) => {
+        setForm(f);
+        setTouched(true);
+      }}
+      existing={stored}
+      protections={protections}
+      kdcRequired={kdcRequired}
+    />
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <DbTestDialog
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? input() : undefined}
+        storedSecretsUnused={!!stored && touched && dbStoredSecretsUnused(form, stored)}
+        verifyTls={form.verify_tls}
+        onPin={(sha) => {
+          setForm((f) => ({ ...f, pinned_sha256: sha }));
+          setTouched(true);
+        }}
+        onReason={(r) => r === 'kdc_required_with_sso' && setKdcRequired(true)}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
 /**
  * The profile form part of a node-table kind: `http_api`, [infra-S1] `vsphere`, [infra-S2]
  * `storage_api` or [infra-S3] `winrm` (every hook runs, the kind picks one), with the legend of its
@@ -384,8 +478,17 @@ export function useInfraProfileForm(
   const vs = useVsphereProfileForm(profile, open);
   const sto = useStorageProfileForm(profile, open);
   const win = useWinrmProfileForm(profile, open && kind === 'winrm');
+  const db = useDbProfileForm(profile, open && kind === 'db');
   const part =
-    kind === 'vsphere' ? vs : kind === 'storage_api' ? sto : kind === 'winrm' ? win : http;
+    kind === 'vsphere'
+      ? vs
+      : kind === 'storage_api'
+        ? sto
+        : kind === 'winrm'
+          ? win
+          : kind === 'db'
+            ? db
+            : http;
   return {
     ...part,
     input: part.input as () => unknown,
@@ -396,7 +499,9 @@ export function useInfraProfileForm(
           ? 's2.cred.title'
           : kind === 'winrm'
             ? 's3.cred.title'
-            : 'f0.cred.title',
+            : kind === 'db'
+              ? 's5.cred.title'
+              : 'f0.cred.title',
     ),
   };
 }
@@ -415,6 +520,8 @@ export function InfraProfileTestDialog({
     <StorageTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : profile.kind === 'winrm' ? (
     <WinrmTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : profile.kind === 'db' ? (
+    <DbTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : (
     <HttpApiTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   );

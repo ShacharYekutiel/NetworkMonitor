@@ -5488,7 +5488,8 @@
       "http_api": "API ב-HTTPS",
       "vsphere": "vSphere",
       "storage_api": "API אחסון",
-      "winrm": "WinRM"
+      "winrm": "WinRM",
+      "db": "SQL Server"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

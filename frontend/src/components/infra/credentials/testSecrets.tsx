@@ -57,6 +57,8 @@ const SECRETS_BY_AUTH: Record<string, readonly TestSecretField[]> = {
   ntlm: ['password'],
   certificate: ['client_key_pem'],
   service_identity: [],
+  // [infra-S5] db: a SQL Server login (kerberos / ntlm as above; a db credential has no keytab)
+  sql: ['password'],
 };
 /** The write-only flag of each secret in the stored form. */
 const STORED_FLAG: Record<TestSecretField, string> = {

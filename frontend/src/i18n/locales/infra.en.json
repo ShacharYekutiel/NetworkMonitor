@@ -902,7 +902,8 @@
         "parse": "Reading the answer",
         "about": "Version",
         "privileges": "Privileges",
-        "identify": "WS-Management identify"
+        "identify": "WS-Management identify",
+        "login": "Sign-in"
       },
       "fingerprint": "Server certificate fingerprint (SHA-256)",
       "pin": "Pin this certificate",
@@ -2158,6 +2159,120 @@
     },
     "events": {
       "node": "Node"
+    }
+  },
+  "s5": {
+    "cred": {
+      "title": "SQL Server credentials",
+      "kindName": "SQL Server",
+      "intro": "Used to read SQL Server instances with read-only catalog queries. Use a login with only the read grants of the setup guide (VIEW SERVER STATE and the like): a login that can change the server is reported, and collection there waits until an administrator accepts it.",
+      "auth": "Sign-in method",
+      "siNone": "not available on this installation",
+      "serviceIdentity": "Signs in with the NetworkMonitor service's own Windows identity. Only on a NetworkMonitor installed on Windows; nothing else to enter.",
+      "username": "Login name",
+      "loginHint": "A SQL Server login (SQL authentication).",
+      "spnHint": "Empty = the device's DNS name. The SPN used is MSSQLSvc/<host>:<port>.",
+      "instance": "Instance name",
+      "instanceHint": "Empty = the default instance. A named instance is reached on its port, or through the SQL Server Browser.",
+      "portHint": "Empty = {{port}}.",
+      "browser": "Find the port through the SQL Server Browser (UDP 1434)",
+      "browserHint": "Only used for a named instance without a port.",
+      "browserIgnored": "A port is set, so the SQL Server Browser is not asked: the port wins.",
+      "encrypt": "Encryption",
+      "encryptMandatory": "Mandatory (TLS)",
+      "encryptStrict": "Strict (TDS 8)",
+      "encryptHint": "Connections are always encrypted; there is no unencrypted mode. Strict (TDS 8) is not supported by NetworkMonitor yet.",
+      "err": {
+        "username": "Enter a login name (up to 256 characters).",
+        "password": "Enter the password.",
+        "kdc": "At most 4 host names, one per line, without spaces.",
+        "port": "A port from 1 to 65535.",
+        "instance": "An instance name: up to 128 characters, without spaces or slashes.",
+        "ntlmNotAllowed": "NTLM is not allowed: turn on “Allow NTLM” first, or use a SQL login or Kerberos.",
+        "serviceIdentityUnavailable": "Service identity is not available on this NetworkMonitor server: choose another sign-in method.",
+        "pinRequired": "With the certificate check off, a pinned certificate is required.",
+        "pinFormat": "A SHA-256 fingerprint: 64 hexadecimal characters.",
+        "caFormat": "Paste a PEM certificate."
+      }
+    },
+    "auth": {
+      "sql": "SQL Server login",
+      "kerberos": "Kerberos (Windows account)",
+      "ntlm": "NTLM (Windows account)",
+      "service_identity": "Service identity (Windows install)"
+    },
+    "authHint": {
+      "sql": "A login created in SQL Server; mixed-mode authentication must be on.",
+      "kerberos": "A domain account; the server is reached by its DNS name.",
+      "ntlm": "Weaker than Kerberos; only while the protection allows it.",
+      "service_identity": "No stored secret."
+    },
+    "test": {
+      "title": "Test SQL Server connection: {{name}}",
+      "titleUnsaved": "Test SQL Server connection",
+      "hint": "Signs in once, reads the version and the login's rights with read-only catalog queries, then signs out. Nothing is stored or changed.",
+      "hostHint": "A DNS name (Kerberos needs one) or an address.",
+      "portHint": "Empty = the credential's port (1433).",
+      "instanceHint": "Empty = the credential's instance.",
+      "selfSigned": "The server certificate is not trusted. For a self-signed certificate, compare the fingerprint with the server's, turn off “Check the server certificate” in the form, then pin it."
+    },
+    "reason": {
+      "encryption_required": "The server does not offer encryption. NetworkMonitor connects only encrypted: turn on encryption (a certificate) on the server.",
+      "strict_not_supported": "Strict encryption (TDS 8) is not supported by NetworkMonitor yet. Use mandatory encryption.",
+      "routing_refused": "The server sent the connection to another server (read-only routing). NetworkMonitor does not follow a redirect: connect to the replica itself.",
+      "tls": "The secure connection failed: the server certificate was not accepted.",
+      "login_failed": "Sign-in failed: wrong login name or password, the login is disabled, or SQL logins are off on the server.",
+      "kdc_required_with_sso": "Kerberos sign-in for the NetworkMonitor web login is on, so domain controllers are not looked up in DNS: enter the KDC (a domain controller) in this credential.",
+      "ntlm_disabled": "NTLM is not allowed here (protection “Allow NTLM”).",
+      "browser_no_answer": "The SQL Server Browser did not answer (UDP 1434). Enter the instance's port instead.",
+      "instance_not_found": "The SQL Server Browser does not know this instance name. Check the name.",
+      "refused": "The server refused the connection on this port.",
+      "unreachable": "The server did not answer on this address and port.",
+      "timeout": "The server did not answer in time.",
+      "not_installed": "The SQL Server client is not installed with this NetworkMonitor server."
+    },
+    "os": {
+      "Windows": "Windows",
+      "Linux": "Linux"
+    },
+    "about": {
+      "instance": "instance",
+      "express": "Express (no SQL Server Agent)"
+    },
+    "priv": {
+      "warnOnly": "The login can change the server. NetworkMonitor never does; the warning stays until the login has only read grants.",
+      "unknownHint": "The login's rights could not be read. Collection continues; check the login's server roles and grants."
+    },
+    "bind": {
+      "title": "SQL Server instance",
+      "express": "Express edition: there is no SQL Server Agent, so no jobs are read.",
+      "azure": "Azure SQL is not one of the supported versions: read on a best-effort basis.",
+      "noLogin": "The instance could not be read with this credential. The binding can still be created; it collects once the sign-in works.",
+      "accept": {
+        "title": "This login can change the server",
+        "body": "NetworkMonitor only reads (catalog queries), but a login that can change the server is a risk if its password leaks. Give it only the read grants of the setup guide, or accept the risk for exactly the rights listed. Without your acceptance the binding is created and collects nothing on this instance until an administrator accepts the risk.",
+        "check": "I accept the risk: collect with this login anyway",
+        "blockedNote": "Not accepted: the binding is created blocked.",
+        "warnNote": "Not accepted: the binding collects (the protection is off) and the instance keeps a warning mark.",
+        "changed": "The login's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
+      }
+    },
+    "topo": {
+      "title": "Topology",
+      "standalone": "Standalone, default instance.",
+      "named": "Standalone, named instance {{instance}}.",
+      "fci": "Failover cluster instance: the owner node comes from the cluster binding of the Windows cluster.",
+      "ag_replica": "Replica of an Always On availability group:",
+      "fci_ag": "Failover cluster instance and replica of an Always On availability group (the owner node comes from the cluster binding):",
+      "unknown": "Not read yet.",
+      "listener": "listener",
+      "noDevice": "no device yet"
+    },
+    "set": {
+      "databases": "Databases",
+      "jobs": "SQL Server Agent jobs",
+      "ag_replicas": "Availability group replicas",
+      "ag_databases": "Availability group databases"
     }
   }
 }

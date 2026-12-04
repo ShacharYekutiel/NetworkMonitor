@@ -7,6 +7,7 @@ import type { VspherePreview, VsphereBindBody } from './infraVsphere';
 import type { StorageBindBody, StoragePreview } from './infraStorage';
 import type { WinrmBindBody, WinrmPreview } from './infraServers';
 import type { ClusterBindBody, ClusterPreview } from './infraClusters';
+import type { SqlBindBody, SqlPreview } from './infraSql';
 
 export const INFRA_KINDS = ['server', 'hypervisor', 'vm', 'storage', 'bmc', 'service'] as const;
 export type InfraKind = (typeof INFRA_KINDS)[number];
@@ -147,6 +148,8 @@ export type BindingPreview = {
   companions?: (BindingPreview & { template_id: string })[];
   /** [infra-S4] non-null for `windows_failover_cluster`; null for other schema-2 templates */
   cluster?: ClusterPreview | null;
+  /** [infra-S5] non-null for `mssql_instance`; null for other schema-2 templates */
+  sql?: SqlPreview | null;
 };
 
 export type UpgradePreview = {
@@ -429,7 +432,7 @@ export type UnbindChoice = 'keep' | 'pause' | 'delete';
 
 /** Profile kinds: the [profiles] kinds plus the node-table kinds `http_api` (shown while infra is ON)
  * and [infra-S1] `vsphere` (shown while `infra_virtualization` is ON). */
-export type ProfileKind = CredentialKind | 'http_api' | 'vsphere' | 'storage_api' | 'winrm';
+export type ProfileKind = CredentialKind | 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db';
 export type HttpApiAuth = 'none' | 'basic' | 'bearer';
 /** The stored form as the API returns it: secrets are always null, `*_set` says one is stored. */
 export type HttpApiCredentials = {
@@ -585,6 +588,8 @@ export const infraApi = {
       companions?: { template_id: string; params: Record<string, unknown> }[];
       /** [infra-S4] required for `windows_failover_cluster` */
       cluster?: ClusterBindBody;
+      /** [infra-S5] `mssql_instance` (omitted / {} = no acceptance) */
+      sql?: SqlBindBody;
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (

@@ -5382,7 +5382,8 @@
       "http_api": "HTTPS API",
       "vsphere": "vSphere",
       "storage_api": "Storage API",
-      "winrm": "WinRM"
+      "winrm": "WinRM",
+      "db": "SQL Server"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

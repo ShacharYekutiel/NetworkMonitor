@@ -153,6 +153,8 @@ export type InfraKindsAnswer = {
     winrm_service_identity?: WinrmServiceIdentity;
     /** 45f1a82: Kerberos sign-in usable on this server (saving is still allowed) */
     winrm_kerberos?: WinrmKerberosCapability;
+    /** [infra-S5] (lead ruling): `db` sign-in with the service's own identity; absent = not available */
+    db_service_identity?: { available: boolean; reason: string | null };
   };
 };
 export const qkInfraKinds = ['infra', 'kinds'] as const;

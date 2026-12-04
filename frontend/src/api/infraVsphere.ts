@@ -110,12 +110,13 @@ export type ObjectQuery = {
 
 export type PrivilegeReport = {
   state: 'not_checked' | 'read_only' | 'excess' | 'unknown';
-  /** [infra-S2] adds `ontap_role`, [infra-S3] `check_access` */
+  /** [infra-S2] adds `ontap_role`, [infra-S3] `check_access`, [infra-S5] `sql_permissions` */
   method:
     | 'has_privilege_on_entities'
     | 'fetch_user_privileges'
     | 'ontap_role'
     | 'check_access'
+    | 'sql_permissions'
     | 'none'
     | null;
   excess: { privilege: string; entities: string[]; more: number }[];
@@ -167,7 +168,8 @@ export type VsphereSource = {
   last_update_at: string | null;
   /** the (device, "vsphere") state, [infra-F0] shape; [infra-S1] adds the state `blocked`;
    *  null until the first collection (e.g. right after bind) */
-  collection: (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;
+  collection:
+    (Omit<CollectionState, 'state'> & { state: CollectionState['state'] | 'blocked' }) | null;
 };
 
 export type PromoteRequest = {

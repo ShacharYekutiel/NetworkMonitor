@@ -52,15 +52,21 @@ export function PrivilegeReportView({
   report: PrivilegeReport;
   /** show the "Account privileges" heading */
   title?: boolean;
-  /** [infra-S2] [infra-S3] whose account: the vendor-specific hints follow it */
-  source?: 'vsphere' | 'storage' | 'winrm';
+  /** [infra-S2] [infra-S3] [infra-S5] whose account: the vendor-specific hints follow it */
+  source?: 'vsphere' | 'storage' | 'winrm' | 'db';
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const msg = serverText('', report.message_l10n, i18n.language);
   const hint = (k: 'warnOnly' | 'unknownHint') =>
     ti(
-      source === 'storage' ? `s2.priv.${k}` : source === 'winrm' ? `s3.priv.${k}` : `s1.priv.${k}`,
+      source === 'storage'
+        ? `s2.priv.${k}`
+        : source === 'winrm'
+          ? `s3.priv.${k}`
+          : source === 'db'
+            ? `s5.priv.${k}`
+            : `s1.priv.${k}`,
     );
   const notes = privilegeNotesOf(report);
   return (
