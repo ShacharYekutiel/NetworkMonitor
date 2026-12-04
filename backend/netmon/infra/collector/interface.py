@@ -362,6 +362,9 @@ class ExecCtx:
     ldap_page_size: int = 500  # infra_ldap_page_size
     ldap_timeout_s: float = 30.0  # infra_ldap_timeout_s
     probe_timeout_s: float = 10.0  # infra_probe_timeout_s
+    psrp_operation_timeout_s: float = 60.0  # infra_psrp_operation_timeout_s
+    psrp_max_objects: int = 5000  # infra_psrp_max_objects (clamped to query_max_rows)
+    exchange_psrp_https_only: bool = True  # infra_exchange_psrp_https_only (protection)
 
 
 class SourceSession(Protocol):

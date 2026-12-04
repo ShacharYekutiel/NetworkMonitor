@@ -620,9 +620,9 @@ def test_registry_entries() -> None:
     s = kinds.REGISTRY["synthetic"]
     assert s.harness_only and s.safety_class == "R1"
     # [infra-S1] vsphere, [infra-S2] storage_api (rest_get), [infra-S3] winrm (six kinds)
-    # [infra-S5] db (sql_query), [infra-S6] ldap (ldap_read)
+    # [infra-S5] db (sql_query), [infra-S6] ldap (ldap_read), psrp (mgmt_cmdlet)
     assert set(kinds.SOURCES) == {
-        "http", "synthetic", "vsphere", "storage_api", "winrm", "db", "ldap",
+        "http", "synthetic", "vsphere", "storage_api", "winrm", "db", "ldap", "psrp",
     }  # fmt: skip
     for spec in kinds.REGISTRY.values():
         assert spec.safety_class in ("R1", "R2", "X")

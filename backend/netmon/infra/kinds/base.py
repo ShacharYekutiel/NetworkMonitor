@@ -77,6 +77,9 @@ class KindSpec:
     installed: Callable[[], bool] | None = None
     # [infra-S1] `QueryKindInfo.fields` of `GET /api/infra/kinds`: {name, type, required, help}
     field_info: tuple[Mapping[str, Any], ...] = ()
+    # [infra-S6] the refusal text for every user / community file (None: the generic rules);
+    # `mgmt_cmdlet`: "mgmt_cmdlet queries are allowed only in shipped templates"
+    user_refusal: str | None = None
 
     def is_installed(self) -> bool:
         return True if self.installed is None else bool(self.installed())

@@ -20,6 +20,7 @@ from netmon.infra.kinds import (
     event_log,
     http_get,
     ldap_read,
+    mgmt_cmdlet,
     perf_counter,
     probe,
     process,
@@ -179,6 +180,23 @@ REGISTRY["probe"] = KindSpec(
     field_info=probe.FIELD_INFO,
 )
 
+# [infra-S6] architecture § IT.11.6: R2, reference only, never in user files (source psrp)
+REGISTRY["mgmt_cmdlet"] = KindSpec(
+    kind="mgmt_cmdlet",
+    source="psrp",
+    safety_class="R2",
+    user_authorable="reference_only",
+    field_schema=mgmt_cmdlet.validate_fields,
+    deny_checks=(),
+    executor=mgmt_cmdlet.execute,
+    session_factory=mgmt_cmdlet.session_factory,
+    describe=mgmt_cmdlet.describe,
+    grant_text=mgmt_cmdlet.grant_text,
+    installed=mgmt_cmdlet.installed,
+    field_info=mgmt_cmdlet.FIELD_INFO,
+    user_refusal=mgmt_cmdlet.USER_REFUSAL,
+)
+
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
 
 
@@ -214,6 +232,8 @@ def kind_refusal(
         return None
     if file_source not in FILE_SOURCES:
         raise ValueError(f"unknown file source: {file_source}")
+    if spec.user_refusal is not None:  # [infra-S6] mgmt_cmdlet: shipped templates only
+        return spec.user_refusal
     # user directory, imported and community files
     if spec.user_authorable == "yes":
         return None

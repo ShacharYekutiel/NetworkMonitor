@@ -76,10 +76,20 @@ def sql_checker() -> Checker:
     return reader  # type: ignore[no-any-return]
 
 
+def psrp_checker() -> Checker:
+    """[infra-S6] S6-08 the Exchange cmdlet account's excess check (`Get-Command` in the RBAC
+    session, IT.11.7): `netmon.infra.psrp.privileges.check(session) -> report`."""
+    from netmon.infra.psrp import privileges as psrp_privileges
+
+    return psrp_privileges.check
+
+
 def checker_for(source: str) -> Checker:
     """The collector-side reader of a source with a privilege state (not vSphere: S1's own)."""
     if source == "db":  # [infra-S5]
         return sql_checker()
+    if source == "psrp":  # [infra-S6]
+        return psrp_checker()
     return winrm_checker() if source == "winrm" else storage_checker()
 
 

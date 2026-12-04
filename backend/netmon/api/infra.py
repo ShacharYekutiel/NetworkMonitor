@@ -379,6 +379,9 @@ async def infra_kinds(user: Viewer, rt: RT) -> dict[str, Any]:
     for spec in kinds.REGISTRY.values():
         if spec.harness_only and not synthetic.harness_enabled():
             continue
+        # [infra-S6] api.md § [infra-S6]: listed only while infra_mgmt_cmdlets is ON
+        if spec.kind == "mgmt_cmdlet" and not rt.features.enabled("infra_mgmt_cmdlets"):
+            continue
         items.append(
             {
                 "kind": spec.kind,

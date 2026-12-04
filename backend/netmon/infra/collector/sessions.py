@@ -353,6 +353,9 @@ class SessionPool:
                     ),
                 )
             keep = True
+            bind_job = getattr(sess, "bind_job", None)
+            if bind_job is not None:  # [infra-S6] psrp: the job's member servers and size
+                bind_job(job)
             try:
                 if psrc is not None and "privileges" in (job.previous_facts or {}):
                     # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the
