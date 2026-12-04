@@ -144,6 +144,7 @@ def _peer_der(address: str, port: int, host: str, timeout: float, ldaps: bool) -
     if not ldaps:
         return None
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:

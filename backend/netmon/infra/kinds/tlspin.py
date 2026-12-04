@@ -32,6 +32,7 @@ def tls_context(secret: Mapping[str, Any] | None) -> ssl.SSLContext:
     s = dict(secret or {})
     if s.get("verify_tls", True) is False and s.get("pinned_sha256"):
         ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
@@ -40,6 +41,7 @@ def tls_context(secret: Mapping[str, Any] | None) -> ssl.SSLContext:
     # with an own CA: a plain OpenSSL context (system store + certifi + the CA). Not the shared
     # truststore context: loading a CA into it leaks into every later context of the process
     ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2  # explicit floor (CodeQL; Python's default too)
     try:
         import certifi
 
