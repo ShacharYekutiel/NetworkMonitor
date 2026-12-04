@@ -28,6 +28,10 @@ from tests.ingest_helpers import send_udp, wait_for
 from tests.ssh_sim import CISCO_CONFIG, COMWARE_CONFIG, Sim
 from tests.test_2b3_ingest import features
 
+# a wrong SSH password long enough never to appear by chance (e.g. inside a random
+# host-key fingerprint): the "not echoed" checks look for it
+WRONG_PW = f"wrong-pw-{secrets.token_hex(8)}"
+
 pytestmark = _requires_db
 
 
@@ -93,12 +97,12 @@ async def test_feature_off_and_ssh_api(rt: Runtime, admin: httpx.AsyncClient, si
     async with rt.sessionmaker() as session:
         assert (await session.execute(text("SELECT count(*) FROM ssh_host_keys"))).scalar() == 0
     r = await admin.post(
-        f"/api/devices/{d['id']}/ssh/test", json={"ssh_credentials": {"password": "bad"}}
+        f"/api/devices/{d['id']}/ssh/test", json={"ssh_credentials": {"password": WRONG_PW}}
     )
     assert r.status_code == 502
     err = r.json()["error"]
     assert err["code"] == "ssh_error" and err["details"][0]["error"] == "auth_failed"
-    assert err["details"][0]["step"] == "auth" and "bad" not in r.text
+    assert err["details"][0]["step"] == "auth" and WRONG_PW not in r.text
     # unknown driver override -> 422; group inheritance
     r = await admin.patch(f"/api/devices/{d['id']}", json={"config_backup_driver": "nope"})
     assert r.status_code == 422
@@ -270,7 +274,7 @@ async def test_host_key_change_and_failures(
     # is 1, see test_backup_run_report), removed by a success
     r = await admin.put("/api/settings", json={"config_backup_fail_threshold": 2})
     assert r.status_code == 200
-    await admin.patch(f"/api/devices/{did}", json={"ssh_credentials": {"password": "bad"}})
+    await admin.patch(f"/api/devices/{did}", json={"ssh_credentials": {"password": WRONG_PW}})
     await rt.configbackup.attempt(did, "manual")
     assert (await sensor(admin, did))["status"] == "up"
     await rt.configbackup.attempt(did, "manual")
@@ -298,7 +302,7 @@ async def test_host_key_change_and_failures(
     }
     assert {"config.host_key_accept", "config.host_key_reset", "device.update"} <= actions
     rows = (await admin.get("/api/audit", params={"action": "device.update"})).json()["items"]
-    assert "bad" not in str(rows) and "pw" not in str([r["changes"] for r in rows])
+    assert WRONG_PW not in str(rows) and "pw" not in str([r["changes"] for r in rows])
 
 
 async def test_cisco_enable_and_exec_driver(rt: Runtime, admin: httpx.AsyncClient) -> None:
