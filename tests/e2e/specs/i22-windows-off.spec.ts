@@ -48,6 +48,11 @@ const WINDOWS_TEMPLATES = /Windows server|Service on Windows|שרת Windows|שי
 let admin: Api;
 let was: Record<string, boolean> = {};
 let fx: Fixture | null = null;
+// vendor events already stored before this spec (other specs share the database, e.g. i21's NetApp EMS events: history
+// is kept while an area is OFF) — i22 proves that none is added while infra_servers is OFF
+let vendorBefore: number[] = [];
+const vendorIds = async (): Promise<number[]> =>
+  (await admin.get('/api/events?kind=infra_vendor_event&page_size=200')).items.map((e: any) => e.id);
 let state: AccountState | null = null;
 
 test.beforeAll(async () => {
@@ -57,6 +62,7 @@ test.beforeAll(async () => {
   was = Object.fromEntries(INFRA_FEATURES.filter((n) => n in f).map((n) => [n, !!f[n]]));
   await setFeatures(admin, Object.fromEntries(Object.keys(was).map((n) => [n, false])));
   fx = await fixtureInventory(admin, 'qa-i22');
+  vendorBefore = await vendorIds();
 });
 
 test.afterAll(async ({ browser }) => {
@@ -149,7 +155,7 @@ for (const othersOn of [false, true]) {
         expect(ev.status(), qs).toBe(200);
         expect((await ev.json()).items.map((e: any) => e.id), qs).toEqual(plain.items.map((e: any) => e.id));
       }
-      expect((await admin.get('/api/events?kind=infra_vendor_event')).items).toEqual([]);
+      expect(await vendorIds(), 'no vendor event added while infra_servers is OFF').toEqual(vendorBefore);
       // the Windows templates are neither listed nor bindable
       const tl = await admin.get('/api/device-templates').catch(() => null);
       if (tl) expect(JSON.stringify(tl.items ?? tl)).not.toMatch(/"windows_server"|"windows_app_generic"/);
