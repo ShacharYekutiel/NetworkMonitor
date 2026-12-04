@@ -131,7 +131,18 @@ def main() -> int:
     ap.add_argument("--node-versions", default="", help="comma list, one OS version per node (rolling upgrade)")
     ap.add_argument("--base-address", default="127.0.0.140", help="the cluster's address; node i is base + 1 + i")
     ap.add_argument("--state-dir", type=Path, default=None)
+    ap.add_argument("--full-ace", action="store_true", help="the descriptor grants qa-cl-full (cluster_full) full access")
+    ap.add_argument("--capture", type=Path, default=None,
+                    help="serve a `netmon infra-capture` file of a cluster binding (one node per captured node)")  # fmt: skip
     a = ap.parse_args()
+    capture = None
+    if a.capture is not None:
+        capture = json.loads(a.capture.read_text(encoding="utf-8"))
+        try:
+            initial = model.from_capture(capture)
+        except (ValueError, KeyError) as exc:
+            ap.error(f"--capture: {exc}")
+        a.nodes = len(capture["nodes"])
     if not a.password_stdin:
         ap.error("--password-stdin is required (generate a password per run and pipe it in)")
     password = sys.stdin.readline().rstrip("\r\n")
@@ -141,20 +152,27 @@ def main() -> int:
     if len(versions) != a.nodes or any(v not in model.VERSIONS for v in versions):
         ap.error(f"--node-versions: {a.nodes} values from {sorted(model.VERSIONS)}")
     base_ip = ipaddress.IPv4Address(a.base_address)
-    names = model.node_names(a.nodes)
+    names = [n["name"] for n in capture["nodes"]] if capture is not None else model.node_names(a.nodes)
+    if not all(model.NODE_NAME_RE.match(n) for n in names):  # each is a directory name of this run
+        ap.error(f"node names must match {model.NODE_NAME_RE.pattern}")
     hosts = [str(base_ip + 1 + i) for i in range(a.nodes)]
     cluster_addr = str(base_ip)
 
     created = a.state_dir is None
-    state_dir = Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-winrm-cluster-"))
+    try:  # inside the temporary directory, plain names only (model.state_path)
+        state_file = model.state_path(Path(a.state_dir or tempfile.mkdtemp(prefix="netmon-winrm-cluster-"))
+                                      / model.STATE_NAME)
+    except ValueError as exc:
+        ap.error(f"--state-dir: {exc}")
+    state_dir = state_file.parent
     state_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
-    fqdns = [f"{n.lower()}.{model.DNS_SUFFIX}" for n in names] + [f"{model.CLUSTER.lower()}.{model.DNS_SUFFIX}"]
+    suffix = model.DNS_SUFFIX if capture is None else "example.invalid"
+    fqdns = [f"{n.lower()}.{suffix}" for n in names] + [f"{model.CLUSTER.lower()}.{model.DNS_SUFFIX}"]
     certs = base.make_certs(state_dir / "certs", [cluster_addr, *hosts, *fqdns])
     certs_file = state_dir / "certs.json"
     certs_file.write_text(json.dumps(certs))
-    state_file = state_dir / "cluster.json"
-    model.save(state_file, model.build(a.version, a.nodes))
+    model.save(state_file, initial if capture is not None else model.build(a.version, a.nodes, full_ace=a.full_ace))
     https_port, http_port = free_ports([cluster_addr, *hosts])
     viol = Violations()
     viol.listen(cluster_addr, https_port, "cluster address (https port)")
@@ -167,12 +185,14 @@ def main() -> int:
         ndir.mkdir(exist_ok=True)
         err = open(ndir / "node.err", "wb")  # noqa: SIM115 - closed at exit
         errs.append(err)
-        p = subprocess.Popen(
-            [sys.executable, str(NODE), "--password-stdin", "--state", str(state_file), "--node", name,
-             "--host", host, "--https-port", str(https_port), "--http-port", str(http_port),
-             "--certs", str(certs_file), "--version", a.version, "--os-version", ver, "--state-dir", str(ndir)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True,
-        )  # fmt: skip
+        cmd = [sys.executable, str(NODE), "--password-stdin", "--state", str(state_file), "--node", name,
+               "--host", host, "--https-port", str(https_port), "--http-port", str(http_port),
+               "--certs", str(certs_file), "--version", a.version, "--os-version", ver, "--state-dir", str(ndir)]  # fmt: skip
+        if capture is not None:
+            part = ndir / "capture.json"
+            part.write_text(json.dumps(next(n for n in capture["nodes"] if n["name"] == name)), encoding="utf-8")
+            cmd += ["--capture-node", str(part)]
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
         assert p.stdin is not None
         p.stdin.write(password + "\n")
         p.stdin.close()
@@ -271,17 +291,17 @@ def main() -> int:
     for i, (name, host) in enumerate(zip(names, hosts, strict=True)):
         r = ready[i]
         nodes.append({
-            "name": name, "fqdn": f"{name.lower()}.{model.DNS_SUFFIX}", "host": host,
+            "name": name, "fqdn": f"{name.lower()}.{suffix}", "host": host,
             "https_url": f"https://{host}:{https_port}/wsman", "http_url": f"http://{host}:{http_port}/wsman",
             "https_port": https_port, "http_port": http_port, "os_version": r["os_version"],
             "control_url": f"https://127.0.0.1:{r['control_port']}/__sim/", "pid": r["pid"],
             "state_dir": str(state_dir / name),
         })  # fmt: skip
     info = {
-        "cluster": model.CLUSTER, "fqdn": f"{model.CLUSTER}.{model.DNS_SUFFIX}", "address": cluster_addr,
-        "version": a.version, "https_port": https_port, "http_port": http_port, "server_name": base.SERVER_NAME,
+        "cluster": model.load(state_file)["cluster"], "fqdn": f"{model.CLUSTER}.{model.DNS_SUFFIX}",
+        "address": cluster_addr, "version": "capture" if capture is not None else a.version, "https_port": https_port, "http_port": http_port, "server_name": base.SERVER_NAME,
         "ca_file": certs["ca_file"], "cert_sha256": certs["cert_sha256"], "client_certs": certs["clients"],
-        "profiles": base.PROFILES, "domain": base.DOMAIN, "login": "per_run", "synthetic": True,
+        "profiles": base.PROFILES, "domain": base.DOMAIN, "login": "per_run", "synthetic": capture is None,
         "nodes": nodes, "control_url": f"http://127.0.0.1:{control.server_address[1]}/",
         "state_file": str(state_file), "state_dir": str(state_dir), "pid": os.getpid(),
         "start_s": round(time.monotonic() - t0, 3),

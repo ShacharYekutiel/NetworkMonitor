@@ -37,6 +37,19 @@ GUIDs, IPs, MACs, serials, e-mails as above, volume labels / mount paths / renam
 placeholders; event messages, descriptions and registry strings → their length class unless
 `--keep-free-text`. Software names (services, processes, event sources, adapter models) are
 kept, with any of the names above replaced inside them.
+
+[infra-S4] S4-Q4 — **failover-cluster bindings** (a template with `members`, bound on the
+cluster's service device): captured **through the member nodes**, never the cluster's own host
+(IT.9.1). The nodes come in collection order (`node_order`, then the other `member_of` devices);
+a node that may not serve (blocked / unaccepted excess rights, runtime rule 3), whose credential
+is paused or that does not answer is skipped and named. The ordinary queries run on the first
+node that answers, the `each_node` queries on every node; each node's answers are kept apart
+(`nodes[]`, the S3 fixture format) and sanitised by ONE `ClusterSanitizer`, so a name has the
+same placeholder on every node: cluster and node names → `HOST-n`, roles → `role-n`, resources →
+`resource-n`, networks → `network-n` (built-in names kept), CSV paths, labels and the witness
+share → placeholders. The cluster's security descriptor: which property answers and its ACEs
+(type, mask, SID with domain SIDs replaced) for IT.9.9-4; its bytes are dropped (the property is
+kept, null). Served by `tests/sim/winrm/cluster/cluster_sim.py --capture FILE`.
 """
 
 from __future__ import annotations
@@ -1204,6 +1217,382 @@ async def capture_winrm(
     )  # fmt: skip
 
 
+# ------------------------------------------------------------------ [infra-S4] S4-Q4 clusters
+# A failover-cluster binding (template with `members`, bound on the cluster's service device) is
+# captured **through its member nodes** (IT.9.1; never the cluster's own host): the ordinary
+# queries on the first node that answers (the collection node), the `each_node` queries on every
+# node; per node its own answers (`nodes[]`, each in the S3 fixture format), sanitised with ONE
+# sanitiser so a name has the same placeholder on every node. Served by
+# `tests/sim/winrm/cluster/cluster_sim.py --capture FILE`.
+CLUSTER_SOURCE = "winrm_cluster"
+SD_PROPERTIES = ("Security_Descriptor", "SecurityDescriptor")  # cluster_access.SD_PROPERTIES
+# names that identify nothing: the cluster's built-in groups / resources / networks / disks
+CLUSTER_BUILTIN_RE = re.compile(
+    r"^(?:Cluster Group|Available Storage|Cluster Name|Cluster IP Address(?: \d+)?|"
+    r"Cluster Disk \d+|Cluster Network \d+|File Share Witness|Cloud Witness|Disk Witness|"
+    r"Virtual Machine Cluster WMI|Storage Qos Resource|Task Scheduler|Health)$",
+    re.I,
+)
+CLUSTER_PLACEHOLDER_RE = re.compile(r"^(?:role|resource|network|share)-\d+$")
+CSV_PATH_RE = re.compile(r"^([A-Za-z]):\\ClusterStorage\\(.+?)\\?$", re.I)
+UNC_RE = re.compile(r"^\\\\([^\\]+)\\(.+)$")
+IFACE_RE = re.compile(r"^(?P<node>.+?) - (?P<adapter>.+)$")
+# kept as they are (names / addresses / GUIDs replaced inside): names, owners, enumerations
+MSCLUSTER_SAFE = {"Name", "Fqdn", "QuorumType", "OwnerNode", "OwnerGroup", "Node", "Network",
+                  "Type", "Caption", "FileSystem", "Id", "VolumeGuid"}  # fmt: skip
+
+
+@dataclass
+class ClusterSanitizer(WinrmSanitizer):
+    """The S3 sanitiser plus the cluster's own names: the cluster and its nodes → `HOST-n`
+    (with the computers), roles → `role-n`, resources → `resource-n`, networks → `network-n`
+    (built-in names kept), CSV paths → `C:\\ClusterStorage\\mount-n`, volume labels → `label-n`,
+    the witness share → `\\\\<host>\\share-n`; the security descriptor's bytes → null."""
+
+    roles: dict[str, str] = field(default_factory=dict)
+    resources: dict[str, str] = field(default_factory=dict)
+    networks: dict[str, str] = field(default_factory=dict)
+
+    def _obj(self, table: dict[str, str], v: Any, prefix: str) -> None:
+        if not isinstance(v, str) or not v.strip():
+            return
+        v = v.strip()
+        if (
+            CLUSTER_BUILTIN_RE.match(v)
+            or CLUSTER_PLACEHOLDER_RE.match(v)
+            or PLAIN_VALUE_RE.match(v)
+        ):
+            return
+        if v.lower() not in table and v.lower() not in self.hosts:
+            table[v.lower()] = f"{prefix}-{self.base._next(prefix)}"
+
+    def collect_cluster(self, mscluster: Mapping[str, Any]) -> None:
+        def rows(cls: str) -> list[dict[str, Any]]:
+            return list((mscluster.get(cls) or {}).get("instances") or [])
+
+        for r in rows("MSCluster_Cluster"):
+            self._add(self.hosts, r.get("Name"), lambda n: f"HOST-{n}", "computer")
+            self._add(self.hosts, r.get("Fqdn"), lambda n: f"HOST-{n}", "computer")
+        for r in rows("MSCluster_Node"):
+            self._add(self.hosts, r.get("Name"), lambda n: f"HOST-{n}", "computer")
+        owners = (
+            ("MSCluster_ResourceGroup", "OwnerNode"),
+            ("MSCluster_Resource", "OwnerNode"),
+            ("MSCluster_NetworkInterface", "Node"),
+        )
+        for cls, key in owners:
+            for r in rows(cls):
+                self._add(self.hosts, r.get(key), lambda n: f"HOST-{n}", "computer")
+        for r in rows("MSCluster_ResourceGroup"):
+            self._obj(self.roles, r.get("Name"), "role")
+        for r in rows("MSCluster_Resource"):
+            self._obj(self.roles, r.get("OwnerGroup"), "role")
+        for cls in ("MSCluster_Resource", "MSCluster_ClusterSharedVolume"):
+            for r in rows(cls):
+                self._obj(self.resources, r.get("Name"), "resource")
+        for r in rows("MSCluster_Network"):
+            self._obj(self.networks, r.get("Name"), "network")
+        for r in rows("MSCluster_NetworkInterface"):
+            self._obj(self.networks, r.get("Network"), "network")
+
+    def compile(self) -> None:
+        table = {**self.resources, **self.roles, **self.networks, **self.users, **self.domains,
+                 **self.hosts}  # fmt: skip
+        names = sorted(table, key=len, reverse=True)
+        self._table = table
+        self._re = (
+            re.compile(
+                "|".join(rf"(?<![A-Za-z0-9_-]){re.escape(n)}(?![A-Za-z0-9_-])" for n in names), re.I
+            )
+            if names
+            else None
+        )
+
+    def value(self, cls: str, k: str, v: Any) -> Any:
+        if not cls.startswith("MSCluster_"):
+            return super().value(cls, k, v)
+        if k in SD_PROPERTIES:
+            return None  # the security descriptor's bytes are never kept
+        if isinstance(v, list):
+            return [self.value(cls, k, x) for x in v]
+        if not isinstance(v, str) or not v or PLAIN_VALUE_RE.match(v):
+            return v
+        if k == "VolumeLabel":
+            return v if re.match(r"^label-\d+$", v) else self._label(v, "label")
+        if k == "Path" and (m := CSV_PATH_RE.match(v)):
+            if re.match(r"^(?:Volume\d+|mount-\d+)$", m[2], re.I):
+                return v
+            return f"{m[1]}:\\ClusterStorage\\{self._label(m[2], 'mount')}"
+        if k == "QuorumPath":
+            return self._unc(v)
+        if k == "Adapter":
+            return self._adapter(v)
+        if k == "Name" and cls == "MSCluster_NetworkInterface" and (m := IFACE_RE.match(v)):
+            return f"{self.text(m['node'])} - {self._adapter(m['adapter'])}"
+        if k in MSCLUSTER_SAFE:
+            return self.text(v)
+        return super().value(cls, k, v)
+
+    def _adapter(self, v: str) -> str:
+        if DEFAULT_NIC_RE.match(v) or re.match(r"^nic-\d+$", v):
+            return v
+        return self._label(v, "nic")
+
+    def _unc(self, v: str) -> str:
+        m = UNC_RE.match(v)
+        if not m:  # a disk witness path, a cloud account, …: names replaced, else free text
+            return self.text(v) if self.keep_text or DRIVE_RE.match(v) else _redacted(v)
+        host = m[1]
+        if host.lower() in self._table:
+            host = self._table[host.lower()]
+        elif not host.endswith(".invalid") and not re.match(r"^HOST-\d+$", host):
+            host = self.base._host(host) if "." in host else self._host_short(host)
+        share = m[2] if CLUSTER_PLACEHOLDER_RE.match(m[2]) else self._label(m[2], "share")
+        return f"\\\\{host}\\{share}"
+
+    def _host_short(self, v: str) -> str:
+        if v.lower() not in self.hosts:
+            self.hosts[v.lower()] = f"HOST-{self.base._next('computer')}"
+        return self.hosts[v.lower()]
+
+    def sid(self, v: str) -> str:
+        return SID_RE.sub(self._sid, v)
+
+    def originals(self) -> list[str]:
+        return [*super().originals(), *self.roles, *self.resources, *self.networks]
+
+
+async def read_descriptor(client: Any, limits: Any) -> dict[str, Any]:
+    """Which property answers the cluster's security descriptor on this node and its ACEs
+    (type, mask, SID): the open question IT.9.9-4. The bytes themselves are never kept."""
+    from netmon.infra.winrm import cluster_access as ca
+    from netmon.infra.winrm import wql, wsman
+
+    for prop in SD_PROPERTIES:
+        try:
+            rows, _ = await client.enumerate(
+                ca.NAMESPACE, wql.select("MSCluster_Cluster", ["Name", prop]), limits
+            )
+        except wsman.WsmanError as exc:
+            if exc.status == "error" and exc.wmi_code == 0x80041017:
+                continue
+            return {"property": prop, "readable": False, "status": exc.status, "aces": []}
+        raw = rows[0].get(prop) if rows else None
+        if raw is None:
+            return {"property": prop, "readable": False, "status": "empty", "aces": []}
+        try:
+            aces = ca.parse(raw if isinstance(raw, list) else [raw])
+        except ca.SdError:
+            return {"property": prop, "readable": False, "status": "unparsable", "aces": []}
+        return {"property": prop, "readable": True, "status": "ok",
+                "aces": [{"type": "allow" if a.type == ca.ACCESS_ALLOWED else "deny",
+                          "mask": f"0x{a.mask:08X}", "sid": a.sid} for a in aces]}  # fmt: skip
+    return {"property": None, "readable": False, "status": "no_property", "aces": []}
+
+
+async def _node_names(session: Any, ctx: Any) -> list[str] | None:
+    """The node's own computer name(s) as `server_names`, or None when the node does not answer
+    at all (connect / TLS / authentication / timeout); a WMI-level refusal is an answer."""
+    from netmon.infra.winrm import session as ws
+    from netmon.infra.winrm import wql, wsman
+
+    try:
+        client = await session.ensure(ctx)
+        rows, _t = await client.enumerate(
+            "root/cimv2", wql.select("Win32_OperatingSystem", ["CSName"]), ws.limits(ctx, 30)
+        )
+    except wsman.WsmanError as exc:
+        return [] if exc.status in ("denied", "not_present") or exc.wmi_code else None
+    except Exception:  # noqa: BLE001 - a session that cannot be built: no answer
+        return None
+    return [str(r["CSName"]) for r in rows if r.get("CSName")]
+
+
+async def _node_queries(session: Any, queries: list[Any], ctx: Any) -> list[dict[str, Any]]:
+    from netmon.infra import kinds
+
+    prep = getattr(session, "prepare_job", None)
+    if prep is not None:
+        await prep(queries, ctx)
+    out = []
+    for q in queries:
+        res = await kinds.get(q.kind).execute(session, q, ctx)  # type: ignore[union-attr]
+        out.append({"id": q.query_id, "kind": q.kind, "status": res.status,
+                    "rows": len(res.rows) if res.status == "ok" else 0})  # fmt: skip
+    return out
+
+
+async def capture_cluster(
+    nodes: list[tuple[str, Any]],
+    queries: list[Any],
+    each_node: Iterable[str],
+    ctx: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool = False,
+    hosts: Iterable[str] = (),
+    accounts: Iterable[str] = (),
+    skipped: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """The capture of a cluster binding from its member nodes' open `WinrmSession`s
+    (`(node device name, session)`, in collection order). The ordinary queries run on the first
+    node whose answers can be read (the collection node; a node that does not answer at all is
+    passed over), the `each_node` queries on every node; the security descriptor's property and
+    ACEs are read on the collection node (bytes dropped). `hosts`: the cluster device's and every
+    node device's name and host; `accounts`: the credentials' user names. Sessions are not
+    closed here."""
+    from netmon.infra.winrm import session as ws
+
+    each = set(each_node)
+    ordinary = [q for q in queries if q.query_id not in each]
+    per_node = [q for q in queries if q.query_id in each]
+    names = list(hosts)
+    recs: list[tuple[str, Recorder, list[dict[str, Any]], str]] = []
+    collection: str | None = None
+    descriptor: dict[str, Any] | None = None
+    failed: dict[str, str] = dict(skipped or {})
+    for name, sess in nodes:
+        own = await _node_names(sess, ctx)
+        if own is None:
+            failed[name] = "the node did not answer"
+            continue
+        names += own
+        rec = Recorder()
+        orig = sess.ensure
+        record_winrm(sess, rec)
+        run = list(per_node)
+        role = "member"
+        if collection is None and ordinary:
+            run = [*ordinary, *per_node]
+            role = "collection"
+            collection = name
+            descriptor = await read_descriptor(await orig(ctx), ws.limits(ctx, 30))
+        recs.append((name, rec, await _node_queries(sess, run, ctx), role))
+    if not recs:
+        detail = "; ".join(f"{n}: {why}" for n, why in failed.items())
+        raise CaptureError(f"no member node answered ({detail})")
+    built = [(name, *winrm_fixtures(rec.calls), qs, role) for name, rec, qs, role in recs]
+    s = ClusterSanitizer(keep_text=keep_text)
+    for h in names:
+        if h and not _is_addr(h):
+            s._add(s.hosts, h, lambda n: f"HOST-{n}", "computer")
+    for a in accounts:
+        s._account(a)
+    for _n, classes, _r, _q, _role in built:
+        s.collect_cluster(classes.get("root/MSCluster", {}))
+    for _n, classes, _r, _q, _role in built:
+        s.collect(classes)
+    s.compile()
+    out_nodes = []
+    for name, classes, registry, qs, role in built:
+        clean = s.apply(classes)
+        reg = s.registry(registry)
+        if role == "collection" and descriptor is not None and descriptor["property"]:
+            c = clean.setdefault("root/MSCluster", {}).get("MSCluster_Cluster")
+            if c is not None:  # the property exists on this version; its bytes are dropped
+                if descriptor["property"] not in c["properties"]:
+                    c["properties"].append(descriptor["property"])
+                for r in c["instances"]:
+                    r[descriptor["property"]] = None
+        os_rows = clean.get("root/cimv2", {}).get("Win32_OperatingSystem", {}).get("instances")
+        about = {k: (os_rows or [{}])[0].get(k) for k in ("Caption", "Version", "ProductType")}
+        out_nodes.append({"name": s.text(name), "role": role, "about": about, "queries": qs,
+                          "classes": clean, "registry": reg})  # fmt: skip
+    if descriptor is not None:
+        aces = [{**a, "sid": s.sid(a["sid"])} for a in descriptor["aces"]]
+        descriptor = {**descriptor, "bytes": "dropped", "aces": aces}
+    coll = next((n for n in out_nodes if n["role"] == "collection"), out_nodes[0])
+    text_note = (
+        "FREE TEXT KEPT (--keep-free-text): review it before the file leaves the site"
+        if keep_text
+        else "free text (event messages, descriptions, registry strings) is replaced by its "
+        "length class"
+    )
+    return {
+        "_comment": (
+            f"NetworkMonitor infra-capture of a {template.get('id')} binding (WinRM, failover "
+            f"cluster, {len(out_nodes)} node(s)), collection node Windows "
+            f"{coll['about'].get('Version') or 'unknown'}, captured {today}. Cluster, node, "
+            "role, resource, network, computer, domain and account names, SIDs, GUIDs, "
+            "addresses and paths are replaced by placeholders, the same on every node; the "
+            f"security descriptor's bytes are dropped; {text_note}; no request, header, "
+            "credential or host. Serve it with tests/sim/winrm/cluster/cluster_sim.py --capture "
+            "FILE."
+        ),
+        "format": FORMAT,
+        "source": CLUSTER_SOURCE,
+        "free_text": "kept" if keep_text else "redacted",
+        "release": coll["about"].get("Version"),
+        "captured_at": today,
+        "template": {"id": template.get("id"), "version": template.get("version")},
+        "each_node": sorted(each),
+        "security_descriptor": descriptor,
+        "skipped": {s.text(n): s.text(why) for n, why in failed.items()},
+        "nodes": out_nodes,
+    }
+
+
+async def cluster_members(session: Any, binding_id: int, cluster_device_id: int) -> list[Any]:
+    """The binding's member node devices in collection order (as the collector plans them:
+    `node_order`, then the other `member_of` / `winrm` devices; enabled only; never the
+    cluster device) with why each one may not serve (`blocked`, or unaccepted excess rights
+    while the protection is ON; runtime rule 3). Read-only."""
+    from sqlalchemy import select, text
+
+    from netmon.infra.collector.cluster import collection_order
+    from netmon.models import Device
+    from netmon.services import settings as settings_svc
+
+    rows = (
+        await session.execute(
+            text(
+                "SELECT cs.node_order, r.from_device_id AS node FROM template_bindings b "
+                "LEFT JOIN infra_cluster_sources cs ON cs.binding_id = b.id "
+                "LEFT JOIN infra_relations r ON r.binding_id = b.id AND r.kind = 'member_of' "
+                "AND r.source = 'winrm' AND r.to_device_id = b.device_id WHERE b.id = :id"
+            ),
+            {"id": binding_id},
+        )
+    ).all()
+    order: list[int] = []
+    members: set[int] = set()
+    for r in rows:
+        raw = json.loads(r.node_order) if isinstance(r.node_order, str) else r.node_order
+        order = [int(x) for x in raw or [] if isinstance(x, int)]
+        members.update(order)
+        if r.node is not None:
+            members.add(int(r.node))
+    members.discard(cluster_device_id)
+    if not members:
+        return []
+    devs = {
+        d.id: d
+        for d in (await session.execute(select(Device).where(Device.id.in_(sorted(members)))))
+        .scalars()
+        .all()
+        if d.enabled
+    }
+    protect = bool(await settings_svc.get(session, "infra_winrm_block_excess_privileges"))
+    why: dict[int, str] = {}
+    for r in await session.execute(
+        text(
+            "SELECT d.id, cs.state, cs.error, h.privilege_state, "
+            "h.risk_accepted_digest IS NOT DISTINCT FROM h.privileges_digest AS accepted "
+            "FROM devices d LEFT JOIN infra_collection_state cs ON cs.device_id = d.id "
+            "AND cs.source = 'winrm' LEFT JOIN infra_winrm_hosts h ON h.device_id = d.id "
+            "WHERE d.id = ANY(:ids)"
+        ),
+        {"ids": sorted(devs)},
+    ):
+        if r.state == "blocked":
+            why[r.id] = r.error or "blocked: the account has excess rights"
+        elif protect and r.privilege_state == "excess" and not r.accepted:
+            why[r.id] = "blocked: the account has excess rights"
+    ids = collection_order(order, devs, {d: devs[d].name for d in devs})
+    return [(devs[d], why.get(d)) for d in ids]
+
+
 # ------------------------------------------------------------------ the binding (database)
 async def capture_binding(
     sessionmaker: Any,
@@ -1253,10 +1642,19 @@ async def capture_binding(
                 winrm_ntlm_allowed="infra_ntlm_allowed",
             )
         ctx = ExecCtx(**{k: await svc.setting(session, key) for k, key in lim.items()})
-        handles, blocked = await cr.runner_credentials(session, dev, resolve.sources(snap))
-        device = DeviceRef(id=dev.id, name=dev.name, host=dev.host, infra_kind=dev.infra_kind)
         choice = dict(b.variant_choice or {})
         release = b.detected_version
+        device = DeviceRef(id=dev.id, name=dev.name, host=dev.host, infra_kind=dev.infra_kind)
+        members = None
+        if source == "winrm" and snap.get("members"):  # [infra-S4] through the member nodes
+            members = []
+            for nd, why_not in await cluster_members(session, binding_id, dev.id):
+                h, bl = await cr.runner_credentials(session, nd, resolve.sources(snap))
+                ref = DeviceRef(id=nd.id, name=nd.name, host=nd.host, infra_kind=nd.infra_kind)
+                members.append((ref, h, bl, why_not))
+            handles, blocked = {}, {}
+        else:
+            handles, blocked = await cr.runner_credentials(session, dev, resolve.sources(snap))
     wanted = set(WINRM_KINDS) if source == "winrm" else {"rest_get"}
     queries = []
     for q in snap.get("queries") or []:
@@ -1285,6 +1683,13 @@ async def capture_binding(
     rt = _Rt()
     rt.sessionmaker = sessionmaker  # type: ignore[attr-defined]
     make = runner_factory or recording_runner(pv.Runner)
+    if members is not None:
+        each = {q["id"] for q in snap.get("queries") or [] if q.get("each_node")}
+        return await _capture_cluster_binding(
+            members, queries, each, ctx, make, cr.opener(rt), device,
+            template=snap.get("template") or {},
+            today=today or datetime.now(UTC).strftime("%Y-%m-%d"), keep_text=keep_text,
+        )  # fmt: skip
     runner = make(device, ctx, credentials=handles, open_credential=cr.opener(rt), blocked=blocked)
     if source == "winrm":
         from netmon.infra import kinds
@@ -1323,6 +1728,65 @@ async def capture_binding(
     )
 
 
+async def _capture_cluster_binding(
+    members: list[Any],
+    queries: list[Any],
+    each: set[str],
+    ctx: Any,
+    make: Callable[..., Any],
+    opener: Any,
+    cluster: Any,
+    *,
+    template: Mapping[str, Any],
+    today: str,
+    keep_text: bool,
+) -> dict[str, Any]:
+    """[infra-S4] one runner per member node (its own credential; a node that may not serve,
+    or whose credential is paused, is skipped and named); never a session on the cluster's own
+    device."""
+    from netmon.infra import kinds
+
+    if not members:
+        raise CaptureError("the cluster has no member node device (link or create its nodes)")
+    runners: list[Any] = []
+    nodes: list[tuple[str, Any]] = []
+    skipped: dict[str, str] = {}
+    hosts: list[str] = [cluster.name, cluster.host]
+    users: list[str] = []
+    try:
+        for ref, handles, blocked, why_not in members:
+            hosts += [ref.name, ref.host]
+            if why_not:
+                skipped[ref.name] = why_not
+                continue
+            runner = make(ref, ctx, credentials=handles, open_credential=opener, blocked=blocked)
+            runners.append(runner)
+            if "winrm" in runner.blocked:
+                skipped[ref.name] = f"the WinRM credential is paused: {runner.blocked['winrm']}"
+                continue
+            try:
+                sess = await runner._session("winrm", kinds.get(queries[0].kind))  # noqa: SLF001
+            except Exception as exc:  # noqa: BLE001 - the node is named, the capture goes on
+                skipped[ref.name] = f"{type(exc).__name__}: {exc}"
+                continue
+            user = str(getattr(sess, "_secret", {}).get("username") or "")  # never the password
+            if user:
+                users.append(user)
+            nodes.append((ref.name, sess))
+        try:
+            return await capture_cluster(
+                nodes, queries, each, ctx, template=template, today=today, keep_text=keep_text,
+                hosts=hosts, accounts=users, skipped=skipped,
+            )  # fmt: skip
+        except CaptureError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the CLI reports it
+            raise CaptureError(f"the WinRM capture failed: {type(exc).__name__}: {exc}") from None
+    finally:
+        for r in runners:
+            await r.close()
+
+
 # ------------------------------------------------------------------ CLI
 def add_parser(sub: Any) -> None:
     p = sub.add_parser(
@@ -1331,7 +1795,9 @@ def add_parser(sub: Any) -> None:
         "fixtures",
         description="Runs the binding's rest_get queries (NetApp) or WinRM queries (Windows) once "
         "through the normal collector path and writes the answers as one JSON file for "
-        "tests/sim/ontap/server.py --capture or tests/sim/winrm/server.py --capture, with names "
+        "tests/sim/ontap/server.py --capture or tests/sim/winrm/server.py --capture (a "
+        "failover cluster: through its member nodes, for tests/sim/winrm/cluster/cluster_sim.py "
+        "--capture), with names "
         "(computers, domains, accounts), SIDs, addresses, serial numbers and UUIDs / GUIDs "
         "replaced by placeholders and free text (event messages, descriptions) replaced by its "
         "length. Refused when the template's feature is off.",
@@ -1386,6 +1852,11 @@ async def _main(binding_id: int, out: Path, keep_text: bool = False) -> int:
     except FileExistsError:
         print(f"error: {out} exists (not overwritten)", file=sys.stderr)
         return 1
+    if doc.get("source") == CLUSTER_SOURCE:
+        n = sum(len(c["instances"]) for nd in doc["nodes"] for ns in nd["classes"].values()
+                for c in ns.values())  # fmt: skip
+        print(f"captured {len(doc['nodes'])} cluster nodes, {n} instances -> {out}")
+        return 0
     if doc.get("source") == "winrm":
         n = sum(len(c["instances"]) for ns in doc["classes"].values() for c in ns.values())
         nc = sum(len(ns) for ns in doc["classes"].values())

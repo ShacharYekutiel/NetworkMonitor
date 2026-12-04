@@ -26,10 +26,14 @@ names, SIDs use the made-up domain identifier `S-1-5-21-1111111111-2222222222-33
 
     PW=$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')
     printf '%s\n' "$PW" | backend/.venv/bin/python tests/sim/winrm/cluster/cluster_sim.py --password-stdin \
-        [--nodes 3] [--version 2022] [--node-versions 2019,2022,2022] [--base-address 127.0.0.140] [--state-dir DIR]
+        [--nodes 3] [--version 2022] [--node-versions 2019,2022,2022] [--base-address 127.0.0.140] [--full-ace] [--state-dir DIR] \
+        [--capture FILE]
 
 No password is stored anywhere: the caller generates one per run and pipes it in (as `../README.md`).
 
+- **State directory.** `--state-dir` (and node.py's `--state`) must lie inside the system temporary directory,
+  with plain directory names, and the state file is always `cluster.json` (`model.state_path`); anything else is
+  refused. Node names (also from a capture file) must match `^[A-Za-z0-9][A-Za-z0-9-]{0,62}$`.
 - **Addresses.** The cluster's own address is `--base-address` (`127.0.0.140`); node *i* (`QA-CL-N<i+1>`) listens
   on base + 1 + *i* (`127.0.0.141`, …).
 - **One credential for every node.** One HTTPS port and one HTTP port, free on every address. One test CA and one
@@ -73,8 +77,9 @@ Per-version differences. These are **synthetic choices for the tests, not facts 
 | 2012 R2 | `SecurityDescriptor` (the product's second guess) | absent (level 8 implied) | `MSCluster_ClusterSharedVolume` without `Caption` |
 | 2016 / 2019 / 2022 / 2025 | `Security_Descriptor` (the first guess) | 9 / 10 / 11 / 12 | — |
 
-On 2012 R2 the template's `cluster` query (one variant, `>=6.3`) is therefore an invalid query (`0x80041017`).
-The test asserts this as today's behaviour.
+The template's `cluster` query has a `>=6.3` variant without `ClusterFunctionalLevel` (becb950). The tests pick
+each query's variant with the product's `choose_variant` and assert that a version's queries fail only where the
+chosen variant asks for a property the fixture lacks.
 
 ## Profiles
 
@@ -85,16 +90,16 @@ accepts the run's password over Basic and NTLM, and has a client certificate `qa
 |---|---|---|
 | `cluster_read` | `qa-cl-read` | a read ACE (`0x1`) in the descriptor (`Grant-ClusterAccess -ReadOnly`, the expected setup) |
 | `cluster_none` | `qa-cl-none` | no cluster access: WMI `0x80041003` on `root/MSCluster` only (`root/cimv2` reads work) |
-| `cluster_full` | `qa-cl-full` | a full ACE (`0x3`) for the account itself → excess `cluster full access` |
+| `cluster_full` | `qa-cl-full` | a full ACE (`0x3`) for the account itself, **only with `--full-ace`** (fixture `full_ace=True`) or a `grant` → excess `cluster full access` |
 
 The default descriptor has these ACEs:
-- full for `BUILTIN\Administrators` and `SYSTEM`;
-- read for `qa-nonadmin`, `qa-local-admin` and `qa-cl-read`;
-- full for `qa-cl-full`.
+- full for `BUILTIN\Administrators`, `SYSTEM` and `NT SERVICE\ClusSvc` (a service SID with a made-up hash; real
+  clusters probably grant it, unverified). The product reads none of these as a group, so the default run has no
+  note;
+- read for `qa-nonadmin`, `qa-local-admin` and `qa-cl-read`.
 
-The product cannot tell a user SID from a group SID (no token), so with the default descriptor every account
-other than `qa-cl-full` gets the note `cluster_access_via_group_unknown`. Remove that ACE (`set_aces`) for a
-clean "read only" run.
+`--full-ace` adds qa-cl-full's full ACE. The product cannot tell that user SID from a group SID (no token), so
+every other account then gets the note `cluster_access_via_group_unknown`.
 
 `Win32_UserAccount` on every node lists the accounts with their SIDs (`<domain SID>-<RID>`), so the product reads
 the account SID with its exact `Domain` + `Name` filter.
@@ -107,7 +112,7 @@ pytest. The product never changes the monitored system; these are the simulator'
 | op | Arguments | Effect |
 |---|---|---|
 | `failover` | `group`, `to`? | the role and its resources move (default: the next up node); 1641 (information) on the new owner |
-| `node_down` | `node`, `move_roles`? | the instance **refuses connections**; `State` 1, interfaces failed, roles moved; 1135 (error) on every up node |
+| `node_down` | `node`, `move_roles`? | the instance **refuses connections** (and drops the open ones); `State` 1, interfaces failed, roles moved; 1135 (error) on every up node |
 | `node_up` | `node` | listening again; `State` 0 |
 | `pause` / `resume` | `node`, `drain`? | `State` 2, `NodeDrainStatus` 2 and roles moved off (drain); the node still answers |
 | `fail_resource` / `restore_resource` | `resource`, `group_state`? | resource `State` 4, its role failed (2); 1069 (error) on the owner node |
@@ -117,7 +122,7 @@ pytest. The product never changes the monitored system; these are the simulator'
 | `clussvc` | `node`, `svc_state` | that node's `ClusSvc` state (`Win32_Service`) |
 | `add_event` | `node`, `etype`, `code`, `message`, `t`? | a FailoverClustering record in that node's System log |
 | `set_aces` / `grant` | `aces` / `sid`, `mask`, `kind`?, `who`? | the cluster's security descriptor |
-| `set_sd` | `prop`?, `readable_by`? | rename / remove (`null`) the descriptor property; `readable_by: "full"` → accounts without a full ACE get `0x80041003` when they select it (IT.9.9-4) |
+| `set_sd` | `prop`?, `readable_by`? | rename / remove (`null`) the descriptor property; `readable_by: "full"` → accounts without a full ACE get `0x80041003` when they select it (IT.9.9-4); `"none"` → nobody may |
 | `set_instances` | `cls`, `match`, `values` | any other change of a `root/MSCluster` class |
 
 ## Control APIs
@@ -127,6 +132,18 @@ pytest. The product never changes the monitored system; these are the simulator'
 - **Each node** (`nodes[].control_url`, HTTPS on 127.0.0.1 with the cluster's CA): the S3 calls (`log`, `faults`,
   `instances`, `eventlog`, `registry`). This listener is separate from the node's WS-Man listeners, so it still
   answers while the node is down. The S3 `eventlog` call adds records to that node's own log only.
+
+## Serving a capture (S4-Q4)
+
+`--capture FILE` serves a `netmon infra-capture` file of a cluster binding (source `winrm_cluster`,
+`backend/netmon/infra/harness/capture.py`). It starts one node per captured node, under its placeholder name
+(`HOST-n`).
+- **Shared model.** `root/MSCluster` comes from the collection node's answers.
+- **Each node's `root/cimv2`.** Each node serves its own captured answers.
+- **Security descriptor.** It is rebuilt from the captured ACEs (the bytes were dropped). An unreadable descriptor
+  stays unreadable (`readable_by: none`).
+
+The profiles, scripted changes and control APIs work as with the fixtures.
 
 ## Not covered
 

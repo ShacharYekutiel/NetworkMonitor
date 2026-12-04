@@ -14,10 +14,10 @@ Fixtures:
   ``winrm_kdc``          (module) a KDC with the WinRM principal set; skips when krb5kdc / gssapi
                          are missing. ``.password`` is its svc-read password (generated per run).
   ``winrm_cluster_sim_factory``  [infra-S4] S4-Q0 ``start(n=3, version="2022", node_versions=None,
-                         base_address="127.0.0.140")`` → :class:`WinrmCluster`: N node instances
-                         sharing one failover-cluster model (tests/sim/winrm/cluster), a violation
-                         listener on the cluster's own address, scripted changes; stopped at
-                         teardown.
+                         base_address="127.0.0.140", full_ace=False, capture=None)`` →
+                         :class:`WinrmCluster`: N node instances sharing one failover-cluster
+                         model (tests/sim/winrm/cluster), a violation listener on the cluster's
+                         own address, scripted changes; stopped at teardown.
   ``winrm_cluster_sim``  one 3-node 2022 cluster.
 
 The accounts' password is generated per run here (``secrets.token_urlsafe``), piped to the
@@ -486,6 +486,8 @@ def start_winrm_cluster(
     version: str = "2022",
     node_versions: list[str] | None = None,
     base_address: str = "127.0.0.140",
+    full_ace: bool = False,
+    capture: Path | None = None,
 ) -> WinrmCluster:
     state_dir.mkdir(parents=True, exist_ok=True)
     password = secrets.token_urlsafe(18)  # per run; never written anywhere
@@ -495,6 +497,10 @@ def start_winrm_cluster(
     ]  # fmt: skip
     if node_versions:
         cmd += ["--node-versions", ",".join(node_versions)]
+    if full_ace:  # the descriptor grants qa-cl-full (profile cluster_full) full access
+        cmd.append("--full-ace")
+    if capture is not None:  # a `netmon infra-capture` file of a cluster binding (S4-Q4)
+        cmd += ["--capture", str(capture)]
     err = open(state_dir / "cluster.err", "wb")  # noqa: SIM115 - closed by WinrmCluster.stop
     t0 = time.monotonic()
     proc = subprocess.Popen(

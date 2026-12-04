@@ -66,15 +66,38 @@ async def _session(
     return s
 
 
-def _template_queries() -> dict[str, tuple[str, dict[str, Any]]]:
+OS_VERSIONS = {"2012r2": "6.3.9600", "2016": "10.0.14393", "2019": "10.0.17763",
+               "2022": "10.0.20348", "2025": "10.0.26100"}  # fmt: skip
+
+
+def _template_queries(version: str = "2022") -> dict[str, tuple[str, dict[str, Any]]]:
+    """Every query of the template with the variant the product picks for the fixture's OS
+    version (`bindings.version.choose_variant`)."""
+    from netmon.infra.bindings import version as bv
+
     doc = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    ver = tuple(int(x) for x in OS_VERSIONS[version].split("."))
     out = {}
     for q in doc["queries"]:
-        (v,) = q["variants"]
+        i = bv.choose_variant(q["variants"], ver, None, "supported")
+        assert i is not None, (q["id"], version)
+        v = q["variants"][i]
         out[q["id"]] = (
             v["kind"],
             {k: x for k, x in v.items() if k not in ("when", "verified", "kind")},
         )
+    return out
+
+
+def _missing(version: str) -> dict[str, set[str]]:
+    """{query id: the properties its chosen variant asks that the version's fixture lacks}."""
+    st = model.build(version, 3)
+    out = {}
+    for qid, (_kind, f) in _template_queries(version).items():
+        if f.get("namespace") == model.NAMESPACE:
+            gone = set(f["properties"]) - set(st["classes"][f["class"]]["properties"])
+            if gone:
+                out[qid] = gone
     return out
 
 
@@ -350,18 +373,17 @@ async def test_every_template_query_on_every_version(
     s = await _session(cl, cl.nodes[0])
     try:
         out = {}
-        for qid, (kind, fields) in _template_queries().items():
+        for qid, (kind, fields) in _template_queries(version).items():
             cursor = {"log": "System", "record": 0} if kind == "event_log" else None
             out[qid] = await _run(s, kind, fields, cursor)
     finally:
         await s.close()
     bad = {q: (r.status, r.message) for q, r in out.items() if r.status != "ok"}
-    if version == "2012r2":
-        # synthetic choice: 2012 R2 has no ClusterFunctionalLevel → the whole `cluster` query is an
-        # invalid query (the template has one variant >=6.3); reported to the lead, not hidden
-        assert set(bad) == {"cluster"} and bad["cluster"][0] == "error"
-    else:
-        assert bad == {}
+    # a variant asking a property the version lacks fails its whole query (an invalid query):
+    # exactly those, and only as `error` (synthetic 2012 R2: no ClusterFunctionalLevel)
+    assert set(bad) == set(_missing(version)), bad
+    assert all(st == "error" for st, _m in bad.values()), bad
+    if "cluster" not in bad:
         assert out["cluster"].rows[0]["Name"] == "QA-CL-01"
     assert len(out["nodes"].rows) == 2 and len(out["groups"].rows) == 5
     assert {r["Path"] for r in out["disks"].rows} >= {"C:\\ClusterStorage\\Volume1", "Q:"}
@@ -369,21 +391,25 @@ async def test_every_template_query_on_every_version(
     assert out["os"].rows[0]["Version"].startswith("10.0" if version != "2012r2" else "6.3")
 
 
+@pytest.mark.parametrize("version", ["2016", "2019", "2022", "2025"])
+def test_functional_level_is_read_from_2016(version: str) -> None:
+    """The product's variant choice reads ClusterFunctionalLevel from 2016 on (the variant
+    order defect of becb950, fixed by the lead)."""
+    _kind, fields = _template_queries(version)["cluster"]
+    assert "ClusterFunctionalLevel" in fields["properties"]
+
+
 def test_template_classes_and_properties_exist_in_every_fixture() -> None:
-    """Static: every root/MSCluster class / property the template reads is in every version's
-    fixture (except the 2012 R2 ClusterFunctionalLevel gap asserted above)."""
-    doc = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    """Static: every root/MSCluster class / property the template's chosen variant reads is in
+    every version's fixture; the only gap allowed is ClusterFunctionalLevel of the `cluster`
+    query on the synthetic 2012 R2 (gone once the template has a variant without it)."""
     for v in model.VERSIONS:
-        st = model.build(v, 3)
-        for q in doc["queries"]:
-            (var,) = q["variants"]
-            if var.get("namespace") != model.NAMESPACE:
-                continue
-            props = set(st["classes"][var["class"]]["properties"])
-            missing = set(var["properties"]) - props
-            assert missing == (
-                {"ClusterFunctionalLevel"} if (v, q["id"]) == ("2012r2", "cluster") else set()
-            ), (v, q["id"], missing)
+        missing = _missing(v)
+        allowed = {"cluster": {"ClusterFunctionalLevel"}} if v == "2012r2" else {}
+        assert all(missing.get(q) == allowed.get(q) for q in missing), (v, missing)
+        for _qid, (_k, f) in _template_queries(v).items():
+            if f.get("namespace") == model.NAMESPACE:
+                assert f["class"] in model.build(v, 3)["classes"], (v, f["class"])
 
 
 # ------------------------------------------------------------------ cluster access (IT.9.5, IT.9.9-4)
@@ -404,12 +430,14 @@ def _cluster_part(report: dict[str, Any]) -> tuple[list[str], list[str]]:
 
 async def test_profiles_through_the_privilege_check(winrm_cluster_sim: Any) -> None:
     cl = winrm_cluster_sim
+    # the default descriptor: Administrators, SYSTEM and NT SERVICE\ClusSvc full (a service SID:
+    # no note, becb950), read ACEs. The read-only account is clean
+    assert model.CLUSSVC_SID in {a["sid"] for a in cl.state()["sd"]["aces"]}
     read = await _privileges(cl, "cluster_read")
+    assert _cluster_part(read) == ([], []), read
+    cl.scenario("grant", sid=model.account_sid("qa-cl-full"), mask=model.FULL_MASK)
     full = await _privileges(cl, "cluster_full", node=1)
     none = await _privileges(cl, "cluster_none", node=2)
-    # the default descriptor holds qa-cl-full's full ACE: the product cannot tell that SID from a
-    # group's, so every other account gets the note (IT.9.5); without it, read is clean
-    assert _cluster_part(read) == ([], [ca.NOTE_VIA_GROUP]), read
     assert _cluster_part(full)[0] == [ca.EXCESS], full
     assert _cluster_part(none) == ([], [ca.NOTE_UNKNOWN]), none
     # the account's SID was read with an exact Domain + Name filter on the node
@@ -429,10 +457,12 @@ def _without_full(cl: Any) -> list[dict[str, Any]]:
     return [a for a in cl.state()["sd"]["aces"] if a["sid"] != model.account_sid("qa-cl-full")]
 
 
-async def test_read_only_alone_is_clean_and_a_group_full_ace_is_a_note(
-    winrm_cluster_sim: Any,
+async def test_full_ace_option_and_a_group_full_ace_are_notes(
+    winrm_cluster_sim_factory: Any,
 ) -> None:
-    cl = winrm_cluster_sim
+    cl = winrm_cluster_sim_factory(n=2, full_ace=True)  # qa-cl-full's ACE: another user's SID
+    assert _cluster_part(await _privileges(cl, "cluster_read")) == ([], [ca.NOTE_VIA_GROUP])
+    assert _cluster_part(await _privileges(cl, "cluster_full", node=1))[0] == [ca.EXCESS]
     cl.scenario("set_aces", aces=_without_full(cl))
     assert _cluster_part(await _privileges(cl, "cluster_read")) == ([], [])
     cl.scenario(
@@ -468,8 +498,9 @@ async def test_full_access_masks(winrm_cluster_sim_factory: Any, mask: int, full
     assert excess == ([ca.EXCESS] if full else [])
 
 
-async def test_explicit_deny_outranks_full_allow(winrm_cluster_sim: Any) -> None:
-    cl = winrm_cluster_sim
+async def test_explicit_deny_outranks_full_allow(winrm_cluster_sim_factory: Any) -> None:
+    cl = winrm_cluster_sim_factory(n=1, full_ace=True)
+    assert _cluster_part(await _privileges(cl, "cluster_full"))[0] == [ca.EXCESS]
     cl.scenario("grant", sid=model.account_sid("qa-cl-full"), mask=0x2, kind="deny")
     assert _cluster_part(await _privileges(cl, "cluster_full"))[0] == []
 
@@ -480,7 +511,7 @@ async def test_descriptor_property_name_per_version(
 ) -> None:
     """2012 R2 (synthetic) names it `SecurityDescriptor`: the product's second guess after an
     invalid query on `Security_Descriptor`; 2016+ answers the first guess."""
-    cl = winrm_cluster_sim_factory(n=1, version=version)
+    cl = winrm_cluster_sim_factory(n=1, version=version, full_ace=True)
     assert _cluster_part(await _privileges(cl, "cluster_full"))[0] == [ca.EXCESS]
     sd_wql = [e["wql"] for e in cl.nodes[0].log() if e.get("class") == "MSCluster_Cluster"]
     if version == "2012r2":
@@ -494,9 +525,9 @@ async def test_descriptor_property_name_per_version(
 
 
 async def test_descriptor_absent_or_not_readable_by_a_read_only_user(
-    winrm_cluster_sim: Any,
+    winrm_cluster_sim_factory: Any,
 ) -> None:
-    cl = winrm_cluster_sim
+    cl = winrm_cluster_sim_factory(n=3, full_ace=True)
     cl.scenario("set_sd", readable_by="full")  # IT.9.9-4: a read-only user may not read it
     assert _cluster_part(await _privileges(cl, "cluster_read")) == ([], [ca.NOTE_UNKNOWN])
     assert _cluster_part(await _privileges(cl, "cluster_full", node=1))[0] == [ca.EXCESS]
@@ -512,12 +543,15 @@ async def test_descriptor_absent_or_not_readable_by_a_read_only_user(
 
 
 def test_descriptor_bytes_parse_with_the_product_parser() -> None:
-    st = model.build("2022", 3)
+    st = model.build("2022", 3, full_ace=True)
     aces = ca.parse(model.security_descriptor(st["sd"]["aces"]))
     by_sid = {a.sid: a for a in aces}
     assert by_sid[model.account_sid("qa-cl-full")].full is True
     assert by_sid[model.account_sid("qa-cl-read")].full is False
-    assert by_sid[model.ADMINISTRATORS].full is True
+    assert by_sid[model.ADMINISTRATORS].full is True and by_sid[model.CLUSSVC_SID].full is True
+    assert model.account_sid("qa-cl-full") not in {
+        a["sid"] for a in model.build("2022", 3)["sd"]["aces"]
+    }
     raw = {
         "type": "raw",
         "bytes": [0x05, 0, 12, 0, 1, 0, 0, 0, 0, 0, 0, 0],
@@ -540,3 +574,37 @@ def test_fixtures_are_current_and_synthetic() -> None:
         assert names == {"QA-CL-N1", "QA-CL-N2", "QA-CL-N3"}
         sids = re.findall(r"S-1-5-21-[0-9-]+", text)
         assert sids and all(s.startswith(model.DOMAIN_SID) for s in sids)
+
+
+def test_state_path_stays_inside_the_temporary_directory(tmp_path: Path) -> None:
+    """The state file a caller names (`--state`, `--state-dir`) is resolved against the fixed
+    base (the temporary directory), must stay inside it and be named cluster.json; node names
+    from a capture file (they become directory names) match a strict pattern."""
+    import tempfile
+
+    ok = model.state_path(tmp_path / "run1" / "cluster.json")
+    assert ok.is_relative_to(Path(tempfile.gettempdir()).resolve()) and ok.name == "cluster.json"
+    for bad in (
+        "/etc/cluster.json",
+        Path(tempfile.gettempdir()) / ".." / "etc" / "cluster.json",
+        "../cluster.json",
+        "../../root/cluster.json",
+        tmp_path / "x" / "other.json",
+        tmp_path / "a b" / "cluster.json",
+        Path(tempfile.gettempdir()) / "cluster.json" / "..",
+    ):
+        with pytest.raises(ValueError):
+            model.state_path(bad)
+    with pytest.raises(ValueError):
+        model.load("/etc/cluster.json")
+    with pytest.raises(ValueError):
+        model.save(Path(tempfile.gettempdir()) / ".." / "cluster.json", {"seq": 0})
+    with pytest.raises(ValueError):
+        model.from_capture({"format": "netmon-capture/1", "source": "winrm_cluster",
+                            "nodes": [{"name": "../evil", "classes": {}}]})  # fmt: skip
+    r = subprocess.run(
+        [sys.executable, str(CLUSTER_DIR / "cluster_sim.py"), "--password-stdin", "--state-dir", "/etc/qa-cluster"],
+        input="x" * 20 + "\n", capture_output=True, text=True, timeout=30,
+    )  # fmt: skip
+    assert r.returncode == 2 and "--state-dir" in r.stderr, r.stderr
+    assert not Path("/etc/qa-cluster").exists()

@@ -826,3 +826,363 @@ async def test_capture_binding_of_a_winrm_binding(rt: Any, admin: Any, winrm_sim
     finally:
         await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
         rt.features.values.pop("infra_servers", None)
+
+
+# ------------------------------------------------------------------ [infra-S4] S4-Q4 failover clusters
+CLUSTER_TPL = (
+    Path(__file__).resolve().parents[1]
+    / "netmon/templates/library/microsoft/windows_failover_cluster.yaml"
+)
+
+
+def _cluster_queries(os_version: str = "10.0.20348") -> tuple[list[Any], set[str]]:
+    """Every query of windows_failover_cluster with the variant the product picks for the OS
+    version, and the `each_node` ids."""
+    import yaml
+
+    from netmon.infra.bindings import version as bv
+    from netmon.infra.collector.interface import ResolvedQuery
+
+    doc = yaml.safe_load(CLUSTER_TPL.read_text(encoding="utf-8"))
+    ver = tuple(int(x) for x in os_version.split("."))
+    out, each = [], set()
+    for q in doc["queries"]:
+        v = q["variants"][bv.choose_variant(q["variants"], ver, None, "supported")]
+        fields = {k: x for k, x in v.items() if k not in ("when", "verified", "kind")}
+        out.append(ResolvedQuery(1, q["id"], v["kind"], fields, timeout_s=30))
+        if q.get("each_node"):
+            each.add(q["id"])
+    return out, each
+
+
+async def _cluster_capture(
+    cl: Any, profile: str = "cluster_read", keep_text: bool = False, os_version: str = "10.0.20348"
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(capture document, {query id: (status, rows)} read on the first node) through every node of
+    the simulator, in node order (as `capture_binding` does for a cluster binding)."""
+    from netmon.infra import kinds
+    from netmon.infra.collector.interface import DeviceRef, ExecCtx
+    from netmon.infra.winrm.session import WinrmSession
+
+    qs, each = _cluster_queries(os_version)
+    sessions = []
+    try:
+        for n in cl.nodes:
+            s = WinrmSession()
+            await s.open(
+                DeviceRef(1, n.name, n.host),
+                {
+                    "auth": "basic",
+                    "username": cl.username(profile),
+                    "password": cl.password,
+                    "port": cl.https_port,
+                    "ca_pem": cl.ca_pem,
+                },
+            )
+            sessions.append((n.name, s))
+        hosts = [cl.name, cl.address, *(n.name for n in cl.nodes), *(n.host for n in cl.nodes)]
+        doc = await cap.capture_cluster(sessions, qs, each, ExecCtx(), template={"id": "windows_failover_cluster", "version": 1},
+                                        today="2026-12-04", keep_text=keep_text, hosts=hosts, accounts=[cl.username(profile)])  # fmt: skip
+        results = {}
+        first = next(s for name, s in sessions if not cl.state()["nodes"].get(name, {}).get("down"))
+        for q in qs:
+            res = await kinds.get(q.kind).execute(first, q, ExecCtx())  # type: ignore[union-attr]
+            results[q.query_id] = (res.status, res.rows)
+    finally:
+        for _n, s in sessions:
+            await s.close()
+    return doc, results
+
+
+def _cluster_originals(cl: Any) -> list[str]:
+    st = cl.state()
+    c = st["classes"]
+    out = [
+        cl.name,
+        "example.test",
+        "EXAMPLE",
+        "qa-fsw",
+        "qa-witness",
+        "1111111111",
+        cl.password,
+        cl.address,
+    ]
+    out += [n.name for n in cl.nodes] + [n.host for n in cl.nodes]
+    out += [cl.username(p) for p in ("cluster_read", "cluster_full", "nonadmin")]  # account names
+    out += [
+        r["Name"] for r in c["MSCluster_ResourceGroup"]["instances"] if r["Name"].startswith("QA-")
+    ]
+    out += [r["Name"] for r in c["MSCluster_Resource"]["instances"] if "QA-" in r["Name"]]
+    out += [r["VolumeLabel"] for r in c["MSCluster_DiskPartition"]["instances"]]
+    out += [r["VolumeGuid"] for r in c["MSCluster_DiskPartition"]["instances"]]
+    return out
+
+
+def _cluster_add_events(cl: Any) -> None:
+    """FailoverClustering records inside the look-back (the fixture's are older), naming nodes and roles."""
+    cl.scenario(
+        "add_event",
+        node="QA-CL-N2",
+        etype=1,
+        code=1069,
+        message="Cluster resource 'QA-SQL01 SQL Server' in clustered role 'QA-SQL01' failed on QA-CL-N2.",
+    )
+    cl.scenario(
+        "add_event",
+        node="QA-CL-N3",
+        etype=2,
+        code=1126,
+        message="Cluster network interface 'QA-CL-N3 - Ethernet 2' is unreachable.",
+    )
+
+
+async def test_cluster_capture_through_the_nodes_is_sanitised_consistently_and_round_trips(
+    winrm_cluster_sim_factory: Callable[..., Any], tmp_path: Path
+) -> None:
+    cl1 = winrm_cluster_sim_factory(n=3)
+    _cluster_add_events(cl1)
+    cl1.failover("QA-FS01", to="QA-CL-N3")
+    doc, res1 = await _cluster_capture(cl1)
+    text = json.dumps(doc)
+    for o in _cluster_originals(cl1):
+        assert o not in text, o
+    assert (
+        doc["format"] == cap.FORMAT
+        and doc["source"] == cap.CLUSTER_SOURCE
+        and doc["free_text"] == "redacted"
+    )
+    assert doc["_comment"].startswith(
+        "NetworkMonitor infra-capture of a windows_failover_cluster binding (WinRM, failover cluster, 3 node(s))"
+    )
+    nodes = doc["nodes"]
+    assert [n["role"] for n in nodes] == ["collection", "member", "member"] and doc["skipped"] == {}
+    names = [n["name"] for n in nodes]
+    assert all(re.fullmatch(r"HOST-\d+", n) for n in names) and len(set(names)) == 3
+    _qs, each = _cluster_queries()
+    assert {q["id"] for q in nodes[0]["queries"]} == {q.query_id for q in _qs}
+    for n in nodes:
+        assert all(q["status"] == "ok" for q in n["queries"]), n["queries"]
+        if n["role"] == "member":
+            assert {q["id"] for q in n["queries"]} == each
+            assert (
+                "root/MSCluster" not in n["classes"]
+            )  # only the collection node reads the cluster
+    # the same placeholder for a node everywhere: MSCluster_Node, owners, interfaces, each node's own log
+    ms = nodes[0]["classes"]["root/MSCluster"]
+    assert sorted(r["Name"] for r in ms["MSCluster_Node"]["instances"]) == sorted(names)
+    assert {r["OwnerNode"] for r in ms["MSCluster_ResourceGroup"]["instances"]} <= set(names)
+    assert {r["Node"] for r in ms["MSCluster_NetworkInterface"]["instances"]} == set(names)
+    assert all(
+        r["Name"].split(" - ")[0] in names for r in ms["MSCluster_NetworkInterface"]["instances"]
+    )
+    for n in nodes:
+        ev = n["classes"]["root/cimv2"].get("Win32_NTLogEvent", {}).get("instances", [])
+        assert {e.get("ComputerName") for e in ev} <= {None, n["name"]}
+        assert all(e["Message"].startswith("[text: ") for e in ev)
+    roles = {r["Name"]: r for r in ms["MSCluster_ResourceGroup"]["instances"]}
+    assert {"Cluster Group", "Available Storage"} <= set(roles)  # built-in names kept
+    assert sum(1 for r in roles if re.fullmatch(r"role-\d+", r)) == 3
+    res = ms["MSCluster_Resource"]["instances"]
+    assert {r["OwnerGroup"] for r in res} <= set(roles) and {
+        "File Share Witness",
+        "Cluster Disk 1",
+    } <= {r["Name"] for r in res}
+    assert re.fullmatch(
+        r"\\\\host-\d+\.example\.invalid\\share-\d+",
+        ms["MSCluster_Cluster"]["instances"][0]["QuorumPath"],
+    )
+    # the security descriptor: which property and its ACEs (IT.9.9-4); the bytes dropped
+    sd = doc["security_descriptor"]
+    assert (
+        sd["property"] == "Security_Descriptor"
+        and sd["readable"] is True
+        and sd["bytes"] == "dropped"
+    )
+    assert {a["mask"] for a in sd["aces"]} == {"0x00000001", "0x00000003"}
+    assert {"S-1-5-32-544", "S-1-5-18"} <= {a["sid"] for a in sd["aces"]}
+    assert all(
+        re.fullmatch(r"S-1-5-(?:32-544|18|80-[\d-]+|21-0-0-\d+-\d+)", a["sid"]) for a in sd["aces"]
+    )
+    assert ms["MSCluster_Cluster"]["instances"][0]["Security_Descriptor"] is None
+    assert "Security_Descriptor" in ms["MSCluster_Cluster"]["properties"]
+    # read-only operations only, and never the cluster's own address
+    for n in cl1.nodes:
+        assert {e.get("op") for e in n.log()} <= {"enumerate", "pull", "release"}, n.name
+    assert cl1.violations() == []
+
+    # served by the multi-node simulator, captured again: the same file, the same results
+    f = tmp_path / "cluster-capture.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    cl2 = winrm_cluster_sim_factory(capture=f)
+    assert [n.name for n in cl2.nodes] == names and cl2.name == ms["MSCluster_Cluster"][
+        "instances"
+    ][0]["Name"]
+    doc2, res2 = await _cluster_capture(cl2)
+    assert [n["classes"] for n in doc2["nodes"]] == [n["classes"] for n in nodes]
+    assert [n["queries"] for n in doc2["nodes"]] == [n["queries"] for n in nodes]
+    assert doc2["security_descriptor"] == sd
+    for qid, (status, rows) in res1.items():
+        assert res2[qid][0] == status, qid
+        assert len(res2[qid][1]) == len(rows), qid
+        if qid not in ("cluster_events",):
+            assert _numbers(res2[qid][1]) == _numbers(rows), qid
+    # the served model still takes scripted changes (a failover of a captured role)
+    role = next(r for r in roles if r.startswith("role-"))
+    other = next(n for n in names if n != roles[role]["OwnerNode"])
+    assert cl2.failover(role, to=other)["to"] == other
+    assert cl2.violations() == []
+
+
+async def test_cluster_capture_passes_over_a_down_node_and_keeps_the_2012r2_property_name(
+    winrm_cluster_sim_factory: Callable[..., Any],
+) -> None:
+    cl = winrm_cluster_sim_factory(n=3, version="2012r2")
+    cl.node_down("QA-CL-N1")
+    doc, _res = await _cluster_capture(cl, os_version="6.3.9600")
+    assert [n["role"] for n in doc["nodes"]] == ["collection", "member"]
+    assert list(doc["skipped"].values()) == ["the node did not answer"]
+    (down,) = doc["skipped"]
+    assert re.fullmatch(r"HOST-\d+", down) and down not in [n["name"] for n in doc["nodes"]]
+    assert doc["security_descriptor"]["property"] == "SecurityDescriptor"
+    coll = doc["nodes"][0]
+    asked = next(q for q in _cluster_queries("6.3.9600")[0] if q.query_id == "cluster").fields[
+        "properties"
+    ]
+    # synthetic 2012 R2 has no ClusterFunctionalLevel: an error only while the variant asks for it
+    want = "error" if "ClusterFunctionalLevel" in asked else "ok"
+    assert {q["id"]: q["status"] for q in coll["queries"]}["cluster"] == want
+    assert cl.violations() == []
+
+
+async def test_cluster_capture_of_an_unreadable_descriptor(
+    winrm_cluster_sim_factory: Callable[..., Any], tmp_path: Path
+) -> None:
+    cl = winrm_cluster_sim_factory(n=2)
+    cl.scenario("set_sd", readable_by="full")
+    doc, _ = await _cluster_capture(cl)
+    sd = doc["security_descriptor"]
+    assert sd["readable"] is False and sd["status"] == "denied" and sd["aces"] == []
+    f = tmp_path / "c.json"
+    f.write_text(json.dumps(doc), encoding="utf-8")
+    cl2 = winrm_cluster_sim_factory(capture=f)
+    doc2, _ = await _cluster_capture(cl2, profile="cluster_full")  # nobody may read it there
+    assert doc2["security_descriptor"]["readable"] is False
+
+
+def test_cluster_sanitiser_pure() -> None:
+    s = cap.ClusterSanitizer()
+    ms = {"MSCluster_Cluster": {"properties": ["Name", "Fqdn", "QuorumPath", "Security_Descriptor"], "instances": [
+              {"Name": "PRODCL", "Fqdn": "prodcl.corp.example", "QuorumPath": "\\\\fsw01\\witness$", "Security_Descriptor": ["1", "0", "4"]}]},
+          "MSCluster_ResourceGroup": {"properties": ["Name", "OwnerNode"], "instances": [
+              {"Name": "Cluster Group", "OwnerNode": "SRV-A"}, {"Name": "PAYROLL-SQL", "OwnerNode": "SRV-B"}]},
+          "MSCluster_Resource": {"properties": ["Name", "OwnerGroup", "OwnerNode"], "instances": [
+              {"Name": "SQL Server (PAYROLL)", "OwnerGroup": "PAYROLL-SQL", "OwnerNode": "SRV-B"},
+              {"Name": "Cluster IP Address", "OwnerGroup": "Cluster Group", "OwnerNode": "SRV-A"}]},
+          "MSCluster_Network": {"properties": ["Name"], "instances": [{"Name": "Prod LAN"}, {"Name": "Cluster Network 2"}]},
+          "MSCluster_NetworkInterface": {"properties": ["Name", "Node", "Network", "Adapter"], "instances": [
+              {"Name": "SRV-A - Team-Prod", "Node": "SRV-A", "Network": "Prod LAN", "Adapter": "Team-Prod"}]},
+          "MSCluster_DiskPartition": {"properties": ["Path", "VolumeLabel"], "instances": [
+              {"Path": "C:\\ClusterStorage\\PayrollData", "VolumeLabel": "PAYROLL"}, {"Path": "C:\\ClusterStorage\\Volume1", "VolumeLabel": "CSV1"}]}}  # fmt: skip
+    s.collect_cluster(ms)
+    s.collect({"root/MSCluster": ms})
+    out = json.dumps(s.apply({"root/MSCluster": ms}))
+    for o in (
+        "PRODCL",
+        "prodcl",
+        "corp.example",
+        "fsw01",
+        "witness$",
+        "PAYROLL",
+        "SRV-A",
+        "SRV-B",
+        "Prod LAN",
+        "Team-Prod",
+    ):
+        assert o not in out, o
+    for kept in (
+        "Cluster Group",
+        "Cluster IP Address",
+        "Cluster Network 2",
+        "C:\\\\ClusterStorage\\\\Volume1",
+    ):
+        assert kept in out, kept
+    got = s.apply({"root/MSCluster": ms})["root/MSCluster"]
+    assert got["MSCluster_Cluster"]["instances"][0]["Security_Descriptor"] is None
+    sql = got["MSCluster_Resource"]["instances"][0]
+    assert re.fullmatch(r"resource-\d+", sql["Name"]) and re.fullmatch(
+        r"role-\d+", sql["OwnerGroup"]
+    )
+    assert got["MSCluster_ResourceGroup"]["instances"][1]["Name"] == sql["OwnerGroup"]
+    i = got["MSCluster_NetworkInterface"]["instances"][0]
+    assert i["Name"] == f"{i['Node']} - {i['Adapter']}" and re.fullmatch(r"nic-\d+", i["Adapter"])
+    assert re.fullmatch(r"network-\d+", i["Network"])
+    assert re.fullmatch(
+        r"C:\\ClusterStorage\\mount-\d+", got["MSCluster_DiskPartition"]["instances"][0]["Path"]
+    )
+
+
+@requires_db
+async def test_capture_binding_of_a_cluster_binding_goes_through_the_nodes(
+    rt: Any, admin: Any, winrm_cluster_sim: Any
+) -> None:
+    """The database path on a windows_failover_cluster binding: every member node's own
+    credential, never the cluster device (the simulator's violation listener sits on its host); a
+    node whose collection is blocked is skipped (runtime rule 3)."""
+    from sqlalchemy import text
+
+    from tests.conftest import make_device
+
+    cl = winrm_cluster_sim
+    r = await admin.put("/api/settings", json={"feature_infra_servers_enabled": True})
+    assert r.status_code == 200, r.text
+    rt.features.values["infra_servers"] = True
+    try:
+        cred = {"auth": "basic", "username": cl.username(), "password": cl.password, "port": cl.https_port,
+                "verify_tls": True, "ca_pem": cl.ca_pem}  # fmt: skip
+        ids = []
+        for n in cl.nodes:
+            d = await make_device(admin, name=n.name, host=n.host, infra_kind="server")
+            r = await admin.put(
+                f"/api/devices/{d['id']}/node-credentials/winrm", json={"credentials": cred}
+            )
+            assert r.status_code == 200, r.text
+            ids.append(int(d["id"]))
+        clu = await make_device(admin, name=cl.name, host=cl.address, infra_kind="service")
+        r = await admin.post(
+            f"/api/devices/{clu['id']}/bindings",
+            json={"template_id": "windows_failover_cluster", "cluster": {"seed_device_id": ids[0]}},
+        )
+        assert r.status_code == 201, r.text
+        bid = int(r.json()["id"])
+        async with rt.sessionmaker() as s:
+            for nid in ids[1:]:
+                await s.execute(text("INSERT INTO infra_relations (from_device_id, kind, to_device_id, source, binding_id) VALUES (:n, 'member_of', :c, 'winrm', :b) ON CONFLICT DO NOTHING"), {"n": nid, "c": clu["id"], "b": bid})  # fmt: skip
+            await s.commit()
+        cl.clear_violations()
+        for n in cl.nodes:
+            n.clear_log()
+        _cluster_add_events(cl)
+        doc = await cap.capture_binding(rt.sessionmaker, bid, today="2026-12-04")
+        assert (
+            doc["source"] == cap.CLUSTER_SOURCE
+            and doc["template"]["id"] == "windows_failover_cluster"
+        )
+        assert [n["role"] for n in doc["nodes"]] == ["collection", "member", "member"], doc[
+            "skipped"
+        ]
+        assert all(q["status"] == "ok" for n in doc["nodes"] for q in n["queries"]), doc["nodes"]
+        text_ = json.dumps(doc)
+        for o in _cluster_originals(cl):
+            assert o not in text_, o
+        assert cl.violations() == [] and all(n.log() for n in cl.nodes)
+        # a node blocked by its privilege state never serves: skipped, named by placeholder
+        async with rt.sessionmaker() as s:
+            await s.execute(text("INSERT INTO infra_collection_state (device_id, source, state, error) VALUES (:d, 'winrm', 'blocked', 'blocked: the account has excess rights') ON CONFLICT (device_id, source) DO UPDATE SET state = 'blocked', error = EXCLUDED.error"), {"d": ids[0]})  # fmt: skip
+            await s.commit()
+        doc = await cap.capture_binding(rt.sessionmaker, bid, today="2026-12-04")
+        assert [n["role"] for n in doc["nodes"]] == ["collection", "member"]
+        assert list(doc["skipped"].values()) == ["blocked: the account has excess rights"]
+        assert cl.violations() == []
+    finally:
+        await admin.put("/api/settings", json={"feature_infra_servers_enabled": False})
+        rt.features.values.pop("infra_servers", None)

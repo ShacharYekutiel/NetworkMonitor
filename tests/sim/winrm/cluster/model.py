@@ -22,6 +22,7 @@ import copy
 import fcntl
 import json
 import os
+import re
 import struct
 import tempfile
 import uuid
@@ -40,6 +41,9 @@ ADMINISTRATORS = "S-1-5-32-544"
 SYSTEM = "S-1-5-18"
 GROUP_SID = f"{DOMAIN_SID}-1201"  # EXAMPLE\qa-cluster-admins (used by the "full access through a group" ACE)
 GROUP_NAME = "qa-cluster-admins"
+# NT SERVICE\ClusSvc (a service SID, S-1-5-80-<hash of the name>; this hash is made up): real clusters probably
+# grant it full access (unverified); the product must not read it as a group (no note)
+CLUSSVC_SID = "S-1-5-80-3001003001-3002003002-3003003003-3004003004-3005003005"
 
 # The cluster access masks (unverified: CLUSAPI_READ_ACCESS 0x1, CLUSAPI_CHANGE_ACCESS 0x2; "Full Control" = 0x3).
 READ_MASK = 0x1
@@ -58,8 +62,10 @@ RIDS: dict[str, int] = {
     "qa-cl-read": 1110, "qa-cl-none": 1111, "qa-cl-full": 1112,
 }  # fmt: skip
 DEFAULT_ACCESS: dict[str, str] = {
-    "qa-nonadmin": "read", "qa-local-admin": "read", "qa-cl-read": "read", "qa-cl-full": "full",
+    "qa-nonadmin": "read", "qa-local-admin": "read", "qa-cl-read": "read",
 }  # fmt: skip
+# qa-cl-full's full ACE is added only with `build(..., full_ace=True)` (launcher `--full-ace`): the product cannot
+# tell a user SID from a group's, so that ACE gives every other account the note cluster_access_via_group_unknown
 
 # version → (cluster functional level, the descriptor's property name, has ClusterFunctionalLevel)
 # Synthetic per-version choices for the tests (NOT facts about Windows): 2012 R2 names the descriptor
@@ -123,8 +129,9 @@ def _row(cls: str, **values: Any) -> dict[str, Any]:
     return {p: values.get(p) for p in PROPERTIES[cls]}
 
 
-def build(version: str, n: int = 3) -> dict[str, Any]:
-    """The initial state of an `n`-node cluster on `version` (deterministic: no clock, no randomness)."""
+def build(version: str, n: int = 3, full_ace: bool = False) -> dict[str, Any]:
+    """The initial state of an `n`-node cluster on `version` (deterministic: no clock, no randomness).
+    `full_ace`: the descriptor also grants `qa-cl-full` (profile `cluster_full`) full access."""
     if version not in VERSIONS:
         raise ValueError(f"unknown cluster version {version!r} (known: {sorted(VERSIONS)})")
     if not 1 <= n <= 16:
@@ -205,8 +212,10 @@ def build(version: str, n: int = 3) -> dict[str, Any]:
         for r in csv_rows:
             r.pop("Caption", None)
     aces = [{"type": "allow", "mask": FULL_MASK, "sid": ADMINISTRATORS, "who": "BUILTIN\\Administrators"},
-            {"type": "allow", "mask": FULL_MASK, "sid": SYSTEM, "who": "NT AUTHORITY\\SYSTEM"}]  # fmt: skip
-    for account, access in DEFAULT_ACCESS.items():
+            {"type": "allow", "mask": FULL_MASK, "sid": SYSTEM, "who": "NT AUTHORITY\\SYSTEM"},
+            {"type": "allow", "mask": FULL_MASK, "sid": CLUSSVC_SID, "who": "NT SERVICE\\ClusSvc"}]  # fmt: skip
+    access_of = dict(DEFAULT_ACCESS, **({"qa-cl-full": "full"} if full_ace else {}))
+    for account, access in access_of.items():
         aces.append({"type": "allow", "mask": FULL_MASK if access == "full" else READ_MASK,
                      "sid": account_sid(account), "who": f"EXAMPLE\\{account}"})  # fmt: skip
     nodes: dict[str, Any] = {}
@@ -225,6 +234,38 @@ def build(version: str, n: int = 3) -> dict[str, Any]:
         "nodes": nodes,
         "seq": 0,
     }
+
+
+def from_capture(doc: dict[str, Any]) -> dict[str, Any]:
+    """The initial state from a `netmon infra-capture` file of a cluster binding (source `winrm_cluster`): the
+    collection node's `root/MSCluster` classes, the descriptor's property and ACEs (the bytes were dropped: they
+    are rebuilt from the ACEs; an unreadable descriptor stays unreadable), one entry per captured node with its
+    `ClusSvc` state. The nodes' own `root/cimv2` answers are served by node.py from the file itself."""
+    if doc.get("format") != "netmon-capture/1" or doc.get("source") != "winrm_cluster":
+        raise ValueError("not a netmon-capture/1 file of a failover-cluster binding")
+    bad = [n.get("name") for n in doc["nodes"] if not NODE_NAME_RE.match(str(n.get("name")))]
+    if bad or not doc["nodes"]:
+        raise ValueError(f"node names must match {NODE_NAME_RE.pattern}")
+    coll = next((n for n in doc["nodes"] if n.get("role") == "collection"), doc["nodes"][0])
+    classes = copy.deepcopy(coll["classes"].get(NAMESPACE, {}))
+    sd = doc.get("security_descriptor") or {}
+    prop = sd.get("property")
+    if prop and "MSCluster_Cluster" in classes and prop not in classes["MSCluster_Cluster"]["properties"]:
+        prop = None
+    aces = [{"type": a["type"], "mask": int(str(a["mask"]), 0), "sid": a["sid"], "who": ""}
+            for a in sd.get("aces") or []]  # fmt: skip
+    nodes: dict[str, Any] = {}
+    for n in doc["nodes"]:
+        svc = (n["classes"].get("root/cimv2", {}).get("Win32_Service") or {}).get("instances") or []
+        state = next((r.get("State") for r in svc if str(r.get("Name")).lower() == "clussvc"), "Running")
+        nodes[n["name"]] = {"down": False, "clussvc": state or "Running", "events": []}
+    cluster = next(iter((classes.get("MSCluster_Cluster") or {}).get("instances") or [{}])).get("Name")
+    return {
+        "format": FORMAT, "synthetic": False, "captured": True, "version": "capture", "cluster": cluster,
+        "dns_suffix": None, "classes": classes,
+        "sd": {"property": prop, "readable_by": "all" if sd.get("readable") else "none", "aces": aces},
+        "nodes": nodes, "seq": 0,
+    }  # fmt: skip
 
 
 # ------------------------------------------------------------------------------------------------ the descriptor
@@ -270,12 +311,36 @@ def mscluster_classes(state: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------ file
+STATE_NAME = "cluster.json"  # the only file name a state file may have
+NODE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$")  # a node name: also a directory name of the run
+STATE_DIR_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")  # each directory name under the base
+
+
+def state_base() -> Path:
+    """The fixed base every state file lives under: the system temporary directory (the launcher's own
+    `mkdtemp`, pytest's `tmp_path`)."""
+    return Path(tempfile.gettempdir()).resolve()
+
+
+def state_path(path: Any) -> Path:
+    """A caller-given state file path, resolved and checked: inside `state_base()`, named `cluster.json`, every
+    directory name below the base plain (no `..`, no separators). Anything else → ValueError."""
+    base = state_base()
+    p = Path(os.path.realpath(os.path.join(str(base), str(path))))
+    if not p.is_relative_to(base) or p == base:
+        raise ValueError("the state file must be inside the temporary directory")
+    rel = p.relative_to(base)
+    if p.name != STATE_NAME or not all(STATE_DIR_RE.match(part) for part in rel.parts[:-1]):
+        raise ValueError(f"the state file must be <temporary directory>/<plain names>/{STATE_NAME}")
+    return base.joinpath(*rel.parts)
+
+
 def load(path: Path) -> dict[str, Any]:
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return json.loads(state_path(path).read_text(encoding="utf-8"))
 
 
 def save(path: Path, state: dict[str, Any]) -> None:
-    path = Path(path)
+    path = state_path(path)
     fd, tmp = tempfile.mkstemp(prefix=".state-", dir=path.parent)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=1, sort_keys=True)
@@ -285,8 +350,8 @@ def save(path: Path, state: dict[str, Any]) -> None:
 @contextlib.contextmanager
 def locked(path: Path) -> Iterator[dict[str, Any]]:
     """The state under an exclusive lock; written back (atomically, `seq` + 1) when the block ends."""
-    path = Path(path)
-    with open(str(path) + ".lock", "a+") as lk:
+    path = state_path(path)
+    with open(path.with_name(STATE_NAME + ".lock"), "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         try:
             state = load(path)
@@ -495,7 +560,7 @@ def grant(state: dict[str, Any], sid: str, mask: int, kind: str = "allow", who: 
 def set_sd(state: dict[str, Any], prop: str | None = "", readable_by: str | None = None) -> dict[str, Any]:
     """`prop`: rename the descriptor property (`Security_Descriptor`, `SecurityDescriptor`; `None` → the class has
     no descriptor property at all; `""` → unchanged); `readable_by`: `all` | `full` (only accounts with a full ACE
-    may select it, others get 0x80041003 — IT.9.9-4 "may a read-only user read it")."""
+    may select it, others get 0x80041003 — IT.9.9-4 "may a read-only user read it") | `none` (nobody may)."""
     cls = state["classes"]["MSCluster_Cluster"]
     old = state["sd"]["property"]
     if prop != "" and prop != old:
@@ -506,8 +571,8 @@ def set_sd(state: dict[str, Any], prop: str | None = "", readable_by: str | None
                 r[prop] = None
         state["sd"]["property"] = prop
     if readable_by is not None:
-        if readable_by not in ("all", "full"):
-            raise ValueError("readable_by: all | full")
+        if readable_by not in ("all", "full", "none"):
+            raise ValueError("readable_by: all | full | none")
         state["sd"]["readable_by"] = readable_by
     return {"property": state["sd"]["property"], "readable_by": state["sd"]["readable_by"]}
 

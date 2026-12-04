@@ -32,6 +32,7 @@ import copy
 import json
 import os
 import signal
+import socket
 import ssl
 import sys
 import threading
@@ -69,23 +70,33 @@ class ClusterClasses(dict):
             return table
         me = self.node.me(st)
         table = dict(table)
-        ev = copy.deepcopy(table["Win32_NTLogEvent"])
-        ev["instances"] = ev["instances"] + [{p: r.get(p) for p in ev["properties"]} for r in me.get("events", [])]
-        table["Win32_NTLogEvent"] = ev
-        svc = copy.deepcopy(table["Win32_Service"])
-        for r in svc["instances"]:
-            if r["Name"] == "ClusSvc":
-                r["State"] = me.get("clussvc", "Running")
-                r["ProcessId"] = 2210 if r["State"] == "Running" else 0
-        table["Win32_Service"] = svc
+        if "Win32_NTLogEvent" in table:
+            ev = copy.deepcopy(table["Win32_NTLogEvent"])
+            ev["instances"] = ev["instances"] + [{p: r.get(p) for p in ev["properties"]} for r in me.get("events", [])]
+            table["Win32_NTLogEvent"] = ev
+        if "Win32_Service" in table:
+            svc = copy.deepcopy(table["Win32_Service"])
+            for r in svc["instances"]:
+                if str(r.get("Name")).lower() == "clussvc":
+                    r["State"] = me.get("clussvc", "Running")
+                    if "ProcessId" in r:
+                        r["ProcessId"] = 2210 if r["State"] == "Running" else 0
+            table["Win32_Service"] = svc
         return table
 
 
 class NodeState(base.State):
     def __init__(self, args: argparse.Namespace, password: str) -> None:
-        super().__init__(args.os_version, args.fixtures, password, dict(base.DEFAULT_KERBEROS))
+        capture = None
+        if args.capture_node is not None:  # one node of a cluster capture (S4-Q4): its own answers
+            nd = json.loads(Path(args.capture_node).read_text(encoding="utf-8"))
+            capture = {"about": nd.get("about") or {}, "classes": copy.deepcopy(nd["classes"]),
+                       "registry": nd.get("registry") or {}}  # fmt: skip
+            capture["classes"].pop(model.NAMESPACE, None)  # root/MSCluster: the shared model
+            capture["classes"].setdefault("root/cimv2", {})
+        super().__init__(args.os_version, args.fixtures, password, dict(base.DEFAULT_KERBEROS), capture)
         self.node = args.node
-        self.state_file = Path(args.state)
+        self.state_file = model.state_path(args.state)  # inside the temporary directory, named cluster.json
         self.classes = ClusterClasses(self._node_cimv2(self.classes), self)
 
     def shared(self) -> dict[str, Any]:
@@ -96,20 +107,23 @@ class NodeState(base.State):
 
     def _node_cimv2(self, classes: dict[str, Any]) -> dict[str, Any]:
         cim = classes["root/cimv2"]
-        for r in cim["Win32_OperatingSystem"]["instances"]:
-            r["CSName"] = self.node
-        for r in cim["Win32_NTLogEvent"]["instances"]:
-            r["ComputerName"] = self.node
-        svc = cim["Win32_Service"]
-        row = {p: None for p in svc["properties"]}
-        row.update(Name="ClusSvc", DisplayName="Cluster Service", State="Running", StartMode="Auto",
-                   DelayedAutoStart=False, ProcessId=2210, StartName="LocalSystem")  # fmt: skip
-        svc["instances"].append({p: row.get(p) for p in svc["properties"]})
+        if self.version != "capture":  # a capture: the node's answers as they are (+ the accounts below)
+            for r in cim["Win32_OperatingSystem"]["instances"]:
+                r["CSName"] = self.node
+            for r in cim["Win32_NTLogEvent"]["instances"]:
+                r["ComputerName"] = self.node
+            svc = cim["Win32_Service"]
+            row = {p: None for p in svc["properties"]}
+            row.update(Name="ClusSvc", DisplayName="Cluster Service", State="Running", StartMode="Auto",
+                       DelayedAutoStart=False, ProcessId=2210, StartName="LocalSystem")  # fmt: skip
+            svc["instances"].append({p: row.get(p) for p in svc["properties"]})
         users = [{"Domain": base.DOMAIN, "Name": acct, "SID": model.account_sid(acct), "LocalAccount": False,
                   "Caption": f"{base.DOMAIN}\\{acct}", "Disabled": False}
                  for acct in base.PROFILES.values()]  # fmt: skip
         users.append({"Domain": self.node, "Name": "Administrator", "SID": f"S-1-5-21-9-9-{len(self.node)}-500",
                       "LocalAccount": True, "Caption": f"{self.node}\\Administrator", "Disabled": False})  # fmt: skip
+        if "Win32_UserAccount" in cim:
+            return classes
         cim["Win32_UserAccount"] = {"properties": ["Domain", "Name", "SID", "LocalAccount", "Caption", "Disabled"],
                                     "instances": users}  # fmt: skip
         return classes
@@ -129,7 +143,7 @@ def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: st
         if profile == "cluster_none":
             raise base.wmi_fault(base.WMI_ACCESS_DENIED, "Access denied")
         prop = shared["sd"]["property"]
-        if prop and shared["sd"].get("readable_by") == "full":
+        if prop and shared["sd"].get("readable_by") in ("full", "none"):
             en = body.find(f"{{{base.NS_ENUM}}}Enumerate")
             flt = en.find(f"{{{base.NS_WSMAN}}}Filter") if en is not None else None
             try:
@@ -138,7 +152,7 @@ def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: st
                 q = None
             asks = q is not None and (q.properties is None or prop.lower() in {p.lower() for p in q.properties})
             account = base.PROFILES.get(profile)
-            if asks and (account is None or account not in model.RIDS
+            if asks and (shared["sd"]["readable_by"] == "none" or account is None or account not in model.RIDS
                          or not model.full_access(shared, model.account_sid(account))):  # fmt: skip
                 entry["class"] = q.cls if q is not None else None
                 raise base.wmi_fault(base.WMI_ACCESS_DENIED, "Access denied")
@@ -148,12 +162,51 @@ def cluster_enumerate(st: NodeState, body: Any, ruri: str, mid: str, profile: st
 base._enumerate = cluster_enumerate
 
 
+class NodeServer(base.TLSServer):
+    """The S3 listener, keeping its open connections so a node going down also drops them (a
+    stopped server keeps no keep-alive connection: the client sees resets, then refusals)."""
+
+    def __init__(self, addr: tuple[str, int], ctx: ssl.SSLContext | None) -> None:
+        super().__init__(addr, ctx)
+        self.conns: set[Any] = set()
+        self.conns_lock = threading.Lock()
+
+    def finish_request(self, request: Any, client_address: Any) -> None:
+        conn = request
+        if self.ctx is not None:
+            try:
+                conn = self.ctx.wrap_socket(request, server_side=True)
+            except (ssl.SSLError, OSError):
+                return
+        with self.conns_lock:
+            self.conns.add(conn)
+        try:
+            base.Handler(conn, client_address, self)
+        finally:
+            with self.conns_lock:
+                self.conns.discard(conn)
+            if conn is not request:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def drop_connections(self) -> None:
+        with self.conns_lock:
+            conns = list(self.conns)
+        for c in conns:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
 class Listeners:
     """The node's two WS-Man listeners; closed while the node is down, reopened on the same ports."""
 
     def __init__(self, host: str, https_port: int, http_port: int, ctx: ssl.SSLContext) -> None:
         self.host, self.ports, self.ctx = host, (https_port, http_port), ctx
-        self.servers: list[base.TLSServer] = []
+        self.servers: list[NodeServer] = []
 
     @property
     def up(self) -> bool:
@@ -162,7 +215,7 @@ class Listeners:
     def open(self) -> None:
         if self.servers:
             return
-        servers = [base.TLSServer((self.host, self.ports[0]), self.ctx), base.TLSServer((self.host, self.ports[1]), None)]
+        servers = [NodeServer((self.host, self.ports[0]), self.ctx), NodeServer((self.host, self.ports[1]), None)]
         for s in servers:
             threading.Thread(target=s.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         self.servers = servers
@@ -171,6 +224,7 @@ class Listeners:
         for s in self.servers:
             s.shutdown()
             s.server_close()
+            s.drop_connections()
         self.servers = []
 
 
@@ -187,8 +241,9 @@ def main() -> int:
     ap.add_argument("--os-version", default=None, choices=list(model.VERSIONS), help="this node's OS (rolling upgrade)")
     ap.add_argument("--fixtures", type=Path, default=HERE.parent / "fixtures")
     ap.add_argument("--state-dir", type=Path, required=True)
+    ap.add_argument("--capture-node", type=Path, default=None, help="this node's part of a cluster capture")
     a = ap.parse_args()
-    a.os_version = a.os_version or a.version
+    a.os_version = "capture" if a.capture_node is not None else (a.os_version or a.version)
     if not a.password_stdin:
         ap.error("--password-stdin is required")
     password = sys.stdin.readline().rstrip("\r\n")
