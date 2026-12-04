@@ -71,6 +71,7 @@ def build(
         merged[t["id"]] = t
     templates = sorted((t for t in merged.values() if t.get("schema") != 2), key=sort_key)
     services = sorted((t for t in merged.values() if t.get("schema") == 2), key=sort_key)
+    services, errors = _check_companions(services, errors)
     return Registry(
         templates=templates,
         by_id={t["id"]: t for t in templates},
@@ -86,6 +87,28 @@ def build(
         overridden=sorted(overridden),
         user_dir=str(user_root.resolve()) if user_root is not None else "",
     )
+
+
+def _check_companions(
+    services: list[dict[str, Any]], errors: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """[infra-S3] A template whose dashboard companions do not resolve is refused like a file
+    that does not load (the error names the path)."""
+    from netmon.templates import schema2
+
+    by_id = {t["id"]: t for t in services}
+    keep, errs = [], list(errors)
+    for t in services:
+        problems = schema2.companion_problems(t, by_id)
+        if problems:
+            path, msg = problems[0]
+            source = "user" if t.get("source") == "user" else "builtin"
+            errs.append({"source": source, "file": t.get("file") or "", "template_id": t["id"],
+                         "path": path, "message": msg})  # fmt: skip
+            log.error("Template %s: %s (%s)", t["id"], msg, path)
+            continue
+        keep.append(t)
+    return keep, errs
 
 
 _current: Registry = Registry()

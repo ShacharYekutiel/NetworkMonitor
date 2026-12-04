@@ -264,6 +264,8 @@ def build_binding_sensors(
             "instance": None,
             "rollup": item["key"] if item["kind"] == "rollup" else None,
         }
+        if d.get("item"):  # [infra-S3] S3-11: a for_each copy (Sensor.binding.item_id, sensor_key)
+            cfg["item"] = dict(d["item"])
         out.append(
             Sensor(
                 device_id=binding.device_id,

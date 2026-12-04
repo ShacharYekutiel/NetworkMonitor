@@ -59,10 +59,23 @@ TEMPLATE_META_KEYS = (
 
 
 class ParamError(ValueError):
-    def __init__(self, key: str, message: str) -> None:
+    """`item`: [infra-S3] (index, field | None) of an object_list item at fault — the API's loc
+    is `["body","params",key,index,field]`."""
+
+    def __init__(self, key: str, message: str, item: tuple[int, str | None] | None = None) -> None:
         super().__init__(f"{key}: {message}")
         self.key = key
         self.message = message
+        self.item = item
+
+    @property
+    def loc(self) -> list[Any]:
+        out: list[Any] = ["body", "params", self.key]
+        if self.item is not None:
+            out.append(self.item[0])
+            if self.item[1] is not None:
+                out.append(self.item[1])
+        return out
 
 
 class SnapshotTooLarge(ValueError):
@@ -96,6 +109,8 @@ def type_message(spec: Mapping[str, Any]) -> str:
         )
     if t == "enum":
         return f"must be one of {', '.join(schema2.enum_values(spec))}"
+    if t == "object_list":
+        return "must be a list of items"
     return "must be true or false"
 
 
@@ -103,6 +118,8 @@ def validate_params(
     template: Mapping[str, Any],
     given: Mapping[str, Any] | None,
     base: Mapping[str, Any] | None = None,
+    *,
+    list_max_items: int | None = None,
 ) -> dict[str, Any]:
     """The full params of a binding: `base` (the binding's current params, for a PATCH) or the
     template defaults, overlaid with `given`. Unknown keys, wrong types and a `required` param
@@ -122,6 +139,15 @@ def validate_params(
             value = spec["default"]
         if value is None and spec.get("required"):  # [F0-04c] required, no default, not given
             raise ParamError(key, "a value is required")
+        if spec["type"] == "object_list":  # [infra-S3] S3-11, IT.8.5a
+            problem = schema2.object_list_problem(spec, value, list_max_items)
+            if problem is not None:
+                index, field, msg = problem
+                raise ParamError(key, msg, None if index is None else (index, field))
+            if spec.get("required") and not value:
+                raise ParamError(key, "a value is required")
+            out[key] = schema2.object_list_items(spec, value)
+            continue
         if not schema2.validate_param_value(spec, value):
             raise ParamError(key, f"invalid value: {type_message(spec)}")
         if spec.get("required") and value in ("", []):
@@ -145,8 +171,14 @@ def substitute_fields(
     for `http_get`, into the path's text segments (percent-encoded, one segment each)."""
     if fields is None:
         return None
+    whole = kind == "http_get" and schema2.param_ref(fields.get("path")) is not None
     out = schema2.substitute_refs(dict(fields), params)
-    if kind == "http_get" and isinstance(out.get("path"), str):
+    if whole:  # [infra-S3] a whole path from a param: checked like a path in the file
+        try:
+            http_get.check_path(out.get("path"))
+        except KindFieldError as exc:
+            raise ParamError(str(schema2.param_ref(fields.get("path"))), exc.message) from None
+    elif kind == "http_get" and isinstance(out.get("path"), str):
         try:
             out["path"] = http_get.substitute_path(out["path"], params)
         except KindFieldError as exc:
@@ -165,8 +197,110 @@ def _query(q: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+# ------------------------------------------------------------------ [infra-S3] for_each expansion
+def _item_value(obj: Any, item: Mapping[str, Any]) -> Any:
+    from urllib.parse import quote
+
+    ref = schema2.item_ref(obj)
+    if ref is not None:
+        return copy.deepcopy(item.get(ref))
+    if isinstance(obj, dict):
+        return {k: _item_value(v, item) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_item_value(v, item) for v in obj]
+    if isinstance(obj, str) and "{" in obj:
+        text = schema2._ITEM_TEXT_RE.sub(
+            lambda m: quote(str(item.get(m.group(1)) or ""), safe=""), obj
+        )
+        return schema2._ITEM_NAME_RE.sub(
+            lambda m: str(item.get(m.group(1)) if item.get(m.group(1)) is not None else ""), text
+        )
+    return obj
+
+
+def _copy(
+    entry: Mapping[str, Any], item: Mapping[str, Any], key: str, item_key: str
+) -> dict[str, Any]:
+    """One `for_each` copy: id `<id>__<item id>`, `item: {param, id}`, the item substituted."""
+    e = _item_value({k: v for k, v in entry.items() if k != "for_each"}, item)
+    e["id"] = f"{entry['id']}__{item[item_key]}"
+    e["item"] = {"param": key, "id": item[item_key]}
+    return e
+
+
+def _items(
+    template: Mapping[str, Any], params: Mapping[str, Any], key: str
+) -> tuple[str, list[dict[str, Any]]]:
+    spec = next(p for p in template.get("params") or [] if p["key"] == key)
+    return spec["item_key"], list(params.get(key) or [])
+
+
+def expand(
+    template: Mapping[str, Any], params: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(queries, sensors) with every `for_each` entry expanded per item of its list."""
+    queries: list[dict[str, Any]] = []
+    for q in template.get("queries") or []:
+        if not q.get("for_each"):
+            queries.append(q)
+            continue
+        ik, items = _items(template, params, q["for_each"])
+        queries += [_copy(q, it, q["for_each"], ik) for it in items]
+    sensors: list[dict[str, Any]] = []
+    for sd in template.get("sensors") or []:
+        if not sd.get("for_each"):
+            sensors.append(sd)
+            continue
+        ik, items = _items(template, params, sd["for_each"])
+        for it in items:
+            c = _copy(sd, it, sd["for_each"], ik)
+            c["query"] = f"{sd['query']}__{it[ik]}"
+            sensors.append(c)
+    return queries, sensors
+
+
+def item_results(template: Mapping[str, Any], params: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Per expanded query: `{param, id, index, query, ok, message}` — every copy checked by its
+    kind's field schema (and an event log against `event_logs`); the dry run lists them."""
+    from netmon.infra import kinds
+
+    queries, _ = expand(template, params)
+    out = []
+    for q in queries:
+        it = q.get("item")
+        if not it:
+            continue
+        ids = [
+            x.get(_items(template, params, it["param"])[0]) for x in params.get(it["param"]) or []
+        ]
+        msg = None
+        for part in q.get("variants") or [q]:
+            fields = schema2.substitute_refs(part.get("fields") or {}, params)
+            try:
+                kinds.validate_query_fields(part["kind"], fields, f"queries.{q['id']}")
+            except KindFieldError as exc:
+                msg = exc.message
+                break
+            except KeyError as exc:
+                msg = f"unknown param: {exc.args[0]}"
+                break
+            if part["kind"] == "event_log":
+                msg = schema2.log_allowed(fields.get("log"), list(template.get("event_logs") or []))
+                if msg is not None:
+                    break
+        out.append({"param": it["param"], "id": it["id"], "index": ids.index(it["id"]),
+                    "query": q["id"], "ok": msg is None, "message": msg})  # fmt: skip
+    return out
+
+
 def resolve(template: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
-    """The binding snapshot (see the module docstring)."""
+    """The binding snapshot (see the module docstring). [infra-S3] `for_each` queries and
+    sensors are expanded per item (ids `<id>__<item id>`, `item: {param, id}`); a copy its kind
+    refuses → `ParamError` at that item."""
+    for r in item_results(template, params):
+        if not r["ok"]:
+            raise ParamError(r["param"], f"{r['query']}: {r['message']}", (r["index"], None))
+    queries, sensors = expand(template, params)
     meta = {k: copy.deepcopy(template.get(k)) for k in TEMPLATE_META_KEYS}
     meta["source"] = "user" if template.get("source") == "user" else "builtin"
     source_template = {
@@ -176,8 +310,8 @@ def resolve(template: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str,
         "format": SNAPSHOT_FORMAT,
         "template": meta,
         "params": copy.deepcopy(dict(params)),
-        "queries": [_query(q, params) for q in template.get("queries") or []],
-        "sensors": copy.deepcopy(template.get("sensors") or []),
+        "queries": [_query(q, params) for q in queries],
+        "sensors": copy.deepcopy(sensors),
         "instance_sets": schema2.substitute_refs(
             copy.deepcopy(template.get("instance_sets") or []), params
         ),

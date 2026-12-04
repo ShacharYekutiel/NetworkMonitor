@@ -59,6 +59,7 @@ class WinrmSession:
         self._secret: dict[str, Any] = {}
         self._built_for: auth.Policy | None = None
         self.mechanism: str | None = None
+        self.perf_prefetched: dict[str, Any] = {}  # [S3-11] this job's coalesced perf reads
 
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
         s = dict(secret or {})
@@ -109,6 +110,14 @@ class WinrmSession:
                 raise wsman.WsmanError("error", str(exc)) from None
         assert self.client is not None
         return self.client
+
+    async def prepare_job(self, queries: list[Any], ctx: ExecCtx) -> None:
+        """Once per job before its queries (F0 sessions hook): [S3-11] perf queries reading the
+        same class and instances are read in one enumeration."""
+        from netmon.infra.kinds import perf_counter
+
+        self.perf_prefetched = {}
+        await perf_counter.prefetch(self, queries, ctx)
 
     async def _close_http(self) -> None:
         if self.http is not None:

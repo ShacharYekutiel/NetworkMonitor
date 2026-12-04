@@ -43,7 +43,7 @@ from netmon.infra.kinds.base import (
     param_ref,
 )
 
-KEYS = ("log", "types", "event_ids", "sources", "max_rows")
+KEYS = ("log", "types", "event_ids", "sources", "max_rows", "cursor")  # cursor: recomputed
 LOG_RE = re.compile(r"^[A-Za-z0-9 ._-]{1,128}$")
 BUILTIN_LOGS = ("System", "Application")
 TYPES = {"error": 1, "warning": 2, "information": 3, "audit_failure": 5}
@@ -95,21 +95,37 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
     known_keys(d, path, KEYS)
     if "log" not in d:
         raise KindFieldError(path, "missing key: log")
-    log = d["log"]
-    if not isinstance(log, str) or not LOG_RE.match(log):
-        raise KindFieldError(join(path, "log"), f"invalid event log name: {log}")
-    tpath = join(path, "types")
-    types = d.get("types", DEFAULT_TYPES)
-    if not isinstance(types, list) or not 1 <= len(types) <= len(TYPES):
-        raise KindFieldError(tpath, f"invalid value: must be a list of {', '.join(TYPES)}")
-    for i, t in enumerate(types):
-        if t not in TYPES:
-            raise KindFieldError(
-                join(tpath, i), f"invalid value: must be one of {', '.join(TYPES)}"
-            )
     params: list[tuple[str, str, tuple[str, ...]]] = []
+    log: Any = d["log"]
+    ref = param_ref(log)
+    if ref is not None:  # [S3-11] from a param / an item: checked when it is substituted
+        if not PARAM_KEY_RE.match(ref):
+            raise KindFieldError(join(path, "log"), f"invalid value: invalid parameter name: {ref}")
+        params.append(("log", ref, ("string",)))
+        log = {"param": ref}
+    elif not isinstance(log, str) or not LOG_RE.match(log):
+        raise KindFieldError(join(path, "log"), f"invalid event log name: {log}")
+    elif log.lower() == "security":
+        raise KindFieldError(join(path, "log"), "the Security log is never read")
+    tpath = join(path, "types")
+    types: Any = d.get("types", DEFAULT_TYPES)
+    tref = param_ref(types)
+    if tref is not None:
+        if not PARAM_KEY_RE.match(tref):
+            raise KindFieldError(tpath, f"invalid value: invalid parameter name: {tref}")
+        params.append(("types", tref, ("string_list",)))
+        types = {"param": tref}
+    else:
+        if not isinstance(types, list) or not 1 <= len(types) <= len(TYPES):
+            raise KindFieldError(tpath, f"invalid value: must be a list of {', '.join(TYPES)}")
+        for i, t in enumerate(types):
+            if t not in TYPES:
+                raise KindFieldError(
+                    join(tpath, i), f"invalid value: must be one of {', '.join(TYPES)}"
+                )
+        types = sorted(set(types), key=lambda t: TYPES[t])
     ids: Any = []
-    if d.get("event_ids") is not None:
+    if d.get("event_ids") not in (None, []):  # [] = every id (the normalised form)
         ipath = join(path, "event_ids")
         ref = param_ref(d["event_ids"])
         if ref is not None:  # [S3-05] a string_list param of event ids, checked at run time
@@ -126,14 +142,14 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
                 {int_in(x, join(ipath, i), 0, 65535) for i, x in enumerate(d["event_ids"])}
             )
     sources: Any = []
-    if d.get("sources") is not None:
+    if d.get("sources") not in (None, []):  # [] = every source
         sources = wc.names_or_param(
             d["sources"], join(path, "sources"), "sources", MAX_SOURCES, params, "sources"
         )
     max_rows = int_in(d.get("max_rows", DEFAULT_MAX_ROWS), join(path, "max_rows"), 1, MAX_ROWS)
     f = {
         "log": log,
-        "types": sorted(set(types), key=lambda t: TYPES[t]),
+        "types": types,
         "event_ids": ids,
         "sources": sources,
         "max_rows": max_rows,
@@ -146,6 +162,18 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         params_used=tuple(dict.fromkeys(k for _p, k, _t in params)),
         param_fields=tuple(params),
     )
+
+
+def check_run_fields(f: Mapping[str, Any]) -> None:
+    """[S3-11] `log` / `types` as resolved (a param or an item gives them): ValueError if bad."""
+    log = f.get("log")
+    if not isinstance(log, str) or not LOG_RE.match(log):
+        raise ValueError(f"invalid event log name: {log}")
+    if log.lower() == "security":
+        raise ValueError("the Security log is never read")
+    types = f.get("types")
+    if not isinstance(types, list) or not types or any(t not in TYPES for t in types):
+        raise ValueError(f"types must be a list of {', '.join(TYPES)}")
 
 
 def event_ids_of(v: Any) -> list[int]:
@@ -212,6 +240,7 @@ async def execute(session: Any, q: ResolvedQuery, ctx: ExecCtx) -> QueryResult:
     notes: list[str] = []
     try:
         event_ids_of(f.get("event_ids"))
+        check_run_fields(f)
     except ValueError as exc:
         return run.result(q, started, "error", message=str(exc))
 

@@ -85,6 +85,15 @@ def _path(v: Any, path: str) -> tuple[str, tuple[str, ...]]:
     return p, tuple(dict.fromkeys(params))
 
 
+def check_path(v: Any) -> str:
+    """[infra-S3] A path given whole by a param / an item, once substituted: the same rules as a
+    path in the file, and no placeholder left."""
+    p, params = _path(v, "path")
+    if params:
+        raise KindFieldError("path", "invalid value: a path from a parameter cannot hold {param}")
+    return p
+
+
 def _headers(v: Any, path: str) -> dict[str, str]:
     d = mapping(v, path)
     if len(d) > MAX_HEADERS:
@@ -159,8 +168,17 @@ def validate_fields(fields: Mapping[str, Any], path: str) -> ValidatedFields:
         param_fields.append(("port", port_param, ("integer",)))
     elif port is not None:
         port = int_in(port, join(path, "port"), 1, 65535)
-    p, params = _path(d["path"], join(path, "path"))
-    param_fields += [("path", k, PATH_PARAM_TYPES) for k in params]
+    whole = param_ref(d["path"])
+    if whole is not None:  # [infra-S3] S3-11: the whole path from a param / an item
+        if not PARAM_KEY_RE.match(whole):
+            raise KindFieldError(
+                join(path, "path"), f"invalid value: invalid parameter name: {whole}"
+            )
+        p, params = {"param": whole}, (whole,)
+        param_fields.append(("path", whole, ("string",)))
+    else:
+        p, params = _path(d["path"], join(path, "path"))
+        param_fields += [("path", k, PATH_PARAM_TYPES) for k in params]
     if port_param is not None:
         params = tuple(dict.fromkeys((*params, port_param)))
     rows = d.get("rows")
@@ -194,12 +212,20 @@ def describe(fields: Mapping[str, Any]) -> str:
         port_text = f":{port}" if port else ""
     names = ", ".join(str(e.get("field")) for e in fields.get("extract") or [])
     scheme = str(fields.get("scheme") or "https").upper()
-    return f"{scheme} GET {port_text}{fields.get('path')} ({names})"
+    return f"{scheme} GET {port_text}{_path_text(fields.get('path'))} ({names})"
+
+
+def _path_text(p: Any) -> str:
+    """A path for texts; a whole path from a param / an item as `{param: key}` / `{item: f}`."""
+    if isinstance(p, Mapping):
+        k, v = next(iter(p.items()))
+        return f"{{{k}: {v}}}"
+    return str(p or "/")
 
 
 def grant_text(fields: Mapping[str, Any]) -> dict[str, str]:
     """[IT-X8] The built-in "right to grant" of a denied `http_get` query (en / he)."""
-    path = str(fields.get("path") or "/")
+    path = _path_text(fields.get("path"))
     return {
         "en": f"Read-only access to HTTP GET {path} for the account of the device's API "
         "credential (http_api).",
