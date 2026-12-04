@@ -3,10 +3,15 @@
 // "no_items"`), the truncation line naming what limits the list (the setting
 // `dashboards_max_selector_items` for lists, the widget's own `top` for a chart), and the `value`
 // aggregate (`options.aggregate` sum / max / min / count_not_up: the value, the worst copy's status,
-// how many copies and how many without a value). List items are the ordinary items of each type.
+// how many copies and how many without a value). List items are the ordinary rows of each type (plus
+// an optional `item_id`); the copy table's columns are name / status / value / since (09008ad).
 import { useTranslation } from 'react-i18next';
-import type { DashWidget, WidgetResult } from '../../../api/dashboards';
-import type { Status } from '../../../api/types';
+import type {
+  DashWidget,
+  ForEachAggregate,
+  ValuePayload,
+  WidgetResult,
+} from '../../../api/dashboards';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { STATUS_TEXT, statusClass } from '../../../lib/status';
@@ -24,12 +29,10 @@ export function isTemplateSensorBind(w: DashWidget): boolean {
   return !!w.bind && 'template_sensor' in w.bind;
 }
 
-/** `empty_reason` on the result (or, from an older answer shape, on its data). */
+/** `data.empty_reason` (09008ad): zero copies of a for_each sensor. */
 export function emptyReasonOf(r: WidgetResult | undefined): string | null {
   if (!r || r.state !== 'ok') return null;
-  const top = (r as { empty_reason?: string | null }).empty_reason;
-  const inData = (r.data as { empty_reason?: string | null } | null)?.empty_reason;
-  return top ?? inData ?? null;
+  return (r.data as { empty_reason?: string | null } | null)?.empty_reason ?? null;
 }
 
 export function NoItems() {
@@ -57,28 +60,33 @@ export function ForEachCapNote({ widget, result }: { widget: DashWidget; result:
   );
 }
 
-export type AggregatePayload = {
-  value: number | null;
-  unit: string | null;
-  status: Status;
-  copies: number;
-  items_without_value: number;
-};
-
-export function isAggregatePayload(d: unknown): d is AggregatePayload {
-  return !!d && typeof d === 'object' && 'copies' in d && 'items_without_value' in d;
+/** A value payload carrying `aggregate` (09008ad). */
+export function isAggregatePayload(
+  d: unknown,
+): d is ValuePayload & { aggregate: ForEachAggregate } {
+  return !!d && typeof d === 'object' && !!(d as ValuePayload).aggregate;
 }
 
-export function AggregateValue({ widget, data }: { widget: DashWidget; data: AggregatePayload }) {
+export function AggregateValue({
+  widget,
+  data,
+}: {
+  widget: DashWidget;
+  data: ValuePayload & { aggregate: ForEachAggregate };
+}) {
   const { t } = useTranslation();
   const ti = useInfraT();
-  const agg = String(widget.options.aggregate ?? '');
+  const a = data.aggregate;
+  const agg = a.op || String(widget.options.aggregate ?? '');
   const decimals = (widget.options.decimals as number | null | undefined) ?? null;
-  const none = data.value === null;
+  const raw = data.channel.value;
+  const v = typeof raw === 'number' ? raw : raw === null ? null : Number(raw);
+  const status = data.channel.status;
+  const none = v === null || Number.isNaN(v);
   const text =
     agg === 'count_not_up'
-      ? formatNumber(data.value ?? 0, 0)
-      : valueText(data.value, data.unit ?? '', decimals);
+      ? formatNumber(v ?? 0, 0)
+      : valueText(v, data.channel.unit ?? '', decimals);
   return (
     <div
       className="flex h-full min-h-0 flex-col justify-between gap-1"
@@ -90,23 +98,21 @@ export function AggregateValue({ widget, data }: { widget: DashWidget; data: Agg
         data-testid="value-text"
         className={cx(
           'num block truncate text-[clamp(26px,3vw,40px)] font-semibold leading-tight tracking-[-0.02em]',
-          none ? 'text-ink-subtle' : statusClass(data.status, STATUS_TEXT),
+          none ? 'text-ink-subtle' : statusClass(status, STATUS_TEXT),
         )}
       >
         {none ? ti('dash.w.noValue') : text}
       </bdi>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-muted">
-        <span
-          className={cx('inline-flex items-center gap-1', statusClass(data.status, STATUS_TEXT))}
-        >
-          <StatusGlyph status={data.status} />
-          {t(`status.${data.status}`)}
+        <span className={cx('inline-flex items-center gap-1', statusClass(status, STATUS_TEXT))}>
+          <StatusGlyph status={status} />
+          {t(`status.${status}`)}
         </span>
         <span data-testid="value-aggregate-copies">
           {ti(`dash.w.agg.${agg}`, { defaultValue: agg })} ·{' '}
-          {ti('dash.w.copies', { count: data.copies, n: formatNumber(data.copies, 0) })}
-          {data.items_without_value > 0 && (
-            <> · {ti('dash.w.withoutValue', { n: formatNumber(data.items_without_value, 0) })}</>
+          {ti('dash.w.copies', { count: a.copies, n: formatNumber(a.copies, 0) })}
+          {a.items_without_value > 0 && (
+            <> · {ti('dash.w.withoutValue', { n: formatNumber(a.items_without_value, 0) })}</>
           )}
         </span>
       </div>

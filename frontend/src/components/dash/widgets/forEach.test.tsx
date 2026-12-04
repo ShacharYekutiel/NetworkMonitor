@@ -41,6 +41,7 @@ const LIST: StatusListPayload = {
     device_id: 7,
     device_name: 'srv1',
     group_name: null,
+    item_id: i ? 'pages' : 'cpu_q',
   })),
   total: 5,
   problems: 1,
@@ -86,6 +87,12 @@ afterEach(async () => {
 });
 
 describe('[infra-S3] S3-F7 widgets over copies', () => {
+  it('empty_reason only from data (09008ad): on the result itself it is not read', () => {
+    const r = { ...ok(LIST), empty_reason: 'no_items' } as WidgetResult;
+    show(<DashWidgetView widget={fe('status_list', { show: 'all' })} result={r} ctx={ctx()} />);
+    expect(screen.queryByTestId('widget-no-items')).toBeNull();
+  });
+
   it('a list shows the copies by name; truncated names the setting', () => {
     const r: WidgetResult = { ...ok(LIST), truncated: true };
     show(<DashWidgetView widget={fe('status_list', { show: 'all' })} result={r} ctx={ctx()} />);
@@ -108,7 +115,7 @@ describe('[infra-S3] S3-F7 widgets over copies', () => {
   });
 
   it('zero copies: "No items configured" (en / he), not an error', async () => {
-    const r = { ...ok({ ...LIST, rows: [], total: 0 }), empty_reason: 'no_items' } as WidgetResult;
+    const r = ok({ ...LIST, rows: [], total: 0, empty_reason: 'no_items' } as never);
     const { unmount } = show(<DashWidgetView widget={fe('status_list')} result={r} ctx={ctx()} />);
     expect(screen.getByTestId('widget-no-items')).toHaveTextContent('No items configured');
     expect(screen.queryByTestId('widget-error')).toBeNull();
@@ -117,7 +124,7 @@ describe('[infra-S3] S3-F7 widgets over copies', () => {
     show(
       <DashWidgetView
         widget={fe('value', { aggregate: 'sum' })}
-        result={{ ...ok(null), empty_reason: 'no_items' } as WidgetResult}
+        result={ok({ empty_reason: 'no_items' } as never)}
         ctx={ctx({ phone: true })}
       />,
     );
@@ -126,11 +133,20 @@ describe('[infra-S3] S3-F7 widgets over copies', () => {
 
   it('value with aggregate: the value, the worst status, copies and items without a value', () => {
     const r = ok({
-      value: 3,
-      unit: '',
-      status: 'warning',
-      copies: 4,
-      items_without_value: 1,
+      sensor: null,
+      sparkline: null,
+      channel: {
+        key: 'value',
+        name: 'Value',
+        unit: '',
+        value: 3,
+        status: 'warning',
+        warning_min: null,
+        warning_max: null,
+        down_min: null,
+        down_max: null,
+      },
+      aggregate: { op: 'count_not_up', copies: 4, items_without_value: 1 },
     } as never);
     show(
       <DashWidgetView widget={fe('value', { aggregate: 'count_not_up' })} result={r} ctx={ctx()} />,

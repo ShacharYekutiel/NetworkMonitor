@@ -216,7 +216,11 @@ export type ValuePayload = {
   sensor: WidgetSensorRef;
   channel: WidgetChannel;
   sparkline: Point[] | null;
+  /** [infra-S3] 09008ad: `value` + `options.aggregate` over for_each copies (then `sensor` is null,
+   *  `channel.value` the aggregate, `channel.status` the worst copy) */
+  aggregate?: ForEachAggregate | null;
 };
+export type ForEachAggregate = { op: string; copies: number; items_without_value: number };
 export type GaugePayload = Omit<ValuePayload, 'sparkline'> & {
   min: number;
   max: number;
@@ -231,6 +235,8 @@ export type StatusGridItem = {
   device_name: string | null;
   group_name: string | null;
   acknowledged: boolean;
+  /** [infra-S3] a copy of a for_each sensor: its list item id */
+  item_id?: string | null;
 };
 export type StatusGridPayload = {
   of: SelectorOf;
@@ -249,6 +255,8 @@ export type StatusListRow = {
   device_id: number | null;
   device_name: string | null;
   group_name: string | null;
+  /** [infra-S3] a copy of a for_each sensor: its list item id */
+  item_id?: string | null;
 };
 export type StatusListPayload = {
   of: SelectorOf;
@@ -273,6 +281,8 @@ export type TableRow = {
   since: string | null;
   message: string;
   address: string | null;
+  /** [infra-S3] a copy of a for_each sensor: its list item id */
+  item_id?: string | null;
 };
 export type TablePayload = {
   columns: string[];
