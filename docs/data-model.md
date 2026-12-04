@@ -8500,8 +8500,8 @@ match devices **by name only**.
 ## [infra-S4] Schema-2 additions
 
 **`facts: [{fact, query, op: "rows"}]`** (S4-04, 305ed05; lead ruling (a)): a template may declare binding facts.
-`fact` ∈ the code-known list `netmon.templates.schema2.FACT_NAMES` (today only `cluster_member` — a template never
-writes an arbitrary fact that drives product behaviour; `unknown fact: X`); `query` a plain query of the template, not
+`fact` ∈ the code-known list `netmon.templates.schema2.FACT_NAMES` (today `cluster_member`, `sql_host_info`,
+`sql_ag_listeners` — B6, c9ad096; a template never writes an arbitrary fact that drives product behaviour; `unknown fact: X`); `query` a plain query of the template, not
 `for_each` / `each_node` (`unknown query: X`, `a fact reads one query of the binding (not for_each / each_node)`);
 `op: rows` only (true when the query returned at least one row, false when it returned none). The binding snapshot
 carries `facts` (and `members`) top-level only when declared. **Evaluation** (`netmon.infra.bindings.facts.facts_from(declared,
@@ -8512,6 +8512,9 @@ error); other keys of `detected_facts` are kept; `None` = nothing changed (no wr
 `facts` entry names at **3600 s**, even when no sensor reads it. `template_bindings.detected_facts` values are therefore
 strings (probe facts: edition, platform) **or booleans** (declared facts). `windows_server` v2: query `cluster_probe`
 (`service_state` `ClusSvc`) + `facts: [{fact: cluster_member, query: cluster_probe, op: rows}]`.
+**[infra-S5]** `mssql_instance` v2 (B6, c9ad096; QA4's S5-Q1 finding: a query that feeds no sensor, set or fact never
+runs): `facts: [{fact: sql_host_info, query: host, op: rows}, {fact: sql_ag_listeners, query: ag_listeners, op:
+rows}]`, so `host` and `ag_listeners` run every 3600 s.
 
 `queries[].each_node: bool` and `template.members: {query, key, match: "name"}` — architecture § IT.9.3 (messages
 `each_node needs a cluster template`, `members.query must be a query of this template`, `members needs exactly one

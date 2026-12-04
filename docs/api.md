@@ -6441,6 +6441,13 @@ WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>
   **inactive** (no PSRP connection; its sensors `unknown` "Management cmdlets are off") until the area is ON again.
 - `ExchangeCmdlets.feature_state` (Types above) shows it; `PUT /api/settings` and the features read are unchanged (the
   UI derives the rest from the stored values).
+  **Reachability (architect review, 2026-12-04):** `ExchangeCmdlets` is only returned by [infra-S6] endpoints, and
+  every one of them answers `409 feature_disabled` (`infra_applications`) while the area is OFF — exactly the state
+  that `inactive` names. So through these endpoints a client sees `"on"` or `"off"`, and `"inactive"` only in an
+  answer computed in the same request that raced a settings change. The **Features page** is where "inactive" is
+  shown, derived from the stored toggles (`feature_infra_mgmt_cmdlets_enabled` ON and
+  `feature_infra_applications_enabled` OFF) as stated above; the organisation card never needs that state. The type
+  keeps the value (additive, harmless); a client must not rely on receiving it here.
 - Audit: the `feature.enable` / `feature.disable` row of `infra_applications` carries
   `"reactivated": [null, ["infra_mgmt_cmdlets"]]` / `"inactive": [null, ["infra_mgmt_cmdlets"]]` when the cmdlets
   are stored ON.

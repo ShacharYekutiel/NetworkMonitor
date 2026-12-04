@@ -6365,7 +6365,7 @@ mirrored there — the stop compares both); so S4 reads System on **every** node
 - `template.members: {query: <query id>, key: <field>, match: name}` — names the query whose rows are the member nodes
   (S4: `nodes`, field `Name`), so the runtime and the node preview know them; at most one per template.
 - **`facts: [{fact, query, op: rows}]`** (S4-04, 305ed05): code-known fact names (`schema2.FACT_NAMES`, today
-  `cluster_member`); `infra/bindings/facts.py` `facts_from(declared, results, previous)` returns the new
+  `cluster_member`, `sql_host_info`, `sql_ag_listeners` — the last two declared by `mssql_instance` v2, B6 c9ad096); `infra/bindings/facts.py` `facts_from(declared, results, previous)` returns the new
   `detected_facts` or `None` when nothing changed; only an ok, not-truncated result sets a fact (rows > 0 → true,
   0 → false); error / timeout / denied / not_present / unsupported_version / truncated / not run keep the previous value
   and never flip it to false; the planner runs fact queries every 3600 s even when no sensor uses them. Normative text:
