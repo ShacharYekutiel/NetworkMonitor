@@ -139,16 +139,26 @@ def _winrm_libdefaults() -> list[str]:
     ]
 
 
+# a profile section header (MIT: `[name]`, spaces inside allowed, a trailing comment allowed)
+SECTION_RE = re.compile(r"^\s*\[[^\]]*\]\s*(?:[#;].*)?$")
+LIBDEFAULTS_RE = re.compile(r"^\s*\[\s*libdefaults\s*\]\s*(?:[#;].*)?$")
+RELATION_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=")  # a comment line never matches
+
+
 def _merge_libdefaults(base: str, extra: Sequence[str]) -> str:
     """`extra` appended to `base`'s `[libdefaults]` section (after its last key; never a second
-    header), or a new section first when `base` has none."""
+    header), or a new section first when `base` has none. When the section already sets every
+    relation of `extra` (e.g. the admin's own `qualify_shortname`), `base` is kept as it is:
+    MIT uses the first value, and the file never carries two contradictory lines."""
     lines = base.split("\n")
-    if "[libdefaults]" not in (x.strip() for x in lines):
+    start = next((i for i, x in enumerate(lines) if LIBDEFAULTS_RE.match(x)), None)
+    if start is None:
         return "\n".join(["[libdefaults]", *extra, ""]) + "\n" + base
-    start = next(i for i, x in enumerate(lines) if x.strip() == "[libdefaults]")
-    end = next(
-        (i for i in range(start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines)
-    )
+    end = next((i for i in range(start + 1, len(lines)) if SECTION_RE.match(lines[i])), len(lines))
+    have = {m.group(1) for x in lines[start + 1 : end] if (m := RELATION_RE.match(x))}
+    want = {m.group(1) for x in extra if (m := RELATION_RE.match(x))}
+    if want and want <= have:
+        return base
     while end > start + 1 and not lines[end - 1].strip():
         end -= 1
     return "\n".join([*lines[:end], *extra, *lines[end:]])

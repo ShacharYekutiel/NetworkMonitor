@@ -104,6 +104,38 @@ def test_qualify_shortname_only_with_infra_realms() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "header", ["[libdefaults]  # SSO's defaults", "[ libdefaults ]", "  [libdefaults] ; x"]
+)
+def test_merge_finds_a_spaced_or_commented_header(header: str) -> None:
+    """Network lead on 7dcde50: a header with spaces or a trailing comment is still the one
+    `[libdefaults]` (never a second one prepended); the end is the next real section header."""
+    base = f"{header}\n    a = 1\n\n[ realms ]  # r\n    X = {{\n    }}\n"
+    m = kc._merge_libdefaults(base, ["    b = 2"])
+    assert m == f"{header}\n    a = 1\n    b = 2\n\n[ realms ]  # r\n    X = {{\n    }}\n"
+    assert m.count("libdefaults") == 1
+
+
+def test_an_admin_qualify_shortname_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Network lead on 7dcde50: SSO's [libdefaults] that already sets qualify_shortname (any
+    value, any spacing) keeps its own line only: MIT takes the first value; a commented-out
+    line does not count."""
+    for own in ("    qualify_shortname = true", "  qualify_shortname=corp.example"):
+        base = f"[libdefaults]\n    default_realm = EXAMPLE.NET\n{own}\n"
+        assert kc._merge_libdefaults(base, kc.QUALIFY_SHORTNAME) == base
+        monkeypatch.setattr(kp, "krb5_conf", lambda _r, b=base: b)
+        c = kc.compose(["EXAMPLE.NET"], [CORP])
+        assert c is not None and c.text.startswith(base + "\n[realms]")
+        assert c.text.count("qualify_shortname") == 1 and "FQDN" not in c.text
+    for commented in ("    # qualify_shortname = true", "    ;qualify_shortname = x"):
+        base = f"[libdefaults]\n{commented}\n"
+        m = kc._merge_libdefaults(base, kc.QUALIFY_SHORTNAME)
+        assert m == base + "\n".join(kc.QUALIFY_SHORTNAME) + "\n"
+    # a qualify_shortname of another section is not SSO's [libdefaults] one
+    base = "[libdefaults]\n    a = 1\n[appdefaults]\n    qualify_shortname = x\n"
+    assert kc._merge_libdefaults(base, kc.QUALIFY_SHORTNAME).count("qualify_shortname") == 2
+
+
 def test_winrm_only_adds_realms_and_mappings() -> None:
     lab = kc.WinrmRealm("LAB.TEST", ("10.0.0.5:88",))
     c = kc.compose(["EXAMPLE.NET"], [CORP, lab])
