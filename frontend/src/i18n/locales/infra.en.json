@@ -2896,6 +2896,11 @@
     },
     "events": {
       "server": "SharePoint server"
+    },
+    "moveWarn": {
+      "text_one": "Credentials won't be sent to: {{devices}}: it has a site-name (vhost) check.",
+      "text_other": "Credentials won't be sent to: {{devices}}: they have a site-name (vhost) check.",
+      "more": "{{list}} (+{{n}} more)"
     }
   }
 }

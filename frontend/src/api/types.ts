@@ -312,6 +312,8 @@ export type Group = {
   effective_alert_grouping?: EffectiveAlertGrouping | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 export type Device = {
@@ -363,6 +365,8 @@ export type Device = {
   active_device_incident?: DeviceIncidentRef | null;
   created_at: string;
   updated_at: string;
+  /** [infra-S7] NL-V 5: on a PATCH response (a move); absent elsewhere */
+  warnings?: MoveWarning[];
 } & NodeCredentialRefs;
 
 // ---------------------------------------------------------------------------
@@ -765,7 +769,12 @@ export type TreeMoveResult = {
   target_group_id: number | null;
   moved: { device_ids: number[]; group_ids: number[] };
   skipped: { device_ids: number[]; group_ids: number[] };
+  /** [infra-S7] NL-V 5 (always sent by the move; optional for older servers) */
+  warnings?: MoveWarning[];
 };
+
+/** [infra-S7] NL-V 5: a moved device whose vhost check will not send its HTTP credential's login. */
+export type MoveWarning = { code: 'vhost_credential_not_sent'; device_id: number; device: string };
 
 // Sensor type definitions
 export type ConfigFieldType =
@@ -1701,6 +1710,8 @@ export type ImportResponse = {
     ssh_profile_id?: number | null;
   }[];
   errors: { result_id: number; code: ImportErrorCode; message: string; device_id: number | null }[];
+  /** [infra-S7] NL-V 5 (always sent; [] today: new devices have no binding yet) */
+  warnings?: MoveWarning[];
 };
 
 export type StorageType =

@@ -3,11 +3,13 @@
 // When the node saved and the credential did not, the form keeps the saved node: a second Save
 // re-sends only what failed (the `PUT`, plus a `PATCH` of the node when the user changed its
 // fields since), never a second `POST`, and the message says that the node itself was saved.
+// [infra-S7] NL-V 5: a node PATCH (group / device move through the form) shows its move warnings.
 import { useEffect, useRef } from 'react';
 import type { TFunction } from 'i18next';
 import { errorMessage, type ErrorContext } from '../../../lib/errors';
 import type { InfraT } from '../../../i18n/infra';
 import { isApiError } from '../../../api/client';
+import { useMoveWarnings } from '../../../hooks/moveWarnings';
 
 /** The node saved, its `http_api` credential did not; `credsError` is the credential request's error. */
 export class NodeSavedCredsError<N> extends Error {
@@ -62,6 +64,8 @@ export function useNodeSave<N extends { id: number }, B>(opts: {
   onNodeSaved?: (node: N) => void;
 }): (body: B) => Promise<N> {
   const done = useRef<Done<N> | null>(null);
+  // [infra-S7] NL-V 5: a PATCH that moved the node answers `warnings` (one notice, never blocking)
+  const moveWarnings = useMoveWarnings();
   useEffect(() => {
     if (opts.open) done.current = null;
   }, [opts.open]);
@@ -74,8 +78,10 @@ export function useNodeSave<N extends { id: number }, B>(opts: {
       node = prev.node; // unchanged since the node saved: only the credential is re-sent
     } else if (prev) {
       node = await opts.update(prev.node.id, (opts.forUpdate ?? ((b: B) => b))(body));
+      moveWarnings(node);
     } else if (opts.existing) {
       node = await opts.update(opts.existing.id, body);
+      moveWarnings(node);
     } else {
       node = await opts.create(body);
     }

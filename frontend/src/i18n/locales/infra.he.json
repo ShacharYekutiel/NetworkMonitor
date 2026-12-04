@@ -2950,6 +2950,11 @@
     },
     "events": {
       "server": "שרת SharePoint"
+    },
+    "moveWarn": {
+      "text_one": "פרטי כניסה לא יישלחו אל: {{devices}}: יש לו בדיקה עם שם אתר (vhost).",
+      "text_other": "פרטי כניסה לא יישלחו אל: {{devices}}: יש להם בדיקה עם שם אתר (vhost).",
+      "more": "{{list}} (ועוד {{n}})"
     }
   }
 }
