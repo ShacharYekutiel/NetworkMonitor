@@ -8962,13 +8962,16 @@ fields or channels. Created, changed and tested only through `/api/custom-script
 **`sensors.state.custom_script`** (last run only, owner item 49; written by the runtime):
 `{"at", "sha256", "exit_code", "signal", "timed_out", "killed_reason", "duration_ms", "format_used": "nagios" |
 "json" | null, "message", "long_text" (masked, ≤ stdout cap, admin-only in the API), "stdout_truncated",
-"perf_skipped": n, "channels_over_cap": n, "skipped_runs": n, "effective_interval_s", "effective_timeout_s"}`. No
-stderr (debug log only, masked). No history table: past statuses and messages are the sensor's events.
+"perf_skipped": n, "channels_over_cap": n, "skipped_runs": n, "effective_interval_s", "effective_timeout_s",
+"labels": {key: label} (stable key assignment, architecture § IT.13.7; ≤ `custom_scripts_max_channels` entries, an
+entry removed with its channel), "script_thresholds": {key: {warning_min, warning_max, down_min, down_max}} (the
+defaults last written), "ranges": {key: {warn, crit}} (range text, ≤ 64 characters each)}`. No stderr (debug log only, masked). No history table: past statuses and messages are the sensor's events.
 
 **Channels:** `sensor_channels` rows created by the runtime from perf labels / JSON keys (key `[a-z0-9_]{1,64}`, unit
-from the UOM, ≤ `custom_scripts_max_channels`); default thresholds from simple script ranges are stored with
-`source: "script"` in the channel's existing threshold columns' metadata (api `Channel.effective_thresholds.source`);
-an admin's thresholds replace them.
+from the UOM, ≤ `custom_scripts_max_channels`); default thresholds from the script's ranges (architecture § IT.13.7
+mapping) are written into the four threshold columns while those still equal `state.custom_script.script_thresholds`
+(or are all null); `Channel.effective_thresholds.source` is then `"script"`, else `"admin"` and the runtime never
+overwrites them. No new column on the shared `sensor_channels` table.
 
 ## [infra-S8] `custom_script_sensor_secrets`
 

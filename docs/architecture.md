@@ -7872,25 +7872,59 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
 
 - **Format** (`config.format`): `auto` (JSON when stdout, trimmed, starts with `{` and parses as the object below;
   else Nagios), `nagios`, `json`.
-- **Nagios** (Nagios plugin guidelines): exit 0 / 1 / 2 / 3 = up / warning / down / unknown; the first line up to `|`
-  = message (≤ 500 characters); performance data after `|` on the first line and after `|` in the long text (lines
+- **Exit code, both formats:** 0–3 accepted; any other code (≥ 4 or < 0), and any signal, is a failure (below) for
+  Nagios **and** JSON output (S8-01 Q5). For JSON the `status` field sets the script status; the exit code is only
+  checked for that range.
+- **Nagios** (Nagios plugin guidelines): exit 0 / 1 / 2 / 3 = up / warning / down / unknown; the first non-blank line
+  up to `|` = message (≤ 500 characters; blank lines before it are skipped, S8-01 Q7); performance data after `|` on the first line and after `|` in the long text (lines
   after the first); long text kept for admins only. Perf item `'label'=value[UOM];[warn];[crit];[min];[max]`; UOM `s`,
-  `ms`, `us`, `%`, `B`, `KB`, `MB`, `GB`, `TB`, `c` (counter: stored as is, unit `#`); `U` = no value; an item that
-  does not parse is skipped and counted ("2 performance values not understood").
+  `ms`, `us`, `%`, `B`, `KB`, `MB`, `GB`, `TB`, `c` (counter: stored as is, unit `#`); any other UOM of ≤ 16 characters
+  is **kept as written** (`unit_known: false`, shown "unit not recognised"; not counted as not understood); a UOM over
+  16 characters (the `sensor_channels.unit` width) makes the item not understood; `U` = no value; an item that does
+  not parse is skipped and counted ("2 performance values not understood"). A warn / crit / min / max field that
+  cannot be read is ignored and counted in its own note ("1 warning / critical / min / max field not understood and
+  ignored"), the value itself is kept.
 - **JSON:** `{"status": "up|warning|down|unknown", "message": "…", "channels": [{"key", "value", "unit"?, "warn"?,
-  "crit"?}]}`; extra keys ignored; a wrong type → unparseable.
+  "crit"?}]}`; extra keys ignored; a wrong type → unparseable. `warn` / `crit` as a **string** = a Nagios range
+  (rules below); as a **number** N = "above N" (`*_max = N` only, no lower bound; any finite value, negative included)
+  — JSON is NetworkMonitor's own format, so a number means what a user expects, not Nagios' "outside 0..N" (S8-01 Q4).
 - **Unparseable** → the failure status (below), message "unparseable output: <first 200 characters, masked>".
 - **Failure status** (owner item 48): timeout, killed by a limit, exit code > 3 or < 0, a signal, unparseable output,
   empty output → `custom_scripts_failure_status` (`unknown`), per-sensor `on_failure: default | unknown | down`.
   Messages name the cause and its setting: "timed out after 30 s (custom_scripts_timeout_s)", "stopped: memory limit
   512 MB (custom_scripts_memory_mb)", "exit code 4".
-- **Channels:** perf label / JSON key → channel key (lower-case, `[a-z0-9_]`, ≤ 64, collisions suffixed `_2`…); first
-  seen = created, unit from the UOM; at most `custom_scripts_max_channels` per sensor — more → not stored, status note
+  **Who writes which message (S8-01 Q6):** the runtime (S8-08) handles `timed_out` and `killed_reason` from the
+  runner's reply **first** and does not call the parser for those runs (a timeout kill also carries a signal; the
+  timeout message wins). The parser receives `exit_code` and `signal` only and produces "exit code N", "stopped by
+  signal N", "unparseable output …" and "no output".
+- **Channels:** perf label / JSON key → channel key (S8-01 Q3):
+  - base key: NFKD, ASCII-folded, lower-case, runs of other characters → `_`, trimmed, ≤ 64; a label with no ASCII
+    letter or digit (Hebrew, `/`) → `c_<first 8 hex of SHA-256(label)>` — stable across runs;
+  - **stable assignment**, independent of output order: the sensor keeps `state.custom_script.labels` (`{key:
+    label}`); a label already in it keeps its key; new labels are assigned in **sorted label order** after all known
+    labels; a new label gets its base key when that key is free (not a known key, not taken in this run), else
+    `<base, trimmed to 55>_<first 8 hex of SHA-256(label)>`. So two colliding labels never swap keys between runs, and
+    a label's key never changes once assigned;
+  - first seen = created, unit from the UOM; at most `custom_scripts_max_channels` per sensor — more → not stored, status note
   "N values not stored: channel limit (custom_scripts_max_channels)". A channel not reported in a run gets no value
   (gap), never deleted automatically; the sensor page offers "remove channel".
-- **Thresholds:** the script's `warn` / `crit` become the channel's **default** thresholds (shown as source
-  `script`) only for simple ranges `N` (above), `N:` (below), `~:N`, `0:N`; other ranges (`@`, `a:b` with a > 0) are
-  shown as text and not applied. An admin's thresholds always win.
+- **Thresholds (S8-01 Q2 — Nagios semantics wherever the data model can express them):** `warn` → `warning_min` /
+  `warning_max`, `crit` → `down_min` / `down_max` (the `sensor_channels` columns: status when `value < min` or
+  `value > max`, i.e. "outside min..max", which is Nagios' default alert sense):
+
+  | Nagios range | Alert when | Mapped to |
+  |---|---|---|
+  | `N` (= `0:N`) | < 0 or > N | `min = 0`, `max = N` |
+  | `N:` | < N | `min = N` |
+  | `~:N` | > N | `max = N` |
+  | `N:M` (N ≤ M, any N) | < N or > M | `min = N`, `max = M` |
+  | `~:` | never | nothing |
+  | `@…` (alert **inside** a range) | inside | **not mapped** (the data model has no "inside" rule): shown as text on the channel, counted in a note "1 range alerting inside a band not applied" |
+
+  These are **defaults** (source `script`): the runtime writes them into the columns only while the columns still
+  equal the script defaults it last wrote (`state.custom_script.script_thresholds[key]`, the four values) or are all
+  null; once an admin changed any of the four (they differ), the runtime never overwrites them and the source is
+  `admin`. Range text of each item is kept in `state.custom_script.ranges[key]` for display.
 - **Sensor status** = worst of the script's status and the channel threshold statuses; `unknown` from the script is
   kept as `unknown` (not "worst-ed" away by an up channel). Message: the script's message unless a NetworkMonitor
   threshold set the status (then the breach text, as other sensors).

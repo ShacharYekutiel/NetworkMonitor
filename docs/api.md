@@ -6658,8 +6658,12 @@ type ScriptLastRun = {
   format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
   long_text: string | null;                 // masked; admin only (owner item 49); never stderr
   stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number };
-type ScriptTestResult = ScriptLastRun & { channels: { key: string; value: number | null; unit: string;
-  default_warning: number | null; default_down: number | null }[] };
+type ScriptThresholds = { warning_min: number | null; warning_max: number | null;
+  down_min: number | null; down_max: number | null };          // the sensor_channels columns (S8-01 Q1)
+type ScriptTestResult = ScriptLastRun & { channels: { key: string; label: string; value: number | null; unit: string;
+  unit_known: boolean;                      // false: the script's unit kept as written ("unit not recognised")
+  default_thresholds: ScriptThresholds | null;   // from warn / crit per architecture § IT.13.7; null: none mapped
+  ranges: { warn: string | null; crit: string | null } }[] };   // the script's range text as written
 type ScriptProfileGrant = { profile_id: number; name: string; kind: string; granted_by: string | null;
   granted_at: string; sensors: number };
 ```
