@@ -7720,7 +7720,7 @@ named-pipe security), `json`, `struct`.
 |---|---|---|---|---|---|
 | Docker | service `script-runner`, same image, command `netmon script-runner` | `user: 10002:10002` (app: 10001); x-hardening (`cap_drop: ALL`, `no-new-privileges`, read-only root, `/tmp` tmpfs), `mem_limit`, `pids_limit`, the app's ping sysctl, **no** `netmon-data` volume, **no** `env_file` and no `DATABASE_URL` / password variable; own network `netmon-scripts` (a bridge; by default the same outbound reach as the app; the guide shows how to tighten it: `internal: true`, a customer network, or `network_mode: none` in an override — owner item 56) | host `${NETMON_SCRIPTS_DIR:-/etc/netmon/scripts}` bind-mounted **read-only** at `/scripts` | `/run/netmon-runner/runner.sock` in volume `netmon-runner`, mounted in both containers | compose profile `scripts` (owner item 41): `docker compose … --profile scripts up -d` |
 | native Linux | `netmon-script-runner.service` + `.socket`, `ExecStart=/opt/netmon/venv/bin/netmon script-runner` | `DynamicUser=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, `CapabilityBoundingSet=` (empty), `InaccessiblePaths=/var/lib/netmon`, `ReadOnlyPaths=/etc/netmon/scripts`, `MemoryMax=`, `TasksMax=`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` | `/etc/netmon/scripts`, root:root 0755, created by `install.sh` | `/run/netmon-runner/runner.sock`, socket unit `SocketUser=root`, `SocketGroup=netmon`, `SocketMode=0660` | installed **disabled**: `systemctl enable --now netmon-script-runner.socket` |
-| native Windows | service `NetMonScriptRunner` (NSSM), `netmon.exe script-runner` | virtual account `NT SERVICE\NetMonScriptRunner`, set with `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (S8-D1 (5); NSSM stable may not support virtual accounts; fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, or CIM `Win32_Service.Change`), verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
+| native Windows | service `NetMonScriptRunner`: **NSSM for the process** (`netmon.exe script-runner`) | virtual account `NT SERVICE\NetMonScriptRunner`, set with **`sc.exe`**: `sc.exe config NetMonScriptRunner obj= "NT SERVICE\NetMonScriptRunner"` and **no** `password=` (NSSM 2.24 cannot set a virtual account — it passes an empty password instead of NULL; verified on `windows-latest`, IT.13.13 (5)); fallbacks `ChangeServiceConfigW` through `ctypes` with a NULL password, then CIM `Win32_Service.Change`; verified with `sc.exe qc`, `SeServiceLogonRight` checked; no entry on the data directory's ACL (SYSTEM + Administrators only, as today) | `%ProgramFiles%\NetworkMonitor\scripts`: Administrators + SYSTEM full, the runner's SID read / execute, inheritance removed | named pipe `\\.\pipe\netmon-script-runner`, DACL: SYSTEM (the app runs as LocalSystem) + Administrators | installed **Disabled** |
 
 The app finds the runner at `NETMON_SCRIPT_RUNNER_SOCKET` (default per platform as above); an absent socket =
 runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remove the runner's service / units and
@@ -7869,8 +7869,10 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
   - Windows: **one Job Object per run**, never `JOB_OBJECT_LIMIT_BREAKAWAY_OK` / `SILENT_BREAKAWAY_OK`, with
     `JOB_OBJECT_LIMIT_PROCESS_MEMORY`, `…_JOB_TIME` (CPU), `…_ACTIVE_PROCESS`, `…_KILL_ON_JOB_CLOSE`,
     `…_DIE_ON_UNHANDLED_EXCEPTION`; the process is created suspended, assigned, resumed; timeout →
-    `TerminateJobObject` (grandchildren are in the job). The `ctypes` code and struct layouts are written and verified
-    (S8-D1 (6)); **behaviour is tested by the Windows CI job S8-D6** (tree kill, no breakaway).
+    `TerminateJobObject` (grandchildren are in the job). Verified on `windows-latest` (S8-D6, IT.13.13 (6)): tree kill,
+    breakaway refused, memory, process count, CPU. A per-process CPU-limit stop shows as exit status `0xC0000044`
+    (`STATUS_QUOTA_EXCEEDED`, pinned by a test because Microsoft documents it only for the job-wide limit): the runner
+    reports `killed_reason: "cpu"` ("stopped: CPU limit 60 s (custom_scripts_cpu_seconds)") instead of an exit code.
   - **Output cap:** output beyond `stdout_max` / `stderr_max` is cut **visibly**: `stdout_truncated: true`, sensor note
     "output cut at 65 536 bytes (custom_scripts_stdout_max_bytes)"; values that were in the cut part are reported
     missing, never silently dropped.
@@ -8131,16 +8133,32 @@ Tested on Ubuntu 24.04, kernel 6.18, Python 3.14 / 3.13, go1.24.7, OpenJDK 21 (`
    `RLIMIT_DATA`; hard total from `mem_limit` / `MemoryMax=`.
 4. **Processes:** `RLIMIT_NPROC` is per UID, system-wide, threads included; `pids.max` in a per-run cgroup is exact. →
    cgroup when delegated, else the multiplied `RLIMIT_NPROC`; default 64 tasks.
-5. **Windows account:** `sc.exe config … obj= "NT SERVICE\…"` without `password=`; NSSM stable may not support it;
-   fallbacks `ChangeServiceConfigW` / CIM; check `SeServiceLogonRight`. → IT.13.2; verified in S8-D6 where a hosted
-   runner allows, else owner item 57.
-6. **Job Object:** `ctypes` code and struct layouts verified; behaviour untested on Windows. → S8-D6.
+5. **Windows account (verified on `windows-latest`, S8-D6):** `sc.exe config <svc> obj= "NT SERVICE\<svc>"` without
+   `password=` works. NSSM 2.24 (Chocolatey) **cannot** set a virtual account: `nssm set <svc> ObjectName "NT
+   SERVICE\<svc>" ""` fails with "ChangeServiceConfig(): The account name is invalid or does not exist" (it passes an
+   empty password, not NULL); `test_spike5_nssm_cannot_set_a_virtual_account` asserts the refusal and fails if NSSM ever
+   accepts it. → `install.ps1` uses NSSM for the process and `sc.exe` for the account, fallbacks `ChangeServiceConfigW`
+   (NULL password) and CIM `Win32_Service.Change` (IT.13.2). On the hosted runner the virtual-account service started,
+   could not read a SYSTEM + Administrators data directory, and its SYSTEM-only pipe refused an elevated administrator
+   and admitted SYSTEM.
+6. **Job Object (verified on `windows-latest`, S8-D6):**
+   - tree kill: a grandchild and a great-grandchild die on `TerminateJobObject` and on closing the last handle; a
+     `CREATE_BREAKAWAY_FROM_JOB` child is refused;
+   - memory: a process over the limit fails with `MemoryError`;
+   - process count: a third process beyond the limit fails to start;
+   - CPU time: a process over the per-process limit ends with exit status `0xC0000044` (`STATUS_QUOTA_EXCEEDED`).
+     Microsoft documents this status only for the whole-job limit (`ERROR_NOT_ENOUGH_QUOTA`), not the per-process one,
+     so it is **pinned by a test**; the runner maps `0xC0000044` to `killed_reason: "cpu"` ("CPU limit", IT.13.5);
+   - `FILE_SHARE_READ` hold: writes, replace and delete of the held file fail while the interpreter still runs it;
+   - arguments passed without a shell arrive unchanged.
 7. **Tree kill:** a `setsid` grandchild ignoring TERM survives `killpg`; a per-run subreaper sweep or `cgroup.kill`
    works; Windows one Job Object per run without breakaway. → IT.13.5.
 
-**Still open:** Job Object behaviour and the virtual account until S8-D6 runs; what a hosted Windows runner cannot
-cover (Windows Server 2016 / 2019, the full installer on a real server) — owner item 57; delegated cgroup v2 inside
-Docker (normally not writable without privileges: Docker uses the `rlimit` / `subreaper` modes, shown on the card).
+**Still open:** only what a hosted Windows runner cannot cover — Windows Server 2016 / 2019, the full installer with
+PostgreSQL on a real server, domain policies (e.g. "Log on as a service", antivirus) — owner item 57.
+
+**Known limitation (decided, not open):** a delegated cgroup v2 is normally not writable inside Docker without extra
+privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runner card shows them.
 
 #### IT.13.14 Work breakdown
 
