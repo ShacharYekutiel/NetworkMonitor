@@ -106,12 +106,18 @@ def _is_ours(t: Tracked) -> bool:
     return st is not None and int(st[19]) == t.start and _has_token(t.pid, t.token)
 
 
-def _track(pid: int, token: str) -> Tracked:
+def _track(pid: int, token: str, seconds: float = 2.0) -> Tracked:
     """Identify a process the test started (it carries the test's token) right after its pid
-    was read; fails if that pid is not, or no longer, the test's process."""
-    st = _stat_fields(pid)
-    assert st is not None and _has_token(pid, token), f"pid {pid} is not this test's process"
-    return Tracked(pid, int(st[19]), token)
+    was read; fails if that pid is not, or no longer, the test's process. Bounded wait: right
+    after Popen returns, /proc/<pid>/environ can still read empty (seen in ~1/3 of 300 tries on
+    Linux 6.18 / Python 3.14) until the new image's environment is in place."""
+    end = time.monotonic() + seconds
+    while True:
+        st = _stat_fields(pid)
+        if st is not None and _has_token(pid, token):
+            return Tracked(pid, int(st[19]), token)
+        assert time.monotonic() < end, f"pid {pid} is not this test's process"
+        time.sleep(0.01)
 
 
 def _spike_env(token: str) -> dict[str, str]:
@@ -223,12 +229,11 @@ def test_cleanup_kill_spares_a_process_that_reused_a_tracked_pid() -> None:
         assert st is not None
         stale = Tracked(foreign.pid, int(st[19]), token)  # same pid and start, but not ours
         assert _force_kill(stale) is False
-        st = _stat_fields(same_token.pid)
-        assert st is not None
-        earlier = Tracked(same_token.pid, int(st[19]) - 1, token)  # token right, start wrong
+        real = _track(same_token.pid, token)  # the token is visible: only the start differs
+        earlier = Tracked(real.pid, real.start - 1, token)  # token right, start wrong
         assert _force_kill(earlier) is False
         with pytest.raises(AssertionError):
-            _track(foreign.pid, token)
+            _track(foreign.pid, token, seconds=0.3)
         tracked = _track(ours.pid, token)
         assert _force_kill(tracked) is True
         assert ours.wait(10) == -signal.SIGKILL
