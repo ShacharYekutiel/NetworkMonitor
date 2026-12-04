@@ -847,3 +847,17 @@ installer.
 **Recommendation:** add the runner there only after you have run the S8 test round.
 
 **Provisional default:** not added. Reversible.
+
+## 56. A script can reach any host the runner's network allows (for your information, with one choice)
+
+NetworkMonitor's outbound-address protection checks the addresses the product itself contacts. A script is code the
+OS administrator wrote: it can contact any host the runner's network allows, and the product cannot check that. The UI
+and the guide say so; nowhere is egress protection claimed for scripts.
+
+**Options (Docker):** a. the runner sidecar gets its own network, by default the same reach as the application, and
+the guide shows how to narrow it; b. the runner gets no network by default (scripts that check other hosts then fail
+until the admin opens it).
+
+**Recommendation:** a.
+
+**Provisional default:** a. Reversible: the compose file.
