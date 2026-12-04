@@ -231,7 +231,6 @@ def test_system_binary_runs_under_the_runner(
     argv: list[str],
     expected: str,
     sealed: bool,
-    tmp_path: Path,
 ) -> None:
     name = os.path.basename(binary)
     shutil.copy2(os.path.realpath(binary), cfg.scripts_dir / name)
@@ -242,7 +241,7 @@ def test_system_binary_runs_under_the_runner(
             raise PermissionError(errno.EACCES, "vm.memfd_noexec = 2")
 
         monkeypatch.setattr(exec_posix, "sealed_copy", no_memfd)
-    checks_name = sealed and _checks_its_executable_name(binary, tmp_path)
+    checks_name = sealed and _checks_its_executable_name(binary, argv)
     extra = {"limits": {"sealed_suspect_ms": 5000}} if checks_name else {}
     resp = run(cfg, name, argv=argv, require_sealed_copy=sealed, **extra)
     if checks_name:
@@ -260,17 +259,25 @@ def test_system_binary_runs_under_the_runner(
     assert ok, _diagnose(binary, argv, resp)
 
 
-def _checks_its_executable_name(binary: str, tmp_path: Path) -> bool:
-    """True when `binary` refuses to run if its executable's file name is not the utility's
-    name (the Rust coreutils patch on ubuntu-26.04). Probed apart from the runner: a copy under
-    another file name, started with argv[0] = the utility's name."""
-    probe = tmp_path / "exe-name-probe" / "not-the-utility"
-    probe.parent.mkdir(exist_ok=True)
-    shutil.copy2(os.path.realpath(binary), probe)
-    out = subprocess.run(
-        [os.path.basename(binary), "--version"], executable=probe, capture_output=True,
-        text=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, check=False,
-    )  # fmt: skip
+def _checks_its_executable_name(binary: str, argv: list[str]) -> bool:
+    """True when `binary` refuses to run from an anonymous in-memory copy because its
+    executable's file name (`/proc/self/exe` -> `/memfd:<name> (deleted)`) is not the utility's
+    name (the Rust coreutils patch on ubuntu-26.04). Probed apart from the runner's code: a plain
+    memfd named after the binary, exec'd through /proc/self/fd with argv[0] = its name and the
+    test's arguments. (A renamed copy on disk is not enough: CI at 3807487 showed the patch
+    accepts it, so the probe must use a memfd as the sealed copy does.)"""
+    name = os.path.basename(binary)
+    fd = os.memfd_create(name, 0)  # no MFD_CLOEXEC: the child execs it via /proc/self/fd
+    try:
+        with open(os.path.realpath(binary), "rb") as f:
+            os.write(fd, f.read())
+        out = subprocess.run(
+            [name, *argv], executable=f"/proc/self/fd/{fd}", pass_fds=(fd,),
+            capture_output=True, text=True, timeout=30,
+            env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, check=False,
+        )  # fmt: skip
+    finally:
+        os.close(fd)
     return out.returncode != 0 and "does not match executable name" in out.stderr
 
 
