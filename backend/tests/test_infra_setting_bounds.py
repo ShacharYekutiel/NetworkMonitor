@@ -22,8 +22,9 @@ from tests.test_infra_sets import coll, sets_template  # noqa: F401 (fixtures)
 
 WARN = {"setting": "infra_sql_backup_full_warning_h", "param": "backup_full_warning_h"}
 DOWN = {"setting": "infra_sql_backup_full_down_h", "param": "backup_full_down_h"}
-CHANNEL = {"key": "full_backup_age_h", "from": "age_h", "unit": "h", "warning_max": WARN,
-           "down_max": DOWN}  # fmt: skip
+# B1's normalised shape: the numbers stay (the settings' defaults), `bounds_from` beside them
+CHANNEL = {"key": "full_backup_age_h", "from": "age_h", "unit": "h", "warning_max": 168.0,
+           "down_max": 336.0, "bounds_from": {"warning_max": WARN, "down_max": DOWN}}  # fmt: skip
 SETTINGS = {"infra_sql_backup_full_warning_h": 168, "infra_sql_backup_full_down_h": 336}
 
 
@@ -36,7 +37,9 @@ def test_resolve_order() -> None:
     assert bounds.resolve_ref(WARN, {"backup_full_warning_h": -1}, SETTINGS) == 168
     assert bounds.resolve_ref({"setting": "infra_sql_backup_full_warning_h", "param": None},
                               {"backup_full_warning_h": 5}, SETTINGS) == 168  # fmt: skip
-    assert bounds.stored_bound(WARN) is None and bounds.stored_bound(3) == 3.0
+    assert bounds.stored_bound(CHANNEL, "warning_max") is None
+    assert bounds.stored_bound({"key": "x", "warning_max": 3}, "warning_max") == 3.0
+    assert bounds.resolve_ref(WARN, {}, {}, 168.0) == 168.0  # the number: only the fallback
     assert bounds.has_refs([CHANNEL]) and not bounds.has_refs([{"key": "x", "warning_max": 1}])
     # the bind stores NULL for a reference (never the dict)
     row = bsvc._channels([CHANNEL])[0]  # noqa: SLF001
@@ -76,7 +79,7 @@ def test_evaluation_order() -> None:
 
 
 # ---------------------------------------------------------------- through the writer
-PLAIN = {**CHANNEL, "warning_max": 168.0, "down_max": 336.0}
+PLAIN = {k: v for k, v in CHANNEL.items() if k != "bounds_from"}
 
 
 async def _setup(
@@ -237,17 +240,20 @@ def test_set_max_skip_when_status_from_pure() -> None:
     from netmon.infra.sets import sync as ssync
 
     ref = {"setting": "infra_sql_database_sensor_max"}
-    assert bounds.set_max(ref, {"infra_sql_database_sensor_max": 2}, 500) == (2, ref["setting"])
-    assert bounds.set_max(ref, {"infra_sql_database_sensor_max": 900}, 500)[0] == 500  # clamped
-    assert bounds.set_max(ref, None, 500)[0] == 500 and bounds.set_max(7, None, 5) == (5, None)
     spec = {
         "id": "databases",
         "query": "q",
         "key": "name",
         "label": "name",
-        "max": ref,
+        "max": 500,  # the setting's default (B1's normalised shape)
+        "max_from": ref,
         "sensor": {"channels": []},
     }
+    key = ref["setting"]
+    assert bounds.set_max(spec, {key: 2}, 500) == (2, key)
+    assert bounds.set_max(spec, {key: 900}, 300)[0] == 300  # clamped to infra_set_max_instances
+    assert bounds.set_max(spec, None, 800)[0] == 500  # the default without the settings
+    assert bounds.set_max({"max": 7}, None, 5) == (5, None)
     rows = [{"name": f"db{i}"} for i in range(5)]
     got = splan.preview_counts(
         spec, rows, max_setting=500, settings={"infra_sql_database_sensor_max": 2}
@@ -315,6 +321,32 @@ def test_skip_and_status_from_in_evaluation() -> None:
     nrow = SimpleNamespace(
         key="n", unit="", warning_min=None, warning_max=0.0, down_min=None, down_max=None
     )
+    # a rollup channel with skip_when: the listed rows are left out of its computation
+    two = CollectResult(
+        "j",
+        "db",
+        1,
+        "2026-12-04T10:00:00Z",
+        "2026-12-04T10:00:01Z",
+        "ok",
+        results=[QueryResult("q", 7, "ok", rows=[{"name": "tempdb"}, {"name": "appdb"}])],
+    )
+    rc = {
+        "key": "n",
+        "compute": {"op": "count"},
+        "warning_max": 0,
+        "skip_when": {"field": "name", "in_setting": "infra_sql_backup_skip_databases"},
+    }
+    rt_ = writer.Target(1, "rollup", "q", 7, {"id": "overdue", "channels": [rc]})
+    for listed, n in ((["TEMPDB"], 1.0), ([], 2.0), (["tempdb", "appdb"], 0.0)):
+        ev = writer.evaluate_target(
+            rt_,
+            writer.WriteItem(two, [rt_]),
+            [nrow],
+            {},
+            bound_values=({}, {"infra_sql_backup_skip_databases": listed}),
+        )
+        assert ev.channels[0].value == n, listed
     for st in ("warning", "down"):
         ev = writer.evaluate_target(
             t,
@@ -345,7 +377,7 @@ async def test_setting_forms_through_sync_and_writer(
         "resolved"
     ]
     svc = next(s for s in snap["instance_sets"] if s["id"] == "svc")
-    svc["max"] = {"setting": "infra_sql_database_sensor_max"}
+    svc["max_from"] = {"setting": "infra_sql_database_sensor_max"}  # `max` stays 3
     svc["sensor"]["channels"] = [
         {
             "key": "v",

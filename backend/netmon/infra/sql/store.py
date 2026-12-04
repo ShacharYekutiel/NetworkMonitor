@@ -537,7 +537,7 @@ async def preview_settings(session: Any, snapshot: Mapping[str, Any]) -> dict[st
     when the snapshot has one; None otherwise)."""
     from netmon.infra.collector import bounds
 
-    if not any(bounds.setting_ref(s.get("max")) for s in snapshot.get("instance_sets") or []):
+    if not any(bounds.max_setting(s) for s in snapshot.get("instance_sets") or []):
         return None
     from netmon.services import settings as settings_svc
 

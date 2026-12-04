@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 
 from netmon.api.errors import ApiError, validation_error
 from netmon.infra.bindings import resolve
-from netmon.infra.collector.bounds import set_max, stored_bound  # [infra-S5]
+from netmon.infra.collector.bounds import stored_bound  # [infra-S5]
 from netmon.models import Device, Sensor, SensorChannel
 from netmon.models.infra import InfraInstanceSet, TemplateBinding
 from netmon.services import settings as settings_svc
@@ -253,7 +253,7 @@ def _channels(defs: list[Mapping[str, Any]]) -> list[SensorChannel]:
             unit=str(c.get("unit") or "")[:16],
             status="unknown",
             last_value=None,
-            **{b: stored_bound(c.get(b)) for b in BOUNDS},  # [infra-S5] a setting ref: NULL
+            **{b: stored_bound(c, b) for b in BOUNDS},  # [infra-S5] `bounds_from`: NULL
         )
         for c in ordered
     ]
@@ -330,8 +330,8 @@ def set_rows(binding: TemplateBinding, snapshot: Mapping[str, Any], max_cap: int
             auto_add="rules",
             rules=None,
             exclude=None,
-            # [infra-S5] a `max` that follows a setting reads it at each sync (the cap here)
-            max_instances=set_max(s["max"], None, max_cap)[0],
+            # [infra-S5] a `max_from` set reads its setting at each sync (the default here)
+            max_instances=max(1, min(int(s["max"]), max_cap)),
             missing_policy=s["missing_policy"],
             missing_days=int(s.get("missing_days") or 7),
             sync_interval_s=int(s.get("sync_interval_s") or 3600),
@@ -668,11 +668,11 @@ async def apply_upgrade(
             row.unit = str(c.get("unit") or "")[:16]
             prev = och.get(c["key"])
             edited = prev is not None and any(
-                getattr(row, x) != stored_bound(prev.get(x)) for x in BOUNDS
+                getattr(row, x) != stored_bound(prev, x) for x in BOUNDS
             )
             if take_new_defaults or not edited:
                 for x in BOUNDS:
-                    setattr(row, x, stored_bound(c.get(x)))  # [infra-S5] a setting ref: NULL
+                    setattr(row, x, stored_bound(c, x))  # [infra-S5] `bounds_from`: NULL
     b.template_version = int(template["version"])
     b.template_source = "user" if template.get("source") == "user" else "builtin"
     b.params = snap["params"]

@@ -510,10 +510,10 @@ async def _syncs(
         # [infra-S5] a `max` that follows a setting (owner item 20) is read at each sync
         from netmon.infra.collector import bounds as cb
 
-        follows = cb.setting_ref(spec.get("max"))
+        follows = cb.max_setting(spec)
         if follows is not None:
             want = await setting(session, follows)
-            limit = cb.set_max(spec["max"], {follows: want}, int(max_setting))[0]
+            limit = cb.set_max(spec, {follows: want}, int(max_setting))[0]
             if sr.max_instances != limit:
                 sr.max_instances = limit  # the set's API shows the value in force
         policy = sync_plan.SyncPolicy(

@@ -1,19 +1,24 @@
-"""[infra-S5] Setting-bound channel thresholds (owner item 19; architecture § IT.10.8 "thresholds
-of the backup channels default to the item 19 settings").
+"""[infra-S5] Setting-backed values of schema-2 templates, resolved at evaluation / sync (owner
+items 19–21; architecture § IT.10.8 / IT.10.11; data-model § Schema 2 `sensors[]`).
 
-A schema-2 channel bound (`warning_min` / `warning_max` / `down_min` / `down_max`) may be a
-reference `{"setting": <settings key>, "param": <integer param key> | null}` instead of a
-number. It is resolved **at evaluation** (pure; the writer reads the settings and the bindings'
-params once per batch):
+Normalised shape (B1's loader, S5-05): the plain values stay as they were (numbers), and beside
+them, only when used:
 
-1. the sensor's own stored threshold (the F0 per-sensor override, a number on the channel row)
-   wins over everything;
-2. else the binding's param value when set and non-zero;
-3. else the setting's current value — so a settings change applies at the next evaluation,
-   with no rebind.
+- **channel** `bounds_from: {<bound>: {"setting": <key>, "param": <key> | None}}` — the bound
+  (`warning_min` / `warning_max` / `down_min` / `down_max`) follows a setting. Value at
+  evaluation: the sensor's own stored threshold (the F0 per-sensor override) first; else the
+  binding's param when it is a number > 0; else the setting's current value; the plain number
+  (the setting's default) only when the setting cannot be read. The channel row stores NULL
+  for such a bound until a user sets an override (`stored_bound`).
+- **instance set** `max_from: {"setting": <key>}` (item 20) — `max` follows the setting, read at
+  each sync and preview, clamped to `infra_set_max_instances`.
+- **channel** `skip_when: {"field", "in_setting"}` (item 19) — rows whose field is in the list
+  setting: a set sensor's channel is not evaluated (no value, no status); a rollup's (or a
+  scalar sensor's) channel leaves those rows out of its computation.
+- **rollup channel** `status_from: {"setting"}` (item 21) — a crossed bound gives the setting's
+  status (`warning` | `down`).
 
-A reference is never stored on the channel row: the row keeps `NULL` (`stored_bound`) until a
-user sets an override."""
+Pure: the writer / the sync read the settings and the bindings' params once per batch."""
 
 from __future__ import annotations
 
@@ -21,21 +26,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 BOUNDS = ("warning_min", "warning_max", "down_min", "down_max")
-
-
-def is_ref(v: Any) -> bool:
-    return isinstance(v, Mapping) and isinstance(v.get("setting"), str)
-
-
-def stored_bound(v: Any) -> float | None:
-    """What a channel row stores for a template bound: the number, or NULL for a reference."""
-    if is_ref(v) or isinstance(v, bool):
-        return None
-    return float(v) if isinstance(v, (int, float)) else None
-
-
-def has_refs(defs: Iterable[Mapping[str, Any]]) -> bool:
-    return any(is_ref(c.get(b)) for c in defs for b in BOUNDS)
+STATUSES = ("warning", "down")
 
 
 def _number(v: Any) -> float | None:
@@ -44,33 +35,56 @@ def _number(v: Any) -> float | None:
     return float(v)
 
 
+def _ref(v: Any) -> Mapping[str, Any] | None:
+    return v if isinstance(v, Mapping) and isinstance(v.get("setting"), str) else None
+
+
+def bound_refs(c: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
+    """bound → `{"setting", "param"}` of a channel's `bounds_from` (only valid entries)."""
+    bf = c.get("bounds_from")
+    if not isinstance(bf, Mapping):
+        return {}
+    return {b: r for b in BOUNDS if (r := _ref(bf.get(b))) is not None}
+
+
+def stored_bound(c: Mapping[str, Any], b: str) -> float | None:
+    """What a channel row stores for bound `b`: NULL while it follows a setting, else the
+    template's number."""
+    if b in bound_refs(c):
+        return None
+    return _number(c.get(b))
+
+
+def has_refs(defs: Iterable[Mapping[str, Any]]) -> bool:
+    return any(bound_refs(c) for c in defs)
+
+
 def resolve_ref(
-    ref: Mapping[str, Any], params: Mapping[str, Any], settings: Mapping[str, Any]
+    ref: Mapping[str, Any],
+    params: Mapping[str, Any],
+    settings: Mapping[str, Any],
+    fallback: Any = None,
 ) -> float | None:
-    """The bound's value now: the binding's param when it is a number > 0, else the setting."""
+    """The bound's value now: the binding's param when it is a number > 0, else the setting
+    (else the template's number)."""
     pkey = ref.get("param")
     if isinstance(pkey, str):
         pv = _number(params.get(pkey))
         if pv is not None and pv > 0:  # 0 (the default) or below: follow the setting
             return pv
-    return _number(settings.get(str(ref["setting"])))
+    v = _number(settings.get(str(ref["setting"])))
+    return v if v is not None else _number(fallback)
 
 
 def dynamic_bounds(
     defs: Iterable[Mapping[str, Any]], params: Mapping[str, Any], settings: Mapping[str, Any]
 ) -> dict[str, dict[str, float | None]]:
-    """channel key → bound → resolved value, for the reference bounds of `defs` only."""
+    """channel key → bound → resolved value, for the setting-backed bounds of `defs` only."""
     out: dict[str, dict[str, float | None]] = {}
     for c in defs:
-        for b in BOUNDS:
-            v = c.get(b)
-            if is_ref(v):
-                out.setdefault(str(c["key"]), {})[b] = resolve_ref(v, params, settings)
+        for b, ref in bound_refs(c).items():
+            out.setdefault(str(c["key"]), {})[b] = resolve_ref(ref, params, settings, c.get(b))
     return out
-
-
-def settings_keys(defs: Iterable[Mapping[str, Any]]) -> set[str]:
-    return {str(c[b]["setting"]) for c in defs for b in BOUNDS if is_ref(c.get(b))}
 
 
 def effective(
@@ -79,18 +93,15 @@ def effective(
     params: Mapping[str, Any],
     settings: Mapping[str, Any],
 ) -> dict[str, dict[str, dict[str, Any]]]:
-    """What the API shows for the setting-bound bounds of `defs` (channel key → bound →
+    """What the API shows for the setting-backed bounds of `defs` (channel key → bound →
     `{"value", "source": "sensor" | "param" | "setting", "setting", "param"}`): the sensor's own
     stored threshold (`rows[key]`, a channel row) when set, else the param when > 0, else the
-    setting. Bounds written as plain numbers are not listed."""
+    setting. Bounds that do not follow a setting are not listed."""
     out: dict[str, dict[str, dict[str, Any]]] = {}
     for c in defs:
         key = str(c["key"])
         row = rows.get(key)
-        for b in BOUNDS:
-            ref = c.get(b)
-            if not is_ref(ref):
-                continue
+        for b, ref in bound_refs(c).items():
             own = _number(getattr(row, b, None)) if row is not None else None
             pkey = ref.get("param") if isinstance(ref.get("param"), str) else None
             pv = _number(params.get(pkey)) if pkey else None
@@ -99,7 +110,8 @@ def effective(
             elif pv is not None and pv > 0:
                 value, source = pv, "param"
             else:
-                value, source = _number(settings.get(str(ref["setting"]))), "setting"
+                value = resolve_ref({"setting": ref["setting"]}, {}, settings, c.get(b))
+                source = "setting"
             out.setdefault(key, {})[b] = {
                 "value": value,
                 "source": source,
@@ -109,28 +121,26 @@ def effective(
     return out
 
 
-# ---------------------------------------------------------------- [infra-S5] other setting forms
-STATUSES = ("warning", "down")
-
-
-def setting_ref(v: Any) -> str | None:
-    """`{"setting": key}` → key (an instance set's `max`, a rollup channel's `status_from`)."""
-    return str(v["setting"]) if is_ref(v) else None
+# ---------------------------------------------------------------- set max (item 20)
+def max_setting(spec: Mapping[str, Any]) -> str | None:
+    """The setting an instance set's `max` follows (`max_from`), or None."""
+    r = _ref(spec.get("max_from"))
+    return str(r["setting"]) if r is not None else None
 
 
 def set_max(
-    spec_max: Any, settings: Mapping[str, Any] | None, ceiling: int
+    spec: Mapping[str, Any], settings: Mapping[str, Any] | None, ceiling: int
 ) -> tuple[int, str | None]:
-    """(the set's max now, the setting it follows or None): a number as written, or the
-    setting's current value (owner item 20); clamped to `ceiling` (infra_set_max_instances) and
-    at least 1. Without settings a reference reads as the ceiling (the sync resolves it)."""
-    key = setting_ref(spec_max)
-    if key is None:
-        return max(1, min(int(spec_max), int(ceiling))), None
-    v = _number((settings or {}).get(key))
-    return max(1, min(int(v) if v is not None else int(ceiling), int(ceiling))), key
+    """(the set's max now, the setting it follows or None): the setting's current value when
+    `max_from` is used (else `max`, the template's number), clamped to `ceiling`
+    (infra_set_max_instances) and at least 1."""
+    key = max_setting(spec)
+    want = _number((settings or {}).get(key)) if key is not None else None
+    base = int(want) if want is not None else int(spec["max"])
+    return max(1, min(base, int(ceiling))), key
 
 
+# ---------------------------------------------------------------- skip_when (item 19)
 def skip_when(c: Mapping[str, Any]) -> tuple[str, str] | None:
     """A channel's `skip_when: {"field", "in_setting"}` → (row field, list setting key)."""
     sw = c.get("skip_when")
@@ -143,32 +153,52 @@ def skip_when(c: Mapping[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def _listed(c: Mapping[str, Any], settings: Mapping[str, Any]) -> tuple[str, set[str]] | None:
+    sw = skip_when(c)
+    if sw is None:
+        return None
+    names = {str(x).lower() for x in (settings.get(sw[1]) or []) if isinstance(x, str)}
+    return sw[0], names
+
+
+def _in(row: Mapping[str, Any], field: str, names: set[str]) -> bool:
+    v = row.get(field)
+    return v is not None and str(v).lower() in names  # case-insensitive (SQL Server collation)
+
+
 def skipped(
     c: Mapping[str, Any], rows: list[Mapping[str, Any]], settings: Mapping[str, Any]
 ) -> bool:
-    """Whether the channel is not evaluated for these rows (item 19: a database whose backups
-    are never checked): the first row's field value is in the list setting (case-insensitive,
-    as SQL Server's default collation)."""
-    sw = skip_when(c)
-    if sw is None or not rows:
-        return False
-    names = {str(x).lower() for x in (settings.get(sw[1]) or []) if isinstance(x, str)}
-    v = rows[0].get(sw[0])
-    return v is not None and str(v).lower() in names
+    """A set sensor's channel: not evaluated when its row's field is in the list setting."""
+    lst = _listed(c, settings)
+    return lst is not None and bool(rows) and _in(rows[0], lst[0], lst[1])
 
 
-def status_from(c: Mapping[str, Any], settings: Mapping[str, Any]) -> str | None:
-    """A rollup channel's `status_from: {"setting": key}` → the status a crossed bound gives
-    (item 21: "warning" | "down"); None when absent or not a status."""
-    key = setting_ref(c.get("status_from"))
-    if key is None:
+def kept_rows(
+    c: Mapping[str, Any], rows: list[Mapping[str, Any]], settings: Mapping[str, Any]
+) -> list[Mapping[str, Any]] | None:
+    """A rollup's (or a scalar sensor's) channel: the rows left after the listed ones are left
+    out; None when the channel has no `skip_when` (all rows)."""
+    lst = _listed(c, settings)
+    if lst is None:
         return None
-    v = settings.get(key)
+    return [r for r in rows if not _in(r, lst[0], lst[1])]
+
+
+# ---------------------------------------------------------------- status_from (item 21)
+def status_from(c: Mapping[str, Any], settings: Mapping[str, Any]) -> str | None:
+    """A rollup channel's `status_from: {"setting"}` → the status a crossed bound gives
+    (`warning` | `down`); None when absent or not a status."""
+    r = _ref(c.get("status_from"))
+    if r is None:
+        return None
+    v = settings.get(str(r["setting"]))
     return v if v in STATUSES else None
 
 
 def uses_settings(defs: Iterable[Mapping[str, Any]]) -> bool:
     """Whether evaluating these channels reads a setting (bounds, skip_when, status_from)."""
-    return any(is_ref(c.get(b)) for c in defs for b in BOUNDS) or any(
-        skip_when(c) is not None or is_ref(c.get("status_from")) for c in defs
+    return any(
+        bound_refs(c) or skip_when(c) is not None or _ref(c.get("status_from")) is not None
+        for c in defs
     )

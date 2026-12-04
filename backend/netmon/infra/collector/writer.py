@@ -672,8 +672,16 @@ def evaluate_target(
 
         dynamic = bounds.dynamic_bounds(defs, bound_values[0], bound_values[1])
         for i, c in enumerate(defs):
-            if bounds.skipped(c, rows, bound_values[1]):  # no value, no status, no alert
-                values[i] = ChannelValue(str(c["key"]), None)
+            if t.kind == "instance":
+                if bounds.skipped(c, rows, bound_values[1]):  # no value, no status, no alert
+                    values[i] = ChannelValue(str(c["key"]), None)
+            else:
+                kept = bounds.kept_rows(c, rows, bound_values[1])
+                if kept is not None and len(kept) != len(rows):  # the listed rows left out
+                    values[i] = compute_channel(
+                        c, kept, state, now, sensor_state=sensor_state,
+                        forecast_settings=forecast_settings,
+                    )  # fmt: skip
             st = bounds.status_from(c, bound_values[1])
             if st is not None:
                 crossed[str(c["key"])] = st
