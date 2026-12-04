@@ -7390,7 +7390,7 @@ shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a
 | `infra_auth_backoff_max_s` | 86 400 (3600–604 800) | Limits | longest back-off |
 | `infra_auth_backoff_targets` | 5 (1–1000) | Limits | one credential failing on more devices than this within the window is paused everywhere |
 | `infra_auth_backoff_window_s` | 600 (60–86 400) | Limits | the window for that count |
-| `infra_collect_concurrency` | automatic: `min(64, 8 × CPUs)` (1–1024) | Limits | collections running at the same time in total |
+| `infra_collect_concurrency` | automatic: `min(64, 8 × CPUs)` (1–1024) | Limits | collections running at the same time in total, and the size of the SQL Server driver's thread pool (S5) |
 | `infra_sessions_per_target` | 1 (1–8) | Limits | concurrent sessions per (device, source): protects the monitored system |
 | `infra_result_queue_max` | 10 000 (100–1 000 000) | Limits | results waiting to be written; when full, collection waits (back-pressure, never data loss) |
 | `infra_write_batch_max` | automatic: 500 with TimescaleDB, 250 plain PostgreSQL (10–5000) | Limits | results per database transaction (plain PostgreSQL writes uncompressed rows, so smaller batches keep transactions short) |

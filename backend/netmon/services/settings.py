@@ -320,8 +320,8 @@ INFRA_REASONS: dict[str, str] = {
     "infra_query_max_rows": "rows one query may return (protects memory and the write rate)",
     "infra_sessions_per_target": "concurrent sessions per device and source (protects the "
     "monitored target)",
-    "infra_collect_concurrency": "collections running at the same time in total; automatic: "
-    "8 per CPU, at most 64",
+    "infra_collect_concurrency": "collections running at the same time in total, and the size "
+    "of the SQL Server driver's thread pool; automatic: 8 per CPU, at most 64",
     "infra_write_batch_max": "results per database transaction; automatic: 500 with TimescaleDB, "
     "250 on plain PostgreSQL (uncompressed rows: shorter transactions)",
     "infra_result_queue_max": "results waiting to be written; when full, collections wait "
