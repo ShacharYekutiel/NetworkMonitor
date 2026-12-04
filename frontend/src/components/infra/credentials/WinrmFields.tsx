@@ -17,6 +17,7 @@ import {
   WINRM_AUTHS,
   WINRM_KDC_MAX,
   WINRM_PORT,
+  WINRM_KRB_REASONS,
   WINRM_SI_REASONS,
   type WinrmAuth,
   type WinrmCredentials,
@@ -60,7 +61,8 @@ export function useWinrmProtections(enabled: boolean): WinrmProtections {
     staleTime: 60_000,
   });
   const si = kinds.data?.capabilities?.winrm_service_identity ?? null;
-  return { ...winrmProtectionsOf(q.data), serviceIdentity: si };
+  const krb = kinds.data?.capabilities?.winrm_kerberos ?? null;
+  return { ...winrmProtectionsOf(q.data), serviceIdentity: si, kerberos: krb };
 }
 
 /** Every sign-in method is listed; `service_identity` may be disabled (serviceIdentitySelectable). */
@@ -301,6 +303,22 @@ export function WinrmFields({
           </span>
         )}
       </label>
+      {a === 'kerberos' && protections.kerberos?.available === false && (
+        <Notice tone="warning" className="text-[13px] sm:col-span-2">
+          <span
+            data-testid="winrm-kerberos-unavailable"
+            data-reason={protections.kerberos.reason ?? ''}
+          >
+            {ti('s3.krb.unavailable', {
+              reason:
+                protections.kerberos.reason &&
+                (WINRM_KRB_REASONS as readonly string[]).includes(protections.kerberos.reason)
+                  ? ti(`s3.krb.reason.${protections.kerberos.reason}`)
+                  : ti('s3.krb.reason.unknown'),
+            })}
+          </span>
+        </Notice>
+      )}
       {has('ntlmNotAllowed') && (
         <Notice tone="warning" className="text-[13px] sm:col-span-2">
           <span data-testid="winrm-err-ntlmNotAllowed">

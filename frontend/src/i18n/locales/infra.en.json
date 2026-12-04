@@ -1898,7 +1898,8 @@
         "info": "Information"
       },
       "more": "Showing the newest {{shown}} of {{total}}; narrow the time or the level to see older ones.",
-      "none": "No event-log entries in this time range."
+      "none": "No event-log entries in this time range.",
+      "oldRows": "Log and source filters match only entries written since this version; older entries are left out."
     },
     "menu": "Windows servers",
     "servers": {
@@ -1941,6 +1942,14 @@
       },
       "close": "Close",
       "more": "Show more"
+    },
+    "krb": {
+      "unavailable": "Kerberos sign-in does not work on this NetworkMonitor server yet: {{reason}} You can still save the credential; collection with it fails until this is fixed.",
+      "reason": {
+        "gssapi_missing": "the Kerberos library (Python gssapi with MIT krb5) is not installed.",
+        "password_extension_missing": "the installed Kerberos library cannot sign in with a password; use a keytab file instead, or install MIT krb5 with its password extension.",
+        "unknown": "Kerberos is not available here."
+      }
     }
   }
 }

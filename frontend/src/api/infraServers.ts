@@ -137,10 +137,19 @@ export type WinrmServiceIdentity = {
   reason: (typeof WINRM_SI_REASONS)[number] | string | null;
   identity: string | null;
 };
+export const WINRM_KRB_REASONS = ['gssapi_missing', 'password_extension_missing'] as const;
+export type WinrmKerberosCapability = {
+  available: boolean;
+  reason: (typeof WINRM_KRB_REASONS)[number] | string | null;
+};
 export type InfraKindsAnswer = {
   items: unknown[];
   /** always present on a server with 7bfa1ce; `winrm_service_identity` while `infra_servers` is ON */
-  capabilities?: { winrm_service_identity?: WinrmServiceIdentity };
+  capabilities?: {
+    winrm_service_identity?: WinrmServiceIdentity;
+    /** 45f1a82: Kerberos sign-in usable on this server (saving is still allowed) */
+    winrm_kerberos?: WinrmKerberosCapability;
+  };
 };
 export const qkInfraKinds = ['infra', 'kinds'] as const;
 export const infraKindsApi = {

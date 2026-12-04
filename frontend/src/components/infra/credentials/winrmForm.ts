@@ -11,6 +11,7 @@ import {
   type WinrmCredentials,
   type WinrmCredentialsInput,
   type WinrmTestFailure,
+  type WinrmKerberosCapability,
   type WinrmServiceIdentity,
   type WinrmTransport,
 } from '../../../api/infraServers';
@@ -53,6 +54,8 @@ export type WinrmProtections = {
   httpsOnly: boolean;
   ntlmAllowed: boolean;
   serviceIdentity?: WinrmServiceIdentity | null;
+  /** 45f1a82: false → a warning on Kerberos, never a block */
+  kerberos?: WinrmKerberosCapability | null;
 };
 /** Absent keys (an older server) read as their protective defaults. */
 export function winrmProtectionsOf(settings: object | undefined): WinrmProtections {

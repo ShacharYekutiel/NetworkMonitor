@@ -468,6 +468,35 @@ describe('[infra-S3] S3-F1 winrm fields', () => {
     expect(siOption().disabled).toBe(false);
   });
 
+  it('Kerberos not available here (45f1a82): a warning with the reason; saving is still allowed', async () => {
+    // available or not read: no warning
+    const first = show(<Fields />);
+    expect(screen.queryByTestId('winrm-kerberos-unavailable')).toBeNull();
+    first.unmount();
+    const KRB_OFF = {
+      ...SAFE,
+      kerberos: { available: false, reason: 'password_extension_missing' },
+    };
+    const { unmount } = show(<Fields p={KRB_OFF} />);
+    expect(screen.getByTestId('winrm-kerberos-unavailable')).toHaveTextContent(
+      'cannot sign in with a password; use a keytab file instead',
+    );
+    expect(
+      winrmFormErrors(
+        { ...winrmFormFrom(null), username: 'u@EXAMPLE.TEST', password: 'x' },
+        null,
+        KRB_OFF,
+      ),
+    ).toEqual([]);
+    fireEvent.change(screen.getByTestId('winrm-auth'), { target: { value: 'basic' } });
+    expect(screen.queryByTestId('winrm-kerberos-unavailable')).toBeNull();
+    unmount();
+    await i18n.changeLanguage('he');
+    show(<Fields p={{ ...SAFE, kerberos: { available: false, reason: 'gssapi_missing' } }} />);
+    expect(screen.getByTestId('winrm-kerberos-unavailable')).toHaveTextContent('ספריית Kerberos');
+    await i18n.changeLanguage('en');
+  });
+
   it('every reason has its own text in en and he', async () => {
     for (const lang of ['en', 'he'] as const) {
       await i18n.changeLanguage(lang);
