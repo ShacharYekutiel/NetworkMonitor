@@ -23,6 +23,7 @@ The only files written here are in the state directory.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -206,7 +207,9 @@ def kill_until_gone(
     seen: dict[int, str] | None = None,
 ) -> tuple[int, int]:
     """SIGKILL every target, repeat until none is alive, bounded. Returns (killed, survivors);
-    `seen` collects pid -> comm of every target met."""
+    `seen` collects pid -> comm of every process a signal was delivered to. A target that is gone
+    (ESRCH) or not ours (EPERM, or `kill` refusing it: the pid was reused between the check and
+    the kill) is neither counted nor listed."""
     seen = {} if seen is None else seen
     before = len(seen)
     end = time.monotonic() + deadline_s
@@ -215,13 +218,12 @@ def kill_until_gone(
         if not now:
             return len(seen) - before, 0
         for p in now:
-            if p not in seen:
-                seen[p] = comm_of(p)
-        for p in now:
+            comm = seen.get(p) or comm_of(p)
             try:
                 kill(p, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
-                pass
+                continue
+            seen.setdefault(p, comm)
         _reap_any()
         if time.monotonic() >= end:
             return len(seen) - before, len(targets())
@@ -270,7 +272,9 @@ def startup_sweep(
         def targets(r: dict[str, Any] = rec) -> list[int]:
             return session_members(r, uid) + recorded_supervisor(r, uid)
 
-        k, survivors = kill_until_gone(targets, deadline, seen=seen)
+        k, survivors = kill_until_gone(
+            targets, deadline, kill=lambda p, sig: signal_uid(p, sig, uid), seen=seen
+        )
         swept += k
         lost.append(
             {
@@ -332,12 +336,41 @@ def _ancestors(pid: int) -> set[int]:
     return out
 
 
+def signal_uid(pid: int, sig: int, uid: int) -> None:
+    """Send `sig` to `pid` only while it is a live process of `uid`. Through a pidfd (Linux
+    5.3+) the check and the signal are about the same process: a pid that ended and was reused
+    before pidfd_open fails the check; one reused after it is not reached (the pidfd names the
+    old process, ESRCH). Raises ProcessLookupError (gone) or PermissionError (another UID, or
+    the kernel's EPERM)."""
+    fd = None
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        raise
+    except (AttributeError, OSError):  # no pidfd here: check, then os.kill
+        fd = None
+    try:
+        if proc_uid(pid) != uid or not live(proc_stat(pid)):
+            raise PermissionError(errno.EPERM, f"pid {pid} is not a process of UID {uid}")
+        if fd is not None:
+            signal.pidfd_send_signal(fd, sig)
+        else:
+            os.kill(pid, sig)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def uid_sweep(uid: int, grace_s: float, deadline_s: float) -> dict[str, Any] | None:
     """IT.13.5: at start, after the record sweep, every remaining process of the (dedicated)
     runner UID is an orphan of a script: TERM, the grace time, then the SIGKILL loop until none
     is left, bounded by `deadline_s`. Never the server itself, its threads or its ancestors (an
     init such as Docker's tini may run as the runner UID). Only call it once `uid_dedicated`
-    holds. Returns the `lost_runs` entry, or None when nothing was found."""
+    holds. Returns the `lost_runs` entry, or None when nothing was found.
+
+    Only processes a signal was delivered to count as swept and are listed: a pid that became
+    another UID's process between the check and the kill (EPERM, or refused by `signal_uid`)
+    is left alone, quietly."""
     me = os.getpid()
     try:
         own_tasks = {int(t) for t in os.listdir("/proc/self/task")}
@@ -350,21 +383,27 @@ def uid_sweep(uid: int, grace_s: float, deadline_s: float) -> dict[str, Any] | N
             p for p in all_pids() if p not in exclude and proc_uid(p) == uid and live(proc_stat(p))
         ]
 
+    def kill(p: int, sig: int) -> None:
+        signal_uid(p, sig, uid)
+
     seen: dict[int, str] = {}
     first = targets()
     if not first:
         return None
     for p in first:
-        seen[p] = comm_of(p)
+        comm = comm_of(p)
         try:
-            os.kill(p, signal.SIGTERM)
+            kill(p, signal.SIGTERM)
         except (ProcessLookupError, PermissionError):
-            pass
+            continue
+        seen[p] = comm
     end = time.monotonic() + grace_s
-    while time.monotonic() < end and targets():
+    while seen and time.monotonic() < end and targets():
         _reap_any()
         time.sleep(0.01)
-    _, survivors = kill_until_gone(targets, deadline_s, seen=seen)
+    _, survivors = kill_until_gone(targets, deadline_s, kill=kill, seen=seen)
+    if not seen and not survivors:
+        return None  # nothing of ours was there (only pids that turned out not to be ours)
     return {
         "run_id": None,
         "cause": "uid_sweep",

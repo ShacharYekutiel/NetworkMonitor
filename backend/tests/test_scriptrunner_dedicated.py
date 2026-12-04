@@ -9,6 +9,8 @@ the runner as a throwaway UID whose account comes from a test passwd file bind-m
 
 from __future__ import annotations
 
+import errno
+import json
 import os
 import signal
 import subprocess
@@ -460,3 +462,119 @@ def test_module_imports_without_posix_modules() -> None:
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, check=False
     )
     assert r.returncode == 0, r.stderr
+
+
+# --- the UID sweep's check -> kill interleaving (network lead, 2026-12-04) ---------------------
+
+
+def _sweep_as(uid: int, foreign: int, lies: int) -> dict:
+    """uid_sweep run as `uid` in a forked child, with the interleaving forced: proc_uid()
+    reports the foreign pid as `uid` for its first `lies` checks, as if that pid had been a
+    runner process at the check and was re-used by another UID's process right after it.
+    lies=1: the check in targets() only (signal_uid's own check sees the new owner);
+    lies=2: that check too, so the signal reaches the kernel, which answers EPERM.
+    Returns {"out": the lost_runs entry or None, "errors": errnos the kernel returned for
+    the foreign pid, "lies": checks answered falsely}."""
+    from netmon.scriptrunner import runstate
+
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the child
+        os.close(r)
+        result: dict = {}
+        try:
+            real_uid_of = runstate.proc_uid
+            real_send = runstate.signal.pidfd_send_signal
+            real_kill = runstate.os.kill
+            lied = [0]
+            errors: list[int] = []
+
+            def proc_uid(p: int) -> int | None:
+                if p == foreign and lied[0] < lies:
+                    lied[0] += 1
+                    return uid
+                return real_uid_of(p)
+
+            def record(call, target: int):  # noqa: ANN001, ANN202
+                def wrapped(*a):  # noqa: ANN002, ANN202
+                    try:
+                        return call(*a)
+                    except OSError as e:
+                        if target == foreign:
+                            errors.append(e.errno)
+                        raise
+
+                return wrapped
+
+            runstate.proc_uid = proc_uid  # type: ignore[assignment]
+            fd_target: dict[int, int] = {}
+            real_open = runstate.os.pidfd_open
+
+            def pidfd_open(p: int, *a: int) -> int:
+                fd = real_open(p, *a)
+                fd_target[fd] = p
+                return fd
+
+            runstate.os.pidfd_open = pidfd_open  # type: ignore[attr-defined]
+            runstate.signal.pidfd_send_signal = lambda fd, sig, *a: record(  # type: ignore[attr-defined]
+                real_send, fd_target.get(fd, -1)
+            )(fd, sig, *a)
+            runstate.os.kill = lambda p, sig: record(real_kill, p)(p, sig)  # type: ignore[assignment]
+            os.setgroups([])
+            os.setgid(uid)
+            os.setuid(uid)
+            out = runstate.uid_sweep(uid, 0.5, 3.0)
+            result = {"out": out, "errors": errors, "lies": lied[0]}
+        except BaseException as e:  # noqa: BLE001
+            result = {"crash": repr(e)}
+        finally:
+            os.write(w, json.dumps(result).encode())
+            os._exit(0)
+    os.close(w)
+    chunks = []
+    while chunk := os.read(r, 65536):
+        chunks.append(chunk)
+    os.close(r)
+    os.waitpid(pid, 0)
+    return json.loads(b"".join(chunks))
+
+
+@needs_linux
+@needs_root
+@pytest.mark.parametrize("ours", [True, False], ids=["with_an_orphan", "foreign_only"])
+@pytest.mark.parametrize("lies", [1, 2], ids=["refused_by_the_check", "kernel_eperm"])
+def test_uid_sweep_leaves_a_pid_reused_by_another_uid_alone(ours: bool, lies: int) -> None:
+    """A target pid becomes another UID's process between the check and the kill. The sweep
+    neither crashes nor touches it, and it is neither counted as swept nor listed: with only
+    that pid there is no lost_runs entry at all; with a real orphan of the runner UID, only
+    the orphan is swept."""
+    uid = unused_uid()
+    other = unused_uid(avoid={uid})
+    foreign = decoy(other)
+    orphan = decoy(uid) if ours else None
+    try:
+        assert wait(lambda: alive(foreign.pid) and (orphan is None or alive(orphan.pid)))
+        got = _sweep_as(uid, foreign.pid, lies)
+        assert "crash" not in got, got
+        assert got["lies"] == lies
+        if lies == 2:  # the signal went out and the kernel refused it
+            assert got["errors"] and set(got["errors"]) == {errno.EPERM}, got
+        else:  # refused before any signal: signal_uid saw the new owner
+            assert got["errors"] == [], got
+        assert foreign.poll() is None and alive(foreign.pid)  # the foreign process survives
+        if orphan is None:
+            assert got["out"] is None, got  # no false swept count, no note
+        else:
+            assert got["out"] == {
+                "run_id": None,
+                "cause": "uid_sweep",
+                "swept": 1,
+                "survivors": 0,
+                "processes": [{"pid": orphan.pid, "comm": "sleep"}],
+            }, got
+            assert orphan.wait(5) is not None
+    finally:
+        for p in (foreign, orphan):
+            if p is not None:
+                p.kill()
+                p.wait()
