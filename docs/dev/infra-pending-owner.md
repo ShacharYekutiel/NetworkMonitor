@@ -861,3 +861,30 @@ until the admin opens it).
 **Recommendation:** a.
 
 **Provisional default:** a. Reversible: the compose file.
+
+## 57. Windows checks that cannot run in the automatic tests
+
+**Question:** your rule is that every supported platform is fully tested. The script runner's Windows parts are tested
+automatically on GitHub's hosted Windows machine (`windows-latest`):
+- stopping a script and everything it started;
+- the memory / CPU / process limits;
+- the low-privilege service account;
+- the protected connection between NetworkMonitor and the runner.
+
+A hosted machine cannot show:
+- older Windows Server versions that Microsoft still supports (2016, 2019);
+- the full installer with PostgreSQL on a real server;
+- your domain's policies, for example "Log on as a service" rights or antivirus that blocks scripts.
+
+**Options:**
+- a. Your test round on your Windows server covers these (S8 stop steps 1–3 and 7–10), and the guide says which
+  Windows versions were tested automatically.
+- b. A permanent Windows test server of your own, connected to the automatic tests (a self-hosted runner). This needs
+  a machine and its upkeep.
+- c. The script runner is supported only on the Windows versions the automatic tests cover; older versions are
+  refused. This would go against your rule of supporting every version the vendor supports, so it is listed only for
+  completeness.
+
+**Recommendation:** a, and a visible warning (not a refusal) on Windows versions the automatic tests do not cover.
+
+**Provisional default:** a, with the warning. Reversible: test setup and a display rule; no data changes.
