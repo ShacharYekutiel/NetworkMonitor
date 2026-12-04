@@ -177,7 +177,7 @@ async def test_event_rule_test_redos_does_not_block_loop(
     assert test_resp.status_code == 200, test_resp.text
     assert test_resp.json()["scanned"] >= 1
     assert status_resp.status_code == 200
-    assert status_resp.json() == {"setup_required": False}
+    assert status_resp.json() == {"setup_required": False, "setup_token_required": False}
     assert elapsed < 2.0  # linear matching + worker thread: nowhere near a hang
 
 

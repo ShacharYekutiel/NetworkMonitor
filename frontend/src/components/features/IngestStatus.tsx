@@ -6,6 +6,7 @@ import { DROP_REASONS } from '../../api/types';
 import { useFeatures } from '../../hooks/features';
 import { ingestOn } from '../../lib/features';
 import { formatDateTime, formatNumber, formatRelative } from '../../lib/format';
+import { Link } from 'react-router';
 import { Popover } from '../kit';
 import { Card, cx, ErrorBox, Loading, Table, td, th } from '../ui';
 
@@ -117,9 +118,37 @@ export function IngestStatusLine() {
             {t('ingest.nat', { addr: d.nat_address ?? '?' })}
           </p>
         )}
+        <DroppedSendersLine d={d} className="text-[13px]" />
       </div>
     </Popover>
   );
+}
+
+/**
+ * [1.8.1] With the drop policy, messages from senders that are not a device are not stored: say so
+ * where the ingest status shows, with a link to Logs › Unknown sources (a new user who points a
+ * switch at the server before adding it must find out why nothing appears).
+ */
+export function DroppedSendersLine({ d, className }: { d?: IngestStatus; className?: string }) {
+  const { t } = useTranslation();
+  const u = d?.unknown_sources;
+  if (!u || u.policy !== 'drop' || u.dropped_senders_24h <= 0) return null;
+  return (
+    <p className={cx('m-0 text-sm', className)} data-testid="dropped-senders-line">
+      <span className="text-status-warning">
+        {t('ingest.droppedSenders', { count: u.dropped_senders_24h })}
+      </span>{' '}
+      <Link to="/logs?tab=unknown" className="font-medium text-accent-ink hover:underline">
+        {t('ingest.droppedSendersLink')}
+      </Link>
+    </p>
+  );
+}
+
+/** The same line from the live status (Logs page, empty log views). */
+export function DroppedSendersNotice({ className }: { className?: string }) {
+  const q = useIngestStatus();
+  return <DroppedSendersLine d={q.data} className={className} />;
 }
 
 function Counters({ title, c }: { title: string; c: IngestCounters }) {
@@ -167,6 +196,7 @@ export function IngestStatusBody({ d }: { d: IngestStatus }) {
   const { t } = useTranslation();
   return (
     <div className="space-y-4" data-testid="ingest-status">
+      <DroppedSendersLine d={d} />
       {d.nat_suspected && (
         <div className="rounded-md bg-status-warning-soft px-3 py-2 text-sm text-status-warning">
           {t('ingest.nat', { addr: d.nat_address ?? '?' })}

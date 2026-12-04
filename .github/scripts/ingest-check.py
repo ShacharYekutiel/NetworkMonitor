@@ -8,7 +8,14 @@ Used by .github/workflows/ci.yml (docker job) against the real compose stack:
                                   PUT /api/settings)
   ingest-check.py send-and-find   [2b-3] send one syslog message over UDP 514, one over TCP
                                   514 and one SNMPv2c trap to UDP 162 on the host, then find
-                                  them through GET /api/syslog and GET /api/traps
+                                  them through GET /api/syslog and GET /api/traps.
+                                  [1.8.1] A new installation drops syslog / traps from senders
+                                  that are not a device (ingest_unknown_sources = "drop"):
+                                  first from the unknown sender (counted as dropped
+                                  unknown_source, NOT stored), then the sender is added as a
+                                  device (NETMON_CI_SENDER_IPS: the addresses the receivers see,
+                                  the Docker network gateway) and the messages are stored and
+                                  attributed to it.
   ingest-check.py flows-listening [3] wait until the NetFlow (2055), IPFIX (4739) and sFlow
                                   (6343) receivers report "listening" (GET /api/flows/status)
   ingest-check.py flows-pipeline  [3] send a NetFlow v5, an IPFIX (template + data) and an
@@ -39,12 +46,16 @@ BASE = os.environ.get("NETMON_CI_BASE", "http://localhost:8080")
 CAFILE = os.environ.get("NETMON_CI_CAFILE")
 CTX = ssl.create_default_context(cafile=CAFILE) if CAFILE else None
 HOST = "127.0.0.1"
-TRAP_PORT = 162
-SYSLOG_PORT = 514
+# The ports can be overridden to run the checks against a local (non-Docker) server.
+TRAP_PORT = int(os.environ.get("NETMON_CI_TRAP_PORT", "162"))
+SYSLOG_PORT = int(os.environ.get("NETMON_CI_SYSLOG_PORT", "514"))
 COOKIE_FILE = "cookies.txt"
 NETFLOW_PORT = 2055
 IPFIX_PORT = 4739
 SFLOW_PORT = 6343
+# [1.8.1] Addresses the trap / syslog receivers see for this runner (comma separated).
+SENDER_IPS = [a.strip() for a in os.environ.get("NETMON_CI_SENDER_IPS", "").split(",") if a.strip()]
+SENDER_DEVICE = "ci-sender"
 # sFlow exporters are keyed by the agent address inside the datagram (TEST-NET-1), NetFlow /
 # IPFIX ones by the UDP source (the Docker bridge gateway when sent from the runner).
 SFLOW_AGENT = "192.0.2.10"
@@ -265,34 +276,147 @@ def flows_pipeline() -> None:
     print("flow counters:", json.dumps(counters))
 
 
-def send_and_find() -> None:
-    marker = "ci-" + uuid.uuid4().hex[:12]
+def _send_marker(marker: str) -> None:
     udp_msg = f"<190>Jan  1 00:00:00 ci-switch netmon-ci: {marker} udp"
     tcp_msg = f"<190>Jan  1 00:00:00 ci-switch netmon-ci: {marker} tcp"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.sendto(udp_msg.encode(), (HOST, SYSLOG_PORT))
+        s.sendto(v2c_trap("public", marker), (HOST, TRAP_PORT))
+    with socket.create_connection((HOST, SYSLOG_PORT), timeout=5) as s:
+        s.sendall(tcp_msg.encode() + b"\n")
 
-    def send():
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.sendto(udp_msg.encode(), (HOST, SYSLOG_PORT))
-            s.sendto(v2c_trap("public", marker), (HOST, TRAP_PORT))
-        with socket.create_connection((HOST, SYSLOG_PORT), timeout=5) as s:
-            s.sendall(tcp_msg.encode() + b"\n")
+
+def _stored(marker: str) -> tuple[list, list]:
+    q = urllib.parse.quote(marker)
+    return (
+        get(f"/api/syslog?q={q}&limit=10")["items"],
+        get(f"/api/traps?q={q}&limit=10")["items"],
+    )
+
+
+def _unknown_drops() -> tuple[int, int]:
+    c = get("/api/ingest/status")["counters"]
+    return c["syslog"]["dropped"]["unknown_source"], c["trap"]["dropped"]["unknown_source"]
+
+
+def _existing_sender_device() -> dict | None:
+    for d in get(f"/api/devices?q={SENDER_DEVICE}")["items"]:
+        if d["name"] == SENDER_DEVICE:
+            return d
+    return None
+
+
+def _unknown_listed() -> list[dict]:
+    """Rows of the Unknown sources page for the runner's addresses."""
+    return [u for u in get("/api/ingest/unknown-sources")["items"] if u["source_ip"] in SENDER_IPS]
+
+
+def _sender_device() -> dict:
+    """The device that stands for the CI runner (created once per installation)."""
+    existing = _existing_sender_device()
+    if existing is not None:
+        return existing
+    group = send_json("POST", "/api/groups", {"name": "CI senders"})
+    return send_json(
+        "POST",
+        "/api/devices",
+        {
+            "group_id": group["id"],
+            "name": SENDER_DEVICE,
+            "host": SENDER_IPS[0],
+            "source_addresses": SENDER_IPS[1:],
+            "auto_sensors": [],
+        },
+    )
+
+
+def send_and_find() -> None:
+    if not SENDER_IPS:
+        sys.exit("NETMON_CI_SENDER_IPS is not set (the addresses the receivers see for this runner)")
+    policy = get("/api/settings").get("ingest_unknown_sources")
+    print("ingest_unknown_sources:", policy)
+    # [1.8.1] the default of a new installation
+    assert policy == "drop", f"a new installation must drop unknown sources, got {policy!r}"
+
+    unknown = "ci-unknown-" + uuid.uuid4().hex[:12]
+    if _existing_sender_device() is None:
+        _unknown_sender(unknown)
+    else:
+        print("the runner is already a device here: unknown-sender check skipped")
+    _known_sender(unknown)
+
+
+def _unknown_sender(unknown: str) -> None:
+    # 1. unknown sender: counted as dropped (unknown_source), nothing stored
+    base = _unknown_drops()
+
+    def dropped():
+        # UDP may be lost before docker-proxy / the receiver are fully ready: resend.
+        _send_marker(unknown)
+        now = _unknown_drops()
+        # syslog: one over UDP + one over TCP per round; trap: one per round
+        return now if now[0] - base[0] >= 2 and now[1] - base[1] >= 1 else None
+
+    now = wait("syslog + trap from the unknown sender to be dropped", dropped, timeout=90)
+    print("dropped as unknown_source (syslog, trap):", (now[0] - base[0], now[1] - base[1]))
+    time.sleep(2)  # anything wrongly accepted would be written by now (batch flush)
+    logs, traps = _stored(unknown)
+    assert not logs and not traps, f"unknown sender stored: syslog {logs} trap {traps}"
+    print("unknown sender: nothing stored")
+    # [1.8.1] the Unknown sources page lists the dropped sender (flushed every 10 s), with
+    # counts only: nothing of the content is kept
+    def listed_dropped():
+        for u in _unknown_listed():
+            if u.get("dropped") and u["dropped_syslog_count"] >= 1 and u["dropped_trap_count"] >= 1:
+                return u
+        return None
+
+    u = wait("the dropped sender on the Unknown sources page", listed_dropped, timeout=30)
+    print("unknown-sources page:", u)
+    assert u["syslog_count"] == 0 and u["trap_count"] == 0, f"dropped content counted as stored: {u}"
+    assert u["last_hostname"] == "", f"dropped content kept (hostname): {u}"
+
+    def senders_counted():
+        st = get("/api/ingest/status")["unknown_sources"]
+        return st if st["dropped_senders"] >= 1 else None
+
+    st = wait("status.unknown_sources.dropped_senders >= 1", senders_counted, timeout=30)
+    print("status.unknown_sources:", st)
+    assert st["policy"] == "drop", st
+
+
+def _known_sender(unknown: str) -> None:
+    # 2. the sender as a device: stored and attributed
+    dev = _sender_device()
+    print("sender device:", dev["id"], dev["host"], dev.get("source_addresses"))
+    marker = "ci-" + uuid.uuid4().hex[:12]
 
     def found():
-        # UDP may be lost before docker-proxy / the receiver are fully ready: resend.
-        send()
-        q = urllib.parse.quote(marker)
-        logs = get(f"/api/syslog?q={q}&limit=10")["items"]
-        traps = get(f"/api/traps?q={q}&limit=10")["items"]
+        _send_marker(marker)
+        logs, traps = _stored(marker)
         transports = {m["transport"] for m in logs}
         if {"udp", "tcp"} <= transports and traps:
             return logs, traps
         return None
 
-    logs, traps = wait("syslog (udp+tcp) and trap to be stored", found, timeout=90)
+    logs, traps = wait("syslog (udp+tcp) and trap from the device to be stored", found, timeout=90)
     trap = traps[0]
     assert trap["trap_oid"] == "1.3.6.1.6.3.1.1.5.1", trap
-    print("syslog stored:", [(m["transport"], m["program"], m["source_ip"]) for m in logs])
-    print("trap stored:", trap["trap_oid"], trap.get("summary"), trap.get("source_ip"))
+    for item in [*logs, trap]:
+        assert item["device_id"] == dev["id"], item
+        assert item["source_ip"] in SENDER_IPS, item
+    print("syslog stored:", [(m["transport"], m["program"], m["source_ip"], m["device_name"]) for m in logs])
+    print("trap stored:", trap["trap_oid"], trap.get("summary"), trap.get("source_ip"), trap.get("device_name"))
+    logs, traps = _stored(unknown)
+    assert not logs and not traps, "messages dropped earlier must not appear later"
+
+    # a device now: the address leaves the Unknown sources page
+    wait(
+        "the sender to leave the Unknown sources page",
+        lambda: "gone" if not _unknown_listed() else None,
+        timeout=30,
+    )
+    print("unknown-sources page: the sender (now a device) is no longer listed")
 
 
 if __name__ == "__main__":

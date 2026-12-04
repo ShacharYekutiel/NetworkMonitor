@@ -354,8 +354,17 @@ export async function revive(s: Suite, d: LabDevice): Promise<void> {
   await checkNow(s.api, d);
 }
 /** Plain text of a Telegram HTML message. */
-export const tgText = (m: any) =>
-  String(m.body.text ?? '').replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+export const tgText = (m: any) => {
+  // Tags are removed until none is left (one pass can leave a tag put together from two halves),
+  // and every entity is decoded in a single pass, so nothing is decoded twice.
+  let t = String(m.body.text ?? '');
+  for (let prev = ''; prev !== t; ) {
+    prev = t;
+    t = t.replace(/<[^>]+>/g, '');
+  }
+  const ENT: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"' };
+  return t.replace(/&(?:lt|gt|amp|quot);/g, (e) => ENT[e]);
+};
 
 /** Horizontal page overflow and the widest elements sticking out (for the message). */
 export async function horizontalOverflowOf(page: Page): Promise<{ scrollWidth: number; clientWidth: number; offenders: string[] }> {

@@ -28,7 +28,12 @@ describe('[1.4.1] security settings', () => {
 
   it('validates the numeric fields', () => {
     const ok = { maxAge: '168', ipCap: '20', ancestors: '' };
-    expect(securitySettingsErrors(ok)).toEqual({ maxAge: false, ipCap: false, ancestors: false });
+    expect(securitySettingsErrors(ok)).toEqual({
+      maxAge: false,
+      ipCap: false,
+      userSlow: false, // [1.8.1] not part of this form: not checked
+      ancestors: false,
+    });
     expect(securitySettingsErrors({ ...ok, maxAge: '0' }).maxAge).toBe(true);
     expect(securitySettingsErrors({ ...ok, maxAge: '721' }).maxAge).toBe(true);
     expect(securitySettingsErrors({ ...ok, ipCap: '0' }).ipCap).toBe(false);

@@ -864,7 +864,13 @@ async def test_74_migration_up_down_up(mode: str, rt: Runtime) -> None:
             for kind in ("sensor_flapping", "alert_grouped", "notification_held", "status_change",
                          "notification_sent", "new_device", "config_change"):  # fmt: skip
                 assert f"'{kind}'" in check, kind
-            assert await conn.fetchval("SELECT count(*) FROM settings") == 0  # no rows written
+            # no rows written (but 0028's secrets_plaintext_removed)
+            assert (
+                await conn.fetchval(
+                    "SELECT count(*) FROM settings WHERE key <> 'secrets_plaintext_removed'"
+                )
+                == 0
+            )
             gid = await conn.fetchval("INSERT INTO groups (name) VALUES ('g') RETURNING id")
             did = await conn.fetchval(
                 "INSERT INTO devices (group_id, name, host) VALUES ($1, 'd', 'h') RETURNING id", gid

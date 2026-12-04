@@ -66,6 +66,7 @@ SIM_SECRETS = {
         "SH2xR3mpC8aWZqFdj9mVr1YeTEbm4fWqXoaFhhvMWl6pN0PvX0eY4AqAl8=",
         "SH2bmV0bW9uYmFja3VwSGFzaGVkUGFzc3dvcmRGb3J0aUdhdGU=",
         "M2Nk3x7Yq0aZ4b5c6d7e8f9g0h1i2j3k4l5m6n7o8p9q0r1s2t3u==",
+        "FgtComm",  # [1.8.1] SNMP community (block-scoped rule)
     ],
     "mikrotik_routeros": [],
 }

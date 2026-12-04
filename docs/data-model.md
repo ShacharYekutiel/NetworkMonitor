@@ -2046,7 +2046,8 @@ decimal strings.
 - **Built-in library:** `backend/netmon/templates/library/<vendor>/<id>.yaml` (package data;
   `pyproject.toml` `package-data` gains `templates/library/*/*.yaml` and `data/*.gz`).
   Vendor folders: `generic`, `ubiquiti`, `opnsense`, `hpe`, `aruba`, `checkpoint`, `fortinet`, `cisco`,
-  `paloalto`, `mikrotik`, `apc`, `dell`.
+  `paloalto`, `mikrotik`, `apc`, `dell`, **[1.8.1]** `mellanox` (`mellanox_onyx`, `nvidia_cumulus`, `sonic`; not
+  verified on equipment, sources and certainty per OID in `backend/tests/fixtures/mellanox/README.md`).
 - **User directory:** `${NETMON_DATA_DIR}/templates/` (created empty at startup if missing), read recursively,
   files `*.yaml`, `*.yml`, `*.json` (case-insensitive extension), max 200 files, each ≤ 256 KiB.
 - A **user template replaces the built-in template with the same id** entirely (`source: "user"`,
@@ -2259,6 +2260,22 @@ Confidence values for the converted vendor rows are the ones in the 2b-1 tables 
   Version 8.10.0.6` → access_point; `ArubaOS (MODEL: Aruba7010-US), Version 8.7.1.0` → access_point;
   `ArubaOS (MODEL: S2500-24P), Version 7.4` → switch. Class detection (§ Devices: inventory flags) uses the
   same rule.
+
+### [1.8.1] Mellanox / NVIDIA switches
+- **Vendor table additions:** `33049` → `mellanox` / `switch`, `40310` → `nvidia` / `switch` (Cumulus Linux's
+  default sysObjectID).
+- **New rule 9b** (after 9a, before rule 10; reported as rule 10, confidence high): sysDescr
+  `(?i)SONiC Software Version|\bSONiC\.\d` → `switch` / `sonic`; sysDescr `(?i)Cumulus Linux|\bSMP
+  Cumulus\b|-cl-\d+-(amd64|arm64|armhf)\b|\+cl\d+\.\d` → `switch` / `nvidia`. Both OSes may answer the Net-SNMP
+  Linux sysObjectID (`1.3.6.1.4.1.8072.3.2.10`), which rule 11 would class as `server`.
+- **Rule 10 exception for enterprise 33049:** only sysObjectIDs under `1.3.6.1.4.1.33049.1.1.1.` (MELLANOX-PRODUCTS-MIB
+  switchXFamily: every Ethernet and InfiniBand switch model) or a sysDescr matching `(?i)\bOnyx\b|MLNX-?OS|,SWv\d`
+  take rule 10. Other 33049 devices (UFM `.1.1.2`, NEO `.1.1.3` appliances) skip rule 10 and fall through to
+  rules 11/12 (class unchanged, vendor `mellanox`).
+- No model extraction (the model patterns read fingerprints only); the Onyx model is the last arc of the
+  sysObjectID, the SONiC model the `HwSku` in sysDescr.
+- Regression: `backend/tests/test_classification_golden.py` (559 inputs classified before this change: no class
+  or rule changes).
 
 ## [2b-2] New vendor templates
 
@@ -3090,15 +3107,20 @@ regexes with single quotes, quote OIDs).
 | `commands` | `[{command, fallback?}]` | backup commands (1–4) |
 | `error_patterns` | regex[] | output lines that mean failure |
 | `ignore_lines` | regex[] | removed before hashing (`^`-anchored, applied per line) |
-| `secrets` | regex[] | per line; every match (`finditer`: a line may hold several secrets, e.g. SNMPv3 auth + priv keys) of every regex is taken on the **original** line and the union of all group-1 spans is replaced by `<secret removed>` (order-independent; a rule never matches inside an inserted mask). A rule must capture the secret, never a keyword: use a negative look-ahead where a keyword can follow (Comware `cipher authentication-mode …`) and no `^` anchor on rules that must hit several secrets on one line |
+| `secrets` | regex[] | per line; every match (`finditer`: a line may hold several secrets, e.g. SNMPv3 auth + priv keys) of every regex is taken on the **original** line and the union of the spans of **every participating capture group** (**[1.8.1]**; before: group 1 only) is replaced by `<secret removed>` (order-independent; a capture that touches an existing placeholder takes the whole placeholder, so masked text masks to itself). A rule must capture the secret, never a keyword: use a negative look-ahead where a keyword can follow (Comware `cipher authentication-mode …`) and no `^` anchor on rules that must hit several secrets on one line. Run on RE2 (linear time) when the pattern compiles there, else Python `re` (bounded look-around only) |
+| `blocks` | object \| null | **[1.8.1]** block-scoped line rules: `{style: nested \| section (default nested), open: regex (group 1 = block name), close: regex (nested only), quote: '"' \| "'" \| null, rules: [{inside: [name, …], pattern: regex}]}` (1-32 rules). `nested`: `open` pushes the name (white space collapsed), `close` pops; `section`: every `open` line replaces the current section (RouterOS `/export` headers, also the terse form with the command on the header line). A rule applies to the lines whose innermost blocks equal `inside`. With `quote`, lines inside a quoted string that spans lines are not structure, and a string opened inside a masked value is masked up to its closing quote. Fail closed: a `close` without a block masks every block rule's matches on every following line (note "a block end without a matching block start"); a block or string still open at the end is noted. Regexes must be RE2 |
+| `multiline_secrets` | `[{start, end}]` \| null | **[1.8.1]** ≤ 16. A value from `start` (the secret begins where its group 1 begins; the group may be empty) to the first `end` match (the secret ends where `end`'s group 1, or the match, begins), searched on the same line first: masked as **one** `<secret removed>` token (the lines between collapse). Never terminated: masked to the end of the output (note). Built in for every driver: `-----BEGIN … PRIVATE KEY…-----` to `-----END … PRIVATE KEY…-----`. RE2 |
+| `structure` | object \| null | **[1.8.1]** indented JSON / YAML (not with `blocks`): `{keys_under: [name, …], values_of: [{keys: [name, …], under?: [name, …]}]}`. The **keys** directly below a `keys_under` key are secrets (inside the quotes when quoted; also the redis-dump form `NAME\|<key>`); a scalar value there (`readonly-community: x`) is masked; a list item directly below is masked. The scalar **values** of `values_of` keys (anywhere, or only below an `under` ancestor) are masked; a block scalar (`\|`, `>`) or a nested value masks every deeper line. Fail closed: a secret parent inside compact / flow content (`{"SNMP_COMMUNITY": {…}}` on one line, `readonly-community: {public: …}`) masks the rest of the line (note); value keys in flow content are masked whatever their parent; mixed tab / space indentation below a secret parent masks the whole line (note) |
 | `strip_ansi` | bool | default true |
 | `legacy_algorithms` | bool | default false |
 | `timeouts` | `{prompt_s, command_s}` | defaults 30, 90 |
 | `notes` | str | |
 
 **Allow-list of `session_setup` commands** (exact, case-insensitive): `screen-length disable`, `no page`, `terminal
-length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`. **Backup commands** must start with
-`display `, `show `, `/export` or `clish -c "show ` and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
+length 0`, `terminal width 0`, `terminal pager 0`, `set clienv rows 0`, **[1.8.1]** `no cli session paging enable`
+(Onyx; the manual: "Configures CLI options for this session only"). **Backup commands** must start with
+`display `, `show `, `/export` or `clish -c "show `, or be **exactly** one of **[1.8.1]** `nv config show` (Cumulus
+Linux NVUE, owner decision; exact string, no arguments: every other `nv …` command is rejected), and contain none of `;`, `|`, `&`, `>`, `<`, backtick, `$(`,
 newline. Forbidden first words for any command (defence in depth): `save`, `write`, `commit`, `configure`,
 `config`, `conf`, `copy`, `delete`, `erase`, `reload`, `reboot`, `reset`, `system-view`, `undo`, `set`, `add`,
 `remove`, `/system`. Violations → the driver is rejected.
@@ -3127,19 +3149,41 @@ secrets:
   - '^\s*snmp-agent community (?:(?:read|write)\s+)?(?:simple\s+|cipher\s+)?(\S+)'
   - '\b(?:authentication-mode|privacy-mode)\s+\S+\s+(?!cipher\b|simple\b)(\S+)'
   - '\b(?:key|password)\s+(?:\S+\s+)?(?:simple|cipher)\s+(\S+)'
+  - '\bsecurityname (\S+)'  # [1.8.1] v1/v2c trap targets: the security name is the community
 notes: 'IRF: one config for the stack. Verify on FF 5945.'
 ```
 
-The other six drivers (values; full files ship in the repo):
+The other drivers (values; full files ship in the repo):
 
 | id | match | prompt | setup | commands | ignore_lines | secrets (group 1 masked) |
 |---|---|---|---|---|---|---|
-| `hpe_arubaos_switch` | templates `hpe_arubaos_switch`; sysObjectID `1.3.6.1.4.1.11.2.3.7.11.` (after Comware by priority 110: Comware matches by template first) | `'^[\w.\-]{1,64}(\([\w\-]+\))?# ?$'` | `no page` | `show running-config` | `'^Running configuration:$'` | `'^\s*password (?:manager\|operator\|port-access) .*?(?:sha1\|sha256\|plaintext) "?((?<=")[^"]+\|[^"\s]+)'`, `'\bpassword\b.*?\b(?:sha1\|sha256\|plaintext) "?((?<=")[^"]+\|[^"\s]+)'`, `'^\s*snmp-server community "([^"]+)"'`, `'\bkey "?((?<=")[^"]+\|[^"\s]+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+"?((?<=")[^"]+\|[^"\s]+)'` ; `pre_prompt` "Press any key to continue" → `\n` |
-| `aruba_cx` | templates `aruba_cx`; sysObjectID `1.3.6.1.4.1.47196.` | `'^[\w.\-]{1,64}# ?$'` | `no page` | `show running-config` | `'^Current configuration:$'` | `'\bciphertext (\S+)'`, `'\bplaintext (\S+)'`, `'^\s*snmp-server community (\S+)'` |
-| `checkpoint_gaia` | templates `checkpoint_gaia`; sysObjectID `1.3.6.1.4.1.2620.` | — (exec) | — | `show configuration` (fallback `clish -c "show configuration"`) | `'^# Exported by \S+ on '`, `'^# Configuration of \S+$'` (keeps hostname stable) | `'password-hash (\S+)'`, `'^set snmp community (\S+)'`, `'^set expert-password-hash (\S+)'`, `'\b(?:auth\|privacy)-pass-(?:phrase\|hash) (\S+)'`, `'(?<![\w-])secret (\S+)'`, `'^(?:add\|set) aaa tacacs-servers .*?\bkey (\S+)'` |
-| `cisco_ios` | templates `cisco_ios`; sysObjectID `1.3.6.1.4.1.9.1.` | `'^[\w.\-:/]{1,64}[>#] ?$'`; enable when `'>\s*$'` | `terminal length 0`, `terminal width 0` | `show running-config` | `'^! (Last configuration change\|NVRAM config last updated) at'`, `'^Building configuration'`, `'^Current configuration : \d+ bytes'`, `'^ntp clock-period'` | `'^\s*enable (?:secret\|password)(?: \d)? (\S+)'`, `'^\s*username \S+ .*?(?:secret\|password)(?: \d)? (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host \S+ (?:informs \|traps )?(?:version (?:1\|2c\|3 \S+) )?(\S+)'`, `'\bpre-shared-key(?: (?:local\|remote))?(?: \d)? (\S+)'`, `'\bkey(?:-string)?(?: \d+)?(?: md5)?(?: \d)? (\S+)'`, `'(?<![\w-])password(?: \d)? (\S+)'`, `'\bauth (?:md5\|sha\S*) (\S+)'`, `'\bpriv (?:des\S*\|3des\|aes(?: \d+)?) (\S+)'` |
-| `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). Not maskable per line: `config system snmp community` → `set name "<community>"` (context needed) |
-| `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|private-key\|auth-key\|psk)=("[^"]*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports) |
+| `hpe_arubaos_switch` | templates `hpe_arubaos_switch`; sysObjectID `1.3.6.1.4.1.11.2.3.7.11.` (after Comware by priority 110: Comware matches by template first) | `'^[\w.\-]{1,64}(\([\w\-]+\))?# ?$'` | `no page` | `show running-config` | `'^Running configuration:$'` | `'^\s*password (?:manager\|operator\|port-access) .*?(?:sha1\|sha256\|plaintext) (?:"([^"]+)\|([^"\s]+))'`, `'\bpassword\b.*?\b(?:sha1\|sha256\|plaintext) (?:"([^"]+)\|([^"\s]+))'`, `'^\s*snmp-server community "([^"]+)"'`, `'^\s*snmp-server host \S+ community (?:"([^"]+)\|([^"\s]+))'`, `'\bkey-value (?:"([^"]+)\|([^"\s]+))'`, `'\bkey (?:"([^"]+)\|([^"\s]+))'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(?:"([^"]+)\|([^"\s]+))'` ; `pre_prompt` "Press any key to continue" → `\n` |
+| `aruba_cx` | templates `aruba_cx`; sysObjectID `1.3.6.1.4.1.47196.` | `'^[\w.\-]{1,64}# ?$'` | `no page` | `show running-config` | `'^Current configuration:$'` | `'\bciphertext (\S+)'`, `'\bplaintext (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host .*?\bcommunity (?:(?:ciphertext\|plaintext) )?(\S+)'` |
+| `checkpoint_gaia` | templates `checkpoint_gaia`; sysObjectID `1.3.6.1.4.1.2620.` | — (exec) | — | `show configuration` (fallback `clish -c "show configuration"`) | `'^# Exported by \S+ on '`, `'^# Configuration of \S+$'` (keeps hostname stable) | `'password-hash (\S+)'`, `'^(?:add\|set) snmp community (\S+)'`, `'^(?:add\|set) snmp traps receiver .*?\bcommunity (\S+)'`, `'(?:^\|[^\w-])password (\S+)'`, `'^set expert-password-hash (\S+)'`, `'\b(?:auth\|privacy)-pass-(?:phrase\|hash) (\S+)'`, `'(?:^\|[^\w-])secret (\S+)'`, `'^(?:add\|set) aaa tacacs-servers .*?\bkey (\S+)'` |
+| `cisco_ios` | templates `cisco_ios`; sysObjectID `1.3.6.1.4.1.9.1.` | `'^[\w.\-:/]{1,64}[>#] ?$'`; enable when `'>\s*$'` | `terminal length 0`, `terminal width 0` | `show running-config` | `'^! (Last configuration change\|NVRAM config last updated) at'`, `'^Building configuration'`, `'^Current configuration : \d+ bytes'`, `'^ntp clock-period'` | `'^\s*enable (?:secret\|password)(?: (?:level\|<secret removed>) \d+)?(?: \d)? (\S+)'`, `'^\s*username \S+ .*?(?:secret\|password)(?: \d)? (\S+)'`, `'^\s*snmp-server community (\S+)'`, `'^\s*snmp-server host \S+ (?:informs \|traps )?(?:version (?:1\|2c\|3 \S+) )?(\S+)'`, `'\bpre-shared-key(?: (?:local\|remote))?(?: \d)? (\S+)'`, `'\bkey(?:-string)?(?: \d+)?(?: md5)?(?: \d)? (\S+)'`, `'(?:^\|[^\w-])password(?: \d)? (\S+)'`, `'\bauth (?:md5\|sha\S*) (\S+)'`, `'\bpriv (?:des\S*\|3des\|aes(?: \d+)?) (\S+)'`, `'^\s*standby(?: \d+)? authentication (?!md5\b)(?:text )?(\S+)'`, `'^\s*vrrp \d+ authentication (?!md5\b)(?:text )?(\S+)'`, `'^\s*ip nhrp authentication (\S+)'`, `'\bwpa-psk (?:ascii\|hex)(?: \d)? (\S+)'` |
+| `fortigate` | templates `fortigate`; sysObjectID `1.3.6.1.4.1.12356.` | — (exec) | — | `show full-configuration` | `'^#conf_file_ver='`, `'^#buildno='` | `'\bset [\w-]+ ENC (\S+)'` (every `ENC` value is a secret). **[1.8.1]** `blocks` (nested, `config …` / `end`, quote `"`): inside `system snmp community`, `set name "<community>"`; `multiline_secrets`: `set …private-key "` to the closing quote |
+| `mikrotik_routeros` | templates `mikrotik`; sysObjectID `1.3.6.1.4.1.14988.` | — (exec) | — | `/export` | `'^# \S+ \d\d:\d\d:\d\d by RouterOS'`, `'^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'`, `'^# software id = '` | `'\b[\w-]*(?:password\|secret\|passphrase\|pre-shared-key\|preshared-key\|private-key\|auth-key\|md5-key\|psk\|trap-community)=(<secret removed>\S*\|"(?:[^"\\]\|\\.)*"\|\S+)'` (RouterOS 7 hides most secrets in `/export`; this covers v6 and `show-sensitive` exports). **[1.8.1]** `blocks` (section, `/<path>` headers, quote `"`): inside `snmp community`, `name=<community>` |
+| **[1.8.1]** `mellanox_onyx` (unverified) | templates `mellanox_onyx`; sysObjectID `1.3.6.1.4.1.33049.1.1.1.` | `'^\S{1,64} \[[^\[\]\r\n]{1,64}\] ?[#>] ?$\|^[\w.\-]{1,64} ?[#>] ?$'`; enable when `'>\s*$'` | `no cli session paging enable` | `show running-config` | `'^#+ ?Generated at '` | `'^\s*snmp-server community (\S+)'`, `'^\s*username \S+ password(?: \d+)? (\S+)'`, `'(?:^\|[^\w-])password(?: \d+)? (\S+)'`, `'(?:^\|[^\w-])key(?: \d+)? (\S+)'`, `'\b(?:auth\|priv)\s+(?:md5\|sha\S*\|des\|3des\|aes\S*)\s+(\S+)'`, `'^\s*snmp-server host \S+ (?:informs\|traps)(?: port \d+)?(?: version (?:1\|2c))? (\S+)'`, `'\bauthentication-key \d+ \S+ (\S+)'` |
+| **[1.8.1]** `sonic` (unverified) | templates `sonic` | — (exec) | — | `show runningconfiguration all` | — | `'"(?i:[a-z0-9_]*(?:passkey\|password\|passwd\|secret\|_cak\|psk\|private_key\|token))"\s*:\s*"((?:[^"\\]\|\\.)*)"'`; `structure`: keys under `SNMP_COMMUNITY`, `value` under `NTP_KEY` |
+| **[1.8.1]** `nvidia_cumulus` (unverified) | templates `nvidia_cumulus` | — (exec) | — | `nv config show` | — | `structure`: keys under `readonly-community`, `readonly-community-v6`, `community-password`, `auth-md5`, `auth-sha`, `encrypt-aes`, `encrypt-des`; values of `password`, `hashed-password`, `secret`, `key`, `md5-key`, `auth-key`, `passphrase`, `pre-shared-key`, `psk`, `private-key`, `token`, `api-key`, `community` (and the key parents above when scalar), `value` under `key` / `authentication-key` / `keys` |
+
+**[1.8.1] Masking audit** (what each shipped driver masks; certainty: (b) vendor documentation, URL in
+`backend/tests/fixtures/configbackup/README.md` / `fixtures/mellanox/README.md`; (c) memory or inference,
+unverified). Every driver also masks PEM `PRIVATE KEY` blocks (built in). Synthetic fixtures per driver:
+`backend/tests/fixtures/configbackup/` (`tests/test_181_masking.py`).
+
+| Driver | Masked | Not masked / open | Certainty |
+|---|---|---|---|
+| `cisco_ios` | enable secret / password (also `level N`), username secret / password, SNMP community (`snmp-server community`, `snmp-server host … <community>`), SNMPv3 auth / priv keys, `key` / `key-string` (TACACS+, RADIUS, key chains, ISAKMP, NTP keys, OSPF MD5), pre-shared keys, `password` (BGP neighbors, lines, PPP), **[1.8.1]** HSRP / VRRP text authentication, NHRP authentication, WPA PSK | NX-OS forms (`priv 0x…` without algorithm; NX-OS is not matched by this driver); IPsec manual keys (`set session-key …`), OSPFv3 IPsec keys; over-masking of the keyword after `key` (`key chain <name>`) kept as before | (c) |
+| `aruba_cx` | every `ciphertext` / `plaintext` value (users, SNMPv3, RADIUS / TACACS+, BGP, OSPF, NTP), `snmp-server community`, **[1.8.1]** trap receiver `community` | — known | verified driver; 1.8.1 addition (c) |
+| `hpe_arubaos_switch` | manager / operator passwords, `snmp-server community`, `key "…"`, SNMPv3 auth / priv, **[1.8.1]** trap receiver community, NTP `key-value` | — known | (c) |
+| `hpe_comware` | `cipher` / `hash` values (communities, local users, RADIUS / HWTACACS keys, NTP, OSPF, IKE, Wi-Fi PSK), `simple` values after key / password, SNMPv3 keys, **[1.8.1]** `securityname` of trap targets (the v1/v2c community) | — known | verified driver; 1.8.1 addition (c) |
+| `checkpoint_gaia` | password hashes, expert password hash, SNMPv3 pass phrases, `secret` (RADIUS, OSPF / BGP auth), TACACS+ key, **[1.8.1]** `add snmp community`, trap receiver community, `password` values | BGP MD5 written as `md5-secret` (if that form exists) | (c) |
+| `fortigate` | every `ENC` value (admin / user passwords, PSKs, SNMPv3 keys, RADIUS / LDAP, Wi-Fi, HA, BGP / OSPF keys, API keys), **[1.8.1]** SNMP community `set name` inside `config system snmp community` (b), every `set …private-key "…"` multi-line value (b: type "user", PEM) | non-ENC secrets in automation webhook headers / URLs, IPsec manual-key `authkey` / `enckey` (format unknown); the quoted multi-line print form of `show full-configuration` (c) | (b) / (c) |
+| `mikrotik_routeros` | `…password=`, `secret=`, `passphrase=`, `pre-shared-key=`, `private-key=`, `auth-key=`, `psk=`, **[1.8.1]** `preshared-key=` (WireGuard peers), `…md5-key=` (BGP), `trap-community=`, `/snmp community` `name=`; quoted values with escaped quotes whole | RouterOS 7 hides most secrets unless `show-sensitive`; other key names unknown | (c) |
+| `mellanox_onyx` | SNMP community, usernames' passwords, `password`, `key`, SNMPv3 auth / priv, **[1.8.1]** trap host community, NTP `authentication-key` | — known | (b) for community / username [X1]; rest (c) |
+| `sonic` | values of `*passkey*`, `*password*` (SNMP_USER, LDAP bind, BGP `auth_password`, TACACS+ / RADIUS `passkey`), `*secret*`, `*_cak` (MACsec), keys under `SNMP_COMMUNITY`, `value` under `NTP_KEY` | the exact print form of `show runningconfiguration all` (indented JSON assumed; compact JSON fails closed) | (b) table / field names (sonic-buildimage YANG models and sample config_db); output shape (c) |
+| `nvidia_cumulus` | keys under the NVUE identifier-secrets (`readonly-community[-v6]`, `community-password`, `auth-md5`, `auth-sha`, `encrypt-aes`, `encrypt-des`), values of password / secret / key names | whether `nv config show` nests exactly like this (both a key and a scalar shape are masked); NTP key and other secret names | (b) command shapes (NVUE reference); YAML shape (c) |
 
 **`match_driver` vectors** (drivers above): device with template `hpe_comware` → `hpe_comware`; template
 `hpe_arubaos_switch` → `hpe_arubaos_switch`; no template, sysObjectID `1.3.6.1.4.1.25506.11.1.240` →
@@ -3205,6 +3249,7 @@ the fingerprint shown in the UI as a guard: request carries `fingerprint`, must 
 | removed | integer | NOT NULL DEFAULT 0 |
 | initial | boolean | NOT NULL — first version of the device (or first after all versions were deleted) |
 | is_latest | boolean | NOT NULL |
+| mask_rev | smallint | NOT NULL DEFAULT 0 — **[1.8.1]** (migration 0029) the masking revision (`netmon.configbackup.masking.MASK_REV`, 1 in 1.8.1) the content was written or re-masked with; `masked` rows below the current revision are re-masked after start-up (`netmon.configbackup.remask`: content, sha256, size_bytes, lines rewritten; id, collected_at, order, added / removed kept). Every masking change of a shipped driver bumps `MASK_REV` |
 
 Indexes: `ix_config_versions_device (device_id, collected_at DESC)`, unique partial `ux_config_versions_latest
 (device_id) WHERE is_latest`; trigram (bootstrap, `rt.trgm_enabled`) `ix_config_versions_trgm USING gin (content
@@ -6240,3 +6285,117 @@ One `sent` / `failed` row per (rule, channel) message, stage `backup_run_report`
 Every device folded into it gets a `skipped` row with reason **`in_backup_run_report`** (`detail.run_id`,
 `detail.report`) on its own rule / sensor / channel, so "why did device X not get its own message" is answered by
 the log.
+
+## [1.8.1] Security hardening: settings and migration `0028`
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `login_user_slowdown_after` | int 0–1000 | `5` | `netmon.services.security`; failed password logins per user name (any address) in 15 min before attempts for it are slowed down (one at a time, 1 s doubling to 10 s); `0` = off. In memory (one process), like the other login throttles. |
+| `ingest_unknown_sources` | `store` \| `drop` | **`drop`** (was `store`) | the code default of a new installation; an existing one keeps `store` (row written by 0028 when missing). With `drop` the senders (not the messages) are recorded in `ingest_dropped_sources` (migration 0030) |
+| `ingest_dropped_sources_max` | int 0–10000 | `1000` | cap of `ingest_dropped_sources` rows and of the in-memory pending set (least recently seen evicted first); `0` = record none. Reason: the receive path is reachable by any UDP sender with any source address |
+| `egress_allow_loopback` | bool | `false` | unchanged default; now also covers SMTP, AD, SIEM targets and the Telegram API base |
+| `secrets_plaintext_removed` | bool | `true` after 0028 | `true` = every secret is stored encrypted only (the default from 1.8.1); `false` only after `netmon secrets restore-plaintext` |
+| `egress_allow_loopback_auto` | object \| null | `null` | read-only; `{"at": ISO UTC, "targets": [{"kind": "smtp"\|"ldap"\|"siem", "host": "host:port"}]}` written by 0028 when it turns `egress_allow_loopback` on (user info stripped, no secrets); set to `null` by `PUT /api/settings` whenever `egress_allow_loopback` is saved |
+
+### Process settings (environment / `netmon.env`)
+| Variable | Default | Notes |
+|---|---|---|
+| `NETMON_MAX_BODY_BYTES` | `2097152` | request body limit in bytes, `0` = none (`netmon.util.bodylimit`) |
+| `NETMON_SETUP_TOKEN_REQUIRED` | `true` | the first-admin setup needs the one-time setup token (`netmon.services.setup_token`) |
+| `NETMON_SETUP_TOKEN` | unset | presets the setup token (automated installations); not printed, not written |
+
+### Files
+`${NETMON_DATA_DIR}/setup-token`: the one-time setup token (one line, owner-only permissions; on Windows the same
+ACL as `secret.key`). Exists only while no user exists and the token is required; deleted by the setup (and at a
+start that finds users).
+
+### Secrets at rest — **changed**
+From 1.8.1 every secret listed in [1.4.2] Secrets at rest is stored **encrypted only** (`<field>_enc`, or
+`{"_sealed": …}` for the non-object values); the plaintext copy that 1.4.2 – 1.8.0 kept for a rollback to 1.4.1 is
+gone. `netmon secrets restore-plaintext` brings the copies back on purpose (required before a rollback to 1.4.1 only),
+`netmon secrets remove-plaintext` removes them again; the server re-synchronises the stored form at every start
+(`secrets_plaintext_removed`). Webhook channels: `url` and `headers` (as before, encrypted) are now also write-only
+in the API.
+
+### Migration `0028`
+File `backend/netmon/migrations/versions/0028_security_181.py`, `revision = "0028"`, `down_revision = "0027"`. No
+schema change; plain SQL / Python on `settings` and the secret columns, the same in both database modes. Idempotent.
+
+`upgrade()`:
+1. An **existing installation** (`users` has a row): `ingest_unknown_sources = "store"` inserted when the row is
+   missing (an explicit value is kept); when the SMTP server, an AD server (`ldap.servers`) or a SIEM target
+   (`siem_targets[].host`) is on this server (`localhost`, a loopback literal, or a name that resolves to loopback
+   within 3 s) and `egress_allow_loopback` is not already true, it is set to `true`, the targets are logged and
+   `egress_allow_loopback_auto` is written (one `{kind, host:port}` per target, with the upgrade time).
+   A new installation gets no rows (the code defaults apply).
+2. `secretbox.transform_all(keep_plaintext=False)`: every plaintext copy removed (needs `secret.key` only when a row
+   holds a secret; an undecryptable value is left as it is, with a warning); `secrets_plaintext_removed = true`.
+
+`downgrade()`: nothing (1.8.0 reads the encrypted copies and honours the rows as written).
+
+## [1.8.1] Dropped unknown senders: table `ingest_dropped_sources` (migration `0030`)
+
+With `ingest_unknown_sources = "drop"` a syslog message or trap from an address that is not a device is not stored
+(counted as `unknown_source`), but its **sender** is recorded so the Unknown sources list can show it.
+
+| Column | Type | Notes |
+|---|---|---|
+| `source_ip` | inet PK | the packet's source address (one row per address: the dimension of the Unknown sources list) |
+| `first_seen` | timestamptz NOT NULL | first dropped message (receive time) |
+| `last_seen` | timestamptz NOT NULL | newest dropped message; index `ingest_dropped_sources_last_seen` |
+| `syslog_count` | bigint NOT NULL DEFAULT 0 | dropped syslog messages |
+| `trap_count` | bigint NOT NULL DEFAULT 0 | dropped traps |
+
+Nothing of the content is kept (no payload, community, user name, hostname). Plain table in both database modes.
+
+Rules (`netmon.ingest.dropped`):
+- **Write path.** The receive path only updates an in-memory set (no I/O); every 10 s (and when the ingest stops)
+  all pending senders are written in one upsert (`first_seen` = least, `last_seen` = greatest, counts added), then
+  the table is trimmed to `ingest_dropped_sources_max` rows (oldest `last_seen` removed first). The in-memory set has
+  the same cap (least recently seen evicted). Counts noted since the last flush are lost on a crash (not on a stop).
+- **Noise.** Only messages that decoded as a valid syslog message / trap reach this step (after the ignore list, the
+  rate limits and the trap community check); unspecified, multicast and reserved / broadcast source addresses are
+  not recorded.
+- **Expiry.** The daily retention deletes rows whose `last_seen` is older than the longer of `trap_retention_days`
+  and `syslog_retention_days` (also in Timescale mode).
+- **Resolved.** When an address becomes a device source (assigned on the Unknown sources page, a device's host or
+  additional source address), its row is deleted (at the source-map rebuild and by the assign call) and the next
+  messages are stored for the device.
+- **Policy switch.** `drop` → `store` keeps the rows (listed until they expire, next to the stored messages);
+  `store` → `drop` deletes no stored message. With `store` (an upgraded installation) nothing is written here.
+
+Migration `0030` (`backend/netmon/migrations/versions/0030_dropped_sources.py`, `down_revision = "0029"`):
+`CREATE TABLE IF NOT EXISTS` + index, idempotent; `downgrade()` drops the table.
+
+## [1.8.1] Important port: automatic interface sensor
+
+No schema change, no migration (the setting's code default applies to new and upgraded installations alike).
+
+### Settings keys
+| Key | Type | Default | Notes |
+|---|---|---|---|
+| `important_port_auto_sensor` | bool | `true` | `netmon.ports.mark_sensor`; the manual importance mark (`port_importance_overrides`) creates / deletes the port's `snmp_interface` sensor; `false` = the 1.8.0 behaviour |
+
+### Rules (`netmon.ports.mark_sensor`)
+- **Port's sensors**: `sensors` rows of the device with `type = 'snmp_interface'` and `config.if_index` = the port's
+  ifIndex (identity as in template apply).
+- **Mark `true`**: no such sensor → one new row: `impact = 'critical'`, `name` = `switch_ports.name` (else `descr`,
+  else `Interface <n>`), `config = {if_index, if_name}`, channels from `build_channels` with the template entry's
+  overrides, `interval_s` = the entry's or `default_interval_s`, `enabled = true`, `status = 'unknown'` (`'paused'`
+  for a disabled device), `sort_order` = max + 1, `origin = 'template:<id>'` (the device's template) or `'auto'`
+  (generic SNMP fallback). Existing sensors: `impact` set to `critical` where it was not.
+- **Device's template**: over `sensors.origin LIKE 'template:%'` of the device by descending `id`, the first template
+  that exists in the library and has an `snmp_interfaces` entry; none → `generic_snmp`.
+- **Mark removed** (`true` → `false`; `true` → `null` unless the criteria without `marked` make the port important):
+  the port's sensors deleted through `api.sensors.delete_rows` / `after_delete` (the manual delete path: audit,
+  passive opt-out, what the database does on any sensor delete (rule-scope references dropped, the rule kept),
+  incident membership, scheduler, measurements,
+  WebSocket).
+- **Template apply** (`remove_unselected_interfaces`): sensors whose ifIndex has `port_importance_overrides.important =
+  true` are skipped while the setting is ON (`kept_important` in the result).
+- **Locking**: the mark runs under `templates.apply.device_lock(device_id)` (the per-device lock of template apply /
+  discovery import); impact changes and deletes lock the sensor rows in ascending id (`FOR UPDATE`), as the bulk
+  sensor endpoints do.
+- **Audit `reason`**: `port_marked_important` (`sensor.create`, `sensor.update`), `port_mark_removed`
+  (`sensor.delete`).

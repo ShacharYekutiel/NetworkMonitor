@@ -1,6 +1,14 @@
 // Premium v2 shared components (docs/design-system/premium/prototype.html <style> "v2"): built in slice 1
 // so that later slices only assemble pages. Tokens only; no inline style attributes.
-import { type ComponentType, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type ComponentType,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertIcon,
@@ -287,6 +295,7 @@ export function ProgressCard({
     <div
       role="status"
       aria-live="polite"
+      data-fab-avoid
       className="fixed bottom-6 end-6 z-[60] grid w-[340px] gap-2.5 rounded-[20px] bg-surface px-[18px] py-4 shadow-[0_18px_60px_rgba(0,0,0,0.2),0_0_0_1px_var(--border)]"
     >
       <div className="flex items-center justify-between gap-2.5 font-medium">
@@ -562,9 +571,30 @@ export function ToggleChip({
   );
 }
 
+/** Room kept between a popover card and the viewport edge (px). */
+const POP_EDGE = 8;
+
+/**
+ * Where a popover card of width `w` goes, relative to its anchor's left edge: aligned to the
+ * anchor's end edge (right in LTR, left in RTL), then moved back inside the viewport
+ * [edge, vw - edge] when that edge would push it off screen (a button near the start of the top
+ * bar at phone width: QA 1.8.1, the Ingest status card opened at left -166px).
+ */
+export function popoverLeft(
+  anchor: { left: number; right: number },
+  w: number,
+  vw: number,
+  rtl: boolean,
+): number {
+  const want = rtl ? anchor.left : anchor.right - w;
+  const left = Math.max(POP_EDGE, Math.min(want, vw - w - POP_EDGE));
+  return left - anchor.left;
+}
+
 /**
  * A small popover (prototype .pop): a button that opens a floating card under it; closes on
- * Escape and on a click outside.
+ * Escape and on a click outside. The card is never wider than the viewport (less a small margin)
+ * and is shifted to stay fully on screen, in LTR and RTL, at any width.
  */
 export function Popover({
   button,
@@ -585,7 +615,28 @@ export function Popover({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
+  // the card's inline-start offset from the anchor, in px (null: not measured yet)
+  const [left, setLeft] = useState<number | null>(null);
   const id = useId();
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const anchor = ref.current;
+      const el = card.current;
+      if (!anchor || !el) return;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const rtl = getComputedStyle(anchor).direction === 'rtl';
+      setLeft(popoverLeft(anchor.getBoundingClientRect(), el.offsetWidth, vw, rtl));
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -618,8 +669,15 @@ export function Popover({
       </button>
       {open && (
         <div
+          ref={card}
           id={id}
           data-testid={testId}
+          // physical left once measured (the end-0 fallback is the first, unmeasured frame);
+          // never wider than the viewport less the edge margins
+          style={{
+            maxWidth: `calc(100vw - ${2 * POP_EDGE}px)`,
+            ...(left === null ? {} : { left, right: 'auto' }),
+          }}
           className={cx(
             'absolute end-0 top-full z-40 mt-2 rounded-[20px] bg-surface p-4 text-sm text-ink shadow-[0_18px_60px_rgba(0,0,0,0.18),0_0_0_1px_var(--border)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]',
             panelClassName ?? 'w-[min(360px,90vw)]',
@@ -687,21 +745,32 @@ export function ActionRow({
       <span className="grid min-w-0 flex-1">
         <b className="truncate text-[15.5px] font-medium">{title}</b>
         {subtitle && (
-          <span className={cx('text-[13.5px] text-ink-muted', !wrap && 'truncate')}>
+          <span
+            className={cx(
+              'min-w-0 text-[13.5px] text-ink-muted',
+              // [1.8.1] a long token without spaces (a webhook host) breaks instead of overflowing
+              wrap ? '[overflow-wrap:anywhere]' : 'truncate',
+            )}
+          >
             {subtitle}
           </span>
         )}
       </span>
     </>
   );
-  const main =
-    'flex min-w-0 flex-1 items-center gap-3.5 py-4 ps-5 text-start text-ink no-underline';
+  // [1.8.1] rows with several controls (wrap): on a phone the controls take their own line under
+  // the text; wider, they share the line and wrap among themselves (at most 60% of it)
+  const main = cx(
+    'flex min-w-0 flex-1 items-center gap-3.5 py-4 ps-5 text-start text-ink no-underline',
+    wrap && 'max-sm:basis-full max-sm:pe-4',
+  );
   return (
     <li
       {...rowProps}
       data-testid={testId}
       className={cx(
-        'flex items-center gap-2 pe-4 transition-colors',
+        'flex min-w-0 items-center gap-2 pe-4 transition-colors',
+        wrap && 'max-sm:flex-wrap',
         selected ? 'bg-chip' : (to || onClick) && 'hover:bg-surface-hover',
         dim && 'opacity-60',
       )}
@@ -723,7 +792,19 @@ export function ActionRow({
       ) : (
         <div className={main}>{body}</div>
       )}
-      {end && <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">{end}</div>}
+      {end && (
+        <div
+          className={cx(
+            'flex flex-wrap items-center justify-end gap-1',
+            wrap
+              ? 'min-w-0 max-w-[60%] max-sm:-mt-2 max-sm:w-full max-sm:max-w-full max-sm:justify-start max-sm:pb-3 max-sm:ps-5 sm:shrink-0'
+              : 'shrink-0',
+          )}
+          data-testid={testId ? `${testId}-end` : undefined}
+        >
+          {end}
+        </div>
+      )}
     </li>
   );
 }

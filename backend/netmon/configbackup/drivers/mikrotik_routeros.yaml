@@ -1,6 +1,6 @@
 id: mikrotik_routeros
 name: 'MikroTik RouterOS'
-version: 1
+version: 2
 confidence: unverified
 priority: 500
 match:
@@ -15,6 +15,17 @@ ignore_lines:
   - '^# \S+ \d\d:\d\d:\d\d by RouterOS'
   - '^# \d{4}-\d\d-\d\d \d\d:\d\d:\d\d by RouterOS'
   - '^# software id = '
+# [1.8.1] quoted values with an escaped quote are masked whole; "<secret removed>\S*" re-masks the
+# tail 1.8.0 left after an escaped quote in stored versions
 secrets:
-  - '\b[\w-]*(?:password|secret|passphrase|pre-shared-key|private-key|auth-key|psk)=("[^"]*"|\S+)'
+  - '\b[\w-]*(?:password|secret|passphrase|pre-shared-key|preshared-key|private-key|auth-key|md5-key|psk|trap-community)=(<secret removed>\S*|"(?:[^"\\]|\\.)*"|\S+)'
+# [1.8.1] /export sections ("/snmp community" header, then add / set lines): the community is the
+# "name" of the entries; quoted values may continue on the next line
+blocks:
+  style: section
+  open: '^/((?:[a-z0-9-]+ ?)+?)(?: (?:add|set)\b.*)?$'
+  quote: '"'
+  rules:
+    - inside: ['snmp community']
+      pattern: '(?:^|[\s\[])name=(?:"((?:[^"\\]|\\.)*)"?|([^\s"]+))'
 notes: 'RouterOS 7 hides secrets in /export.'

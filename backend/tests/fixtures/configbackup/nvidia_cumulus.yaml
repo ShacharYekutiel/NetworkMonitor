@@ -1,0 +1,48 @@
+- header:
+    model: VX
+    nvue-api-version: nvue_v1
+    rev-id: 1.0
+    version: Cumulus Linux 5.9.0
+- set:
+    system:
+      hostname: leaf01
+      snmp-server:
+        listening-address:
+          localhost: {}
+        readonly-community:
+          XSECRETXc1:
+            access:
+              any: {}
+        readonly-community-v6:
+          'XSECRETX c2': {}
+        trap-destination:
+          10.0.0.9:
+            community-password:
+              XSECRETXc3:
+                version: '2c'
+        username:
+          mon:
+            auth-sha:
+              XSECRETXa1:
+                encrypt-aes:
+                  XSECRETXp1: {}
+        state: enabled
+      aaa:
+        user:
+          cumulus:
+            hashed-password: '$6$XSECRETXu1'
+        radius:
+          server:
+            10.1.1.1:
+              secret: XSECRETXr1
+    vrf:
+      default:
+        router:
+          bgp:
+            neighbor:
+              swp51:
+                password: XSECRETXb1
+                remote-as: external
+    interface:
+      swp1:
+        type: swp

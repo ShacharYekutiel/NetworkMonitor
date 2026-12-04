@@ -164,6 +164,7 @@ export function DeviceSensorsCard({
         <div
           className="sticky bottom-[18px] z-20 mt-3.5 flex flex-wrap items-center gap-2.5 rounded-full bg-accent py-2.5 pe-2.5 ps-[18px] text-accent-on shadow-[0_14px_40px_rgba(0,0,0,0.2)] motion-safe:animate-[nm-pop-in_.3s_cubic-bezier(.32,.72,0,1)]"
           data-testid="sensor-bulk-bar"
+          data-fab-avoid
           role="region"
           aria-label={t('impact.bulkBar')}
         >

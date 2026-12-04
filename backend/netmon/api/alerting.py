@@ -68,6 +68,29 @@ def validate_channel_config(
         if not token:
             raise validation_error(["body", "config", "bot_token"], "a bot token is required")
         out["bot_token"] = token
+    if type_ == "webhook":  # [1.8.1] url and header values: write-only secrets
+        for k in ("url_set", "url_host", "headers_set"):
+            out.pop(k, None)
+        url = out.get("url")
+        if url is None and stored is not None:
+            url = stored.get("url")
+        if not url:
+            raise validation_error(["body", "config", "url"], "a webhook URL is required")
+        out["url"] = url
+        old_headers = dict((stored or {}).get("headers") or {})
+        given = out.get("headers")
+        if given is None:
+            headers = old_headers
+        else:
+            headers = {}
+            for name, value in given.items():
+                value = old_headers.get(name) if value is None else value
+                if value is None:
+                    raise validation_error(
+                        ["body", "config", "headers", name], "a value is required"
+                    )
+                headers[name] = value
+        out["headers"] = headers
     if type_ == "teams":  # [2b-3] url: write-only secret like bot_token
         for k in ("url_set", "url_host", "legacy"):
             out.pop(k, None)
@@ -426,6 +449,8 @@ async def list_rules(_: Admin, session: DB, pg: Page, sensor_id: str | None = No
         else:
             try:
                 sid = int(sensor_id)
+                if not 0 < sid < 2**31:  # [1.8.1] an id out of range is a 422, not a 500
+                    raise ValueError(sensor_id)
             except ValueError as exc:
                 raise validation_error(
                     ["query", "sensor_id"], "must be an integer or 'global'"

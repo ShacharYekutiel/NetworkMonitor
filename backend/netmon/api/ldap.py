@@ -3,6 +3,8 @@ the configuration can be verified before it is enabled."""
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,11 +29,35 @@ class LdapUserTestIn(BaseModel):
     ldap: LdapSettingsIn | None = None
 
 
+# [1.8.1] the settings that decide where the stored bind password is sent
+DESTINATION_KEYS = ("servers", "domain", "security", "tls_verify")
+
+
 async def _config(session: DB, rt: RT, partial: LdapSettingsIn | None) -> ldap_config.LdapConfig:
     stored = await settings_svc.get(session, "ldap")
     merged = ldap_config.merge(stored, partial, rt.secret_key)
     await session.close()
+    _check_secret_target(stored, merged, partial)
     return ldap_config.to_config(merged, rt.secret_key)
+
+
+def _check_secret_target(stored: Any, merged: dict[str, Any], partial: Any) -> None:
+    """[1.8.1] The stored bind password is sent only to the saved directory: a test with other
+    servers / domain / TLS settings needs the password entered again in the same request
+    (`422 secret_required`)."""
+    before = ldap_config.normalize(stored)
+    if not before.get("bind_password_enc"):
+        return
+    if partial is not None and partial.bind_password is not None:
+        return  # entered in this request ("" clears it: nothing stored is sent)
+    if all(before.get(k) == merged.get(k) for k in DESTINATION_KEYS):
+        return
+    raise ApiError(
+        422,
+        "secret_required",
+        "Enter the service account password again to test other directory servers",
+        [{"loc": ["body", "ldap", "bind_password"], "msg": "required for this target"}],
+    )
 
 
 @router.post("/api/ldap/test")

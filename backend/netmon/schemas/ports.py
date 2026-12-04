@@ -152,6 +152,36 @@ class PortDetail(Port):
     sensor: dict[str, Any] | None
 
 
+class PortSensorRef(_Out):  # [1.8.1]
+    sensor_id: int
+    name: str
+
+
+class PortSensorRaised(PortSensorRef):  # [1.8.1]
+    old_impact: Literal["warning", "none"]
+
+
+class PortSensorCreated(_Out):  # [1.8.1] sensor_id null in a preview
+    sensor_id: int | None
+    name: str
+    impact: Literal["critical"]
+    template_id: str
+    device_template: bool  # false: the generic SNMP interface sensor (no device template)
+
+
+class PortSensorEffect(_Out):  # [1.8.1] what the importance change does to the port's sensor
+    auto_sensor: bool  # settings `important_port_auto_sensor`; false -> nothing below
+    dry_run: bool
+    sensor_created: PortSensorCreated | None
+    impact_raised: list[PortSensorRaised]
+    sensor_deleted: list[PortSensorRef]
+    sensor_kept: list[PortSensorRef]
+
+
+class PortImportanceOut(Port):  # [1.8.1] PUT …/importance: the Port + what happened
+    sensor_effect: PortSensorEffect
+
+
 class HealthItem(_Out):
     category: Literal["cpu", "memory", "temperature", "poe", "psu", "fan"]
     status: Status

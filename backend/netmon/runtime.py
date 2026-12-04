@@ -125,6 +125,7 @@ class Runtime:
         from netmon.services.security import DEFAULT_POLICY
 
         self.security = DEFAULT_POLICY
+        self.setup_token: str | None = None  # [1.8.1] netmon.services.setup_token
         self.revoked_sessions: set[str] = set()
         # [premium] at most one `user_sessions` write per session and minute
         from netmon.services.sessions import TouchThrottle
@@ -322,6 +323,20 @@ class Runtime:
             )
         self.started = True
         log.info("NetworkMonitor %s started (timescale=%s)", self.version, self.timescale_enabled)
+        await self._announce_setup_token()
+
+    async def _announce_setup_token(self) -> None:
+        """[1.8.1] While no user exists the setup needs the one-time setup token: create it
+        and print it in the log (netmon.services.setup_token); after the setup: delete it."""
+        from netmon.services import setup_token
+
+        try:
+            if await self.has_users():
+                setup_token.finished(self)
+            else:
+                setup_token.current(self, announce=True)
+        except Exception:  # noqa: BLE001 - never stops the start
+            log.exception("Preparing the setup token failed")
 
     async def _report_blocked_targets(self) -> None:
         """[1.4.1] HTTP sensors / webhook / Teams channels that point at a target the SSRF egress
@@ -393,9 +408,9 @@ class Runtime:
         self.started = False
 
     async def _secrets_at_rest(self) -> None:
-        """[1.4.2] Bring the stored secrets to the configured form: an encrypted copy next to
-        the plaintext (default; 1.4.1 still reads the plaintext after a rollback), or
-        encrypted only after `netmon secrets remove-plaintext`. Re-synchronises copies that
+        """[1.4.2] Bring the stored secrets to the configured form: encrypted only ([1.8.1]
+        default), or an encrypted copy next to the plaintext after `netmon secrets
+        restore-plaintext` (1.4.1 reads only the plaintext). Re-synchronises copies that
         1.4.1 changed after a rollback. Idempotent and cheap (configuration rows only)."""
         from sqlalchemy import text
 
@@ -411,7 +426,9 @@ class Runtime:
                     text("SELECT value FROM settings WHERE key = :k"), {"k": secretbox.STATE_KEY}
                 )
             ).scalar()
-            keep = removed is not True
+            # [1.8.1] encrypted only unless `netmon secrets restore-plaintext` asked for the
+            # copies (row false); migration 0028 removed them and set the row true
+            keep = removed is False
             secretbox.set_plaintext_copy(keep)
             key = self.secret_key
             counts = await conn.run_sync(lambda c: secretbox.transform_all(c, key, keep))

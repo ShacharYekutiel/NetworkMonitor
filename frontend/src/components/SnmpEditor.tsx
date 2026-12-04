@@ -164,6 +164,8 @@ export function SecretField({
   onClear,
   className,
   emptyHint,
+  error,
+  testId,
 }: {
   label: string;
   value: string;
@@ -174,14 +176,30 @@ export function SecretField({
   className?: string;
   /** Hint when nothing is stored yet. */
   emptyHint?: string;
+  /** [1.8.1] shown instead of the hint, the field highlighted (e.g. 422 secret_required) */
+  error?: string;
+  testId?: string;
 }) {
   const { t } = useTranslation();
   return (
     <div className={className}>
-      <Field label={label} hint={isSet ? t('secret.keepHint') : emptyHint}>
+      <Field
+        label={label}
+        hint={
+          error ? (
+            <span className="text-status-down">{error}</span>
+          ) : isSet ? (
+            t('secret.keepHint')
+          ) : (
+            emptyHint
+          )
+        }
+      >
         <Input
           type="password"
           autoComplete="new-password"
+          aria-invalid={!!error}
+          data-testid={testId}
           value={value}
           disabled={clear}
           placeholder={isSet ? t('secret.stored') : ''}

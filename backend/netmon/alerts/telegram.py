@@ -10,6 +10,7 @@ import httpx
 from netmon import __version__
 from netmon.services.notification_log import note_transport
 from netmon.tlsutil import client_ssl_context
+from netmon.util.egress import guarded_client
 
 log = logging.getLogger("netmon.alerts.telegram")
 
@@ -65,7 +66,7 @@ async def send_telegram(
         body["reply_markup"] = reply_markup
     url = f"{_api_base}/bot{token}/sendMessage"
     try:
-        async with httpx.AsyncClient(
+        async with guarded_client(  # [1.8.1] SSRF egress filter (the API base is configurable)
             timeout=TIMEOUT_S, verify=client_ssl_context(), trust_env=True
         ) as client:
             resp = await client.post(

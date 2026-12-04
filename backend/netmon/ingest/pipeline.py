@@ -21,6 +21,8 @@ from sqlalchemy import text
 
 from netmon.ingest import attribution, collapse, oid_names, rules
 from netmon.ingest import trap_decode as td
+from netmon.ingest.dropped import FLUSH_S as DROPPED_FLUSH_S
+from netmon.ingest.dropped import DroppedSources
 from netmon.ingest.event_sensors import EventSensors, Item
 from netmon.ingest.flapping import FlapManager
 from netmon.ingest.forward import Forwarder, Target
@@ -147,7 +149,8 @@ class Ingest:
         self.v3 = V3Engine()
         self.smap = attribution.SourceMap()
         self.ignored: list[Any] = []
-        self.unknown_policy = "store"
+        self.unknown_policy = "drop"  # [1.8.1] the default of a new installation
+        self.dropped = DroppedSources(rt)  # [1.8.1] senders of dropped unknown-source messages
         self.community_check = "any"
         self.known_communities: set[str] = set()
         self.linkdown_scope = "important"
@@ -183,10 +186,13 @@ class Ingest:
         """Startup order: forwarders -> pipeline/writer -> rule cache + expiry -> flapping ->
         receivers (last)."""
         await self.reload_config()
+        with contextlib.suppress(Exception):  # [1.8.1] for the status and `rebuild_sources`
+            await self.dropped.count()
         await self.rebuild_sources()
         await self.events.reload()
         self._bg.append(asyncio.create_task(self._maintenance_loop(), name="netmon-ingest-maint"))
         self._bg.append(asyncio.create_task(self._live_loop(), name="netmon-ingest-live"))
+        self._bg.append(asyncio.create_task(self._dropped_loop(), name="netmon-ingest-dropped"))
         if features.get("siem_forwarding"):
             await self.set_forwarding(True)
         for kind, name in (("trap", "traps"), ("syslog", "syslog")):
@@ -215,6 +221,10 @@ class Ingest:
             with contextlib.suppress(BaseException):
                 await t
         self._bg.clear()
+        try:  # [1.8.1] the last dropped-sender counts survive a restart
+            await self.dropped.flush()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Cannot store the dropped unknown senders: %s", exc)
 
     async def feature_changed(self, name: str, on: bool) -> None:
         if on and name in ("traps", "syslog", "event_alerts", "flapping"):
@@ -361,6 +371,7 @@ class Ingest:
         }
         self._drop_events.clear()
         self._drop_window.clear()
+        self.dropped.reset()
         self.protect.reset()
         self.cleanup = None
         for k in KINDS:
@@ -376,7 +387,8 @@ class Ingest:
         async with self.rt.sessionmaker() as session:
             cfg = await settings_svc.get_all(session)
         self.ignored = attribution.parse_networks(list(cfg.get("ingest_ignored_sources") or []))
-        self.unknown_policy = str(cfg.get("ingest_unknown_sources") or "store")
+        self.unknown_policy = str(cfg.get("ingest_unknown_sources") or "drop")
+        self.dropped.configure(int(cfg.get("ingest_dropped_sources_max", 1000)))
         self.community_check = str(cfg.get("trap_community_check") or "any")
         self.linkdown_scope = str(cfg.get("event_linkdown_scope") or "important")
         # [1.3] the important-port sets depend on these: drop the cached ones on a change
@@ -537,6 +549,12 @@ class Ingest:
         self.known_communities = comms
         self.v3.configure(list(settings["v3_users"]), cred_users, device_users)
         self.ports.clear()
+        # [1.8.1] an address that now belongs to a device leaves the dropped-sender list
+        if self.dropped.senders or self.dropped.pending:
+            try:
+                await self.dropped.resolve(set(self.smap.by_ip))
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Cannot update the dropped unknown senders: %s", exc)
 
     async def _maintenance_loop(self) -> None:
         last_rebuild = time.monotonic()
@@ -688,7 +706,7 @@ class Ingest:
         device_id = attribution.attribute(
             self.smap, ip, agent_addr=rec.agent_addr, trap_address=trap_address
         )
-        if not self._admit("trap", ip, device_id):
+        if not self._admit("trap", ip, device_id, t):
             return
         if_index = td.if_index_of(rec.varbinds)
         port_name = None
@@ -743,7 +761,7 @@ class Ingest:
     ) -> None:
         rec = parse_syslog(data, t, self._tz)
         device_id = attribution.attribute(self.smap, ip, hostname=rec.hostname or None)
-        if not self._admit("syslog", ip, device_id):
+        if not self._admit("syslog", ip, device_id, t):
             return
         dev = self.smap.device(device_id) or {}
         record: dict[str, Any] = {
@@ -772,12 +790,25 @@ class Ingest:
         }
         await self._finish(record, None)
 
-    def _admit(self, kind: str, ip: str, device_id: int | None) -> bool:
+    def _admit(self, kind: str, ip: str, device_id: int | None, t: datetime) -> bool:
         self.recent.append((ip, ip in self.smap.by_ip))
         if device_id is None and self.unknown_policy == "drop":
             self.counters[kind].drop("unknown_source")
+            # [1.8.1] the sender (never the content) is listed under Unknown sources
+            self.dropped.note(kind, ip, t)
             return False
         return True
+
+    async def _dropped_loop(self) -> None:
+        """[1.8.1] dropped unknown senders -> DB in one batch every few seconds."""
+        while True:
+            await asyncio.sleep(DROPPED_FLUSH_S)
+            try:
+                await self.dropped.flush()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Cannot store the dropped unknown senders: %s", exc)
 
     async def _finish(self, record: dict[str, Any], info: PortInfo | None) -> None:
         kind = record["kind"]
@@ -1119,6 +1150,8 @@ class Ingest:
             "trgm": bool(getattr(self.rt, "trgm_enabled", False)),
             "timescale": bool(self.rt.timescale_enabled),
             "syslog_protection": self.protection_status(),
+            # [1.8.1] policy for unknown senders and the senders being dropped
+            "unknown_sources": {"policy": self.unknown_policy, **self.dropped.status()},
         }
 
     def protection_status(self) -> dict[str, Any]:

@@ -81,7 +81,7 @@ export function buttonClass(variant: Variant = 'secondary', size: 'sm' | 'md' = 
  * is found on grey pages; focus draws a 2px ink ring. Disabled fields are flat and dim.
  */
 const inputBase =
-  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
+  'block rounded-md border-0 bg-field px-3.5 py-2.5 text-[14.5px] leading-5 text-ink shadow-[inset_0_0_0_1px_var(--field-border)] placeholder:text-ink-subtle focus:shadow-[inset_0_0_0_2px_var(--focus)] focus:outline-none aria-[invalid=true]:shadow-[inset_0_0_0_2px_var(--status-down)] disabled:cursor-not-allowed disabled:bg-field-disabled disabled:text-ink-subtle disabled:shadow-[inset_0_0_0_1px_var(--border)]';
 
 /** Full width unless the caller sets a width (`w-44` would otherwise lose to `w-full`). */
 function fieldClass(className: string | undefined, extra?: string): string {
@@ -512,10 +512,13 @@ export function ConfirmDialog({
   onClose,
   busy,
   error,
+  extra,
 }: {
   open: boolean;
   title: ReactNode;
   message: ReactNode;
+  /** controls below the message (e.g. an option for the action) */
+  extra?: ReactNode;
   confirmLabel?: ReactNode;
   onConfirm: () => void;
   onClose: () => void;
@@ -538,6 +541,7 @@ export function ConfirmDialog({
       }
     >
       <p className="text-sm">{message}</p>
+      {extra && <div className="mt-3">{extra}</div>}
       {!!error && <ErrorBox className="mt-3" error={error} />}
     </Modal>
   );
@@ -915,7 +919,10 @@ export function ListRow({
   testId,
   rowProps,
   lead,
+  wrap,
 }: {
+  /** the title and subtitle wrap onto more lines instead of an ellipsis (a sentence, not a name) */
+  wrap?: boolean;
   /** extra attributes / handlers of the row (e.g. the group / device context menu) */
   rowProps?: React.HTMLAttributes<HTMLLIElement>;
   /** [tree-move] a control before the row's link (a selection checkbox), outside the link */
@@ -945,8 +952,14 @@ export function ListRow({
         )
       )}
       <span className="grid min-w-0 flex-1">
-        <b className="truncate text-[15.5px] font-medium">{title}</b>
-        {subtitle && <span className="truncate text-[13.5px] text-ink-muted">{subtitle}</span>}
+        <b className={cx('text-[15.5px] font-medium', wrap ? 'break-words' : 'truncate')}>
+          {title}
+        </b>
+        {subtitle && (
+          <span className={cx('text-[13.5px] text-ink-muted', wrap ? 'break-words' : 'truncate')}>
+            {subtitle}
+          </span>
+        )}
       </span>
       {value !== undefined && value !== null && (
         <span className="num shrink-0 text-sm font-medium text-ink-muted [unicode-bidi:plaintext]">

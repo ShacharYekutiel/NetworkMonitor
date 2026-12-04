@@ -1,0 +1,10 @@
+set hostname gw1
+add snmp community XSECRETXc1 read-only
+set snmp community XSECRETXc2 read-only
+add snmp traps receiver 10.0.0.9 version v2 community XSECRETXc3
+set user admin password-hash $6$XSECRETXu1
+set expert-password-hash $6$XSECRETXe1
+set snmp usm user u security-level authPriv auth-pass-type SHA1 auth-pass-phrase XSECRETXa1 privacy-pass-type AES128 privacy-pass-phrase XSECRETXp1
+add aaa radius-servers priority 1 host 10.0.0.20 prompt-secret 0 secret XSECRETXr1 timeout 3
+add aaa tacacs-servers priority 1 server 10.0.0.21 key XSECRETXt1 timeout 5
+set interface eth1 ipv4-address 10.1.1.1 mask-length 24
