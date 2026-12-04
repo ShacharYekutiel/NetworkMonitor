@@ -1,7 +1,7 @@
 # [infra-S8] Real-environment stop — custom script sensor (task S8-Q6) — DRAFT
 
 Draft by the architect, 2026-12-04, in the structure of `infra-s7-stop.md`, written with the plan
-(`docs/dev/infra-s8-plan.md`) and **before** the contract (S8-AR0) and the build. QA completes it against the build
+(`docs/dev/infra-s8-plan.md`) and the contract (architecture § IT.13), before the build. QA completes it against the build
 (S8-Q6).
 
 **Basis:**
@@ -9,7 +9,7 @@ Draft by the architect, 2026-12-04, in the structure of `infra-s7-stop.md`, writ
   OFF by default, admin only, audited, Nagios-compatible, a changed file stops until re-approved, a badge everywhere;
   not allowed: scripts pasted in the web UI, scripts run on targets;
 - roadmap S8 row: "the owner's engineer tries his scripts";
-- owner items 41–55, whose provisional defaults this round shows.
+- owner items 41–56, whose provisional defaults this round shows.
 
 **Prerequisites:**
 - a NetworkMonitor test build on **a throw-away database**, on the platform the owner will use (Docker, native Linux or
@@ -26,6 +26,8 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 - **The one exception, said plainly:** everywhere else NetworkMonitor only reads. A custom script is code: NetworkMonitor
   runs it but **cannot know what it does**. In this round the scripts must therefore be **read-only checks** chosen by
   the engineer; nothing that changes a server, a switch or a service.
+- **A script can reach any host the runner's network allows.** NetworkMonitor's outbound-address protection does not
+  cover scripts (owner item 56); the round says so to the engineer.
 - Scripts run **on the NetworkMonitor server only**, never on the monitored servers; nobody pastes a script into the
   web page (the product does not allow it).
 - Screenshots: NetworkMonitor and the server's file listing — **without passwords, user names or addresses**.
@@ -60,7 +62,9 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 ### 3. הפעלת התכונה ובדיקת הבידוד
 1. הגדרות ‹ תכונות ‹ **סקריפטים מותאמים** ‹ להפעיל.
 2. הגדרות ‹ סקריפטים מותאמים: כרטיס „המריץ” צריך להראות **ירוק** בכל הבדיקות: זהות נפרדת, אין גישה לתיקיית הנתונים,
-   אין הרשאת כתיבה לתיקיית הסקריפטים.
+   אין הרשאת כתיבה לתיקיית הסקריפטים, ואין סיסמאות של המערכת בסביבת המריץ.
+   אם בדיקה אחת אדומה — מופיע אירוע מערכת „מריץ הסקריפטים לא מבודד”, וכל חיישני הסקריפט „לא ידוע” עם הסיבה. סקריפט לא
+   רץ בשום מקרה בתוך NetworkMonitor עצמו.
 3. ביומן הביקורת: רשומה על הפעלת התכונה, עם השם שלכם והשעה.
 
 ### 4. אישור קובץ
@@ -137,7 +141,7 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 |---|---|---|
 | 1 | the per-platform directory, ownership and mode the guide gives are what an OS admin actually does; `custom_scripts_require_admin_owned` accepts them (no false refusal, e.g. Windows inherited ACLs) | S8-AR guide; IT.13 |
 | 2 | starting the runner per platform (compose profile, socket unit, Windows service under a virtual account — S8-D1 (5)); item 41 | S8-D2…D4 |
-| 3 | **NL-S** on the real platform: `hello` reports a separate identity, the data directory unreadable, the scripts directory not writable by app or runner; toggle audit with `audit` ON (item 42) | IT.13 isolation note |
+| 3 | **NL-S / NL-5 / NL-7 (c)** on the real platform: `hello` reports a separate identity, the data directory unreadable, the scripts directory not writable by app or runner, `runner_env_clean`; a failing check → a `custom_script_runner` event and every script sensor `unknown`, never an in-process run; toggle audit with `audit` ON (item 42) | IT.13 isolation note |
 | 4 | listing hash = `sha256sum` / `Get-FileHash`; approval audit holds path, hash, size, secret mode, no content (item 51) | api § [infra-S8] |
 | 5 | Nagios / JSON contract on real plugins: status, first line, perf data → channels, units, default thresholds from simple ranges; `{host}` placeholder and the egress check (NL-2) | S8-01 fixtures |
 | 6 | **NL-1 / NL-3** with a real secret: env / stdin delivery, masking (plain and encodings), never in argv (process list), never in audit / API; granted profile path (item 44) | `tests/sim/scripts` |
@@ -145,7 +149,7 @@ Part A is the owner's script (Hebrew); Part B the same steps for the team. Step 
 | 8 | changed file stops before the next run and within `scan_interval_s`; re-approval resumes; audit shows both hashes (item 43) | IT.13 |
 | 9 | badge in every listed place; notification marker (item 50) | S8-F3 |
 | 10 | feature OFF = `unknown` "feature off", data kept; runner down = `unknown` "script runner not reachable" with the start hint | § 9.1 row |
-| 11 | the engineer's long-tail scripts on the owner's platform; tools missing in the Docker runner (item 46); network reach (item 47) | items 46, 47 |
+| 11 | the engineer's long-tail scripts on the owner's platform; tools missing in the Docker runner (item 46); network reach of the runner's own network `netmon-scripts` and how to tighten it (items 47, 56; NL-6) | items 46, 47, 56 |
 
 **Checked by the team during this round without asking the owner:** the runner's own log shows file names, hash
 prefixes, durations and exit codes only (no argv values, env, stdin or output); the app's log and the WS frames during

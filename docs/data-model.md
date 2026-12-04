@@ -8900,3 +8900,148 @@ idempotent: table `infra_sharepoint_farms` + the partial unique index on `farm_i
 `app_probe` since F0), no event kind, no relation-source change (`winrm` since S4). `downgrade()`: deletes the
 `infra_relations` rows whose `binding_id` is a `sharepoint_farm` binding, drops the index and the table. ORM:
 `models/infra_sharepoint.py`.
+
+
+## [infra-S8] Custom script sensor (infrastructure line, slice S8)
+
+Architecture § IT.13 (normative for the runner, protocol, isolation, results and settings); api.md § [infra-S8].
+Feature `custom_scripts` (OFF by default; requires `audit`). Lines marked **[needs NL approval]** change a
+network-line table, CHECK or list.
+
+## [infra-S8] `custom_script_files` (one per file ever listed or approved)
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | integer | PK, identity |
+| path | text | NOT NULL, UNIQUE — relative to the runner's scripts directory, `/`-separated, ≤ 512, no `..`, no leading `/` (CHECK `path !~ '(^/|(^|/)\.\.(/|$))'`) |
+| state | text | NOT NULL DEFAULT `'unapproved'`, CHECK in (`unapproved`, `pending_second`, `approved`, `changed`, `missing`, `not_runnable`, `revoked`) |
+| state_detail | text | NULL — the runner's file-state detail for `not_runnable` (`not_admin_owned`, `writable_by_others`, `symlink`, `too_large`, `unsupported_type`, `not_executable`), ≤ 200 |
+| kind | text | NULL, CHECK in (`exec`, `py`, `ps1`) — from the last listing |
+| seen_sha256 | char(64) | NULL — last listed hash (lower-case hex); null for `too_large` / never listed |
+| seen_size | bigint | NULL |
+| seen_at | timestamptz | NULL — last listing that contained the file |
+| approved_sha256 | char(64) | NULL — set by approve; kept on `changed` / `missing` / `revoked` (shows what was approved) |
+| approved_size | bigint | NULL |
+| approved_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| approved_by_name | text | NULL — kept when the user is deleted (audit-style display) |
+| approved_at | timestamptz | NULL |
+| first_approved_by | integer | NULL, FK `users.id` ON DELETE SET NULL — the first admin while `pending_second` (owner item 52); confirm by the same user → `409 second_admin_required` |
+| secret_mode | text | NOT NULL DEFAULT `'none'`, CHECK in (`none`, `env`, `stdin`) — set at approve |
+| note | text | NOT NULL DEFAULT `''`, ≤ 500 — the approver's note |
+| created_at | timestamptz | NOT NULL DEFAULT now() |
+
+Rows are never deleted by a scan (a vanished file is `missing`); `DELETE /api/custom-scripts/files/{id}` removes a row
+that is not `approved` / `pending_second` and has no sensor (`409 script_in_use`). A file listed again after `missing`
+with the approved hash goes back to `approved` (audit actor `system`).
+
+## [infra-S8] Sensor type `custom_script` [needs NL approval]
+
+`SENSOR_TYPES_ORDER` += `custom_script` (not binding-only; `source: "script"`; `SCRIPT_TYPES`); no fixed config
+fields or channels. Created, changed and tested only through `/api/custom-scripts/sensors`; `POST /api/sensors`,
+`POST /api/sensors/test` and a `PATCH /api/sensors/{id}` of `type` / `config` → `422 custom_script_sensor_type`.
+`origin = 'custom_script'` (existing column).
+
+**`sensors.config`** (validated by `schemas/custom_scripts.py`; never holds a secret value):
+
+```json
+{"script_id": 12,
+ "args": [{"name": "port", "type": "number", "value": 443, "pass": "argv"},
+          {"name": "host", "type": "placeholder", "value": "{host}", "pass": "argv"},
+          {"name": "api_token", "type": "secret", "value": null, "pass": "env"}],
+ "profile_id": null, "timeout_s": null, "on_failure": "default", "format": "auto"}
+```
+
+- `args` ≤ `custom_scripts_max_args`; `name` `^[A-Za-z][A-Za-z0-9_]{0,31}$`, unique case-insensitively; `type` ∈
+  `text | number | placeholder | secret`; `pass` ∈ `argv | env | stdin`; **`secret` + `argv` → `422 secret_in_argv`**;
+  a `secret` item's `value` is always `null` in `config` (the value is in `custom_script_sensor_secrets`).
+- `profile_id`: a `connection_profiles.id` listed in `custom_script_profile_grants`, or null.
+- `timeout_s`: null (= `custom_scripts_timeout_s`) or 1–`custom_scripts_timeout_max_s`.
+- `on_failure` ∈ `default | unknown | down` (owner item 48); `format` ∈ `auto | nagios | json`.
+- `interval_s` (sensor column) ≥ `custom_scripts_min_interval_s` at save (`422 interval_below_floor`).
+
+**`sensors.state.custom_script`** (last run only, owner item 49; written by the runtime):
+`{"at", "sha256", "exit_code", "signal", "timed_out", "killed_reason", "duration_ms", "format_used": "nagios" |
+"json" | null, "message", "long_text" (masked, ≤ stdout cap, admin-only in the API), "stdout_truncated",
+"perf_skipped": n, "channels_over_cap": n, "skipped_runs": n, "effective_interval_s", "effective_timeout_s"}`. No
+stderr (debug log only, masked). No history table: past statuses and messages are the sensor's events.
+
+**Channels:** `sensor_channels` rows created by the runtime from perf labels / JSON keys (key `[a-z0-9_]{1,64}`, unit
+from the UOM, ≤ `custom_scripts_max_channels`); default thresholds from simple script ranges are stored with
+`source: "script"` in the channel's existing threshold columns' metadata (api `Channel.effective_thresholds.source`);
+an admin's thresholds replace them.
+
+## [infra-S8] `custom_script_sensor_secrets`
+
+| Column | Type | Constraints |
+|---|---|---|
+| sensor_id | integer | FK `sensors.id` ON DELETE CASCADE |
+| name | text | the `args[].name` of a `secret` item |
+| sealed | jsonb | NOT NULL — `credentials.seal({"value": …}, owner="custom_script_sensor:<sensor_id>")` |
+| updated_at | timestamptz | NOT NULL DEFAULT now() |
+
+PK `(sensor_id, name)`. Written only by `POST` / `PATCH /api/custom-scripts/sensors` (write-only field); a secret
+item removed from `args` deletes its row in the same transaction. Never read by an API; never exported, captured or
+backed up in clear (the database backup holds the sealed value, as every credential).
+
+## [infra-S8] `custom_script_profile_grants` (owner item 44)
+
+| Column | Type | Constraints |
+|---|---|---|
+| profile_id | integer | PK, FK `connection_profiles.id` ON DELETE CASCADE |
+| granted_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
+| granted_at | timestamptz | NOT NULL DEFAULT now() |
+
+Empty by default. An infra table, so the shared `connection_profiles` table gets no column. Ungranting a profile used
+by sensors is allowed (the choice is the admin's): those sensors go `unknown` "profile no longer granted" at the next
+run and the response lists them (`affected_sensors`).
+
+## [infra-S8] Event kind `custom_script_runner` [needs NL approval]
+
+`events_kind_check` + `custom_script_runner` (network lead's condition 1, architecture § IT.13.9): written when the
+runner verdict changes (`ok` ↔ `not_reachable` / `not_isolated: <check>` / protocol mismatch), `device_id`,
+`sensor_id`, `group_id` null, `new_status` `down` (not ok) or `up` (ok again), message e.g. `Script runner not
+isolated: data directory readable`. One event per change, never per retry. Visible to admins and viewers like other
+system events; not an alert source by itself (the script sensors' own `unknown` statuses are).
+
+## [infra-S8] Feature and settings keys
+
+- `feature_custom_scripts_enabled` (bool, **false**): `custom_scripts` in `FEATURES`, `INFRA_FEATURES`,
+  `NON_AREA_FEATURES`; `FEATURE_REQUIRES["custom_scripts"] = "audit"` **[needs NL approval]**.
+- Settings: the table of architecture § IT.13.11 (normative there): Limits `custom_scripts_timeout_s`,
+  `_timeout_max_s`, `_concurrency`, `_min_interval_s`, `_stdout_max_bytes`, `_stderr_max_bytes`, `_cpu_seconds`,
+  `_memory_mb`, `_max_processes`, `_max_args`, `_max_channels`, `_scan_interval_s`, `_max_files`, `_max_depth`,
+  `_max_file_mb`, `_content_view_max_bytes`, `_failure_status` (`unknown` | `down`), `_badge_in_notifications`;
+  Protections `custom_scripts_check_host_egress` (true), `_require_admin_owned` (true), `_follow_symlinks` (false),
+  `_show_content` (false), `_two_admin_approval` (false), `_windows_powershell` (false). Every key carries its reason
+  text in `SETTING_REASONS`; cross-key rule `timeout_s ≤ timeout_max_s`. Appended to `services/settings.py` /
+  `schemas/infra_settings.py` **[needs NL approval: shared append-only list]**.
+- Preferences: family `infra.scripts.view` `{"filter"?: "all" | "attention" | "approved" | "unapproved",
+  "last_run_expanded"?: bool}` in `users.preferences` (`services/preferences.py`, append **[needs NL approval]**).
+
+## [infra-S8] Audit actions
+
+As architecture § IT.13.10: entity types `custom_script_file` (id, path) and `sensor` (id, name, device). `changes`
+never hold a secret value: secret `args` items appear as `{"name", "type": "secret", "pass", "value": "***"}`, and
+`redact()` runs on top. Content of a script is never audited (only `path` + `sha256` of a view).
+
+## [infra-S8] Migration (`0039_infra_custom_scripts`, provisional)
+
+`revision = "0039"`, `down_revision = "0038"` (`revision_of("infra_custom_scripts")`). Both DB modes; idempotent.
+
+**Upgrade:**
+1. `CREATE TABLE IF NOT EXISTS` `custom_script_files`, `custom_script_sensor_secrets`, `custom_script_profile_grants`.
+2. `sensors_type_check` **[needs NL approval]**: `ALTER TABLE sensors DROP CONSTRAINT IF EXISTS sensors_type_check;
+   ALTER TABLE sensors ADD CONSTRAINT sensors_type_check CHECK (type IN (<full list incl. custom_script>)) NOT VALID;
+   ALTER TABLE sensors VALIDATE CONSTRAINT sensors_type_check;` (full list = `SENSOR_TYPES_ORDER`, § 10.3 merge rule;
+   `NOT VALID` keeps the lock short, `VALIDATE` proves existing rows).
+3. `events_kind_check` + `custom_script_runner` the same way (`NOT VALID`, then `VALIDATE`) **[needs NL approval]**.
+4. No data change; feature stays OFF (no settings row written).
+
+**Downgrade — refused while script data exists (network lead's condition 5):** count `sensors` of type
+`custom_script` and `events` of kind `custom_script_runner`; either > 0 → raise `RuntimeError("0039 downgrade refused:
+N custom_script sensors and M custom_script_runner events exist; delete the sensors in Settings › Custom scripts and
+let the event log's retention remove the events (or delete them explicitly) first")`, nothing changed. The downgrade
+never deletes a sensor or an event. With both counts 0: drop the three tables and re-add both CHECKs without the new
+values (`NOT VALID`, then `VALIDATE`).
+Test `tests/test_infra_migration_scripts.py`: up / down / up in both modes; downgrade with one sensor → refused, the
+message carries the count, the sensor still there; `test_sensor_types_check.py` green. ORM: `models/infra_scripts.py`.

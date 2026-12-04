@@ -6593,3 +6593,121 @@ Errors: `409 feature_disabled`, `409 sharepoint_farm_bound`, `422 seed_not_share
 and server names only (NL-3). Events: `infra_sync` for member notices (new server of the farm / no longer in the farm);
 vendor events prefix `SharePoint`. WebSocket: `config.changed` `{"entity": "infra_sharepoint_farm", "id": <binding id>,
 "action"}`. Settings: architecture § IT.12.12, top-level `Settings` keys; QA's OFF golden gains them.
+
+
+## [infra-S8] Custom script sensor
+
+Slice S8: script files an OS administrator places in the runner's directory, approved by hash, run by a separate
+runner identity as `custom_script` sensors. Data model: data-model.md § [infra-S8]; architecture § IT.13 (D11 table,
+runner protocol, isolation, NL-1…NL-10 normative). **Feature:** `custom_scripts` (OFF; requires `audit`); OFF → `409
+feature_disabled` (`details: [{"feature": "custom_scripts"}]`) on every endpoint below except `GET
+/api/custom-scripts/runner`. **Role:** every endpoint needs a **system administrator** (`403` otherwise), including
+reads. **No endpoint accepts script text or a file upload.** **NL-3 / NL-7:** no answer, frame, audit value, event,
+export or log carries a secret value; secret arguments are write-only (`{"set": true}` on read). **Egress:** a script
+can reach any host the runner's network allows; no response or UI text calls anything here "egress protection for
+scripts". Lines marked **[needs NL approval]** change a shared type or endpoint.
+
+### [infra-S8] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `Sensor` | **`custom_script: {script_id: number, path: string, state: ScriptFileState, badge: true} \| null`** — present (non-null) on `custom_script` sensors only; other sensors' objects are byte-identical to today **[needs NL approval]** |
+| `SensorType` (`GET /api/sensor-types`) | item `custom_script` with `source: "script"`, `managed_by: "custom_scripts"`, listed only while the feature is ON **[needs NL approval]** |
+| `POST /api/sensors`, `POST /api/sensors/test`, `PATCH /api/sensors/{id}` | `type: custom_script` / a change of a script sensor's `config` or `type` → `422 custom_script_sensor_type` ("Script sensors are created on the Custom scripts page"); other `PATCH` fields as any sensor, `interval_s` below the floor → `422 interval_below_floor` **[needs NL approval]** |
+| `Channel.effective_thresholds.source` | gains **`"script"`** (a default taken from the script's simple warn / crit range) |
+| `Event.kind` | gains **`custom_script_runner`** (no device; data-model § [infra-S8]) **[needs NL approval]** |
+| Notifications | alert texts of script sensors start with `[custom script] ` while `custom_scripts_badge_in_notifications` is ON **[needs NL approval]** |
+| Report / CSV exports of sensors | column `custom_script` (`yes` / empty) **[needs NL approval]** |
+| `Settings` | the keys of architecture § IT.13.11 (top-level); `feature_custom_scripts_enabled` |
+
+### [infra-S8] Types
+
+```ts
+type ScriptFileState = "unapproved" | "pending_second" | "approved" | "changed" | "missing" | "not_runnable" | "revoked";
+type ScriptRunnerState = {
+  state: "feature_off" | "not_installed" | "not_reachable" | "protocol_mismatch" | "not_isolated" | "ok";
+  platform: "linux" | "windows" | "docker" | null;
+  start_hint: L10n;                         // the start command for the detected platform (owner item 41)
+  version: string | null; protocol: number | null;
+  identity: { name: string } | null;        // the runner's account name only (no uid / sid in the API)
+  checks: { separate_identity: boolean; data_dir_unreadable: boolean; scripts_dir_not_writable_by_runner: boolean;
+            scripts_dir_not_writable_by_app: boolean; scripts_dir_present: boolean; runner_env_clean: boolean;
+            peer_ok: boolean } | null;
+  failed_check: string | null;              // the first failing check (NL-5)
+  scripts_dir: string | null;               // display only; read from the runner, never settable
+  checked_at: string | null;
+  queue: { running: number; concurrency: number; skipped_last_hour: number } };
+type ScriptFile = {
+  id: number; path: string; state: ScriptFileState; state_detail: string | null; kind: "exec" | "py" | "ps1" | null;
+  seen: { sha256: string | null; size: number | null; at: string | null };
+  approved: { sha256: string; size: number; by: string | null; at: string; secret_mode: "none" | "env" | "stdin";
+              note: string } | null;
+  first_approved_by: string | null;         // while pending_second
+  sensors: number };                        // script sensors using it
+type ScriptArg = { name: string; type: "text" | "number" | "placeholder" | "secret";
+  value: string | number | null | { set: boolean };   // secret: { set } on read; a string on write (write-only)
+  pass: "argv" | "env" | "stdin" };
+type ScriptSensor = Sensor & { custom_script: NonNullable<Sensor["custom_script"]> } & {
+  config: { script_id: number; args: ScriptArg[]; profile_id: number | null; timeout_s: number | null;
+            on_failure: "default" | "unknown" | "down"; format: "auto" | "nagios" | "json" };
+  effective_interval_s: number; effective_timeout_s: number;
+  notes: L10n[] };                          // floor raised, timeout clamped, skipped runs, channel cap, cut output
+type ScriptLastRun = {
+  at: string | null; sha256: string | null; exit_code: number | null; signal: number | null; timed_out: boolean;
+  killed_reason: "timeout" | "cpu" | "memory" | "processes" | null; duration_ms: number | null;
+  format_used: "nagios" | "json" | null; status: SensorStatus; message: string;
+  long_text: string | null;                 // masked; admin only (owner item 49); never stderr
+  stdout_truncated: boolean; perf_skipped: number; channels_over_cap: number; skipped_runs: number };
+type ScriptTestResult = ScriptLastRun & { channels: { key: string; value: number | null; unit: string;
+  default_warning: number | null; default_down: number | null }[] };
+type ScriptProfileGrant = { profile_id: number; name: string; kind: string; granted_by: string | null;
+  granted_at: string; sensors: number };
+```
+
+### [infra-S8] Endpoints
+
+| Method & path | Request | Response |
+|---|---|---|
+| `GET /api/custom-scripts/runner` | `?check=true` forces a new `hello` (ON only) | `200 ScriptRunnerState`; answers while OFF with `state: "feature_off"` without contacting the runner |
+| `GET /api/custom-scripts/files` | `state?`, `q?`, `cursor`, `limit` (1–500) | `200 {"items": ScriptFile[], "next_cursor", "more_not_listed": n}` (`more_not_listed` from the runner's cap, `custom_scripts_max_files`) |
+| `POST /api/custom-scripts/files/rescan` | — | `202`; one `list` now (else every `custom_scripts_scan_interval_s`) |
+| `GET /api/custom-scripts/files/{id}/content` | — | `200 {"text", "truncated", "binary"}` only while `custom_scripts_show_content` is ON (owner item 51) → else `403 script_content_hidden`; never stored; audit `custom_scripts.file_view` (path, sha256) |
+| `POST /api/custom-scripts/files/{id}/approve` | `{"sha256": "<the hash the admin saw>", "secret_mode": "none" \| "env" \| "stdin", "note"?: string}` | `200 ScriptFile` (`approved`, or `pending_second` with `custom_scripts_two_admin_approval` ON); `409 script_hash_mismatch` (`details: [{"current_sha256"}]`) when the file changed after it was shown; `409 script_not_runnable` (`details: [{"state_detail"}]`); `409 script_runner_unavailable` |
+| `POST /api/custom-scripts/files/{id}/confirm` | `{"sha256"}` | second admin (owner item 52): `200 ScriptFile` `approved`; `409 second_admin_required` (same user as the first); `409 script_hash_mismatch` |
+| `POST /api/custom-scripts/files/{id}/revoke` | — | `200 ScriptFile` `revoked`; its sensors go `unknown` "script approval withdrawn" at the next run; response `affected_sensors` |
+| `DELETE /api/custom-scripts/files/{id}` | — | `204`; `409 script_in_use` (sensors use it) or the row is `approved` / `pending_second` |
+| `GET /api/custom-scripts/grants` | — | `200 {"items": ScriptProfileGrant[]}` |
+| `PUT /api/custom-scripts/grants/{profile_id}` | — | `200 ScriptProfileGrant`; `404` unknown profile |
+| `DELETE /api/custom-scripts/grants/{profile_id}` | — | `200 {"affected_sensors": [{id, name}]}` (the admin's choice; those sensors go `unknown` "profile no longer granted") |
+| `GET /api/custom-scripts/sensors` | `device_id?`, `script_id?`, `cursor`, `limit` (1–500) | `200 {"items": ScriptSensor[], "next_cursor"}` |
+| `POST /api/custom-scripts/sensors` | `{"device_id", "name", "script_id", "args": ScriptArg[] (secret values as strings), "profile_id"?, "interval_s", "timeout_s"?, "on_failure"?, "format"?}` | `201 ScriptSensor`; errors below |
+| `GET /api/custom-scripts/sensors/{id}` | — | `200 ScriptSensor`; `404`; `422 not_custom_script_sensor` |
+| `PATCH /api/custom-scripts/sensors/{id}` | any `POST` field; a secret arg with `value` absent or `{"set": true}` keeps the stored value, a string replaces it, `null` deletes it (then `422 secret_value_required` if still declared) | `200 ScriptSensor` |
+| `DELETE /api/custom-scripts/sensors/{id}` | — | `204`; deletes its secrets (cascade); channels and history as any sensor delete |
+| `POST /api/custom-scripts/sensors/test` | the `POST` body without `name` / `interval_s`; optional `"sensor_id"` to test a saved sensor **with its stored secrets** | `200 ScriptTestResult`; for an unsaved body every secret must be typed — a `profile_id`, or a secret arg as `{"set": true}`, → `422 secret_required` (NL-1); nothing stored; audit `custom_scripts.test_run` |
+| `POST /api/custom-scripts/sensors/{id}/run` | — | `202`; one run now, through the same queue and limits; `409 sensor_paused` |
+| `GET /api/custom-scripts/sensors/{id}/last-run` | — | `200 ScriptLastRun` |
+
+**Errors on sensor save / test:** `422 script_not_approved` (`details: [{"state"}]`), `422 secret_in_argv` (at
+`["body","args",<i>,"pass"]`), `422 script_takes_no_secrets` (secret arg or profile while the approval's
+`secret_mode` is `none`), `422 secret_value_required`, `422 profile_not_granted`, `422 interval_below_floor`
+(`details: [{"setting": "custom_scripts_min_interval_s", "value"}]`), `422 timeout_above_max` (`details:
+[{"setting": "custom_scripts_timeout_max_s", "value"}]`), `422 too_many_args` (`custom_scripts_max_args`),
+`422 invalid_arg_name`, `422 duplicate_arg_name`, `422 unknown_placeholder`, `409 script_runner_unavailable`
+(`details: [{"state", "check"}]`), `409 feature_disabled`. `.ps1` files while `custom_scripts_windows_powershell` is
+OFF are `not_runnable` (`unsupported_type`), so `script_not_approved` / `script_not_runnable` covers them.
+
+### [infra-S8] Errors, audit, WebSocket, settings
+
+Errors: the table above plus `422 custom_script_sensor_type` (shared sensor endpoints), `409 script_hash_mismatch`,
+`409 script_not_runnable`, `409 second_admin_required`, `409 script_in_use`, `403 script_content_hidden`,
+`422 settings_conflict` (`custom_scripts_timeout_s` > `custom_scripts_timeout_max_s`), `422 feature_dependency`
+(turning `custom_scripts` ON while `audit` is, or turns, OFF; nothing applied — the `infra_mgmt_cmdlets` rule).
+Turning `audit` OFF while `custom_scripts` is ON is allowed: scripts are then inactive (no run; sensors `unknown`
+"custom scripts need the audit log"). Audit: architecture § IT.13.10 (`custom_scripts.*`); values hold paths, hashes, sizes, modes,
+argument lists with `***` for secrets, profile names — never a secret, never script content. Events:
+`custom_script_runner` (no device) on runner verdict changes; script sensors' status changes as any sensor (message
+names the cause and the setting). WebSocket: `sensor.update` as any sensor; `config.changed` `{"entity":
+"custom_script_file", "id", "action": "state" | "approve" | "confirm" | "revoke" | "delete"}` and `{"entity":
+"custom_script_grant", "id": <profile_id>, "action"}`; `event.created` for `custom_script_runner`. Settings:
+architecture § IT.13.11, top-level `Settings` keys; QA's OFF golden gains them.
