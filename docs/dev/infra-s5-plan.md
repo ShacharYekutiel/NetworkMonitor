@@ -77,6 +77,7 @@ Roles: **B1**, **B2** (backend), **FE**, **QA**, **DevOps**, **AR**. Sizes S / M
   - performance counters (page life expectancy, batch requests / s, buffer cache);
   - services from `sys.dm_server_services`;
   - the "SQL Server instance" dashboard.
+  - Blocking rows carry the wait type, duration and session ids, **never the SQL text** (NL-3).
 - **Topologies:**
   - Default and named instance: one binding per instance (`params.instance`).
   - **FCI:** bound to the instance's virtual network name. The current owner node is **not** read from SQL: it is
