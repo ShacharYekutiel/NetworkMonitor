@@ -217,6 +217,9 @@ def first_offset(device_id: int, source: str, interval_s: float, spread_s: float
     return spread_fraction(device_id, source) * window
 
 
+FACTS_INTERVAL_S = 3600  # [infra-S4] S4-04 a facts-only query (lead's brief)
+
+
 def _interval(sensors: list[Any], default: int) -> int:
     vals = [int(s.interval_s) for s in sensors if s.interval_s]
     return max(10, min(vals) if vals else int(default))
@@ -260,6 +263,14 @@ def plan_binding(
     # attributes-only sets): the unit has no targets, its result feeds the set sync (F0-05)
     for sd in snap.get("instance_sets") or []:
         by_query.setdefault(str(sd["query"]), [])
+    # [infra-S4] S4-04 a query named in the template's `facts` runs even when no sensor or set
+    # reads it (its result only sets the binding's `detected_facts`), every FACTS_INTERVAL_S
+    facts_only = set()
+    for f in snap.get("facts") or []:
+        qid = str(f.get("query"))
+        if qid not in by_query:
+            by_query[qid] = []
+            facts_only.add(qid)
     units = []
     for qid, items in by_query.items():
         q = resolve.query_of(snap, qid)
@@ -287,7 +298,9 @@ def plan_binding(
                 source=str(eff["source"]),
                 binding_id=b.id,
                 query=rq,
-                interval_s=_interval([s for s, _ in items], q["interval_s"]),
+                interval_s=FACTS_INTERVAL_S
+                if qid in facts_only
+                else _interval([s for s, _ in items], q["interval_s"]),
                 priority_class=pclass,
                 targets=[t for _, t in items],
                 version_text=b.detected_version,

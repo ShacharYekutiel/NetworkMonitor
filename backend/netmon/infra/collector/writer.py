@@ -896,6 +896,8 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                             _checked_at(item.result),
                         )
                     )
+        # [infra-S4] S4-04 binding facts declared by the template (`facts`), same transaction
+        await apply_facts(session, batch)
         if rows:
             await session.execute(insert(_measurements()), rows)
         await session.commit()
@@ -921,6 +923,59 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
 
         inv_writer.after_commit(rt, inv_outcomes)
     return len(rows)
+
+
+async def apply_facts(session: Any, batch: list[WriteItem]) -> int:
+    """[infra-S4] S4-04: once per (binding, collection) whose snapshot declares `facts`, the
+    binding's `detected_facts` from this collection's results (`bindings.facts.facts_from`: only
+    an `ok`, not truncated result sets a fact — an error or a timeout never flips it); written
+    only when it changes. One SELECT per batch, and only when the batch has an `ok` result.
+    Returns the number of bindings updated."""
+    import json
+
+    from sqlalchemy import text
+
+    from netmon.infra.bindings.facts import facts_from
+
+    per: list[tuple[int, dict[str, QueryResult]]] = []
+    for item in batch:
+        by_binding: dict[int, dict[str, QueryResult]] = {}
+        for q in item.result.results or []:
+            by_binding.setdefault(q.binding_id, {})[q.query_id] = q
+        per.extend(by_binding.items())
+    if not any(q.status == "ok" for _bid, rs in per for q in rs.values()):
+        return 0
+    ids = sorted({bid for bid, _rs in per if bid > 0})
+    rows = await session.execute(
+        text(
+            "SELECT id, resolved->'facts' AS facts, detected_facts FROM template_bindings "
+            "WHERE id = ANY(:ids) AND resolved ? 'facts'"
+        ),
+        {"ids": ids},
+    )
+    known: dict[int, list[Any]] = {}
+    for r in rows:
+        declared = json.loads(r.facts) if isinstance(r.facts, str) else r.facts
+        prev = (
+            json.loads(r.detected_facts) if isinstance(r.detected_facts, str) else r.detected_facts
+        )
+        known[r.id] = [declared, prev]
+    changed: dict[int, dict[str, Any]] = {}
+    for bid, results in per:
+        if bid not in known:
+            continue
+        new = facts_from(known[bid][0], results, known[bid][1])
+        if new is not None:
+            known[bid][1] = new
+            changed[bid] = new
+    for bid in sorted(changed):  # binding id order (lock order)
+        await session.execute(
+            text(
+                "UPDATE template_bindings SET detected_facts = CAST(:new AS jsonb) WHERE id = :id"
+            ),
+            {"new": json.dumps(changed[bid]), "id": bid},
+        )
+    return len(changed)
 
 
 _UPSERT_STATE = """
