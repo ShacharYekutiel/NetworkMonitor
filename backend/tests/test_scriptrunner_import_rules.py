@@ -82,6 +82,14 @@ ALLOWED: dict[tuple[str, str], tuple[set[str], str]] = {
         "the run's private temp dir",
     ),
     ("exec_posix", "_force_remove"): ({"os.chmod"}, "inside the run's temp dir, to remove it"),
+    ("runstate", "RunState.open"): ({".mkdir", "os.chmod"}, "the runner's own state directory"),
+    ("runstate", "RunState._write_json"): (
+        {"os.open", "os.replace"},
+        "run records / lost_runs in the state directory",
+    ),
+    ("runstate", "RunState.remove_record"): ({"os.unlink"}, "a run record, after the reply"),
+    ("runstate", "RunState.take_delivered"): ({"os.unlink"}, "lost_runs, once delivered"),
+    ("runstate", "startup_sweep"): ({"os.unlink"}, "a swept run record"),
     ("exec_windows", "run_script"): (
         {"tempfile.mkdtemp", "shutil.rmtree"},
         "the run's private temp dir",
@@ -228,7 +236,8 @@ def executor_calls(source: str) -> list[str]:
 def test_rule_covers_the_packages() -> None:
     names = {p.name for p in RUNNER_FILES}
     assert {"protocol.py", "server.py", "listing.py", "selftest.py", "exec_posix.py",
-            "exec_windows.py", "masking.py", "cgroup.py", "winapi.py"} <= names  # fmt: skip
+            "exec_windows.py", "masking.py", "cgroup.py", "winapi.py",
+            "runstate.py"} <= names  # fmt: skip
     assert APP_SIDE / "contract.py" in APP_FILES
 
 

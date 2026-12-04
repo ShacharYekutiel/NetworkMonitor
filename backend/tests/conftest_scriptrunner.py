@@ -18,7 +18,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,6 +75,7 @@ def run_obj(root: Path, rel: str, **kw: Any) -> dict[str, Any]:
     obj: dict[str, Any] = {
         "protocol": 1,
         "op": "run",
+        "run_id": kw.pop("run_id", None) or uuid.uuid4().hex,
         "path": rel,
         "sha256": kw.pop("sha256", None) or sha256_of(root / rel),
         "argv": kw.pop("argv", []),
@@ -220,6 +222,51 @@ sys.stdout.write(body.decode())
 """
 
 
+# cgroup mode (kill_mode "cgroup"): the runner in its own mount namespace with cgroup2 mounted
+# privately and a delegated subtree chowned to the runner UID, as systemd's Delegate=yes gives
+# it. The cgroup hierarchy itself is global: the wrapper removes its subtree when the runner ends.
+CGROUP_WRAPPER = r"""
+mount -t cgroup2 none "$NM_MNT" || exit 77
+D="$NM_MNT/$NM_DELEG"
+mkdir -p "$D"
+chown "$NM_UID:$NM_UID" "$D" "$D/cgroup.procs" "$D/cgroup.subtree_control" "$D/cgroup.threads"
+echo $$ > "$D/cgroup.procs"
+setpriv --reuid="$NM_UID" --regid="$NM_UID" --clear-groups -- "$@" &
+child=$!
+trap 'kill -TERM $child 2>/dev/null' TERM INT
+wait $child
+wait $child
+echo $$ > "$NM_MNT/cgroup.procs"
+for d in "$D"/*/; do [ -d "$d" ] && rmdir "$d" 2>/dev/null; done
+rmdir "$D" 2>/dev/null
+exit 0
+"""
+
+CGROUP_CLEANUP = r"""
+mount -t cgroup2 none "$NM_MNT" || exit 0
+D="$NM_MNT/$NM_DELEG"
+[ -d "$D" ] || exit 0
+for d in "$D"/*/; do [ -d "$d" ] && { echo 1 > "$d/cgroup.kill"; sleep 0.2; rmdir "$d"; }; done
+rmdir "$D"
+exit 0
+"""
+
+
+def cgroup_mode_available() -> bool:
+    if not IS_ROOT or not shutil.which("unshare") or not shutil.which("setpriv"):
+        return False
+    d = tempfile.mkdtemp(prefix="nm-cgp-", dir="/tmp")
+    try:
+        r = subprocess.run(
+            ["unshare", "-m", "sh", "-c", f"mount -t cgroup2 none {d} && test -e {d}/cgroup.procs"],
+            capture_output=True,
+            check=False,
+        )
+        return r.returncode == 0
+    finally:
+        os.rmdir(d)
+
+
 @dataclass
 class Runner:
     proc: subprocess.Popen[bytes]
@@ -229,6 +276,45 @@ class Runner:
     app_uid: int
     python: str
     log_path: Path
+    restart_fn: Callable[[], subprocess.Popen[bytes]] | None = None
+    wrapped: bool = False
+    state_dir: Path = Path("/nonexistent")
+
+    def server_pid(self) -> int:
+        """The runner's own process (under a wrapper: its child with the runner UID)."""
+        if not self.wrapped:
+            return self.proc.pid
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            for p in os.listdir("/proc"):
+                if p.isdigit():
+                    try:
+                        ppid = int(Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split()[1])
+                        if ppid == self.proc.pid and os.stat(f"/proc/{p}").st_uid == self.uid:
+                            return int(p)
+                    except (OSError, IndexError, ValueError):
+                        pass
+            time.sleep(0.02)
+        raise AssertionError("runner process not found")
+
+    def restart(self) -> None:
+        """SIGKILL the runner (no clean stop), wait for it, start it again with the same UID,
+        socket, state directory and scripts."""
+        pid = self.server_pid()
+        os.kill(pid, signal.SIGKILL)
+        self.proc.wait(30)
+        assert self.restart_fn is not None
+        self.proc = self.restart_fn()
+        self.wait_ready()
+
+    def wait_ready(self) -> None:
+        end = time.monotonic() + 15
+        while True:
+            if self.socket.exists() and self.call({"protocol": 2, "op": "hello"}, timeout=5):
+                return
+            if self.proc.poll() is not None or time.monotonic() > end:
+                raise AssertionError(f"runner did not start: {self.log()}")
+            time.sleep(0.05)
 
     def call(
         self, obj: dict[str, Any] | bytes, *, as_uid_: int | None = None, timeout: float = 60
@@ -262,8 +348,13 @@ def start_runner(
     client_uid: int | None = None,
     wrap: list[str] | None = None,
     cgroup: str | None = None,
+    cgroup_mode: bool = False,
 ) -> Iterator[Runner]:
-    """The runner as a throwaway UID on a socket in a fresh 0755 folder (root only)."""
+    """The runner as a throwaway UID on a socket in a fresh 0755 folder (root only). With
+    `cgroup_mode` it runs in a private cgroup2 mount with a delegated subtree (kill_mode
+    "cgroup")."""
+    if cgroup_mode and not cgroup_mode_available():
+        pytest.skip("cgroup mode needs root, unshare(1), setpriv(1) and a cgroup2 mount")
     if not IS_ROOT:
         pytest.skip("needs root to start the runner as a separate UID")
     runner_uid = unused_uid(41000)
@@ -271,18 +362,31 @@ def start_runner(
     py = python_for(runner_uid)
     pkg = package_copy()
     # wrapped in `unshare -U` the runner is host root mapped to another UID: it owns host-root files
-    owner = 0 if wrap else runner_uid
+    owner = 0 if wrap and not cgroup_mode else runner_uid
     sock_dir = world_dir("nm-sock-")
     os.chown(sock_dir, owner, owner)
     run_tmp = Path(tempfile.mkdtemp(prefix="nm-rtmp-", dir="/tmp"))
     os.chown(run_tmp, owner, owner)
+    state_dir = Path(tempfile.mkdtemp(prefix="nm-state-", dir="/tmp"))
+    os.chown(state_dir, owner, owner)
     sock = sock_dir / "runner.sock"
     log_path = sock_dir.parent / f"{sock_dir.name}.log"
     args = [
         "--scripts-dir", str(scripts), "--socket", str(sock),
         "--client-uid", str(app_uid if client_uid is None else client_uid),
-        "--tmp-dir", str(run_tmp),
+        "--tmp-dir", str(run_tmp), "--state-dir", str(state_dir),
     ]  # fmt: skip
+    cg_env: dict[str, str] = {}
+    mnt = None
+    if cgroup_mode:
+        mnt = Path(tempfile.mkdtemp(prefix="nm-cgm-", dir="/tmp"))
+        cg_env = {
+            "NM_MNT": str(mnt),
+            "NM_DELEG": f"netmon-test-{uuid.uuid4().hex[:12]}",
+            "NM_UID": str(runner_uid),
+        }
+        cgroup = f"{mnt}/{cg_env['NM_DELEG']}"
+        wrap = ["unshare", "-m", "sh", "-c", CGROUP_WRAPPER, "sh"]
     if cgroup:
         args += ["--cgroup", cgroup]
     code = (
@@ -292,31 +396,54 @@ def start_runner(
     )
     env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", **(extra_env or {})}
     cmd = [*(wrap or []), py, "-I", "-B", "-c", code]
-    with open(log_path, "wb") as logf:
-        proc = subprocess.Popen(
-            cmd,
-            env=env,
-            stdout=logf,
-            stderr=logf,
-            preexec_fn=None if wrap else as_uid(runner_uid),
-            cwd="/",
-        )
-    runner = Runner(proc, sock, scripts, runner_uid, app_uid, py, log_path)
+
+    def launch() -> subprocess.Popen[bytes]:
+        with open(log_path, "ab") as logf:
+            return subprocess.Popen(
+                cmd,
+                env={**env, **cg_env},
+                stdout=logf,
+                stderr=logf,
+                preexec_fn=None if wrap else as_uid(runner_uid),
+                cwd="/",
+            )
+
+    runner = Runner(
+        launch(),
+        sock,
+        scripts,
+        runner_uid,
+        app_uid,
+        py,
+        log_path,
+        launch,
+        wrapped=bool(wrap),
+        state_dir=state_dir,
+    )
     try:
         end = time.monotonic() + 15
         while not sock.exists():
-            if proc.poll() is not None or time.monotonic() > end:
+            if runner.proc.poll() is not None or time.monotonic() > end:
                 raise AssertionError(f"runner did not start: {runner.log()}")
             time.sleep(0.02)
         yield runner
     finally:
-        proc.send_signal(signal.SIGTERM)
+        runner.proc.send_signal(signal.SIGTERM)
         try:
-            proc.wait(20)
+            runner.proc.wait(20)
         except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+            runner.proc.kill()
+            runner.proc.wait()
+        if mnt is not None:
+            subprocess.run(
+                ["unshare", "-m", "sh", "-c", CGROUP_CLEANUP],
+                env={**os.environ, **cg_env},
+                capture_output=True,
+                check=False,
+            )
+            os.rmdir(mnt)
         shutil.rmtree(pkg, ignore_errors=True)
         shutil.rmtree(sock_dir, ignore_errors=True)
         shutil.rmtree(run_tmp, ignore_errors=True)
+        shutil.rmtree(state_dir, ignore_errors=True)
         log_path.unlink(missing_ok=True)

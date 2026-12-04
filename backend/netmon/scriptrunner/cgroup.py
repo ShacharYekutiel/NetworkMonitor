@@ -119,6 +119,16 @@ class RunCgroup:
                 except OSError:
                     pass
 
+    @classmethod
+    def attach(cls, deleg: Delegation, name: str) -> RunCgroup | None:
+        """An existing run cgroup (the server's sweeps), or None."""
+        path = deleg.root / name
+        if not path.is_dir():
+            return None
+        obj = cls.__new__(cls)
+        obj.deleg, obj.path = deleg, path
+        return obj
+
     def join_self(self) -> None:
         """Called in the script child before execve."""
         _write(self.path / "cgroup.procs", "0")

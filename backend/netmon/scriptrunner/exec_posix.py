@@ -56,6 +56,7 @@ from netmon.scriptrunner.listing import (
 from netmon.scriptrunner.masking import Masker, fit_json, masked_output
 from netmon.scriptrunner.protocol import RESPONSE_SLACK_BYTES, RunRequest, refused
 
+PR_SET_PDEATHSIG = 1
 PR_SET_CHILD_SUBREAPER = 36
 F_ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)  # not in Python's fcntl on the dev box
 F_GET_SEALS = getattr(fcntl, "F_GET_SEALS", 1034)
@@ -89,6 +90,7 @@ class ExecConfig:
     tmp_dir: Path
     cgroup: Delegation | None = None
     own_tasks: int = 2  # the runner's own tasks in the RLIMIT_NPROC budget (server + supervisor)
+    state: Any = None  # runstate.RunState: the run record is written before the script starts
     child_path: str = CHILD_PATH
     log: Callable[..., None] = field(default=lambda **_: None)
 
@@ -99,6 +101,15 @@ class ExecConfig:
 def set_subreaper() -> bool:
     libc = ctypes.CDLL(None, use_errno=True)
     return libc.prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == 0
+
+
+def die_with_parent(expected_parent: int) -> None:
+    """PR_SET_PDEATHSIG(SIGKILL), then the getppid() check: a parent that died before the prctl
+    is caught too. Called in each forked child (an extra layer, IT.13.5)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.prctl(PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
+    if os.getppid() != expected_parent:
+        os._exit(1)
 
 
 def memfd_noexec() -> int:
@@ -260,10 +271,14 @@ def _child(
     nproc: int | None,
     cg: RunCgroup | None,
     errw: int,
+    go: int,
+    supervisor: int,
 ) -> None:
     """The forked script child: never returns."""
-    stage = "setsid"
+    stage = "pdeathsig"
     try:
+        die_with_parent(supervisor)
+        stage = "setsid"
         os.setsid()
         if cg is not None:
             stage = "cgroup"
@@ -291,6 +306,9 @@ def _child(
         os.chdir(workdir)
         os.umask(0o077)
         os.set_inheritable(exec_fd, True)  # a #! interpreter opens /proc/self/fd/<n> after exec
+        stage = "record"
+        if os.read(go, 1) != b"1":  # the run record is written before the script starts
+            os._exit(1)
         keep = sorted({exec_fd, errw})
         os.closerange(3, keep[0])
         os.closerange(keep[0] + 1, keep[1]) if len(keep) > 1 else None
@@ -360,7 +378,7 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
     workdir = tempfile.mkdtemp(prefix="netmon-run-", dir=cfg.tmp_dir)  # 0700
     cg: RunCgroup | None = None
     if cfg.cgroup is not None:
-        cg = RunCgroup(cfg.cgroup, f"run-{os.getpid()}", lim.max_processes, lim.memory_mb * MIB)
+        cg = RunCgroup(cfg.cgroup, f"run-{req.run_id}", lim.max_processes, lim.memory_mb * MIB)
     nproc = (
         None
         if cg is not None and cg.deleg.pids
@@ -369,6 +387,7 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
     out_r, out_w = os.pipe()
     err_r, err_w = os.pipe()
     errp_r, errp_w = os.pipe()
+    go_r, go_w = os.pipe()
     stdin_data = req.stdin.encode("utf-8") if req.stdin is not None else None
     if stdin_data is not None:
         in_r, in_w = os.pipe()
@@ -377,13 +396,23 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
     argv = [os.path.basename(req.path), *req.argv]
     env = build_env(req, cfg)
     start = time.monotonic()
+    me = os.getpid()
     pid = os.fork()
     if pid == 0:
-        _child(exec_fd, argv, env, workdir, (in_r, out_w, err_w), req, nproc, cg, errp_w)
-    for f in (out_w, err_w, errp_w, in_r):
+        _child(exec_fd, argv, env, workdir, (in_r, out_w, err_w), req, nproc, cg, errp_w, go_r, me)
+    for f in (out_w, err_w, errp_w, in_r, go_r):
         os.close(f)
     child = _Child(pid)
     try:
+        try:
+            _record(req, cfg, pid, cg)
+        except OSError as e:  # never run a script without its record
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+            return refused("not_runnable", f"the run record could not be written ({errno_name(e)})")
+        os.write(go_w, b"1")
+        os.close(go_w)
+        go_w = -1
         failed = os.read(errp_r, 64)  # EOF at a successful execve (close-on-exec)
         os.close(errp_r)
         if failed:
@@ -394,12 +423,16 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
             name = errno.errorcode.get(int(code or 0), code)
             return refused("not_runnable", f"the script could not be started ({stage}: {name})")
         result = _supervise(req, child, out_r, err_r, in_w, stdin_data, start)
-        survivors = _kill_tree(child, cg, lim.kill_grace_s, lim.kill_deadline_s)
+        killed, survivors = _kill_tree(child, cg, lim.kill_grace_s, lim.kill_deadline_s)
         _drain(result)
         result["survivors"] = survivors
+        # after a normal end, what the script left running is a leftover (IT.13.5)
+        result["leftover_killed"] = 0 if result["timed_out"] else killed
         duration_ms = int((time.monotonic() - start) * 1000)
         return _response(req, cg, child, result, masker, duration_ms)
     finally:
+        if go_w >= 0:
+            os.close(go_w)
         for f in (out_r, err_r):  # in_w is closed by _supervise
             try:
                 os.close(f)
@@ -412,6 +445,29 @@ def _execute(req: RunRequest, cfg: ExecConfig, exec_fd: int, mode: str) -> dict[
             op="run", path=req.path, sha=req.sha256[:12], exec_mode=mode,
             exit=None if child.status is None else os.waitstatus_to_exitcode(child.status),
         )  # fmt: skip
+
+
+def _record(req: RunRequest, cfg: ExecConfig, pid: int, cg: RunCgroup | None) -> None:
+    """The run record (runstate), written before the script is let go."""
+    if cfg.state is None:
+        return
+    from netmon.scriptrunner.runstate import proc_stat
+
+    me = proc_stat(os.getpid())
+    st = proc_stat(pid)
+    cfg.state.write_record(
+        {
+            "run_id": req.run_id,
+            "supervisor_pid": os.getpid(),
+            "supervisor_start": me.start if me else None,
+            "sid": pid,  # the script calls setsid(): its pid is its session id
+            "script_start": st.start if st else None,
+            "cgroup": str(cg.path) if cg is not None else None,
+            "kill_grace_s": req.limits.kill_grace_s,
+            "kill_deadline_s": req.limits.kill_deadline_s,
+            "uid": os.getuid(),
+        }
+    )
 
 
 def _force_remove(func: Any, path: str, exc: BaseException) -> None:
@@ -515,20 +571,26 @@ def _drain(result: dict[str, Any]) -> None:
                 result["bufs"][f] += data[:room]
 
 
-def _kill_tree(child: _Child, cg: RunCgroup | None, grace_s: float, deadline_s: float) -> int:
+def _kill_tree(
+    child: _Child, cg: RunCgroup | None, grace_s: float, deadline_s: float
+) -> tuple[int, int]:
     """TERM everything of the run, wait the grace time, then cgroup.kill (delegated) and the
-    SIGKILL sweep. Returns the processes still alive at the deadline."""
+    SIGKILL sweep. Returns (processes that were alive and stopped, processes still alive at
+    the deadline)."""
+    seen: set[int] = set()
 
     def targets() -> list[int]:
         found = set(descendants())
         if cg is not None:
             found.update(cg.procs())
+        live = sorted(p for p in found if _alive(p))
+        seen.update(live)
         return sorted(found)
 
     first = [p for p in targets() if _alive(p)]
     if not first:
         child.reap()
-        return 0
+        return 0, 0
     for p in first:
         _signal(p, signal.SIGTERM)
     end = time.monotonic() + grace_s
@@ -542,13 +604,14 @@ def _kill_tree(child: _Child, cg: RunCgroup | None, grace_s: float, deadline_s: 
             cg.kill()
         except OSError:
             pass
-    return sweep(
+    survivors = sweep(
         targets,
         lambda p: _signal(p, signal.SIGKILL),
         child.reap,
         _alive,
         deadline_s,
     )
+    return len(seen) - survivors, survivors
 
 
 def _response(
@@ -586,13 +649,24 @@ def _response(
             killed = "memory"
         elif cg is not None and cg.pids_hit():
             killed = "processes"
+    survivors = result.get("survivors", 0)
+    leftover = result.get("leftover_killed", 0)
+    notes = []
+    if leftover:
+        notes.append({"code": "leftover_killed", "n": leftover, "run_id": req.run_id})
+    if survivors:
+        notes.append({"code": "survivors", "n": survivors, "run_id": req.run_id})
     return {
         "result": "ran",
+        "run_id": req.run_id,
         "exit_code": exit_code,
         "signal": sig,
         "timed_out": result["timed_out"],
         "killed_reason": killed,
-        "survivors": result.get("survivors", 0),
+        "survivors": survivors,
+        "leftover_killed": leftover,
+        "orphans_killed": 0,
+        "notes": notes,
         "duration_ms": duration_ms,
         "stdout": stdout,
         "stdout_truncated": so_cut or so_fit,
@@ -615,6 +689,8 @@ def run_isolated(req: RunRequest, cfg: ExecConfig) -> dict[str, Any]:
             out = run_script(req, cfg)
         except BaseException as e:  # noqa: BLE001
             out = {"error": "internal", "detail": type(e).__name__}
+        if cfg.state is not None:  # the record goes once the reply is out (here: returned)
+            cfg.state.remove_record(req.run_id)
         data = json.dumps(out).encode()
         view = memoryview(data)
         while view:

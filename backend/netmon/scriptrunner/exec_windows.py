@@ -368,9 +368,19 @@ def _execute(
     k.CloseHandle(in_w)
     ms = max(1, int(lim.timeout_s * 1000))
     timed_out = k.WaitForSingleObject(pi.hProcess, ms) == winapi.WAIT_TIMEOUT
+    acct = winapi.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+    leftover = 0
+    if not timed_out:  # what the script left running after its normal end (IT.13.5)
+        k.QueryInformationJobObject(
+            job,
+            winapi.JobObjectBasicAccountingInformation,
+            ctypes.byref(acct),
+            ctypes.sizeof(acct),
+            None,
+        )
+        leftover = int(acct.ActiveProcesses)
     # always end the job: also a grandchild left behind after a normal end
     k.TerminateJobObject(job, 1)
-    acct = winapi.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
     deadline = time.monotonic() + lim.kill_deadline_s
     while True:
         k.QueryInformationJobObject(
@@ -402,8 +412,17 @@ def _execute(
     stdout, a = fit_json(stdout, lim.stdout_max + RESPONSE_SLACK_BYTES // 4)
     stderr, b = fit_json(stderr, lim.stderr_max + RESPONSE_SLACK_BYTES // 4)
     cfg.log(op="run", path=req.path, sha=req.sha256[:12], exit=code.value)
+    notes = []
+    if leftover:
+        notes.append({"code": "leftover_killed", "n": leftover, "run_id": req.run_id})
+    if survivors:
+        notes.append({"code": "survivors", "n": int(survivors), "run_id": req.run_id})
     return {
         "result": "ran",
+        "run_id": req.run_id,
+        "leftover_killed": leftover,
+        "orphans_killed": 0,
+        "notes": notes,
         "exit_code": None if timed_out else int(code.value),
         "signal": None,
         "timed_out": timed_out,

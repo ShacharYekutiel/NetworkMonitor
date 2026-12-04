@@ -7,6 +7,10 @@ The request objects are validated here into typed dataclasses, so the server and
 never see an unchecked value. Validation is about types and shapes only: every limit is a
 setting of the app (IT.13.11) and travels in the request, so there is no ceiling here.
 
+`run` carries `run_id` (a uuid4 in hex, chosen by the app); the reply carries it back with
+`leftover_killed`, `orphans_killed` and `notes: [{code, n, run_id}]` (IT.13.5). `hello` replies
+carry `lost_runs` (runs a previous server never answered, swept at its restart).
+
 Fields beyond IT.13.3 (sent by the app; the defaults are the safe side):
 - `run.limits`: `concurrency` (IT.13.3 text), `kill_grace_s`, `kill_deadline_s` (settings of
   IT.13.11) and `max_file_bytes` (`custom_scripts_max_file_mb`, the sealed copy's size cap);
@@ -33,6 +37,7 @@ PATH_MAX_CHARS = 512  # IT.13.3: a listed path is at most 512 characters
 
 OPS = ("hello", "list", "read", "run")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+RUN_ID_RE = re.compile(r"^[0-9a-f]{32}$")  # a uuid4 in hex, chosen by the app per run
 # IT.13.5 / IT.13.6: the only variables a run may add to the child's allow-listed environment
 ENV_NAME_RE = re.compile(
     r"^(NETMON_(ARG|SECRET|PROFILE|SECRET_PROFILE)_[A-Z0-9_]{1,64}|"
@@ -187,6 +192,7 @@ class RunLimits:
 
 @dataclass(frozen=True, slots=True)
 class RunRequest:
+    run_id: str
     path: str
     sha256: str
     argv: tuple[str, ...]
@@ -271,10 +277,14 @@ def parse_request(obj: dict[str, Any]) -> HelloRequest | ListRequest | ReadReque
         if not isinstance(mask, list):
             raise BadRequest("bad_request", "mask must be a list")
         known = {
-            "protocol", "op", "path", "sha256", "argv", "env", "stdin", "limits", "mask",
+            "protocol", "op", "run_id", "path", "sha256", "argv", "env", "stdin", "limits", "mask",
             "require_sealed_copy", "require_admin_owned", "follow_symlinks", "windows_powershell",
         }  # fmt: skip
+        run_id = obj.get("run_id")
+        if not isinstance(run_id, str) or not RUN_ID_RE.match(run_id):
+            raise BadRequest("bad_request", "run_id must be 32 lower-case hex characters (uuid4)")
         return RunRequest(
+            run_id=run_id,
             path=check_rel_path(obj.get("path")),
             sha256=_sha(obj.get("sha256")),
             argv=tuple(_text(a, "argv item") for a in argv),

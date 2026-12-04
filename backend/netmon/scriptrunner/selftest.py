@@ -35,6 +35,8 @@ RUNNER_ENV_ALLOWED = frozenset(
         "NETMON_RUNNER_CLIENT_SID",
         "NETMON_RUNNER_CGROUP",
         "NETMON_RUNNER_TMP",
+        "NETMON_RUNNER_STATE",
+        "RUNTIME_DIRECTORY",
         "LANG",
         "TZ",
         "PATH",
@@ -137,6 +139,7 @@ def hello(
     modes: Modes,
     sealed: tuple[bool, str],
     environ: dict[str, str] | None = None,
+    lost_runs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     environ = dict(os.environ) if environ is None else environ
     present = scripts_dir.is_dir()
@@ -164,6 +167,7 @@ def hello(
         "scripts_dir": str(scripts_dir),
         "checks": checks,
         "details": details,
+        "lost_runs": list(lost_runs or []),
         "exec_mode": modes.exec_mode,
         "kill_mode": modes.kill_mode,
         "process_limit_mode": modes.process_limit_mode,

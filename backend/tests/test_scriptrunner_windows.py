@@ -140,6 +140,7 @@ def run_req(**over: object):  # noqa: ANN201
     obj = {
         "protocol": 1,
         "op": "run",
+        "run_id": "f" * 32,
         "path": "sub/check.py",
         "sha256": "a" * 64,
         "limits": limits(),

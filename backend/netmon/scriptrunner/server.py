@@ -9,6 +9,15 @@ is the first). Peer check before anything is read: `SO_PEERCRED` must be the app
 (`NETMON_RUNNER_CLIENT_UID`), never 0, 65534 or the runner's own; a refused peer gets no
 answer, only a log line.
 
+Supervisor death (IT.13.5, every layer): the server is a subreaper itself and keeps each
+`run` connection until the supervisor ends. A supervisor that ends without delivering its reply
+(a signal, or a non-zero exit) triggers `cgroup.kill` of its run's cgroup and the orphan sweep
+(TERM, `kill_grace_s`, then SIGKILL over every server child that is not a live handler, until
+none is left, bounded by `kill_deadline_s`); the server then answers `killed_reason:
+"supervisor_lost"` with `orphans_killed` and the note `orphans_swept`. Each forked handler has
+PR_SET_PDEATHSIG(SIGKILL) towards the server. At start, before accepting, run records left by an
+earlier server are swept (`runstate`) and kept as `lost_runs` until a `hello` delivers them.
+
 Windows: a named pipe whose DACL admits SYSTEM and Administrators (the app runs as LocalSystem)
 plus `NETMON_RUNNER_CLIENT_SID`; the client's token SID is checked again per connection; one
 thread per connection. Tested by the Windows CI job S8-D6.
@@ -91,6 +100,7 @@ class ServerConfig:
     tmp_dir: Path
     cgroup_dir: str | None
     request_timeout_s: float = 30.0
+    state_dir: Path | None = None  # IT.13.5: run records and lost_runs (runner identity only)
 
 
 def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
@@ -104,6 +114,17 @@ def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
     p.add_argument("--cgroup", default=environ.get("NETMON_RUNNER_CGROUP"))
     p.add_argument("--tmp-dir", default=environ.get("NETMON_RUNNER_TMP", tempfile.gettempdir()))
     p.add_argument("--request-timeout", type=float, default=30.0)
+    # native Linux: systemd's RuntimeDirectory=netmon-runner; Docker: the container's own tmpfs
+    p.add_argument(
+        "--state-dir",
+        default=environ.get("NETMON_RUNNER_STATE")
+        or (
+            os.path.join(environ["RUNTIME_DIRECTORY"], "state")
+            if environ.get("RUNTIME_DIRECTORY")
+            else None
+        )
+        or "/tmp/runner-state",
+    )
     a = p.parse_args(argv)
     return ServerConfig(
         scripts_dir=Path(os.path.abspath(a.scripts_dir)),
@@ -113,6 +134,7 @@ def config_from(argv: list[str], environ: dict[str, str]) -> ServerConfig:
         tmp_dir=Path(a.tmp_dir),
         cgroup_dir=a.cgroup,
         request_timeout_s=a.request_timeout,
+        state_dir=Path(a.state_dir),
     )
 
 
@@ -126,7 +148,9 @@ def main(argv: list[str] | None = None) -> int:
 # --- request handling (both platforms) ---------------------------------------------------------
 
 
-def handle(req: Any, cfg: ServerConfig, modes: Modes, exec_cfg: Any) -> dict[str, Any]:
+def handle(
+    req: Any, cfg: ServerConfig, modes: Modes, exec_cfg: Any, lost_runs: list[Any] | None = None
+) -> dict[str, Any]:
     """The response to a checked request (runs in the per-request process / thread)."""
     if isinstance(req, HelloRequest):
         if WINDOWS:  # pragma: no cover - Windows
@@ -141,7 +165,7 @@ def handle(req: Any, cfg: ServerConfig, modes: Modes, exec_cfg: Any) -> dict[str
             process_limit_mode=modes.process_limit_mode,
             memory_limit_mode=modes.memory_limit_mode,
         )
-        return hello(req, cfg.scripts_dir, now, sealed)
+        return hello(req, cfg.scripts_dir, now, sealed, lost_runs=lost_runs)
     if isinstance(req, ListRequest):
         return listing.list_scripts(cfg.scripts_dir, req)
     if isinstance(req, ReadRequest):
@@ -221,9 +245,23 @@ def posix_modes(cg: Any) -> Modes:
     )
 
 
+@dataclass(slots=True)
+class Handler:
+    """A per-request process. For `run` the server keeps its own copy of the connection until
+    the supervisor ends, so it can still answer when the supervisor dies (IT.13.5)."""
+
+    pid: int
+    op: str
+    conn: socket.socket | None = None
+    run_id: str | None = None
+    grace_s: float = 2.0
+    deadline_s: float = 10.0
+    started: float = 0.0
+
+
 def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
-    from netmon.scriptrunner import cgroup
-    from netmon.scriptrunner.exec_posix import ExecConfig, stop_on_sigterm
+    from netmon.scriptrunner import cgroup, runstate
+    from netmon.scriptrunner.exec_posix import ExecConfig, set_subreaper, stop_on_sigterm
 
     _ensure_stdio()
     own = os.getuid()
@@ -233,9 +271,23 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
             reason="NETMON_RUNNER_CLIENT_UID: the app's UID, never 0, 65534 or the runner's own",
         )
         return 2
+    # the server is a subreaper too: an orphan of a dead supervisor re-parents to it (IT.13.5)
+    if not set_subreaper():
+        log(event="config_refused", reason="PR_SET_CHILD_SUBREAPER failed")
+        return 2
+    try:
+        state = runstate.RunState.open(cfg.state_dir or Path("/tmp/runner-state"))
+    except OSError as e:
+        log(event="config_refused", reason=f"state directory: {type(e).__name__}")
+        return 2
     deleg = cgroup.detect(cfg.cgroup_dir)
+    # before any connection: sweep what a previous server left (run records, stray cgroups)
+    for lost in runstate.startup_sweep(state, deleg, own):
+        log(event="lost_run_swept", **lost)
     modes = posix_modes(deleg)
-    exec_cfg = ExecConfig(scripts_dir=cfg.scripts_dir, tmp_dir=cfg.tmp_dir, cgroup=deleg, log=log)
+    exec_cfg = ExecConfig(
+        scripts_dir=cfg.scripts_dir, tmp_dir=cfg.tmp_dir, cgroup=deleg, log=log, state=state
+    )
     srv = _listen_posix(cfg.socket_path)
     stop = [False]
 
@@ -244,7 +296,7 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
 
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
-    active: dict[int, str] = {}
+    active: dict[int, Handler] = {}
     sel = selectors.DefaultSelector()
     sel.register(srv, selectors.EVENT_READ)
     log(
@@ -255,15 +307,16 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
         ready()
     try:
         while not stop[0]:
-            _reap(active)
+            _housekeeping(active, deleg, state)
             if not sel.select(timeout=0.2):
                 continue
             try:
                 conn, _ = srv.accept()
             except OSError:
                 continue
-            with conn:
-                _serve_one(conn, cfg, own, modes, exec_cfg, active, srv, stop_on_sigterm)
+            keep = _serve_one(conn, cfg, own, modes, exec_cfg, active, srv, stop_on_sigterm, state)
+            if not keep:
+                conn.close()
     finally:
         sel.close()
         srv.close()
@@ -274,7 +327,7 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
                 pass
         end = time.monotonic() + 30
         while active and time.monotonic() < end:
-            _reap(active)
+            _housekeeping(active, deleg, state)
             time.sleep(0.05)
         try:
             if not os.environ.get("LISTEN_FDS"):
@@ -285,15 +338,132 @@ def serve_posix(cfg: ServerConfig, *, ready: Any = None) -> int:
     return 0
 
 
-def _reap(active: dict[int, str]) -> None:
+def _server_orphans(active: dict[int, Handler]) -> list[int]:
+    """Live processes below the server that are not a live handler or below one: orphans of
+    a dead supervisor (the server forks nothing else)."""
+    from netmon.scriptrunner.exec_posix import _alive, _children_of, descendants
+
+    out: list[int] = []
+    for pid in _children_of(os.getpid()):
+        if pid in active:
+            continue
+        for p in [pid, *descendants(pid)]:
+            if _alive(p):
+                out.append(p)
+    return out
+
+
+def _housekeeping(active: dict[int, Handler], deleg: Any, state: Any) -> None:
+    """Reap ended handlers; a handler that ended without delivering its result (a signal or a
+    non-zero exit) triggers the orphan sweep, and a lost `run` is answered by the server."""
+    from netmon.scriptrunner.exec_posix import _alive
+
+    lost: list[tuple[Handler, int | None]] = []
+    ended = list(_pending_status.items())
+    _pending_status.clear()
     while True:
         try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
+            pid, status = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
-            return
+            break
         if pid == 0:
-            return
-        active.pop(pid, None)
+            break
+        ended.append((pid, status))
+    for pid, status in ended:
+        h = active.pop(pid, None)
+        if h is None:
+            continue  # an orphan that ended by itself (re-parented to the server)
+        delivered = os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+        if delivered:
+            if h.conn is not None:
+                h.conn.close()
+            continue
+        sig = os.WTERMSIG(status) if os.WIFSIGNALED(status) else None
+        lost.append((h, sig))
+    orphans_now = [p for p in _server_orphans(active) if _alive(p)]
+    if not lost and not orphans_now:
+        return
+    killed, survivors = _sweep_orphans(active, [h for h, _ in lost], deleg)
+    for h, sig in lost:
+        event = "supervisor_lost" if h.op == "run" else "handler_lost"
+        log(event=event, op=h.op, run_id=h.run_id, signal=sig, orphans_killed=killed)
+        if h.op == "run" and h.conn is not None:
+            notes = [{"code": "orphans_swept", "n": killed, "run_id": h.run_id}]
+            if survivors:
+                notes.append({"code": "survivors", "n": survivors, "run_id": h.run_id})
+            _send(
+                h.conn,
+                {
+                    "result": "ran", "run_id": h.run_id, "exit_code": None, "signal": None,
+                    "supervisor_signal": sig, "timed_out": False,
+                    "killed_reason": "supervisor_lost", "survivors": survivors,
+                    "leftover_killed": 0, "orphans_killed": killed, "notes": notes,
+                    "duration_ms": int((time.monotonic() - h.started) * 1000),
+                    "stdout": "", "stdout_truncated": False,
+                    "stderr": "", "stderr_truncated": False,
+                },
+            )  # fmt: skip
+            state.remove_record(h.run_id)
+        if h.conn is not None:
+            h.conn.close()
+    if not lost:
+        log(event="orphans_swept", n=killed, survivors=survivors)
+
+
+def _sweep_orphans(active: dict[int, Handler], lost: list[Handler], deleg: Any) -> tuple[int, int]:
+    """cgroup.kill of each lost run's cgroup, then TERM, the grace time, and the SIGKILL loop
+    over the server's orphans (live handlers excluded) until none is left, bounded by the
+    lost runs' kill_deadline_s. Returns (killed, survivors)."""
+    from netmon.scriptrunner.cgroup import RunCgroup
+    from netmon.scriptrunner.exec_posix import _alive, _signal, sweep
+
+    cgs = []
+    for h in lost:
+        if deleg is not None and h.run_id:
+            cg = RunCgroup.attach(deleg, f"run-{h.run_id}")
+            if cg is not None:
+                cgs.append(cg)
+    grace = max([h.grace_s for h in lost], default=2.0)
+    deadline = max([h.deadline_s for h in lost], default=10.0)
+    seen: set[int] = set()
+
+    def targets() -> list[int]:
+        found = set(_server_orphans(active))
+        for cg in cgs:
+            found.update(cg.procs())
+        seen.update(p for p in found if _alive(p))
+        return sorted(found)
+
+    def reap() -> None:
+        while True:
+            try:
+                pid, status = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                return
+            if pid == 0:
+                return
+            if pid in active:  # a handler ended meanwhile: handled by the next housekeeping
+                _pending_status[pid] = status
+
+    for p in targets():
+        _signal(p, signal.SIGTERM)
+    for cg in cgs:
+        try:
+            cg.kill()
+        except OSError:
+            pass
+    end = time.monotonic() + grace
+    while time.monotonic() < end and [p for p in targets() if _alive(p)]:
+        reap()
+        time.sleep(0.01)
+    survivors = sweep(targets, lambda p: _signal(p, signal.SIGKILL), reap, _alive, deadline)
+    for cg in cgs:
+        cg.remove()
+    return len(seen) - survivors, survivors
+
+
+# statuses of handlers reaped during a sweep (re-checked by the next housekeeping round)
+_pending_status: dict[int, int] = {}
 
 
 def _serve_one(
@@ -302,64 +472,81 @@ def _serve_one(
     own: int,
     modes: Modes,
     exec_cfg: Any,
-    active: dict[int, str],
+    active: dict[int, Handler],
     srv: socket.socket,
     stop_on_sigterm: Any,
-) -> None:
+    state: Any,
+) -> bool:
+    """Check and dispatch one connection. True when the server keeps the connection (a run:
+    answered by the supervisor, or by the server if the supervisor dies)."""
+    from netmon.scriptrunner.exec_posix import die_with_parent
+
     try:
         uid = peer_uid(conn)
     except OSError:
-        return
+        return False
     refusal = runner_peer_refusal(uid, cfg.client_uid or 0, own)
     if refusal:
         log(event=refusal.replace(" ", "_"), uid=uid)
-        return  # closed without an answer (IT.13.3)
+        return False  # closed without an answer (IT.13.3)
     conn.settimeout(cfg.request_timeout_s)
     started = time.monotonic()
     try:
         obj = read_frame(conn.recv, MAX_REQUEST_BYTES)
     except (ProtocolError, OSError) as e:
         log(event="protocol_error", detail=type(e).__name__)
-        return
+        return False
     try:
         req = parse_request(obj)
     except BadRequest as b:
         _send(conn, error(b.code, b.detail))
         log(op=obj.get("op"), error=b.code)
-        return
+        return False
     op = obj["op"]
-    if (
-        isinstance(req, RunRequest)
-        and sum(1 for o in active.values() if o == "run") >= req.limits.concurrency
-    ):
+    is_run = isinstance(req, RunRequest)
+    if is_run and sum(1 for h in active.values() if h.op == "run") >= req.limits.concurrency:
         _send(conn, refused("busy", "runs open at once: custom_scripts_concurrency"))
         log(op=op, path=req.path, sha=req.sha256[:12], refused="busy")
-        return
+        return False
+    lost_runs = state.lost() if isinstance(req, HelloRequest) else None
+    server = os.getpid()
     pid = os.fork()
-    if pid == 0:  # pragma: no cover - the per-request process
-        code = 0
+    if pid == 0:  # pragma: no cover - the per-request process (for `run`: the supervisor)
+        code = 1
         try:
+            die_with_parent(server)
             srv.close()
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             stop_on_sigterm()
             try:
-                resp = handle(req, cfg, modes, exec_cfg)
+                resp = handle(req, cfg, modes, exec_cfg, lost_runs=lost_runs)
             except Exception as e:  # noqa: BLE001
                 resp = error("internal", type(e).__name__)
-            _send(conn, resp)
+            if _send(conn, resp):
+                code = 0
+                if is_run:
+                    state.remove_record(req.run_id)  # the record goes once the reply is out
+                elif lost_runs:
+                    state.take_delivered({e.get("run_id") for e in lost_runs})
             log(op=op, **_summary(req, resp, started))
         except BaseException:  # noqa: BLE001
             code = 1
         finally:
             os._exit(code)
-    active[pid] = op
+    h = Handler(pid, op, started=started)
+    if is_run:
+        h.conn, h.run_id = conn, req.run_id
+        h.grace_s, h.deadline_s = req.limits.kill_grace_s, req.limits.kill_deadline_s
+    active[pid] = h
+    return is_run
 
 
-def _send(conn: Any, obj: dict[str, Any]) -> None:
+def _send(conn: Any, obj: dict[str, Any]) -> bool:
     try:
         conn.sendall(encode_frame(obj))
+        return True
     except OSError:
-        pass
+        return False
 
 
 # --- Windows -----------------------------------------------------------------------------------

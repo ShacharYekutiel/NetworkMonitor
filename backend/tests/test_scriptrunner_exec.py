@@ -690,6 +690,8 @@ def test_survivors_are_counted_and_bounded(
     resp, pids = _term_ignoring(cfg, kill_deadline_s=0.5)
     try:
         assert resp["timed_out"] and resp["survivors"] == 2
+        assert resp["leftover_killed"] == 0  # a timeout, not a leftover
+        assert {"code": "survivors", "n": 2, "run_id": resp["run_id"]} in resp["notes"]
         assert all(alive(p) for p in pids)
         assert resp["duration_ms"] < 1500 + 300 + 500 + 1500
     finally:
@@ -782,6 +784,8 @@ def test_leftovers_after_a_normal_end_are_killed(cfg: ExecConfig) -> None:
     try:
         assert resp["exit_code"] == 0 and not resp["timed_out"]
         assert resp["survivors"] == 0 and not alive(pid)
+        assert resp["leftover_killed"] == 1 and resp["orphans_killed"] == 0
+        assert resp["notes"] == [{"code": "leftover_killed", "n": 1, "run_id": resp["run_id"]}]
     finally:
         force_kill(pid)
 
@@ -818,7 +822,7 @@ def test_timeout_kills_a_setsid_grandchild_cgroup_mode(
     mnt = tmp_path / "cg2"
     mnt.mkdir()
     obj = {
-        "protocol": 1, "op": "run", "path": "term_ignoring.py",
+        "protocol": 1, "op": "run", "run_id": "c" * 32, "path": "term_ignoring.py",
         "sha256": sha256_of(cfg.scripts_dir / "term_ignoring.py"),
         "env": {"NETMON_ARG_SECONDS": "30"}, "require_admin_owned": True,
         "limits": {"timeout_s": 1.5, "stdout_max": 65536, "stderr_max": 8192, "cpu_s": 30,

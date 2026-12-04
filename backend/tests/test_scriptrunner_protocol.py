@@ -26,6 +26,7 @@ from netmon.scriptrunner.protocol import (
 from tests.conftest_scriptrunner import limits
 
 SHA = "a" * 64
+RUN_ID = "0123456789abcdef0123456789abcdef"
 
 
 def frame_reader(data: bytes):  # noqa: ANN201
@@ -68,7 +69,10 @@ def test_response_limit() -> None:
 
 
 def run_obj(**over: object) -> dict:
-    obj = {"protocol": 1, "op": "run", "path": "a/b.sh", "sha256": SHA, "limits": limits()}
+    obj = {
+        "protocol": 1, "op": "run", "run_id": RUN_ID, "path": "a/b.sh", "sha256": SHA,
+        "limits": limits(),
+    }  # fmt: skip
     obj.update(over)
     return obj
 
@@ -91,6 +95,10 @@ def test_run_request_defaults_are_the_safe_side() -> None:
         ({"protocol": 2}, "protocol_mismatch"),
         ({"protocol": None}, "protocol_mismatch"),
         ({"op": "exec"}, "unknown_op"),
+        ({"run_id": None}, "bad_request"),
+        ({"run_id": "0123456789ABCDEF0123456789ABCDEF"}, "bad_request"),
+        ({"run_id": "../../etc/x"}, "bad_request"),
+        ({"run_id": "0123456789abcdef0123456789abcde"}, "bad_request"),
         ({"path": "/etc/passwd"}, "bad_request"),
         ({"path": "../x.sh"}, "bad_request"),
         ({"path": "a/../b.sh"}, "bad_request"),
