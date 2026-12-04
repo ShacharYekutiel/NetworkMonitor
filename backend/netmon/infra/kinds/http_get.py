@@ -59,7 +59,11 @@ MAX_PATH = 512
 MAX_HEADER_VALUE = 256
 MAX_EXPECT = 20
 
-_PLACEHOLDER = re.compile(r"\{\s*param\s*:\s*([^}\s]*)\s*\}")
+# Unambiguous (as the S3-11 {item} patterns): a non-empty key, so the whitespace runs never compete;
+# a key never holds `{` (a scan stops at the next placeholder); an empty key is `_EMPTY_PLACEHOLDER`
+# (one `\s*` run) with the same message as before.
+_PLACEHOLDER = re.compile(r"\{\s*param\s*:\s*([^{}\s]+)\s*\}")
+_EMPTY_PLACEHOLDER = re.compile(r"\{\s*param\s*:\s*\}")
 _PATH_CHARS = re.compile(r"^[A-Za-z0-9\-._~!$&'()*+,;=:@/%?]*$")
 _PCT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 
@@ -76,6 +80,8 @@ def _path(v: Any, path: str) -> tuple[str, tuple[str, ...]]:
             raise KindFieldError(path, f"invalid value: invalid parameter name: {key}")
         params.append(key)
     bare = _PLACEHOLDER.sub("x", p)
+    if _EMPTY_PLACEHOLDER.search(p):
+        raise KindFieldError(path, "invalid value: invalid parameter name: ")
     if "{" in bare or "}" in bare:
         raise KindFieldError(path, "invalid value: a path segment may only be {param: key}")
     if not _PATH_CHARS.match(bare) or _PCT.search(bare):
@@ -361,7 +367,12 @@ async def execute(session: HttpSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
     if session.client is None or session.device is None:
         return _result(q, started, "error", message="session not open")
     path = str(f.get("path") or "/")
-    if _PLACEHOLDER.search(path) or not path.startswith("/") or path.startswith("//"):
+    if (
+        _PLACEHOLDER.search(path)
+        or _EMPTY_PLACEHOLDER.search(path)
+        or not path.startswith("/")
+        or path.startswith("//")
+    ):
         return _result(q, started, "error", message="unresolved or invalid path")
     port = f.get("port")
     if port is not None and not isinstance(port, int):

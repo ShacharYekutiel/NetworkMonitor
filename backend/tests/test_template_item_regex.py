@@ -6,6 +6,7 @@ loader messages for item references are unchanged."""
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
@@ -77,3 +78,44 @@ def test_template_messages_unchanged() -> None:
     assert (
         _t()
     )  # the base template still loads (covered with every message in test_template_object_list)
+
+
+# ------------------------------------------------------------------ http_get `{param: key}` path segments
+HOSTILE_PATHS = [
+    "/{param:" + " " * 100_000,
+    "/{param:" + " " * 100_000 + "x",
+    "/" + "{param:" * 15_000 + "x" * 100_000,
+    "/{ param :" + " " * 100_000 + "}",
+]
+
+
+@pytest.mark.parametrize(
+    "text", HOSTILE_PATHS, ids=["open", "trailing", "many-starts", "empty-closed"]
+)
+def test_http_get_placeholder_is_linear(text: str) -> None:
+    from netmon.infra.kinds import http_get
+
+    t0 = time.perf_counter()
+    list(http_get._PLACEHOLDER.finditer(text))
+    http_get._EMPTY_PLACEHOLDER.search(text)
+    assert time.perf_counter() - t0 < 0.05
+
+
+@pytest.mark.parametrize(
+    ("path", "want"),
+    [
+        ("/a/{param: }", "invalid value: invalid parameter name: "),
+        ("/a/{param: x-y}", "invalid value: invalid parameter name: x-y"),
+        ("/a/{param:", "invalid value: a path segment may only be {param: key}"),
+        ("/a/{ param : ver }/b", ("/a/{ param : ver }/b", ("ver",))),
+    ],
+)
+def test_http_get_path_messages_unchanged(path: str, want: Any) -> None:
+    from netmon.infra.kinds import KindFieldError, http_get
+
+    if isinstance(want, tuple):
+        assert http_get._path(path, "path") == want
+        return
+    with pytest.raises(KindFieldError) as e:
+        http_get._path(path, "path")
+    assert e.value.message == want
