@@ -71,7 +71,8 @@ class InfraQueryCursor(Base):
     binding_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("template_bindings.id", ondelete="CASCADE"), primary_key=True
     )
-    query_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    # [infra-S4] 0035: 64 (per-node cursors `<query id>@<device id>`)
+    query_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     cursor: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

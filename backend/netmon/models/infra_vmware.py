@@ -31,7 +31,7 @@ from netmon.models.base import Base, TimestampMixin
 
 OBJECT_TYPES = ("datacenter", "cluster", "host", "vm", "datastore", "resource_pool", "folder")
 RELATION_KINDS = ("runs_on", "member_of", "uses_storage", "managed_by", "hosts_app", "backed_by")
-RELATION_SOURCES = ("vsphere", "manual")
+RELATION_SOURCES = ("vsphere", "manual", "winrm")  # [infra-S4] 0035: + winrm (member_of)
 PRIVILEGE_STATES = ("not_checked", "read_only", "excess", "unknown")
 CONDITIONS = (
     "power_off_unexpected",
