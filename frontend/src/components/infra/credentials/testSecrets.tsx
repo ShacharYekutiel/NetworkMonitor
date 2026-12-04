@@ -135,6 +135,7 @@ export function TestSecretInputs({
   error,
   targetKind,
   prefix,
+  manual,
 }: {
   secrets: TestSecrets;
   /** the test's last error: the explanation shows while it is the 422 */
@@ -142,6 +143,8 @@ export function TestSecretInputs({
   targetKind: 'device' | 'host';
   /** test id prefix (`vsphere-test`, `storage-test`, `http-test`) */
   prefix: string;
+  /** manual values (no saved profile): the wording speaks of this credential, not a profile */
+  manual?: boolean;
 }) {
   const ti = useInfraT();
   const gate = secretRequiredFields(error) !== null;
@@ -160,7 +163,13 @@ export function TestSecretInputs({
       {gate && (
         <Notice tone="warning" className="text-[13px]">
           <span data-testid={`${prefix}-secret-required`}>
-            {ti(targetKind === 'device' ? 'f0.secret.requiredDevice' : 'f0.secret.requiredHost')}
+            {ti(
+              manual
+                ? 'f0.secret.requiredManual'
+                : targetKind === 'device'
+                  ? 'f0.secret.requiredDevice'
+                  : 'f0.secret.requiredHost',
+            )}
           </span>
         </Notice>
       )}

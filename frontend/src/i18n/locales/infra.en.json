@@ -929,7 +929,8 @@
       "notSaved": "Used for this test only; nothing is saved.",
       "requiredDevice": "This device does not use this profile, so the stored secret is not sent to it. Enter the secret below for this test, or choose a device that uses the profile.",
       "requiredHost": "The stored secret is not sent to a typed address. Enter the highlighted secret for this test.",
-      "modeHost": "The stored secret is never sent to a typed address: enter it below for this test."
+      "modeHost": "The stored secret is never sent to a typed address: enter it below for this test.",
+      "requiredManual": "The stored secret is not sent with these changed settings or to this target. Enter the secret below for this test; nothing is saved."
     }
   },
   "protect": {

@@ -114,19 +114,21 @@ export function WinrmTestDialog({
           })
         : winrmCredApi.testCredentials({
             ...req.body,
-            credentials: credentials ?? {
-              auth: 'kerberos',
-              username: null,
-              realm: null,
-              kdc: null,
-              spn_host: null,
-              client_cert_pem: null,
-              transport: 'https',
-              port: null,
-              verify_tls: true,
-              ca_pem: null,
-              pinned_sha256: null,
-            },
+            // manual values, with the secret typed after a 422 secret_required merged over them
+            credentials: (req.credentials as WinrmCredentialsInput | undefined) ??
+              credentials ?? {
+                auth: 'kerberos',
+                username: null,
+                realm: null,
+                kdc: null,
+                spn_host: null,
+                client_cert_pem: null,
+                transport: 'https',
+                port: null,
+                verify_tls: true,
+                ca_pem: null,
+                pinned_sha256: null,
+              },
           }),
     onError: secrets.onError,
   });
@@ -149,10 +151,16 @@ export function WinrmTestDialog({
   const p = parsePort(port);
   const go = () => {
     if (!target || p === 'invalid') return;
-    const merged = { ...(credentials ?? {}), ...secrets.entered() };
+    const entered = secrets.entered();
+    const merged = { ...(credentials ?? {}), ...entered };
     run.mutate({
       body: { ...target, ...(p !== null ? { port: p } : {}) } as WinrmTestInput,
-      ...(profileId !== undefined && Object.keys(merged).length ? { credentials: merged } : {}),
+      // a saved profile: the unsaved values and typed secrets over it; manual values (no profile):
+      // the typed secret goes with them too (QA2: it was dropped, so the 422 repeated forever)
+      ...(Object.keys(merged).length &&
+      (profileId !== undefined || (credentials && Object.keys(entered).length))
+        ? { credentials: merged }
+        : {}),
     });
   };
   const gate = secretRequiredFields(run.error) !== null;
@@ -246,6 +254,7 @@ export function WinrmTestDialog({
           secrets={secrets}
           error={run.error}
           targetKind={targetKind}
+          manual={profileId === undefined}
           prefix="winrm-test"
         />
         {gate ? null : reasonText ? (

@@ -806,6 +806,60 @@ describe('[infra-S3] S3-F1 winrm connection test', () => {
     });
   });
 
+  it('QA2: manual values (no profile): after 422 the typed password is sent with them; manual wording (en / he)', async () => {
+    // a stored password is kept (none typed): the manual values carry no password
+    const noPw = winrmFormToInput({ ...winrmFormFrom(null), username: 'u@R' });
+    const calls = mockFetch(
+      routes({}, (m, url, body) => {
+        if (m !== 'POST' || url !== '/api/connection-profiles/test') return undefined;
+        const c = (body as { credentials?: Record<string, unknown> }).credentials ?? {};
+        return c.password
+          ? { status: 200, body: ok }
+          : {
+              status: 422,
+              body: {
+                error: {
+                  code: 'secret_required',
+                  message: 'x',
+                  details: [{ loc: ['body', 'credentials', 'password'], msg: 'required' }],
+                },
+              },
+            };
+      }),
+    );
+    wrap(
+      <WinrmTestDialog
+        open
+        onClose={() => undefined}
+        name="srv01"
+        deviceId={8}
+        credentials={noPw}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('winrm-test-run'));
+    const req = await screen.findByTestId('winrm-test-secret-required');
+    expect(req).toHaveTextContent('The stored secret is not sent with these changed settings');
+    expect(req.textContent).not.toMatch(/profile/);
+    fireEvent.change(
+      within(screen.getByTestId('winrm-test-secrets')).getByTestId('winrm-test-secret-password'),
+      {
+        target: { value: SECRET },
+      },
+    );
+    fireEvent.click(screen.getByTestId('winrm-test-run'));
+    await screen.findByTestId('winrm-test-result');
+    const sent = tests(calls);
+    expect(sent).toHaveLength(2);
+    expect(
+      (sent[0].body as { credentials: Record<string, unknown> }).credentials.password,
+    ).toBeUndefined();
+    expect((sent[1].body as { credentials: unknown }).credentials).toEqual({
+      ...input,
+      password: SECRET,
+    });
+    expect(i18n.t('infra.f0.secret.requiredManual', { lng: 'he' })).toMatch(/[\u0590-\u05FF]/);
+  });
+
   it('[1.8.1] typed address with a stored certificate key: asked up front', async () => {
     const calls = mockFetch(
       routes({}, (m, url) => {
