@@ -17,7 +17,7 @@ import { formatNumber } from '../../../lib/format';
 import { l10n } from '../../dash/widgetUtil';
 import { StatusBadge } from '../../Status';
 import { Card, ErrorBox, Loading } from '../../ui';
-import { HiddenRowsLine, viewAnchor, ViewPageRows } from '../server/ViewsTab';
+import { ForeignViewNotes, viewAnchor, ViewPageRows } from '../server/ViewsTab';
 
 /** The server page's views, in order (IT.12.6); a view the binding does not have is skipped. */
 export const SP_SERVER_VIEWS = ['setup', 'services', 'app_pools', 'iis_sites'] as const;
@@ -74,7 +74,7 @@ function ListSection({ b, view, p, phone }: { b: Binding; view: string; p: ViewP
       ) : (
         <ViewPageRows p={p} phone={phone} />
       )}
-      <HiddenRowsLine p={p} />
+      <ForeignViewNotes p={p} />
       <p className="m-0 text-[12.5px] text-ink-muted" data-testid="sp-server-more">
         {p.total > p.rows.length
           ? ti('s7.server.shown', { shown: formatNumber(p.rows.length, 0), total: formatNumber(p.total, 0) })

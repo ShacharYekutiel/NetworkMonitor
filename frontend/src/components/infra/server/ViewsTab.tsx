@@ -244,11 +244,31 @@ export function ViewPageRows({
   );
 }
 
-/** [infra-S7] A foreign view's rows the reader may not see: a count only (absent / 0 → nothing). */
-export function HiddenRowsLine({ p }: { p: ViewPage }) {
+/**
+ * [infra-S7] A foreign view's notes: the target's feature OFF (no rows, said with the feature's
+ * name), and the rows the reader may not see (a count only). Absent / null / 0 → nothing.
+ */
+export function ForeignViewNotes({ p }: { p: ViewPage }) {
   const ti = useInfraT();
   const n = p.hidden_rows;
-  if (typeof n !== 'number' || n <= 0) return null;
+  const off = p.feature_off;
+  return (
+    <>
+      {off && (
+        <p className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted" data-testid="view-feature-off" data-feature={off}>
+          <span className="mt-0.5 shrink-0">
+            <StatusGlyph status="paused" size={13} />
+          </span>
+          {ti('s7.views.featureOff', { feature: ti(`features.name.${off}`, { defaultValue: off }) })}
+        </p>
+      )}
+      {typeof n === 'number' && n > 0 && <HiddenCount n={n} />}
+    </>
+  );
+}
+
+function HiddenCount({ n }: { n: number }) {
+  const ti = useInfraT();
   return (
     <p className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted" data-testid="view-hidden-rows" data-n={n}>
       <span className="mt-0.5 shrink-0">
@@ -310,7 +330,7 @@ export function ViewTable({ binding, view }: { binding: Binding; view: string })
         ) : (
           <ViewPageRows p={p} phone={phone} />
         )}
-        {p && <HiddenRowsLine p={p} />}
+        {p && <ForeignViewNotes p={p} />}
         {p && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] text-ink-muted">
             <span>

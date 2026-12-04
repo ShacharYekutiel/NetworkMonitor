@@ -12,7 +12,7 @@ import { adminUser, mockFetch } from '../../../test/v13';
 import { DashWrap, stubViewport } from '../../../test/dash';
 import { mkWidget, ok } from '../../../test/dashFixtures';
 import { DashWidgetView } from '../../dash/widgets';
-import { HiddenRowsLine, ViewPageRows } from '../server/ViewsTab';
+import { ForeignViewNotes, ViewPageRows } from '../server/ViewsTab';
 import { SharePointServerSections } from './ServerSections';
 
 /** The farm's foreign `content_dbs` view (target `mssql_instance` / `databases`). */
@@ -66,22 +66,58 @@ describe('[infra-S7] S7-F3 foreign views', () => {
     mockFetch(() => undefined);
     const { rerender } = render(
       <DashWrap>
-        <HiddenRowsLine p={contentDbs()} />
+        <ForeignViewNotes p={contentDbs()} />
       </DashWrap>,
     );
     expect(screen.getByTestId('view-hidden-rows')).toHaveTextContent('3 rows hidden: on devices you cannot see.');
     rerender(
       <DashWrap>
-        <HiddenRowsLine p={contentDbs({ hidden_rows: 0 })} />
+        <ForeignViewNotes p={contentDbs({ hidden_rows: 0 })} />
       </DashWrap>,
     );
     expect(screen.queryByTestId('view-hidden-rows')).toBeNull();
     rerender(
       <DashWrap>
-        <HiddenRowsLine p={contentDbs({ hidden_rows: undefined })} />
+        <ForeignViewNotes p={contentDbs({ hidden_rows: undefined })} />
       </DashWrap>,
     );
     expect(screen.queryByTestId('view-hidden-rows')).toBeNull();
+  });
+
+  it('feature_off (9e183ee): the target feature named, no rows; null / absent → nothing', () => {
+    mockFetch(() => undefined);
+    const off = contentDbs({ rows: [], total: 0, hidden_rows: 0, feature_off: 'infra_applications' });
+    const { rerender } = render(
+      <DashWrap>
+        <ForeignViewNotes p={off} />
+      </DashWrap>,
+    );
+    const n = screen.getByTestId('view-feature-off');
+    expect(n).toHaveAttribute('data-feature', 'infra_applications');
+    expect(n).toHaveTextContent(/^Not shown: .+ is off\.$/);
+    expect(n.textContent).not.toContain('infra_applications');
+    expect(screen.queryByTestId('view-hidden-rows')).toBeNull();
+    rerender(
+      <DashWrap>
+        <ForeignViewNotes p={contentDbs({ feature_off: null })} />
+      </DashWrap>,
+    );
+    expect(screen.queryByTestId('view-feature-off')).toBeNull();
+    expect(screen.getByTestId('view-hidden-rows')).toBeInTheDocument();
+  });
+
+  it('dashboard table widget: feature_off said under the empty table', () => {
+    mockFetch(() => undefined);
+    render(
+      <DashWrap>
+        <DashWidgetView
+          widget={mkWidget('t1', 'table', 0, 0, 12, 6)}
+          result={ok(contentDbs({ rows: [], total: 0, hidden_rows: 0, feature_off: 'infra_applications' }) as never)}
+          ctx={{ canEdit: false, variables: [], onEdit: vi.fn(), onRemove: vi.fn(), onRetry: vi.fn() }}
+        />
+      </DashWrap>,
+    );
+    expect(within(screen.getByTestId('table-view')).getByTestId('view-feature-off')).toBeInTheDocument();
   });
 
   it('cell_bounds: the size cell over the bound marked with colour, glyph and word', () => {
@@ -118,12 +154,18 @@ describe('[infra-S7] S7-F3 foreign views', () => {
   it('Hebrew', async () => {
     mockFetch(() => undefined);
     await i18n.changeLanguage('he');
-    render(
+    const { rerender } = render(
       <DashWrap>
-        <HiddenRowsLine p={contentDbs({ hidden_rows: 1 })} />
+        <ForeignViewNotes p={contentDbs({ hidden_rows: 1 })} />
       </DashWrap>,
     );
     expect(screen.getByTestId('view-hidden-rows')).toHaveTextContent('שורה 1 מוסתרת: בהתקן שאינו גלוי לכם.');
+    rerender(
+      <DashWrap>
+        <ForeignViewNotes p={contentDbs({ rows: [], total: 0, hidden_rows: 0, feature_off: 'infra_applications' })} />
+      </DashWrap>,
+    );
+    expect(screen.getByTestId('view-feature-off')).toHaveTextContent(/^לא מוצג: .+ כבוי\.$/);
   });
 });
 

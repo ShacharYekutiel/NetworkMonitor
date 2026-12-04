@@ -253,6 +253,11 @@ export type ViewPage = {
    * absent on any other view and on an older server
    */
   hidden_rows?: number;
+  /**
+   * [infra-S7] foreign views only (9e183ee): the target template's feature when it is OFF — then no
+   * rows (total 0); null otherwise; absent on any other view
+   */
+  feature_off?: string | null;
 };
 
 export type CollectionState = {
