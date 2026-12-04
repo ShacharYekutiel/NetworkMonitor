@@ -21,10 +21,11 @@ loader accepts them on that shipped template's queries only, `schema2.derived_ro
   `exchange_server` bindings (one statement; the database read on that server's own binding,
   never again). `on_preferred = mounted_on == preferred_server` (short names, case-insensitive;
   null when either is unknown). `mounted_on` is a `track` attribute: a new value is stored only
-  once a second collection confirms it, so `on_preferred` is derived only when this pass's
-  `mounted_on` is the one the stored row already carries (else null until it is confirmed and
-  stored) — the two always agree, never "not on preferred" without its mounting server
-  (`settle_preferred`, one statement reading the stored `databases` rows);
+  once a second collection confirms it, so `on_preferred` is kept only when this pass's
+  `mounted_on` is the one the row will carry after this pass — already stored, or confirmed
+  now by the writer's attribute tracker — else null until then: the two always agree, never
+  "not on preferred" without its mounting server (`settle_preferred`, one statement reading
+  the stored `databases` rows);
 - `component_state` (option B): `state_key` = `<server>/<Component>` (the set's key);
 - `certificates` (option B): `cert_key` = `<server>/<Thumbprint>` (one certificate is often
   installed on every server).
@@ -219,18 +220,25 @@ def derive_databases(
 
 
 def settle_preferred(
-    rows: Iterable[dict[str, Any]], stored: Mapping[str, Mapping[str, Any]]
+    rows: Iterable[dict[str, Any]],
+    stored: Mapping[str, Mapping[str, Any]],
+    tracker: Any = None,
 ) -> None:
-    """`on_preferred` only for a `mounted_on` already stored on the row (`stored`: lower-case
-    database name → its stored attributes). A stored row whose `mounted_on` differs from this
-    pass's (the tracked change waits for its confirmation) gets `on_preferred` null, so the two
-    stored attributes never disagree; a new database (not stored yet) is inserted whole."""
+    """`on_preferred` only for the `mounted_on` the row carries after this pass (`stored`:
+    lower-case database name → its stored attributes with `_set` / `_key`; `tracker`: the
+    writer's `AttrTracker`). A stored row whose `mounted_on` differs from this pass's keeps the
+    stored one until a second collection confirms the change (`track`): unless this pass is
+    that confirmation (the tracker's pending value is this one), `on_preferred` is null, so the
+    two stored attributes never disagree. A new database (not stored yet) is inserted whole."""
+    pending = getattr(tracker, "pending", None) or {}
     for r in rows:
         st = stored.get(str(r.get("name") or "").lower())
-        if st is None:
+        if st is None or _same(st.get("mounted_on"), r.get("mounted_on")):
             continue
-        if _same(st.get("mounted_on"), r.get("mounted_on")):
-            continue
+        tk = (st.get("_set"), st.get("_key"), "mounted_on")
+        new = r.get("mounted_on")
+        if new is not None and tk in pending and _same(pending[tk], new):
+            continue  # confirmed now: both are written by this pass
         r["on_preferred"] = None
 
 
@@ -254,13 +262,16 @@ async def _stored(session: Any, binding_id: int, set_key: str) -> list[dict[str,
 
     res = await session.execute(
         text(
-            "SELECT i.key, i.label, i.attributes FROM infra_instance_sets s "
+            "SELECT s.id AS set_id, i.key, i.label, i.attributes FROM infra_instance_sets s "
             "JOIN infra_instances i ON i.set_id = s.id "
             "WHERE s.binding_id = :b AND s.set_key = :k AND i.present ORDER BY i.id"
         ),
         {"b": binding_id, "k": set_key},
     )
-    return [{**dict(r.attributes or {}), "_label": r.label} for r in res]
+    return [
+        {**dict(r.attributes or {}), "_label": r.label, "_key": r.key, "_set": int(r.set_id)}
+        for r in res
+    ]
 
 
 async def _mounted(session: Any, databases: Sequence[str]) -> dict[str, str]:
@@ -291,9 +302,10 @@ async def _mounted(session: Any, databases: Sequence[str]) -> dict[str, str]:
     return out
 
 
-async def enrich(session: Any, batch: Sequence[Any]) -> int:
+async def enrich(session: Any, batch: Sequence[Any], tracker: Any = None) -> int:
     """Add the derived fields to the rows of every `exchange_org` binding's results in `batch`
-    (in place, before the set sync and the evaluation). Returns the number of bindings."""
+    (in place, before the set sync and the evaluation; `tracker`: the writer's attribute
+    tracker, read only). Returns the number of bindings."""
     from sqlalchemy import text
 
     items = [it for it in batch if it.result.source in SOURCES]
@@ -344,6 +356,6 @@ async def enrich(session: Any, batch: Sequence[Any]) -> int:
             derive_databases(by_q["databases"], copies, status, mounted)
             stored = await _stored(session, bid, "databases")
             settle_preferred(
-                by_q["databases"], {str(r.get("_label") or "").lower(): r for r in stored}
+                by_q["databases"], {str(r.get("_label") or "").lower(): r for r in stored}, tracker
             )
     return len(orgs)

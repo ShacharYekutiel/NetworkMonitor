@@ -741,11 +741,15 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                 await session.execute(select(Device).where(Device.id.in_(device_ids)))
             ).scalars()
         }
+        # [infra-S7] sets over for_each queries: one union result per set (before the join / sync)
+        from netmon.infra.sets import foreach as sets_foreach
+
+        await sets_foreach.add_unions(session, batch)
         # [infra-S6] the organisation join (IT.11.8): `exchange_org` rows gain their derived
         # fields before the set sync and the evaluation (nothing read twice)
         from netmon.infra.exchange import join as exchange_join
 
-        await exchange_join.enrich(session, batch)
+        await exchange_join.enrich(session, batch, sets_exec.tracker_for(rt))
         # [F0-05] instance sets fed by this batch: attribute refresh, due syncs (same transaction)
         sets_out = await sets_exec.process(session, rt, batch, devices=devices)
         events.extend(sets_out.events)

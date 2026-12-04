@@ -200,11 +200,11 @@ async def _write(rt: Any, org: dict[str, Any], at: str = AT) -> list[str]:
 
     real = join.enrich
 
-    async def spy(session: Any, batch: Any) -> int:
+    async def spy(session: Any, batch: Any, *a: Any) -> int:
         conn = await session.connection()
         event.listen(conn.sync_connection, "before_cursor_execute", count)
         try:
-            return await real(session, batch)
+            return await real(session, batch, *a)
         finally:
             event.remove(conn.sync_connection, "before_cursor_execute", count)
 
@@ -310,19 +310,28 @@ async def test_on_preferred_never_ahead_of_mounted_on(rt: Any, xlab: dict[str, A
         rows = await _db_rows(rt, org)
         agree(rows)
         seen.append((rows["DB-SE-02"].get("mounted_on"), rows["DB-SE-02"].get("on_preferred")))
-    # pending, confirmed and stored (on_preferred still held: derived from a stored mounted_on), derived
-    assert seen == [(None, None), ("QA-EXSE-01", None), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0)], seen
+    # pending (both held), then confirmed: both written by the same pass
+    assert seen == [(None, None), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0), ("QA-EXSE-01", 0)], seen
 
 
 def test_settle_preferred_pure() -> None:
+    from types import SimpleNamespace
+
     from netmon.infra.exchange import join
 
     rows = [{"name": "DB1", "mounted_on": "EX1", "on_preferred": 0},
             {"name": "DB2", "mounted_on": "EX2", "on_preferred": 1},
             {"name": "DB3", "mounted_on": "EX1", "on_preferred": 0}]  # fmt: skip
-    join.settle_preferred(rows, {"db1": {"mounted_on": None}, "db2": {"mounted_on": "EX2"}})
-    # changed / same / new (inserted whole)
+    stored = {"db1": {"mounted_on": None, "_set": 7, "_key": "g1"}, "db2": {"mounted_on": "EX2"}}
+    join.settle_preferred(rows, stored)
+    # changed (not confirmed yet) / same / new (inserted whole)
     assert [r["on_preferred"] for r in rows] == [None, 1, 0]
+    # this pass confirms the change (the tracker's pending value): both are written now
+    rows[0]["on_preferred"] = 0
+    join.settle_preferred(rows, stored, SimpleNamespace(pending={(7, "g1", "mounted_on"): "EX1"}))
+    assert rows[0]["on_preferred"] == 0
+    join.settle_preferred(rows, stored, SimpleNamespace(pending={(7, "g1", "mounted_on"): "EX9"}))
+    assert rows[0]["on_preferred"] is None
 
 
 # ---------------------------------------------------------------- the matchers on the real views
