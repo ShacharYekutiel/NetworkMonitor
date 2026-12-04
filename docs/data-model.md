@@ -8761,3 +8761,107 @@ table `infra_exchange_orgs`; `infra_relations_source_check` + `ldap`. No sensor 
 since F0), no event kind (vendor events use `infra_vendor_event`). `downgrade()`: deletes `infra_relations` rows with
 `source = 'ldap'`, turns `blocked` collection states of source `psrp` into `failed`, restores the CHECK, drops the
 table; `ldap` / `psrp` credentials kept (as other kinds). ORM: `models/infra_exchange.py`.
+
+# **[infra-S7]** SharePoint Server (infrastructure line, slice S7)
+
+Design: infra-monitoring.md § 2.7, § 4.5, § 4.6 (no SharePoint cmdlets), § 4.7.7, § 8.3, § 10.1 (S7). API: [api.md
+§ [infra-S7]](api.md#infra-s7-sharepoint-server). Architecture: § IT.12 (normative NL-1…NL-4); tasks
+`docs/dev/infra-s7-plan.md`. Migration `0038_infra_sharepoint` (provisional). Owner items 30–39: provisional defaults
+are the settings and param defaults below.
+
+**OFF is today.** Gated by **`feature_infra_applications_enabled`** (OFF by default; no new toggle). OFF: no WinRM
+query of the SharePoint templates, no web-application request, no member notice; stored rows kept; every [infra-S7]
+endpoint `409 feature_disabled`. Upgrading changes no row. Test: S7-Q4.
+
+**Never read with SQL:** the SharePoint databases (configuration, content, service applications). S7 has no
+`sql_query`; content databases are the S5 `mssql_instance` `databases` rows, shown by a foreign view.
+
+**Unverified** (each a stop step): every registry value of architecture § IT.12.4, every performance-counter class /
+counter, service name and event source of § IT.12.6, the SharePoint response headers except
+`X-SharePointHealthScore`, the content-database naming default, the 200 GB guidance. **Verified (2026-12-04):** the
+build families (2016 16.0.4366–16.0.5565, 2019 16.0.10338–16.0.10417, SE from RTM 16.0.14326.20450, newest
+16.0.20326.20278 of 2026-11-10), the SE one-year-per-build servicing policy, `X-SharePointHealthScore` 0–10 (MS-WSSHP
+§ 3.1.5.19); lifecycle (design § 12, 2026-12-02).
+
+## [infra-S7] `infra_sharepoint_farms` (one per `sharepoint_farm` binding)
+
+| Column | Type | Constraints |
+|---|---|---|
+| binding_id | integer | PK, FK `template_bindings.id` ON DELETE CASCADE |
+| farm_id | uuid | NULL — the seed's `…\Secure\ConfigDb` `Id` at bind; a member later reporting another GUID is a "no longer in this farm" notice, never a silent switch; **unique where not null** (`ux_infra_sharepoint_farms_farm_id`) → `409 sharepoint_farm_bound` |
+| seed_device_id | integer | NULL, FK `devices.id` ON DELETE SET NULL — display only |
+| created_members | jsonb | NOT NULL DEFAULT '[]' — device ids this farm's confirm created (an unbind's delete / pause touches only these) |
+| member_notices | jsonb | NOT NULL DEFAULT '[]' — `[{"server": name, "device_id": int \| null, "change": "new" \| "removed", "at"}]`, one per change; a notice leaves the list when its condition ends (the S6 rule) |
+| builds_seen | jsonb | NOT NULL DEFAULT '[]' — `[{"build": "16.0.20326.20278", "servers": n}]`, refreshed after member collections |
+
+Created with the binding (bind transaction), deleted with it. No privilege columns (the farm uses no account;
+`sharepoint_server` uses the S3 per-device state).
+
+## [infra-S7] Relations
+
+`member_of` SharePoint server device → farm service device, **source `winrm`** (already in
+`infra_relations_source_check` since S4; no CHECK change), `binding_id` = the `sharepoint_farm` binding. Created only
+by the members confirm, or automatically when `infra_sharepoint_member_auto` is true (one `infra_sync` event, audit
+actor `system`). Never deleted automatically; `DELETE …/members/{device_id}` removes the row only.
+
+## [infra-S7] Schema-2 additions (loader S7-02; messages normative)
+
+- **`http_get.vhost`**: `<host name> | {param: key} | {item: field}` — RFC 1123, ≤ 253, no IP literal (`vhost must
+  be a host name`); with `vhost`, `http_auth` is forced false (`http_auth cannot be true with vhost` when written
+  true). **`http_get.extract[].header`**: `{field, header: <name>}`, name ∈ `HTTP_RESPONSE_HEADERS_READABLE` (`Server`,
+  `Content-Type`, `MicrosoftSharePointTeamServices`, `SPRequestDuration`, `SPIisLatency`, `X-SharePointHealthScore`;
+  case-insensitive) — else `response header X is not readable`; exactly one of `json_pointer` / `regex` / `contains`
+  / `header`. **`http_get.expect_status: {item: field}`** of a `string_list` field (`expect_status item X holds a
+  value that is not a status code`). **`probe` `tls_cert.vhost`**: as `http_get.vhost`.
+- **`queries[].each_member: true`**: only in templates with `applies_to: {infra_kind: [service]}` and
+  `requires.source: http` (`each_member needs a service template over http`); not with `each_node`; rows gain
+  `member`. A sensor may not read an `each_member` query directly (`each_member queries feed sets`); a set reads it.
+- **`queries[].for_each_when: <field>`** (and on the `for_each` sensor of that query): a `boolean` field of the
+  `for_each` param's items (`for_each_when needs for_each` / `item field X is not a boolean`).
+- **Sets over `for_each` queries**: `instance_sets[].query` may name a `for_each` query; the set reads the union of the
+  expanded copies, each row gaining `item`; `key` may use `item` (e.g. `key: [item, member]`, joined with `/`).
+- **Bounds `{setting, item}`** inside `for_each` sensors / sets: as the S5 `{setting, param}` form (normalised to the
+  number plus `bounds_from: {<bound>: {setting, item}}`); item value null / 0 = follow the setting; the per-sensor
+  override still wins. `item` must be an `integer` / `number` field (`item field X is not numeric`).
+- **Param type `binding_list`**: `{key, type: binding_list, template: <template id>, max_items?: 1–64 (default 16),
+  default: [], label, help?}` — `template` syntax checked at load (the target is another file); values checked at
+  bind / params change (API § [infra-S7]).
+- **`views[].foreign`**: `{template, set, bindings: "members" | {param: <binding_list key>}}`; the view then has no
+  `set` (`foreign views name their set in foreign`); allowed only with `applies_to: [service]` (`foreign views are for
+  service templates`); no `lookup` / `backed_by` on it. `views[].row_filter: {field: label | attr.<a>, regex: {param:
+  <string key>} | <RE2 ≤ 200>}`. `views[].cell_bounds: [{field: attr.<a> | channel.<k>, divide_by?: 1–1 048 576,
+  warning_min?, warning_max?, down_min?, down_max?}]` (≤ 8; each bound a number or `{setting}` of a numeric setting;
+  0 on a `{setting}` down bound = none). Columns are checked against the target at read time (unknown → null cell).
+- **`wmi_method_read`** catalog gains `registry.sharepoint_setup` (composite; reads exactly `…\16.0` `Version`, `…\16.0\WSS`
+  `ServerRole`, `…\16.0\Secure\ConfigDb` `Id`; architecture § IT.12.4). F0 WMI class deny-list gains `Win32_Product`.
+
+## [infra-S7] Sets
+
+| Template | Set | key | label | attributes | sensor |
+|---|---|---|---|---|---|
+| `sharepoint_server` | `setup` | `setup` (one row) | version | `version`, `server_role`, `farm_id`, `build_month` | attributes-only (read by the farm's member logic and the `servers` foreign view) |
+| `sharepoint_server` | `services` | `Name` | `DisplayName` | `State`, `StartMode` | attributes-only; rollup `services_stopped` (Auto and not Running) |
+| `sharepoint_server` | `app_pools` | counter instance | same | `state`, `uptime_s`, `failures`, `recycles`, `worker_processes` | per pool (skip `infra_sharepoint_app_pools_ignore`), `max_from: {setting: infra_sharepoint_app_pool_sensor_max}`, `missing_policy: warning`; rollup `app_pools_not_running` (`status_from: {setting: infra_sharepoint_app_pool_stopped_status}`) |
+| `sharepoint_server` | `iis_sites` | counter instance | same | `current_connections`, `service_uptime` | attributes-only; rollup `sites_stopped` |
+| `sharepoint_farm` | `web_app_servers` | `item` + `member` | `<item host> on <member>` | `alive`, `ms`, `health_score`, `tls_ok`, `tls_error`, `status_code` | per row; rollup `web_app_server_failures` (`count_where alive = 0`) |
+
+Template sensors: `sharepoint_server` `aspnet`, `sharepoint_requests`, `sp_events`; `sharepoint_farm` per web
+application `web_app__<id>` (channels `alive`, `ms`, `health_score`, `server_ms`, `tls_ok`, `keyword`) and
+`cert__<id>` (`days_left`, `chain_ok`, `name_ok`). Every query feeds a sensor or a set (architecture § IT.12.6).
+
+## [infra-S7] Settings keys
+
+The table of architecture § IT.12.12 (normative there): `infra_sharepoint_web_app_warning_ms` / `_down_ms`,
+`infra_sharepoint_health_score_warning` / `_down`, `infra_sharepoint_cert_warning_days` / `_down_days`,
+`infra_each_member_requests_max`, `infra_sharepoint_app_pool_sensor_max`, `infra_sharepoint_app_pools_ignore`
+(`string_list`), `infra_sharepoint_app_pool_stopped_status` (`warning` \| `down`),
+`infra_sharepoint_content_db_warning_gb` / `_down_gb`, `infra_sharepoint_member_auto` (Limits). No protection key.
+Item fields `warning_ms` / `down_ms` of `web_apps` are the `item` halves of setting-backed bounds (null / 0 = follow).
+
+## [infra-S7] Migration (`0038_infra_sharepoint`, provisional)
+
+`revision = "0038"`, `down_revision = "0037"` (`revision_of("infra_sharepoint")`). Plain DDL, both modes,
+idempotent: table `infra_sharepoint_farms` + the partial unique index on `farm_id`. No sensor type (`win_query` /
+`app_probe` since F0), no event kind, no relation-source change (`winrm` since S4). `downgrade()`: deletes the
+`infra_relations` rows whose `binding_id` is a `sharepoint_farm` binding, drops the index and the table. ORM:
+`models/infra_sharepoint.py`.

@@ -6451,3 +6451,96 @@ WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>
 - Audit: the `feature.enable` / `feature.disable` row of `infra_applications` carries
   `"reactivated": [null, ["infra_mgmt_cmdlets"]]` / `"inactive": [null, ["infra_mgmt_cmdlets"]]` when the cmdlets
   are stored ON.
+
+## [infra-S7] SharePoint Server
+
+Slice S7: templates `sharepoint_server` (WinRM) and `sharepoint_farm` (HTTP, service device), farm members, web
+applications through the published address and on each member, content databases as a read-time foreign view over the
+S5 `mssql_instance` rows. Data model: [data-model.md § [infra-S7]](data-model.md#infra-s7-sharepoint-server-infrastructure-line-slice-s7);
+architecture § IT.12 (NL-1…NL-4 normative). **Feature:** `infra_applications` (no new toggle); OFF → `409
+feature_disabled` (`details: [{"feature": "infra_applications"}]`). **No SQL** is sent by S7 and the SharePoint
+databases are never read. **NL-3:** no answer, frame, audit value, export or log carries a password, the registry
+`dsn` value, a response body, or a response header outside the allow-list; requests are named by query id, vhost and
+path.
+
+### [infra-S7] Type changes (additive)
+
+| Type | Change |
+|---|---|
+| `QueryKindInfo` | `http_get` fields gain `vhost` and `extract[].header` (allow-listed names in `fields_schema`); `probe` `tls_cert` gains `vhost`. No new kind |
+| `BindingPreview` | **`sharepoint: SharePointPreview \| null`** — non-null for `sharepoint_farm`; always present (`null`) for other schema-2 templates |
+| `BindingPreview.queries[]` | an `each_member` query lists one result per member (`member: string`) and, when the cap applied, `capped: {setting: "infra_each_member_requests_max", checked: n, skipped: n}` |
+| `Param` (template detail, bind dialog) | `type` gains **`"binding_list"`** with `template: string` and `max_items`; value `number[]` (binding ids). Bind / params change: `422` at `["body","params","<key>",<index>]` "binding N is not a <template> binding" (also for an id not visible to the caller — never a hint that it exists) |
+| `ViewPage` | a **foreign** view (`view.foreign: {template, set, bindings: "members" \| "param"}`) returns the target set's rows over the chosen bindings, filtered by `row_filter`, with the reader's visibility; gains **`hidden_rows: number`** (rows of bindings the reader may not see; present only on foreign views) and `cell_status` on `cell_bounds` columns. `sort` / `q` as any view over the target's fields |
+| `Sensor` / query results | `http_get` rows with `vhost` gain `tls_ok` (0 / 1) and `tls_error` (`chain` \| `name` \| `expired` \| `pin` \| null) |
+| `Channel.effective_thresholds` | `source` gains **`"item"`** (a bound `{setting, item}` whose list item set its own value) |
+
+### [infra-S7] Types
+
+```ts
+type SharePointServerRow = { device_id: number | null; name: string; farm_id: string | null;
+  version: string | null; server_role: string | null;
+  action: "link" | "create" | "skip"; source: "farm_id" | "by_name";
+  candidates: { device_id: number; name: string }[] };          // ambiguous → skip + candidates
+type SharePointPreview = {
+  seed: { device_id: number; name: string } | null;
+  farm_id: string | null;                       // null: not readable → membership by hand only
+  farm_id_note: "unreadable" | "not_present" | null;
+  seed_error: { step: "resolve" | "connect" | "tls" | "auth" | "read"; reason: string | null; message_l10n: L10n } | null;
+  servers: SharePointServerRow[];
+  version: { build: string | null; product: "se" | "2019" | "2016" | null;
+             version_status: Binding["version_status"]; support: Binding["support"] };
+  sql_instances: { binding_id: number; label: string; content_dbs: number }[];   // with the pattern applied
+  web_apps: { id: string; host: string; checks: number }[];                      // requests per pass
+  counts: Record<string, { rows: number; with_sensor: number; capped: boolean; cap: SetCap | null }> };
+type SharePointWebApp = { id: string; host: string; path: string; status: SensorStatus | null; ms: number | null;
+  health_score: number | null; sp_version: string | null; tls_ok: boolean | null;
+  members_failing: string[];                    // member names, reader-visible only
+  cert_days_left: number | null };
+type SharePointFarm = {
+  binding_id: number; device_id: number; device_name: string; farm_id: string | null;
+  version: SharePointPreview["version"];
+  build_released: string | null;                // "2026-11" from builds.py (SE only)
+  build_older_than_12_months: boolean | null;   // owner item 37: shown only
+  builds: { build: string; servers: number }[]; mixed_builds: boolean;   // owner item 38: shown only
+  members: { device_id: number; name: string; server_role: string | null; version: string | null;
+             removed: boolean; collection: CollectionState | null }[];
+  member_notices: { server: string; device_id: number | null; change: "new" | "removed"; at: string }[];
+  web_apps: SharePointWebApp[];
+  sql_instances: { binding_id: number; label: string | null; missing: boolean }[];
+  content_dbs: { count: number; hidden: number; over_warning: number; over_down: number;
+                 largest: { name: string; size_mb: number } | null };
+  problems: { services_stopped: number; app_pools_not_running: number; web_apps_down: number;
+              member_checks_failing: number; certs_expiring: number };
+  member_checks_capped: { checked: number; skipped: number } | null;
+  stale: boolean; collection: CollectionState | null };
+```
+
+All counts and lists are computed per request with the reader's visibility (S2-15 ruling (a)); `hidden` counts rows
+of devices the reader may not see, never names.
+
+### [infra-S7] Endpoints
+
+| Method & path | Role | Request | Response |
+|---|---|---|---|
+| `POST /api/devices/{id}/bindings` (`sharepoint_farm`, `dry_run`) | admin | F0 body (`params.web_apps`, `params.sql_instances`, `params.content_db_pattern`) + `"sharepoint": {"seed_device_id": number, "add_by_name"?: string[] (≤ 50 DNS names)}` | dry run `200 BindingPreview` with `sharepoint: SharePointPreview` — the seed's `farm_id` from its stored `sharepoint_server` row, else one live `registry.sharepoint_setup` read through the **seed's** `winrm` credential (**NL-1**: `resolve_device`; nothing typed); no web-application request is sent by a dry run unless `"probe": true` (then each `web_app` query once, NL-2); nothing stored. Apply `201 Binding` (`infra_sharepoint_farms` row in the transaction). `422 seed_not_sharepoint_server` (the seed has no `sharepoint_server` binding and the live read found no `16.0` key); `409 sharepoint_farm_bound` (`details: [{"device_id"}]`) |
+| `POST /api/devices/{id}/bindings` (`sharepoint_server`) | admin | F0 body | F0 |
+| `GET /api/infra/sharepoint` | viewer | `q`, `cursor`, `limit` (1–200) | `{"items": SharePointFarm[], "next_cursor"}` |
+| `GET /api/infra/sharepoint/{binding_id}` | viewer | — | `SharePointFarm`; `404`; `422 not_sharepoint_binding` |
+| `GET /api/infra/sharepoint/{binding_id}/members/preview` | admin | `add_by_name`? (repeatable query key, ≤ 50) | `200 {"items": SharePointServerRow[]}` from the **stored** `setup` rows of `sharepoint_server` bindings (same `farm_id`), matched to today's devices; **no remote call**; `404`; `422 not_sharepoint_binding` |
+| `POST /api/infra/sharepoint/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("windows_server" \| "sharepoint_server")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422 unknown_server` (not in the current preview); audit `infra_sharepoint.members` (counts) |
+| `DELETE /api/infra/sharepoint/{binding_id}/members/{device_id}` | admin | — | `204`; removes the `member_of` row only (never the device); audit `infra_sharepoint.member_remove` |
+
+Web applications and SQL instances are **binding params** (`web_apps`, `sql_instances`): changed through the F0 params
+change (`PATCH /api/bindings/{id}` with `params`, removed items → the S3-12 `removed_items` choice). No dedicated
+endpoint.
+
+### [infra-S7] Errors, audit, WebSocket, settings
+
+Errors: `409 feature_disabled`, `409 sharepoint_farm_bound`, `422 seed_not_sharepoint_server`,
+`422 not_sharepoint_binding`, `422 unknown_server`, `422 secret_required` (seed read, NL-1), the loader's `422`s for
+`vhost` / `header` / `binding_list` (data-model § [infra-S7] Schema-2 additions). Audit: `infra_sharepoint.members`,
+`.member_remove`; actor `system`: `infra_sharepoint.member_auto` (owner item 35 true). Audit values carry ids, counts
+and server names only (NL-3). Events: `infra_sync` for member notices (new server of the farm / no longer in the farm);
+vendor events prefix `SharePoint`. WebSocket: `config.changed` `{"entity": "infra_sharepoint_farm", "id": <binding id>,
+"action"}`. Settings: architecture § IT.12.12, top-level `Settings` keys; QA's OFF golden gains them.
