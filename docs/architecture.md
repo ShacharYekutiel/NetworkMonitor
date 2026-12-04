@@ -7885,9 +7885,10 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
   cannot be read is ignored and counted in its own note ("1 warning / critical / min / max field not understood and
   ignored"), the value itself is kept.
 - **JSON:** `{"status": "up|warning|down|unknown", "message": "…", "channels": [{"key", "value", "unit"?, "warn"?,
-  "crit"?}]}`; extra keys ignored; a wrong type → unparseable. `warn` / `crit` as a **string** = a Nagios range
-  (rules below); as a **number** N = "above N" (`*_max = N` only, no lower bound; any finite value, negative included)
-  — JSON is NetworkMonitor's own format, so a number means what a user expects, not Nagios' "outside 0..N" (S8-01 Q4).
+  "crit"?}]}`; extra keys ignored; a wrong type → unparseable. `warn` / `crit` as a **string** = a Nagios range;
+  as a **number** N = the Nagios range `N` (outside 0..N) — **full Nagios semantics for both formats** (network lead,
+  2026-12-04, S8-01 Q2 / Q4). A negative number is therefore an invalid range (start 0 > end N): not applied, counted
+  in the visible note "1 warning / critical / min / max field not understood and ignored"; the value is kept.
 - **Unparseable** → the failure status (below), message "unparseable output: <first 200 characters, masked>".
 - **Failure status** (owner item 48): timeout, killed by a limit, exit code > 3 or < 0, a signal, unparseable output,
   empty output → `custom_scripts_failure_status` (`unknown`), per-sensor `on_failure: default | unknown | down`.
@@ -7908,7 +7909,7 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
   - first seen = created, unit from the UOM; at most `custom_scripts_max_channels` per sensor — more → not stored, status note
   "N values not stored: channel limit (custom_scripts_max_channels)". A channel not reported in a run gets no value
   (gap), never deleted automatically; the sensor page offers "remove channel".
-- **Thresholds (S8-01 Q2 — Nagios semantics wherever the data model can express them):** `warn` → `warning_min` /
+- **Thresholds (S8-01 Q2 — full Nagios range semantics, decided by the network lead 2026-12-04; nothing approximated):** `warn` → `warning_min` /
   `warning_max`, `crit` → `down_min` / `down_max` (the `sensor_channels` columns: status when `value < min` or
   `value > max`, i.e. "outside min..max", which is Nagios' default alert sense):
 
@@ -7919,7 +7920,12 @@ runner state `not_installed` or `not_reachable` (IT.13.9). The uninstallers remo
   | `~:N` | > N | `max = N` |
   | `N:M` (N ≤ M, any N) | < N or > M | `min = N`, `max = M` |
   | `~:` | never | nothing |
-  | `@…` (alert **inside** a range) | inside | **not mapped** (the data model has no "inside" rule): shown as text on the channel, counted in a note "1 range alerting inside a band not applied" |
+  | `@N:M`, `@N`, `@N:`, `@~:N` (inverted: alert **inside**) | inside the band | **not applied**: the data model's rule is "outside min..max" only and an inside band cannot be expressed; never approximated. The channel gets no default for that limit, the range text is shown on it, and the run carries the visible note "1 range alerting inside a band not applied" (code `inverted_range`). Script output is not user input, so this is a note, not a `422` |
+  | anything unreadable (`5:3`, `abc`, `~`, `@`) | — | not applied; note `invalid_limit` (as today) |
+
+  **Tests (S8-01):** one table-driven case per form — `10`, `0:10`, `10:`, `~:10`, `5:10`, `-5:10`, `~:`, `@5:10`,
+  `@10`, `@10:`, `@~:10`, `5:3`, `abc`, JSON number `10`, JSON number `-1`, JSON string `"5:10"` — asserting the four
+  columns (or null) and the notes; and a status test that a value of `-1` with `warn = "10"` is `warning`.
 
   These are **defaults** (source `script`): the runtime writes them into the columns only while the columns still
   equal the script defaults it last wrote (`state.custom_script.script_thresholds[key]`, the four values) or are all
