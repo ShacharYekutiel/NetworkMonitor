@@ -142,6 +142,22 @@ afterEach(() => {
 });
 
 describe('[prefs] useAccountPref', () => {
+  it('a change pending when the provider unmounts is still sent, and nothing touches React after', async () => {
+    const view = await mount();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      fireEvent.click(screen.getByText('stale'));
+      view.unmount(); // before the debounce: the change must not be dropped
+      await waitFor(() => expect(patches()).toHaveLength(1));
+      expect(patches()[0].body).toEqual({ preferences: { 'topology.stale': false } });
+      await new Promise((r) => setTimeout(r, 400)); // the request settles after the unmount
+      expect(patches()).toHaveLength(1);
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('shows the defaults of an empty account and sends nothing', async () => {
     await mount();
     expect(text('stale')).toBe('true');
