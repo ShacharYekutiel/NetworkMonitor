@@ -10,6 +10,16 @@ import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { isWordUnit, unitText } from '../unitText';
 import { Checkbox, Field, Input, Select } from '../../ui';
+import {
+  hasListErrors,
+  isObjectList,
+  itemsBody,
+  listCap,
+  rowsFromValue,
+  rowsOf,
+  rowsText,
+} from './objectList';
+import { ObjectListParam } from './ObjectListParam';
 
 /** The form's text state per key (booleans as "true" / "false"). */
 export type ParamValues = Record<string, string>;
@@ -18,7 +28,23 @@ const text = (v: unknown): string =>
   v === null || v === undefined ? '' : Array.isArray(v) ? v.join('\n') : String(v);
 
 export function initialParamValues(params: TemplateParam[]): ParamValues {
-  return Object.fromEntries(params.map((p) => [p.key, text(p.default)]));
+  return Object.fromEntries(
+    params.map((p) => [
+      p.key,
+      // [infra-S3] a list of objects is kept as the JSON text of its rows
+      isObjectList(p) ? rowsText(rowsFromValue(p.fields ?? [], p.default)) : text(p.default),
+    ]),
+  );
+}
+
+/** [infra-S3] The form values of stored params (an existing binding's), defaults for the rest. */
+export function paramValuesOf(params: TemplateParam[], stored: Record<string, unknown>): ParamValues {
+  return Object.fromEntries(
+    params.map((p) => {
+      const v = p.key in stored ? stored[p.key] : p.default;
+      return [p.key, isObjectList(p) ? rowsText(rowsFromValue(p.fields ?? [], v)) : text(v)];
+    }),
+  );
 }
 
 /** Typed values for the request; an empty optional field is left out (the template default applies). */
@@ -26,7 +52,8 @@ export function paramsBody(params: TemplateParam[], v: ParamValues): Record<stri
   const out: Record<string, unknown> = {};
   for (const p of params) {
     const raw = (v[p.key] ?? '').trim();
-    if (p.type === 'boolean') out[p.key] = raw === 'true';
+    if (isObjectList(p)) out[p.key] = itemsBody(p, v[p.key]);
+    else if (p.type === 'boolean') out[p.key] = raw === 'true';
     else if (raw === '') continue;
     else if (p.type === 'integer' || p.type === 'number') out[p.key] = Number(raw);
     else if (p.type === 'string_list') out[p.key] = raw.split('\n').map((x) => x.trim()).filter(Boolean);
@@ -98,11 +125,21 @@ function TagsInput({
 }
 
 /** Client-side checks (the server's messages win when it answers). */
-export function paramErrors(params: TemplateParam[], v: ParamValues): Record<string, 'required' | 'number' | 'range'> {
-  const out: Record<string, 'required' | 'number' | 'range'> = {};
+export function paramErrors(
+  params: TemplateParam[],
+  v: ParamValues,
+  listSetting?: number | null,
+): Record<string, 'required' | 'number' | 'range' | 'items'> {
+  const out: Record<string, 'required' | 'number' | 'range' | 'items'> = {};
   for (const p of params) {
     const raw = (v[p.key] ?? '').trim();
     if (p.type === 'boolean') continue;
+    // [infra-S3] a list of objects: its own per-item checks (shown by ObjectListParam)
+    if (isObjectList(p)) {
+      if (hasListErrors(p, v[p.key], listCap(p, listSetting))) out[p.key] = 'items';
+      else if (needsValue(p) && rowsOf(v[p.key]).length === 0) out[p.key] = 'required';
+      continue;
+    }
     if (raw === '') {
       if (needsValue(p)) out[p.key] = 'required';
       continue;
@@ -121,7 +158,8 @@ export function serverParamErrors(e: unknown): Record<string, string> {
   if (!isApiError(e) || !e.details) return {};
   const out: Record<string, string> = {};
   for (const d of e.details as { loc?: unknown[]; msg?: string }[]) {
-    if (Array.isArray(d.loc) && d.loc[0] === 'body' && d.loc[1] === 'params' && typeof d.loc[2] === 'string')
+    // [infra-S3] item errors (`[…, key, index, field]`) and the list cap are shown by the list itself
+    if (Array.isArray(d.loc) && d.loc[0] === 'body' && d.loc[1] === 'params' && typeof d.loc[2] === 'string' && d.loc.length === 3 && !('cap' in d))
       out[d.loc[2]] = d.msg ?? e.message;
   }
   return out;
@@ -132,11 +170,14 @@ export function ParamsForm({
   values,
   onChange,
   serverErrors,
+  error,
 }: {
   params: TemplateParam[];
   values: ParamValues;
   onChange: (v: ParamValues) => void;
   serverErrors: Record<string, string>;
+  /** [infra-S3] the last request's error: item errors and the cap of a list */
+  error?: unknown;
 }) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
@@ -159,6 +200,19 @@ export function ParamsForm({
           (local[p.key] ? ti(`f0.bind.paramErr.${local[p.key]}`, { min: p.min ?? '…', max: p.max ?? '…' }) : undefined);
         const hint = [help, range].filter(Boolean).join(' · ') || undefined;
         const id = `param-${p.key}`;
+        if (isObjectList(p))
+          return (
+            <div key={p.key} data-param={p.key}>
+              <ObjectListParam
+                param={p}
+                label={label}
+                help={help}
+                value={values[p.key] ?? '[]'}
+                onChange={(x) => set(p.key, x)}
+                error={error}
+              />
+            </div>
+          );
         if (p.type === 'boolean')
           return (
             <div key={p.key} data-param={p.key}>

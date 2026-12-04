@@ -612,6 +612,7 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     infra_eventlog_lookback_s: 900,
     infra_ad_import_page_size: 500,
     infra_ad_import_max: 5000,
+    infra_param_list_max_items: 64,
     infra_collect_threads_winrm: null,
     settings_automatic: {
       infra_collect_concurrency: { value: 64, active: true },
@@ -648,7 +649,7 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     for (const l of S3_LIMITS) expect(limitRow(l.key)).toBeNull();
   });
 
-  it('servers ON: the three protections, the seven limits, the reused keys; an older server without them shows none', () => {
+  it('servers ON: the three protections, the eight limits, the reused keys; an older server without them shows none', () => {
     setupSettings();
     const { unmount } = showSettings({ feature_infra_servers_enabled: true, ...S3_KEYS });
     for (const p of S3_PROTECTIONS) expect(protRow(p.key)).not.toBeNull();

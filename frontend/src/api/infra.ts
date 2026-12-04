@@ -349,9 +349,23 @@ export type TemplateImportPreview = {
 export const TEMPLATE_IMPORT_MAX_CHARS = 256 * 1024;
 
 /** data-model § Service template file format `params[]` (as the normalised template carries it). */
+/** [infra-S3] One field of an `object_list` item (architecture § IT.8.5a; no nesting). */
+export type ObjectListField = {
+  key: string;
+  type: 'string' | 'integer' | 'number' | 'boolean' | 'enum' | 'string_list';
+  label: L10n | string;
+  help?: L10n | string | null;
+  required?: boolean;
+  default?: unknown;
+  min?: number | null;
+  max?: number | null;
+  max_len?: number | null;
+  max_items?: number | null;
+  values?: (string | { value: string; label: L10n | string })[] | null;
+};
 export type TemplateParam = {
   key: string;
-  type: 'string' | 'string_list' | 'integer' | 'number' | 'boolean' | 'enum';
+  type: 'string' | 'string_list' | 'integer' | 'number' | 'boolean' | 'enum' | 'object_list';
   label: L10n | string;
   help?: L10n | string | null;
   required?: boolean;
@@ -363,6 +377,9 @@ export type TemplateParam = {
   max_items?: number | null;
   /** enum: a plain string is its own label */
   values?: (string | { value: string; label: L10n | string })[] | null;
+  /** [infra-S3] `object_list`: the field holding each item's stable id, and the item fields */
+  item_key?: string;
+  fields?: ObjectListField[];
 };
 /**
  * The parts of a normalised schema-2 template the bind dialog reads to name things in plain words
@@ -544,11 +561,18 @@ export const infraApi = {
       storage?: StorageBindBody;
       /** [infra-S3] `windows_server` / `windows_app_generic` (omitted / {} = no acceptance) */
       winrm?: WinrmBindBody;
+      /** [infra-S3] IT.8.5a companion bindings created in the same request (≤ 4) */
+      companions?: { template_id: string; params: Record<string, unknown> }[];
     },
   ) => api.post<Binding>(`/devices/${deviceId}/bindings`, { ...body, dry_run: false }),
   patchBinding: (
     id: number,
-    body: { state?: 'active' | 'paused'; params?: Record<string, unknown> },
+    body: {
+      state?: 'active' | 'paused';
+      params?: Record<string, unknown>;
+      /** [infra-S3] IT.8.5a: what happens to the sensors of removed list items */
+      removed_items?: 'keep' | 'pause' | 'delete';
+    },
   ) => api.patch<Binding>(`/bindings/${id}`, body),
   upgradePreview: (id: number) => api.get<UpgradePreview>(`/bindings/${id}/upgrade`),
   upgrade: (

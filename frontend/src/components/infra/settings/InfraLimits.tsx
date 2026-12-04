@@ -110,6 +110,8 @@ export const S3_LIMITS: Limit[] = [
   { key: 'infra_eventlog_lookback_s', def: 900, min: 60, max: 86_400, unit: 's', since: 'S3' },
   { key: 'infra_ad_import_page_size', def: 500, min: 50, max: 5000, since: 'S3' },
   { key: 'infra_ad_import_max', def: 5000, min: 100, max: 1_000_000, since: 'S3' },
+  // IT.8.5a (4c9e51a): items of a list-of-objects template parameter
+  { key: 'infra_param_list_max_items', def: 64, min: 1, max: 10_000, since: 'S3' },
 ];
 /**
  * Keys of earlier slices the Windows line uses as well (architecture § IT.8.11 "Reused"): the

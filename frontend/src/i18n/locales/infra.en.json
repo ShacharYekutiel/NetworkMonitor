@@ -92,7 +92,8 @@
       "problemsCount_one": "1 problem",
       "problemsCount_other": "{{count}} problems",
       "noProblems": "No problems",
-      "noProblemsHint": "Everything in this list is fine."
+      "noProblemsHint": "Everything in this list is fine.",
+      "notBound": "Not set up on this server"
     },
     "bpick": {
       "search": "Search by device, address or instance",
@@ -1007,7 +1008,8 @@
       "infra_winrm_privilege_check_interval_s": "Windows rights check interval",
       "infra_eventlog_lookback_s": "Event log look-back",
       "infra_ad_import_page_size": "AD import page size",
-      "infra_ad_import_max": "AD import preview limit"
+      "infra_ad_import_max": "AD import preview limit",
+      "infra_param_list_max_items": "Items per list parameter"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1061,7 +1063,8 @@
       "infra_winrm_privilege_check_interval_s": "How often the Windows account's rights are checked again on each server.",
       "infra_eventlog_lookback_s": "How far back an event-log query reads at its first collection, or after the log was cleared.",
       "infra_ad_import_page_size": "Computer objects asked per LDAP page; Active Directory answers at most 1000 per page by default.",
-      "infra_ad_import_max": "Computer objects shown in one import preview; a larger result asks to narrow the OU or the filter, never cut silently."
+      "infra_ad_import_max": "Computer objects shown in one import preview; a larger result asks to narrow the OU or the filter, never cut silently.",
+      "infra_param_list_max_items": "Each item of a list parameter becomes one query and one sensor collected from the monitored server."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -1950,6 +1953,47 @@
         "password_extension_missing": "the installed Kerberos library cannot sign in with a password; use a keytab file instead, or install MIT krb5 with its password extension.",
         "unknown": "Kerberos is not available here."
       }
+    },
+    "olist": {
+      "empty": "No items yet.",
+      "add": "Add an item",
+      "item": "Item {{n}}",
+      "up": "Move item {{n}} up",
+      "down": "Move item {{n}} down",
+      "remove": "Remove item {{n}}",
+      "idHint": "Each item has a short id (lower-case letters, digits, _), proposed from its name; its history follows the id.",
+      "idChange": "Changing an item's id counts as removing it and adding a new one.",
+      "cap": "At most {{cap}} items.",
+      "capTemplate": "This is the template's own limit.",
+      "capRaise": "Each item is one more query and sensor collected from the server. To allow more, raise the setting",
+      "err": {
+        "required": "Required.",
+        "number": "Enter a number.",
+        "range": "From {{min}} to {{max}}.",
+        "id": "Lower-case letters, digits and _ only, starting with a letter (up to 24).",
+        "duplicate": "Another item has this id.",
+        "too_long": "At most {{len}} characters."
+      },
+      "editOpen": "Change parameters…",
+      "editTitle": "Parameters of {{name}}",
+      "save": "Save",
+      "saved": "Parameters saved.",
+      "removedTitle": "Items removed from a list",
+      "removedBody": "These items are gone from the list. What should happen to their sensors and history?",
+      "removed": {
+        "pause": "Pause their sensors (recommended)",
+        "keep": "Keep their sensors running",
+        "delete": "Delete their sensors and history"
+      },
+      "removedHint": {
+        "pause": "Nothing is lost; the sensors stop collecting and can be deleted later.",
+        "keep": "The sensors stay as they are, detached from the list.",
+        "delete": "Cannot be undone."
+      }
+    },
+    "companion": {
+      "offer": "Also check web addresses on this server",
+      "hint": "Adds a second binding beside this one (web addresses on the same host, each with status, response time and an optional keyword); each binding has its own preview and audit entry."
     }
   }
 }

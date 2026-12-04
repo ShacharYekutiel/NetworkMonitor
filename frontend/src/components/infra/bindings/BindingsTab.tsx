@@ -28,7 +28,19 @@ import { VersionBadge } from './VersionBadge';
 import { SupportText } from './SupportText';
 import { initialVsphereChoice, VsphereBindBlock, vsphereBindBody, vsphereBindInvalid, type VsphereBindChoice } from './VsphereBindBlock';
 import { initialStorageChoice, StorageBindBlock, storageBindBody, type StorageBindChoice } from './StorageBindBlock';
+import { ParamsEditDialog } from './ParamsEditDialog';
 import { initialWinrmChoice, servicesOf, WINRM_SERVICES_PARAM, WinrmBindBlock, winrmBindBody, type WinrmBindChoice } from './WinrmBindBlock';
+
+/** [infra-S3] IT.8.5a: the companion template a template's bind dialog offers beside it. */
+export const COMPANION_OFFERS: Record<string, string> = { windows_app_generic: 'http_paths' };
+
+/** The messages of a `422` at `["body","companions",i,…]`. */
+export function companionErrors(e: unknown): string[] {
+  if (!isApiError(e) || !e.details) return [];
+  return (e.details as { loc?: unknown[]; msg?: string }[])
+    .filter((d) => Array.isArray(d.loc) && d.loc[0] === 'body' && d.loc[1] === 'companions')
+    .map((d) => d.msg ?? e.message);
+}
 
 function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => void }) {
   const ti = useInfraT();
@@ -59,6 +71,19 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
   // [infra-S3] the WinRM block's choice (reset with every preview)
   const [win, setWin] = useState<WinrmBindChoice>(initialWinrmChoice());
   const [privChanged, setPrivChanged] = useState(false);
+  // [infra-S3] IT.8.5a: the companion offer ("also check web addresses on this server")
+  const companionId = COMPANION_OFFERS[template];
+  const companionListed = !!companionId && (templates.data?.items ?? []).some((t) => t.id === companionId);
+  const [withCompanion, setWithCompanion] = useState(false);
+  const companion = useQuery({
+    queryKey: ['infra', 'template', companionId ?? ''],
+    queryFn: () => infraApi.template(companionId!),
+    enabled: companionListed && withCompanion,
+  });
+  const cParams = companion.data?.params ?? [];
+  const [cEdited, setCEdited] = useState<ParamValues | null>(null);
+  const cValues = cEdited ?? initialParamValues(cParams);
+  const companionOn = companionListed && withCompanion && !!companion.data;
   // The request bodies are built by the click handlers from what is on screen and passed to
   // `mutate`: `useMutation` takes a new `mutationFn` only in a passive effect, so a `mutationFn`
   // reading state could send the previous render's (e.g. Apply right after the preview arrived).
@@ -81,6 +106,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     ...(p.vsphere ? { vsphere: vsphereBindBody(p.vsphere, vs) } : {}),
     ...(p.storage ? { storage: storageBindBody(p.storage, sto) } : {}),
     ...(p.winrm ? { winrm: winrmBindBody(p.winrm, win) } : {}),
+    ...(companionOn ? { companions: [{ template_id: companionId!, params: paramsBody(cParams, cValues) }] } : {}),
   });
   const apply = useMutation({
     mutationFn: (b: BindBody) => infraApi.createBinding(deviceId, b),
@@ -99,7 +125,9 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
     },
   });
   const serverErrors = { ...serverParamErrors(dry.error), ...serverParamErrors(apply.error) };
-  const invalid = Object.keys(paramErrors(params, values)).length > 0;
+  const invalid =
+    Object.keys(paramErrors(params, values)).length > 0 ||
+    (companionOn && Object.keys(paramErrors(cParams, cValues)).length > 0);
   const kc = preview?.infra_kind_change;
   const kindName = (k: string | null) => (k ? ti(`f0.kind.${k}`) : ti('f0.kindNone'));
   const errorOf = (e: unknown) =>
@@ -132,7 +160,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             <Button
               variant="primary"
               busy={apply.isPending || dry.isPending}
-              disabled={vsphereBindInvalid(preview.vsphere, vs)}
+              disabled={vsphereBindInvalid(preview.vsphere, vs) || invalid}
               onClick={() => apply.mutate(applyBody(preview))}
               data-testid="bind-apply"
             >
@@ -150,6 +178,8 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
             onChange={(e) => {
               setTemplate(e.target.value);
               setEdited(null);
+              setWithCompanion(false);
+              setCEdited(null);
               setPreview(null);
               setPrivChanged(false);
               dry.reset();
@@ -169,6 +199,7 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
           params={params}
           values={values}
           serverErrors={serverErrors}
+          error={apply.error ?? dry.error}
           onChange={(v) => {
             setValues(v);
             setPreview(null);
@@ -208,6 +239,33 @@ function BindDialog({ deviceId, onClose }: { deviceId: number; onClose: () => vo
                 }
               : {})}
           />
+        )}
+        {companionListed && (
+          <section className="grid gap-2 rounded-xl border border-line p-4" data-testid="bind-companion">
+            <Checkbox
+              label={ti('s3.companion.offer')}
+              checked={withCompanion}
+              onChange={(v) => {
+                setWithCompanion(v);
+                setCEdited(null);
+              }}
+            />
+            <p className="m-0 text-xs text-ink-muted">{ti('s3.companion.hint')}</p>
+            {withCompanion && companion.isLoading && <Loading />}
+            <ErrorBox error={companion.error} />
+            {withCompanion && companion.data && (
+              <ParamsForm params={cParams} values={cValues} serverErrors={{}} onChange={setCEdited} />
+            )}
+            {companionErrors(apply.error).length > 0 && (
+              <ul className="m-0 grid list-none gap-0.5 p-0 text-xs text-status-down" data-testid="bind-companion-errors">
+                {companionErrors(apply.error).map((m, i) => (
+                  <li key={i}>
+                    <bdi dir="auto">{m}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         )}
         {kc && (
           <div role="radiogroup" aria-describedby="kind-help" className="grid gap-1.5 text-[14.5px]" data-testid="bind-kind">
@@ -443,6 +501,8 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
   const [binding, setBinding] = useState(false);
   const [upgrading, setUpgrading] = useState<Binding | null>(null);
   const [unbinding, setUnbinding] = useState<Binding | null>(null);
+  // [infra-S3] IT.8.5a: change the parameters (lists of objects; removed items → the choice)
+  const [editing, setEditing] = useState<Binding | null>(null);
   const state = useMutation({
     mutationFn: (x: Binding) => infraApi.patchBinding(x.id, { state: x.state === 'active' ? 'paused' : 'active' }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: qkInfra.bindings(deviceId) }),
@@ -497,6 +557,9 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
                       {ti('f0.upg.open')}
                     </Button>
                   )}
+                  <Button size="sm" onClick={() => setEditing(x)} data-testid="params-edit-open">
+                    {ti('s3.olist.editOpen')}
+                  </Button>
                   <Button size="sm" onClick={() => state.mutate(x)}>
                     {x.state === 'active' ? ti('f0.bind.pause') : ti('f0.bind.resume')}
                   </Button>
@@ -512,6 +575,7 @@ export function BindingsTab({ deviceId }: { deviceId: number }) {
       {binding && <BindDialog deviceId={deviceId} onClose={() => setBinding(false)} />}
       {upgrading && <UpgradeDialog b={upgrading} onClose={() => setUpgrading(null)} />}
       {unbinding && <UnbindDialog b={unbinding} onClose={() => setUnbinding(null)} />}
+      {editing && <ParamsEditDialog b={editing} onClose={() => setEditing(null)} />}
     </div>
   );
 }

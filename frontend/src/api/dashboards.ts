@@ -172,8 +172,9 @@ export type DashboardPreviewRequest = {
   widgets?: string[];
   pages?: Record<string, TablePageRequest>;
 };
+/** [infra-S3] IT.8.5a `not_bound`: the widget's (companion) template is not bound on the scope's device */
 export type WidgetState =
-  'ok' | 'not_found' | 'misconfigured' | 'unavailable' | 'pending' | 'error';
+  'ok' | 'not_found' | 'misconfigured' | 'unavailable' | 'pending' | 'error' | 'not_bound';
 export type WidgetReason =
   | 'variable_unset'
   | 'channel_not_found'
