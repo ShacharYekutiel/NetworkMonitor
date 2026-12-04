@@ -35,6 +35,7 @@ import asyncio
 import copy
 import ipaddress
 import socket
+import ssl
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -182,6 +183,18 @@ CHECK = "check"  # outbound proxy: check (names, literals, what the name resolve
 NAMES = "names"  # a transport that opens no connection itself (mock / in-process app)
 
 
+def _is_tls_failure(exc: BaseException) -> bool:
+    """A connect error whose cause is the TLS handshake (certificate, name, protocol)."""
+    seen: BaseException | None = exc
+    for _ in range(5):
+        if seen is None:
+            return False
+        if isinstance(seen, ssl.SSLError):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
 class GuardedTransport(httpx.AsyncBaseTransport):
     """Wraps a transport: check the target of every request (so also every redirect hop).
 
@@ -249,7 +262,10 @@ class GuardedTransport(httpx.AsyncBaseTransport):
             try:
                 return await self._tls_inner(pinned).handle_async_request(pinned)
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                last = exc
+                # the next checked address is tried (each one verified in full); a TLS
+                # failure is the more telling error, so a later refusal never hides it
+                if not (last is not None and _is_tls_failure(last)) or _is_tls_failure(exc):
+                    last = exc
         assert last is not None
         raise last
 
