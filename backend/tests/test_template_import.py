@@ -392,7 +392,8 @@ def test_safety_summary_per_kind_class() -> None:
         {"kind": "sql_query", "statement": "SELECT 1"},
         {"kind": "sql_query", "statement": "SELECT 2"},
         {"kind": "ssh_command", "ref": "linux.df"},
-        {"kind": "mgmt_cmdlet", "ref": "exchange.copy_status"},
+        # [infra-S6] IT.11.11: a mgmt_cmdlet query always carries requires_opt_in
+        {"kind": "mgmt_cmdlet", "ref": "exchange.copy_status", "requires_opt_in": "mgmt_cmdlets"},
         {"kind": "http_get", "path": "/x", "extract": [{"field": "a", "regex": "a"}]},
     )
     t = schema2.validate(data, "t_mixed", schema2.LoadContext(source="shipped"))
