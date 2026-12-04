@@ -12,7 +12,7 @@
 # version (the LDAP sim and PSRP stub fixtures, then the owner's stop).
 schema: 2
 id: exchange_org
-version: 1
+version: 2
 vendor: microsoft
 verified: false
 verified_note: "Checked against the LDAP simulator and the PSRP stub's synthetic organisation only; not yet a real Exchange organisation"
@@ -24,6 +24,23 @@ priority: 0
 match: []
 requires: {source: ldap, feature: infra_applications}
 applies_to: {infra_kind: [service]}
+# [infra-S6] v2: the support of the versions the organisation's servers report (the card's
+# `versions[]`), as exchange_server's (no version probe here: the organisation has no version)
+coverage_date: "2026-12-04"
+coverage_note:
+  en: "Microsoft Lifecycle and Exchange Server build numbers pages, read 2026-12-04: only Subscription Edition is in support; 2019 and 2016 ended 2025-10-14 (paid extended updates are not counted)"
+  he: "דפי מחזור החיים ומספרי הגרסאות של Exchange Server של Microsoft, נקראו 2026-12-04: רק Subscription Edition בתמיכה; התמיכה ב-2019 וב-2016 הסתיימה ב-2025-10-14 (עדכונים מורחבים בתשלום אינם נספרים)"
+supported_versions:
+  - range: ">=15.2.2562"  # SE (RTM 15.2.2562.17, every SE update is 15.2.2562.x; verified)
+    phases:
+      - {phase: mainstream, ends: null}
+  - range: ">=15.2,<15.2.2562"  # 2019
+    phases:
+      - {phase: extended, ends: "2025-10-14"}
+  - range: ">=15.1,<15.2"  # 2016
+    phases:
+      - {phase: extended, ends: "2025-10-14"}
+best_effort_below: "15.1"
 priority_class: availability
 queries:
   - id: org

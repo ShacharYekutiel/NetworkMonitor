@@ -408,9 +408,8 @@ test.describe('cmdlets on and collected', () => {
 // ------------------------------------------------------------------------------------------------ known defects
 // DEFECT_VERSIONS (reported, S6-Q2): exchange_org.yaml has no `supported_versions`, so every version of the
 // organisation reads `unknown` with no support (bind dialog and card); the contract (plan S6-04, architecture IT.11.14)
-// says SE supported, 2019 / 2016 best effort. Expected to fail until fixed (then remove `test.fail`).
-test('known defect: the organisation\'s versions carry their support (SE supported, 2019 / 2016 best effort)', async () => {
-  test.fail(true, 'DEFECT_VERSIONS: exchange_org has no supported_versions');
+// says SE supported, 2019 / 2016 best effort. Fixed by B13 (exchange_org v2).
+test('the organisation\'s versions carry their support (SE supported, 2019 / 2016 best effort; DEFECT_VERSIONS fixed)', async () => {
   const o = await org();
   expect(Object.fromEntries(o.versions.map((v: any) => [v.version, v.version_status]))).toEqual({
     '15.2.2562.17': 'supported',

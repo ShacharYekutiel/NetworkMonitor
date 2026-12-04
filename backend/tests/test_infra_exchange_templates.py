@@ -213,9 +213,45 @@ def test_option_b_queries() -> None:
         ("15.0.1497.2", date(2026, 12, 4), "best_effort"),  # 2013: below the floor
     ],
 )
-def test_version_status(build: str, today: date, want: str) -> None:
-    t = _tpl("exchange_server")
+@pytest.mark.parametrize("tid", ["exchange_server", "exchange_org"])  # [infra-S6] org v2
+def test_version_status(build: str, today: date, want: str, tid: str) -> None:
+    t = _tpl(tid)
     assert ver.version_status(t, schema2.parse_version(build), today, t["support_phases"]) == want
+
+
+def test_org_v2_adds_only_the_supported_versions() -> None:
+    """[infra-S6] QA8 DEFECT_VERSIONS: `exchange_org` v1 had no `supported_versions`, so every
+    version of the card's `versions[]` read "unknown", support null. v2 adds exchange_server's
+    (SE supported; 2019 / 2016 best effort since 2025-10-14; floor 15.1) and nothing else; the
+    card reads them for the servers' versions."""
+    from types import SimpleNamespace
+
+    from netmon.infra.exchange import org as xorg
+
+    prev = (
+        Path(__file__).resolve().parent / "fixtures/templates_infra/previous/exchange_org-v1.yaml"
+    )
+    v1 = load(yaml.safe_load(prev.read_text(encoding="utf-8")), "shipped")  # never git show
+    v2 = _tpl("exchange_org")
+    server = _tpl("exchange_server")
+    assert (v1["version"], v2["version"]) == (1, 2)
+    keys = ("supported_versions", "best_effort_below", "coverage_date", "coverage_note")
+    assert all(v2[k] == server[k] for k in keys)
+    assert v2["support_phases"] == server["support_phases"]
+    strip = {"version", "support_phases", *keys}
+    assert {k: v for k, v in v1.items() if k not in strip} == {
+        k: v for k, v in v2.items() if k not in strip
+    }
+    snap = {"template": v2, "support_phases": v2["support_phases"]}
+    seen = [{"version": "15.2.2562.17", "servers": 2}, {"version": "15.2.1748.10", "servers": 1},
+            {"version": "15.1.2507.6", "servers": 1}, {"version": None, "servers": 1}]  # fmt: skip
+    support = SimpleNamespace(today=date(2026, 12, 4), notice_days=90)
+    out = xorg.versions_out(snap, seen, support)
+    assert [(v["version"], v["version_status"]) for v in out] == [
+        ("15.2.2562.17", "supported"), ("15.2.1748.10", "best_effort"),
+        ("15.1.2507.6", "best_effort"), (None, "unknown"),
+    ]  # fmt: skip
+    assert out[0]["support"] is not None and out[1]["support"] is not None
 
 
 @pytest.mark.parametrize(
