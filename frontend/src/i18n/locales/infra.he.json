@@ -947,7 +947,10 @@
       "infra_unknown_on_collection_failure": "„לא ידוע” כשהאיסוף נכשל",
       "infra_maintenance_follows_host": "מעקב אחרי מצב תחזוקה של שרת מארח",
       "infra_vsphere_block_excess_privileges": "חסימת חשבונות vCenter עם הרשאות יתר",
-      "infra_storage_block_excess_privileges": "חסימת חשבונות אחסון שיכולים לשנות את המערכת"
+      "infra_storage_block_excess_privileges": "חסימת חשבונות אחסון שיכולים לשנות את המערכת",
+      "infra_winrm_https_only": "WinRM ב-HTTPS בלבד",
+      "infra_ntlm_allowed": "אפשר NTLM",
+      "infra_winrm_block_excess_privileges": "חסום חשבונות Windows שיכולים לשנות את השרת"
     },
     "desc": {
       "infra_user_sql_allowed": "מאפשר לתבניות שמנהל כתב או ייבא לשלוח שאילתות SQL משלהן למסדי הנתונים המנוטרים. המערכת בודקת שהשאילתה נראית כקריאה בלבד, אבל הבדיקה אינה ערובה: ההגנה האמיתית היא ההרשאות של משתמש מסד הנתונים — יש להשתמש במשתמש עם הרשאות קריאה בלבד.",
@@ -956,7 +959,10 @@
       "infra_unknown_on_collection_failure": "כשהאיסוף מהתקן נכשל וקיבוץ ההתראות לא פעיל עבורו, החיישנים שלו מוצגים כ„לא ידוע” (אין נתונים) במקום „מושבת”, כך שרק חיישן מצב האיסוף מתריע. כשקיבוץ ההתראות פעיל הם מוצגים כ„מושבת” ונשלחים כהודעה מקובצת אחת.",
       "infra_maintenance_follows_host": "שרת ESXi במצב תחזוקה פותח חלון תחזוקה לשרת ולמכונות הווירטואליות שלו, כך שהם לא מתריעים.",
       "infra_vsphere_block_excess_privileges": "חשבון עם יותר מהרשאות קריאה לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד.",
-      "infra_storage_block_excess_privileges": "חשבון אחסון שיכול לשנות את המערכת (למשל admin ב-ONTAP) לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד. תפקיד החשבון עדיין נבדק ומסומן."
+      "infra_storage_block_excess_privileges": "חשבון אחסון שיכול לשנות את המערכת (למשל admin ב-ONTAP) לא אוסף דבר עד שמנהל מערכת מאשר את הסיכון. כבוי: אזהרה בלבד. תפקיד החשבון עדיין נבדק ומסומן.",
+      "infra_winrm_https_only": "שרתי Windows נקראים רק ב-HTTPS (פורט 5986). כבוי: HTTP (פורט 5985) מותר עם הצפנת ההודעות של Kerberos או NTLM; כניסת Basic ותעודה לעולם לא עוברות ב-HTTP.",
+      "infra_ntlm_allowed": "NTLM חלש יותר מ-Kerberos. מופעל: פרטי גישה של WinRM רשאים להשתמש ב-NTLM.",
+      "infra_winrm_block_excess_privileges": "חשבון Windows שיכול לשנות את השרת (למשל חבר בקבוצת Administrators) אינו אוסף דבר בשרת עד שמנהל מקבל את הסיכון. כבוי: אזהרה בלבד. ההרשאות של החשבון עדיין נבדקות ומסומנות."
     }
   },
   "limits": {
@@ -1022,7 +1028,14 @@
       "infra_rest_page_size": "רשומות לעמוד REST",
       "infra_rest_server_timeout_s": "זמן שמערך האחסון רשאי לקחת לעמוד",
       "infra_rest_cursor_lookback_s": "טווח קריאה לאחור של אירועים בקריאה ראשונה",
-      "infra_vendor_events_max_per_poll": "אירועי יצרן לכל איסוף"
+      "infra_vendor_events_max_per_poll": "אירועי יצרן לכל איסוף",
+      "infra_collect_threads_winrm": "תהליכוני כניסה של WinRM",
+      "infra_winrm_max_envelope_bytes": "תשובת WS-Man הגדולה ביותר",
+      "infra_winrm_max_elements": "פריטים בכל עמוד WS-Man",
+      "infra_winrm_privilege_check_interval_s": "מרווח בדיקת ההרשאות ב-Windows",
+      "infra_eventlog_lookback_s": "טווח קריאה לאחור ביומן האירועים",
+      "infra_ad_import_page_size": "גודל עמוד בייבוא מ-AD",
+      "infra_ad_import_max": "מגבלת התצוגה המקדימה של ייבוא מ-AD"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1069,7 +1082,14 @@
       "infra_rest_page_size": "רשומות שמבקשים בכל עמוד של רשימת REST של היצרן; עמודים קטנים שומרים כל תשובה מתחת למגבלת התשובה ואת המערך זמין.",
       "infra_rest_server_timeout_s": "כמה זמן המערך רשאי להשקיע בעמוד אחד לפני שהוא עונה במה שיש לו; זמן ארוך יותר דורש יותר מהמערך.",
       "infra_rest_cursor_lookback_s": "כמה רחוק לאחור שאילתת אירועים קוראת באיסוף הראשון שלה, או כשהמיקום שלה אבד.",
-      "infra_vendor_events_max_per_poll": "אירועי יצרן שנכתבים ליומן האירועים בכל איסוף; עודפים נספרים באירוע סיכום אחד, אף פעם לא נזרקים בשקט. 0 = ספירה בלבד."
+      "infra_vendor_events_max_per_poll": "אירועי יצרן שנכתבים ליומן האירועים בכל איסוף; עודפים נספרים באירוע סיכום אחד, אף פעם לא נזרקים בשקט. 0 = ספירה בלבד.",
+      "infra_collect_threads_winrm": "תהליכונים לקריאות הכניסה של Kerberos, שממתינות; יותר עוזרים רק כשיש שרתים רבים שהכרטיסים שלהם מתחדשים באותו זמן.",
+      "infra_winrm_max_envelope_bytes": "התשובה הגדולה ביותר שמבקשים משרת; אסור שתעלה על MaxEnvelopeSizekb של השרתים (ברירת המחדל ב-Windows היא ‎500 KB).",
+      "infra_winrm_max_elements": "פריטים שמבקשים בכל עמוד; פחות פריטים שומרים כל תשובה מתחת לגודל התשובה המרבי.",
+      "infra_winrm_privilege_check_interval_s": "באיזו תדירות ההרשאות של חשבון Windows נבדקות שוב בכל שרת.",
+      "infra_eventlog_lookback_s": "כמה רחוק לאחור שאילתת יומן אירועים קוראת באיסוף הראשון, או אחרי שהיומן נוקה.",
+      "infra_ad_import_page_size": "אובייקטי מחשב שמבקשים בכל עמוד LDAP; ‏Active Directory עונה כברירת מחדל עד 1000 בעמוד.",
+      "infra_ad_import_max": "אובייקטי מחשב שמוצגים בתצוגה מקדימה אחת של ייבוא; תוצאה גדולה יותר מבקשת לצמצם את ה-OU או את הסינון, ולעולם אינה נחתכת בשקט."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -1726,6 +1746,107 @@
         "builtin_account": "שירות NetworkMonitor פועל בחשבון מובנה (LocalSystem,‏ NetworkService או LocalService). יש להפעיל אותו בחשבון שירות של הדומיין (gMSA) ולהפעיל אותו מחדש.",
         "not_domain_account": "שירות NetworkMonitor פועל בחשבון מקומי. יש להפעיל אותו בחשבון שירות של הדומיין (gMSA) ולהפעיל אותו מחדש.",
         "unknown": "שרת NetworkMonitor זה אינו מציע אותה."
+      }
+    },
+    "ad": {
+      "entryTitle": "ייבוא מ-Active Directory",
+      "entryHint": "קריאת אובייקטי מחשב של Windows מבקר תחום ב-LDAPS או StartTLS, סקירה שלהם והוספתם כרכיבים עם תבניות. דבר אינו משתנה בספרייה.",
+      "open": "ייבוא מחשבים…",
+      "title": "ייבוא מחשבים מ-Active Directory",
+      "step": {
+        "source": "בקר תחום",
+        "scope": "OU וסינון",
+        "preview": "תצוגה מקדימה",
+        "import": "ייבוא"
+      },
+      "sourceHint": "הייבוא נכנס לספרייה עם שם המשתמש (user@REALM) והסיסמה של פרטי גישה של WinRM בחיבור מוצפן, קורא אובייקטי מחשב בלבד, ואינו שומר דבר עד הייבוא.",
+      "dcHost": "בקר תחום",
+      "dcHostHint": "שם DNS של בקר תחום.",
+      "port": "פורט",
+      "portHint": "ריק = {{port}}.",
+      "tls": "הצפנה",
+      "ldaps": "LDAPS (פורט {{port}})",
+      "starttls": "StartTLS (פורט {{port}})",
+      "noPlain": "LDAP לא מוצפן אינו בשימוש לעולם.",
+      "credential": "פרטי גישה",
+      "credProfile": "פרופיל WinRM",
+      "credDevice": "פרטי הגישה של רכיב",
+      "profile": "פרופיל WinRM",
+      "chooseProfile": "בחירת פרופיל…",
+      "credHint": "פרופילים שנכנסים עם שם משתמש וסיסמה (Kerberos,‏ NTLM או Basic).",
+      "device": "רכיב",
+      "credDeviceHint": "פרטי הגישה של WinRM שהרכיב משתמש בהם.",
+      "noProfile": "אין פרופיל WinRM עם שם משתמש וסיסמה. אפשר להוסיף אחד בהגדרות › פרופילי חיבור.",
+      "verifyTls": "בדיקת התעודה של בקר התחום",
+      "pin": "תעודה מוצמדת (SHA-256)",
+      "pinHint": "לקבל בדיוק את התעודה הזו.",
+      "passwordNeeded": "הסיסמה השמורה נשלחת רק לבקר תחום שהוא רכיב שמשתמש בפרטי גישה אלה. יש להזין את סיסמת החשבון כדי לקרוא מבקר זה.",
+      "password": "סיסמה",
+      "passwordHint": "משמשת לייבוא זה בלבד; לעולם אינה נשמרת או מוצגת.",
+      "baseDn": "חיפוש תחת (OU)",
+      "baseDnHint": "יש לבחור OU למטה או להקליד את השם המלא (DN) שלו.",
+      "ouTree": "יחידות ארגוניות",
+      "ouRead": "קריאת רשימת ה-OU",
+      "ouEmpty": "אין כאן OU.",
+      "expand": "הצגת OU משניים",
+      "collapse": "הסתרת OU משניים",
+      "filter": "סינון",
+      "serverOsOnly": "מערכות הפעלה של שרתים בלבד (מכילות “Server”)",
+      "skipDisabled": "דילוג על חשבונות מחשב מושבתים",
+      "skipStale": "דילוג על מחשבים שלא נכנסו במשך",
+      "staleDays": "ימים ללא כניסה",
+      "days": "ימים",
+      "err": {
+        "staleDays": "מספר שלם של ימים בין 1 ל-36500."
+      },
+      "nameRegex": "תבנית שם (רשות)",
+      "nameRegexHint": "ביטוי רגולרי על שם המחשב (תחביר RE2).",
+      "preview": "תצוגה מקדימה",
+      "previewHint": "עדיין לא נשמר דבר. אפשר לשנות את הפעולה של כל שורה.",
+      "found_one": "נמצא מחשב אחד",
+      "found_two": "נמצאו {{n}} מחשבים",
+      "found_other": "נמצאו {{n}} מחשבים",
+      "skippedCounts": "לא נכללו: {{disabled}} מושבתים, {{stale}} לא פעילים, {{notServer}} שאינם שרתים",
+      "capped": "מוצגים {{shown}} מתוך {{total}} מחשבים (מגבלת התצוגה המקדימה היא {{cap}}). יש לצמצם את ה-OU או את הסינון.",
+      "raise": "או להגדיל את המגבלה:",
+      "none": "אין מחשב מתאים.",
+      "col": {
+        "name": "מחשב",
+        "os": "מערכת הפעלה",
+        "lastLogon": "כניסה אחרונה",
+        "match": "רכיב קיים",
+        "action": "פעולה"
+      },
+      "ambiguous": "כמה רכיבים מתאימים — לעולם לא מקושר אוטומטית",
+      "existing": "כבר רכיב",
+      "actionFor": "פעולה עבור {{name}}",
+      "action": {
+        "create": "הוספה כרכיב חדש",
+        "link": "קישור לרכיב הקיים",
+        "skip": "דילוג"
+      },
+      "group": "הוספה לקבוצה",
+      "templates": "תבניות לקישור",
+      "templatesHint": "עד {{max}}; כל קישור נבדק לפני שהוא מוחל.",
+      "importSummary": "מחשבים להוספה או לקישור: {{n}}",
+      "import_one": "ייבוא מחשב אחד",
+      "import_two": "ייבוא {{n}} מחשבים",
+      "import_other": "ייבוא {{n}} מחשבים",
+      "back": "הקודם",
+      "next": "הבא",
+      "doneTitle": "הייבוא הסתיים",
+      "result": {
+        "created": "רכיבים שנוספו: {{n}}",
+        "linked": "קושרו לרכיבים קיימים: {{n}}",
+        "skipped": "דולגו: {{n}}",
+        "bindings": "קישורי תבניות: {{ok}} הוחלו, {{failed}} נכשלו"
+      },
+      "ldapFailed": "לא ניתן היה לקרוא את הספרייה.",
+      "ldapStep": {
+        "connect": "התחברות",
+        "tls": "הצפנה",
+        "bind": "כניסה",
+        "search": "חיפוש"
       }
     }
   }

@@ -100,7 +100,29 @@ export const S2_LIMITS: Limit[] = [
   { key: 'infra_vendor_events_max_per_poll', def: 100, min: 0, max: 10_000, since: 'S2' },
 ];
 
-const KNOWN: Limit[] = [...LIMITS, ...S1_LIMITS, ...S1_SHARED_LIMITS, ...S2_LIMITS];
+/** [infra-S3] data-model § [infra-S3] Settings keys (each shown only when the server has it). */
+export const S3_LIMITS: Limit[] = [
+  // automatic `min(8, max(2, CPUs))` (settings_automatic)
+  { key: 'infra_collect_threads_winrm', def: null, min: 1, max: 64, since: 'S3' },
+  { key: 'infra_winrm_max_envelope_bytes', def: 512_000, min: 153_600, max: 8_388_608, unit: 'bytes', since: 'S3' },
+  { key: 'infra_winrm_max_elements', def: 100, min: 1, max: 10_000, since: 'S3' },
+  { key: 'infra_winrm_privilege_check_interval_s', def: 86_400, min: 3600, max: 604_800, unit: 's', since: 'S3' },
+  { key: 'infra_eventlog_lookback_s', def: 900, min: 60, max: 86_400, unit: 's', since: 'S3' },
+  { key: 'infra_ad_import_page_size', def: 500, min: 50, max: 5000, since: 'S3' },
+  { key: 'infra_ad_import_max', def: 5000, min: 100, max: 1_000_000, since: 'S3' },
+];
+/**
+ * Keys of earlier slices the Windows line uses as well (architecture § IT.8.11 "Reused"): the
+ * forecast (`days_to_full` of volumes), the support-end notice and the vendor-events cap (event-log
+ * rows); shown while `infra_servers` is ON too.
+ */
+const SERVERS_SHARED_KEYS = new Set([
+  'infra_support_end_notice_days',
+  'infra_vendor_events_max_per_poll',
+  ...S1_SHARED_LIMITS.map((l) => l.key),
+]);
+
+const KNOWN: Limit[] = [...LIMITS, ...S1_LIMITS, ...S1_SHARED_LIMITS, ...S2_LIMITS, ...S3_LIMITS];
 
 /** LIMITS (+ [infra-S1], [infra-S2]) plus any automatic key the server lists that this build does not know. */
 export function limitsOf(auto: Automatic | null): Limit[] {
@@ -113,15 +135,19 @@ export function limitsOf(auto: Automatic | null): Limit[] {
 /**
  * Whether a row of a later slice is offered: the server has the key, and its area is ON —
  * [infra-S1] vSphere rows with `infra_virtualization`, the shared rows with it or `infra_storage`,
- * [infra-S2] rows with `infra_storage` (their defaults are protective, so nothing needs setting
- * before the toggle is turned on).
+ * [infra-S2] rows with `infra_storage`, [infra-S3] rows with `infra_servers` (plus the earlier keys
+ * the Windows line reuses); their defaults are protective, so nothing needs setting before the
+ * toggle is turned on.
  */
 export function limitShown(l: Limit, s: Record<string, unknown>): boolean {
   if (l.since && !(l.key in s)) return false;
   const virt = s.feature_infra_virtualization_enabled === true;
   const storage = s.feature_infra_storage_enabled === true;
-  if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key));
-  if (l.since === 'S2') return storage;
+  const servers = s.feature_infra_servers_enabled === true;
+  const shared = servers && SERVERS_SHARED_KEYS.has(l.key);
+  if (l.since === 'S1') return virt || (storage && SHARED_KEYS.has(l.key)) || shared;
+  if (l.since === 'S2') return storage || shared;
+  if (l.since === 'S3') return servers;
   return true;
 }
 

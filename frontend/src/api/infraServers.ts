@@ -226,3 +226,79 @@ export const serversApi = {
       refused: { device_id: number; reason: 'privileges_changed' | 'not_excess' | 'not_found' }[];
     }>('/infra/servers/privileges/accept-bulk', { items, confirm: 'accept_risk' }),
 };
+
+// ---------------------------------------------------------------------------------------------
+// S3-F5: AD computer import (api.md § [infra-S3] `/api/discovery/ad-import/*`, architecture § IT.8.8)
+// ---------------------------------------------------------------------------------------------
+
+export type AdTls = 'ldaps' | 'starttls';
+export const AD_PORT: Record<AdTls, number> = { ldaps: 636, starttls: 389 };
+/** a `winrm` credential: a profile, or the effective one of a device (its UPN is the bind name) */
+export type AdCredentialRef = { profile_id: number } | { device_id: number };
+export type AdImportFilter = {
+  server_os_only: boolean;
+  skip_disabled: boolean;
+  stale_days: number | null;
+  name_regex: string | null;
+};
+export type AdImportRequest = {
+  dc_host: string;
+  port?: number;
+  tls: AdTls;
+  credential: AdCredentialRef;
+  /** the stored-secret rule: typed again unless the DC is a device using this credential; never stored */
+  password?: string;
+  base_dn: string;
+  filter: AdImportFilter;
+  verify_tls?: boolean;
+  pinned_sha256?: string | null;
+};
+export type AdOu = { dn: string; name: string; children: boolean };
+export type AdAction = 'create' | 'link' | 'skip';
+export type AdImportItem = {
+  guid: string;
+  name: string;
+  dns_host_name: string | null;
+  os: string | null;
+  os_version: string | null;
+  dn: string;
+  last_logon: string | null;
+  match: { device_id: number; device_name: string; by: 'dns' | 'name' } | null;
+  ambiguous: boolean;
+  proposed: AdAction | 'existing';
+};
+export type AdImportPreview = {
+  items: AdImportItem[];
+  total: number;
+  capped: boolean;
+  cap: number;
+  setting: 'infra_ad_import_max';
+  skipped: { disabled: number; stale: number; not_server: number };
+};
+export type AdImportApply = AdImportRequest & {
+  group_id: number;
+  /** ≤ AD_IMPORT_TEMPLATES_MAX */
+  templates: string[];
+  overrides?: Record<string, AdAction>;
+};
+export const AD_IMPORT_TEMPLATES_MAX = 10;
+export type AdImportResult = {
+  created: number;
+  linked: number;
+  skipped: number;
+  bindings: { ok: number; failed: number };
+};
+/** `details[0]` of a `502 ldap_error`. */
+export type AdLdapFailure = {
+  step?: 'connect' | 'tls' | 'bind' | 'search' | string;
+  reason?: string | null;
+  message_l10n?: L10n | null;
+};
+
+export const adImportApi = {
+  ouTree: (body: Omit<AdImportRequest, 'filter'> & { parent_dn?: string }) =>
+    api.post<{ items: AdOu[] }>('/discovery/ad-import/ou-tree', body),
+  preview: (body: AdImportRequest) =>
+    api.post<AdImportPreview>('/discovery/ad-import/preview', body),
+  apply: (body: AdImportApply) => api.post<AdImportResult>('/discovery/ad-import', body),
+};

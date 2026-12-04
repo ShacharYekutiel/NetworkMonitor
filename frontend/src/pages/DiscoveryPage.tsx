@@ -12,6 +12,7 @@ import {
   useTargetsSummary,
 } from '../components/discovery/ScanForm';
 import { GroupSelect } from '../components/EntityForms';
+import { AdImportEntry } from '../components/infra/adimport/AdImportEntry';
 import { EditIcon, PlayIcon, PlusIcon, RadarIcon, TrashIcon } from '../components/icons';
 import { ActionRow } from '../components/kit';
 import { useToast } from '../components/toast';
@@ -721,6 +722,7 @@ export function DiscoveryPage() {
         <div className="grid gap-[26px]">
           <ScansList />
           <ProfilesList />
+          <AdImportEntry />
         </div>
       </div>
     </div>

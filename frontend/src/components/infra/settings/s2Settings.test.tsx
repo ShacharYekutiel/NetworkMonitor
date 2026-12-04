@@ -61,7 +61,8 @@ afterEach(async () => {
 describe('[infra-S2] S2-F4 settings rows', () => {
   it('storage OFF (another area ON): no S2 row, even when the server has the keys', () => {
     setup();
-    show({ feature_infra_servers_enabled: true, ...S2_KEYS });
+    // [infra-S3] not `infra_servers`: the Windows line reuses the forecast and vendor-events keys
+    show({ feature_infra_hardware_enabled: true, ...S2_KEYS });
     expect(
       document.querySelector('[data-protection="infra_storage_block_excess_privileges"]'),
     ).toBeNull();

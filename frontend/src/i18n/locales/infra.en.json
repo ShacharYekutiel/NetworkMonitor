@@ -918,7 +918,10 @@
       "infra_unknown_on_collection_failure": "“Unknown” when collection fails",
       "infra_maintenance_follows_host": "Follow host maintenance mode",
       "infra_vsphere_block_excess_privileges": "Block over-privileged vCenter accounts",
-      "infra_storage_block_excess_privileges": "Block storage accounts that can change the system"
+      "infra_storage_block_excess_privileges": "Block storage accounts that can change the system",
+      "infra_winrm_https_only": "WinRM over HTTPS only",
+      "infra_ntlm_allowed": "Allow NTLM",
+      "infra_winrm_block_excess_privileges": "Block Windows accounts that can change the server"
     },
     "desc": {
       "infra_user_sql_allowed": "Allows imported and admin-written templates to send their own SQL statements to monitored databases. NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the database login's rights — use a login with read-only rights only.",
@@ -927,7 +930,10 @@
       "infra_unknown_on_collection_failure": "When collecting from a device fails and alert grouping is not in effect for that device, its sensors show “unknown” (no data) instead of “down”, so only the collection-status sensor alerts. With alert grouping in effect they show “down” and go out as one grouped message.",
       "infra_maintenance_follows_host": "An ESXi host in maintenance mode opens a maintenance window for the host and its VMs, so they do not alert.",
       "infra_vsphere_block_excess_privileges": "An account with more than read rights collects nothing until an administrator accepts the risk. Off: a warning only.",
-      "infra_storage_block_excess_privileges": "A storage account that can change the system (for example an ONTAP admin) collects nothing until an administrator accepts the risk. Off: a warning only. The account's role is still checked and marked."
+      "infra_storage_block_excess_privileges": "A storage account that can change the system (for example an ONTAP admin) collects nothing until an administrator accepts the risk. Off: a warning only. The account's role is still checked and marked.",
+      "infra_winrm_https_only": "Windows servers are read only over HTTPS (port 5986). Off: HTTP (port 5985) is allowed with Kerberos or NTLM message encryption; Basic and certificate sign-in never go over HTTP.",
+      "infra_ntlm_allowed": "NTLM is weaker than Kerberos. On: WinRM credentials may use NTLM.",
+      "infra_winrm_block_excess_privileges": "A Windows account that can change the server (for example a member of Administrators) collects nothing there until an administrator accepts the risk. Off: a warning only. The account's rights are still checked and marked."
     }
   },
   "limits": {
@@ -993,7 +999,14 @@
       "infra_rest_page_size": "Records per REST page",
       "infra_rest_server_timeout_s": "Time the array may take per page",
       "infra_rest_cursor_lookback_s": "Event look-back at first read",
-      "infra_vendor_events_max_per_poll": "Vendor events per collection"
+      "infra_vendor_events_max_per_poll": "Vendor events per collection",
+      "infra_collect_threads_winrm": "WinRM sign-in threads",
+      "infra_winrm_max_envelope_bytes": "Largest WS-Man answer",
+      "infra_winrm_max_elements": "Items per WS-Man page",
+      "infra_winrm_privilege_check_interval_s": "Windows rights check interval",
+      "infra_eventlog_lookback_s": "Event log look-back",
+      "infra_ad_import_page_size": "AD import page size",
+      "infra_ad_import_max": "AD import preview limit"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1040,7 +1053,14 @@
       "infra_rest_page_size": "Records asked per page of a vendor REST list; smaller pages keep each answer below the response limit and the array responsive.",
       "infra_rest_server_timeout_s": "How long the array may spend on one page before it answers with what it has; longer asks more of the array.",
       "infra_rest_cursor_lookback_s": "How far back an event query reads at its first collection, or when its position was lost.",
-      "infra_vendor_events_max_per_poll": "Vendor events written to the event log per collection; more are counted in one summary event, never dropped silently. 0 = count only."
+      "infra_vendor_events_max_per_poll": "Vendor events written to the event log per collection; more are counted in one summary event, never dropped silently. 0 = count only.",
+      "infra_collect_threads_winrm": "Threads for the Kerberos sign-in calls, which wait; more help only with many servers whose tickets renew at the same time.",
+      "infra_winrm_max_envelope_bytes": "The largest answer asked of a server; it must not exceed the servers' own MaxEnvelopeSizekb (Windows default 500 KB).",
+      "infra_winrm_max_elements": "Items asked per page; fewer keep each answer under the largest answer size.",
+      "infra_winrm_privilege_check_interval_s": "How often the Windows account's rights are checked again on each server.",
+      "infra_eventlog_lookback_s": "How far back an event-log query reads at its first collection, or after the log was cleared.",
+      "infra_ad_import_page_size": "Computer objects asked per LDAP page; Active Directory answers at most 1000 per page by default.",
+      "infra_ad_import_max": "Computer objects shown in one import preview; a larger result asks to narrow the OU or the filter, never cut silently."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -1689,6 +1709,105 @@
         "builtin_account": "The NetworkMonitor service runs as a built-in account (LocalSystem, NetworkService or LocalService). Run it under a domain service account (gMSA), then restart it.",
         "not_domain_account": "The NetworkMonitor service runs under a local account. Run it under a domain service account (gMSA), then restart it.",
         "unknown": "not offered by this NetworkMonitor server."
+      }
+    },
+    "ad": {
+      "entryTitle": "Import from Active Directory",
+      "entryHint": "Read Windows computer objects from a domain controller over LDAPS or StartTLS, review them, and add them as devices with templates. Nothing changes in the directory.",
+      "open": "Import computers…",
+      "title": "Import computers from Active Directory",
+      "step": {
+        "source": "Domain controller",
+        "scope": "OU and filter",
+        "preview": "Preview",
+        "import": "Import"
+      },
+      "sourceHint": "The import signs in to the directory with a WinRM credential's user name (user@REALM) and password over an encrypted connection, reads computer objects only, and stores nothing until you import.",
+      "dcHost": "Domain controller",
+      "dcHostHint": "A DNS name of a domain controller.",
+      "port": "Port",
+      "portHint": "Empty = {{port}}.",
+      "tls": "Encryption",
+      "ldaps": "LDAPS (port {{port}})",
+      "starttls": "StartTLS (port {{port}})",
+      "noPlain": "Unencrypted LDAP is never used.",
+      "credential": "Credential",
+      "credProfile": "A WinRM profile",
+      "credDevice": "The credential of a device",
+      "profile": "WinRM profile",
+      "chooseProfile": "Choose a profile…",
+      "credHint": "Profiles that sign in with a user name and password (Kerberos, NTLM or Basic).",
+      "device": "Device",
+      "credDeviceHint": "The WinRM credential this device uses.",
+      "noProfile": "No WinRM profile with a user name and password. Add one under Settings › Connection profiles.",
+      "verifyTls": "Check the domain controller's certificate",
+      "pin": "Pinned certificate (SHA-256)",
+      "pinHint": "Accept exactly this certificate.",
+      "passwordNeeded": "The stored password is sent only to a domain controller that is a device using this credential. Enter the account's password to read this one.",
+      "password": "Password",
+      "passwordHint": "Used for this import only; never stored or shown.",
+      "baseDn": "Search under (OU)",
+      "baseDnHint": "Pick an OU below or type its distinguished name.",
+      "ouTree": "Organizational units",
+      "ouRead": "Read the OU list",
+      "ouEmpty": "No OUs here.",
+      "expand": "Show sub-OUs",
+      "collapse": "Hide sub-OUs",
+      "filter": "Filter",
+      "serverOsOnly": "Server operating systems only (contains “Server”)",
+      "skipDisabled": "Skip disabled computer accounts",
+      "skipStale": "Skip computers not signed in for",
+      "staleDays": "Days without sign-in",
+      "days": "days",
+      "err": {
+        "staleDays": "A whole number of days from 1 to 36500."
+      },
+      "nameRegex": "Name pattern (optional)",
+      "nameRegexHint": "A regular expression on the computer name (RE2 syntax).",
+      "preview": "Preview",
+      "previewHint": "Nothing is stored yet. Change the action of a row if needed.",
+      "found_one": "One computer found",
+      "found_other": "{{n}} computers found",
+      "skippedCounts": "left out: {{disabled}} disabled, {{stale}} stale, {{notServer}} not servers",
+      "capped": "Showing {{shown}} of {{total}} computers (the preview limit is {{cap}}). Narrow the OU or the filter.",
+      "raise": "Or raise the limit:",
+      "none": "No computer matches.",
+      "col": {
+        "name": "Computer",
+        "os": "Operating system",
+        "lastLogon": "Last sign-in",
+        "match": "Existing device",
+        "action": "Action"
+      },
+      "ambiguous": "Several devices match — never linked automatically",
+      "existing": "Already a device",
+      "actionFor": "Action for {{name}}",
+      "action": {
+        "create": "Add as a new device",
+        "link": "Link to the existing device",
+        "skip": "Skip"
+      },
+      "group": "Add to group",
+      "templates": "Templates to bind",
+      "templatesHint": "Up to {{max}}; each binding is checked before it is applied.",
+      "importSummary": "Computers to add or link: {{n}}",
+      "import_one": "Import one computer",
+      "import_other": "Import {{n}} computers",
+      "back": "Back",
+      "next": "Next",
+      "doneTitle": "Import finished",
+      "result": {
+        "created": "Devices added: {{n}}",
+        "linked": "Linked to existing devices: {{n}}",
+        "skipped": "Skipped: {{n}}",
+        "bindings": "Template bindings: {{ok}} applied, {{failed}} failed"
+      },
+      "ldapFailed": "The directory could not be read.",
+      "ldapStep": {
+        "connect": "Connect",
+        "tls": "Encryption",
+        "bind": "Sign-in",
+        "search": "Search"
       }
     }
   }
