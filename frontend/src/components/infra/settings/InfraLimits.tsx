@@ -182,8 +182,8 @@ export const S6_LIMITS: Limit[] = [
 export const S7_LIMITS: Limit[] = [
   { key: 'infra_sharepoint_web_app_warning_ms', def: 2000, min: 1, max: 600_000, unit: 'ms', since: 'S7' },
   { key: 'infra_sharepoint_web_app_down_ms', def: 10_000, min: 1, max: 600_000, unit: 'ms', since: 'S7' },
-  { key: 'infra_sharepoint_health_score_warning', def: 7, min: 0, max: 10, since: 'S7' },
-  { key: 'infra_sharepoint_health_score_down', def: 10, min: 0, max: 10, since: 'S7' },
+  { key: 'infra_sharepoint_health_score_warning', def: 6, min: 0, max: 10, since: 'S7' },
+  { key: 'infra_sharepoint_health_score_down', def: 9, min: 0, max: 10, since: 'S7' },
   { key: 'infra_sharepoint_cert_warning_days', def: 60, min: 1, max: 3650, unit: 'd', since: 'S7' },
   { key: 'infra_sharepoint_cert_down_days', def: 14, min: 0, max: 3650, unit: 'd', since: 'S7' },
   { key: 'infra_each_member_requests_max', def: 400, min: 1, max: 10_000, since: 'S7' },

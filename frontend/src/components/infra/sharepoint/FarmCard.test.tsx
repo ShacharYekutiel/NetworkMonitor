@@ -267,6 +267,18 @@ describe('[infra-S7] S7-F2 farm card', () => {
     expect(within(card).queryByTestId('sp-cdb-over-down')).toBeNull();
   });
 
+  it('health score crossed by ">" (defaults 6 / 9): 6 plain, 7 and 9 yellow, 10 red', async () => {
+    const app = (id: string, h: number) => ({ ...farm().web_apps[2], id, host: `${id}.example.test`, health_score: h });
+    routes({ role: 'viewer', f: farm({ web_apps: [app('a', 6), app('b', 7), app('c', 9), app('d', 10)] }) });
+    mount();
+    const card = await screen.findByTestId('sp-card');
+    const tones = within(card)
+      .getAllByTestId('sp-webapp-health')
+      .map((h) => (h.className.includes('status-down') ? 'down' : h.className.includes('status-warning') ? 'warning' : ''));
+    expect(tones).toEqual(['', 'warning', 'warning', 'down']);
+    expect(within(card).getByTestId('sp-webapps-limits')).toHaveTextContent('Health score: yellow above 6, red above 9');
+  });
+
   it('admin: confirm servers from the stored rows; remove a membership only', async () => {
     const calls: Call[] = routes();
     mount();

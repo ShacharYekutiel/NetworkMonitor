@@ -230,7 +230,7 @@ function WebAppRow({ w, settings }: { w: SharePointWebApp; settings: Record<stri
   const hw = settings[SP_SETTING.healthWarning];
   const hd = settings[SP_SETTING.healthDown];
   const healthTone =
-    w.health_score === null ? '' : w.health_score >= hd ? 'text-status-down' : w.health_score >= hw ? 'text-status-warning' : '';
+    w.health_score === null ? '' : w.health_score > hd ? 'text-status-down' : w.health_score > hw ? 'text-status-warning' : '';
   return (
     <li
       className="grid min-w-0 gap-1 border-b border-line py-2 last:border-b-0"

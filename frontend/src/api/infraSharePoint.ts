@@ -49,8 +49,9 @@ export const SP_SETTING_DEFAULT: Record<string, number> = {
   infra_sharepoint_content_db_warning_gb: 200,
   /** 0 = no red */
   infra_sharepoint_content_db_down_gb: 0,
-  infra_sharepoint_health_score_warning: 7,
-  infra_sharepoint_health_score_down: 10,
+  /** crossed by `>` (architecture § IT.12.12): above 6 = 7–10 yellow, above 9 = 10 red */
+  infra_sharepoint_health_score_warning: 6,
+  infra_sharepoint_health_score_down: 9,
 };
 
 // ---------------------------------------------------------------------------------------------

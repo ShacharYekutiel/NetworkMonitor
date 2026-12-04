@@ -33,8 +33,8 @@ const field = (key: string) => within(limitRow(key)!).getByRole('spinbutton') as
 const S7_KEYS = {
   infra_sharepoint_web_app_warning_ms: 2000,
   infra_sharepoint_web_app_down_ms: 10_000,
-  infra_sharepoint_health_score_warning: 7,
-  infra_sharepoint_health_score_down: 10,
+  infra_sharepoint_health_score_warning: 6,
+  infra_sharepoint_health_score_down: 9,
   infra_sharepoint_cert_warning_days: 60,
   infra_sharepoint_cert_down_days: 14,
   infra_each_member_requests_max: 400,
@@ -88,8 +88,8 @@ describe('[infra-S7] S7-F4 settings rows', () => {
     const want: [string, string, string][] = [
       ['infra_sharepoint_web_app_warning_ms', '1–600,000', 'default 2,000'],
       ['infra_sharepoint_web_app_down_ms', '1–600,000', 'default 10,000'],
-      ['infra_sharepoint_health_score_warning', '0–10', 'default 7'],
-      ['infra_sharepoint_health_score_down', '0–10', 'default 10'],
+      ['infra_sharepoint_health_score_warning', '0–10', 'default 6'],
+      ['infra_sharepoint_health_score_down', '0–10', 'default 9'],
       ['infra_sharepoint_cert_warning_days', '1–3,650', 'default 60'],
       ['infra_sharepoint_cert_down_days', '0–3,650', 'default 14'],
       ['infra_each_member_requests_max', '1–10,000', 'default 400'],
@@ -116,6 +116,9 @@ describe('[infra-S7] S7-F4 settings rows', () => {
     expect(limitRow('infra_sharepoint_content_db_down_gb')).toHaveTextContent('gigabytes');
     expect(limitRow('infra_sharepoint_web_app_warning_ms')).toHaveTextContent('milliseconds');
     expect(limitRow('infra_each_member_requests_max')).toHaveTextContent('the farm says so');
+    // B12: bounds are crossed by ">" (above 6 = 7–10 yellow, above 9 = 10 red)
+    expect(limitRow('infra_sharepoint_health_score_warning')).toHaveTextContent('above 6 = 7–10 yellow');
+    expect(limitRow('infra_sharepoint_health_score_down')).toHaveTextContent('above 9 = 10 red'); 
   });
 
   it('cross-key rules', () => {
@@ -124,7 +127,9 @@ describe('[infra-S7] S7-F4 settings rows', () => {
     expect(sp(limitErrors({ ...v, infra_sharepoint_web_app_down_ms: '1500' }))).toEqual({
       infra_sharepoint_web_app_down_ms: 'orderMin',
     });
-    expect(sp(limitErrors({ ...v, infra_sharepoint_health_score_down: '6' }))).toEqual({
+    // equal is allowed (down ≥ warning); below is not
+    expect(sp(limitErrors({ ...v, infra_sharepoint_health_score_down: '6' }))).toEqual({});
+    expect(sp(limitErrors({ ...v, infra_sharepoint_health_score_down: '5' }))).toEqual({
       infra_sharepoint_health_score_down: 'orderMin',
     });
     expect(sp(limitErrors({ ...v, infra_sharepoint_cert_down_days: '61' }))).toEqual({
