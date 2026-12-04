@@ -761,7 +761,11 @@ jobs:
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # STOPGAP (2026-12-04): the serial i-suite outgrew 45 min after i36-i39 (S7-Q4); on d3076cf the job
+    # was killed at spec 326. 90 min restores the signal until the e2e infra shards (S8 plan, DevOps task
+    # "e2e infra shards": a shard plan + aggregator + per-shard duration report) replace this job. Not to
+    # be merged into main as the permanent solution.
+    timeout-minutes: 90
     services:
       postgres:
         image: timescale/timescaledb:latest-pg16
