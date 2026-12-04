@@ -7998,8 +7998,13 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
 - **JSON depth guard:** before `json` parsing, a **non-recursive** pre-scan counts the nesting depth of `{` / `[`
   (outside strings, honouring escapes); deeper than `custom_scripts_json_max_depth` → failure `unparseable` with detail
   `too_deep` and the run note "output nested deeper than 64 levels (custom_scripts_json_max_depth)", without parsing,
-  so the result never depends on the interpreter's recursion limit. Test: depth = limit parses; limit + 1 and 100 000
-  levels give `too_deep` with the note and no `RecursionError`.
+  so the result never depends on the interpreter's recursion limit. The range stops at 1 000 because some Python builds
+  hit their own recursion limit below 10 000; should the parser still raise `RecursionError` within the limit, that is
+  also reported as `too_deep` (never a crash). In `auto` mode, deeply nested output that starts with `{` is treated as
+  JSON and so fails visibly as `too_deep`, while deep `[`…`]` output stays Nagios text (`auto` picks JSON only for a
+  `{` start). Test: depth = limit parses; limit + 1 and 100 000 levels give `too_deep` with the note and no
+  `RecursionError`; a forced `RecursionError` within the limit → `too_deep`; a 100 000-level `[` output in `auto` mode
+  is parsed as Nagios text.
 - **Failure status** (owner item 48): timeout, killed by a limit, exit code > 3 or < 0, a signal, unparseable output,
   empty output → `custom_scripts_failure_status` (`unknown`), per-sensor `on_failure: default | unknown | down`.
   Messages name the cause and its setting: "timed out after 30 s (custom_scripts_timeout_s)", "stopped: memory limit
@@ -8139,7 +8144,7 @@ code), `.grant` / `.ungrant` (profile name and kind), plus the existing feature-
 | `custom_scripts_max_files` | 1 000 (1–100 000) | Limits | files listed from the scripts directory |
 | `custom_scripts_max_depth` | 4 (1–16) | Limits | **owner item 53**: subfolder levels listed |
 | `custom_scripts_max_file_mb` | 64 (1–4 096) | Limits | largest file hashed (hashing cost per scan and run) |
-| `custom_scripts_json_max_depth` | 64 (1–10 000) | Limits | deeply nested output is rejected before parsing, so the result never depends on the interpreter's recursion limit |
+| `custom_scripts_json_max_depth` | 64 (1–1 000) | Limits | deeply nested output is rejected before parsing, so the result never depends on the interpreter's recursion limit |
 | `custom_scripts_content_view_max_bytes` | 262 144 (1 024–4 194 304) | Limits | largest content shown in the approve dialog when owner item 51 is ON |
 | `custom_scripts_failure_status` | `unknown` (`unknown` \| `down`) | Limits | **owner item 48**: status of a timeout / crash / unknown exit / unparseable output; per-sensor override |
 | `custom_scripts_check_host_egress` | **true** | Protections | a run whose `{host}` placeholder the egress filter blocks does not start; this does **not** limit what a script connects to (UI and guide text say so; never labelled "egress protection for scripts") |
