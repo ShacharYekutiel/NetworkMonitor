@@ -1933,7 +1933,10 @@ _EXCH_PLACEHOLDER_IN = re.compile(
     r"(?:org|dag|db|site|user|name)-\d+|HOST-\d+|host-\d+\.example\.invalid|cert-\d+|"
     r"domain-\d+\.invalid|DC=example|DC=invalid"
 )
-_DC_SUFFIX_RE = re.compile(r"(?:(?<=,)|^)\s*DC=[^,]+(?:\s*,\s*DC=[^,]+)*\s*$", re.I)
+# a DC value is words separated by spaces ([^,\s]+ / \s+ are disjoint), so it never overlaps the
+# \s* around the commas: linear, no catastrophic backtracking (CodeQL py/redos)
+_DC_VALUE = r"DC=[^,\s]+(?:\s+[^,\s]+)*"
+_DC_SUFFIX_RE = re.compile(rf"(?:(?<=,)|^)\s*{_DC_VALUE}(?:\s*,\s*{_DC_VALUE})*\s*$", re.I)
 # what may remain of a value once its names are placeholders: DN / address syntax, the queue
 # words Exchange uses, Exchange's container names, version text
 _EXCH_COMPOSITE_REST = re.compile(

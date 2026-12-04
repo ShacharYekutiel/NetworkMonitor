@@ -605,3 +605,20 @@ async def test_capture_through_the_sessions_and_round_trip(
     for qid, _ref, _each in PSRP_REFS:
         _same_rows(again["cmdlets"][qid]["rows"], doc["cmdlets"][qid]["rows"], qid)
     assert stub2.violations() == [] and stub2.shells() == []
+
+
+def test_dc_suffix_regex_is_linear_and_unchanged() -> None:
+    """The domain-DN suffix rewrite: same results as before, and no catastrophic backtracking on
+    a hostile value (CodeQL py/redos)."""
+    import time
+
+    from netmon.infra.harness import capture
+
+    rx = capture._DC_SUFFIX_RE  # noqa: SLF001
+    assert rx.sub("B", "CN=x,DC=corp,DC=example,DC=com") == "CN=x,B"
+    assert rx.sub("B", "CN=a, DC=corp , dc=local ") == "CN=a,B"
+    assert rx.sub("B", "CN=x,DC=corp,CN=y") == "CN=x,DC=corp,CN=y"
+    assert rx.sub("B", "CN=x,DC=,DC=a") == "CN=x,DC=,B"
+    started = time.monotonic()
+    rx.sub("B", "dc=+,dc=" + "+ ,dc=" * 5000 + "!")
+    assert time.monotonic() - started < 1.0
