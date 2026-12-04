@@ -677,6 +677,8 @@ async def _backed_by(
         return await _db_mount(session, template, rows, reader.groups)
     if match == "dag_cluster":  # [infra-S6] S6-05
         return await _dag_cluster(session, template, rows, reader.groups)
+    if match == "exchange_queue":  # [infra-S6] S6-05
+        return await _exchange_queue(session, template, rows, reader.groups)
     if match == "vmfs_naa":
         out: dict[int, _Backing] = {}
         wanted = {r.id: bb.naa_serials((r.attributes or {}).get("naa")) for r in rows}
@@ -831,6 +833,71 @@ async def _dag_cluster(
                 t.cluster_name, t.device_name, None, {"binding_id": pick.instance_id},
                 pick.ambiguous,
             )  # fmt: skip
+    return out
+
+
+QUEUES_SENSOR = "queues"  # [infra-S6] the exchange_server sensor `exchange_queue` reads
+
+
+async def _exchange_queue(
+    session: Any, template: str, rows: Sequence[Any], groups: frozenset[int] | None
+) -> dict[int, _Backing]:
+    """[infra-S6] S6-05 an organisation `servers` row → the `queues` sensor of that server's own
+    `exchange_server` binding (the queue lengths read on the server, never again): one statement
+    for the page — the candidate sensors whose device's short name or host matches a row's
+    server name (label) or DNS name, visibility joined in, with their channels' last values. The
+    server is chosen in `backed_by.pick_server` (by device name, then by host). The backing's
+    label is the sensor's name, its device the server device, its status the sensor's;
+    attributes: channel key → last value."""
+    from netmon.infra.views import backed_by as bb
+
+    def keys_of(r: Any) -> list[str]:
+        out = [bb.server_key(r.label), bb.server_key((r.attributes or {}).get("dns_name"))]
+        return [k for k in dict.fromkeys(out) if k is not None]
+
+    wanted = {r.id: ks for r in rows if (ks := keys_of(r))}
+    if not wanted:
+        return {}
+    names = sorted({k for ks in wanted.values() for k in ks})
+    short_name = func.lower(func.split_part(D.name, ".", 1))
+    short_host = func.lower(func.split_part(D.host, ".", 1))
+    values = func.jsonb_object_agg(
+        func.coalesce(SensorChannel.key, ""), SensorChannel.last_value
+    ).filter(SensorChannel.key.isnot(None))
+    stmt = (
+        select(
+            S.id, S.name, S.status, D.name.label("device_name"), D.host, values.label("values")
+        )  # fmt: skip
+        .select_from(S)
+        .join(TemplateBinding, TemplateBinding.id == cast(S.config["binding_id"].astext, Integer))
+        .join(D, D.id == TemplateBinding.device_id)
+        .outerjoin(SensorChannel, SensorChannel.sensor_id == S.id)
+        .where(
+            TemplateBinding.template_id == template,
+            S.config["sensor"].astext == QUEUES_SENSOR,
+            or_(_in(short_name, names, Text), _in(short_host, names, Text)),
+        )
+        .group_by(S.id, D.name, D.host)
+        .order_by(S.id)
+    )
+    if groups is not None:
+        stmt = stmt.where(_in(D.group_id, sorted(groups), Integer))
+    found = {int(t.id): t for t in await session.execute(stmt)}
+    by_name = [(i, t.device_name) for i, t in found.items()]
+    by_host = [(i, t.host) for i, t in found.items()]
+    out: dict[int, _Backing] = {}
+    for r in rows:
+        pick = bb.Pick(None, False)
+        for k in wanted.get(r.id, []):
+            pick = bb.pick_server(k, by_name)
+            if pick.instance_id is None:
+                pick = bb.pick_server(k, by_host)
+            if pick.instance_id is not None:
+                break
+        if pick.instance_id is not None:
+            t = found[pick.instance_id]
+            out[r.id] = _Backing(t.name, t.device_name, t.status, dict(t.values or {}),
+                                 pick.ambiguous)  # fmt: skip
     return out
 
 
