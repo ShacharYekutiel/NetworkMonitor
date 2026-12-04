@@ -58,7 +58,12 @@ DOCUMENTED_SOURCES = (
 )
 SOURCES = tuple(dict.fromkeys((*DOCUMENTED_SOURCES, *kinds.SOURCES)))
 PRIORITY_CLASSES = ("availability", "performance", "capacity", "inventory", "certificate")
-PARAM_TYPES = ("string", "string_list", "integer", "number", "boolean", "enum", "object_list")
+PARAM_TYPES = (
+    "string", "string_list", "integer", "number", "boolean", "enum", "object_list",
+    "binding_list",  # [infra-S7] IT.12.11 item 6
+)  # fmt: skip
+BINDING_LIST_MAX = 64  # [infra-S7] max_items 1-64 (data-model § [infra-S7])
+BINDING_LIST_DEFAULT = 16
 # [infra-S3] S3-11 list-of-objects params (architecture § IT.8.5a)
 OBJECT_FIELD_TYPES = ("string", "integer", "number", "boolean", "enum", "string_list")
 OBJECT_FIELD_KEYS = (
@@ -507,13 +512,34 @@ def _setting_name(v: Any, path: str, want: str) -> str:
 
 
 def _setting_number(
-    v: Any, path: str, params: Mapping[str, Any] | None
+    v: Any,
+    path: str,
+    params: Mapping[str, Any] | None,
+    item_fields: Mapping[str, Any] | None = None,
+    used: list[str] | None = None,
 ) -> tuple[float, dict[str, Any]]:
     """`{setting: <limit key>, param?: <integer / number param>}` → (the setting's default as
-    the plain value, the reference); a param value > 0 overrides the setting at evaluation."""
+    the plain value, the reference); a param value > 0 overrides the setting at evaluation.
+    [infra-S7] `{setting, item: <integer / number item field>}` inside a `for_each` sensor: the
+    list item's value > 0 overrides the setting (null / 0 = follow it); `item` kept only when
+    used."""
     d = lib._mapping(v, path)
-    lib._keys(d, path, ("setting", "param"), ("setting",))
+    lib._keys(d, path, ("setting", "param", "item"), ("setting",))
     key = _setting_name(d["setting"], join(path, "setting"), "number")
+    if d.get("item") is not None:
+        ipath = join(path, "item")
+        if d.get("param") is not None:
+            raise TemplateError(path, "invalid value: exactly one of param and item")
+        f = d["item"]
+        if item_fields is None:
+            raise TemplateError(ipath, "invalid value: {item} is only allowed in a for_each entry")
+        if not isinstance(f, str) or f not in item_fields:
+            raise TemplateError(ipath, f"unknown item field: {f}")
+        if item_fields[f]["type"] not in ("integer", "number"):
+            raise TemplateError(ipath, f"item field {f} is not numeric")
+        if used is not None:
+            used.append(f)
+        return float(setting_default(key)), {"setting": key, "param": None, "item": f}
     param = d.get("param")
     if param is not None:
         spec = (params or {}).get(param) if isinstance(param, str) else None
@@ -566,16 +592,18 @@ PARAM_KEYS = (
     "values",
     "item_key",  # [infra-S3] object_list
     "fields",
+    "template",  # [infra-S7] binding_list
 )
 PARAM_ONLY_FOR = {
     "min": ("integer", "number"),
     "max": ("integer", "number"),
     "unit": ("integer", "number"),
     "max_len": ("string", "string_list"),
-    "max_items": ("string_list", "object_list"),
+    "max_items": ("string_list", "object_list", "binding_list"),
     "values": ("enum",),
     "item_key": ("object_list",),
     "fields": ("object_list",),
+    "template": ("binding_list",),
 }
 
 
@@ -605,6 +633,13 @@ def validate_param_value(spec: Mapping[str, Any], value: Any) -> bool:
         )
     if t == "object_list":
         return object_list_problem(spec, value) is None
+    if t == "binding_list":  # [infra-S7] binding ids; existence is checked at bind (API)
+        return (
+            isinstance(value, list)
+            and len(value) <= spec["max_items"]
+            and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in value)
+            and len(set(value)) == len(value)
+        )
     return False
 
 
@@ -845,6 +880,19 @@ def _params(v: Any) -> list[dict[str, Any]]:
             )  # fmt: skip
             if "default" not in d:
                 d = {**d, "default": []}
+        if t == "binding_list":  # [infra-S7] IT.12.11 item 6: the target is another file
+            tmpl = d.get("template")
+            if not isinstance(tmpl, str) or not lib.ID_RE.match(tmpl):
+                raise TemplateError(join(path, "template"), ID_MESSAGE)
+            spec["template"] = tmpl
+            spec["max_items"] = lib._int(
+                d.get("max_items", BINDING_LIST_DEFAULT),
+                join(path, "max_items"),
+                1,
+                BINDING_LIST_MAX,
+            )
+            if "default" not in d:
+                d = {**d, "default": []}
         # `required: true` may leave out the default (the bind dialog then asks for a value);
         # otherwise the default is what an empty field means
         if "default" not in d and not spec["required"]:
@@ -881,6 +929,8 @@ QUERY_VARIANT_KEYS = (
     "each_node",  # [infra-S4] a query-level key (never in a variant)
     "requires_opt_in",  # [infra-S6] a query-level key (never in a variant)
     "for_each_member",  # [infra-S6] a query-level key (never in a variant)
+    "each_member",  # [infra-S7] a query-level key (never in a variant)
+    "for_each_when",  # [infra-S7] a query-level key (never in a variant)
 )
 EVENT_LEVELS = ("info", "warning", "critical")
 EVENT_KEYS = ("time", "level", "level_map", "name", "text", "subject", "prefix", "source")
@@ -1057,6 +1107,10 @@ def _when(v: Any, path: str) -> dict[str, Any]:
 
 
 EACH_NODE_FIELD = "node"  # [infra-S4] the field each_node rows gain (the node device's name)
+EACH_MEMBER_FIELD = "member"  # [infra-S7] the field each_member rows gain (the member's name)
+ITEM_FIELD = "item"  # [infra-S7] the field a set over a for_each query adds (the item id)
+EACH_MEMBER_NEEDS = "each_member needs a service template over http"
+EACH_MEMBER_FEEDS_SETS = "each_member queries feed sets"
 NODE_CURSOR_MAX = 64  # infra_query_cursors.query_id (widened by 0035)
 
 
@@ -1127,10 +1181,12 @@ def _queries(
     cluster: bool = False,
     org: bool = False,
     derived: Mapping[str, tuple[str, ...]] | None = None,
+    farm: bool = False,
 ) -> list[dict[str, Any]]:
     """`cluster`: an `applies_to: [service]` + `winrm` template, where `each_node` may stand;
     `org`: a `requires.source: ldap` template, where `for_each_member` may stand; `derived`:
-    query id → the row fields code adds (`derived_row_fields`)."""
+    query id → the row fields code adds (`derived_row_fields`); `farm`: [infra-S7] an
+    `applies_to: [service]` + `http` template, where `each_member` may stand."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for i, q in enumerate(_items(v, "queries", "queries", MAX_QUERIES, lo=1)):
@@ -1199,6 +1255,7 @@ def _queries(
                 item["each_node"] = True
                 if item["row_fields"] is not None:  # rows gain `node`
                     item["row_fields"] = list(dict.fromkeys((*item["row_fields"], EACH_NODE_FIELD)))
+        _member_keys(d, item, path, farm, item_fields)  # [infra-S7] IT.12.11 items 2 / 3
         _cmdlet_keys(d, item, path, org)  # [infra-S6] IT.11.11
         extra = (derived or {}).get(qid)
         if extra and item["row_fields"] is not None:  # [infra-S6] the organisation join
@@ -1214,6 +1271,51 @@ def _queries(
         out.append(item)
     _expanded_ids_free("queries", out)
     return out
+
+
+def _for_each_when(
+    d: Mapping[str, Any], path: str, item_fields: Mapping[str, dict[str, Any]] | None
+) -> str | None:
+    """[infra-S7] IT.12.11 item 3 `for_each_when: <boolean item field>`: only the items whose
+    field is true are copied."""
+    fw = d.get("for_each_when")
+    if fw is None:
+        return None
+    wpath = join(path, "for_each_when")
+    if item_fields is None:
+        raise TemplateError(wpath, "for_each_when needs for_each")
+    if not isinstance(fw, str) or fw not in item_fields:
+        raise TemplateError(wpath, f"unknown item field: {fw}")
+    if item_fields[fw]["type"] != "boolean":
+        raise TemplateError(wpath, f"item field {fw} is not a boolean")
+    return fw
+
+
+def _member_keys(
+    d: Mapping[str, Any],
+    item: dict[str, Any],
+    path: str,
+    farm: bool,
+    item_fields: Mapping[str, dict[str, Any]] | None,
+) -> None:
+    """[infra-S7] `each_member` (only in `applies_to: [service]` + `http` templates; rows gain
+    `member`; never with `each_node`) and `for_each_when`. Each is kept on the query only when
+    used (digests of other templates unchanged); `for_each` copies keep both."""
+    fw = _for_each_when(d, path, item_fields)
+    if fw is not None:
+        item["for_each_when"] = fw
+    if d.get("each_member") is None:
+        return
+    mpath = join(path, "each_member")
+    if not lib._bool(d["each_member"], mpath):
+        return
+    if not farm:
+        raise TemplateError(mpath, EACH_MEMBER_NEEDS)
+    if item.get("each_node"):
+        raise TemplateError(mpath, "each_member cannot be combined with each_node")
+    item["each_member"] = True
+    if item["row_fields"] is not None:  # rows gain `member`
+        item["row_fields"] = list(dict.fromkeys((*item["row_fields"], EACH_MEMBER_FIELD)))
 
 
 def _for_each(
@@ -1432,6 +1534,8 @@ def _channels(
     ops: tuple[str, ...] = tuple(SENSOR_OPS),
     allow_from: bool = True,
     query: bool = True,
+    item_fields: Mapping[str, Any] | None = None,
+    used: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not isinstance(v, list) or not 1 <= len(v) <= MAX_CHANNELS:
         raise TemplateError(path, f"invalid value: must be a list of 1-{MAX_CHANNELS} items")
@@ -1484,7 +1588,7 @@ def _channels(
             )
         for b in lib.BOUNDS:
             if isinstance(d.get(b), Mapping):  # [infra-S5] {setting, param}
-                ch[b], ref = _setting_number(d[b], join(p, b), params)
+                ch[b], ref = _setting_number(d[b], join(p, b), params, item_fields, used)
                 ch.setdefault("bounds_from", {})[b] = ref
             else:
                 ch[b] = _opt_number(d.get(b), join(p, b))
@@ -1523,9 +1627,12 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
         lib._keys(
             d,
             path,
-            ("id", "name", "query", "interval_s", "channels", "availability", "for_each"),
+            (
+                "id", "name", "query", "interval_s", "channels", "availability", "for_each",
+                "for_each_when",  # [infra-S7]
+            ),
             ("id", "name", "query", "channels"),
-        )
+        )  # fmt: skip
         sid = _id(d, path, seen)
         q = d["query"]
         if q not in queries:
@@ -1538,6 +1645,17 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
                 f"{what} reads query {q} of another list" if queries[q].get("for_each")
                 or fe else f"{what} reads query {q}",
             )  # fmt: skip
+        if queries[q].get("each_member"):  # [infra-S7] a set reads it (rows per member)
+            raise TemplateError(join(path, "query"), EACH_MEMBER_FEEDS_SETS)
+        fw = _for_each_when(d, path, item_fields)  # [infra-S7] the same items as the query
+        qfw = queries[q].get("for_each_when")
+        if fw is not None and fw != qfw:
+            raise TemplateError(
+                join(path, "for_each_when"),
+                f"for_each_when must match query {q} ({qfw})"
+                if qfw
+                else f"query {q} has no for_each_when",
+            )
         used: list[str] = []
         name = _text(d["name"], join(path, "name"), 1, 128)
         _item_names(name, item_fields, join(path, "name"), used)
@@ -1550,7 +1668,12 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
             "query": q,
             "interval_s": lib._opt_int(d.get("interval_s"), join(path, "interval_s"), 10, 86400),
             "channels": _channels(
-                raw_channels, join(path, "channels"), queries[q]["row_fields"], params
+                raw_channels,
+                join(path, "channels"),
+                queries[q]["row_fields"],
+                params,
+                item_fields=item_fields,
+                used=used,
             ),
         }
         for idx, key, ref in restore:
@@ -1564,6 +1687,8 @@ def _sensors(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list
             if not used:
                 raise TemplateError(join(path, "for_each"), "for_each without an item reference")
             sensor["for_each"] = fe
+            if qfw:  # [infra-S7] copies follow the query's items (present only when used)
+                sensor["for_each_when"] = qfw
         # [infra-S1] the sensor whose state is the device's availability (data-model
         # § dependency_mode infra); the key only when set, so F0 templates keep their digest
         if lib._bool(d.get("availability", False), join(path, "availability")):
@@ -1663,11 +1788,10 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
         q = d["query"]
         if q not in queries:
             raise TemplateError(join(path, "query"), f"unknown query: {q}")
-        if queries[q].get("for_each"):
-            raise TemplateError(
-                join(path, "query"), f"instance set {sid} reads the for_each query {q}"
-            )
         fields = queries[q]["row_fields"]
+        fe = queries[q].get("for_each")
+        if fe and fields is not None:  # [infra-S7] the union of the copies; rows gain `item`
+            fields = list(dict.fromkeys((*fields, ITEM_FIELD)))
         apath = join(path, "attributes")
         attrs = d["attributes"]
         if not isinstance(attrs, list):
@@ -1727,8 +1851,8 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
                 "name": _text(d["name"], join(path, "name"), 1, 64),
                 "description": _opt_text(d.get("description"), join(path, "description"), 0, 300),
                 "query": q,
-                "key": _field_ref(d["key"], join(path, "key"), fields, True),
-                "label": _field_ref(d["label"], join(path, "label"), fields, True),
+                "key": _set_field(d["key"], join(path, "key"), fields),
+                "label": _set_field(d["label"], join(path, "label"), fields),
                 "attributes": attributes,
                 "track": track,
                 "auto_add": auto_add,
@@ -1744,12 +1868,43 @@ def _sets(v: Any, queries: Mapping[str, dict[str, Any]], params: Any) -> list[di
                 "sensor": sensor,
             }
         )
+        if fe:  # [infra-S7] a set over a for_each query; present only when used
+            out[-1]["for_each"] = fe
         if isinstance(d["max"], Mapping):  # [infra-S5] present only when used
             out[-1]["max_from"] = {"setting": d["max"]["setting"]}
         if d.get("purge_missing") is not None:  # [infra-S2] present only when true
             if lib._bool(d["purge_missing"], join(path, "purge_missing")):
                 out[-1]["purge_missing"] = True
     return out
+
+
+MAX_KEY_FIELDS = 4
+KEY_JOIN = "/"  # [infra-S7] `key: [item, member]` → `intranet/sp-wfe2`
+LABEL_JOIN = " / "
+
+
+def _set_field(v: Any, path: str, fields: list[str] | None) -> str | list[str]:
+    """A set's `key` / `label`: a row field, or [infra-S7] a list of 2-4 row fields whose
+    values are joined (`row_value`) — e.g. `[item, member]` over an `each_member` query."""
+    if not isinstance(v, list):
+        return _field_ref(v, path, fields, True)
+    if not 2 <= len(v) <= MAX_KEY_FIELDS:
+        raise TemplateError(path, f"invalid value: must be a field or a list of 2-{MAX_KEY_FIELDS}")
+    out = [_field_ref(x, join(path, i), fields, True) for i, x in enumerate(v)]
+    if len(set(out)) != len(out):
+        raise TemplateError(path, "invalid value: a field is named twice")
+    return out
+
+
+def row_value(row: Mapping[str, Any], spec: str | list[str], sep: str = KEY_JOIN) -> Any:
+    """A set row's key / label value: the field's, or the listed fields' joined with `sep`
+    (None when one of them is empty: the row has no key)."""
+    if isinstance(spec, str):
+        return row.get(spec)
+    parts = [row.get(f) for f in spec]
+    if any(p is None or p == "" for p in parts):
+        return None
+    return sep.join(str(p) for p in parts)
 
 
 def _set_max(v: Any, path: str) -> int:
@@ -1953,8 +2108,179 @@ def _object_view(d: Mapping[str, Any], path: str, vid: str, source: str) -> dict
 
 OBJECT_ADDRESS_FIELDS = ("attr.ip", "attr.ips", "attr.mgmt_ip", "attr.hostname")
 
+# ------------------------------------------------------------------ [infra-S7] foreign views
+FOREIGN_BINDINGS = ("members",)
+FOREIGN_FIXED_FIELDS = ("label", "key", "status", "since", "device")
+FOREIGN_ATTR_RE = re.compile(r"^(attr|channel)\.[A-Za-z][A-Za-z0-9_]{0,63}$")
+FOREIGN_ONLY = "{k} is only for foreign views"
+MAX_CELL_BOUNDS = 8
+DIVIDE_BY_MAX = 1_048_576
 
-def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list[dict[str, Any]]:
+
+def _foreign_field(v: Any, path: str) -> str:
+    """A foreign view's column: a fixed field or `attr.<a>` / `channel.<k>` — checked against the
+    target template at read time (unknown → a null cell), so only the syntax here."""
+    if isinstance(v, str) and (v in FOREIGN_FIXED_FIELDS or FOREIGN_ATTR_RE.match(v)):
+        return v
+    raise TemplateError(path, f"unknown field: {v}")
+
+
+def _foreign_view(
+    d: Mapping[str, Any],
+    path: str,
+    vid: str,
+    params: Mapping[str, dict[str, Any]],
+    service: bool,
+) -> dict[str, Any]:
+    """[infra-S7] IT.12.8 / IT.12.11 item 7: `foreign: {template, set, bindings: members |
+    {param: <binding_list key>}}`, `row_filter`, `cell_bounds` (data-model § [infra-S7])."""
+    fpath = join(path, "foreign")
+    if not service:
+        raise TemplateError(fpath, "foreign views are for service templates")
+    if "set" in d:
+        raise TemplateError(join(path, "set"), "foreign views name their set in foreign")
+    if "objects" in d:
+        raise TemplateError(join(path, "objects"), "foreign views name their set in foreign")
+    for k in ("lookup", "backed_by"):
+        if d.get(k) is not None:
+            raise TemplateError(join(path, k), "foreign views take no lookup or backed_by")
+    fd = lib._mapping(d["foreign"], fpath)
+    lib._keys(fd, fpath, ("template", "set", "bindings"), ("template", "set", "bindings"))
+    if not isinstance(fd["template"], str) or not lib.ID_RE.match(fd["template"]):
+        raise TemplateError(join(fpath, "template"), ID_MESSAGE)
+    if not isinstance(fd["set"], str) or not lib.ID_RE.match(fd["set"]):
+        raise TemplateError(join(fpath, "set"), ID_MESSAGE)
+    bpath = join(fpath, "bindings")
+    bsel = fd["bindings"]
+    if isinstance(bsel, str) and bsel in FOREIGN_BINDINGS:
+        bindings: str | dict[str, str] = bsel
+    else:
+        ref = param_ref(bsel)
+        if ref is None:
+            raise TemplateError(bpath, "invalid value: must be members or {param: <key>}")
+        _check_param(ref, ("binding_list",), bpath, params)
+        if params[ref].get("template") != fd["template"]:
+            raise TemplateError(
+                bpath, f"param {ref} is not a binding_list of {fd['template']} bindings"
+            )
+        bindings = {"param": ref}
+    cpath = join(path, "columns")
+    cols = d["columns"]
+    if not isinstance(cols, list) or not 1 <= len(cols) <= MAX_VIEW_COLUMNS:
+        raise TemplateError(cpath, f"invalid value: must be a list of 1-{MAX_VIEW_COLUMNS} items")
+    columns = []
+    for j, c in enumerate(cols):
+        p = join(cpath, j)
+        cd = lib._mapping(c, p)
+        lib._keys(cd, p, ("field", "title", "address"), ("field", "title"))
+        columns.append(
+            {
+                "field": _foreign_field(cd["field"], join(p, "field")),
+                "title": _text(cd["title"], join(p, "title"), 1, 64),
+                "address": lib._bool(cd.get("address", False), join(p, "address")),
+            }
+        )
+    sort = []
+    if d.get("default_sort") is not None:
+        spath = join(path, "default_sort")
+        sv = d["default_sort"]
+        if not isinstance(sv, list) or len(sv) > MAX_SORT:
+            raise TemplateError(spath, f"invalid value: must be a list of 0-{MAX_SORT} items")
+        for j, e in enumerate(sv):
+            p = join(spath, j)
+            ed = lib._mapping(e, p)
+            lib._keys(ed, p, ("field", "dir"), ("field",))
+            direction = ed.get("dir", "asc")
+            if direction not in SORT_DIRS:
+                raise TemplateError(join(p, "dir"), "invalid value: must be asc or desc")
+            sort.append({"field": _foreign_field(ed["field"], join(p, "field")), "dir": direction})
+    cards = []
+    if d.get("card_fields") is not None:
+        kpath = join(path, "card_fields")
+        kv = d["card_fields"]
+        if not isinstance(kv, list) or not 1 <= len(kv) <= MAX_CARD_FIELDS:
+            raise TemplateError(
+                kpath, f"invalid value: must be a list of 1-{MAX_CARD_FIELDS} items"
+            )
+        cards = [_foreign_field(f, join(kpath, j)) for j, f in enumerate(kv)]
+    item: dict[str, Any] = {
+        "id": vid,
+        "title": _text(d["title"], join(path, "title"), 1, 128),
+        "set": None,
+        "foreign": {"template": fd["template"], "set": fd["set"], "bindings": bindings},
+        "lookup": None,
+        "columns": columns,
+        "default_sort": sort,
+        "card_fields": cards,
+    }
+    if d.get("row_filter") is not None:
+        item["row_filter"] = _row_filter(d["row_filter"], join(path, "row_filter"), params)
+    if d.get("cell_bounds") is not None:
+        item["cell_bounds"] = _cell_bounds(d["cell_bounds"], join(path, "cell_bounds"))
+    return item
+
+
+def _row_filter(v: Any, path: str, params: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
+    """`{field: label | attr.<a>, regex: {param: <string key>} | <RE2 ≤ 200>}` (case as
+    written: `(?i)` makes it case-insensitive)."""
+    d = lib._mapping(v, path)
+    lib._keys(d, path, ("field", "regex"), ("field", "regex"))
+    field = d["field"]
+    if not isinstance(field, str) or not (
+        field == "label" or (field.startswith("attr.") and FOREIGN_ATTR_RE.match(field))
+    ):
+        raise TemplateError(join(path, "field"), f"unknown field: {field}")
+    rpath = join(path, "regex")
+    ref = param_ref(d["regex"])
+    if ref is not None:
+        _check_param(ref, ("string",), rpath, params)
+        default = params[ref].get("default")
+        if isinstance(default, str) and default:
+            _regex(default, rpath)  # the shipped default must itself be a safe pattern
+        return {"field": field, "regex": {"param": ref}}
+    return {"field": field, "regex": _regex(d["regex"], rpath)}
+
+
+def _cell_bounds(v: Any, path: str) -> list[dict[str, Any]]:
+    """`[{field: attr.<a> | channel.<k>, divide_by?, warning_min?, warning_max?, down_min?,
+    down_max?}]` (≤ 8): a read-time cell status, never a sensor or an alert."""
+    if not isinstance(v, list) or not 1 <= len(v) <= MAX_CELL_BOUNDS:
+        raise TemplateError(path, f"invalid value: must be a list of 1-{MAX_CELL_BOUNDS} items")
+    out: list[dict[str, Any]] = []
+    for i, e in enumerate(v):
+        p = join(path, i)
+        d = lib._mapping(e, p)
+        lib._keys(d, p, ("field", "divide_by", *lib.BOUNDS), ("field",))
+        field = d["field"]
+        if not isinstance(field, str) or not FOREIGN_ATTR_RE.match(field):
+            raise TemplateError(join(p, "field"), f"unknown field: {field}")
+        item: dict[str, Any] = {"field": field}
+        if d.get("divide_by") is not None:
+            item["divide_by"] = lib._int(d["divide_by"], join(p, "divide_by"), 1, DIVIDE_BY_MAX)
+        if not any(d.get(b) is not None for b in lib.BOUNDS):
+            raise TemplateError(p, "invalid value: needs at least one bound")
+        for b in lib.BOUNDS:
+            if d.get(b) is None:
+                continue
+            if isinstance(d[b], Mapping):
+                bd = lib._mapping(d[b], join(p, b))
+                lib._keys(bd, join(p, b), ("setting",), ("setting",))
+                item[b] = {
+                    "setting": _setting_name(bd["setting"], join(join(p, b), "setting"), "number")
+                }
+            else:
+                item[b] = _number(d[b], join(p, b))
+        out.append(item)
+    return out
+
+
+def _views(
+    v: Any,
+    sets: Mapping[str, dict[str, Any]],
+    source: str = "",
+    params: Mapping[str, dict[str, Any]] | None = None,
+    service: bool = False,
+) -> list[dict[str, Any]]:
     out = []
     seen: set[str] = set()
     keys = (
@@ -1967,12 +2293,21 @@ def _views(v: Any, sets: Mapping[str, dict[str, Any]], source: str = "") -> list
         "columns",
         "default_sort",
         "card_fields",
+        "foreign",  # [infra-S7] IT.12.8
+        "row_filter",
+        "cell_bounds",
     )
     for i, w in enumerate(_items(v, "views", "views", MAX_VIEWS)):
         path = join("views", i)
         d = lib._mapping(w, path)
         lib._keys(d, path, keys, ("id", "title", "columns"))
         vid = _id(d, path, seen)
+        if "foreign" in d:  # [infra-S7] another template's set over chosen bindings
+            out.append(_foreign_view(d, path, vid, params or {}, service))
+            continue
+        for k in ("row_filter", "cell_bounds"):
+            if d.get(k) is not None:
+                raise TemplateError(join(path, k), FOREIGN_ONLY.format(k=k))
         if ("set" in d) == ("objects" in d):
             raise TemplateError(path, "a view needs exactly one of set / objects")
         if "objects" in d:
@@ -2500,6 +2835,8 @@ def _facts(v: Any, queries: Mapping[str, dict[str, Any]]) -> list[dict[str, str]
                 join(path, "query"),
                 "a fact reads one query of the binding (not for_each / each_node)",
             )
+        if queries[qid].get("each_member"):  # [infra-S7]
+            raise TemplateError(join(path, "query"), EACH_MEMBER_FEEDS_SETS)
         if d["op"] not in FACT_OPS:
             raise TemplateError(
                 join(path, "op"), f"invalid value: must be one of {', '.join(FACT_OPS)}"
@@ -2516,7 +2853,7 @@ def _members(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(qid, str) or qid not in queries:
         raise TemplateError("members.query", "members.query must be a query of this template")
     q = queries[qid]
-    if q.get("each_node") or q.get("for_each"):
+    if q.get("each_node") or q.get("for_each") or q.get("each_member"):
         raise TemplateError("members.query", "members needs exactly one row-set query")
     key = _field_ref(d["key"], "members.key", q["row_fields"], True)
     match = d.get("match", "name")
@@ -2538,6 +2875,7 @@ def _version_probe(v: Any, queries: Mapping[str, dict[str, Any]]) -> dict[str, A
         d["query"] not in queries
         or queries[d["query"]].get("for_each")
         or queries[d["query"]].get("each_node")  # [infra-S4] one value, not one per node
+        or queries[d["query"]].get("each_member")  # [infra-S7] the farm has no version probe
     ):
         raise TemplateError(
             join(path, "query"), "version_probe.query must be a query of this template"
@@ -2645,7 +2983,10 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     if collects:
         org = out["requires"]["source"] == "ldap"  # [infra-S6] where for_each_member may stand
         derived = derived_row_fields(tid, ctx.file_source)  # [infra-S6] IT.11.8
-        queries = _queries(data["queries"], ctx, by_param, cluster, org, derived)
+        farm = out["requires"]["source"] == "http" and (out["applies_to"] or {}).get(
+            "infra_kind"
+        ) == ["service"]  # [infra-S7] where each_member may stand
+        queries = _queries(data["queries"], ctx, by_param, cluster, org, derived, farm)
     else:
         for k in ("queries", "sensors", "instance_sets", "rollups", "views", "version_probe"):
             if data.get(k):
@@ -2679,7 +3020,8 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
     out["instance_sets"] = sets
     rollups = _rollups(data.get("rollups"), by_set, {s["id"] for s in sensors}, by_param)
     out["rollups"] = rollups
-    views = _views(data.get("views"), by_set, out["requires"]["source"])
+    service = (out["applies_to"] or {}).get("infra_kind") == ["service"]
+    views = _views(data.get("views"), by_set, out["requires"]["source"], by_param, service)
     out["views"] = views
     channels = {s["id"]: [c["key"] for c in s["channels"]] for s in (*sensors, *rollups)}
     out["dashboards"] = _dashboards(

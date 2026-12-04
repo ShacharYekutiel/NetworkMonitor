@@ -54,6 +54,8 @@ COMMON_QUERY_KEYS = (
     "each_node",  # [infra-S4] run in every member node's job (cluster templates)
     "requires_opt_in",  # [infra-S6] IT.11.11 option B: runs only while opted in
     "for_each_member",  # [infra-S6] IT.11.11 once per member server (organisation templates)
+    "each_member",  # [infra-S7] IT.12.11 once per member device's host (http service templates)
+    "for_each_when",  # [infra-S7] IT.12.11 only the items whose boolean field is true
 )
 
 REGISTRY: dict[str, KindSpec] = {

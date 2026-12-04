@@ -229,7 +229,8 @@ def test_more_loader_messages() -> None:
         "queries[3].id",
         "invalid value: counter__x collides with the ids of for_each counter",
     )
-    # a set or the version probe cannot read a for_each query
+    # [infra-S7] a set may read a for_each query (the union of the copies, rows gain `item`);
+    # the version probe still cannot
     d = _t(
         instance_sets=[
             {
@@ -244,7 +245,10 @@ def test_more_loader_messages() -> None:
             }
         ]
     )
-    assert _err(d) == ("instance_sets[0].query", "instance set cs reads the for_each query counter")
+    cs = load(d, "user")["instance_sets"][0]
+    assert cs["for_each"] == "counters" and cs["query"] == "counter"
+    d["instance_sets"][0]["key"] = ["item", "Name"]
+    assert load(d, "user")["instance_sets"][0]["key"] == ["item", "Name"]
     d = _t(version_probe={"query": "counter", "field": "Name", "parse": "dotted"})
     assert _err(d) == (
         "version_probe.query",

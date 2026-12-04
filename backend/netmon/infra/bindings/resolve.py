@@ -111,6 +111,8 @@ def type_message(spec: Mapping[str, Any]) -> str:
         return f"must be one of {', '.join(schema2.enum_values(spec))}"
     if t == "object_list":
         return "must be a list of items"
+    if t == "binding_list":  # [infra-S7]
+        return f"must be a list of at most {spec['max_items']} binding ids"
     return "must be true or false"
 
 
@@ -229,10 +231,24 @@ def _copy(
 
 
 def _items(
-    template: Mapping[str, Any], params: Mapping[str, Any], key: str
+    template: Mapping[str, Any], params: Mapping[str, Any], key: str, when: str | None = None
 ) -> tuple[str, list[dict[str, Any]]]:
+    """(item key, the items) — [infra-S7] with `when` (`for_each_when`), only the items whose
+    boolean field is true."""
     spec = next(p for p in template.get("params") or [] if p["key"] == key)
-    return spec["item_key"], list(params.get(key) or [])
+    items = list(params.get(key) or [])
+    if when:
+        items = [it for it in items if it.get(when) is True]
+    return spec["item_key"], items
+
+
+def _item_bounds(sensor: dict[str, Any], item: Mapping[str, Any]) -> None:
+    """[infra-S7] A copy's `{setting, item}` bounds carry the item's value (`value`; null / 0 =
+    follow the setting, `collector.bounds.resolve_ref`)."""
+    for ch in sensor.get("channels") or []:
+        for ref in (ch.get("bounds_from") or {}).values():
+            if isinstance(ref, dict) and isinstance(ref.get("item"), str):
+                ref["value"] = copy.deepcopy(item.get(ref["item"]))
 
 
 def expand(
@@ -244,17 +260,18 @@ def expand(
         if not q.get("for_each"):
             queries.append(q)
             continue
-        ik, items = _items(template, params, q["for_each"])
+        ik, items = _items(template, params, q["for_each"], q.get("for_each_when"))
         queries += [_copy(q, it, q["for_each"], ik) for it in items]
     sensors: list[dict[str, Any]] = []
     for sd in template.get("sensors") or []:
         if not sd.get("for_each"):
             sensors.append(sd)
             continue
-        ik, items = _items(template, params, sd["for_each"])
+        ik, items = _items(template, params, sd["for_each"], sd.get("for_each_when"))
         for it in items:
             c = _copy(sd, it, sd["for_each"], ik)
             c["query"] = f"{sd['query']}__{it[ik]}"
+            _item_bounds(c, it)
             sensors.append(c)
     return queries, sensors
 
@@ -347,6 +364,42 @@ def resolve(template: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str,
         "dashboards": copy.deepcopy(template.get("dashboards") or []),
         "source_template": source_template,
     }
+
+
+# ------------------------------------------------------------------ [infra-S7] sets over for_each
+def set_queries(snapshot: Mapping[str, Any], set_spec: Mapping[str, Any]) -> list[str]:
+    """The snapshot query ids a set reads: its query, or — a set over a `for_each` query
+    (`set_spec.for_each`) — every copy `<query>__<item id>` of it, in the snapshot's (item)
+    order (none when the list is empty or every item is off by `for_each_when`)."""
+    base = str(set_spec["query"])
+    if not set_spec.get("for_each"):
+        return [base]
+    return [
+        str(q["id"])
+        for q in snapshot.get("queries") or []
+        if (q.get("item") or {}).get("param") == set_spec["for_each"]
+        and str(q["id"]) == f"{base}__{q['item']['id']}"
+    ]
+
+
+def union_rows(
+    snapshot: Mapping[str, Any], results_by_copy: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The rows of a set over a `for_each` query: the union of the copies' rows (copy id →
+    its rows, or an object with `.rows`), in the snapshot's order, each row gaining `item`
+    (the copy's item id). Every other field is kept as is (`member` of an `each_member`
+    copy, its failure rows `{member, alive: 0, status}` included)."""
+    item_of = {
+        str(q["id"]): (q.get("item") or {}).get("id")
+        for q in snapshot.get("queries") or []
+        if q.get("item")
+    }
+    out: list[dict[str, Any]] = []
+    for qid in [q for q in item_of if q in results_by_copy]:
+        res = results_by_copy[qid]
+        rows = getattr(res, "rows", res) or []
+        out += [{**dict(r), schema2.ITEM_FIELD: item_of[qid]} for r in rows]
+    return out
 
 
 def snapshot_size(snapshot: Mapping[str, Any]) -> int:

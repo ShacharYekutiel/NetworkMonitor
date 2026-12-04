@@ -4,7 +4,8 @@ items 19–21; architecture § IT.10.8 / IT.10.11; data-model § Schema 2 `senso
 Normalised shape (B1's loader, S5-05): the plain values stay as they were (numbers), and beside
 them, only when used:
 
-- **channel** `bounds_from: {<bound>: {"setting": <key>, "param": <key> | None}}` — the bound
+- **channel** `bounds_from: {<bound>: {"setting": <key>, "param": <key> | None}}` ([infra-S7] or
+  `{"setting", "item": <field>, "value": <the item's value>}` on a `for_each` copy) — the bound
   (`warning_min` / `warning_max` / `down_min` / `down_max`) follows a setting. Value at
   evaluation: the sensor's own stored threshold (the F0 per-sensor override) first; else the
   binding's param when it is a number > 0; else the setting's current value; the plain number
@@ -42,6 +43,15 @@ def _ref(v: Any) -> Mapping[str, Any] | None:
     return v if isinstance(v, Mapping) and isinstance(v.get("setting"), str) else None
 
 
+def _item_value(ref: Mapping[str, Any]) -> float | None:
+    """[infra-S7] A `{setting, item}` bound's item value (put on the `for_each` copy by the
+    resolver as `value`): a number > 0, else None (follow the setting)."""
+    if not isinstance(ref.get("item"), str):
+        return None
+    v = _number(ref.get("value"))
+    return v if v is not None and v > 0 else None
+
+
 def bound_refs(c: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     """bound → `{"setting", "param"}` of a channel's `bounds_from` (only valid entries)."""
     bf = c.get("bounds_from")
@@ -75,6 +85,9 @@ def resolve_ref(
         pv = _number(params.get(pkey))
         if pv is not None and pv > 0:  # 0 (the default) or below: follow the setting
             return pv
+    iv = _item_value(ref)
+    if iv is not None:  # [infra-S7] `{setting, item}`: the list item's own value
+        return iv
     v = _number(settings.get(str(ref["setting"])))
     return v if v is not None else _number(fallback)
 
@@ -108,10 +121,13 @@ def effective(
             own = _number(getattr(row, b, None)) if row is not None else None
             pkey = ref.get("param") if isinstance(ref.get("param"), str) else None
             pv = _number(params.get(pkey)) if pkey else None
+            iv = _item_value(ref)
             if own is not None:
                 value, source = own, "sensor"
             elif pv is not None and pv > 0:
                 value, source = pv, "param"
+            elif iv is not None:  # [infra-S7] api.md `effective_thresholds.source: "item"`
+                value, source = iv, "item"
             else:
                 value = resolve_ref({"setting": ref["setting"]}, {}, settings, c.get(b))
                 source = "setting"

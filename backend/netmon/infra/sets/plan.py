@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from netmon.infra.sets.rules import auto_add_matches, is_excluded
+from netmon.templates.schema2 import LABEL_JOIN, row_value
 
 SAMPLE_ROWS = 20  # "≤ 20 sample rows per set"
 CELL_CHARS = 256  # instance key / label length (infra_instances.key / label)
@@ -62,8 +63,9 @@ def classify(
     seen: set[str] = set()
     out: list[tuple[str, str, Classified]] = []
     for row in rows:
-        key = _text(row.get(set_spec["key"]))[:CELL_CHARS]
-        label = _text(row.get(set_spec["label"]))[:CELL_CHARS]
+        # [infra-S7] a key / label may join several fields (`key: [item, member]`)
+        key = _text(row_value(row, set_spec["key"]))[:CELL_CHARS]
+        label = _text(row_value(row, set_spec["label"], LABEL_JOIN))[:CELL_CHARS]
         if not key or not label:
             dropped["missing_key"] += 1
             continue

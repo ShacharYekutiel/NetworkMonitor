@@ -235,7 +235,7 @@ CASES: list[tuple[str, dict[str, Any], str, str]] = [
         {"params.4": _param(type="date")},
         "params[4].type",
         "invalid value: must be one of string, string_list, integer, number, boolean, enum, "
-        "object_list",
+        "object_list, binding_list",
     ),
     (
         "param_default_type",
