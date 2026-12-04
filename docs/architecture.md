@@ -5867,8 +5867,12 @@ netmon/infra/winrm/              collector code (no database; import-rule test)
   wsman.py                       async WS-Man client on httpx: Identify, Enumerate (+ WQL filter), Pull, Release,
                                  Invoke (allow-listed read-only methods only); SOAP built by our code, values escaped;
                                  replies parsed with xml.etree after refusing any DOCTYPE / entity declaration
-  auth.py                        the ONLY module that imports pyspnego (lazily): Negotiate (Kerberos), NTLM, Basic,
-                                 client certificate; message encryption for HTTP (pyspnego wrap/unwrap for WinRM)
+  auth.py                        scheme selection, Basic, client certificate, the MS-WSMV encrypted-body framing
+                                 (IT.8.12); calls gss.py (Kerberos on Linux / container) or ntlm.py
+  gss.py                         the ONLY module that imports `gssapi` (lazily): krb5-only SPNEGO context, wrap_iov /
+                                 unwrap_iov (QA ruling 2026-12-04, option b)
+  ntlm.py                        the ONLY module that imports `pyspnego` (lazily): NTLM (pure Python), and on the
+                                 native Windows install the SSPI provider (Kerberos + service_identity)
   kerberos.py                    initiator credentials: password → in-memory ccache (gssapi acquire_cred_with_password),
                                  keytab → materialised under <data>/run only while used, 0600; realm / KDC / SPN rules
   session.py                     WinrmSession(SourceSession): one per (device, winrm); shell / command URIs never built
@@ -5905,7 +5909,7 @@ tests/sim/winrm/                 the WS-Man simulator (IT.8.10)
   `<!ENTITY` (no entity expansion, no external fetch); no new XML package.
 - **Transport:** `https` (default, port 5986) or `http` (5985) — HTTP only when `infra_winrm_https_only` (protection,
   ON) is OFF **and** the credential's auth is Kerberos or NTLM with message encryption (MS-WSMV encrypted bodies via
-  pyspnego's WinRM wrap / unwrap); Basic and client-certificate auth over HTTP are refused (`422` at save, `error`
+  our MS-WSMV framing over gssapi `wrap_iov` / `unwrap_iov`, or pyspnego for NTLM / SSPI — IT.8.12); Basic and client-certificate auth over HTTP are refused (`422` at save, `error`
   at run time). Redirects never followed; egress guard on every connect; TLS / pin through `tlspin`.
 - **Faults:** `wsman:AccessDenied` / HTTP 401 with sent credentials → `auth_failed` (F0 back-off); a WMI
   `0x80041003` (access denied on the namespace / class) → query `denied` with the grant text; `0x80041010` / invalid
@@ -5924,8 +5928,8 @@ tests (secret fields `password`, `keytab`, `client_key_pem`).
 
 | auth | How | Rules |
 |---|---|---|
-| `kerberos` (**default**) | pyspnego Negotiate over gssapi (Linux / container: MIT krb5, the existing `kerberos` extra) or SSPI (native Windows) | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV (`dns_lookup_kdc = true` in the composed config) |
-| `ntlm` | pyspnego NTLM (pure Python) | only while `infra_ntlm_allowed` (protection OFF = NTLM refused; design § 8.8) |
+| `kerberos` (**default**) | Linux / container: raw `gssapi` (the existing `kerberos` extra, ISC, MIT krb5 — in the image and built by the native Linux installer), a SPNEGO context restricted to the krb5 mech; native Windows: pyspnego's SSPI provider (no gssapi there) — IT.8.12 | a password → TGT into a `MEMORY:` ccache per credential (never a file); or a keytab sealed in the database, written to `<data>/run/winrm-<credential>.keytab` (0600) only while a ticket is obtained, then deleted; SPN `HTTP/<spn_host or the device's DNS name>`; a device whose host is an IP literal → test reason `ip_address_kerberos` ("Kerberos needs the server's DNS name"); realm from the credential, else the user's `@REALM`, else the SSO realm; KDC from the credential, else DNS SRV (`dns_lookup_kdc = true` in the composed config) |
+| `ntlm` | pyspnego NTLM (pure Python; never touches pyspnego's Kerberos provider, so the `krb5` package is not needed) | only while `infra_ntlm_allowed` (protection OFF = NTLM refused; design § 8.8) |
 | `basic` | HTTP Basic | HTTPS only; local accounts; needs Basic enabled on the server's WinRM service by its admin (the guide says so) |
 | `certificate` | TLS client certificate mapped to a local account on the server | HTTPS only; the key is a sealed secret, held in memory |
 | `service_identity` | native Windows install only: SSPI with the NetworkMonitor service's own identity (a gMSA) — no stored password | elsewhere `422 not_available_here` |
@@ -6141,10 +6145,10 @@ filters level / log / source), from the existing events endpoint. *Views*, *Bind
 
 #### IT.8.10 Simulators
 
-- **WS-Man simulator** `tests/sim/winrm/` (S3-Q0), standard library + pyspnego / gssapi already needed by the
+- **WS-Man simulator** `tests/sim/winrm/` (S3-Q0), standard library + gssapi / pyspnego already needed by the
   product: HTTPS (test CA) and HTTP listeners; auth Basic, NTLM (pyspnego acceptor with a test credential file),
   Kerberos (gssapi acceptor with the `HTTP/<name>` keytab from `tests/sim/kdc/setup_kdc.sh`), client certificate;
-  HTTP message encryption (pyspnego unwrap / wrap); `Identify`, `Enumerate` with WQL (a small evaluator for the WHERE
+  HTTP message encryption (the IT.8.12 framing: gssapi `wrap_iov` / `unwrap_iov` for Kerberos, pyspnego for NTLM); `Identify`, `Enumerate` with WQL (a small evaluator for the WHERE
   forms our builder emits — eq / ne / lt / gt / le / ge / LIKE prefix / OR lists), `Pull` with `MaxElements`,
   `Release`, `Invoke` of the catalog methods (registry fixtures, `CheckAccess` answers per profile); every other
   action → a SOAP fault **and** a log line (the "never sent" assertion). Fixtures per version **2016 / 2019 / 2022 /
@@ -6164,17 +6168,77 @@ filters level / log / source), from the existing events endpoint. *Views*, *Bind
 `infra_eventlog_lookback_s`, `infra_ad_import_page_size`, `infra_ad_import_max` (Limits). Reused: response / row caps,
 set ceilings, vendor events cap, back-off keys.
 
-#### IT.8.12 Dependencies (new)
+#### IT.8.12 Dependencies and the authentication paths (revised 2026-12-04, QA finding, lead ruling option (b))
 
-| Package | Version (PyPI, read 2026-12-04) | Licence | Where |
+**QA finding:** pyspnego 0.12.4 cannot do Kerberos, or Negotiate with Kerberos, without the separate Python `krb5`
+package (`spnego/_gss.py` imports `gssapi` and `krb5` together). **Ruling:** the WinRM Kerberos path is written on
+**raw `gssapi`**; pyspnego stays for NTLM (pure Python) and for SSPI on the native Windows install. **No new native
+dependency**: neither `krb5` (pykrb5) nor anything beyond what the image and installers already carry.
+
+| Package | Version | Licence | Where |
 |---|---|---|---|
-| `pyspnego` | **0.12.4** (2026-10-06); 0.13.0 was published 2026-12-02 and is taken once it is ≥ 2 weeks old | MIT | **main dependency** `"pyspnego>=0.12.4,<1"` (pure Python; requires `cryptography`, already present; on Windows it pulls `sspilib` 0.6.0, MIT); Kerberos through the existing `gssapi` extra (ISC); imported lazily by `infra/winrm/auth.py` only — missing → "collector not installed" (the S1 pattern) |
+| `pyspnego` | **0.12.4** (2026-10-06; 0.13.0 of 2026-12-02 is taken once ≥ 2 weeks old) | MIT | **main dependency** `"pyspnego>=0.12.4,<1"` (pure Python, needs `cryptography`, present; on Windows `sspilib` 0.6.0, MIT). Used only for NTLM and Windows SSPI; imported lazily by `infra/winrm/ntlm.py` |
+| `gssapi` | 1.12.0 (as SSO) | ISC | **unchanged**: the existing optional extra `kerberos`, built in the Docker image and by the native Linux installer when the system has MIT krb5 development files (the installer warns otherwise, design § 2.11); imported lazily by `infra/winrm/gss.py` only |
 
-Not used: `pypsrp` (MIT, but synchronous on `requests`; we need only WS-Man, which is a small async client on httpx),
-`pywinrm` (MIT, `requests` + shell-oriented), `impacket` (DCOM, later and on request only). `pyspnego[kerberos]`'s
-optional `krb5` package (MIT) is **not** required: password → ticket uses gssapi's `acquire_cred_with_password`
-(MIT krb5 extension, present in the image's libgssapi-krb5-2 — **unverified** on the native Linux installer's
-distributions; without it, keytab-only Kerberos and the other auths still work).
+**Which path handles what.**
+- The **credential's `auth` decides the mechanism, never the server's offer**; there is no automatic fallback from
+  Kerberos to NTLM (a Kerberos failure is reported with its reason, never silently downgraded — the downgrade would also
+  defeat `infra_ntlm_allowed`).
+- **`kerberos`, Linux / container:** `gssapi.SecurityContext(name=HTTP@<spn host>, mech=SPNEGO, usage=initiate,
+  flags=mutual | sequence | confidentiality | integrity)` with the SPNEGO mech list restricted to krb5
+  (`gssapi.raw.set_neg_mechs`, MIT ≥ 1.13 — present in every supported image / distribution, **unverified** per
+  distribution; where it is missing the context uses the bare krb5 mech OID instead, still under the `Negotiate`
+  scheme, which Windows accepts — **unverified**, simulator + stop). Sent as `Authorization: Negotiate <token>`; if the
+  server's `WWW-Authenticate` offers only `Kerberos`, the same token goes under `Kerberos`. When the server offers
+  `Negotiate` **and** `Kerberos` (the WinRM default), `Negotiate` is used. The server's final token (mutual
+  authentication) is verified before any reply is trusted. Credentials: password → `acquire_cred_with_password` into a
+  `MEMORY:` ccache (MIT extension); keytab → `acquire_cred_from` with the materialised keytab (IT.8.3).
+- **`kerberos` / `service_identity`, native Windows:** pyspnego's SSPI provider (`protocol="kerberos"` /
+  `"negotiate"` with the krb5 package not involved — SSPI is Windows' own), same scheme rules.
+- **`ntlm`:** pyspnego `protocol="ntlm"` (pure Python), sent under `Negotiate` (Windows accepts raw NTLMSSP there);
+  only while `infra_ntlm_allowed` is ON. Its import never reaches pyspnego's Kerberos module (test: NTLM works with
+  `gssapi` and `krb5` both hidden).
+- **`basic`, `certificate`:** no GSS library at all.
+
+**Kerberos not available** (no `gssapi` — e.g. a native Linux install built without the extra — or `gssapi` without
+the password extension for a password credential):
+- the collection fails at **`error_step: auth`, `error_class: not_installed`** (never counts for back-off), message
+  en "Kerberos is not available in this installation: the Python package gssapi (the 'kerberos' extra) is missing —
+  install it, or use NTLM, a client certificate or Basic over HTTPS" / he "Kerberos אינו זמין בהתקנה זו: חבילת
+  ה-Python ‏gssapi (התוספת 'kerberos') חסרה — יש להתקין אותה, או להשתמש ב-NTLM, באישור לקוח או ב-Basic על גבי HTTPS";
+  for the missing password extension: "…this system's Kerberos library cannot obtain a ticket from a password; use a
+  keytab" (reason `password_extension_missing`);
+- the connection test fails at step `auth` with reason `kerberos_not_installed` / `password_extension_missing`;
+- `GET /api/infra/kinds` → `capabilities.winrm_kerberos: {"available": bool, "reason": "gssapi_missing" |
+  "password_extension_missing" | null}` (next to `winrm_service_identity`), so the credential form says it before a
+  save; saving a `kerberos` credential is still allowed (the install may be fixed later).
+
+**HTTP with message encryption (MS-WSMV § 2.2.9.1 framing)** — only on `transport: http` with the protection
+`infra_winrm_https_only` OFF; built in `auth.py`, the same for both mechanisms except the protocol string:
+- HTTP header `Content-Type: multipart/encrypted;protocol="application/HTTP-Kerberos-session-encrypted";boundary="Encrypted Boundary"`
+  (NTLM: `application/HTTP-SPNEGO-session-encrypted`); the body:
+  ```
+  --Encrypted Boundary\r\n
+  \tContent-Type: application/HTTP-Kerberos-session-encrypted\r\n
+  \tOriginalContent: type=application/soap+xml;charset=UTF-8;Length=<plaintext byte length>\r\n
+  --Encrypted Boundary\r\n
+  \tContent-Type: application/octet-stream\r\n
+  <uint32 little-endian length of the signature><signature><encrypted SOAP bytes>
+  --Encrypted Boundary--\r\n
+  ```
+- **Kerberos:** `gssapi.raw.wrap_iov(ctx, [HEADER (allocate), DATA (the SOAP bytes), PADDING (allocate)],
+  confidential=True)`; the signature = the HEADER buffer; the encrypted part = DATA followed by PADDING (empty for the
+  AES enctypes Windows uses; an RC4 key — refused unless the KDC still issues it — would carry padding). Reply:
+  split at the length prefix, `unwrap_iov([HEADER, DATA])`, then check the decrypted length equals `OriginalContent`'s
+  `Length` (mismatch → `error` "encrypted reply length mismatch"). The context must have been established with
+  confidentiality; a server that answers a plain body on an encrypted request → `error` (never accepted).
+- **NTLM:** pyspnego's `wrap_winrm` / `unwrap_winrm` give the same signature / data split; the framing is ours.
+- The framing is **unverified** against Windows (taken from MS-WSMV and the MIT-licensed pypsrp implementation as
+  reference, code not copied); the simulator implements it independently from the same text, and the stop (S3-Q3)
+  checks one encrypted HTTP collection when the owner's servers have an HTTP listener.
+
+Not used: `pypsrp` (synchronous on `requests`), `pywinrm`, `impacket`, `krb5` / pykrb5 (QA ruling: no new native
+dependency).
 
 #### IT.8.13 Open technical questions (not product questions)
 
