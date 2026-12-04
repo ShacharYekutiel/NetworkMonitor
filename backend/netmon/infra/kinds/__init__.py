@@ -19,6 +19,7 @@ from netmon.infra import denylist
 from netmon.infra.kinds import (
     event_log,
     http_get,
+    ldap_read,
     perf_counter,
     process,
     rest_get,
@@ -144,6 +145,22 @@ REGISTRY["sql_query"] = KindSpec(
     grant_text=sql_query.grant_text,
     installed=sql_query.installed,
     field_info=sql_query.FIELD_INFO,
+)
+
+# [infra-S6] architecture § IT.11.2: R1, search only (ldap3 only inside netmon.infra.ldap)
+REGISTRY["ldap_read"] = KindSpec(
+    kind="ldap_read",
+    source="ldap",
+    safety_class="R1",
+    user_authorable="yes",
+    field_schema=ldap_read.validate_fields,
+    deny_checks=(denylist.LDAP,),
+    executor=ldap_read.execute,
+    session_factory=ldap_read.session_factory,
+    describe=ldap_read.describe,
+    grant_text=ldap_read.grant_text,
+    installed=ldap_read.installed,
+    field_info=ldap_read.FIELD_INFO,
 )
 
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))
