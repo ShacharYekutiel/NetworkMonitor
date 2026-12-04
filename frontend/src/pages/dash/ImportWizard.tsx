@@ -14,6 +14,7 @@ import { isApiError } from '../../api/client';
 import {
   dashApi,
   type DashboardImportPreview,
+  type DashboardImportRequest,
   type DashboardOwnerInput,
   type DashboardRef,
 } from '../../api/dashboards';
@@ -339,15 +340,13 @@ export function ImportWizard() {
     [preview, chosen, parts],
   );
 
+  // The request bodies are built in the click handlers and passed to `mutate`: the handler belongs
+  // to the committed render, while `useMutation` takes a new `mutationFn` only in a passive effect,
+  // so a `mutationFn` closing over state could send the previous render's choices (a click right
+  // after a binding was found sent an empty mapping).
   const dry = useMutation({
-    mutationFn: () =>
-      dashApi.importPreview({
-        file_name: file!.name,
-        file: file!.json,
-        owner,
-        ...(name.trim() ? { name: name.trim() } : {}),
-        dry_run: true,
-      }),
+    mutationFn: (body: Extract<DashboardImportRequest, { dry_run: true }>) =>
+      dashApi.importPreview(body),
     onSuccess: (p) => {
       setPreview(p);
       setChosen({});
@@ -356,16 +355,8 @@ export function ImportWizard() {
     },
   });
   const apply = useMutation({
-    mutationFn: () =>
-      dashApi.importApply({
-        file_name: file!.name,
-        file: file!.json,
-        owner,
-        name: name.trim() || preview!.name,
-        dry_run: false,
-        digest: preview!.digest,
-        mapping: importMapping(preview!, chosen),
-      }),
+    mutationFn: (body: Extract<DashboardImportRequest, { dry_run: false }>) =>
+      dashApi.importApply(body),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: ['dashboards', 'list'] });
       toast.push('success', ti('dash.imp.applied'));
@@ -422,7 +413,16 @@ export function ImportWizard() {
               variant="primary"
               disabled={!file}
               busy={dry.isPending}
-              onClick={() => dry.mutate()}
+              onClick={() =>
+                file &&
+                dry.mutate({
+                  file_name: file.name,
+                  file: file.json,
+                  owner,
+                  ...(name.trim() ? { name: name.trim() } : {}),
+                  dry_run: true,
+                })
+              }
               data-testid="import-preview"
             >
               {ti('dash.imp.preview')}
@@ -594,7 +594,18 @@ export function ImportWizard() {
             <Button
               variant="primary"
               busy={apply.isPending}
-              onClick={() => apply.mutate()}
+              onClick={() =>
+                file &&
+                apply.mutate({
+                  file_name: file.name,
+                  file: file.json,
+                  owner,
+                  name: name.trim() || preview.name,
+                  dry_run: false,
+                  digest: preview.digest,
+                  mapping: importMapping(preview, chosen),
+                })
+              }
               data-testid="import-apply"
             >
               {ti('dash.imp.apply')}

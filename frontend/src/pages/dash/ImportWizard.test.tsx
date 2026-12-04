@@ -524,6 +524,35 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     expect(applied!.mapping).toEqual({ b1: 31 });
   });
 
+  // regression (CI flake on c4f5d6a): Apply clicked right after the commit that shows the found
+  // binding — before React's passive effects ran — sent the previous render's (empty) mapping,
+  // because the mutation read `chosen` from a closure that `useMutation` updates in an effect.
+  // A MutationObserver callback is the earliest point after that commit, so this is deterministic.
+  it('apply right after the found binding is shown sends it (no stale mapping)', async () => {
+    let applied: Record<string, unknown> | null = null;
+    setupI(IPREVIEW, (b) => {
+      applied = b as Record<string, unknown>;
+    });
+    const step = await goI(IFILE);
+    const row = within(step).getAllByTestId('import-ref')[0];
+    const dev = await within(row).findByTestId('import-binding-device');
+    await waitFor(() => expect(within(dev).getAllByRole('option')).toHaveLength(3));
+    const map = within(row).getByTestId('import-map-b1') as HTMLSelectElement;
+    const clicked = new Promise<void>((resolve) => {
+      const mo = new MutationObserver(() => {
+        if (map.value !== '31') return;
+        mo.disconnect();
+        screen.getByTestId('import-apply').click();
+        resolve();
+      });
+      mo.observe(map, { childList: true, subtree: true });
+    });
+    fireEvent.change(dev, { target: { value: '7' } });
+    await clicked;
+    await waitFor(() => expect(applied).not.toBeNull());
+    expect(applied!.mapping).toEqual({ b1: 31 });
+  });
+
   it('an older server (no used_by / reason / templates) renders as before', async () => {
     const old = {
       ...IPREVIEW,
