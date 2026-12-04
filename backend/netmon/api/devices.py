@@ -256,6 +256,7 @@ async def patch_device(
     moved = False  # [if-noise] another group: the sensors may inherit other overrides
     identity_changed = False  # [2b-2] host / credentials: class detection must run again
     flags_changed = False
+    warnings: list[dict] = []  # [infra-S7] NL-V 5 move warnings
     if "group_id" in fields and body.group_id is not None and body.group_id != d.group_id:
         if await session.get(Group, body.group_id) is None:
             raise validation_error(["body", "group_id"], "group does not exist")
@@ -264,11 +265,8 @@ async def patch_device(
         moved = True
         from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: the inherited credential
 
-        await session.flush()
-        if (
-            name := await vhost_guard.vhost_credential_conflict(session, device_id=d.id)
-        ) is not None:
-            raise validation_error(["body", "group_id"], vhost_guard.vhost_save_message(name))
+        await session.flush()  # never refused: a warning (the credential is not sent)
+        warnings = await vhost_guard.vhost_move_warnings(session, device_ids=[d.id])
     if "dependency" in fields and body.dependency is not None:
         deps.apply_dependency(
             d, await deps.validated_dependency(session, body.dependency, ["body", "dependency"])
@@ -349,7 +347,7 @@ async def patch_device(
     if (grouping_changed or enabled_changed) and rt.alerts is not None:
         await rt.alerts.grouping_changed([d.id])  # [grouping] collecting incident released
     rt.config_changed("device", d.id, "updated")
-    return await _dout(rt, session, d)
+    return {**await _dout(rt, session, d), "warnings": warnings}
 
 
 @router.post("/api/devices/{device_id}/credentials/{kind}/copy-from-profile")

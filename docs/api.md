@@ -329,7 +329,7 @@ call; see [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
 | `GET /api/groups` | viewer | Query: `parent_id` (int, or `root`). Omitted = all groups. | Page of `Group`, sorted by `sort_order, name` |
 | `POST /api/groups` | admin | `{"name":"Branch TLV","parent_id":1,"description":"","snmp_credentials":null,"sort_order":0}` (only `name` is required) | `201 Group` |
 | `GET /api/groups/{id}` | viewer | — | `Group` |
-| `PATCH /api/groups/{id}` | admin | Subset of the create fields. `"snmp_credentials": null` = inherit. | `Group`. Can return `400 group_cycle`. |
+| `PATCH /api/groups/{id}` | admin | Subset of the create fields. `"snmp_credentials": null` = inherit. | `Group` **+ `warnings: MoveWarning[]`** ([infra-S7], [§ tree-move](#tree-move-moving-devices-and-groups)). Can return `400 group_cycle`. |
 | `DELETE /api/groups/{id}` | admin | — | `204`. **Cascades** to child groups, devices and sensors. The UI must confirm first. |
 
 ### Devices
@@ -339,7 +339,7 @@ call; see [§ Moving devices and groups](#tree-move-moving-devices-and-groups).
 | `GET /api/devices` | viewer | Query: `group_id`, `status`, `q` (an ILIKE match on name or host) | Page of `Device`, sorted by `name` |
 | `POST /api/devices` | admin | See below | `201 Device` |
 | `GET /api/devices/{id}` | viewer | — | `Device` |
-| `PATCH /api/devices/{id}` | admin | Subset of the create fields. `"enabled": false` pauses all of its sensors. | `Device` |
+| `PATCH /api/devices/{id}` | admin | Subset of the create fields. `"enabled": false` pauses all of its sensors. | `Device` **+ `warnings: MoveWarning[]`** ([infra-S7], [§ tree-move](#tree-move-moving-devices-and-groups)) |
 | `DELETE /api/devices/{id}` | admin | — | `204` (cascades to its sensors) |
 | `GET /api/devices/{id}/snmp/interfaces` | admin | — | See below. A timeout or auth failure → `502 snmp_error`. |
 | **[1.3]** `GET /api/devices/{id}/ports.csv` | viewer | — | Ports × connected MACs as CSV ([§ 1.3](#13-release-13-contract)) |
@@ -963,8 +963,12 @@ Response `200`:
                  "sensors_skipped": [ { "name": "Disk /volume1", "type": "snmp_disk", "reason": "probe_failed",
                                         "message": "Storage '/volume1' not found" } ] } ],
   "errors": [ { "result_id": 815, "code": "device_exists", "message": "A device with this host already exists",
-                "device_id": 4 } ] }
+                "device_id": 4 } ],
+  "warnings": [] }
 ```
+
+**[infra-S7]** `warnings: MoveWarning[]` as for the moves ([§ tree-move](#tree-move-moving-devices-and-groups)); the
+created devices have no binding yet, so it is `[]` today.
 
 `errors[].code` ∈ `not_found`, `device_exists`, `internal_error`; `device_id` is null except for `device_exists`.
 For an unexpected failure the `message` is the fixed text `Internal error` (details only in the server log);
@@ -3398,8 +3402,17 @@ Response `200`:
 ```json
 { "target_group_id": 2,
   "moved":   { "device_ids": [3, 4], "group_ids": [7] },
-  "skipped": { "device_ids": [], "group_ids": [] } }
+  "skipped": { "device_ids": [], "group_ids": [] },
+  "warnings": [] }
 ```
+
+**[infra-S7] `warnings: MoveWarning[]`** (NL-V 5, network lead option b) — on every move path: this response,
+`PATCH /api/devices/{id}`, `PATCH /api/groups/{id}` and `POST /api/discovery/scans/{id}/import`; always present,
+`[]` when none. A move is **never refused** for it:
+`type MoveWarning = { code: "vhost_credential_not_sent"; device_id: number; device: string }` — one per moved device
+(or device below a moved group) that has a binding with an `http_get` `vhost` check and whose effective `http_api`
+credential would authenticate after the move; that credential is not sent with the vhost request (send-time rule),
+the UI says so. Never a secret.
 
 **`POST /api/tree/move/preview`** (admin): a dry run with the same body. It runs the same checks and returns the
 same errors, changes nothing and writes no audit row. The UI calls it when the confirmation opens and shows the

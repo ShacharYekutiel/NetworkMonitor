@@ -587,10 +587,11 @@ async def test_nlv5_credential_side_refused_at_save(
 ) -> None:
     """NL-V 5, the other direction: once a device has a vhost binding, a save that would make an
     http_api credential that authenticates reach it — the device's own, its group's (inherited),
-    a profile chosen for it, an edit of that profile, moving the device into a group with one,
-    moving such a group above it — is a 422, and the request's transaction is rolled back (the
-    stored credentials, profiles, assignments and the device / group rows are byte-for-byte as
-    before)."""
+    a profile chosen for it, an edit of that profile — is a 422, and the request's transaction is
+    rolled back (the stored credentials, profiles, assignments and the device / group rows are
+    byte-for-byte as before). Moving the device into a group with one, or such a group above it,
+    is never refused (network lead, option b): the move answers a `vhost_credential_not_sent`
+    warning."""
     from tests.conftest import make_device
 
     async def stored() -> list[Any]:
@@ -665,16 +666,23 @@ async def test_nlv5_credential_side_refused_at_save(
         r = await admin.put(f"/api/groups/{auth_gid}/node-credentials/http_api",
                             json={"profile_id": auth_profile})  # fmt: skip
         assert r.status_code == 200, r.text  # no vhost device below it yet
-        # moving the device below that group: refused at group_id
-        await refused(admin.patch(f"/api/devices/{dev['id']}", json={"group_id": auth_gid}),
-                      "group_id")  # fmt: skip
-        # moving the farm's group below that group: refused at parent_id, only when the farm
-        # inherits (the farm group's own trust-only credential would win: clear it first)
+        warn = [{"code": "vhost_credential_not_sent", "device_id": dev["id"], "device": "farm-vh2"}]
+        # moving the device below that group: done, with the warning
+        r = await admin.patch(f"/api/devices/{dev['id']}", json={"group_id": auth_gid})
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        r = await admin.patch(f"/api/devices/{dev['id']}", json={"group_id": gid})
+        assert r.status_code == 200 and r.json()["warnings"] == [], r.text  # back: trust only
+        # moving the farm's group below that group: the warning only when the farm inherits
+        # (the farm group's own trust-only credential wins: no warning; cleared: the warning)
+        r = await admin.patch(f"/api/groups/{gid}", json={"parent_id": auth_gid})
+        assert r.status_code == 200 and r.json()["warnings"] == [], r.text
+        r = await admin.patch(f"/api/groups/{gid}", json={"parent_id": None})
+        assert r.status_code == 200, r.text
         r = await admin.put(f"/api/groups/{gid}/node-credentials/http_api",
                             json={"credentials": None})  # fmt: skip
         assert r.status_code == 200, r.text
-        await refused(admin.patch(f"/api/groups/{gid}", json={"parent_id": auth_gid}),
-                      "parent_id")  # fmt: skip
+        r = await admin.patch(f"/api/groups/{gid}", json={"parent_id": auth_gid})
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
         # a device without a vhost binding keeps its credential as before
         other = await make_device(admin, name="plain-api", host="127.0.0.2")
         r = await admin.put(f"/api/devices/{other['id']}/node-credentials/http_api", json=basic)
@@ -760,16 +768,105 @@ async def test_nlv5_save_check_scoped_to_the_affected_devices(
             (admin.put(f"/api/groups/{ga}/node-credentials/http_api", json=basic), "credentials"),
             (admin.put(f"/api/devices/{a['id']}/node-credentials/http_api", json=basic),
              "credentials"),
-            (admin.patch(f"/api/groups/{ga}", json={"parent_id": gb}), "parent_id"),
-            (admin.patch(f"/api/devices/{a['id']}", json={"group_id": ga}), None),
         ):  # fmt: skip
             r = await call
-            if loc is None:  # same group: not a move, nothing to check
-                assert r.status_code == 200, r.text
-                continue
             assert r.status_code == 422, r.text
             d = r.json()["error"]["details"][0]
             assert d["loc"] == ["body", loc] and "farm-a" in d["msg"], d
+        # a move that reaches A: never refused, warns about A only (B's own credential wins)
+        r = await admin.patch(f"/api/groups/{ga}", json={"parent_id": gb})
+        assert r.status_code == 200, r.text
+        assert [w["device"] for w in r.json()["warnings"]] == ["farm-a"]
+    finally:
+        rt.features.values.pop("infra_applications", None)
+
+
+@requires_db
+async def test_nlv5_moves_warn_never_refuse(
+    rt: Any, admin: httpx.AsyncClient, vh_templates: None
+) -> None:
+    """Network lead, option b: every move path is done and answers `warnings` — one
+    `vhost_credential_not_sent` per moved device (or device below a moved group) with a vhost
+    check whose effective http_api credential would now authenticate (the send-time rule
+    already keeps the credential off the request): PATCH device group_id, PATCH group
+    parent_id, POST /api/tree/move (one device, a group, several devices at once), and the
+    discovery import into a group (new devices have no binding yet: always `[]`)."""
+    from tests.conftest import make_device
+
+    rt.features.values["infra_applications"] = True
+    try:
+        r = await admin.post("/api/groups", json={"name": "Plain farm group"})
+        assert r.status_code == 201, r.text
+        fg = int(r.json()["id"])
+        r = await admin.post("/api/groups", json={"name": "Authenticating group"})
+        assert r.status_code == 201, r.text
+        ag = int(r.json()["id"])
+        r = await admin.put(
+            f"/api/groups/{ag}/node-credentials/http_api",
+            json={"credentials": {"auth": "basic", "username": "u", "password": "pw-MARKER"}},
+        )
+        assert r.status_code == 200, r.text  # no vhost device below it
+        farm = await make_device(admin, name="farm-mv", host="127.0.0.1", infra_kind="service",
+                                 group_id=fg)  # fmt: skip
+        plain = await make_device(admin, name="plain-mv", host="127.0.0.2", group_id=fg)
+        body = {"template_id": "t_vh", "params": {"apps": [{"id": "a", "host": VHOST}]}}
+        r = await admin.post(f"/api/devices/{farm['id']}/bindings", json=body)
+        assert r.status_code == 201, r.text
+        warn = [{"code": "vhost_credential_not_sent", "device_id": farm["id"], "device": "farm-mv"}]
+
+        async def place(device_group: int, group_parent: int | None = None) -> None:
+            r = await admin.post("/api/tree/move", json={"device_ids": [farm["id"], plain["id"]],
+                                 "target_group_id": device_group})  # fmt: skip
+            assert r.status_code == 200, r.text
+            r = await admin.patch(f"/api/groups/{fg}", json={"parent_id": group_parent})
+            assert r.status_code == 200, r.text
+
+        # PATCH /api/devices/{id}
+        r = await admin.patch(f"/api/devices/{farm['id']}", json={"group_id": ag})
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        assert r.json()["group_id"] == ag and "pw-MARKER" not in r.text
+        r = await admin.patch(f"/api/devices/{farm['id']}", json={"name": "farm-mv"})
+        assert r.status_code == 200 and r.json()["warnings"] == [], r.text  # not a move
+        await place(fg)
+        # PATCH /api/groups/{id}
+        r = await admin.patch(f"/api/groups/{fg}", json={"parent_id": ag})
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        assert r.json()["parent_id"] == ag
+        await place(fg)
+        # POST /api/tree/move: one device (drag and drop)
+        r = await admin.post("/api/tree/move", json={"device_ids": [farm["id"]],
+                             "target_group_id": ag})  # fmt: skip
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        await place(fg)
+        # POST /api/tree/move: a group
+        r = await admin.post("/api/tree/move", json={"group_ids": [fg], "target_group_id": ag})
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        await place(fg)
+        # POST /api/tree/move: several devices at once (bulk "Move to…"): only the vhost device
+        r = await admin.post("/api/tree/move", json={"device_ids": [plain["id"], farm["id"]],
+                             "target_group_id": ag})  # fmt: skip
+        assert r.status_code == 200 and r.json()["warnings"] == warn, r.text
+        assert sorted(r.json()["moved"]["device_ids"]) == sorted([plain["id"], farm["id"]])
+        # a move that reaches no vhost device: []
+        r = await admin.post("/api/tree/move", json={"device_ids": [plain["id"]],
+                             "target_group_id": fg})  # fmt: skip
+        assert r.status_code == 200 and r.json()["warnings"] == [], r.text
+        # discovery import into the authenticating group: the field is there, always []
+        async with rt.sessionmaker() as session:
+            sid = (await session.execute(text(
+                "INSERT INTO discovery_scans (trigger, status, targets, total_hosts, started_at, "
+                "finished_at) VALUES ('manual', 'completed', '{127.0.0.9}', 1, now(), now()) "
+                "RETURNING id"))).scalar_one()  # fmt: skip
+            rid = (await session.execute(text(
+                "INSERT INTO discovery_results (scan_id, ip, ping_ok, snmp_ok, device_class, "
+                "suggested_template, is_new) VALUES (:s, '127.0.0.9', true, false, 'unknown', "
+                "'generic_ping', true) RETURNING id"), {"s": sid})).scalar_one()  # fmt: skip
+            await session.commit()
+        item = {"result_id": rid, "template_id": "generic_ping"}
+        r = await admin.post(f"/api/discovery/scans/{sid}/import",
+                             json={"group_id": ag, "items": [item]})  # fmt: skip
+        assert r.status_code == 200, r.text
+        assert len(r.json()["created"]) == 1 and r.json()["warnings"] == [], r.text
     finally:
         rt.features.values.pop("infra_applications", None)
 

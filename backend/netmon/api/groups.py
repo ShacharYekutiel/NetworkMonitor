@@ -182,14 +182,12 @@ async def patch_group(
         await _check_unique(session, new_parent, new_name, g.id)
     g.parent_id = new_parent
     g.name = new_name
+    warnings: list[dict] = []  # [infra-S7] NL-V 5 move warnings
     if new_parent != before.get("parent_id"):  # [infra-S7] NL-V 5: what devices inherit
         from netmon.infra.bindings import vhost_guard
 
-        await session.flush()
-        if (
-            name := await vhost_guard.vhost_credential_conflict(session, group_id=g.id)
-        ) is not None:
-            raise validation_error(["body", "parent_id"], vhost_guard.vhost_save_message(name))
+        await session.flush()  # never refused: a warning (the credential is not sent)
+        warnings = await vhost_guard.vhost_move_warnings(session, group_ids=[g.id])
     if "description" in fields and body.description is not None:
         g.description = body.description
     if "sort_order" in fields and body.sort_order is not None:
@@ -223,9 +221,10 @@ async def patch_group(
     if grouping_changed and rt.alerts is not None:  # [grouping] devices below may be off now
         await rt.alerts.grouping_changed(None)
     rt.config_changed("group", g.id, "updated")
-    return group_out(
+    out = group_out(
         g, await load_inventory(session), noise_ov.glob_of(rt), await grouping_glob(session)
     )
+    return {**out, "warnings": warnings}
 
 
 @router.delete("/api/groups/{group_id}", status_code=204)
@@ -452,6 +451,11 @@ async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit)
             raise ApiError(400, "group_cycle", "A group cannot be moved below itself")
     # a device that inherits its dependency now inherits from the new groups
     await deps.check_no_cycle(session)
+    from netmon.infra.bindings import vhost_guard  # [infra-S7] NL-V 5: a warning, never a block
+
+    warnings = await vhost_guard.vhost_move_warnings(
+        session, device_ids=[d for d, _ in plan.devices], group_ids=[g for g, _ in plan.groups]
+    )
     await commit_or_conflict(session)
     if rt.scheduler:
         for did, _old in plan.devices:
@@ -464,4 +468,4 @@ async def tree_move(body: TreeMoveIn, _: Admin, rt: RT, session: DB, ctx: Audit)
         rt.config_changed("group", gid, "updated")
     for did, _old in plan.devices:
         rt.config_changed("device", did, "updated")
-    return _plan_out(plan)
+    return {**_plan_out(plan), "warnings": warnings}
