@@ -8141,6 +8141,15 @@ frame or export.
   `EMS` — reading S2-06). **An `events` declaration needs a `cursor` on its query** (on every variant that has the
   declaration): without one the loader refuses the file — `events need a cursor on query X` (reading S2-06: without a
   cursor every collection would write the same events again). Effect: § Vendor events below.
+- **`views[].backed_by`** (S2-15, stretch; architecture § IT.7.12a): `{template: <template id>, match: "nfs" |
+  "vmfs_naa"}` — only on set views (`backed_by is not allowed on object views`), one per view; source attributes the
+  view's set must declare: `nfs` → `nas_host`, `nas_path`; `vmfs_naa` → `naa` (`backed_by X needs attributes … on
+  set Y`); `unknown matcher: X`. Column fields gain `backed_by.label`, `backed_by.device`, `backed_by.status`,
+  `backed_by.attr.<a>` (only in a view with `backed_by`, else `unknown field: X`; not sortable, not searchable). The
+  target template's sets are read by fixed names (`nfs`: `lifs` {`address`, `svm`}, `volumes` {`svm`,
+  `junction_path`}; `vmfs_naa`: `luns` {`serial`}); missing at read time → null cells. Nothing is stored. Present in
+  the normalised form only when declared (existing digests unchanged). Template attributes it adds: `vmware_vcenter`
+  set `datastores` + `nas_host` (address), `nas_path`, `naa`; `netapp_ontap` set `volumes` + `junction_path`.
 - **Support phase `full`** (S1 § Support phases, the phase list): NetApp's "full support"; **counted**
   (`COUNTED_PHASES` gains it). Unknown phases still refused.
 

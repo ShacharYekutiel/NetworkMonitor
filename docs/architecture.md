@@ -5729,6 +5729,73 @@ REST responses per version (9.8, 9.12, latest), static mock server". S2-Q0 build
 
 None. httpx (present), the standard library; the mock server is standard library only.
 
+#### IT.7.12a S2-15 `backed_by`: datastore → ONTAP volume / LUN (stretch; contract settled 2026-12-04)
+
+B1's proposal, checked against the F0 views engine (`infra/views/engine.py`), api.md `ViewPage` and data-model
+`views[]`, is accepted with the rulings below. Nothing is stored: the link is computed per page at read time,
+like F0's `lookup`, but across bindings of **another** template.
+
+- **File format** (schema 2, additive; data-model § [infra-S2] Schema-2 additions): `views[].backed_by: {template:
+  <template id>, match: nfs | vmfs_naa}`. These are named matchers only: no expressions, no field names in the file.
+  It is allowed only on **set** views (`backed_by is not allowed on object views`), at most one per view, and
+  `backed_by` and `lookup` may coexist. The loader checks the template id's syntax and the matcher name
+  (`unknown matcher: X`). It also checks that this view's set declares the matcher's source attributes
+  (`backed_by nfs needs attributes nas_host, nas_path on set X`). The target template is another file, so the loader
+  does not check it; at read time a missing or unbound target gives `null` cells, never an error.
+- **Matchers** (code, `netmon.infra.views.backed_by`, pure parts unit-tested):
+  - `nfs`. Source attributes `nas_host`, `nas_path`. Target sets `lifs` (`address`, `svm`) and `volumes` (`svm`,
+    `junction_path`).
+    1. Find the LIF rows whose `address` equals `nas_host`. Addresses are normalised (IPv6 compressed, lower case);
+       only an IP literal can match, so a host **name** in `nas_host` gives no match (open question IT.7.13-7).
+    2. Among the volumes of the same binding and the same `svm`, take the one whose `junction_path` is the
+       **longest segment-wise prefix** of `nas_path` (trailing `/` ignored). The query uses an exact `IN` over the
+       ≤ 32 segment prefixes of each page row's path, never a `LIKE`.
+  - `vmfs_naa`. Source attribute `naa` (the datastore's extent device names, `,`-joined). Target set `luns`
+    (`serial`). Each `naa.600a0980<hex>` id is decoded into an ONTAP LUN serial by one fixed function (the hex is the
+    ASCII serial; NetApp's NAA prefix `600a0980` is **unverified**, recollection — fixture + stop). Ids of other
+    vendors are ignored. The first extent that matches wins.
+- **Columns:**
+  - `backed_by.label`: the target row's label.
+  - `backed_by.device`: the target binding's device **name**, never its host. This is the same rule as the F0
+    `device` column, so it is not blanked on kiosks; ruling (b).
+  - `backed_by.status`: the target instance sensor's status, `null` without a sensor.
+  - `backed_by.attr.<a>`: an attribute of the target row. The column's `address: true` flag blanks it on kiosks
+    without `show_addresses`, as any column.
+  - The source `nas_host` column of the datastores view is flagged `address`.
+  - `backed_by.*` columns are **neither sortable nor searchable** (as `lookup.*`; a sort on one → `422`).
+- **Several matches** → the first by instance id. The row gets **`backed_by_ambiguous: true`** (an additive row key,
+  present only on views with `backed_by`), and the UI marks the cell "several candidates". **No match** → the cells
+  are `null` and the flag is `false`.
+- **Scope, ruling (a):** the candidates are the target template's bindings whose device the **requesting principal can
+  see**, by the same visibility predicate as `GET /api/views` / `GET /api/bindings/{id}/views/{view}`. That covers:
+  - a signed-in user: what his permissions show him;
+  - a dashboard: the **viewer's** principal, as every widget, so a shared dashboard never widens anything;
+  - a kiosk: the screen's `scope_group_id` subtree.
+
+  The scope is **not** the view's own group subtree, because storage and vCenter normally sit in different groups,
+  so a group-limited search would almost never match. A device the principal cannot see is never a candidate, so no
+  cell, flag or count can reveal it (test: a volume outside a kiosk's scope gives `null`, not `ambiguous`). The
+  target's feature (`infra_storage`) must be ON, else every `backed_by.*` cell is `null`.
+- **Cost:** only when the page's columns include a `backed_by.*` field. `nfs` adds **2** statements per page (the
+  LIFs for the page's hosts, then the volumes for the found SVMs × path prefixes); `vmfs_naa` adds **1** (the LUNs
+  for the page's serials). The visibility predicate, the sets and the device names and statuses are joined inside
+  those statements, so there are no per-row statements and no extra statement for visibility (asserted with the
+  statement counter at 50 and 5 000 rows). There is no cache.
+- **Template changes:**
+  - `vmware_vcenter`: the `datastores` query reads `info.nas.remoteHost` → `nas_host`, `info.nas.remotePath` →
+    `nas_path`, and `info.vmfs.extent.diskName` → `naa`. The datastores set gains those three attributes (8 of 16),
+    and the `datastores` view gains `backed_by: {template: netapp_ontap, match: …}`. It uses one view per matcher,
+    since a view has one `backed_by`: the existing `datastores` view takes `nfs`, and a new view `datastores_vmfs`
+    takes `vmfs_naa`. Template version bump, so the binding upgrade only adds things.
+  - The vSphere kind must read a scalar **through a list of data objects** (`info.vmfs.extent.diskName` → the list
+    of names, `,`-joined, ≤ 16). That is an additive change of `vsphere/attrs.py` `read_path`. Today such a path
+    gives `null`, because data objects flatten to `null`. The deny-list still applies per segment.
+  - `netapp_ontap`: volumes gain `junction_path` ← `nas.path` (**unverified** field name). The LUNs' `serial` already
+    exists. Template version bump.
+- **Not in S2-15:** the reverse column (an ONTAP volume → the datastores on it), names in `nas_host`, NFS 4.1
+  multi-host datastores (`info.nas.remoteHostNames`: the first host only), and storing `infra_relations` rows
+  (`backed_by` stays unstored: the relation table's `from_device_id` must be a device).
+
 #### IT.7.13 Open technical questions (not product questions)
 
 1. **Basic authentication on every supported release** (design § 12 "unverified") — mock first, then the 9.12 stop;
@@ -5744,6 +5811,9 @@ None. httpx (present), the standard library; the mock server is standard library
 5. **Latency unit** of `metric.latency.*` (µs assumed) — fixture + stop.
 6. **ASA r2 / unified "storage units"** systems (newer platforms may expose block storage differently) and Cloud
    Volumes ONTAP — read best effort with the same paths; whatever does not answer is `not_present`.
+7. **NFS datastores mounted by host name** (`backed_by` `nfs`, IT.7.12a) — matching needs the LIF's DNS name
+   (ONTAP `dns_zone`?) or a resolution at collection time; neither is in S2-15. Until then such datastores show no
+   backing (null, not an error).
 
 #### IT.7.14 Work breakdown
 
