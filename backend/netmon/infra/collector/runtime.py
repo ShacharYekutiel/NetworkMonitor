@@ -1196,20 +1196,23 @@ class InfraCollector:
 
         src = pstate.SOURCES[gk[1]]
         via = "AND b.via_binding_id IS NULL " if src.via else ""
+        sql = (
+            "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
+            "FROM template_bindings b "
+            f"JOIN {src.table} s ON s.binding_id = b.id "
+            "LEFT JOIN infra_collection_state cs ON cs.device_id = b.device_id "
+            "AND cs.source = :src "
+            f"WHERE b.device_id = :d {via}ORDER BY b.id LIMIT 1"
+        )
+        if src.key_column == "device_id":  # [infra-S3] S3-08: one row per server
+            sql = (
+                "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
+                f"FROM {src.table} s "
+                "LEFT JOIN infra_collection_state cs ON cs.device_id = s.device_id "
+                "AND cs.source = :src WHERE s.device_id = :d"
+            )
         async with self.rt.sessionmaker() as session:
-            row = (
-                await session.execute(
-                    text(
-                        "SELECT s.risk_accepted_digest, s.privileges_excess, cs.state, cs.error "
-                        "FROM template_bindings b "
-                        f"JOIN {src.table} s ON s.binding_id = b.id "
-                        "LEFT JOIN infra_collection_state cs ON cs.device_id = b.device_id "
-                        "AND cs.source = :src "
-                        f"WHERE b.device_id = :d {via}ORDER BY b.id LIMIT 1"
-                    ),
-                    {"d": gk[0], "src": src.source},
-                )
-            ).first()
+            row = (await session.execute(text(sql), {"d": gk[0], "src": src.source})).first()
             block = bool(await settings_svc.get(session, src.protection_key))
             interval = float(await settings_svc.get(session, src.interval_key))
             batch = (
@@ -1326,7 +1329,8 @@ class InfraCollector:
         if blocked is not None:
             return blocked
         facts = None
-        if gk[1] in ("vsphere", "storage_api"):  # [infra-S1] S1-09 / [infra-S2] S2-07 gate
+        # [infra-S1] S1-09 / [infra-S2] S2-07 / [infra-S3] S3-08 (per device) gate
+        if gk[1] in ("vsphere", "storage_api", "winrm"):
             facts, short = await self._privilege_gate(gk)
             if short is not None:
                 return short

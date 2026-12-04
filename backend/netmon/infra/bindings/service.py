@@ -525,7 +525,32 @@ def sensor_binding_ref(config: Mapping[str, Any] | None, origin: str | None) -> 
         return None
     t = registry.current().service_by_id.get(tid)
     name = t["name"] if t is not None else {"en": tid, "he": tid}
-    return {"id": bid, "template_id": tid, "template_name": name}
+    return {"id": bid, "template_id": tid, "template_name": name, **sensor_identity(config or {})}
+
+
+def sensor_identity(cfg: Mapping[str, Any]) -> dict[str, Any]:
+    """[infra-S3] S3-08 (api.md § [infra-S3] Type changes, `Sensor.binding`): `kind`,
+    `sensor_key` (the template's sensor / set / rollup id, stable across template versions; a
+    `for_each` copy's **base** id), `instance_key` (instance sensors) and `item_id` (a `for_each`
+    copy), read from the sensor's `config` (no database change)."""
+    if cfg.get("rollup"):
+        kind, key = "rollup", cfg.get("rollup")
+    elif cfg.get("set"):
+        kind, key = "instance", cfg.get("set")
+    else:
+        kind, key = "sensor", cfg.get("sensor") or cfg.get("condition")
+    key = str(key or "")
+    item = cfg.get("item")
+    item_id = str(item["id"]) if isinstance(item, Mapping) and item.get("id") is not None else None
+    if item_id is not None and key.endswith(f"__{item_id}"):
+        key = key[: -len(item_id) - 2]  # `<base id>__<item id>` → the base id
+    inst = cfg.get("instance") if kind == "instance" else None
+    return {
+        "kind": kind,
+        "sensor_key": key,
+        "instance_key": str(inst) if inst is not None else None,
+        "item_id": item_id,
+    }
 
 
 # ------------------------------------------------------------------ [F0-07b] upgrades

@@ -44,6 +44,26 @@ def storage_checker() -> Checker:
     return ontap_privileges.check  # type: ignore[no-any-return]
 
 
+def winrm_checker() -> Checker:
+    """[infra-S3] S3-08 the WinRM reader is B1's S3-04 (`netmon.infra.winrm.privileges.check(
+    session) -> report`, CheckAccess + privileged groups); until it is installed a check reports
+    `unknown` (warning only, never blocking)."""
+    try:
+        from netmon.infra.winrm import privileges as winrm_privileges  # type: ignore[attr-defined]
+    except ImportError:
+
+        async def missing(_sess: Any) -> dict[str, Any]:
+            return unknown_report()
+
+        return missing
+    return winrm_privileges.check  # type: ignore[no-any-return]
+
+
+def checker_for(source: str) -> Checker:
+    """The collector-side reader of a source with a privilege state (not vSphere: S1's own)."""
+    return winrm_checker() if source == "winrm" else storage_checker()
+
+
 async def maybe_check(
     sess: Any, force: bool, interval_s: float, checker: Checker | None = None
 ) -> tuple[dict[str, Any] | None, bool]:

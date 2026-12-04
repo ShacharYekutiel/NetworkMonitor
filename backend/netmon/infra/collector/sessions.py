@@ -106,12 +106,14 @@ async def _storage_privileges(
     privilege GETs were sent)."""
     from netmon.infra.privileges import check, state
 
+    src = state.SOURCES[job.source]  # [infra-S3] S3-08: `winrm` too (keyed by device)
     want = dict((job.previous_facts or {}).get("privileges") or {})
     try:
         rep, ran = await check.maybe_check(
             sess,
             bool(want.get("force")) or not job.queries,
             float(want.get("interval_s") or check.DEFAULT_INTERVAL_S),
+            check.checker_for(job.source),
         )
     except CollectFailure as exc:
         extra["error"] = exc.collect_error()
@@ -129,7 +131,7 @@ async def _storage_privileges(
     extra["facts"] = {"privileges": {**(rep or {}), "checked": ran}}
     if state.blocking(rep, want.get("accepted_digest"), bool(want.get("block", True))):
         extra["error"] = CollectError(
-            "privileges", "excess_privileges", state.blocked_message(state.STORAGE, rep or {})
+            "privileges", "excess_privileges", state.blocked_message(src, rep or {})
         )
         return "failed", []
     if not job.queries:
@@ -286,7 +288,7 @@ class SessionPool:
                 )
             keep = True
             try:
-                if source in ("vsphere", "storage_api") and "privileges" in (
+                if source in ("vsphere", "storage_api", "winrm") and "privileges" in (
                     job.previous_facts or {}
                 ):
                     # [infra-S1] S1-09 / [infra-S2] S2-07: the privilege check comes first (the

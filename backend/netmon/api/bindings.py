@@ -27,6 +27,7 @@ from netmon.infra.bindings import upgrade as up
 from netmon.infra.collector.interface import DeviceRef, ExecCtx
 from netmon.infra.inventory import vsphere_bind  # [infra-S1] S1-14
 from netmon.infra.kinds import synthetic
+from netmon.infra.servers import hosts as server_hosts  # [infra-S3] S3-08
 from netmon.infra.storage import bind as storage_bind  # [infra-S2] S2-09
 from netmon.models import Device, Sensor
 from netmon.models.infra import TemplateBinding
@@ -240,6 +241,7 @@ async def create_binding(
     # [infra-S1] S1-14 conditions, privilege acceptance, host choice
     await vsphere_bind.after_bind(session, rt, b, device, body.vsphere, risk_report, actx, lang)
     await storage_bind.after_bind(session, rt, b, device, storage_report, actx)  # [infra-S2]
+    await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()
@@ -443,6 +445,7 @@ async def delete_binding(
             ),
         },
     )
+    await server_hosts.binding_deleted(session, device.id, binding_id)  # [infra-S3] S3-08
     await session.commit()
     from netmon.services import events as events_svc
 

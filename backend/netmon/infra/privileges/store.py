@@ -25,6 +25,13 @@ EXTRA_COLUMNS: dict[str, tuple[str, ...]] = {
         "cluster_uuid",
         "cluster_name",
     ),
+    "infra_winrm_hosts": (  # [infra-S3] S3-08
+        "privilege_notes",
+        "account_kind",
+        "os_caption",
+        "os_version",
+        "product_type",
+    ),
 }
 JSON_COLUMNS = ("privileges_excess", "privilege_notes")
 
@@ -37,9 +44,10 @@ def _features_on(rt: Any) -> list[PrivilegeSource]:
 
 
 async def source_row(session: Any, src: PrivilegeSource, binding_id: int) -> Any:
+    """The source row by its key (`src.key_column`: the binding id, or the device id)."""
     return (
         await session.execute(
-            text(f"SELECT * FROM {src.table} WHERE binding_id = :b"),  # noqa: S608 - code constant
+            text(f"SELECT * FROM {src.table} WHERE {src.key_column} = :b"),  # noqa: S608
             {"b": binding_id},
         )
     ).first()
@@ -55,7 +63,8 @@ async def apply_report(
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Store a report (data-model § `infra_vsphere_sources` / `infra_storage_sources` "Privilege
-    check and the block"); `extra`: further columns of the table (`EXTRA_COLUMNS`). Returns
+    check and the block"; [infra-S3] `infra_winrm_hosts`: `binding_id` is then the device id,
+    the table's key); `extra`: further columns of the table (`EXTRA_COLUMNS`). Returns
     `{"blocking", "warnings_changed"}` for the caller's after-commit work."""
     from netmon.services import audit
     from netmon.services import settings as settings_svc
@@ -92,9 +101,9 @@ async def apply_report(
     sets = ", ".join(f"{k} = EXCLUDED.{k}" for k in names)
     await session.execute(
         text(
-            f"INSERT INTO {src.table} AS s (binding_id, privileges_checked_at, "  # noqa: S608
+            f"INSERT INTO {src.table} AS s ({src.key_column}, privileges_checked_at, "  # noqa: S608
             f"{', '.join(names)}) VALUES (:b, now(), {values}) "
-            f"ON CONFLICT (binding_id) DO UPDATE SET privileges_checked_at = now(), {sets}"
+            f"ON CONFLICT ({src.key_column}) DO UPDATE SET privileges_checked_at = now(), {sets}"
         ),
         {"b": binding_id, **params},
     )
@@ -116,14 +125,19 @@ async def warnings(
     every device). One statement; only rows in `excess` / `unknown` are read."""
     if not sources:
         return {}
-    where = "" if device_ids is None else "AND b.device_id = ANY(:ids) "
-    parts = [
-        "SELECT b.device_id, s.privilege_state, s.privileges_digest, "  # noqa: S608
-        f"s.risk_accepted_digest FROM {src.table} s "
-        "JOIN template_bindings b ON b.id = s.binding_id "
-        f"WHERE s.privilege_state IN ('excess', 'unknown') {where}"
-        for src in sources
-    ]
+
+    def part(src: PrivilegeSource) -> str:
+        per_device = src.key_column == "device_id"  # [infra-S3] keyed by device: no join
+        dev = "s.device_id" if per_device else "b.device_id"
+        join = "" if per_device else "JOIN template_bindings b ON b.id = s.binding_id "
+        where = "" if device_ids is None else f"AND {dev} = ANY(:ids) "
+        return (
+            f"SELECT {dev} AS device_id, s.privilege_state, s.privileges_digest, "  # noqa: S608
+            f"s.risk_accepted_digest FROM {src.table} s {join}"
+            f"WHERE s.privilege_state IN ('excess', 'unknown') {where}"
+        )
+
+    parts = [part(src) for src in sources]
     marks = await session.execute(
         text(" UNION ALL ".join(parts)), {} if device_ids is None else {"ids": device_ids}
     )

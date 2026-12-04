@@ -33,6 +33,9 @@ class PrivilegeSource:
     audit_prefix: str  # audit actions `<prefix>.risk_accept` / `.risk_withdraw` / `.blocked`
     system_name: str  # in texts: "vCenter", "ONTAP"
     via: bool = False  # bindings collected through another one exist (`via_binding_id`)
+    # [infra-S3] the row key: one row per binding (`binding_id`), or per device (`device_id`:
+    # `infra_winrm_hosts`, one account and session per server whatever its bindings)
+    key_column: str = "binding_id"
 
 
 VSPHERE = PrivilegeSource(
@@ -54,7 +57,17 @@ STORAGE = PrivilegeSource(
     audit_prefix="infra_storage",
     system_name="ONTAP",
 )
-SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE)}
+WINRM = PrivilegeSource(  # [infra-S3] S3-08
+    source="winrm",
+    table="infra_winrm_hosts",
+    feature="infra_servers",
+    protection_key="infra_winrm_block_excess_privileges",
+    interval_key="infra_winrm_privilege_check_interval_s",
+    audit_prefix="infra_servers",
+    system_name="Windows",
+    key_column="device_id",
+)
+SOURCES: dict[str, PrivilegeSource] = {s.source: s for s in (VSPHERE, STORAGE, WINRM)}
 
 
 def excess_ids(rep: Mapping[str, Any] | None) -> list[str]:

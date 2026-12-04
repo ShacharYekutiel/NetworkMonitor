@@ -472,7 +472,16 @@ async def test_bind_creates_previewed_sensors(
         "instance": None,
         "rollup": None,
     }
-    assert h["binding"] == {"id": b["id"], "template_id": TID, "template_name": b["template_name"]}
+    assert h["binding"] == {
+        "id": b["id"],
+        "template_id": TID,
+        "template_name": b["template_name"],
+        # [infra-S3] S3-08 sensor identity (tests/test_infra_servers_api.py covers every kind)
+        "kind": "sensor",
+        "sensor_key": "health",
+        "instance_key": None,
+        "item_id": None,
+    }
     assert h["primary_channel"] == "state" and h["interval_s"] == 60
     ch = {c["key"]: c for c in h["channels"]}
     assert [c["key"] for c in h["channels"]] == ["state", "cpu_pct", "mem_pct"]
