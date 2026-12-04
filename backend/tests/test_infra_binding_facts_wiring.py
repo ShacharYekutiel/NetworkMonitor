@@ -24,7 +24,8 @@ def _snapshot(tid: str) -> dict[str, Any]:
     from netmon.infra.bindings import resolve
     from netmon.templates import registry
 
-    t = registry.load_builtin().service_by_id[tid]
+    # build only: install() would replace the process-wide library (and user_dir) for later tests
+    t = registry.build(registry.BUILTIN_DIR, None).service_by_id[tid]
     params = {p["key"]: p.get("default") for p in t["params"]}
     return resolve.resolve(t, params)
 
