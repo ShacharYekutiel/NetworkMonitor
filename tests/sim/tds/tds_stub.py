@@ -403,6 +403,7 @@ class TdsStub:
         port: int = 0,
         statements: dict[str, tuple[str, list[str]]] | None = None,
         profile: str = "readonly",
+        topology: str = "standalone",
         username: str = "netmon-test",
         password: str | None = None,
         state_dir: str | Path | None = None,
@@ -413,7 +414,9 @@ class TdsStub:
     ) -> None:
         self.version = version
         self.profile = profile
-        self.tables = tds_catalog.tables(version, profile)
+        self.topology = topology
+        self.tables = tds_catalog.tables(version, profile, topology)
+        self._table_of: dict[str, str] = {}  # query id → table (default: the same name)
         self.addresses = list(addresses)
         self._want_port = port
         self.port = 0
@@ -464,10 +467,16 @@ class TdsStub:
     def host(self) -> str:
         return self.addresses[0]
 
-    def add_statement(self, query_id: str, text: str, columns: list[str]) -> None:
-        if query_id not in self.tables:
-            raise ValueError(f"no table for query id {query_id!r}; known: {sorted(self.tables)}")
+    def add_statement(
+        self, query_id: str, text: str, columns: list[str], table: str | None = None
+    ) -> None:
+        """A catalog statement answered from ``table`` (default: the table named like the query
+        id), so several texts can read one table (e.g. the connection test's own ``about``)."""
+        table = table or query_id
+        if table not in self.tables:
+            raise ValueError(f"no table for query id {table!r}; known: {sorted(self.tables)}")
         self.statements[query_id] = (text, list(columns))
+        self._table_of[query_id] = table
 
     def set_keytab(self, keytab: str | Path, kerberos_users: list[str] | None = None) -> None:
         """The Kerberos acceptor's keytab (``MSSQLSvc/<name>:<port>``); ``kerberos_users``:
@@ -530,6 +539,10 @@ class TdsStub:
     def login7_with_password(self, addr: str | None = None) -> int:
         return sum(1 for e in self.entries("login7", addr) if e["has_password"])
 
+    def catalog_query_ids(self) -> list[str]:
+        """The query ids of the catalog statements received, in order (the read-only proof)."""
+        return [e["query_id"] for e in self.entries("batch") if e["kind"] == "catalog"]
+
     def info(self) -> dict[str, Any]:
         """The READY facts (never the password)."""
         return {
@@ -541,6 +554,7 @@ class TdsStub:
             "cert_sha256": self.cert_sha256,
             "version": self.version,
             "profile": self.profile,
+            "topology": self.topology,
             "username": self.username,
             "login": "per_run",
             "synthetic": tds_catalog.SYNTHETIC,
@@ -1072,13 +1086,14 @@ class TdsStub:
                 tok_error(1222, "Lock request time out period exceeded.") + tok_done(DONE_ERROR),
             )
             return
-        table = self.tables[qid]
+        name = self._table_of.get(qid, qid)
+        table = self.tables[name]
         if isinstance(table, dict) and "error" in table:
             number, cls, message = table["error"]
             send_message(t, PKT_REPLY, tok_error(number, message, cls=cls) + tok_done(DONE_ERROR))
             return
         _, columns = self.statements[qid]
-        if qid in tds_catalog.PER_DATABASE:  # DB_NAME(): the current database's rows only
+        if name in tds_catalog.PER_DATABASE:  # DB_NAME(): the current database's rows only
             table = [r for r in table if r.get("database_name") == current["database"]]
         rows = [
             {**r, "encrypt_option": "TRUE" if encrypted else "FALSE"}

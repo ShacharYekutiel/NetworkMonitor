@@ -595,10 +595,16 @@ def test_databases_is_one_joined_row_per_database(tds_sim_factory: Factory) -> N
     rows = {r[0]: dict(zip(DATABASES_JOINED, r, strict=True)) for r in query(stub, text)}
     assert list(rows) == ["master", "tempdb", "model", "msdb", "qa_app", "qa_reports"]
     app = rows["qa_app"]
-    assert app["full_backup_at"] < app["diff_backup_at"] < app["log_backup_at"]
+    assert app["full_backup_at"] < app["log_backup_at"] and app["diff_backup_at"] is None
     assert (tds_catalog.NOW - app["full_backup_at"]).total_seconds() / 3600 == 200
     assert rows["tempdb"]["full_backup_at"] is None and rows["model"]["log_backup_at"] is None
     assert rows["qa_reports"]["state_desc"] == "OFFLINE"
+    t = {r["name"]: r for r in tds_catalog.tables("2022")["databases"]}
+    # the statement's computed columns: ages against GETDATE() (= NOW), log age only off SIMPLE
+    assert (t["qa_app"]["full_backup_age_h"], t["qa_app"]["log_backup_age_h"]) == (200, 2)
+    assert (t["master"]["full_backup_age_h"], t["master"]["log_backup_age_h"]) == (20, None)
+    assert [n for n, r in t.items() if r["never_backed_up"]] == ["tempdb", "model"]
+    assert t["qa_reports"]["log_used_pct"] is None
     assert "backups" not in tds_catalog.tables("2022")  # folded into `databases`
 
 

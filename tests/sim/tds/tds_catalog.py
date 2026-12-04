@@ -129,28 +129,81 @@ def _databases() -> list[dict[str, Any]]:
                 "state_desc": "ONLINE",
                 "recovery_model_desc": recovery,
                 "log_reuse_wait_desc": "NOTHING",
-                "is_read_only": False,
-                "size_mb": 64.0 * (i + 1),
-                "volume_free_mb": 40960.0,
+                "is_read_only": 0,
+                "size_mb": 64 * (i + 1),
+                "volume_free_mb": 40960,
+                "volume_total_mb": 102400,
                 "log_used_pct": 12.5 + i,
             }
         )
     rows[-1]["state_desc"] = "OFFLINE"  # qa_reports: one database not online
+    rows[-1]["log_used_pct"] = None  # the statement reads log use of online databases only
     rows[-2]["log_reuse_wait_desc"] = "LOG_BACKUP"
     # msdb backupset, last finish per type (D full, I differential, L log); None = never
     backups = {
         "master": {"full_backup_at": _ago(20)},
         "msdb": {"full_backup_at": _ago(20)},
-        "qa_app": {  # full overdue (item 19 defaults: 168 h), differential and log recent
+        "qa_app": {  # full overdue (item 19 defaults: warning 168 h, down 336 h); log recent
             "full_backup_at": _ago(200),
-            "diff_backup_at": _ago(30),
             "log_backup_at": _ago(2),
         },
+        "qa_reports": {"full_backup_at": _ago(10), "log_backup_at": _ago(1)},
     }
     for r in rows:
+        b = backups.get(r["name"], {})
         for col in ("full_backup_at", "diff_backup_at", "log_backup_at"):
-            r[col] = backups.get(r["name"], {}).get(col)
+            r[col] = b.get(col)
+        full_or_diff = max(
+            (t for t in (r["full_backup_at"], r["diff_backup_at"]) if t), default=None
+        )
+        # DATEDIFF(hour, …, GETDATE()) with GETDATE() = NOW
+        r["full_backup_age_h"] = _hours(full_or_diff)
+        r["log_backup_age_h"] = (
+            _hours(r["log_backup_at"]) if r["recovery_model_desc"] != "SIMPLE" else None
+        )
+        r["never_backed_up"] = int(full_or_diff is None)
     return rows
+
+
+def _hours(t: dt.datetime | None) -> int | None:
+    return None if t is None else int((NOW - t).total_seconds() // 3600)
+
+
+# topologies (TdsStub(topology=...)): an Always On replica, an FCI
+AG_NAME = "QA-AG1"
+AG_LISTENER = "qa-ag1-listener.example.test"
+FCI_NAME = "QA-SQLFCI"
+TOPOLOGIES = ("standalone", "ag_replica", "fci")
+
+
+def _ag(local: str) -> dict[str, list[dict[str, Any]]]:
+    replicas = [(MACHINE, "PRIMARY"), ("QA-SQL-02", "SECONDARY")]
+    return {
+        "ag_replicas": [
+            {
+                "replica_key": f"{AG_NAME}/{name}",
+                "ag_name": AG_NAME,
+                "replica_server_name": name,
+                "role_desc": role if name == local else None,
+                "synchronization_health_desc": "HEALTHY",
+                "connected_state_desc": "CONNECTED" if name == local else None,
+            }
+            for name, role in replicas
+        ],
+        "ag_databases": [
+            {
+                "replica_db_key": f"{AG_NAME}/qa_app/{name}",
+                "ag_name": AG_NAME,
+                "database_name": "qa_app",
+                "replica_server_name": name,
+                "synchronization_state_desc": "SYNCHRONIZED",
+                "log_send_queue_size": 0,
+                "redo_queue_size": 0,
+            }
+            for name, _ in replicas
+        ],
+        "ag_listeners": [{"ag_name": AG_NAME, "dns_name": AG_LISTENER, "port": 1433}],
+    }
 
 
 def online_databases() -> list[str]:
@@ -204,8 +257,10 @@ def _privileges(profile: str) -> dict[str, Any]:
     }
 
 
-def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
-    """All query-id tables of one fixture version and login profile."""
+def tables(version: str, profile: str = "readonly", topology: str = "standalone") -> dict[str, Any]:
+    """All query-id tables of one fixture version, login profile and topology."""
+    if topology not in TOPOLOGIES:
+        raise ValueError(f"unknown topology {topology!r}; known: {TOPOLOGIES}")
     if version not in VERSIONS:
         raise ValueError(f"unknown fixture version {version!r}; known: {sorted(VERSIONS)}")
     if profile not in PROFILES:
@@ -219,9 +274,9 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
         "edition": v["Edition"],
         "engine_edition": v["EngineEdition"],
         "instance_name": None,
-        "machine_name": MACHINE,
-        "is_clustered": 0,
-        "is_hadr_enabled": 0,
+        "machine_name": FCI_NAME if topology == "fci" else MACHINE,
+        "is_clustered": int(topology == "fci"),
+        "is_hadr_enabled": int(topology == "ag_replica"),
         "encrypt_option": None,
     }
     out: dict[str, Any] = {
@@ -246,14 +301,14 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
             {
                 "job_id": "6f1c9a52-0000-4000-8000-000000000001",
                 "name": "qa-nightly-full",
-                "enabled": True,
+                "enabled": 1,
                 "last_run_outcome": 1,
                 "last_run_at": _ago(6),
             },
             {
                 "job_id": "6f1c9a52-0000-4000-8000-000000000002",
                 "name": "qa-index-maint",
-                "enabled": True,
+                "enabled": 1,
                 "last_run_outcome": 0,
                 "last_run_at": _ago(30),
             },
@@ -263,21 +318,27 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
                 "session_id": 61,
                 "blocking_session_id": 58,
                 "wait_type": "LCK_M_S",
-                "wait_time": 45000,
+                "wait_time": 45000,  # under the 60 s rule: not counted
                 "database_id": 5,
+                "database_name": "qa_app",
             }
         ],
-        "long_tx": [{"session_id": 58, "transaction_begin_time": _ago(0.5)}],
-        "perf": [
-            {"counter_name": "Page life expectancy", "instance_name": "", "cntr_value": 3600},
-            {"counter_name": "Batch Requests/sec", "instance_name": "", "cntr_value": 123456},
-            {"counter_name": "Buffer cache hit ratio", "instance_name": "", "cntr_value": 990},
+        "long_tx": [
             {
-                "counter_name": "Buffer cache hit ratio base",
-                "instance_name": "",
-                "cntr_value": 1000,
-            },
-            {"counter_name": "User Connections", "instance_name": "", "cntr_value": 12},
+                "transaction_id": "1001",
+                "session_id": 58,
+                "transaction_begin_time": _ago(0.5),
+                "age_s": 1800,
+            }
+        ],
+        # the perf statement aggregates sys.dm_os_performance_counters into one row
+        "perf": [
+            {
+                "page_life_expectancy": 3600,
+                "batch_requests_total": 123456,
+                "buffer_cache_hit_pct": 99.0,
+                "user_connections": 12,
+            }
         ],
         "services": [
             {
@@ -301,5 +362,7 @@ def tables(version: str, profile: str = "readonly") -> dict[str, Any]:
         "ag_databases": [],
         "ag_listeners": [],
     }
+    if topology == "ag_replica":
+        out.update(_ag(MACHINE))
     out.update(_privileges(profile))
     return out

@@ -17,6 +17,9 @@ Fixtures:
                        a service principal and returns its keytab. Skips without krb5kdc /
                        python-gssapi. A Kerberos client in the test process needs
                        ``KRB5_CONFIG=tds_kdc.krb5_conf`` (``tds_kdc.client_env(monkeypatch)``).
+  ``mssql_catalog(stub)``  registers the shipped statements (every variant of every
+                       ``mssql_instance`` query, the privilege reads, the connection test's own
+                       ``about`` / ``host``) so the stub answers exactly the product's catalog
   ``tds_sim_factory(..., kdc=tds_kdc)`` also puts ``MSSQLSvc/<server_name>:<port>`` in the KDC
                        and gives the stub its keytab (the port is known only after start).
 
@@ -126,6 +129,47 @@ def tds_kdc(tmp_path_factory: pytest.TempPathFactory) -> Iterator[TdsKdc]:
         yield TdsKdc(d, pw)
     finally:
         subprocess.run(["bash", str(KDC_SH), "stop", str(d)], capture_output=True, check=False)
+
+
+def mssql_catalog(stub: TdsStub, template: str = "mssql_instance") -> dict[str, str]:
+    """Registers the product's shipped statements on ``stub``; returns {statement id: table}.
+    Variants are ``<query id>``, ``<query id>#1``, …, all answered from the query's table."""
+    import yaml
+
+    from netmon.infra.sql import conntest, privileges
+    from tests.schema2_cases import load
+
+    lib = Path(__file__).resolve().parents[1] / "netmon" / "templates" / "library" / "microsoft"
+    tpl = load(yaml.safe_load((lib / f"{template}.yaml").read_text(encoding="utf-8")), "shipped")
+    out: dict[str, str] = {}
+
+    def add(sid: str, text: str, cols: list[str], table: str) -> None:
+        stub.add_statement(sid, text, cols, table=table)
+        out[sid] = table
+
+    for q in tpl["queries"]:
+        for i, part in enumerate(q.get("variants") or [q]):
+            f = part["fields"]
+            add(
+                q["id"] if i == 0 else f"{q['id']}#{i}",
+                f["statement"],
+                list(f["columns"].values()),
+                q["id"],
+            )
+    cols = {
+        "server_roles": ["role", "is_member"],
+        "server_permissions": ["permission_name"],
+        "privilege_databases": ["name"],
+        "db_roles": ["database_name", *privileges.DB_ROLES],
+        "db_permissions": ["database_name", "permission_name"],
+    }
+    for qid, text in privileges.STATEMENTS.items():
+        add(qid, text, cols[qid], qid)
+    about_cols = list(tpl["queries"][0]["fields"]["columns"].values())
+    if " ".join(conntest.ABOUT.split()) != " ".join(stub.statements["about"][0].split()):
+        add("about#conntest", conntest.ABOUT, about_cols, "about")
+    add("host#conntest", conntest.HOST, ["host_platform"], "host")
+    return out
 
 
 @pytest.fixture

@@ -75,6 +75,15 @@ Nothing was recorded from a real server, and every column is unverified per vers
   - A table `{"error": (number, class, message)}` is a version error, not a violation. Example: `host` before 2017
     → 208.
   - The shipped texts come with `mssql_instance.yaml` (S5-05).
+- **Shipped catalog.** `mssql_catalog(stub)` (`backend/tests/conftest_tds.py`) registers every variant of every
+  `mssql_instance` query (`<id>`, `<id>#1`, …), the privilege reads and the connection test's own `about` /
+  `host` texts. One table can answer several texts: `add_statement(id, text, columns, table=...)`.
+  `catalog_query_ids()` lists the catalog statements received, in order (the read-only proof).
+- **Topologies.** `TdsStub(topology=...)`:
+  - `standalone`, the default;
+  - `ag_replica`: `is_hadr_enabled` 1, availability group `QA-AG1` with two replicas, `qa_app` in it, and
+    listener `qa-ag1-listener.example.test`;
+  - `fci`: `is_clustered` 1, `machine_name` `QA-SQLFCI`.
 - **Other requests.** TRANS begin / commit / rollback (so `autocommit=False` works) and ATTENTION (DONE with the
   attention bit) are answered. RPC and other packet types → violation.
 
