@@ -419,6 +419,7 @@ def _cell(v: Any, max_chars: int) -> Any:
 
 
 _MISSING = resolve_pointer({}, "/x")  # http_get's "not resolved" marker
+MISSING = _MISSING
 
 
 def extract_row(item: Any, extract: list[Mapping[str, Any]], max_chars: int) -> Row:
@@ -521,13 +522,20 @@ async def execute(session: RestSession, q: ResolvedQuery, ctx: ExecCtx) -> Query
         return _result(q, started, "error", message=denylist.rest_path_message(path))
     if any(isinstance(v, Mapping) for v in (f.get("query") or {}).values()):
         return _result(q, started, "error", message="unresolved query parameter")
-    url = f"{session.base_url()}{path}?{query_string(f, ctx, q.timeout_s)}"
     from netmon.infra.rest import paging
 
+    url = f"{session.base_url()}{path}?{query_string(f, ctx, q.timeout_s)}"
+    start = None
+    if f.get("cursor"):  # a "since" query: from the stored cursor, else the look-back
+        start = paging.cursor_start(q, ctx)
+        url += "&" + paging.cursor_param(f, start)
     try:
-        records, truncated, next_cursor = await paging.collect(session, url, q, ctx, started)
+        records, truncated = await paging.collect(session, url, q, ctx, started)
     except PageError as exc:
         return _result(q, started, exc.status, message=exc.message)
     extract = list(f.get("extract") or [])
     rows = [extract_row(r, extract, ctx.cell_max_chars) for r in records]
-    return _result(q, started, "ok", rows=rows, truncated=truncated, cursor=next_cursor)
+    cursor = None
+    if start is not None:
+        cursor = paging.next_cursor(rows, str(f["cursor"]["field"]), start)
+    return _result(q, started, "ok", rows=rows, truncated=truncated, cursor=cursor)
