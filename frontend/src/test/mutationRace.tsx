@@ -20,6 +20,7 @@
 // the browser, unrelated responses arrive at independent times; tests delay them with
 // `stubFetch(..., delayMs)` so they do not coincide with the commit under test.
 import { Profiler, useLayoutEffect, useState, type ReactNode } from 'react';
+import { act } from '@testing-library/react';
 import { vi } from 'vitest';
 import type { Call } from './v13';
 
@@ -132,3 +133,6 @@ export function swappable<T>(initial: T) {
   };
   return { Host, swap };
 }
+
+/** Lets pending requests (session, providers) finish before the change under test. */
+export const settle = (ms = 50) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
