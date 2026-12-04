@@ -3,6 +3,9 @@
 - Table `infra_cluster_sources` (one per `windows_failover_cluster` binding: cluster facts, the
   node collection order, the node that served the last collection, per-node failures for the
   retry clock, the node preview's confirmation and pending choice; data-model § [infra-S4]).
+  S4-06 adds `created_nodes` (the node devices this cluster created: an unbind deletes / pauses
+  only those; linked devices are only unlinked) and `node_notices` (`{"<node name>": "added" |
+  "evicted"}`: a new or evicted node is announced once).
 - `infra_relations.source` CHECK gains `winrm` (`member_of` node device → cluster device).
 - `infra_query_cursors.query_id` widened to `varchar(64)` (per-node cursors
   `<query id>@<device id>`).
@@ -67,9 +70,16 @@ UPGRADE = [
         node_failures jsonb NOT NULL DEFAULT '{}',
         nodes_confirmed_at timestamptz NULL,
         pending_nodes jsonb NULL,
-        last_update_at timestamptz NULL
+        last_update_at timestamptz NULL,
+        created_nodes jsonb NOT NULL DEFAULT '[]',
+        node_notices jsonb NOT NULL DEFAULT '{}'
     )
     """,
+    # S4-06 (a database at the first cut of this provisional revision gains them too)
+    "ALTER TABLE infra_cluster_sources "
+    "ADD COLUMN IF NOT EXISTS created_nodes jsonb NOT NULL DEFAULT '[]'",
+    "ALTER TABLE infra_cluster_sources "
+    "ADD COLUMN IF NOT EXISTS node_notices jsonb NOT NULL DEFAULT '{}'",
     *_source_check(RELATION_SOURCES),
     f"ALTER TABLE infra_query_cursors ALTER COLUMN query_id TYPE varchar({CURSOR_ID_LEN})",
 ]

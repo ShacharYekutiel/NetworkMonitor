@@ -1711,7 +1711,16 @@ class InfraCollector:
         # the credential its rows were collected with
         handle = self._job_creds[gk] if gk in self._job_creds else self._creds.get(gk)
         ref = handle.ref if handle is not None else None
-        await self.writer.put(WriteItem(result, targets, ref, version_text))
+        cluster = self.plan.clusters.get(gk[0]) if gk[1] == "winrm" else None
+        await self.writer.put(
+            WriteItem(
+                result,
+                targets,
+                ref,
+                version_text,
+                cluster_binding=cluster.binding_id if cluster is not None else None,
+            )
+        )
 
     # ---------------------------------------------------------------- reads
     def query_status(self, binding_id: int) -> dict[str, dict[str, Any]]:

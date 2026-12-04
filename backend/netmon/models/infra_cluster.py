@@ -42,3 +42,11 @@ class InfraClusterSource(Base):
     nodes_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     pending_nodes: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     last_update_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # [S4-06] node devices this cluster created (an unbind deletes / pauses only these)
+    created_nodes: Mapped[list[int]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'")
+    )
+    # [S4-06] {"<node name>": "added" | "evicted"}: what was announced (once per change)
+    node_notices: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'")
+    )

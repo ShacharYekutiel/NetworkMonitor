@@ -68,3 +68,24 @@ Microsoft templates. B2: `migrations/versions/0035_*`, `models/infra_cluster.py`
 `api/infra_clusters.py`, `infra/inventory/hosts.py` (matcher extraction, S1 tests unchanged). Shared append-only:
 `models/__init__.py`, `services/settings.py`, router, `infra.{en,he}.json`, the events list cell (FE2, one optional
 cell; network-line page, flagged). QA: `tests/sim/winrm/cluster/*`, specs i26–i28.
+
+## Runtime rules (S4-05 / S4-06 readings, lead-accepted 7a5c911)
+
+Not owner decisions; reversible implementation defaults.
+
+1. The node retry clock (`infra_cluster_node_retry_s`) lives in the collector's memory; `node_failures` is stored for
+   display. A restart retries every node at once.
+2. A node's failure inside a cluster pass does not count toward that node's own authentication back-off (only its own
+   jobs do); the cluster device never counts an authentication failure.
+3. A node whose (device, `winrm`) collection is `blocked`, or whose account has unaccepted excess rights while the
+   protection is ON, never serves; the cluster pass runs no privilege check of its own (the node's `windows_server`
+   jobs do).
+4. Member nodes = the binding's `node_order`, then its `member_of` (source `winrm`) devices; an evicted node keeps its
+   relation (marked by the `nodes` set's `present = false`) and stays in the order until unlinked.
+5. An `each_node` query gives one merged result per pass (every node's rows with `node`); a node that failed only its
+   `each_node` query makes the pass `partial`, its name in the query's message.
+6. (S4-06) `infra_cluster_sources` gains `created_nodes` (node devices the cluster created: an unbind deletes / pauses
+   only these) and `node_notices` (`{"<node>": "added" | "evicted"}`, each change announced once) — in the
+   provisional `0035`; data-model § [infra-S4] to be updated by AR. Created nodes are bound with defaults, no
+   per-device dry run (as the AD import); a created node's `host` is its name plus the cluster's DNS suffix when known
+   (`MSCluster_Node` has no address, so matching is by name only).

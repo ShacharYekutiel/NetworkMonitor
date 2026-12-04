@@ -318,6 +318,7 @@ class WriteItem:
     credential_ref: str | None = None
     version_text: str | None = None  # for "not supported on <version>"
     enqueued_at: float = 0.0
+    cluster_binding: int | None = None  # [infra-S4] S4-06 a cluster pass of this binding
 
 
 @dataclass
@@ -922,6 +923,13 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
         from netmon.infra.inventory import writer as inv_writer
 
         inv_writer.after_commit(rt, inv_outcomes)
+    clusters = [it.cluster_binding for it in batch if it.cluster_binding]
+    if clusters:  # [infra-S4] S4-06 the bind-time node choice, new / evicted node notices
+        from netmon.infra.servers import cluster as cluster_nodes
+        from netmon.infra.servers import servers_on
+
+        if servers_on(rt):
+            cluster_nodes.after_write(rt, clusters)
     return len(rows)
 
 
