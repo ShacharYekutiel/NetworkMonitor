@@ -181,6 +181,7 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_eventlog_lookback_s": (900, 60, 86_400),
     "infra_ad_import_page_size": (500, 50, 5000),
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
+    "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12 (IT.8.5a)
 }
 SERVERS_REASONS: dict[str, str] = {
     "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
@@ -202,6 +203,8 @@ SERVERS_REASONS: dict[str, str] = {
     "is 1000 by default",
     "infra_ad_import_max": "computer objects shown in one import preview; more asks to narrow "
     "the OU or filter, never cut silently",
+    "infra_param_list_max_items": "each item of a list parameter adds queries and sensors; the "
+    "cap keeps one binding's collection bounded",
 }
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {

@@ -48,6 +48,13 @@ class WinrmBindIn(_In):
     accept_risk_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+class CompanionIn(_In):
+    """[infra-S3] S3-12 a companion template bound beside the main one (api.md, IT.8.5a)."""
+
+    template_id: str = Field(min_length=1, max_length=32)
+    params: dict[str, Any] | None = None
+
+
 class BindingCreate(_In):
     template_id: str = Field(min_length=1, max_length=32)
     params: dict[str, Any] | None = None
@@ -57,12 +64,15 @@ class BindingCreate(_In):
     vsphere: VsphereBindIn | None = None  # [infra-S1] S1-14
     storage: StorageBindIn | None = None  # [infra-S2] S2-09
     winrm: WinrmBindIn | None = None  # [infra-S3] S3-09
+    companions: list[CompanionIn] | None = Field(default=None, max_length=4)  # [infra-S3] S3-12
 
 
 class BindingPatch(_In):
     params: dict[str, Any] | None = None
     state: Literal["active", "paused"] | None = None
     dry_run: bool = False
+    # [infra-S3] S3-12 what happens to the sensors of removed list items (IT.8.5a)
+    removed_items: Literal["keep", "pause", "delete"] | None = None
 
 
 class UpgradeApply(_In):

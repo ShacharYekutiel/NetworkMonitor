@@ -11,6 +11,7 @@ the binding with its snapshot and creates its sensors."""
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
@@ -91,7 +92,12 @@ async def _new_status_sources(session: Any, device_id: int, snapshot: dict[str, 
 
 
 async def _preview(
-    session: Any, device: Device, snapshot: dict[str, Any], lang: str
+    session: Any,
+    device: Device,
+    snapshot: dict[str, Any],
+    lang: str,
+    template: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     ctx = await _exec_ctx(session)
     cap = await svc.setting(session, "infra_set_max_instances")
@@ -110,7 +116,11 @@ async def _preview(
     )
     runner = await _runner(session, device, ctx, snapshot)
     await session.rollback()  # no transaction stays open while the target answers
-    return await pv.run_preview(inp, runner)
+    out = await pv.run_preview(inp, runner)
+    out.setdefault("companions", [])  # [infra-S3] S3-12: always present
+    if template is not None and params is not None:  # [infra-S3] the items' notes (B1 ed25a2b)
+        out["warnings"] = list(out.get("warnings") or []) + resolve.item_warnings(template, params)
+    return out
 
 
 async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.ProbeOutcome:
@@ -184,17 +194,26 @@ async def create_binding(
     device = await svc.device_or_404(session, device_id)
     template = svc.template_for_bind(body.template_id)
     svc.require_feature(rt, svc.feature_of(template))
+    list_cap = int(await svc.setting(session, "infra_param_list_max_items"))  # [infra-S3]
     try:
-        params = resolve.validate_params(template, body.params)
+        params = resolve.validate_params(template, body.params, list_max_items=list_cap)
     except resolve.ParamError as exc:
-        raise svc.params_error(exc) from None
+        raise svc.params_error(exc, list_cap) from None
     ikey = resolve.instance_key(template, params)
     if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
         raise svc.binding_exists()
     limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
     snapshot = svc.snapshot_or_error(template, params, limit)
+    # [infra-S3] S3-12 companions: validated (422 at ["body","companions",i,...]) before anything
+    comps = await _companions(session, rt, device, template, ikey, body.companions or [], list_cap)
     if body.dry_run:
-        return await _preview(session, device, snapshot, lang)
+        out = await _preview(session, device, snapshot, lang, template, params)
+        out["companions"] = []
+        for ct, cparams, _ck, csnap in comps:
+            device = await svc.device_or_404(session, device_id)
+            cpv = await _preview(session, device, csnap, lang, ct, cparams)
+            out["companions"].append({**cpv, "template_id": ct["id"]})
+        return out
 
     # [infra-S1] S1-14 the `vsphere` body: checked, and a risk acceptance compared with a fresh
     # privilege check, before anything is created
@@ -211,6 +230,10 @@ async def create_binding(
     if winrm_report is not None:  # its own transaction ended before the remote call
         device = await svc.device_or_404(session, device_id)
     probe = await _probe(session, device, snapshot)
+    comp_probes = []  # [infra-S3] S3-12 each companion's own probe, before anything is created
+    for _ct, _cp, _ck, csnap in comps:
+        device = await svc.device_or_404(session, device_id)
+        comp_probes.append(await _probe(session, device, csnap))
     # the session's transaction ended before the remote call: read the device again
     device = await svc.device_or_404(session, device_id)
     if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
@@ -257,13 +280,119 @@ async def create_binding(
     await server_hosts.binding_created(session, b)  # [infra-S3] S3-08 the server's row
     await server_bind.after_bind(session, rt, b, device, winrm_report, actx)  # [infra-S3] S3-09
     await audit.record(session, actx, "binding.create", _entity(b, device.name), changes)
+    # [infra-S3] S3-12 companions in the same transaction (all or nothing)
+    comp_ids = [
+        await _create_companion(session, device, ct, cparams, ckey, csnap, cprobe, uid, lang, actx)
+        for (ct, cparams, ckey, csnap), cprobe in zip(comps, comp_probes, strict=True)
+    ]
     out = await svc.binding_out(session, rt, b)
     await session.commit()
-    rt.config_changed("binding", b.id, "created")
+    for bid in [b.id, *comp_ids]:
+        rt.config_changed("binding", bid, "created")
+        svc.run_soon(rt, bid)
     rt.config_changed("device", device.id, "updated")
     storage_bind.frame(rt, b.template_id, b.id, "created")  # [infra-S2] S2-09
-    svc.run_soon(rt, b.id)
     return JSONResponse(out, status_code=201)
+
+
+async def _companions(
+    session: Any,
+    rt: Any,
+    device: Device,
+    main: dict[str, Any],
+    main_ikey: str,
+    given: list[Any],
+    list_cap: int,
+) -> list[tuple[dict[str, Any], dict[str, Any], str, dict[str, Any]]]:
+    """[infra-S3] S3-12 (template, params, instance key, snapshot) of each companion; any
+    problem is a 422 at `["body","companions",i,…]` (dry run and apply alike)."""
+    from netmon.api.errors import ApiError
+
+    def at(i: int, exc: ApiError) -> ApiError:
+        details = []
+        for d in exc.details or []:
+            loc = list(d.get("loc") or ["body"])
+            details.append({**d, "loc": ["body", "companions", i, *loc[1:]]})
+        return ApiError(exc.status, exc.code, exc.message, details or None)
+
+    out = []
+    keys = {(main["id"], main_ikey)}
+    limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
+    for i, c in enumerate(given):
+        try:
+            t = svc.template_for_bind(c.template_id)
+        except ApiError:
+            raise validation_error(
+                ["body", "companions", i, "template_id"], "unknown template"
+            ) from None
+        svc.require_feature(rt, svc.feature_of(t))
+        try:
+            p = resolve.validate_params(t, c.params, list_max_items=list_cap)
+        except resolve.ParamError as exc:
+            raise at(i, svc.params_error(exc, list_cap)) from None
+        k = resolve.instance_key(t, p)
+        if (t["id"], k) in keys or await svc.find_binding(session, device.id, t["id"], k):
+            raise validation_error(["body", "companions", i, "template_id"], "already bound")
+        keys.add((t["id"], k))
+        try:
+            snap = svc.snapshot_or_error(t, p, limit)
+        except ApiError as exc:
+            raise at(i, exc) from None
+        out.append((t, p, k, snap))
+    return out
+
+
+async def _create_companion(
+    session: Any,
+    device: Device,
+    template: dict[str, Any],
+    params: dict[str, Any],
+    ikey: str,
+    snapshot: dict[str, Any],
+    probe: Any,
+    uid: int,
+    lang: str,
+    actx: Any,
+) -> int:
+    """One companion binding in the bind's transaction (its sensors, status sensors, sets, the
+    server row, one `binding.create` audit row)."""
+    b = TemplateBinding(
+        device_id=device.id,
+        template_id=template["id"],
+        template_version=int(template["version"]),
+        template_source="user" if template.get("source") == "user" else "builtin",
+        instance_key=ikey,
+        params=params,
+        resolved=snapshot,
+        resolved_digest=resolve.digest(template),
+        state="active",
+        created_by=uid,
+    )
+    _apply_probe(b, probe)
+    session.add(b)
+    await session.flush()
+    sensors = svc.build_binding_sensors(b, snapshot, lang, device.enabled)
+    status_sources = await _new_status_sources(session, device.id, snapshot)
+    sensors += [svc.build_status_sensor(device.id, src, device.enabled) for src in status_sources]
+    session.add_all(sensors)
+    cap = await svc.setting(session, "infra_set_max_instances")
+    session.add_all(svc.set_rows(b, snapshot, cap))
+    await session.flush()
+    await server_hosts.binding_created(session, b)
+    await audit.record(
+        session,
+        actx,
+        "binding.create",
+        _entity(b, device.name),
+        {
+            "template_id": [None, b.template_id],
+            "template_version": [None, b.template_version],
+            "instance_key": [None, b.instance_key],
+            "params": [None, params],
+            "sensors": [None, len(sensors)],
+        },
+    )
+    return int(b.id)
 
 
 # ---------------------------------------------------------------- params / state
@@ -278,11 +407,33 @@ async def patch_binding(
     new_snapshot = None
     new_params = None
     new_ikey = b.instance_key
+    item_diff: dict[str, tuple[list[str], list[str]]] = {}
+    gone: list[Sensor] = []
+    gone_pk: list[int] = []
     if body.params is not None:
+        list_cap = int(await svc.setting(session, "infra_param_list_max_items"))  # [infra-S3]
         try:
-            new_params = resolve.validate_params(source_template, body.params, base=b.params)
+            new_params = resolve.validate_params(
+                source_template, body.params, base=b.params, list_max_items=list_cap
+            )
         except resolve.ParamError as exc:
-            raise svc.params_error(exc) from None
+            raise svc.params_error(exc, list_cap) from None
+        # [infra-S3] S3-12 added / removed list items; removed items with sensors need a choice
+        item_diff = _item_diff(source_template, b.params, new_params)
+        removed = {(k, i) for k, (_a, r) in item_diff.items() for i in r}
+        if removed:
+            gone = [
+                s
+                for s in await svc.binding_sensors(session, b.id)
+                if isinstance((s.config or {}).get("item"), dict)
+                and (str(s.config["item"].get("param")), str(s.config["item"].get("id"))) in removed
+            ]
+        gone_pk = [int(s.id) for s in gone]  # the sensors are read again after the probe
+        if gone and body.removed_items is None and not body.dry_run:
+            raise validation_error(
+                ["body", "removed_items"],
+                f"{len(gone)} sensor(s) of removed items: keep, pause or delete (pause offered)",
+            )
         new_ikey = resolve.instance_key(source_template, new_params)
         if new_ikey != b.instance_key:
             other = await svc.find_binding(session, b.device_id, b.template_id, new_ikey)
@@ -303,6 +454,9 @@ async def patch_binding(
         probe = await _probe(session, device, new_snapshot)  # the params may move the target
         b = await _binding(session, rt, binding_id)
     before = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
+    old_owner = SimpleNamespace(  # [infra-S3] a kept item sensor is detached from the old one
+        resolved=b.resolved, variant_choice=b.variant_choice, params=b.params
+    )
     if new_params is not None and new_params != b.params:
         b.params = new_params
         b.instance_key = new_ikey
@@ -310,12 +464,25 @@ async def patch_binding(
         if probe is not None:
             _apply_probe(b, probe)
     paused_events: list[Any] = []
+    gone_ids: list[int] = []
+    if item_diff and new_snapshot is not None and b.resolved is new_snapshot:
+        device = await svc.device_or_404(session, b.device_id)  # read again after the probe
+        gone = [s for s in [await session.get(Sensor, i) for i in gone_pk] if s is not None]
+        gone_ids, paused_events = await _apply_items(
+            session, b, old_owner, device, new_snapshot, item_diff, gone, body.removed_items,
+            lang, rt,
+        )  # fmt: skip
     if body.state is not None:
         if body.state == "paused" and b.state != "paused":
-            paused_events = await svc.mark_paused(session, rt, b)  # IT-X8
+            paused_events += await svc.mark_paused(session, rt, b)  # IT-X8
         b.state = body.state
     after = {"params": b.params, "state": b.state, "instance_key": b.instance_key}
     changes = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
+    if item_diff:  # [infra-S3] S3-12 the audit lists the item ids
+        changes["items_added"] = [None, {k: a for k, (a, _r) in item_diff.items() if a}]
+        changes["items_removed"] = [None, {k: r for k, (_a, r) in item_diff.items() if r}]
+        if gone:
+            changes["removed_items"] = [None, body.removed_items]
     if changes:
         try:
             await session.flush()
@@ -335,7 +502,70 @@ async def patch_binding(
         svc.collector_changed(rt, b.id)
         if "state" in changes and b.state == "active":
             svc.run_soon(rt, b.id)
+    if gone_ids:  # [infra-S3] S3-12 removed items' sensors deleted
+        if rt.scheduler:
+            rt.scheduler.remove_many(gone_ids)
+        rt.spawn(delete_sensor_measurements(rt, gone_ids))
     return out
+
+
+def _item_diff(
+    template: dict[str, Any], old: dict[str, Any], new: dict[str, Any]
+) -> dict[str, tuple[list[str], list[str]]]:
+    """[infra-S3] per object_list param: (added item ids, removed item ids)."""
+    out: dict[str, tuple[list[str], list[str]]] = {}
+    for spec in template.get("params") or []:
+        if spec.get("type") != "object_list":
+            continue
+        key, ik = spec["key"], spec.get("item_key") or "id"
+        before = [str(x.get(ik)) for x in old.get(key) or [] if isinstance(x, dict)]
+        after = [str(x.get(ik)) for x in new.get(key) or [] if isinstance(x, dict)]
+        added = [i for i in after if i not in before]
+        removed = [i for i in before if i not in after]
+        if added or removed:
+            out[key] = (added, removed)
+    return out
+
+
+async def _apply_items(
+    session: Any,
+    b: TemplateBinding,
+    old: Any,
+    device: Device,
+    snapshot: dict[str, Any],
+    diff: dict[str, tuple[list[str], list[str]]],
+    gone: list[Sensor],
+    choice: str | None,
+    lang: str,
+    rt: Any,
+) -> tuple[list[int], list[Any]]:
+    """[infra-S3] S3-12 the sensors of added items are created; those of removed items are
+    kept (detached, as an unbind's "keep"), paused or deleted. Returns (deleted ids, events)."""
+    added = {(k, i) for k, (a, _r) in diff.items() for i in a}
+    new = [
+        s
+        for s in svc.build_binding_sensors(b, snapshot, lang, device.enabled)
+        if isinstance(s.config.get("item"), dict)
+        and (str(s.config["item"].get("param")), str(s.config["item"].get("id"))) in added
+    ]
+    session.add_all(new)
+    deleted: list[int] = []
+    evs: list[Any] = []
+    in_maint = rt.maintenance is not None and rt.maintenance.in_maintenance(device.id)
+    for s in gone:
+        if choice == "delete":
+            deleted.append(s.id)
+            await session.delete(s)
+            continue
+        if choice == "keep":
+            cfg = svc.detached_config(s.config, old)
+            s.config = cfg if cfg is not None else {"binding_id": None, "detached_snapshot": None}
+        elif choice == "pause" and s.enabled:
+            s.enabled = False
+            ev = await set_sensor_status(session, s, device, "paused", in_maintenance=in_maint)
+            if ev is not None:
+                evs.append(ev)
+    return deleted, evs
 
 
 # ---------------------------------------------------------------- unbind

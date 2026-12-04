@@ -169,6 +169,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_eventlog_lookback_s": 900,
     "infra_ad_import_page_size": 500,
     "infra_ad_import_max": 5000,
+    "infra_param_list_max_items": 64,  # [infra-S3] S3-12
     # contract 2308a04: always present, the automatic values and whether they are in effect
     # ([infra-S1]: the third automatic key)
     "settings_automatic": lambda v: (

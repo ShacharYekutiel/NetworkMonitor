@@ -110,8 +110,20 @@ def template_for_bind(template_id: str) -> dict[str, Any]:
     raise validation_error(["body", "template_id"], f"unknown template: {template_id}")
 
 
-def params_error(exc: resolve.ParamError) -> ApiError:
+def params_error(exc: resolve.ParamError, cap: int | None = None) -> ApiError:
+    """[infra-S3] an object_list item at fault: `loc` down to `<index>, <field>`; too many items
+    with the installation's cap: `details: [{loc, msg, cap, setting}]` (api.md IT.8.5a)."""
     loc: list[str | int] = ["body", "params"] + ([exc.key] if exc.key else [])
+    item = getattr(exc, "item", None)
+    if item is not None:
+        loc += [item[0]] + ([item[1]] if item[1] else [])
+    if cap is not None and "infra_param_list_max_items" in exc.message:
+        return ApiError(
+            422,
+            "validation_error",
+            "Request validation failed",
+            [{"loc": loc, "msg": exc.message, "cap": cap, "setting": "infra_param_list_max_items"}],
+        )
     return validation_error(loc, exc.message)
 
 
