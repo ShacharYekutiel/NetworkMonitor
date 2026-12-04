@@ -302,6 +302,9 @@ def plan_binding(
     # attributes-only sets): the unit has no targets, its result feeds the set sync (F0-05)
     for sd in snap.get("instance_sets") or []:
         by_query.setdefault(str(sd["query"]), [])
+    from netmon.infra.sets import foreach  # [infra-S7] sets over for_each queries: the copies
+
+    foreach.plan_targets(snap, by_query)
     # [infra-S4] S4-04 a query named in the template's `facts` runs even when no sensor or set
     # reads it (its result only sets the binding's `detected_facts`), every FACTS_INTERVAL_S
     facts_only = set()
