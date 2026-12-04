@@ -392,4 +392,32 @@ dashboards:
         title: null
         bind: {view: {template: windows_app_generic, view: processes, scope: {var: app}}}
         options: {}
-    mobile: {order: [stopped, running, memory, services, processes], heights: {}}
+      # [infra-S3] S3-13 widgets over every copy of a for_each sensor (one per event log / web path)
+      - id: errors
+        type: value
+        x: 0
+        y: 9
+        w: 3
+        h: 3
+        title: {en: "Event-log errors (last collection)", he: "שגיאות ביומן האירועים (באיסוף האחרון)"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: eventlog, channel: errors, scope: {var: app}}}
+        options: {aggregate: sum}
+      - id: eventlogs
+        type: status_list
+        x: 3
+        y: 9
+        w: 9
+        h: 3
+        title: {en: "Event logs", he: "יומני אירועים"}
+        bind: {template_sensor: {template: windows_app_generic, sensor: eventlog, channel: errors, scope: {var: app}}}
+        options: {show: all, copy_order: status}
+      - id: web
+        type: status_grid
+        x: 0
+        y: 12
+        w: 12
+        h: 4
+        title: {en: "Web addresses", he: "כתובות אינטרנט"}
+        bind: {template_sensor: {template: http_paths, sensor: path, channel: null, scope: {device_of: app}}}
+        options: {}
+    mobile: {order: [stopped, running, errors, memory, eventlogs, services, processes, web], heights: {}}

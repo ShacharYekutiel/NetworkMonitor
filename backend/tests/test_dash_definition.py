@@ -1177,6 +1177,72 @@ def test_f0_errors(name: str, d: Any, want: list[tuple[tuple, str]]) -> None:  #
     assert errors(d, F0) == want
 
 
+def test_s3_copy_options_and_device_of() -> None:
+    """[infra-S3] S3-13 (B1): `template_sensor` on list widgets, `aggregate` / `copy_order` with a
+    template_sensor bind only (in the normalised form only when given), scope `device_of`."""
+    bvar = [{"key": "b", "type": "binding", "label": "B", "filter": {"template": "t"}}]
+    ts = {"template": "t", "sensor": "s", "channel": None, "scope": {"var": "b"}}
+    out = validate(
+        doc(
+            W(
+                "v",
+                "value",
+                bind={"template_sensor": ts},
+                options={"aggregate": "sum", "copy_order": "status"},
+            ),
+            W(
+                "g",
+                "status_grid",
+                y=2,
+                bind={"template_sensor": {**ts, "scope": {"device_of": "b"}}},
+                options={"copy_order": "item"},
+            ),
+            W("l", "status_list", y=4, bind={"template_sensor": ts}),
+            W("t", "table", y=6, bind={"template_sensor": ts}, options={"copy_order": "item"}),
+            W("c", "chart", y=8, bind={"template_sensor": ts}, options={"copy_order": "status"}),
+            variables=bvar,
+        ),
+        F0,
+    )
+    o = {w["id"]: w["options"] for w in out["widgets"]}
+    assert (o["v"]["aggregate"], o["v"]["copy_order"], o["c"]["order"], o["c"]["copy_order"]) == (
+        "sum",
+        "status",
+        "desc",
+        "status",
+    )
+    assert "copy_order" not in o["l"] and "aggregate" not in o["l"]
+    assert out["widgets"][1]["bind"]["template_sensor"]["scope"] == {"device_of": "b"}
+    bad = doc(
+        W(
+            "v",
+            "value",
+            bind={"template_sensor": ts},
+            options={"aggregate": "avg", "copy_order": "x"},
+        ),
+        W("s", "status_list", y=2, options={"copy_order": "item"}),
+        W(
+            "g",
+            "status_grid",
+            y=4,
+            bind={"template_sensor": {**ts, "scope": {"device_of": "nope"}}},
+        ),
+        W("h", "status_grid", y=6, bind={"template_sensor": {**ts, "scope": {"device_of": "d"}}}),
+        variables=[*bvar, {"key": "d", "type": "device", "label": "D"}],
+    )
+    assert errors(bad, F0) == [
+        (("widgets", 0, "options", "aggregate"), "invalid_value"),
+        (("widgets", 0, "options", "copy_order"), "invalid_value"),
+        (("widgets", 1, "options", "copy_order"), "unknown_key"),
+        (("widgets", 2, "bind", "template_sensor", "scope", "device_of"), "unknown_variable"),
+        (("widgets", 3, "bind", "template_sensor", "scope", "device_of"), "variable_type_mismatch"),
+    ]
+    pre = doc(W("a", "table", bind={"selector": {"of": "sensors", "scope": {"device_of": "b"}}}))
+    assert errors(pre, PRE_F0) == [
+        (("widgets", 0, "bind", "selector", "scope", "device_of"), "binding_not_allowed")
+    ]
+
+
 def test_line_coverage_of_the_module() -> None:
     """Every line of the validator runs in this file's cases (stdlib `trace`; no coverage
     package is installed in this environment, so branch coverage is approximated by lines)."""
@@ -1209,6 +1275,7 @@ def test_line_coverage_of_the_module() -> None:
             test_not_json,
             test_limits_come_from_the_context,
             test_sensor_types_from_context,
+            test_s3_copy_options_and_device_of,  # [infra-S3] S3-13
         ):
             fn()
 

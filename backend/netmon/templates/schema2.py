@@ -1871,6 +1871,13 @@ def _dashboards(
         companions = _companions(d.get("companions"), join(path, "companions"), tid)
         doc = {k: copy.deepcopy(d[k]) for k in ("variables", "widgets", "mobile") if k in d}
         doc["schema"] = definition.SCHEMA
+        for k, w in enumerate(d.get("widgets") or []):  # [infra-S3] S3-13 (before D1's checks)
+            body = _template_sensor_body(w)
+            if body is None or body.get("template") != tid:
+                continue  # a companion's widgets: the registry (`companion_problems`)
+            bad = for_each_widget_problem(w, body.get("sensor") in for_each_sensors)
+            if bad is not None:
+                raise TemplateError(join(join(join(path, "widgets"), k), bad[0]), bad[1])
         try:
             norm = definition.validate(doc, ctx, loc=("dashboards", i))
         except definition.DefinitionInvalid as exc:
@@ -1918,12 +1925,6 @@ def _dashboards(
                 )
             if kind == "template_sensor":
                 sid = body.get("sensor")
-                if sid in for_each_sensors:  # [infra-S3] only its per-item copies exist
-                    raise TemplateError(
-                        join(bpath, "sensor"),
-                        f"dashboard widget {wid} reads the for_each sensor {sid} "
-                        "(it exists only as one copy per item)",
-                    )
                 if sid not in sensor_channels:
                     raise TemplateError(join(bpath, "sensor"), f"unknown sensor: {sid}")
                 ch = body.get("channel")
@@ -1961,6 +1962,45 @@ def _companions(v: Any, path: str, tid: str) -> list[str]:
     return out
 
 
+# [infra-S3] S3-13 widgets over every copy of a `for_each` sensor (api.md § [infra-S3]
+# "template_sensor over all copies"; options validated by D1's definition; evaluation S3-14)
+FOR_EACH_WIDGET_TYPES = ("status_grid", "status_list", "table", "chart")
+COPY_AGGREGATES = ("sum", "max", "min", "count_not_up")
+
+
+def _template_sensor_body(w: Any) -> dict[str, Any] | None:
+    bind = w.get("bind") if isinstance(w, Mapping) else None
+    if not isinstance(bind, Mapping) or len(bind) != 1 or "template_sensor" not in bind:
+        return None
+    body = bind["template_sensor"]
+    return body if isinstance(body, dict) else None
+
+
+def for_each_widget_problem(w: Mapping[str, Any], for_each: bool) -> tuple[str, str] | None:
+    """(path inside the widget, message) of a widget naming a template sensor, or None: a
+    `for_each` base id needs a list widget or a `value` with `options.aggregate`; `aggregate`
+    needs a `for_each` sensor."""
+    wid, wtype = w.get("id"), w.get("type")
+    opts = w.get("options") if isinstance(w.get("options"), Mapping) else {}
+    agg = opts.get("aggregate")
+    if for_each:
+        if wtype not in FOR_EACH_WIDGET_TYPES and not (wtype == "value" and agg is not None):
+            return (
+                "bind.template_sensor.sensor",
+                f"dashboard widget {wid}: a for_each sensor needs a list widget or value with "
+                "aggregate",
+            )
+        if agg is not None and agg not in COPY_AGGREGATES:
+            return (
+                "options.aggregate",
+                f"invalid value: must be one of {', '.join(COPY_AGGREGATES)}",
+            )
+        return None
+    if agg is not None:
+        return "options.aggregate", "aggregate needs a for_each sensor"
+    return None
+
+
 def companion_problems(
     template: Mapping[str, Any], services: Mapping[str, Mapping[str, Any]]
 ) -> list[tuple[str, str]]:
@@ -1986,8 +2026,12 @@ def companion_problems(
                 chans = {
                     s["id"]: [c["key"] for c in s["channels"]]
                     for s in (*(comp.get("sensors") or []), *(comp.get("rollups") or []))
-                    if not s.get("for_each")
                 }
+                fe = {s["id"] for s in comp.get("sensors") or [] if s.get("for_each")}
+                bad = for_each_widget_problem(w, body.get("sensor") in fe)
+                if bad is not None:
+                    out.append((join(join(join(dpath, "widgets"), k), bad[0]), bad[1]))
+                    continue
                 if body.get("sensor") not in chans:
                     out.append(
                         (

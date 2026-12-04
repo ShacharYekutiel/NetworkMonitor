@@ -476,11 +476,12 @@ def _companion_files(tmp: Path, widget_sensor: str = "processes") -> Path:
         "sensors": [{"id": "os", "name": "OS", "query": "os", "channels": [{"key": "n", "compute": {"op": "count"}}]}],
     }  # fmt: skip
     app["id"] = "qa_app"
-    app["dashboards"][0]["companions"] = ["qa_helper"]
+    app["dashboards"][0]["companions"] = ["qa_helper", "http_paths"]
     app["dashboards"][0]["variables"][0]["filter"] = {"template": "qa_app"}
     for w in app["dashboards"][0]["widgets"]:
         body = next(iter(w["bind"].values()))
-        body["template"] = "qa_app"
+        if body.get("template") == "windows_app_generic":
+            body["template"] = "qa_app"
     w = copy.deepcopy(app["dashboards"][0]["widgets"][1])
     w["id"] = "helper"
     w["y"] = 30
@@ -504,7 +505,7 @@ def _companion_files(tmp: Path, widget_sensor: str = "processes") -> Path:
 def test_companion_references_are_checked(tmp_path: Path) -> None:
     reg = registry.build(registry.BUILTIN_DIR, _companion_files(tmp_path / "a", "os"))
     assert "qa_app" in reg.service_by_id, reg.errors
-    assert reg.service_by_id["qa_app"]["dashboards"][0]["companions"] == ["qa_helper"]
+    assert reg.service_by_id["qa_app"]["dashboards"][0]["companions"] == ["qa_helper", "http_paths"]
     reg = registry.build(registry.BUILTIN_DIR, _companion_files(tmp_path / "b", "nope"))
     assert "qa_app" not in reg.service_by_id
     err = next(e for e in reg.errors if e["template_id"] == "qa_app")
@@ -518,17 +519,97 @@ def test_companion_references_are_checked(tmp_path: Path) -> None:
     )
 
 
-def test_widget_on_a_for_each_sensor_is_refused() -> None:
+def _dash(
+    wtype: str,
+    sensor: str = "counter",
+    options: dict[str, Any] | None = None,
+    scope: Any = None,
+    var_type: str = "binding",
+) -> dict[str, Any]:
     d = _t()
-    d["dashboards"] = [{"id": "dx", "title": "X", "widgets": [
-        {"id": "w1", "type": "value", "x": 0, "y": 0, "w": 3, "h": 3, "title": None, "options": {},
-         "bind": {"template_sensor": {"template": "qa_items", "sensor": "counter", "channel": "value", "scope": {"var": "b"}}}}],
-        "variables": [{"key": "b", "type": "binding", "label": "B", "default": None, "filter": {"template": "qa_items"}}],
-        "mobile": {"order": ["w1"], "heights": {}}}]  # fmt: skip
-    assert _err(d) == (
-        "dashboards[0].widgets[0].bind.template_sensor.sensor",
-        "dashboard widget w1 reads the for_each sensor counter (it exists only as one copy per item)",
+    d["sensors"].append(
+        {
+            "id": "os",
+            "name": "OS",
+            "query": "os",
+            "channels": [{"key": "n", "compute": {"op": "count"}}],
+        }
     )
+    var = {"key": "b", "type": var_type, "label": "B", "default": None}
+    if var_type == "binding":
+        var["filter"] = {"template": "qa_items"}
+    d["dashboards"] = [{"id": "dx", "title": "X", "widgets": [
+        {"id": "w1", "type": wtype, "x": 0, "y": 0, "w": 3, "h": 3, "title": None, "options": options or {},
+         "bind": {"template_sensor": {"template": "qa_items", "sensor": sensor, "channel": None, "scope": scope or {"var": "b"}}}}],
+        "variables": [var], "mobile": {"order": ["w1"], "heights": {}}}]  # fmt: skip
+    return d
+
+
+W = "dashboards[0].widgets[0]"
+NEEDS_LIST = "dashboard widget w1: a for_each sensor needs a list widget or value with aggregate"
+
+
+@pytest.mark.parametrize(
+    ("d", "where", "message"),
+    [
+        (_dash("value"), f"{W}.bind.template_sensor.sensor", NEEDS_LIST),
+        (_dash("gauge"), f"{W}.bind.template_sensor.sensor", NEEDS_LIST),
+        (_dash("gauge", options={"aggregate": "sum"}), f"{W}.bind.template_sensor.sensor", NEEDS_LIST),
+        (_dash("value", options={"aggregate": "avg"}), f"{W}.options.aggregate", "invalid value: must be one of sum, max, min, count_not_up"),
+        (_dash("value", "os", {"aggregate": "sum"}), f"{W}.options.aggregate", "aggregate needs a for_each sensor"),
+        (_dash("status_list", options={"copy_order": "name"}), f"{W}.options.copy_order", "must be one of: item, status"),
+        (_dash("status_grid", scope={"device_of": "nope"}), f"{W}.bind.template_sensor.scope.device_of", "not a variable of this dashboard"),
+        (_dash("status_grid", scope={"device_of": "b"}, var_type="device"), f"{W}.bind.template_sensor.scope.device_of", "a binding variable is needed"),
+    ],
+    ids=["value-no-aggregate", "gauge", "gauge-aggregate", "aggregate-bad", "aggregate-not-for-each", "copy-order-bad", "device-of-unknown", "device-of-not-binding"],
+)  # fmt: skip
+def test_for_each_widget_messages(d: dict[str, Any], where: str, message: str) -> None:
+    got = _err(d)
+    assert got[0] == where and message in got[1], got
+
+
+@pytest.mark.parametrize("wtype", ["status_grid", "status_list", "table", "chart"])
+def test_for_each_list_widgets_load(wtype: str) -> None:
+    t = load(
+        _dash(
+            wtype, options={"copy_order": "status"} if wtype != "chart" else {"copy_order": "item"}
+        ),
+        "user",
+    )
+    w = t["dashboards"][0]["widgets"][0]
+    assert w["bind"]["template_sensor"]["sensor"] == "counter"
+    assert w["options"]["copy_order"] in ("item", "status")
+    if wtype == "chart":
+        assert w["options"]["order"] == "desc"  # chart's own order untouched
+    plain = load(_dash(wtype), "user")["dashboards"][0]["widgets"][0]["options"]
+    assert "copy_order" not in plain and "aggregate" not in plain  # only when given
+
+
+def test_value_with_aggregate_and_device_of() -> None:
+    t = load(_dash("value", options={"aggregate": "count_not_up"}), "user")
+    assert t["dashboards"][0]["widgets"][0]["options"]["aggregate"] == "count_not_up"
+    t = load(_dash("status_grid", scope={"device_of": "b"}), "user")
+    assert t["dashboards"][0]["widgets"][0]["bind"]["template_sensor"]["scope"] == {
+        "device_of": "b"
+    }
+
+
+def test_d1_copy_options_only_with_a_template_sensor() -> None:
+    from netmon.dashboards import definition
+
+    ctx = definition.Context(infra_bindings=True)
+    doc = {"schema": definition.SCHEMA, "variables": [], "widgets": [
+        {"id": "w1", "type": "status_list", "x": 0, "y": 0, "w": 3, "h": 3, "title": None,
+         "bind": {"selector": {"of": "sensors"}}, "options": {"copy_order": "item"}}]}  # fmt: skip
+    with pytest.raises(definition.DefinitionInvalid) as e:
+        definition.validate(doc, ctx)
+    assert e.value.issues[0].loc[-1] == "copy_order"
+    doc["widgets"][0]["options"] = {}
+    assert "copy_order" not in definition.validate(doc, ctx)["widgets"][0]["options"]
+    off = definition.Context(infra_bindings=False)
+    doc["widgets"][0]["bind"] = {"selector": {"of": "sensors", "scope": {"device_of": "b"}}}
+    with pytest.raises(definition.DefinitionInvalid):
+        definition.validate(doc, off)
 
 
 # ------------------------------------------------------------------ http_get additions
@@ -724,3 +805,19 @@ def test_http_paths_scheme_and_note() -> None:
     with pytest.raises(kinds.KindFieldError, match="must be true or false"):
         kinds.validate_query_fields("http_get", {**plain, "http_auth": "no"}, "q")
     assert kinds.get("http_get").describe(v.fields) == "{PARAM: S} GET / (k)"  # type: ignore[union-attr]
+
+
+def test_companion_for_each_widget_rule(tmp_path: Path) -> None:
+    d = _companion_files(tmp_path / "c", "os")
+    app = yaml.safe_load((d / "qa_app.yaml").read_text(encoding="utf-8"))
+    web = next(w for w in app["dashboards"][0]["widgets"] if w["id"] == "web")
+    assert web["bind"]["template_sensor"]["template"] == "http_paths"
+    web["type"] = "gauge"  # one sensor by nature: refused over the http_paths copies
+    (d / "qa_app.yaml").write_text(yaml.safe_dump(app, allow_unicode=True), encoding="utf-8")
+    reg = registry.build(registry.BUILTIN_DIR, d)
+    err = next(e for e in reg.errors if e["template_id"] == "qa_app")
+    k = app["dashboards"][0]["widgets"].index(web)
+    assert (err["path"], err["message"]) == (
+        f"dashboards[0].widgets[{k}].bind.template_sensor.sensor",
+        "dashboard widget web: a for_each sensor needs a list widget or value with aggregate",
+    )

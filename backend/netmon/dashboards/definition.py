@@ -66,14 +66,20 @@ ALLOWED_KINDS: dict[str, tuple[str, ...]] = {
     "value": ("sensor", "template_sensor"),
     "gauge": ("sensor", "template_sensor"),
     "chart": ("series", "selector", "template_sensor"),
-    "status_grid": ("selector", "view"),
-    "status_list": ("selector", "view"),
-    "table": ("selector", "view"),
+    # [infra-S3] S3-13 template_sensor over every copy of a `for_each` sensor (template rules in
+    # templates/schema2.py; evaluation S3-14)
+    "status_grid": ("selector", "view", "template_sensor"),
+    "status_list": ("selector", "view", "template_sensor"),
+    "table": ("selector", "view", "template_sensor"),
     "top_n": ("selector",),
     "text": (),
     "builtin": ("builtin",),
 }
 TEXT_MAX_BYTES = 4096
+# [infra-S3] S3-13 options of a widget over `for_each` copies (template_sensor bind only; in the
+# normalised form only when given, so existing definitions and template digests are unchanged)
+COPY_AGGREGATES = ("sum", "max", "min", "count_not_up")
+COPY_ORDERS = ("item", "status")
 NEEDS_INFRA = "needs infrastructure foundations"
 
 _VAR_KEY = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
@@ -542,7 +548,7 @@ class _Checker:
                 self.add(loc, "required", "missing_key")
             return None
         if not isinstance(v, dict) or len(v) != 1:
-            self.add(loc, "one of group_id, device_id, var, binding_id", "invalid_value")
+            self.add(loc, "one of group_id, device_id, var, binding_id, device_of", "invalid_value")
             return None
         key, val = next(iter(v.items()))
         if key in ("group_id", "device_id"):
@@ -559,6 +565,15 @@ class _Checker:
                 self.add(
                     (*loc, key), "a device or group variable is needed", "variable_type_mismatch"
                 )
+            return {key: val}
+        if key == "device_of":  # [infra-S3] S3-13: the device of a binding variable's binding
+            if not self.ctx.infra_bindings:
+                self.add((*loc, key), NEEDS_INFRA, "binding_not_allowed")
+                return None
+            if not isinstance(val, str) or val not in self.var_types:
+                self.add((*loc, key), "not a variable of this dashboard", "unknown_variable")
+            elif self.var_types[val] != "binding":
+                self.add((*loc, key), "a binding variable is needed", "variable_type_mismatch")
             return {key: val}
         self.add((*loc, str(key)), "unknown key", "unknown_key")
         return None
@@ -612,12 +627,29 @@ class _Checker:
             return {}
         return getattr(self, f"opt_{wtype}")(bind or {}, v, loc)
 
+    def copy_options(
+        self, bind: dict[str, Any], v: Any, loc: Loc, keys: tuple[str, ...]
+    ) -> tuple[Any, dict[str, Any]]:
+        """[infra-S3] S3-13 `aggregate` / `copy_order` of a template_sensor widget: taken out of
+        `v` (the rest validated as before) and returned when given; with another binding they
+        stay in `v` and are reported as unknown keys, as before."""
+        if "template_sensor" not in bind or not isinstance(v, dict):
+            return v, {}
+        rest = {k: x for k, x in v.items() if k not in keys}
+        extra = {k: v[k] for k in keys if k in v}
+        if "aggregate" in extra:
+            self.enum(extra["aggregate"], (*loc, "aggregate"), COPY_AGGREGATES)
+        if "copy_order" in extra:
+            self.enum(extra["copy_order"], (*loc, "copy_order"), COPY_ORDERS)
+        return rest, extra
+
     def opt_value(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
+        v, extra = self.copy_options(bind, v, loc, ("aggregate", "copy_order"))
         o = self.options(v, loc, {"sparkline": True, "decimals": None})
         self.boolean(o["sparkline"], (*loc, "sparkline"))
         if o["decimals"] is not None:
             self.int_range(o["decimals"], (*loc, "decimals"), 0, 6)
-        return o
+        return {**o, **extra}
 
     def opt_gauge(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
         o = self.options(v, loc, {"min": None, "max": None})
@@ -631,17 +663,19 @@ class _Checker:
         return o
 
     def opt_status_grid(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
+        v, extra = self.copy_options(bind, v, loc, ("copy_order",))
         o = self.options(v, loc, {"group_by": "none", "show_counts": True})
         self.enum(o["group_by"], (*loc, "group_by"), ("none", "group", "device"))
         sel = bind.get("selector")
         if o["group_by"] == "device" and sel is not None and sel["of"] != "sensors":
             self.add((*loc, "group_by"), "group_by device needs of: sensors", "invalid_value")
         self.boolean(o["show_counts"], (*loc, "show_counts"))
-        return o
+        return {**o, **extra}
 
     def opt_status_list(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
         # `show` (owner decision 2026-12-03): absent = "all", so definitions stored or exported
         # before the key keep showing every item; the editor's new widget writes "problems"
+        v, extra = self.copy_options(bind, v, loc, ("copy_order",))
         o = self.options(
             v,
             loc,
@@ -651,9 +685,10 @@ class _Checker:
         self.boolean(o["include_acknowledged"], (*loc, "include_acknowledged"))
         self.enum(o["sort"], (*loc, "sort"), ("problems_first", "name", "since"))
         self.enum(o["show"], (*loc, "show"), ("problems", "all"))
-        return o
+        return {**o, **extra}
 
     def opt_table(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
+        v, extra = self.copy_options(bind, v, loc, ("copy_order",))
         o = self.options(
             v,
             loc,
@@ -679,9 +714,10 @@ class _Checker:
             self.add((*loc, "sort", "col"), "unknown column", "invalid_value")
         self.enum(sort["dir"], (*loc, "sort", "dir"), ORDERS)
         o["sort"] = sort
-        return o
+        return {**o, **extra}
 
     def opt_chart(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
+        v, extra = self.copy_options(bind, v, loc, ("copy_order",))
         o = self.options(v, loc, {"range": "24h", "top": None, "order": "desc", "stacked": False})
         self.enum(o["range"], (*loc, "range"), CHART_RANGES)
         if o["top"] is not None:
@@ -690,7 +726,7 @@ class _Checker:
             self.add((*loc, "top"), "required with a selector", "missing_key")
         self.enum(o["order"], (*loc, "order"), ORDERS)
         self.boolean(o["stacked"], (*loc, "stacked"))
-        return o
+        return {**o, **extra}
 
     def opt_top_n(self, bind: dict[str, Any], v: Any, loc: Loc) -> dict[str, Any]:
         o = self.options(v, loc, {"n": 10, "order": "desc"})
