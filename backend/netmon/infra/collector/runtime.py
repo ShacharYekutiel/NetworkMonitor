@@ -992,7 +992,7 @@ class InfraCollector:
                     {"i": ids},
                 )
             ).scalars()
-            await locks.lock_binding_roots(session, list(bids))
+            await locks.lock_binding_roots(session, list(bids), sensor_ids=ids)  # root first
             rows = (
                 await session.execute(
                     select(Sensor, Device)

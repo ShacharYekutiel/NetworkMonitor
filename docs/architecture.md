@@ -4641,6 +4641,38 @@ pages and updates `supported_versions` (with support phases and their end dates,
 schema-2 template has `coverage_date` within 400 days of the build date (warning, not failure, so an old release still
 builds; the release checklist turns it into a task).
 
+#### IT.3.14 Lock order: root first (normative; `netmon/infra/inventory/locks.py`)
+
+Every infra transaction takes its row locks in the direction of the foreign keys, from the root to the leaves, one
+set per level, each set in ascending id order, never interleaved:
+
+1. `groups` — `FOR KEY SHARE`;
+2. `devices` — `FOR KEY SHARE` (`services.sensors.lock_device_roots` / `lock_roots`, the network line's "root
+   first"); a delete that removes devices itself (an unbind with `devices=delete`) takes **all** the operation's
+   devices in this one step, `FOR UPDATE` for those it deletes and `FOR KEY SHARE` for the rest;
+3. `template_bindings` — the binding **root** (a via-binding's `via_binding_id`, else the binding) for **every**
+   template: `FOR KEY SHARE` for a writer (a collector batch takes every binding it writes for, their roots and the
+   vSphere sources of its results), `FOR NO KEY UPDATE` for a writer that updates the root row (probe / support pass,
+   upgrade, params), `FOR UPDATE` for the binding delete;
+4. the leaves: `sensors` (`FOR UPDATE`), the `infra_*` rows, alert rows — and only then the rows whose foreign key
+   points at a device or group (events, device incidents), whose `INSERT` takes `FOR KEY SHARE` on that root.
+
+Why: every leaf cascades from its device (`ON DELETE CASCADE`), so `DELETE FROM devices` locks device →
+template_bindings → leaves. A writer that locks a leaf and then inserts an event takes leaf → device: a cycle (40P01).
+Root first, the delete waits at the device (or binding) row while holding nothing else. The foreign keys that fix the
+order (migrations 0026–0038): `devices.group_id` → groups; `sensors.device_id`, `template_bindings.device_id`,
+`infra_collection_state`, `infra_instance_sets`, `infra_relations` (both device ends), `infra_objects.source_device_id`,
+`infra_winrm_hosts` → devices; `template_bindings.via_binding_id` → the root binding; `infra_instance_sets`,
+`infra_query_cursors`, `infra_relations`, `infra_objects`, `infra_inventory_conditions`, `infra_promotion_rules` and
+the per-source rows (`infra_vsphere_sources`, `infra_storage_sources`, `infra_sql_sources`, `infra_cluster_sources`,
+`infra_exchange_orgs`, `infra_sharepoint_farms`) → template_bindings; `infra_instances` → infra_instance_sets
+(all `ON DELETE CASCADE`; the `SET NULL` references — `infra_objects.device_id`, `infra_instances.sensor_id`, … — are
+updates of the child in the same cascade order). A binding is below its device: binding → device is the inverted order.
+The helpers (`lock_batch`, `lock_for_delete`, `lock_binding_roots` / `lock_binding_root`, `share_sources`,
+`share_binding`) take steps 1–3 themselves; their callers take nothing before them. Reproducer:
+`tests/test_infra_delete_lock_order.py` (a collector batch against `DELETE /api/devices`, against a binding delete,
+and against a vCenter unbind with `devices=delete`).
+
 ### IT.4 Work breakdown
 
 **Roles:** B1 = backend 1, B2 = backend 2, FE = frontend, QA, AR = architect. One task ≈ one developer session

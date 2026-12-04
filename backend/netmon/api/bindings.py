@@ -679,12 +679,13 @@ async def delete_binding(
     # [infra-S1] S1-10 a vCenter / standalone ESXi binding: its via-bindings and the devices it
     # created (host devices, promoted VMs) or linked
     from netmon.infra.inventory import hosts as inv_hosts
+    from netmon.infra.inventory import locks  # lock order root first (locks.py)
 
     vs = inv_hosts.UnbindPlan()
     if b.template_id in ("vmware_vcenter", "vmware_esxi_host") and b.via_binding_id is None:
-        from netmon.infra.inventory import locks  # [infra-S1] QA D1: the binding row first
-
-        await locks.lock_for_delete(session, b.id)
+        # devices (those `devices=delete` removes: FOR UPDATE), then the binding row (QA D1)
+        vs = await inv_hosts.unbind_plan(session, b.id)
+        await locks.lock_for_delete(session, b.id, vs.created if devices == "delete" else ())
         vs = await inv_hosts.unbind_plan(session, b.id)
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(
@@ -696,6 +697,8 @@ async def delete_binding(
         from netmon.infra.servers import cluster as cluster_nodes
 
         cp = await cluster_nodes.unbind_plan(session, b.id)
+        await locks.lock_for_delete(session, b.id, cp.created if devices == "delete" else ())
+        cp = await cluster_nodes.unbind_plan(session, b.id)
         vs = inv_hosts.UnbindPlan(created=cp.created, linked=cp.linked)
         if (vs.created or vs.linked) and devices is None:
             raise validation_error(
@@ -705,10 +708,10 @@ async def delete_binding(
                 "cluster created)",
             )
     elif b.via_binding_id is not None:  # a host's via-binding: its vCenter's lock first
-        from netmon.infra.inventory import locks
-
         if not await locks.lock_binding_root(session, b.id):
             raise svc.not_found()
+    elif not await locks.lock_for_delete(session, b.id):  # any other binding (every template)
+        raise svc.not_found()
     via_members: list[tuple[TemplateBinding, list[Sensor]]] = []
     for vid in vs.via:
         vb = await session.get(TemplateBinding, vid)

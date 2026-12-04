@@ -717,13 +717,31 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
     rows: list[dict[str, Any]] = []
     noise = getattr(rt, "event_noise", None)
     async with rt.sessionmaker() as session:
-        if any(it.result.source == "vsphere" for it in batch):
-            # [infra-S1] QA D1 lock order: the source bindings first (a binding delete waits)
-            from netmon.infra.inventory import locks
+        # lock order root first (infra.inventory.locks): groups -> devices -> every binding of
+        # the batch (+ roots, + the vSphere sources) -> the sensors below; a device or binding
+        # delete waits at the root instead of deadlocking at a sensor (40P01)
+        from netmon.infra.inventory import locks
 
-            await locks.share_sources(
-                session, [it.result.device_id for it in batch if it.result.source == "vsphere"]
-            )
+        await locks.lock_batch(
+            session,
+            device_ids=device_ids,
+            sensor_ids=sensor_ids,
+            binding_ids={
+                int(b)
+                for it in batch
+                for b in [
+                    *(t.binding_id for t in it.targets),
+                    *(q.binding_id for q in it.result.results or []),
+                ]
+                if b is not None
+            },
+            vsphere_device_ids=[
+                it.result.device_id for it in batch if it.result.source == "vsphere"
+            ],
+            inventory_device_ids=[
+                it.result.device_id for it in batch if it.result.inventory is not None
+            ],
+        )
         sensors = {
             s.id: s
             for s in (
