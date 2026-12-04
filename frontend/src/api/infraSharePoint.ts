@@ -204,7 +204,12 @@ export const sharePointApi = {
     api.get<{ items: SharePointServerRow[] }>(`${farm(b)}/members/preview`, {
       ...(addByName.length ? { add_by_name: addByName } : {}),
     }),
-  members: (b: number, items: SharePointMemberItem[]) =>
-    api.post<SharePointMembersResult>(`${farm(b)}/members`, { items }),
+  /** `addByName`: the typed names the preview was built with (ee1cc71); without them a typed
+   *  name's `create` item is `422 unknown_server` */
+  members: (b: number, items: SharePointMemberItem[], addByName: string[] = []) =>
+    api.post<SharePointMembersResult>(`${farm(b)}/members`, {
+      items,
+      ...(addByName.length ? { add_by_name: addByName } : {}),
+    }),
   removeMember: (b: number, deviceId: number) => api.del(`${farm(b)}/members/${deviceId}`),
 };

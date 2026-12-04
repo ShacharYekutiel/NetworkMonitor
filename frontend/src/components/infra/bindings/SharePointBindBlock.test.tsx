@@ -478,6 +478,8 @@ describe('[infra-S7] S7-F1 sharepoint bind', () => {
         { server: 'sp-app3.example.test', action: 'create', group_id: 4, bind: ['windows_server'] },
         { server: 'SP-WFE2', action: 'skip', bind: [] },
       ],
+      // ee1cc71: the typed names of the preview go with the items
+      add_by_name: ['sp-app3.example.test'],
     });
     expect(calls.findIndex((c) => c.url === MEMBERS)).toBeGreaterThan(calls.findIndex(isApply));
   });

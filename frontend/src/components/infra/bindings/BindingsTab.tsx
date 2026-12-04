@@ -185,6 +185,8 @@ export function BindDialog({
   type ApplyBody = BindBody & {
     members?: ExchangeMemberItem[];
     spMembers?: SharePointMemberItem[];
+    /** [infra-S7] the typed names the preview was built with (sent with the members, ee1cc71) */
+    spAddByName?: string[];
   };
   const applyBody = (p: BindingPreview): ApplyBody => ({
     ...body(),
@@ -202,14 +204,17 @@ export function BindDialog({
       : {}),
     // [infra-S7] the farm's member confirm, after the binding (new devices: the farm device's group)
     ...(p.sharepoint?.servers.length
-      ? { spMembers: sharePointMembersBody(p.sharepoint.servers, spm, orgDevice.data?.group_id ?? null) }
+      ? {
+          spMembers: sharePointMembersBody(p.sharepoint.servers, spm, orgDevice.data?.group_id ?? null),
+          spAddByName: spSeed.addByName,
+        }
       : {}),
   });
   const apply = useMutation({
     // [infra-S6] the members confirm goes right after the organisation's binding is created; a
     // refusal there keeps the binding (said in a toast: the organisation card can confirm again)
     // (the items are built by the click with the body: `members`, never sent with the binding)
-    mutationFn: async ({ members, spMembers, ...b }: ApplyBody) => {
+    mutationFn: async ({ members, spMembers, spAddByName, ...b }: ApplyBody) => {
       const created = await infraApi.createBinding(deviceId, b);
       if (members?.length) {
         try {
@@ -220,7 +225,7 @@ export function BindDialog({
       }
       if (spMembers?.length) {
         try {
-          await sharePointApi.members(created.id, spMembers);
+          await sharePointApi.members(created.id, spMembers, spAddByName);
         } catch (e) {
           toast.push('error', ti('s7.bind.membersFailed', { reason: errorMessage(t, e) }));
         }
