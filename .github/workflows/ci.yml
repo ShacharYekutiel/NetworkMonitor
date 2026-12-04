@@ -41,7 +41,9 @@ jobs:
     # TimescaleDB mode on green runs (same commit: up to 1.7x apart, runner to runner); d4ece9a's
     # TimescaleDB job was cancelled at 30 min / 85 % with no slow or hanging test (every 5 % segment
     # ~2x its postgres job, the new S1 test files ~1 min in total). Headroom, not a skip.
-    timeout-minutes: 45
+    # [infra-S2] 45 -> 75 (2026-12-04): cc8a15c's TimescaleDB job was cancelled at 45 min / 87 %
+    # (4 000+ tests after S2; steady ~1 %/30 s, no hang). Sharding the job is the follow-up.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
