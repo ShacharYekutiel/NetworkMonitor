@@ -36,6 +36,7 @@ pytest_plugins = [
     "tests.conftest_winrm",  # [infra-S3] WS-Man (WinRM) simulator fixtures (tests/sim/winrm)
     "tests.conftest_mssql",  # [infra-S5] `mssql` marker: real SQL Server (nightly), else skip
     "tests.conftest_tds",  # [infra-S5] TDS stub fixtures (tests/sim/tds)
+    "tests.conftest_psrp",  # [infra-S6] PSRP stub fixtures (tests/sim/psrp)
 ]
 
 # [2b-1] coalescing window of the dependency cascade (0.5 s in production)
