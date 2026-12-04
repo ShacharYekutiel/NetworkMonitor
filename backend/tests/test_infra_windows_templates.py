@@ -104,6 +104,9 @@ def test_shipped_registry_holds_them() -> None:
     assert {q["id"]: q["events"]["prefix"] for q in ws["queries"] if q.get("events")} == {
         "eventlog_system": "System", "eventlog_application": "Application",
     }  # fmt: skip
+    # the vendor event's source is the event's SourceName (events.source, 0cb673a)
+    for t in (ws, reg.service_by_id["windows_app_generic"]):
+        assert all(q["events"]["source"] == "source" for q in t["queries"] if q.get("events"))
 
 
 # ------------------------------------------------------------------ version status

@@ -1022,7 +1022,8 @@ class ProfileTestNewIn(ProfileTestIn):
     """`POST /api/connection-profiles/test`: a profile not saved yet."""
 
     kind: str = Field(min_length=1, max_length=32)
-    credentials: dict[str, Any]  # type: ignore[assignment]
+    # required, except [infra-S3] kind `winrm` with `device_id`: the device's effective credential
+    credentials: dict[str, Any] | None = None
 
 
 class CopyFromProfileIn(BaseModel):

@@ -164,7 +164,7 @@ queries:
         log: System
         types: [error]
     # owner item 11 (provisional): errors only, written as vendor events
-    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: System}
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, source: source, prefix: System}
   - id: eventlog_application
     name: {en: "Application event log", he: "יומן האירועים Application"}
     interval_s: 300
@@ -175,7 +175,7 @@ queries:
         kind: event_log
         log: Application
         types: [error]
-    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: Application}
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, source: source, prefix: Application}
 sensors:
   - id: uptime
     name: {en: "Uptime", he: "זמן פעולה"}

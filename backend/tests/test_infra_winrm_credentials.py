@@ -203,13 +203,16 @@ async def test_profile_write_only_sealed_and_rekey(rt: Any, infra: httpx.AsyncCl
         ).scalar_one()
     assert "password" not in data and "keytab" not in data
     assert data["password_enc"] and data["keytab_enc"]
-    # the winrm connection test is S3-04's: never the SSH test meanwhile
+    # the winrm connection test (S3-04, B1): never the SSH test; Kerberos to an IP address is
+    # refused before any network step
     r = await infra.post(
         "/api/connection-profiles/test",
         json={"kind": "winrm", "host": "192.0.2.1", "credentials": {"username": USER,
                                                                      "password": PW}},
     )  # fmt: skip
-    assert r.status_code == 422 and r.json()["error"]["code"] == "not_implemented", r.text
+    assert r.status_code == 502 and r.json()["error"]["code"] == "winrm_error", r.text
+    assert r.json()["error"]["details"][0]["reason"] == "ip_address_kerberos"
+    assert PW not in r.text
     # basic over HTTP through the API
     r = await infra.patch(
         f"/api/connection-profiles/{p['id']}",

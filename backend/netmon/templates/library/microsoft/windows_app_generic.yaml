@@ -237,7 +237,7 @@ queries:
         types: {item: types}
         sources: {item: sources}
         event_ids: {item: event_ids}
-    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, prefix: App}
+    events: {time: time, level: type, level_map: {error: critical, warning: warning}, name: event_id, text: message, subject: source, source: source, prefix: App}
 sensors:
   - id: processes
     name: {en: "{app_name} processes", he: "תהליכי {app_name}"}

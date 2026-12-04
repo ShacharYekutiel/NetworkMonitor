@@ -34,7 +34,9 @@ GOLDEN_DIGESTS = {
     "netapp_ontap": "c30c32afbc7c988d0ac3a5611445a60c886c987442df146ccef2298caea193c1",
     "vmware_esxi_host": "88f7c2c3d5df6870b8d365c3708a663e91d07e8f269a0be030e2d3d571d33461",
     "vmware_vcenter": "8b602468f30c8a253b4e44f5935ffaaae79768a9e81565671d001dd7758de33f",
-    "windows_server": "f4345fd283913634879ed16d4b935123461e607f1e6901c70d216d1ee91150e8",
+    # S3-04 follow-up: the template itself declares `events.source` now (a template change,
+    # not the loader's); before: f4345fd283913634879ed16d4b935123461e607f1e6901c70d216d1ee91150e8
+    "windows_server": "22fb432ff27784c028ab5091334eff504912328931350f6c3c5d0e1414b459f6",
 }
 
 COUNTERS = {

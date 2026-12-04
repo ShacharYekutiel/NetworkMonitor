@@ -336,3 +336,93 @@ STORAGE_REASONS: dict[str, L10n] = {
 def storage_reason(reason: str | None) -> L10n | None:
     """`message_l10n` of a `storage_api` test / preview reason (None: no reason applies)."""
     return dict(STORAGE_REASONS[reason]) if reason in STORAGE_REASONS else None
+
+
+# [infra-S3] S3-04 the `winrm` connection test's `details[0].reason` (architecture § IT.8.7); the
+# collection status may name the same reasons
+WINRM_REASONS: dict[str, L10n] = {
+    "ip_address_kerberos": {
+        "en": "Kerberos needs the server's DNS name: enter the host name, not an IP address "
+        "(or set the SPN host in the credential)",
+        "he": "‏Kerberos צריך את שם ה-DNS של השרת: יש להזין שם מארח ולא כתובת IP "
+        "(או להגדיר את מארח ה-SPN בפרטי הגישה)",
+    },
+    "kdc_unreachable": {
+        "en": "No Kerberos KDC of the realm answered: check the KDC names in the credential "
+        "and the network path to them",
+        "he": "אף KDC של Kerberos בתחום לא ענה: יש לבדוק את שמות ה-KDC בפרטי הגישה ואת "
+        "הדרך ברשת אליהם",
+    },
+    "clock_skew": {
+        "en": "The clocks of this server and the KDC differ by more than 5 minutes: "
+        "synchronise them (NTP)",
+        "he": "השעונים של השרת הזה ושל ה-KDC שונים ביותר מ-5 דקות: יש לסנכרן אותם (NTP)",
+    },
+    "kdc_required_with_sso": {
+        "en": "SSO Kerberos is on, so no KDC is looked up in DNS: enter the KDC in the credential",
+        "he": "‏Kerberos של SSO פעיל, ולכן KDC לא מחופש ב-DNS: יש להזין את ה-KDC בפרטי הגישה",
+    },
+    "spn_unknown": {
+        "en": "The KDC does not know the server's service name (HTTP/<host>): check the host "
+        "name or set the SPN host in the credential",
+        "he": "ה-KDC לא מכיר את שם השירות של השרת (HTTP/<host>): יש לבדוק את שם המארח או "
+        "להגדיר את מארח ה-SPN בפרטי הגישה",
+    },
+    "realm_unknown": {
+        "en": "No KDC is known for the realm: enter the realm's KDC in the credential",
+        "he": "לא ידוע KDC לתחום: יש להזין את ה-KDC של התחום בפרטי הגישה",
+    },
+    "ntlm_disabled": {
+        "en": "NTLM is turned off in the settings (infra_ntlm_allowed): use Kerberos, or turn "
+        "NTLM on",
+        "he": "‏NTLM כבוי בהגדרות (infra_ntlm_allowed): יש להשתמש ב-Kerberos, או להפעיל את NTLM",
+    },
+    "http_not_allowed": {
+        "en": "WinRM over HTTP is turned off in the settings (infra_winrm_https_only): use "
+        "HTTPS (port 5986)",
+        "he": "‏WinRM על גבי HTTP כבוי בהגדרות (infra_winrm_https_only): יש להשתמש ב-HTTPS "
+        "(פורט 5986)",
+    },
+    "basic_needs_https": {
+        "en": "Basic and certificate authentication need HTTPS: there is no message "
+        "encryption without Kerberos or NTLM",
+        "he": "אימות Basic ואימות באישור דורשים HTTPS: אין הצפנת הודעות בלי Kerberos או NTLM",
+    },
+    "auth_failed": {
+        "en": "The user name, password or keytab was not accepted",
+        "he": "שם המשתמש, הסיסמה או קובץ ה-keytab לא התקבלו",
+    },
+    "access_denied": {
+        "en": "WinRM refused the account: add it to the server's Remote Management Users group",
+        "he": "‏WinRM דחה את החשבון: יש להוסיף אותו לקבוצה Remote Management Users של השרת",
+    },
+    "wmi_access_denied": {
+        "en": "The account may not read WMI (root\\cimv2): grant it Enable Account and Remote "
+        "Enable on the namespace",
+        "he": "לחשבון אין הרשאה לקרוא WMI ‏(root\\cimv2): יש להעניק לו Enable Account ו-Remote "
+        "Enable במרחב השמות",
+    },
+    "envelope_too_large": {
+        "en": "An answer was larger than the server allows (MaxEnvelopeSizekb): lower "
+        "infra_winrm_max_elements or raise the server's limit",
+        "he": "תשובה הייתה גדולה מהמותר בשרת (MaxEnvelopeSizekb): יש להקטין את "
+        "infra_winrm_max_elements או להגדיל את המגבלה בשרת",
+    },
+    "tls": {
+        "en": "The certificate could not be checked: add its CA, or pin this certificate",
+        "he": "לא ניתן לבדוק את האישור: יש להוסיף את רשות האישורים שלו, או להצמיד את האישור",
+    },
+    "unreachable": {
+        "en": "The server could not be reached at this address and port",
+        "he": "לא ניתן להגיע לשרת בכתובת ובפורט האלה",
+    },
+    "timeout": {
+        "en": "The server did not answer in time",
+        "he": "השרת לא ענה בזמן",
+    },
+}
+
+
+def winrm_reason(reason: str | None) -> L10n | None:
+    """`message_l10n` of a `winrm` test reason (None: no reason applies)."""
+    return dict(WINRM_REASONS[reason]) if reason in WINRM_REASONS else None

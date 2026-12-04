@@ -66,6 +66,10 @@ class WinrmSession:
         self.perf_prefetched: dict[str, Any] = {}  # [S3-11] this job's coalesced perf reads
         self._ctx_policy: auth.Policy | None = None  # the installation's, from `apply_ctx`
 
+    def account_secret(self) -> dict[str, Any]:
+        """[S3-04] The credential's account fields (no secret): for the privilege check."""
+        return {k: self._secret.get(k) for k in ("auth", "username", "realm")}
+
     def apply_ctx(self, ctx: ExecCtx) -> None:
         """The installation's protections for the next `open` (session pool / bind preview)."""
         self._ctx_policy = policy_of(ctx)
@@ -74,6 +78,15 @@ class WinrmSession:
         s = dict(secret or {})
         if not s:
             raise CollectFailure("No WinRM credentials", step="auth", cls="no_credentials")
+        from netmon import kerberos_conf
+
+        if kerberos_conf.kdc_required_with_sso(s):  # [S3-04] DNS KDC lookup is off under SSO
+            raise CollectFailure(
+                "SSO Kerberos is on, so no KDC is looked up in DNS: enter the KDC in the "
+                "credential (kdc_required_with_sso)",
+                step="auth",
+                cls="protocol",
+            )
         self.device = device
         self._secret = s
         self.auth_failed = False

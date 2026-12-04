@@ -325,14 +325,13 @@ async def _run_test(
 ) -> dict[str, Any]:
     """`stored`: the profile's stored data (`profile_id` set) or, for unsaved values, the
     pending form (SNMP plaintext, `profile_id` None). `entity_id`: the audited profile."""
-    if kind == "winrm":  # [infra-S3] the winrm connection test is S3-04's; never the SSH test
-        raise ApiError(422, "not_implemented", "The winrm connection test is not available yet")
     host, device, target = await _target(session, body)
     driver: Any = None
     host_key: dict[str, Any] | None = None
-    if kind not in ("http_api", "vsphere", "storage_api") and body.port is not None:  # IT-X16
-        raise validation_error(
-            ["body", "port"], "port is only valid for http_api, vsphere and storage_api profiles"
+    if kind not in ("http_api", "vsphere", "storage_api", "winrm") and body.port is not None:
+        raise validation_error(  # IT-X16; [infra-S3] winrm too
+            ["body", "port"],
+            "port is only valid for http_api, vsphere, storage_api and winrm profiles",
         )
     if kind == "ssh":
         driver, host_key = await _ssh_prepare(rt, session, device, body)
@@ -359,6 +358,8 @@ async def _run_test(
             out = await _vsphere_test(rt, host, stored, profile_id, body.port)
         elif kind == "storage_api":  # [infra-S2] S2-04
             out = await _storage_test(rt, host, stored, profile_id, body.port)
+        elif kind == "winrm":  # [infra-S3] S3-04 (never the SSH test)
+            out = await _winrm_test(rt, host, stored, profile_id, body.port)
         else:
             out = await _ssh_test(host, stored, driver, host_key, rt.secret_key)
         ok = True
@@ -450,6 +451,52 @@ async def _storage_test(
     rep = body["privileges"]
     body["privileges"] = st_sources.privileges_out(rep, rep["blocking"], True)
     return body
+
+
+async def _winrm_test(
+    rt: RT, host: str, stored: Any, profile_id: int | None, port: int | None
+) -> dict[str, Any]:
+    """[infra-S3] S3-04 `winrm` connection test (api.md § [infra-S3] Endpoints; architecture
+    § IT.8.7): the plaintext credential (unsaved values or the profile's) goes to
+    `netmon.infra.winrm.conntest.run` under the installation's protections, after the process
+    krb5.conf is brought up to date (`kerberos_conf.refresh`: a credential / profile edit takes
+    effect at once). Reads only; nothing stored, never pins, never accepts. `502 winrm_error`
+    names the step and the reason; `message` carries no credential material."""
+    from netmon import kerberos_conf
+    from netmon.infra import credentials as cr
+    from netmon.infra.storage.sources import privileges_out
+    from netmon.infra.winrm import auth as winrm_auth
+    from netmon.infra.winrm import conntest as winrm_conntest
+    from netmon.services import settings as settings_svc
+
+    plain = (
+        cr.open_data(stored, cr.profile_owner(profile_id))[0]
+        if profile_id is not None
+        else dict(stored or {})
+    )
+    secret = cr.winrm_session_secret(plain)
+    async with rt.sessionmaker() as session:
+        protection = bool(await settings_svc.get(session, "infra_winrm_block_excess_privileges"))
+        policy = winrm_auth.Policy(
+            https_only=bool(await settings_svc.get(session, "infra_winrm_https_only")),
+            ntlm_allowed=bool(await settings_svc.get(session, "infra_ntlm_allowed")),
+        )
+    if (plain.get("auth") or "kerberos") == "kerberos":
+        await kerberos_conf.refresh(rt)
+    ok, out = await winrm_conntest.run(
+        host,
+        secret,
+        policy,
+        protection_on=protection,
+        port=port,
+        kdc_required_with_sso=kerberos_conf.kdc_required_with_sso(plain),
+    )
+    if not ok:
+        keys = ("step", "steps", "certificate_sha256", "reason", "message_l10n")
+        raise ApiError(502, "winrm_error", out["message"], [{k: out[k] for k in keys}])
+    rep = out["privileges"]
+    out["privileges"] = privileges_out(rep, rep["blocking"], True)
+    return out
 
 
 async def _snmp_test(rt: RT, host: str, stored: Any, profile_id: int | None) -> dict[str, Any]:
@@ -554,13 +601,39 @@ async def _ssh_test(
 async def test_new_profile(
     body: ProfileTestNewIn, _: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict[str, Any]:
-    """A profile not saved yet (nothing is stored)."""
+    """A profile not saved yet (nothing is stored). [infra-S3] kind `winrm` without
+    `credentials` and with `device_id`: the device's effective winrm credential (its stored
+    secret goes only to that device: the 1.8.1 rule)."""
     sp = _check_kind(body.kind, ["body", "kind"], rt)
+    if body.credentials is None:
+        if body.kind == "winrm" and body.device_id is not None and body.host is None:
+            pending = await _device_winrm_credential(session, body.device_id)
+            return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
+        raise validation_error(["body", "credentials"], "Field required")
     incoming = conn_profiles.validate_credentials(
         body.kind, body.credentials, ("body", "credentials")
     )
     pending = sp.prepare(incoming, None, None, rt.secret_key, ("body", "credentials"))
     return await _run_test(rt, session, ctx, body.kind, pending, None, None, body)
+
+
+async def _device_winrm_credential(session: DB, device_id: int) -> dict[str, Any]:
+    """[infra-S3] S3-04 the effective winrm credential of a device, as plaintext for the test
+    (`422 no_credentials` when none resolves)."""
+    from netmon.infra import credentials as cr
+
+    d = await session.get(Device, device_id)
+    if d is None:
+        raise not_found("Device")
+    res = await cr.resolve_device(session, d, cr.WINRM)
+    plain = await cr.open_handle(session, res.handle) if res.handle is not None else None
+    if plain is None:
+        raise ApiError(
+            422,
+            "no_credentials",
+            "The device has no WinRM credential: enter one, or assign a profile",
+        )
+    return plain
 
 
 def _node_secrets_used(p: ConnectionProfile, given: Any) -> list[str]:
