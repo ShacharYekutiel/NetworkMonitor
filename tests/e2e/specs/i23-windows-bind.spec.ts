@@ -125,24 +125,17 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     const sec = dlg.getByTestId('winrm-section');
     await expect(sec).toBeVisible();
     await sec.getByTestId('winrm-test').click();
-    // QA defect (FE, S3-F1, 2026-12-04): in manual mode the dialog sends the form's credential inline and the
-    // server asks for the password (422 secret_required: a plain field differs from the stored one — named in the
-    // annotation); the password typed into "Secret for this test" is then never sent (WinrmTestDialog.tsx go():
-    // `secrets.entered()` reaches the request only with a profileId), so the 422 repeats and no result is shown.
-    test.fail(true, 'WinRM test dialog: the typed secret is not sent in manual mode (QA defect, FE S3-F1)');
+    // every answer of the connection test (status + body), so the "password never in an answer" check has data;
+    // only the answers are kept (the request carries the typed password), nothing is logged
     const answers: string[] = [];
-    page.on('response', async (r) => {
+    const reading: Promise<void>[] = [];
+    page.on('response', (r) => {
       if (!r.url().endsWith('/api/connection-profiles/test')) return;
-      const sent = JSON.parse(r.request().postData() ?? '{}');
-      for (const k of ['password', 'keytab', 'client_key_pem']) if (sent.credentials?.[k]) sent.credentials[k] = '<redacted>';
-      if (sent.credentials?.ca_pem) sent.credentials.ca_pem = `<pem ${sent.credentials.ca_pem.length} chars>`;
-      const line = `SENT ${JSON.stringify(sent)} → ${r.status()} ${(await r.text()).slice(0, 600)}`;
-      answers.push(line);
-      console.log(`[i23 connection test] ${line.split(sim!.password).join('<pw>')}`);
+      reading.push(r.text().then((t) => { answers.push(`${r.status()} ${t}`); }, () => undefined));
     });
     const td = page.getByRole('dialog').last();
     // the dialog tests the form's (manual) credential inline, so the stored password is not sent: it asks for it
-    // once for this test (QA finding 2026-12-04: its text speaks of "this profile" in manual mode)
+    // once for this test and resends with it (fixed: FE 1ece58f, backend b659838)
     await td.getByTestId('winrm-test-run').click();
     const res = td.getByTestId('winrm-test-result');
     const pw = td.getByRole('textbox', { name: /password|סיסמה/i }).or(td.locator('input[type="password"]')).first();
@@ -151,13 +144,17 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       await pw.fill(sim!.password);
       await td.getByTestId('winrm-test-run').click();
     }
-    await page.waitForTimeout(3000);
-    test.info().annotations.push({ type: 'connection-test answers', description: answers.join(' | ').split(sim!.password).join('<pw>') });
     await expect(res).toBeVisible({ timeout: 60_000 });
     await expect(res).toContainText('Microsoft Windows Server 2022 Standard');
     await expect(res).toContainText('10.0.20348');
     await expect(td.getByTestId('winrm-test-reason')).toHaveCount(0);
-    test.info().annotations.push({ type: 'connection-test answers', description: answers.join(' | ').replace(sim!.password, '<pw>') });
+    // the steps resolve … privileges, every one passed
+    const steps = res.getByTestId('winrm-test-steps').locator('li');
+    await expect(steps).toHaveCount(7);
+    await expect(res.getByTestId('winrm-test-steps').locator('li[data-ok="false"]')).toHaveCount(0);
+    await Promise.all(reading);
+    expect(answers.length, 'the connection test answered').toBeGreaterThan(0);
+    expect(answers.join(' '), 'the password typed for the test is never in an answer').not.toContain(sim!.password);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -232,18 +229,14 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
     await clearSimLog(sim!);
     await admin.post(`/api/infra/servers/${dev}/privileges/check`);
     const sent = (await simLog(sim!)).filter((e) => e.op === 'enumerate' || e.op === 'invoke');
-    // the privilege plan (infra/winrm/privileges.py): CheckAccess, the local groups, and the OS line of the report
-    const other = sent.filter(
-      (e) => !(e.op === 'invoke' && e.wmi_method === 'CheckAccess') && !['Win32_Group', 'Win32_GroupUser', 'Win32_OperatingSystem'].includes(e.class),
-    );
-    // QA finding (2026-12-04, after S4-07 e789e21): a blocked plain windows_server device is also asked
-    // MSCluster_Cluster — beyond "a blocked server's job runs only the privilege calls" (IT.8.6) and beyond the
-    // S4 rule that the server binding assumes no cluster read access
-    if (other.some((e) => e.class === 'MSCluster_Cluster')) {
-      test.info().annotations.push({ type: 'QA finding', description: 'MSCluster_Cluster read on a blocked server' });
-      test.fail(true, 'a blocked server is asked MSCluster_Cluster (QA finding after S4-07)');
-    }
-    expect(other.map((e) => `${e.op} ${e.class ?? e.wmi_method}`), 'only the privilege calls').toEqual([]);
+    // the privilege plan (infra/winrm/privileges.py): CheckAccess, the local groups, the OS line of the report, and
+    // (S4-02, § IT.9.5) the cluster's security descriptor — on a server that is not a cluster node one read of
+    // root/MSCluster MSCluster_Cluster that answers "not a cluster"
+    const PRIVILEGE_CLASSES = ['Win32_Group', 'Win32_GroupUser', 'Win32_OperatingSystem', 'MSCluster_Cluster'];
+    const other = sent.filter((e) => !(e.op === 'invoke' && e.wmi_method === 'CheckAccess') && !PRIVILEGE_CLASSES.includes(e.class));
+    expect(other.map((e) => `${e.op} ${e.class ?? e.wmi_method}`), 'only the privilege calls (no collection query)').toEqual([]);
+    const sd = sent.filter((e) => e.class === 'MSCluster_Cluster');
+    expect(sd.every((e) => /Security_?Descriptor/.test(e.wql ?? '')), 'the cluster read is the descriptor read only').toBe(true);
     // the device card: accept (confirm) → collecting; withdraw → blocked
     await page.goto(`/devices/${dev}`);
     const card = page.getByTestId('win-card');
