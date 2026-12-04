@@ -232,9 +232,13 @@ def test_windows_job_kills_a_detached_grandchild(tmp_path: Path) -> None:  # pra
     resp = run_script(req, cfg)
     assert resp["timed_out"] and resp["survivors"] == 0
     pid = int(resp["stdout"].split("grandchild_pid=")[1])
-    out = subprocess.run(
-        ["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True
-    ).stdout
+    cmd = ["tasklist", "/FI", f"PID eq {pid}"]
+    try:
+        # tasklist answers in about a second and starts nothing: 30 s means it hung, and the
+        # S8-D6 job must fail on that, not sit until its 20-minute cancel
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    except subprocess.TimeoutExpired:
+        pytest.fail(f"`{subprocess.list2cmdline(cmd)}` did not finish within 30 s", pytrace=False)
     assert str(pid) not in out
 
 

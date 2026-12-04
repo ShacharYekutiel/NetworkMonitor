@@ -22,9 +22,11 @@ first.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
+import locale
 import os
 import secrets
 import shutil
@@ -1312,6 +1314,113 @@ def _wait_file(path: Path, seconds: float = 30.0) -> str:
     raise AssertionError(f"{path} not written within {seconds} s")
 
 
+# Every external command a Windows spike starts (nssm, sc.exe, icacls, secedit, schtasks, the
+# interpreter) goes through _win_cmd with this bound. The S8-D6 job hung in 7 of 7 runs until its
+# 20-minute cancel on one unbounded call (bare `nssm`: a usage MessageBox nobody can click, see
+# the NSSM spike). These tools answer in well under a second on windows-latest (the nine Windows
+# spikes before the NSSM one take about 7 s together; secedit /export a few seconds), so 30 s is
+# a wide margin for a slow runner, while a hang costs one 30 s failure instead of the whole job.
+WIN_CMD_TIMEOUT_S = 30.0
+PROCESS_TERMINATE = 0x0001
+PROCESS_SET_QUOTA = 0x0100
+
+
+def _win_cmd(
+    args: list[str], *, text: bool = True, timeout: float = WIN_CMD_TIMEOUT_S
+) -> subprocess.CompletedProcess:
+    """Runs one command with a bound. A command still running after `timeout` is killed with
+    everything it started, and the test FAILS naming the command (never a skip, never a hang).
+
+    stdin is NUL (nothing can wait for input). stdout/stderr go to temporary files, not pipes:
+    on Windows, subprocess.run(timeout=) kills the child and then waits for EOF on its pipes,
+    which a grandchild that inherited them keeps open (a Chocolatey shim's nssm.exe, say), so the
+    timeout itself would hang. On Windows the command runs in a Job Object
+    (KILL_ON_JOB_CLOSE) that ends the tree on a timeout and anything left over when the call
+    returns; elsewhere in its own session, ended with killpg. Runs anywhere, so the bound itself
+    is tested on Linux too (test_win_cmd_bound_*)."""
+    k32 = job = None
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=not WINDOWS
+        )
+        try:
+            if WINDOWS:
+                k32 = _k32()
+                job = _win_job(k32, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+                h = k32.OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, False, p.pid)
+                if h:  # this and the assignment fail only once it has ended: nothing to bound
+                    k32.AssignProcessToJobObject(job, h)
+                    k32.CloseHandle(h)
+            try:
+                rc = p.wait(timeout)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                if job:
+                    k32.TerminateJobObject(job, 1)
+                elif not WINDOWS:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(p.pid, signal.SIGKILL)
+                with contextlib.suppress(OSError):  # already ending through the job
+                    p.kill()
+                rc = p.wait(10)
+        finally:
+            if job:
+                k32.CloseHandle(job)
+            if p.poll() is None:
+                with contextlib.suppress(OSError):
+                    p.kill()
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = out.read(), err.read()
+    if timed_out:
+        shown = (stdout + stderr).decode("utf-8", errors="replace").replace("\x00", "")[-2000:]
+        pytest.fail(
+            f"`{subprocess.list2cmdline(args)}` did not finish within {timeout:g} s and was "
+            f"killed (a hang: a dialog or a prompt waiting for someone?); output so far: "
+            f"{shown!r}",
+            pytrace=False,
+        )
+    if text:
+        enc = locale.getpreferredencoding(False)
+        return subprocess.CompletedProcess(
+            args,
+            rc,
+            stdout.decode(enc, errors="replace").replace("\r\n", "\n"),
+            stderr.decode(enc, errors="replace").replace("\r\n", "\n"),
+        )
+    return subprocess.CompletedProcess(args, rc, stdout, stderr)
+
+
+HANG_WITH_A_GRANDCHILD = (
+    "import subprocess, sys, time\n"
+    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+    "print('started', flush=True)\n"
+    "time.sleep(120)\n"
+)
+
+
+@pytest.mark.windows
+def test_win_cmd_bound_fails_a_hang_and_names_the_command() -> None:
+    """Runs everywhere: a command that never ends, with a grandchild holding its output, costs
+    one bounded failure that names the command and keeps the output so far, not the job."""
+    started = time.monotonic()
+    with pytest.raises(pytest.fail.Exception) as e:
+        _win_cmd([sys.executable, "-I", "-c", HANG_WITH_A_GRANDCHILD], timeout=2)
+    assert time.monotonic() - started < 20
+    msg = str(e.value)
+    assert "did not finish within 2 s" in msg, msg
+    assert "time.sleep(120)" in msg and "started" in msg, msg
+
+
+@pytest.mark.windows
+def test_win_cmd_bound_returns_output_and_exit_code() -> None:
+    r = _win_cmd([sys.executable, "-I", "-c", "import sys; print('out'); sys.exit(3)"])
+    assert (r.returncode, r.stdout, r.stderr) == (3, "out\n", "")
+    r = _win_cmd([sys.executable, "-I", "-c", "print('b')"], text=False)
+    assert r.stdout.strip() == b"b"
+
+
 @windows_test
 def test_spike6_job_process_memory_limit() -> None:
     k32 = _k32()
@@ -1514,8 +1623,8 @@ def test_spike1_windows_handle_with_share_read_blocks_writes_during_the_run(
         with pytest.raises(PermissionError):
             os.remove(script)
         assert script.read_text() == "print('approved')\n"
-        r = subprocess.run([_base_python(), str(script)], capture_output=True, text=True,
-                           timeout=60, check=True)  # fmt: skip
+        r = _win_cmd([_base_python(), str(script)])
+        assert r.returncode == 0, r.stdout + r.stderr
         assert r.stdout.strip() == "approved"
     finally:
         k32.CloseHandle(hold)
@@ -1541,7 +1650,7 @@ def _is_admin() -> bool:
 
 
 def _sc(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    r = subprocess.run(["sc.exe", *args], capture_output=True, text=True, check=False)
+    r = _win_cmd(["sc.exe", *args])
     if check:
         assert r.returncode == 0, f"sc.exe {' '.join(args)}: {r.stdout}{r.stderr}"
     return r
@@ -1575,32 +1684,80 @@ def _console_text(data: bytes) -> str:
     return data.decode("utf-8", errors="replace")
 
 
+def _file_version(path: str) -> str:
+    """The FileVersion string of an executable's version resource, read in this process through
+    version.dll (no child process, nothing that can hang). "" when it has none."""
+    ver = ctypes.WinDLL("version", use_last_error=True)  # type: ignore[attr-defined]
+    vp, u32 = ctypes.c_void_p, ctypes.c_uint32
+    ver.GetFileVersionInfoSizeW.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(u32)]
+    ver.GetFileVersionInfoSizeW.restype = u32
+    ver.GetFileVersionInfoW.argtypes = [ctypes.c_wchar_p, u32, u32, vp]
+    ver.VerQueryValueW.argtypes = [vp, ctypes.c_wchar_p, ctypes.POINTER(vp), ctypes.POINTER(u32)]
+    size = ver.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return ""
+    buf = ctypes.create_string_buffer(size)
+    if not ver.GetFileVersionInfoW(path, 0, size, buf):
+        return ""
+    p, n = vp(), u32()
+    if not ver.VerQueryValueW(buf, "\\VarFileInfo\\Translation", ctypes.byref(p), ctypes.byref(n)):
+        return ""
+    if n.value < 4:
+        return ""
+    lang, codepage = struct.unpack("<HH", ctypes.string_at(p.value, 4))
+    key = f"\\StringFileInfo\\{lang:04x}{codepage:04x}\\FileVersion"
+    if not ver.VerQueryValueW(buf, key, ctypes.byref(p), ctypes.byref(n)) or not n.value:
+        return ""
+    return ctypes.wstring_at(p.value, n.value).rstrip("\x00")
+
+
+def _real_nssm(found: str) -> str:
+    """shutil.which finds Chocolatey's shim (<ChocolateyInstall>\\bin\\nssm.exe), a launcher that
+    starts the real nssm.exe as its child and carries its own version resource. Use the real
+    binary under <ChocolateyInstall>\\lib\\nssm (the 64-bit one when there are both) when it is
+    there, else what PATH found."""
+    choco = Path(os.environ.get("ChocolateyInstall", r"C:\ProgramData\chocolatey"))
+    if Path(found).parent != choco / "bin":
+        return found
+    real = sorted((choco / "lib" / "nssm").rglob("nssm.exe"), key=lambda q: "win64" not in q.parts)
+    return str(real[0]) if real else found
+
+
 @windows_test
 @windows_service_test
 def test_spike5_nssm_cannot_set_a_virtual_account(record_property) -> None:  # noqa: ANN001
     """Known limitation, asserted (not skipped): NSSM 2.24 (Chocolatey on windows-latest) refuses
     `nssm set <svc> ObjectName "NT SERVICE\\<svc>" ""` with "ChangeServiceConfig(): The account
     name is invalid or does not exist" (it passes an empty password, not NULL). Hence sc.exe in
-    install.ps1. If this test fails because NSSM now accepts it, revisit IT.13.2 / S8-D4."""
+    install.ps1. If this test fails because NSSM now accepts it, revisit IT.13.2 / S8-D4.
+
+    NSSM is never run without a command: it then shows its usage through usage(), which pops a
+    MessageBox when the process has no console window (nssm.cpp usage(): `if
+    (GetConsoleWindow()) print_message(stderr, ...) else popup_message(...)` in 2.24;
+    `(! GetConsoleWindow() || ! GetStdHandle(STD_OUTPUT_HANDLE)) && GetProcessWindowStation()`
+    in 2.24-101). A hosted runner's processes have none, so the box waited for a click until the
+    job's 20-minute cancel (7 of 7 runs). A new console does not help: check_console()
+    (console.cpp) FreeConsole()s a console the process owns itself "so that subsequent messages
+    appear in a popup". The version comes from the file's version resource instead. The
+    commands used here (install/set with all arguments, remove ... confirm) report through
+    print_message(stderr/stdout) only; the GUI paths need fewer arguments."""
     if not _is_admin():
         pytest.skip("needs an elevated shell")
-    nssm = shutil.which("nssm")
-    if not nssm:
+    found = shutil.which("nssm")
+    if not found:
         if os.environ.get("GITHUB_ACTIONS") == "true":
             pytest.fail("nssm is expected on the hosted runner (Chocolatey) and is not on PATH")
         pytest.skip("nssm not on PATH (the S8-D6 job has it)")
-    banner = subprocess.run([nssm], capture_output=True, check=False)
-    first = (_console_text(banner.stdout + banner.stderr).strip().splitlines() or [""])[0]
-    record_property("nssm_banner", first)
+    nssm = _real_nssm(found)
+    record_property("nssm_path", nssm)
+    record_property("nssm_version", _file_version(nssm))
     # own name per run: a deleted service name can stay "marked for deletion" for a while
     name = f"NetMonSpikeVA2-{secrets.token_hex(3)}"
-    subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
-    inst = subprocess.run([nssm, "install", name, _base_python(), "-c", "pass"],
-                          capture_output=True, check=False)  # fmt: skip
+    _win_cmd([nssm, "remove", name, "confirm"], text=False)
+    inst = _win_cmd([nssm, "install", name, _base_python(), "-c", "pass"], text=False)
     assert inst.returncode == 0, _console_text(inst.stdout + inst.stderr)
     try:
-        r = subprocess.run([nssm, "set", name, "ObjectName", f"NT SERVICE\\{name}", ""],
-                           capture_output=True, check=False)  # fmt: skip
+        r = _win_cmd([nssm, "set", name, "ObjectName", f"NT SERVICE\\{name}", ""], text=False)
         out = _console_text(r.stdout + r.stderr).strip()
         record_property("nssm_set_objectname_rc", r.returncode)
         record_property("nssm_set_objectname_output", out)
@@ -1614,7 +1771,7 @@ def test_spike5_nssm_cannot_set_a_virtual_account(record_property) -> None:  # n
         assert r.returncode != 0, out
         assert "account name is invalid" in out.lower(), out
     finally:
-        subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
+        _win_cmd([nssm, "remove", name, "confirm"], text=False)
 
 
 # A minimal service in pure Python (ctypes, no pywin32, no NSSM download): it reports RUNNING,
@@ -1681,7 +1838,7 @@ SERVICE_PY = textwrap.dedent(
         return 0
 
     def work():
-        who = subprocess.run(["whoami"], capture_output=True, text=True)
+        who = subprocess.run(["whoami"], capture_output=True, text=True, timeout=30)
         save("whoami", who.stdout.strip())
         try:
             with open(DATA, "rb") as f:
@@ -1752,7 +1909,7 @@ PIPE_CLIENT_PY = textwrap.dedent(
 
 
 def _icacls(*args: str) -> None:
-    r = subprocess.run(["icacls", *args], capture_output=True, text=True, check=False)
+    r = _win_cmd(["icacls", *args])
     assert r.returncode == 0, f"icacls {' '.join(args)}: {r.stdout}{r.stderr}"
 
 
@@ -1788,10 +1945,9 @@ def test_spike5_virtual_account_service_runs_isolated(record_property) -> None: 
         qc = _sc("qc", name).stdout
         assert f"NT SERVICE\\{name}".lower() in qc.lower(), qc
         _icacls(str(res), "/grant", f"NT SERVICE\\{name}:(OI)(CI)M")
-        rights = subprocess.run(
-            ["secedit", "/export", "/areas", "USER_RIGHTS", "/cfg", str(base / "rights.inf")],
-            capture_output=True, text=True, check=False,
-        )  # fmt: skip
+        rights = _win_cmd(
+            ["secedit", "/export", "/areas", "USER_RIGHTS", "/cfg", str(base / "rights.inf")]
+        )
         if rights.returncode == 0:
             for line in (base / "rights.inf").read_text(encoding="utf-16").splitlines():
                 if line.startswith("SeServiceLogonRight"):
@@ -1818,18 +1974,16 @@ def test_spike5_virtual_account_service_runs_isolated(record_property) -> None: 
         assert h == INVALID_HANDLE_VALUE and err == 5, f"admin client not refused ({err})"
         # SYSTEM is admitted (scheduled task as SYSTEM)
         tr = " ".join(_q(x) for x in (py, str(base / "cli.py"), str(res), pipe))
-        subprocess.run(["schtasks", "/delete", "/tn", task, "/f"], capture_output=True, check=False)
-        r = subprocess.run(["schtasks", "/create", "/tn", task, "/tr", tr, "/sc", "once",
-                            "/st", "23:59", "/ru", "SYSTEM", "/rl", "HIGHEST", "/f"],
-                           capture_output=True, text=True, check=False)  # fmt: skip
+        _win_cmd(["schtasks", "/delete", "/tn", task, "/f"])
+        r = _win_cmd(["schtasks", "/create", "/tn", task, "/tr", tr, "/sc", "once",
+                      "/st", "23:59", "/ru", "SYSTEM", "/rl", "HIGHEST", "/f"])  # fmt: skip
         assert r.returncode == 0, r.stdout + r.stderr
         try:
-            subprocess.run(["schtasks", "/run", "/tn", task], capture_output=True, check=True)
+            r = _win_cmd(["schtasks", "/run", "/tn", task])
+            assert r.returncode == 0, r.stdout + r.stderr
             assert json.loads(_wait_file(res / "system_client.json", 60)) == "ok"
         finally:
-            subprocess.run(
-                ["schtasks", "/delete", "/tn", task, "/f"], capture_output=True, check=False
-            )
+            _win_cmd(["schtasks", "/delete", "/tn", task, "/f"])
         assert not (res / "error.json").exists(), (res / "error.json").read_text()
     finally:
         _sc("stop", name, check=False)
