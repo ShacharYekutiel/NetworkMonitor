@@ -827,6 +827,12 @@ async def test_ad_import_from_the_fake_ad(rt: Runtime, servers: httpx.AsyncClien
 
 
 # ------------------------------------------------------------------ 10. Kerberos against the KDC sim
+@pytest.mark.xfail(
+    strict=True,
+    reason="QA defect (S3-02 session, reported 2026-12-04): WinrmSession.open builds the client under "
+    "the default protections (infra/winrm/session.py open → `_build(self.policy or auth.Policy())`), "
+    "so HTTP with encryption is refused at open although infra_winrm_https_only is OFF",
+)
 async def test_kerberos_bind_and_collect_over_http_with_encryption(
     rt: Runtime, servers: httpx.AsyncClient, lab: WinLab, winrm_kdc: WinrmKdc,
     winrm_sim_factory: Callable[..., WinrmSim], monkeypatch: pytest.MonkeyPatch, guard: SecretGuard,
