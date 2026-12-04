@@ -49,6 +49,7 @@ from netmon.services.sensors import (
     build_context,
     default_thresholds,
     effective_credentials,
+    lock_roots,
     set_sensor_status,
     sync_channel_units,
 )
@@ -707,6 +708,9 @@ async def acknowledge(
     body: AcknowledgeIn | None = None,
 ) -> dict:
     body = body or AcknowledgeIn()
+    # [next] root first (group -> device -> sensor): the event written below takes FOR KEY
+    # SHARE on the device; after the sensor lock that deadlocks with a device delete
+    await lock_roots(session, [sensor_id])
     s = (
         await session.execute(select(Sensor).where(Sensor.id == sensor_id).with_for_update())
     ).scalar_one_or_none()
@@ -757,6 +761,9 @@ async def acknowledge(
 
 @router.delete("/api/sensors/{sensor_id}/acknowledge")
 async def unacknowledge(sensor_id: int, user: Admin, rt: RT, session: DB, ctx: Audit) -> dict:
+    # [next] root first (group -> device -> sensor): the event written below takes FOR KEY
+    # SHARE on the device; after the sensor lock that deadlocks with a device delete
+    await lock_roots(session, [sensor_id])
     s = (
         await session.execute(select(Sensor).where(Sensor.id == sensor_id).with_for_update())
     ).scalar_one_or_none()

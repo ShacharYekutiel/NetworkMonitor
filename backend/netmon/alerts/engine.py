@@ -228,6 +228,14 @@ async def told_channels(
     return out
 
 
+# the due rows of a claim (incidents.ROW_SELECT aliases: s = alert_state, se = sensors)
+_CLAIM_WHERE = """
+    WHERE (s.due_at <= :now OR s.escalation_due_at <= :now OR s.next_reminder_at <= :now)
+      AND (s.sending_since IS NULL OR s.sending_since < :stale)
+      AND (:ready OR (s.status = 'up' AND s.due_at <= :now))
+"""
+
+
 async def _load_events(session: Any, events: dict[int, dict[str, Any]], ids: list[Any]) -> None:
     """The status-change events of the rows to plan (their payload's `old_status`, `time`,
     `message`), added to `events` (ids already there are skipped)."""
@@ -347,6 +355,13 @@ class AlertEngine:
         try:
             async with self._lock:
                 async with self.rt.sessionmaker() as session:
+                    # [next] root first: apply_event locks the sensor's alert_state rows (and
+                    # its device's incidents) and then INSERTs events / incidents referencing
+                    # the device; a device delete cascades the other way (services.sensors.
+                    # lock_device_roots)
+                    from netmon.services.sensors import lock_device_roots
+
+                    await lock_device_roots(session, [event.get("device_id")])
                     min_due = None
                     parent_name = None
                     if event.get("new_status") == "down" and event.get("device_id") is not None:
@@ -847,6 +862,15 @@ class AlertEngine:
             try:
                 async with self._lock:
                     async with self.rt.sessionmaker() as session:
+                        # [next] root first, as in the claim: the results UPDATE alert_state /
+                        # device_incidents rows and then INSERT events referencing their
+                        # devices; a device deleted meanwhile gets no event (its rows are gone)
+                        from netmon.services.sensors import lock_device_roots
+
+                        alive = await lock_device_roots(
+                            session,
+                            {int(r.device_id) for r in rows} | {int(s.device_id) for s in isends},
+                        )
                         try:  # [notif-log] attempts and channel-level skips of this pass
                             entries = sendlog.entries(plans, rows, isends, channels, cfg)
                             async with session.begin_nested():
@@ -858,11 +882,11 @@ class AlertEngine:
                             await _apply_results(session, p, now)
                         for s in isends:  # [grouping]
                             sent_events += await incidents.apply_incident_results(
-                                session, s, now, channels
+                                session, s, now, channels, alive=alive
                             )
                             inc_ids.add(s.incident_id)
                         sent_events += await _notification_sent_events(
-                            session, plans, rows, channels, now
+                            session, plans, rows, channels, now, alive=alive
                         )
                         await session.commit()
                 if sent_events:
@@ -907,28 +931,34 @@ class AlertEngine:
         # only recoveries are processed (the other rows stay due)
         ready = maint is not None and bool(getattr(maint, "initialized", False))
         stale = now - timedelta(seconds=SENDING_STALE_S)
+        params: dict[str, Any] = {"now": now, "lim": BATCH, "ready": ready, "stale": stale}
         async with self.rt.sessionmaker() as session:
-            raw = (
-                await session.execute(
-                    text(
-                        incidents.ROW_SELECT
-                        + """
-                        WHERE (s.due_at <= :now OR s.escalation_due_at <= :now
-                               OR s.next_reminder_at <= :now)
-                          AND (s.sending_since IS NULL OR s.sending_since < :stale)
-                          AND (:ready OR (s.status = 'up' AND s.due_at <= :now))
-                        ORDER BY """
-                        + incidents.CLAIM_ORDER
-                        + """
-                        LIMIT :lim
-                        FOR UPDATE OF s SKIP LOCKED
-                        """
-                    ),
-                    {"now": now, "lim": BATCH, "ready": ready, "stale": stale},
-                )
-            ).all()
-            rows = [incidents.ns(r) for r in raw]
-            n_claimed = len(rows)
+            from netmon.services.sensors import lock_device_roots
+
+            # [next] root first (services.sensors.lock_device_roots): this transaction locks
+            # alert_state / device_incidents rows and then INSERTs rows with foreign keys to
+            # their devices (device incidents, events). Locking the children first inverts the
+            # order of `DELETE FROM devices` (device row -> ON DELETE CASCADE -> sensors ->
+            # alert_state, device_incidents) and the two deadlock (40P01). So: the devices of
+            # the candidates (read without a lock), FOR KEY SHARE on their groups and them,
+            # then the claim, restricted to those devices (a row of another device that
+            # became due in between is claimed by the next pass).
+            cand = {
+                int(d)
+                for d in (
+                    await session.execute(
+                        text(
+                            "SELECT DISTINCT c.device_id FROM ("
+                            + incidents.ROW_SELECT
+                            + _CLAIM_WHERE
+                            + " ORDER BY "
+                            + incidents.CLAIM_ORDER
+                            + " LIMIT :lim) c"
+                        ),
+                        params,
+                    )
+                ).scalars()
+            }
             due_devices: list[int] = []
             if ready:  # [grouping] incidents whose decision / update / recovery check is due
                 due_devices = [
@@ -946,6 +976,26 @@ class AlertEngine:
                         )
                     ).scalars()
                 ]
+            locked = await lock_device_roots(session, cand | set(due_devices))
+            due_devices = sorted(d for d in due_devices if d in locked)
+            raw = (
+                (
+                    await session.execute(
+                        text(
+                            incidents.ROW_SELECT
+                            + _CLAIM_WHERE
+                            + " AND se.device_id = ANY(:devs) ORDER BY "
+                            + incidents.CLAIM_ORDER
+                            + " LIMIT :lim FOR UPDATE OF s SKIP LOCKED"
+                        ),
+                        {**params, "devs": sorted(locked)},
+                    )
+                ).all()
+                if locked
+                else []
+            )
+            rows = [incidents.ns(r) for r in raw]
+            n_claimed = len(rows)
             if not rows and not due_devices:
                 return None
             events: dict[int, dict[str, Any]] = {}
@@ -1901,11 +1951,16 @@ async def _notification_sent_events(
     rows: list[Any],
     channels: dict[int, dict[str, Any]],
     now: datetime,
+    *,
+    alive: set[int] | None = None,
 ) -> list[Any]:
     """[2b-3] One `notification_sent` event per successful send stage per rule (the device
-    timeline needs them)."""
+    timeline needs them). `alive`: the devices locked by the caller (None: no filter); a
+    deleted device gets no event."""
     out = []
     for p, r in zip(plans, rows, strict=True):
+        if alive is not None and int(r.device_id) not in alive:
+            continue
         for snd in p.sends:
             if not snd.ok:
                 continue

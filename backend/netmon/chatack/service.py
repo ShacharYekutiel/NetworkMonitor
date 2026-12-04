@@ -167,6 +167,11 @@ async def problem_of(
 
     stmt = select(Sensor).where(Sensor.id == sensor_id)
     if lock:
+        # [next] root first (group -> device -> sensor): the acknowledgement event takes FOR
+        # KEY SHARE on the device; after the sensor lock that deadlocks with a device delete
+        from netmon.services.sensors import lock_roots
+
+        await lock_roots(session, [sensor_id])
         stmt = stmt.with_for_update()
     sensor = (await session.execute(stmt)).scalar_one_or_none()
     if sensor is None:
