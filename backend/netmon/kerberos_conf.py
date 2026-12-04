@@ -270,6 +270,22 @@ def _apply(run_dir: Path, force: bool = False) -> Path | None:
     return conf
 
 
+def sso_active() -> bool:
+    """SSO Kerberos's krb5.conf is in force (its acceptor started and wrote the file): its
+    `[libdefaults]` keeps `dns_lookup_kdc = false` for the whole process."""
+    return _state.sso_realms is not None
+
+
+def kdc_required_with_sso(plain: Mapping[str, Any]) -> bool:
+    """A winrm credential that uses Kerberos names no KDC while SSO's file is in force: the KDC
+    cannot be found (credential warning; test / collection reason `kdc_required_with_sso`)."""
+    return (
+        (plain.get("auth") or "kerberos") == "kerberos"
+        and not [k for k in plain.get("kdc") or [] if str(k).strip()]
+        and sso_active()
+    )
+
+
 # ---------------------------------------------------------------- SSO side
 def write_sso(run_dir: Path, realms: Sequence[str]) -> Path:
     """SSO acceptor start (sync, in a worker thread): SSO's realms (the first one is the

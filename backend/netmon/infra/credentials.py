@@ -404,6 +404,15 @@ def _check_kdc(host: str, loc: list[Any]) -> None:
         ) from None
 
 
+def winrm_warnings(plain: Mapping[str, Any]) -> list[str]:
+    """[infra-S3] The `warnings` of a winrm credential response: `kdc_required_with_sso`
+    (Kerberos, no KDC, and SSO Kerberos's krb5.conf in force: DNS KDC lookup is off for the
+    process). The save still succeeds."""
+    from netmon import kerberos_conf
+
+    return ["kdc_required_with_sso"] if kerberos_conf.kdc_required_with_sso(plain) else []
+
+
 def is_winrm_data(plain: Mapping[str, Any]) -> bool:
     return "transport" in plain
 
@@ -451,6 +460,7 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
             "client_key_pem": None,
             "client_key_set": bool(plain.get("client_key_pem")),
             "credentials_unreadable": bad,
+            "warnings": winrm_warnings(plain),  # [infra-S3] api.md (b7346f3)
         }
     if is_storage_data(stored):  # [infra-S2] `auth` / `port` stored in clear
         return {
