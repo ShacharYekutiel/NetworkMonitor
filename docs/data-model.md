@@ -8282,7 +8282,15 @@ per device and source); protection key `infra_winrm_block_excess_privileges`, in
 - Kinds `wmi_class`, `perf_counter`, `event_log`, `wmi_method_read` (reference only), `service_state`, `process`:
   fields and messages in architecture § IT.8.4 (`invalid namespace: X`, `invalid class name: X`, `property X is on the
   deny-list`, `unknown wmi_method_read reference: X`, `event log X is not declared in event_logs`, …).
-- Top-level **`event_logs: [name]`** (≤ 10; classic log names beyond `System` / `Application` the template may read).
+- Top-level **`event_logs: [name | "any_classic"]`** (≤ 10; classic log names beyond `System` / `Application` the
+  template may read; `any_classic` = any classic log name by the `event_log` syntax except `Security`, never read).
+- **Param type `object_list`**, **`for_each`** on queries / sensors, **`{item: field}`** substitution, expanded ids
+  `<id>__<item id>`, **`dashboards[].companions`** — normative text: architecture § IT.8.5a (messages listed there).
+  Expansion lives only in `template_bindings.resolved`; template digests are unchanged by user lists; file counts apply
+  to the file. Setting **`infra_param_list_max_items`** | 64 (1–10 000) | Limits | "each item of a list parameter
+  becomes one query and one sensor collected from the monitored server".
+- D1 `Scope` gains **`{"device_of": "<var>"}`** (the device of a `binding` variable's binding; a non-binding variable
+  → `variable_type_mismatch`); a template widget whose template is not bound on that device renders `not_bound`.
 - **`supported_versions[].platform: [str]`** (optional, map items only, 1–8 values): the item matches only when the
   binding's detected platform fact is listed (Windows: `ProductType`); without it, as before. Present in the
   normalised form only when declared (digests unchanged).

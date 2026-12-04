@@ -6005,11 +6005,67 @@ class; the WS-Man simulator fixtures per version and the stop check them); a cla
 - views: `volumes`, `services`, `nics`; dashboard **"Windows server"** (variable `server`: gauges CPU / memory, volumes
   table with days to full, stopped services, last event-log errors, uptime / pending reboot values).
 
-**`windows_app_generic`** (design § 4.4.2): params `services` (names or one RE2), `processes` (names), `counters`
-(≤ 32 `{provider, object, counter, instances, unit, warning, down}`), `event_logs` (log, sources, ids, types),
-`urls` (paths on the same host, `http_get`); `tcp_ports` waits for S6's `probe` kind (said in the template's
-description). The bind dialog reads the services list live (one `services` query in the dry run) so the user picks
-names. Dashboard **"Service on Windows"**.
+**`windows_app_generic`** (design § 4.4.2; contract settled 2026-12-04 after B1's S3-05 reading — the first version
+shipped by S3-05 is the reduced one: `services`, `processes`, one Application `event_log` with sources / ids; the full
+form below is task S3-11). Params `services` (names or one RE2), `processes` (names), **`counters`** and
+**`event_logs`** (list-of-objects params, IT.8.5a), each expanding to one query + one sensor per item; `tcp_ports`
+waits for S6's `probe` kind. URLs are **not** in this template: they are the companion template `http_paths`
+(IT.8.5a (c)). The bind dialog reads the services list live (one `services` query in the dry run) so the user picks
+names. Dashboard **"Service on Windows"** (with `http_paths` as a companion).
+
+#### IT.8.5a List-of-objects params and per-item expansion; companion templates (decided 2026-12-04)
+
+**(b) User-chosen counters / event logs → a new param type that expands at bind time** (not fixed slots: slots would
+be a hard-coded ceiling and leave empty sensors).
+- **Param type `object_list`:** `{key, type: object_list, item_key: <field>, fields: [{key, type: string | integer |
+  number | boolean | enum | string_list, required?, default?, min?, max?, max_len?, values?, max_items?, label,
+  help?}] (1–12, no nesting), max_items?, default?: [], label, help?}`. `item_key` names a required `string` field
+  whose value is the item's **stable id** (`^[a-z][a-z0-9_]{0,23}$`; the bind dialog proposes a slug from the first
+  text field; unique within the list — `duplicate item id: X`). Each item is validated against `fields` (the existing
+  per-type rules); errors at `["body","params","<key>",<index>,"<field>"]`.
+- **No hard-coded count:** `max_items` in the file is optional; the effective cap is `min(max_items,
+  infra_param_list_max_items)` (setting, default **64**, range 1–10 000, reason "each item becomes one query and one
+  sensor collected from the monitored server"); a longer list → `422` naming the setting (as the S2 `SetCap` rule:
+  the user is told what to raise).
+- **`for_each: <param key>`** on a query and on a sensor (nowhere else): one copy per item, id **`<id>__<item id>`**
+  (≤ 32 + 2 + 24 characters; the F0 id regex is widened for expanded ids only). An expanded sensor must read the
+  expanded query of the **same** param (`for_each sensor X reads query Y of another list`). Inside a `for_each`
+  entry, **`{item: <field>}`** may stand wherever `{param: key}` may (typed kind fields) and also in channel `unit`
+  and threshold values (`warning_max` …, typed number) and sensor / channel names (`{item.<field>}` placeholders);
+  the loader checks the field exists and its type fits the target (`item field X is a string, a number is
+  required here`). A `for_each` entry with no `{item}` use is refused (`for_each without an item reference`).
+- **Expansion happens in the binding snapshot** (`resolved`, F0 § 4.8), not in the file: the template's digest is
+  that of the file (unchanged by any user list) and the snapshot records the expanded queries / sensors. Every
+  expanded query is validated by its kind's field schema at bind (dry run lists per item `ok` / the kind's message).
+  The F0 file counts (queries ≤ 40, sensors ≤ 100) apply to the **file**; the expanded snapshot is bounded by the
+  list setting and by `infra_binding_snapshot_max_bytes` (a larger snapshot → `422` naming that setting).
+- **History follows the item id:** an item renamed (label) keeps its sensor; an item **removed** by a params change
+  offers the unbind choices for its sensors (`removed_items: keep | pause | delete`, default `pause` — owner rule 4
+  "give the choice"); a new item adds its query and sensor. Changing an item's id = remove + add (said in the dialog).
+- **Collection cost:** the `perf_counter` executor **coalesces** expanded queries of one job that read the same class
+  with the same instance filter into one WS-Man enumeration (asserted with the simulator's request count: 10 counters
+  of one object = 1 `Enumerate`). `perf_counter` gains `counters: [{counter, field}]` so an expanded query can name
+  its row field `value` whatever the counter.
+- **`event_logs`** items `{id, log, sources, event_ids, types}`: the template declares `event_logs: [any_classic]`
+  (a new token: any classic log name by the IT.8.4 syntax **except `Security`**, which is never read); without the
+  token only the listed names, as before.
+
+**(c) URLs → a companion template, not multi-source templates.** `requires.source` stays single (one collector, one
+credential, one collection state per binding — the F0 model). A new small template **`generic/http_paths.yaml`**
+(`requires: {source: http, feature: infra_servers}`, `applies_to: {infra_kind: [server, service]}`): param `paths`
+(`object_list`: `{id, path, port?, expect_status?, keyword?}`) → `for_each` `http_get` query + sensor (status,
+response time, keyword found). It is bound **beside** `windows_app_generic` on the same device (the bind dialog of
+`windows_app_generic` offers "also check web addresses on this server", which creates the second binding in the same
+request — two bindings, each its own preview and audit row).
+- **Dashboards over both:** a template dashboard may declare **`companions: [<template id>]`** (≤ 4); its widgets may
+  then reference those templates too (the F0 rule "only this template" becomes "this template and its companions"),
+  with the new D1 scope **`{"device_of": "<binding var>"}`** = the device of the binding chosen in that variable. A
+  companion not bound on that device → the widget renders `not_bound` ("Not set up on this server") — never an
+  error, never data of another device.
+
+Tasks: S3-11 (B1: loader, expansion, coalescing, `http_paths`, full `windows_app_generic`), S3-12 (B2: params change
+with removed items, the list setting, D1 `device_of` scope), S3-F6 (FE: list editor, removed-items choice, companion
+offer, `not_bound` widget) — `docs/dev/infra-s3-plan.md`.
 
 #### IT.8.6 Excess rights (S1 decision 4 applied to Windows) — per device
 

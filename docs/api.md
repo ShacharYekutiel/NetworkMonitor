@@ -6101,6 +6101,9 @@ Kerberos ticket or `Authorization` header.
 | `BindingPreview` | **`winrm: WinrmPreview \| null`** — non-null for templates with `requires.source: winrm`; always present (`null`) for other schema-2 templates |
 | `Device.infra_warnings`, tree | the S1 marks may mark a Windows server |
 | `ServiceTemplateListItem.support_phases` | items may carry `platform: string[]` |
+| `Binding.params` / bind body / `PATCH /api/bindings/{id}` (IT.8.5a) | an `object_list` param's value is an array of objects (`[{"id": "cpu_q", "provider": "PerfOS", …}]`); item errors at `["body","params","<key>",<index>,"<field>"]`; too many items → `422` with `details: [{"loc": ["body","params","<key>"], "cap": n, "setting": "infra_param_list_max_items"}]`. `PATCH` that removes items needs **`removed_items: "keep" \| "pause" \| "delete"`** when any removed item has sensors (else `422` at `["body","removed_items"]`; default offered `pause`); audit `binding.update` lists added / removed item ids. `BindingPreview.queries` lists expanded queries by their ids (`counter__cpu_q`) with `item: {param, id}` |
+| Bind body `companions?: [{"template_id", "params"}]` (≤ 4; S3: `http_paths` beside `windows_app_generic`) | each creates its own binding in the same transaction after its own dry run; one fails → nothing is created (`422` at `["body","companions",i,…]`); one `binding.create` audit row each |
+| D1 `Scope` | gains `{"device_of": "<binding var>"}`; widget status `not_bound` ("Not set up on this server") when the referenced template is not bound on that device |
 
 ### [infra-S3] Types
 
