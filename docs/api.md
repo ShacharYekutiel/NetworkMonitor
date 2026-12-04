@@ -6386,8 +6386,8 @@ type ExchangeOrg = {
   org: { name: string; guid: string } | null;
   version_status: Binding["version_status"]; support: Binding["support"];
   versions: ExchangePreview["versions"];
-  members: { device_id: number; name: string; removed: boolean; version: string | null }[];
-  member_notices: { server: string; change: "new" | "removed"; at: string }[];
+  members: { device_id: number; name: string; removed: boolean; version: string | null }[];  // removed: see below
+  member_notices: { server: string; change: "new" | "removed"; at: string }[];               // the open notices
   dags: { name: string; servers: number; cluster_binding_id: number | null }[];
   databases_not_preferred: { database: string; mounted_on: string; preferred: string }[];   // item 26
   certificates_expiring: { device_id: number; port: number; days_left: number; subject_cn: string }[];  // item 25
@@ -6395,6 +6395,17 @@ type ExchangeOrg = {
   cmdlets: ExchangeCmdlets;
   stale: boolean; collection: CollectionState | null };
 ```
+
+**`ExchangeOrg.members` / `member_notices`** (architecture § IT.11.10). After each `exchange_org` collection whose
+`servers` read is `ok`, complete and non-empty, once the organisation has members: a server that matches no member
+(name / DNS name, full or short, case-insensitive) → a `new` notice; a member that matches no server → a `removed`
+notice (`server` = the member device's name). Each change writes one `infra_sync` event on the organisation device
+naming the server only (no other server output), announced once: a repeated collection neither duplicates the notice
+nor writes another event. A notice leaves `member_notices` when its condition ends (the server became a member / the
+member is back); the event stays. Nothing is created, deleted or paused: a removed member keeps its device and
+`member_of` row; the admin decides through the members confirm. **`members[].removed` comes from `member_notices`**
+(the member's name or short name has an open `removed` notice) — contract correction: `infra_relations` has no
+`attributes` column, so the earlier `attributes.removed_at` on the relation is not stored (no DDL on the shared table).
 
 ### [infra-S6] Endpoints
 
@@ -6409,7 +6420,7 @@ type ExchangeOrg = {
 | `GET /api/infra/exchange/{binding_id}` | viewer | — | `ExchangeOrg`; `422 not_exchange_binding` |
 | `GET /api/infra/exchange/{binding_id}/members/preview` | admin | — | `200 {"items": ExchangeServerRow[]}` from the organisation's **stored** `servers` set (the last collection), matched to today's devices (DNS name, then short name; ambiguous → `skip` + `candidates`); **no remote call** (an already bound organisation cannot dry-run again: `409 exchange_org_bound`). This is "the current preview" of `…/members`. `404`; `422 not_exchange_binding` |
 | `POST /api/infra/exchange/{binding_id}/members` | admin | `{"items": [{"server": name, "action": "link" \| "create" \| "skip", "device_id"?, "group_id"?, "bind": ("exchange_server" \| "exchange_endpoints")[]}]}` (≤ 100) | `200 {"linked", "created", "bound", "skipped"}`; `422` an item not in the current preview (`GET …/members/preview`: the stored set) (`unknown_server`); audit `infra_exchange.members` (counts) |
-| `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg` |
+| `PUT /api/infra/exchange/{binding_id}/server-order` | admin | `{"device_ids": number[]}` (members only) | `ExchangeOrg`; audit `infra_exchange.server_order` (`server_order` before / after: device ids) |
 | `PUT /api/infra/exchange/{binding_id}/cmdlets` | admin | `{"enabled": true, "confirm": "enable_cmdlets"}` \| `{"enabled": false}` | `ExchangeCmdlets`; enabling: `409 feature_disabled` (`infra_mgmt_cmdlets`), `422 no_psrp_credential`, `422 confirm_required`; runs the privilege check first (an excess with the protection ON → enabled but `privileges.state = "blocked"`); audit `infra_exchange.cmdlets_on` / `.cmdlets_off` |
 | `POST /api/infra/exchange/{binding_id}/privileges/check` / `…/accept` / `DELETE …/accept` | admin | as S2 (`{"digest", "confirm": "accept_risk"}`) | `ExchangeCmdlets`; `409 privileges_changed`; audit `infra_exchange.risk_accept` / `.risk_withdraw` |
 
@@ -6418,7 +6429,7 @@ type ExchangeOrg = {
 Errors: `409 feature_disabled`, `409 privileges_changed`, `409 exchange_org_bound`, `422 secret_required`,
 `422 plain_ldap_refused`, `422 https_required`, `422 login_settings_not_configured`, `422 no_psrp_credential`,
 `422 confirm_required`, `422 unknown_server`, `422 not_exchange_binding`, `502 ldap_error`, `502 psrp_error`. Audit:
-`infra_exchange.members`, `.cmdlets_on`, `.cmdlets_off`, `.risk_accept`, `.risk_withdraw`; actor `system`:
+`infra_exchange.members`, `.server_order`, `.cmdlets_on`, `.cmdlets_off`, `.risk_accept`, `.risk_withdraw`; actor `system`:
 `infra_exchange.blocked` / `.unblocked`. Audit values carry ids, counts, cmdlet names and allow-list refs only (NL-3).
 WebSocket: `config.changed` `{"entity": "infra_exchange_org", "id": <binding id>, "action"}`. Settings: architecture
 § IT.11.13, top-level `Settings` keys; QA's OFF golden gains them.

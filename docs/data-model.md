@@ -8689,7 +8689,7 @@ secret_required`, no connection.
 | versions_seen | jsonb | NOT NULL DEFAULT '[]' — `[{"version": "15.2.2562.17", "servers": n}]` |
 | server_order | jsonb | NOT NULL DEFAULT '[]' — member device ids in PSRP serving order (default: preview order, editable) |
 | created_members | jsonb | NOT NULL DEFAULT '[]' — device ids this organisation's confirm created |
-| member_notices | jsonb | NOT NULL DEFAULT '[]' — `[{"server": name, "change": "new" \| "removed", "at"}]`, one per change |
+| member_notices | jsonb | NOT NULL DEFAULT '[]' — `[{"server": name, "change": "new" \| "removed", "at"}]`, one per open change (announced once with one `infra_sync` event; leaves the list when the change ends) |
 | server_failures | jsonb | NOT NULL DEFAULT '{}' — `{device_id: {"reason", "at"}}` for display only (the retry clock is in memory) |
 | cmdlets_opt_in | boolean | NOT NULL DEFAULT false |
 | cmdlets_opt_in_by | integer | NULL, FK `users.id` ON DELETE SET NULL |
@@ -8698,13 +8698,17 @@ secret_required`, no connection.
 
 Created with the binding (bind transaction), deleted with it. Unique: one `exchange_org` binding per `org_guid` (a
 second → `409 exchange_org_bound` naming the existing device). Privileges: the shared `infra/privileges` rules
-(architecture § IT.11.7), protection `infra_mgmt_cmdlets_block_excess`, audit prefix `infra_exchange`.
+(architecture § IT.11.7), protection `infra_mgmt_cmdlets_block_excess`, audit prefix `infra_exchange`. Audit actions:
+`infra_exchange.members`, `.server_order`, `.cmdlets_on`, `.cmdlets_off`, `.risk_accept`, `.risk_withdraw`; actor
+`system`: `.blocked` / `.unblocked` (api.md § [infra-S6]).
 
 ## [infra-S6] Relations
 
 `infra_relations.source` CHECK gains **`ldap`**: `member_of` Exchange server device → organisation service device
 (`binding_id` = the `exchange_org` binding). Never deleted automatically; a server gone from the configuration NC →
-the row kept with `attributes.removed_at`, one `infra_sync` event.
+the row kept, one `removed` entry in `infra_exchange_orgs.member_notices` and one `infra_sync` event (contract
+correction: `infra_relations` has no `attributes` column, so the "removed" mark is the notice, not
+`attributes.removed_at`; api.md `ExchangeOrg.members[].removed` reads it).
 
 ## [infra-S6] Schema-2 additions
 

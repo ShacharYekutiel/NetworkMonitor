@@ -6984,8 +6984,13 @@ cert_warning_days}`, `down_min: {setting: infra_exchange_cert_down_days, param: 
 resolve) sets `infra_exchange_orgs.cmdlets_opt_in` with `_by` / `_at`, audited `infra_exchange.cmdlets_on` /
 `.cmdlets_off`. Enabling runs the privilege check first (IT.11.7) and re-resolves the binding (the F0 params-change
 path) so the option-B sets / sensors appear; disabling stops PSRP for that organisation at once (no further runspace)
-and leaves the sensors `unknown`. The runtime builds a `psrp` job only when area toggle, cmdlets toggle, opt-in and
-privilege state (not `blocked`) all allow it — a test asserts zero PSRP traffic otherwise (stub log).
+and leaves the sensors `unknown`. The runtime builds a `psrp` job only when area toggle, cmdlets toggle and opt-in all
+allow it — a test asserts zero PSRP traffic otherwise (stub log). **While the organisation is `blocked`** (excess
+rights, protection ON; lead's ruling, reversible — the S2 / S5 behaviour) the shared check-only privilege job keeps
+running at `infra_exchange_privilege_check_interval_s` (or when forced): one runspace on a member server that sends
+only `Get-Command` — the read-only privilege read itself — and no other pipeline; between checks nothing is sent. Its
+report is stored like any other (`infra_exchange.unblocked` when it no longer blocks), so an organisation unblocks
+once its account's rights are reduced (test: `tests/test_infra_exchange_notices.py`).
 
 #### IT.11.10 Organisation device and members (`member_of`, source `ldap`)
 
@@ -6997,9 +7002,13 @@ privilege state (not `blocked`) all allow it — a test asserts zero PSRP traffi
   **`ldap`**; the `infra_relations.source` CHECK gains it), `infra_kind = server`, and optionally `exchange_server`
   (+ `exchange_endpoints`) bound with defaults and no per-device dry run (the AD-import rule); created devices recorded
   in `created_members`. ≤ 100 devices per transaction.
-- **Later changes** (announced once each, `member_notices`): a new server → one `infra_sync` event and "add / link" on
-  the card (not created automatically — the S4 item 14 pattern); a removed server → `member_of` kept, marked "no
-  longer in the organisation"; never deleted or paused automatically.
+- **Later changes** (announced once each, `member_notices`): after each `exchange_org` collection whose `servers` read
+  is `ok`, complete (not truncated) and non-empty, and once the organisation has members: a server matching no member
+  (name / DNS name, full or short, case-insensitive) → one `infra_sync` event naming the server and "add / link" on
+  the card (not created automatically — the S4 item 14 pattern); a member matching no server → one event, `member_of`
+  kept, marked "no longer in the organisation" (the `removed` notice: `infra_relations` has no `attributes` column);
+  never deleted or paused automatically — the admin decides through the members confirm. A notice leaves the list
+  when its condition ends (the server became a member / is back); its event stays in the event log.
 - The organisation device's host is for display and an optional ping only; **no connection is made to it** (LDAP goes
   to the credential's DCs, PSRP to member servers).
 
