@@ -7903,8 +7903,16 @@ exec_mode: "sealed_copy" \| "open_fd", kill_mode: "cgroup" \| "subreaper" \| "jo
     `postgres` passwd entry's UID if present) or the UID of any account whose passwd entry has a real login shell; the
     runner's own passwd entry has a real login shell (anything other than `nologin` / `false`); or the **installer
     marker** is missing or does not name the runner's account.
+  - **Account lookups and `DynamicUser`:** the checks read accounts with `getpwnam` / `getpwall` (so nss-systemd's
+    dynamic users are seen; under `DynamicUser=` there is no `/etc/passwd` entry). The dynamic UID **can change across
+    restarts**, so a UID sweep after a change misses processes of the old UID — which is why the UID sweep is only one
+    layer: `KillMode=control-group` (the unit's whole cgroup dies with the server) and the record sweep (by recorded
+    session id / cgroup, independent of the UID) cover that case.
   - **Installer marker (all three platforms):** a file `script-runner.identity` holding one line, the runner's account
-    name, **owned by root / Administrators and writable by nobody else**:
+    name, **owned by root / Administrators and writable by nobody else**. The check covers **the file and its parent
+    directory** (both root / Administrators-owned, neither group- nor other-writable; Windows: no write ACE for any SID
+    other than SYSTEM, Administrators, TrustedInstaller) and **fails closed on a symlink** (or reparse point) at either
+    (`lstat` / `O_NOFOLLOW`; Windows `FILE_FLAG_OPEN_REPARSE_POINT`):
     - native Linux: `/etc/netmon/script-runner.identity` = `netmon-script-runner`, written by `install.sh`; the unit
       uses `DynamicUser=yes` with `User=netmon-script-runner`, so the name is stable while the UID is allocated by
       systemd (nss-systemd gives it the shell `nologin`);
