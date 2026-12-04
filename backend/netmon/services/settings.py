@@ -180,7 +180,7 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_winrm_privilege_check_interval_s": (86_400, 3600, 604_800),
     "infra_eventlog_lookback_s": (900, 60, 86_400),
     "infra_ad_import_page_size": (500, 50, 5000),
-    "infra_ad_import_max": (5000, 100, 1_000_000),
+    "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
 }
 SERVERS_REASONS: dict[str, str] = {
     "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
