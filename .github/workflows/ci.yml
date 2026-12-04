@@ -9,14 +9,17 @@ name: CI
 #   app GitHub Actions, any event) are satisfied by them. Such a pull request still starts this workflow
 #   (no trigger filter exists for forks), but every job is skipped by its `if:`.
 # - Job names and skipped jobs: GitHub does not evaluate the name of a job skipped by its `if:`; the check
-#   shows the name as written, e.g. "frontend${{ matrix.same-repo-pr }}" or "backend (${{ matrix.db.name }})".
+#   shows the name as written, e.g. "frontend${{ matrix.same-repo-pr }}" or
+#   "backend shard ${{ matrix.shard }}/${{ needs.backend-plan.outputs.count }} (${{ matrix.db.name }})".
 #   That text is never a required check's name, so a skipped job cannot stand in for a failed required
 #   check of the push run. Every job that carries a required check's name therefore keeps an expression in
-#   its name: frontend, docker and scripts have a one-entry matrix `same-repo-pr`, '' when the job runs (push,
-#   fork PR, dispatch: the name is exactly "frontend" / "docker" / "scripts") and " (same-repo PR)" for a
-#   same-repo pull request, so the name is not a required one even if GitHub ever evaluated it there. Never
-#   give these jobs a plain or constant-only name (a constant expression may be folded when the workflow
-#   is loaded). docs/conventions.md "CI: what runs when".
+#   its name: frontend, docker, scripts and the backend aggregators backend (timescaledb) / backend
+#   (postgres) have a one-entry matrix `same-repo-pr`, '' when the job runs (push, fork PR, dispatch: the
+#   name is exactly "frontend" / "docker" / "scripts" / "backend (timescaledb)" / "backend (postgres)") and
+#   " (same-repo PR)" for a same-repo pull request, so the name is not a required one even if GitHub ever
+#   evaluated it there. Never give these jobs a plain or constant-only name (a constant expression may be
+#   folded when the workflow is loaded). The backend shard jobs and the shard plan job never carry a
+#   required name. docs/conventions.md "CI".
 # No path filters: these jobs are required status checks, and a required check that never runs on the
 # head commit (a docs-only push) blocks the merge.
 on:
@@ -38,13 +41,58 @@ jobs:
   # ---------------------------------------------------------------------------
   # Backend: lint + pytest, against TimescaleDB and against plain PostgreSQL
   # (fallback mode), as required by docs/conventions.md.
+  #
+  # [infra-S3] Sharded (docs/conventions.md "CI"): the full suite outgrew one runner on the infra line
+  # (cc8a15c's TimescaleDB job: cancelled at 45 min / 87 %, 4 000+ tests); this line takes the same
+  # sharding (281a1ff). backend-plan checks the shard plan (.github/scripts/backend-shards.py: every
+  # test file in exactly one shard, balanced by the measured per-file durations in
+  # backend-durations.txt);
+  # backend-shards-<db> run one pytest process per shard; the aggregators backend-timescaledb and
+  # backend-postgres carry the REQUIRED check names "backend (timescaledb)" / "backend (postgres)"
+  # and pass only if the plan and every shard of their DB mode succeeded (a skipped, cancelled or
+  # failed shard fails them: `if: always()` makes them run whatever happened before them).
+  #
+  # Skipped-job names (top of this file): on a same-repo PR every backend job is skipped by its `if`
+  # (for the aggregators, always() only overrides the needs, not the same-repo-PR condition). The
+  # aggregators carry a required name, so they have the one-entry matrix `same-repo-pr` like frontend /
+  # docker / scripts. The plan and shard jobs never carry a required name: plain / matrix names.
   # ---------------------------------------------------------------------------
-  backend:
-    name: backend (${{ matrix.db.name }})
+  backend-plan:
+    # never a required name: a plain name, shown as is also when skipped
+    name: backend shard plan
     if: >-
       !github.event.deleted && (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shard plan covers every test file exactly once
+        id: plan
+        run: |
+          python3 .github/scripts/backend-shards.py check
+          python3 .github/scripts/backend-shards.py show
+          m="$(python3 .github/scripts/backend-shards.py matrix)"
+          echo "shards=$m" >>"$GITHUB_OUTPUT"
+          echo "count=$(python3 -c "import json,sys; print(len(json.loads(sys.argv[1])))" "$m")" >>"$GITHUB_OUTPUT"
+
+  # The two DB modes are two jobs (not one db x shard matrix) so that each aggregator `needs` only the
+  # shards of its own mode. They share services, env, defaults and steps through YAML anchors (GitHub
+  # supports anchors and aliases, not `<<` merge keys): change the steps here, once, for both.
+  backend-shards-timescaledb:
+    name: backend shard ${{ matrix.shard }}/${{ needs.backend-plan.outputs.count }} (${{ matrix.db.name }})
+    needs: backend-plan
+    if: &backend-if >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: ubuntu-latest
+    # [infra-S3] One shard of 4 runs ~8 min of pytest in TimescaleDB mode on a typical infra-line
+    # runner (less on this line: fewer tests), plus ~1-3.5 min of setup; the slowest runners seen are
+    # ~1.6x (cc8a15c). 30 = headroom, not a skip (the unsharded job had 30 on this line).
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -52,9 +100,8 @@ jobs:
         db:
           - name: timescaledb
             image: timescale/timescaledb:latest-pg16
-          - name: postgres
-            image: postgres:16
-    services:
+        shard: ${{ fromJSON(needs.backend-plan.outputs.shards) }}
+    services: &backend-services
       postgres:
         image: ${{ matrix.db.image }}
         env:
@@ -68,13 +115,13 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
-    env:
+    env: &backend-env
       TEST_DATABASE_URL: postgresql://netmon:netmon@localhost:5432/postgres
       NETMON_DATA_DIR: ${{ github.workspace }}/.devdata
-    defaults:
+    defaults: &backend-defaults
       run:
         working-directory: backend
-    steps:
+    steps: &backend-steps
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
@@ -112,13 +159,101 @@ jobs:
           test "$(psql -h localhost -U netmon -d netmon -Atc "SELECT count(*) FROM pg_available_extensions WHERE name = 'pg_trgm'")" = 1 \
             || { echo "::error::pg_trgm is not available in ${{ matrix.db.image }}"; exit 1; }
 
+      # every shard lints (seconds): no shard result depends on another shard having run
       - name: Lint (ruff)
         run: |
           ruff format --check .
           ruff check .
 
-      - name: Test (pytest)
-        run: pytest -q -rs
+      # The plan job checked the files on disk; this checks them against what pytest itself
+      # collects (same conftests, same discovery rules), in every shard.
+      - name: Shard plan covers every file pytest collects
+        run: |
+          pytest --collect-only -q >"$RUNNER_TEMP/collected.txt" || { cat "$RUNNER_TEMP/collected.txt"; exit 1; }
+          tail -n 1 "$RUNNER_TEMP/collected.txt"
+          python3 ../.github/scripts/backend-shards.py check --collected "$RUNNER_TEMP/collected.txt"
+
+      # Same pytest options as the unsharded job (no marker filter), plus the slowest tests and the
+      # JUnit XML for the durations file, on this shard's files only.
+      - name: Test (pytest, shard ${{ matrix.shard }})
+        run: |
+          list="$(python3 ../.github/scripts/backend-shards.py list "${{ matrix.shard }}")"
+          mapfile -t files <<<"$list"
+          echo "${#files[@]} test files"
+          # never a bare `pytest` (= the whole suite) for an empty or failed list
+          [ -n "$list" ] && [ "${#files[@]}" -gt 0 ] || { echo "::error::shard ${{ matrix.shard }} has no files"; exit 1; }
+          pytest -q -rs --durations=25 --junitxml="$RUNNER_TEMP/backend-junit.xml" "${files[@]}"
+
+      # per-test durations for refreshing .github/scripts/backend-durations.txt (see the script)
+      - name: Upload JUnit results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-junit-${{ matrix.db.name }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/backend-junit.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  backend-shards-postgres:
+    name: backend shard ${{ matrix.shard }}/${{ needs.backend-plan.outputs.count }} (${{ matrix.db.name }})
+    needs: backend-plan
+    if: *backend-if
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        db:
+          - name: postgres
+            image: postgres:16
+        shard: ${{ fromJSON(needs.backend-plan.outputs.shards) }}
+    services: *backend-services
+    env: *backend-env
+    defaults: *backend-defaults
+    steps: *backend-steps
+
+  # REQUIRED checks "backend (timescaledb)" and "backend (postgres)" (main ruleset).
+  backend-timescaledb:
+    # skipped (same-repo PR), the check shows "backend (timescaledb)${{ matrix.same-repo-pr }}" (header comment)
+    name: backend (timescaledb)${{ matrix.same-repo-pr }}
+    needs: [backend-plan, backend-shards-timescaledb]
+    if: &backend-aggregate-if >-
+      always() && !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    strategy: &same-repo-pr-strategy
+      matrix:
+        same-repo-pr:
+          - "${{ github.event.pull_request.head.repo.full_name == github.repository && ' (same-repo PR)' || '' }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Plan and every shard succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: &backend-aggregate-run |
+          python3 - <<'EOF'
+          import json, os, sys
+          needs = json.loads(os.environ["NEEDS"])
+          for job, v in needs.items():
+              print(f"{job}: {v['result']}")
+          bad = [job for job, v in needs.items() if v["result"] != "success"]
+          if len(needs) != 2 or bad:
+              sys.exit(f"::error::not every backend job of this DB mode succeeded: {bad or needs}")
+          EOF
+
+  backend-postgres:
+    # skipped (same-repo PR), the check shows "backend (postgres)${{ matrix.same-repo-pr }}" (header comment)
+    name: backend (postgres)${{ matrix.same-repo-pr }}
+    needs: [backend-plan, backend-shards-postgres]
+    if: *backend-aggregate-if
+    strategy: *same-repo-pr-strategy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Plan and every shard succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: *backend-aggregate-run
 
   # ---------------------------------------------------------------------------
   # Frontend: lint, unit tests, production build

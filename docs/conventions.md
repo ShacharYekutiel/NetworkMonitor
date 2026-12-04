@@ -114,14 +114,15 @@ npm run lint && npm test -- --run && npm run build      # build → frontend/dis
 - `tests/integration`: pytest against a running instance (`BASE_URL`, `DATABASE_URL`).
 - `tests/sim`: snmpsim recordings (`.snmprec`) and helper targets (HTTP, TCP, DNS).
 
-### CI: what runs when (GitHub Actions)
+## CI
+### What runs when (GitHub Actions)
 Owner decision 2026-12-03: the full suites run in GitHub Actions, developer machines as little as possible.
 Locally run only the targeted tests of what you changed (one pytest file or `-k`, one spec or one E2E shard,
 `npm test -- <file>`); push the branch and let Actions run everything. CI deploys nothing.
 
 | Workflow | Runs on | Wall time | Artifacts |
 |---|---|---|---|
-| `ci.yml` "CI": `backend (timescaledb)`, `backend (postgres)` (ruff + pytest), `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | ~19-25 min (`backend (timescaledb)` ~19-25 min, `backend (postgres)` ~15, `docker` ~6, `frontend` ~2, `scripts` <1) | `frontend-dist` (7 days) |
+| `ci.yml` "CI": `backend shard plan`, `backend shard N/4 (timescaledb)` and `backend shard N/4 (postgres)` (ruff + pytest, below), the aggregators `backend (timescaledb)` and `backend (postgres)`, `frontend` (lint, vitest, build), `docker` (image, compose stack, production compose), `scripts` (shellcheck, PSScriptAnalyzer) | every push to any branch; pull requests from forks; `workflow_dispatch` | the longest of: one backend shard (setup + its pytest share), `docker` ~6, `frontend` ~2, `scripts` <1 (the unsharded `backend (timescaledb)` took ~19-25 min) | `frontend-dist` (7 days); `backend-junit-<db>-N` (7 days) |
 | `e2e.yml` "E2E": network Playwright suite in 6 shards (below) | same as CI, except pushes that change only `docs/**` or top-level `*.md` | ~20 min (SPA build <1 min, shards 9-19 min; shard 5 is the longest) | `e2e-spa` (1 day); `e2e-network-shard-N` on failure (5 days) |
 | `production.yml` "Production config": `validate` and the db-image jobs | every pull request (all, incl. same-repo: `validate` is required); pushes to `main` touching `deploy/production/**` | ~2 min | none |
 | `image.yml` "Image": publishes `ghcr.io/...:<branch>`, `:sha-*` (no tests) | pushes to `main`, `phase*`, `release-*` | ~3 min | GHCR image |
@@ -139,17 +140,38 @@ Locally run only the targeted tests of what you changed (one pytest file or `-k`
   starts the workflow, but its jobs are skipped (a "CI"/"E2E" run with conclusion `skipped` on the PR). Pull
   requests from forks run CI/E2E normally.
 - Names of skipped jobs: GitHub does not evaluate the name of a job skipped by its `if:`; the check shows the name
-  as written. On a same-repo PR the skipped ci.yml checks read `backend (${{ matrix.db.name }})`,
-  `frontend${{ matrix.same-repo-pr }}`, `docker${{ matrix.same-repo-pr }}` and `scripts${{ matrix.same-repo-pr }}`:
-  never a required check's name, so a skipped job never stands in for a failed required check of the push run.
-  That is why every ci.yml job with a required check's name keeps an expression in its name (`frontend`, `docker`
-  and `scripts` have a one-entry matrix `same-repo-pr`: `''` when the job runs, so the check is exactly `frontend` /
-  `docker` / `scripts`, and `" (same-repo PR)"` on a same-repo PR in case GitHub ever evaluated the name there).
-  Never give such a job a plain or constant-only name.
+  as written. On a same-repo PR the skipped ci.yml checks read `backend (timescaledb)${{ matrix.same-repo-pr }}`,
+  `backend (postgres)${{ matrix.same-repo-pr }}`, `frontend${{ matrix.same-repo-pr }}`,
+  `docker${{ matrix.same-repo-pr }}` and `scripts${{ matrix.same-repo-pr }}`: never a required check's name, so a
+  skipped job never stands in for a failed required check of the push run. That is why every ci.yml job with a
+  required check's name keeps an expression in its name (the two backend aggregators, `frontend`, `docker` and
+  `scripts` have a one-entry matrix `same-repo-pr`: `''` when the job runs, so the check is exactly
+  `backend (timescaledb)` / `backend (postgres)` / `frontend` / `docker` / `scripts`, and `" (same-repo PR)"` on a
+  same-repo PR in case GitHub ever evaluated the name there). Never give such a job a plain or constant-only name.
+  The shard plan and shard jobs never carry a required name (`backend shard plan`, `backend shard
+  ${{ matrix.shard }}/... (${{ matrix.db.name }})` when skipped).
 - Concurrency: one run per workflow and branch; a newer push cancels the older run of the same branch. Runs on
   `main` are never cancelled (each has its own group).
 - ci.yml has no path filter on purpose: its jobs are required checks, and a required check that does not run
   on the head commit (e.g. a docs-only push) blocks the merge. E2E is not required, so it skips docs-only pushes.
+
+### Backend shards
+- The backend suite runs in shards ([infra-S3], 281a1ff). `backend shard plan` runs
+  `.github/scripts/backend-shards.py check`, which fails if a test file is in no shard or in two. Then
+  `backend shard N/M (timescaledb)` and `backend shard N/M (postgres)` each run one pytest process on
+  `backend-shards.py list N`. Each shard first checks the plan against `pytest --collect-only -q`.
+  The required `backend (<db>)` jobs only aggregate: with `if: always()`, they fail unless the plan and
+  every shard of their DB mode succeeded.
+- The plan is computed. Test files are dealt out longest first, by the per-file TimescaleDB durations in
+  `.github/scripts/backend-durations.txt`. A new file weighs the median until the next refresh, and
+  `check` lists such files. Refresh the durations with `backend-shards.py durations` from the
+  `backend-junit-timescaledb-*` artifacts of a green push run, when the shards' pytest times drift
+  more than ~2 min apart.
+- `SHARDS = 4` in `backend-shards.py`: on the infra line one TimescaleDB shard runs ~8 min of pytest on a
+  typical runner, ~13 min on the slowest seen (1.6x), plus 1-3.5 min of setup, so the job stays under 20 min
+  (timeout 30); this line has fewer tests. Raise `SHARDS` when a TimescaleDB shard's pytest step regularly
+  passes ~12 min. The matrix and the job names follow it.
+- Run one shard locally: `cd backend && pytest -q $(python3 ../.github/scripts/backend-shards.py list 2)`.
 
 ### E2E in CI
 - Workflow `.github/workflows/e2e.yml` ("E2E"; triggers as CI: pushes to any branch, pull requests from forks,
