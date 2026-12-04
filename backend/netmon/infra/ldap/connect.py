@@ -304,24 +304,29 @@ def open_one(
         raise LdapError("tls", "plain_ldap_refused", "plain LDAP is not allowed")
     ldaps = security == "ldaps"
     tls = make_tls(policy, target.host, address, target.port, timeout, ldaps)
-    server = Server(
-        _ldap3_host(address),
-        port=target.port,
-        use_ssl=ldaps,
-        tls=tls if security != "none" else None,
-        get_info=NONE,
-        connect_timeout=timeout,
-    )
-    conn = Connection(
-        server,
-        client_strategy=SYNC,
-        auto_bind=False,
-        auto_referrals=False,
-        raise_exceptions=False,
-        receive_timeout=max(1, int(timeout)),  # ldap3 packs it into SO_RCVTIMEO: an int
-        read_only=True,
-        check_names=False,
-    )
+    try:
+        server = Server(
+            _ldap3_host(address),
+            port=target.port,
+            use_ssl=ldaps,
+            tls=tls if security != "none" else None,
+            get_info=NONE,
+            connect_timeout=timeout,
+        )
+        conn = Connection(
+            server,
+            client_strategy=SYNC,
+            auto_bind=False,
+            auto_referrals=False,
+            raise_exceptions=False,
+            receive_timeout=max(1, int(timeout)),  # ldap3 packs it into SO_RCVTIMEO: an int
+            read_only=True,
+            check_names=False,
+        )
+    except Exception:  # noqa: BLE001 - this address cannot be used: try the next (NL-2)
+        raise LdapError(
+            "connect", "unreachable", "the server address cannot be used", final=False
+        ) from None
     if holder is not None:
         holder.set(conn)
     started = time.monotonic()

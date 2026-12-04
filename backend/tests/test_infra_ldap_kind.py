@@ -587,6 +587,37 @@ async def test_refused_first_address_then_second(
     assert len(seen) >= 1
 
 
+async def test_unusable_first_address_then_second(
+    ad: Any, certs: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ldap3 cannot build a Server for the first checked address: a per-address failure (the next
+    checked address is used, NL-2), not a failed collection."""
+    import ldap3
+
+    real = egress.checked_addresses
+    real_server = ldap3.Server
+
+    async def two(host: str, port: int, **kw: Any) -> list[str]:
+        await real(host, port, **kw)
+        return ["127.0.0.3", "127.0.0.1"]
+
+    def server(host: str, *a: Any, **kw: Any) -> Any:
+        if host == "127.0.0.3":
+            raise ldap3.core.exceptions.LDAPInvalidServerError("invalid server address")
+        return real_server(host, *a, **kw)
+
+    monkeypatch.setattr(egress, "checked_addresses", two)
+    monkeypatch.setattr(ldap3, "Server", server)
+    b = await lsess.connect_secret(_secret(ad, certs), 5)
+    try:
+        assert (b.address, b.tried) == ("127.0.0.1", 2)
+    finally:
+        b.close()
+    assert len(ad.binds) == 1
+    res = await _run(_job(_servers_query()), _secret(ad, certs))
+    assert res.outcome == "ok", res
+
+
 async def test_tls_failure_is_final(ad: Any, certs: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """A pin that does not match: TLS fails on the first address, the second is never tried and
     no bind (no password) is sent."""
