@@ -650,6 +650,104 @@ jobs:
           if ($errors -or $issues) { exit 1 }
 
   # ---------------------------------------------------------------------------
+  # [infra-S8] S8-D6 (NL-8, NL-S; the lead's condition 5): the script runner on Windows
+  # (architecture § IT.13.13, docs/dev/infra-s8-plan.md S8-D6). Runs the backend tests marked
+  # `windows` in tests/test_scriptrunner_*.py: today the S8-D1 spikes (one Job Object per run:
+  # tree kill without breakaway, memory / CPU / process limits; the FILE_SHARE_READ hold;
+  # arguments without a shell; the NT SERVICE\ virtual-account service: starts, cannot read a
+  # SYSTEM + Administrators data dir, its pipe refuses a non-SYSTEM client), later the S8-02/03
+  # runner tests too (same file pattern + marker: no edit here). netmon.scriptrunner is
+  # stdlib-only, so netmon is installed without its dependencies and pytest runs with
+  # --noconftest (tests/conftest.py needs PostgreSQL and the Linux stack): Windows tests must
+  # not use its fixtures and their modules must import on Windows.
+  # Independent of the backend shards and their aggregators (not a required check), so its
+  # duration never holds up the main gate. No secrets. The hosted VM is disposable and runs
+  # elevated, hence NETMON_SPIKE_WINDOWS_SERVICE=1 (the tests create and delete throwaway
+  # services and a SYSTEM scheduled task). What a hosted runner cannot cover is owner item 57;
+  # the job summary lists it with every skipped test.
+  # ---------------------------------------------------------------------------
+  script-runner-windows:
+    name: script-runner-windows
+    if: >-
+      !github.event.deleted && (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      NETMON_SPIKE_WINDOWS_SERVICE: "1"
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install (netmon without dependencies, pytest)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-deps -e .
+          pip install "pytest>=9.2" "pytest-asyncio>=1.5"
+          python -c "import platform, sys; print(sys.version); print(platform.platform())"
+
+      - name: Test (pytest -m windows, tests/test_scriptrunner_*.py)
+        run: |
+          $files = @(Get-ChildItem tests -Filter 'test_scriptrunner_*.py' | Sort-Object Name | ForEach-Object { "tests/$($_.Name)" })
+          if ($files.Count -eq 0) { Write-Host '::error::no tests/test_scriptrunner_*.py file'; exit 1 }
+          Write-Host "$($files.Count) test files: $($files -join ', ')"
+          # exit code 5 (no test selected) fails the job like any other failure
+          python -m pytest --noconftest -p no:cacheprovider -m windows `
+            -o 'markers=windows: runs on Windows (S8-D6 job)' -o junit_family=xunit1 `
+            -rs -v --junitxml="$env:RUNNER_TEMP/windows-junit.xml" @files
+          exit $LASTEXITCODE
+
+      - name: Job summary (results, skipped tests, what a hosted runner cannot cover)
+        if: always()
+        run: |
+          $junit = Join-Path $env:RUNNER_TEMP 'windows-junit.xml'
+          $out = @('## script-runner-windows', '', "Runner: $([System.Environment]::OSVersion.VersionString)", '')
+          if (Test-Path $junit) {
+            [xml]$x = Get-Content -Raw $junit
+            $cases = @($x.SelectNodes('//testcase'))
+            $skipped = @($x.SelectNodes('//testcase[skipped]'))
+            $failed = @($x.SelectNodes('//testcase[failure or error]'))
+            $passed = $cases.Count - $skipped.Count - $failed.Count
+            $out += "$($cases.Count) tests: $passed passed, $($failed.Count) failed, $($skipped.Count) skipped", ''
+            if ($skipped.Count) {
+              $out += '| skipped | reason |', '|---|---|'
+              foreach ($c in $skipped) { $out += "| ``$($c.name)`` | $(($c.skipped.message) -replace '\|', '/') |" }
+              $out += ''
+            }
+            $props = @($x.SelectNodes('//testcase/properties/property'))
+            if ($props.Count) {
+              $out += '| recorded | value |', '|---|---|'
+              foreach ($p in $props) { $out += "| $($p.name) | ``$($p.value)`` |" }
+              $out += ''
+            }
+          } else {
+            $out += 'No JUnit file: the test step did not run.', ''
+          }
+          $out += '**Not covered by a hosted runner (owner item 57):** Windows Server 2016 / 2019; the full installer (install.ps1 with PostgreSQL through winget) on a real server; a domain-joined host (the virtual account''s network identity).'
+          $out | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: script-runner-windows-junit
+          path: ${{ runner.temp }}/windows-junit.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
   # [infra-F0] Infrastructure-line Playwright specs (tests/e2e/specs/i*) through the
   # one-command runner tests/e2e/run.sh (fresh DB, built SPA, netmon serve, simulators on
   # fixed 127.0.0.x addresses). Not a required check. The specs run standalone: the admin

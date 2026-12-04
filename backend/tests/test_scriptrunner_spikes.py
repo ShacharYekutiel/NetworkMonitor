@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
 import shutil
 import signal
@@ -51,8 +52,13 @@ needs_root = pytest.mark.skipif(
     "CI runs pytest as an unprivileged user",
 )
 needs_windows = pytest.mark.skipif(
-    not WINDOWS, reason="Windows runner spike: to verify on Windows CI / the stop round"
+    not WINDOWS, reason="Windows runner spike: runs in the S8-D6 job (windows-latest)"
 )
+
+
+def windows_test(f: Callable[..., None]) -> Callable[..., None]:
+    """Marked `windows` (the S8-D6 job selects -m windows) and skipped off Windows."""
+    return pytest.mark.windows(needs_windows(f))
 
 
 # --------------------------------------------------------------------------------------------
@@ -1024,8 +1030,16 @@ CREATE_NO_WINDOW = 0x08000000
 SYNCHRONIZE = 0x00100000
 PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000
 WAIT_OBJECT_0 = 0
+JOB_OBJECT_LIMIT_PROCESS_TIME = 0x00000002
+ERROR_NOT_ENOUGH_QUOTA = 1816
+GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+FILE_SHARE_READ = 0x00000001
+OPEN_EXISTING = 3
+FILE_ATTRIBUTE_NORMAL = 0x00000080
 
 
+@pytest.mark.windows
 @pytest.mark.skipif(ctypes.sizeof(ctypes.c_void_p) != 8, reason="64-bit layouts only")
 def test_spike6_job_object_struct_layouts_match_x64_windows() -> None:
     """Runs everywhere: the sizes Windows x64 expects (winnt.h), so a wrong field type shows up
@@ -1046,6 +1060,7 @@ def _k32():  # noqa: ANN202
     k32.SetInformationJobObject.argtypes = [h, ctypes.c_int, h, ctypes.c_uint32]
     k32.AssignProcessToJobObject.argtypes = [h, h]
     k32.TerminateJobObject.argtypes = [h, ctypes.c_uint32]
+    k32.IsProcessInJob.argtypes = [h, h, ctypes.POINTER(ctypes.c_int)]
     k32.CreateProcessW.argtypes = [
         ctypes.c_wchar_p, ctypes.c_wchar_p, h, h, ctypes.c_int, ctypes.c_uint32, h,
         ctypes.c_wchar_p, ctypes.POINTER(STARTUPINFOW), ctypes.POINTER(PROCESS_INFORMATION),
@@ -1058,21 +1073,42 @@ def _k32():  # noqa: ANN202
     k32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
     k32.OpenProcess.restype = h
     k32.TerminateProcess.argtypes = [h, ctypes.c_uint32]
+    k32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        h,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        h,
+    ]
+    k32.CreateFileW.restype = h
     k32.CloseHandle.argtypes = [h]
     return k32
 
 
+INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+
 def _win_check(ok: object) -> None:
-    if not ok:
+    if not ok or ok == INVALID_HANDLE_VALUE:
         raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
 
 
-def _win_job(k32, flags: int, *, active: int = 0, proc_mem: int = 0):  # noqa: ANN001, ANN202
+def _win_job(  # noqa: ANN202
+    k32,  # noqa: ANN001
+    flags: int,
+    *,
+    active: int = 0,
+    proc_mem: int = 0,
+    proc_user_time_s: float = 0,
+):
     job = k32.CreateJobObjectW(None, None)
     _win_check(job)
     info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
     info.BasicLimitInformation.LimitFlags = flags
     info.BasicLimitInformation.ActiveProcessLimit = active
+    info.BasicLimitInformation.PerProcessUserTimeLimit = int(proc_user_time_s * 10_000_000)
     info.ProcessMemoryLimit = proc_mem
     _win_check(
         k32.SetInformationJobObject(
@@ -1082,17 +1118,19 @@ def _win_job(k32, flags: int, *, active: int = 0, proc_mem: int = 0):  # noqa: A
     return job
 
 
-def _win_spawn_in_job(k32, job, args: list[str]):  # noqa: ANN001, ANN202
+def _win_spawn_in_job(k32, job, args: list[str], cwd: Path | None = None):  # noqa: ANN001, ANN202
     """CreateProcess suspended -> AssignProcessToJobObject -> ResumeThread: the child cannot
-    run (or spawn) a single instruction outside the job."""
+    run (or spawn) a single instruction outside the job. No shell: lpApplicationName is the
+    executable itself and the command line is built with list2cmdline (the MSVCRT rules
+    CommandLineToArgvW / the CRT parse back), so `&`, `|`, `%VAR%`, `^` stay literal."""
     si = STARTUPINFOW()
     si.cb = ctypes.sizeof(si)
     pi = PROCESS_INFORMATION()
     cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
     _win_check(
         k32.CreateProcessW(
-            None, cmd, None, None, False, CREATE_SUSPENDED | CREATE_NO_WINDOW, None, None,
-            ctypes.byref(si), ctypes.byref(pi),
+            args[0], cmd, None, None, False, CREATE_SUSPENDED | CREATE_NO_WINDOW, None,
+            str(cwd) if cwd else None, ctypes.byref(si), ctypes.byref(pi),
         )
     )  # fmt: skip
     try:
@@ -1113,23 +1151,58 @@ def _win_exit_code(k32, hproc, ms: int = 60_000) -> int:  # noqa: ANN001
     return code.value
 
 
+def _win_open_pid(k32, pid: int):  # noqa: ANN001, ANN202
+    h = k32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    _win_check(h)
+    return h
+
+
 def _base_python() -> str:
     # a venv's python.exe is a redirector that starts a second process: use the real one
     return getattr(sys, "_base_executable", sys.executable)
 
 
-@needs_windows
+def _wait_file(path: Path, seconds: float = 30.0) -> str:
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if path.exists():
+            text = path.read_text(encoding="utf-8")
+            if text:
+                return text
+        time.sleep(0.05)
+    raise AssertionError(f"{path} not written within {seconds} s")
+
+
+@windows_test
 def test_spike6_job_process_memory_limit() -> None:
     k32 = _k32()
     job = _win_job(k32, JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                    proc_mem=128 * MIB)  # fmt: skip
     try:
         py = _base_python()
-        assert (
-            _win_exit_code(k32, _win_spawn_in_job(k32, job, [py, "-c", "bytearray(16<<20)"])) == 0
-        )
+        ok = _win_spawn_in_job(k32, job, [py, "-c", "bytearray(16<<20)"])
+        assert _win_exit_code(k32, ok) == 0
         hog = _win_spawn_in_job(k32, job, [py, "-c", "bytearray(512<<20)"])
         assert _win_exit_code(k32, hog) != 0  # MemoryError
+    finally:
+        k32.CloseHandle(job)
+
+
+@windows_test
+def test_spike6_job_cpu_time_limit(record_property) -> None:  # noqa: ANN001
+    """PerProcessUserTimeLimit: the system ends a busy loop (documented exit code:
+    ERROR_NOT_ENOUGH_QUOTA; recorded in the JUnit properties either way)."""
+    k32 = _k32()
+    job = _win_job(k32, JOB_OBJECT_LIMIT_PROCESS_TIME | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                   proc_user_time_s=1.0)  # fmt: skip
+    try:
+        started = time.monotonic()
+        h = _win_spawn_in_job(k32, job, [_base_python(), "-c", "while True: pass"])
+        code = _win_exit_code(k32, h, 60_000)
+        record_property("cpu_limit_exit_code", code)
+        assert code != 0
+        assert time.monotonic() - started < 30
+        assert code == ERROR_NOT_ENOUGH_QUOTA, f"ended with {code}, not ERROR_NOT_ENOUGH_QUOTA"
     finally:
         k32.CloseHandle(job)
 
@@ -1148,7 +1221,7 @@ SPAWN_MANY = (
 )
 
 
-@needs_windows
+@windows_test
 def test_spike6_job_active_process_limit() -> None:
     k32 = _k32()
     job = _win_job(k32, JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -1160,48 +1233,155 @@ def test_spike6_job_active_process_limit() -> None:
         k32.CloseHandle(job)
 
 
-DETACH_GRANDCHILD = (
-    "import subprocess, sys, time\n"
-    "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],\n"
-    "                     creationflags=0x00000008 | 0x00000200)\n"  # DETACHED | NEW_GROUP
-    "open(sys.argv[1], 'w').write(str(g.pid))\n"
-    "time.sleep(60)\n"
+ARGV_TO_FILE = (
+    "import json, sys\nopen(sys.argv[1], 'w', encoding='utf-8').write(json.dumps(sys.argv[2:]))\n"
 )
 
 
-@needs_windows
-@pytest.mark.parametrize("how", ["terminate", "close"])
-def test_spike7_windows_job_kills_a_detached_grandchild(tmp_path: Path, how: str) -> None:
-    """Windows half of spike 7: TerminateJobObject, or closing the last job handle with
-    KILL_ON_JOB_CLOSE, ends every process in the job, detached grandchildren included (no
-    breakaway flag is set, so they cannot leave the job)."""
+@windows_test
+def test_spike6_arguments_reach_the_script_verbatim_without_a_shell(tmp_path: Path) -> None:
+    """Typed sensor arguments with spaces, quotes, trailing backslashes and cmd.exe
+    metacharacters arrive unchanged; nothing is interpreted (no file `pwned` appears)."""
+    args = [
+        "plain",
+        "with space",
+        'quote"inside',
+        "trailing\\",
+        'back\\"slash',
+        "a & echo x > pwned",
+        "%PATH%",
+        "^caret|pipe<in>out",
+        "",
+        "ünïcode ✓",
+    ]
+    out = tmp_path / "argv.json"
     k32 = _k32()
     job = _win_job(k32, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
-    pidfile = tmp_path / "g.pid"
-    h = _win_spawn_in_job(k32, job, [_base_python(), "-c", DETACH_GRANDCHILD, str(pidfile)])
     try:
-        for _ in range(200):
-            if pidfile.exists() and pidfile.read_text():
-                break
-            time.sleep(0.05)
-        g = k32.OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False,
-                            int(pidfile.read_text()))  # fmt: skip
-        _win_check(g)
+        h = _win_spawn_in_job(
+            k32, job, [_base_python(), "-c", ARGV_TO_FILE, str(out), *args], cwd=tmp_path
+        )
+        assert _win_exit_code(k32, h) == 0
+        assert json.loads(out.read_text(encoding="utf-8")) == args
+        assert not (tmp_path / "pwned").exists()
+    finally:
+        k32.CloseHandle(job)
+
+
+TREE = textwrap.dedent(
+    """
+    import json, os, subprocess, sys, time
+    out = sys.argv[1]
+    DETACH = 0x00000008 | 0x00000200          # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    GRAND = (
+        "import subprocess, sys, time\\n"
+        "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'],"
+        " creationflags=0x00000008 | 0x00000200)\\n"
+        "open(sys.argv[1], 'w').write(str(g.pid))\\n"
+        "time.sleep(120)\\n"
+    )
+    res = {}
+    gc = subprocess.Popen([sys.executable, "-c", GRAND, out + ".ggc"], creationflags=DETACH)
+    res["grandchild"] = gc.pid
+    try:
+        b = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                             creationflags=0x01000000)  # CREATE_BREAKAWAY_FROM_JOB
+        res["breakaway_pid"] = b.pid
+    except OSError as e:
+        res["breakaway_error"] = e.winerror
+    with open(out + ".tmp", "w") as f:
+        f.write(json.dumps(res))
+    os.replace(out + ".tmp", out)
+    time.sleep(120)
+    """
+)
+
+
+@windows_test
+@pytest.mark.parametrize("how", ["terminate", "close"])
+def test_spike7_windows_job_kills_the_whole_tree_and_allows_no_breakaway(
+    tmp_path: Path, how: str
+) -> None:
+    """One Job Object per run, no JOB_OBJECT_LIMIT_BREAKAWAY_OK: a detached grandchild and its
+    detached great-grandchild stay in the job; a child asking CREATE_BREAKAWAY_FROM_JOB is
+    refused (ERROR_ACCESS_DENIED) or, if it starts at all, is still in the job. TerminateJobObject
+    (timeout) or closing the last handle with KILL_ON_JOB_CLOSE (runner crash) ends them all."""
+    k32 = _k32()
+    job = _win_job(k32, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+    out = tmp_path / "tree.json"
+    h = _win_spawn_in_job(k32, job, [_base_python(), "-c", TREE, str(out)])
+    handles = []
+    try:
+        res = json.loads(_wait_file(out))
+        pids = [res["grandchild"], int(_wait_file(Path(f"{out}.ggc")))]
+        if "breakaway_pid" in res:
+            pids.append(res["breakaway_pid"])
+        else:
+            assert res["breakaway_error"] == 5, res  # ERROR_ACCESS_DENIED
+        for pid in pids:
+            ph = _win_open_pid(k32, pid)
+            handles.append(ph)
+            inside = ctypes.c_int()
+            _win_check(k32.IsProcessInJob(ph, job, ctypes.byref(inside)))
+            assert inside.value, f"pid {pid} is outside the run's job"
         if how == "terminate":
             _win_check(k32.TerminateJobObject(job, 1))
         else:
             k32.CloseHandle(job)
             job = None
-        assert k32.WaitForSingleObject(g, 10_000) == WAIT_OBJECT_0
-        k32.CloseHandle(g)
-        assert _win_exit_code(k32, h, 10_000) == 1 or how == "close"
+        for ph in handles:
+            assert k32.WaitForSingleObject(ph, 10_000) == WAIT_OBJECT_0
+        assert k32.WaitForSingleObject(h, 10_000) == WAIT_OBJECT_0
     finally:
+        for ph in handles:
+            k32.CloseHandle(ph)
+        k32.CloseHandle(h)
         if job:
             k32.CloseHandle(job)
 
 
+@windows_test
+def test_spike1_windows_handle_with_share_read_blocks_writes_during_the_run(
+    tmp_path: Path,
+) -> None:
+    """Windows has no fd exec: the runner holds the file open with FILE_SHARE_READ only from
+    the hash to the end of the run. Readers (the interpreter) still open it; writing, replacing
+    and deleting fail with a sharing violation; after the run the file is writable again."""
+    script = tmp_path / "probe.py"
+    script.write_text("print('approved')\n")
+    other = tmp_path / "other.py"
+    other.write_text("print('SWAPPED')\n")
+    k32 = _k32()
+    hold = k32.CreateFileW(
+        str(script), GENERIC_READ, FILE_SHARE_READ, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+        None,
+    )  # fmt: skip
+    _win_check(hold)
+    try:
+        with pytest.raises(PermissionError):
+            open(script, "r+b").close()  # noqa: SIM115
+        with pytest.raises(PermissionError):
+            os.replace(other, script)
+        with pytest.raises(PermissionError):
+            os.remove(script)
+        assert script.read_text() == "print('approved')\n"
+        r = subprocess.run([_base_python(), str(script)], capture_output=True, text=True,
+                           timeout=60, check=True)  # fmt: skip
+        assert r.stdout.strip() == "approved"
+    finally:
+        k32.CloseHandle(hold)
+    with open(script, "r+b") as f:
+        f.write(b"#")
+
+
 # --------------------------------------------------------------------------------------------
-# Spike 5: Windows service as a virtual account (opt-in: it creates and deletes a service)
+# Spike 5: Windows service as a virtual account (opt-in: it creates and deletes services)
+
+windows_service_test = pytest.mark.skipif(
+    os.environ.get("NETMON_SPIKE_WINDOWS_SERVICE") != "1",
+    reason="creates and deletes throwaway services: set NETMON_SPIKE_WINDOWS_SERVICE=1 on a "
+    "disposable Windows host (the S8-D6 job does; else the stop round)",
+)
 
 
 def _is_admin() -> bool:
@@ -1211,36 +1391,37 @@ def _is_admin() -> bool:
         return False
 
 
-@needs_windows
-@pytest.mark.skipif(
-    os.environ.get("NETMON_SPIKE_WINDOWS_SERVICE") != "1",
-    reason="creates and deletes a throwaway service: set NETMON_SPIKE_WINDOWS_SERVICE=1 on a "
-    "disposable Windows host (Windows CI / the stop round)",
-)
+def _sc(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    r = subprocess.run(["sc.exe", *args], capture_output=True, text=True, check=False)
+    if check:
+        assert r.returncode == 0, f"sc.exe {' '.join(args)}: {r.stdout}{r.stderr}"
+    return r
+
+
+def _q(path: str) -> str:
+    return f'"{path}"' if " " in path else path
+
+
+@windows_test
+@windows_service_test
 def test_spike5_virtual_account_via_sc_and_nssm() -> None:
     """sc.exe config obj= "NT SERVICE\\<name>" without password= (ChangeServiceConfigW: the
     password must be NULL for a virtual account); then the same through NSSM if it is on PATH
-    (`nssm set <name> ObjectName "NT SERVICE\\<name>"` with no / an empty password)."""
+    (`nssm set <name> ObjectName "NT SERVICE\\<name>"` with an empty password)."""
     if not _is_admin():
         pytest.skip("needs an elevated shell")
-    name = "NetMonSpikeVA"
-    sc = ["sc.exe"]
-    subprocess.run([*sc, "delete", name], capture_output=True, check=False)
-    binpath = f'"{_base_python()}" -c "import time; time.sleep(5)"'
-    r = subprocess.run([*sc, "create", name, "binPath=", binpath, "start=", "demand"],
-                       capture_output=True, text=True, check=False)  # fmt: skip
-    assert r.returncode == 0, r.stdout
+    name = "NetMonSpikeVA1"
+    _sc("delete", name, check=False)
+    _sc("create", name, "binPath=", f'{_q(_base_python())} -c "pass"', "start=", "demand")
     try:
-        r = subprocess.run([*sc, "config", name, "obj=", f"NT SERVICE\\{name}"],
-                           capture_output=True, text=True, check=False)  # fmt: skip
-        assert r.returncode == 0, r.stdout
-        q = subprocess.run([*sc, "qc", name], capture_output=True, text=True, check=True)
-        assert f"NT SERVICE\\{name}".lower() in q.stdout.lower()
+        _sc("config", name, "obj=", f"NT SERVICE\\{name}")
+        assert f"NT SERVICE\\{name}".lower() in _sc("qc", name).stdout.lower()
     finally:
-        subprocess.run([*sc, "delete", name], capture_output=True, check=False)
+        _sc("delete", name, check=False)
     nssm = shutil.which("nssm")
     if not nssm:
         pytest.skip("sc.exe part passed; nssm not on PATH: NSSM part untested")
+    name = "NetMonSpikeVA2"  # a deleted service name can stay "marked for deletion" for a while
     subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
     assert subprocess.run([nssm, "install", name, _base_python(), "-c", "pass"],
                           capture_output=True, check=False).returncode == 0  # fmt: skip
@@ -1248,7 +1429,226 @@ def test_spike5_virtual_account_via_sc_and_nssm() -> None:
         r = subprocess.run([nssm, "set", name, "ObjectName", f"NT SERVICE\\{name}", ""],
                            capture_output=True, text=True, check=False)  # fmt: skip
         assert r.returncode == 0, r.stdout + r.stderr
-        q = subprocess.run([*sc, "qc", name], capture_output=True, text=True, check=True)
-        assert f"NT SERVICE\\{name}".lower() in q.stdout.lower()
+        assert f"NT SERVICE\\{name}".lower() in _sc("qc", name).stdout.lower()
     finally:
         subprocess.run([nssm, "remove", name, "confirm"], capture_output=True, check=False)
+
+
+# A minimal service in pure Python (ctypes, no pywin32, no NSSM download): it reports RUNNING,
+# records who it runs as, tries to read the data-directory file, and serves a named pipe whose
+# DACL admits SYSTEM only (what the runner's pipe will admit: the app's identity, D:P(A;;GA;;;SY)
+# here because NSSM runs the app as LocalSystem). Results go to <res>/<key>.json.
+SERVICE_PY = textwrap.dedent(
+    r"""
+    import ctypes, json, os, subprocess, sys
+    from ctypes import wintypes as w
+
+    NAME, RES, DATA, PIPE = sys.argv[1:5]
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    def save(key, value):
+        tmp = os.path.join(RES, key + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(value))
+        os.replace(tmp, os.path.join(RES, key + ".json"))
+
+    class SERVICE_STATUS(ctypes.Structure):
+        _fields_ = [(n, w.DWORD) for n in (
+            "dwServiceType", "dwCurrentState", "dwControlsAccepted", "dwWin32ExitCode",
+            "dwServiceSpecificExitCode", "dwCheckPoint", "dwWaitHint")]
+
+    HANDLER_EX = ctypes.WINFUNCTYPE(w.DWORD, w.DWORD, w.DWORD, w.LPVOID, w.LPVOID)
+    SERVICE_MAIN = ctypes.WINFUNCTYPE(None, w.DWORD, ctypes.POINTER(w.LPWSTR))
+
+    class SERVICE_TABLE_ENTRYW(ctypes.Structure):
+        _fields_ = [("lpServiceName", w.LPWSTR), ("lpServiceProc", SERVICE_MAIN)]
+
+    class SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("nLength", w.DWORD), ("lpSecurityDescriptor", w.LPVOID),
+                    ("bInheritHandle", w.BOOL)]
+
+    adv.RegisterServiceCtrlHandlerExW.argtypes = [w.LPCWSTR, HANDLER_EX, w.LPVOID]
+    adv.RegisterServiceCtrlHandlerExW.restype = w.HANDLE
+    adv.SetServiceStatus.argtypes = [w.HANDLE, ctypes.POINTER(SERVICE_STATUS)]
+    adv.StartServiceCtrlDispatcherW.argtypes = [ctypes.POINTER(SERVICE_TABLE_ENTRYW)]
+    adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        w.LPCWSTR, w.DWORD, ctypes.POINTER(w.LPVOID), w.LPVOID]
+    k32.CreateNamedPipeW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, w.DWORD, w.DWORD, w.DWORD,
+                                     w.DWORD, ctypes.POINTER(SECURITY_ATTRIBUTES)]
+    k32.CreateNamedPipeW.restype = w.HANDLE
+    k32.ConnectNamedPipe.argtypes = [w.HANDLE, w.LPVOID]
+    k32.WriteFile.argtypes = [w.HANDLE, w.LPCVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
+    k32.FlushFileBuffers.argtypes = [w.HANDLE]
+    k32.DisconnectNamedPipe.argtypes = [w.HANDLE]
+
+    status = SERVICE_STATUS(0x10, 2, 0, 0, 0, 0, 5000)  # OWN_PROCESS, START_PENDING
+    handle = None
+
+    def set_state(state, accept=0):
+        status.dwCurrentState = state
+        status.dwControlsAccepted = accept
+        adv.SetServiceStatus(handle, ctypes.byref(status))
+
+    @HANDLER_EX
+    def handler(control, event_type, event_data, context):
+        if control == 1:  # SERVICE_CONTROL_STOP
+            set_state(1)  # STOPPED
+            os._exit(0)
+        return 0
+
+    def work():
+        who = subprocess.run(["whoami"], capture_output=True, text=True)
+        save("whoami", who.stdout.strip())
+        try:
+            with open(DATA, "rb") as f:
+                f.read()
+            save("data_read", "read")
+        except PermissionError:
+            save("data_read", "denied")
+        except OSError as e:
+            save("data_read", f"error {getattr(e, 'winerror', e.errno)}")
+        sd = w.LPVOID()
+        if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                "D:P(A;;GA;;;SY)", 1, ctypes.byref(sd), None):
+            save("pipe", f"sddl error {ctypes.get_last_error()}")
+            return
+        sa = SECURITY_ATTRIBUTES(ctypes.sizeof(SECURITY_ATTRIBUTES), sd, False)
+        # PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE; PIPE_REJECT_REMOTE_CLIENTS
+        pipe = k32.CreateNamedPipeW("\\\\.\\pipe\\" + PIPE, 0x3 | 0x80000, 0x8, 1, 4096, 4096,
+                                    0, ctypes.byref(sa))
+        if pipe in (None, w.HANDLE(-1).value):
+            save("pipe", f"create error {ctypes.get_last_error()}")
+            return
+        save("pipe", "listening")
+        clients = 0
+        while True:
+            ok = k32.ConnectNamedPipe(pipe, None)
+            if ok or ctypes.get_last_error() == 535:  # ERROR_PIPE_CONNECTED
+                clients += 1
+                n = w.DWORD()
+                k32.WriteFile(pipe, b"ok", 2, ctypes.byref(n), None)
+                k32.FlushFileBuffers(pipe)
+                save("pipe_clients", clients)
+            k32.DisconnectNamedPipe(pipe)
+
+    @SERVICE_MAIN
+    def service_main(argc, argv):
+        global handle
+        handle = adv.RegisterServiceCtrlHandlerExW(NAME, handler, None)
+        set_state(4, 1)  # RUNNING, accepts STOP
+        try:
+            work()
+        except Exception as e:  # noqa: BLE001
+            save("error", repr(e))
+        set_state(1)
+
+    table = (SERVICE_TABLE_ENTRYW * 2)(
+        SERVICE_TABLE_ENTRYW(NAME, service_main), SERVICE_TABLE_ENTRYW(None, SERVICE_MAIN()))
+    if not adv.StartServiceCtrlDispatcherW(table):
+        save("dispatcher_error", ctypes.get_last_error())
+    """
+)
+
+# The SYSTEM-side client (started through a scheduled task running as SYSTEM): proves the pipe
+# does admit the identity it is meant for, so the refusal of everyone else is not a broken pipe.
+PIPE_CLIENT_PY = textwrap.dedent(
+    r"""
+    import json, os, sys
+    res, pipe = sys.argv[1:3]
+    try:
+        with open("\\\\.\\pipe\\" + pipe, "r+b", buffering=0) as f:
+            got = f.read(2).decode()
+    except OSError as e:
+        got = f"error {getattr(e, 'winerror', e.errno)}"
+    with open(os.path.join(res, "system_client.tmp"), "w") as f:
+        f.write(json.dumps(got))
+    os.replace(os.path.join(res, "system_client.tmp"), os.path.join(res, "system_client.json"))
+    """
+)
+
+
+def _icacls(*args: str) -> None:
+    r = subprocess.run(["icacls", *args], capture_output=True, text=True, check=False)
+    assert r.returncode == 0, f"icacls {' '.join(args)}: {r.stdout}{r.stderr}"
+
+
+@windows_test
+@windows_service_test
+def test_spike5_virtual_account_service_runs_isolated(record_property) -> None:  # noqa: ANN001
+    """As far as a hosted runner allows (it runs elevated): a service configured as
+    NT SERVICE\\<name> without a password starts, runs as that account, cannot read a data
+    directory whose ACL is SYSTEM + Administrators only, and serves a pipe that refuses a
+    non-SYSTEM client (this test, an elevated administrator) but admits SYSTEM."""
+    if not _is_admin():
+        pytest.skip("needs an elevated shell")
+    name, pipe, task = "NetMonSpikeVA3", f"netmon-spike-{os.getpid()}", "NetMonSpikeSysClient"
+    base = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / f"NetMonSpike-{os.getpid()}"
+    res, data = base / "res", base / "data"
+    for d in (res, data):
+        d.mkdir(parents=True)
+    (base / "svc.py").write_text(SERVICE_PY, encoding="utf-8")
+    (base / "cli.py").write_text(PIPE_CLIENT_PY, encoding="utf-8")
+    (data / "secret.key").write_bytes(b"not for the runner")
+    # SYSTEM + Administrators only, inheritance removed: what install.ps1 sets on the data dir
+    _icacls(
+        str(data), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"
+    )
+    py = _base_python()
+    binpath = " ".join(_q(x) for x in (py, str(base / "svc.py"), name, str(res),
+                                        str(data / "secret.key"), pipe))  # fmt: skip
+    _sc("delete", name, check=False)
+    _sc("create", name, "binPath=", binpath, "start=", "demand")
+    try:
+        _sc("config", name, "obj=", f"NT SERVICE\\{name}")  # no password=: NULL
+        qc = _sc("qc", name).stdout
+        assert f"NT SERVICE\\{name}".lower() in qc.lower(), qc
+        _icacls(str(res), "/grant", f"NT SERVICE\\{name}:(OI)(CI)M")
+        rights = subprocess.run(
+            ["secedit", "/export", "/areas", "USER_RIGHTS", "/cfg", str(base / "rights.inf")],
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        if rights.returncode == 0:
+            for line in (base / "rights.inf").read_text(encoding="utf-16").splitlines():
+                if line.startswith("SeServiceLogonRight"):
+                    record_property("SeServiceLogonRight", line)
+        _sc("start", name)
+        for _ in range(150):
+            if "RUNNING" in _sc("query", name).stdout:
+                break
+            time.sleep(0.2)
+        else:
+            raise AssertionError(_sc("query", name, check=False).stdout)
+        assert json.loads(_wait_file(res / "whoami.json")) == f"nt service\\{name.lower()}"
+        assert json.loads(_wait_file(res / "data_read.json")) == "denied"
+        assert json.loads(_wait_file(res / "pipe.json")) == "listening"
+        # this test: an elevated administrator, not SYSTEM -> refused by the pipe's DACL
+        k32 = _k32()
+        h = k32.CreateFileW(
+            f"\\\\.\\pipe\\{pipe}", GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0,
+            None,
+        )  # fmt: skip
+        err = ctypes.get_last_error()
+        if h != INVALID_HANDLE_VALUE:
+            k32.CloseHandle(h)
+        assert h == INVALID_HANDLE_VALUE and err == 5, f"admin client not refused ({err})"
+        # SYSTEM is admitted (scheduled task as SYSTEM)
+        tr = " ".join(_q(x) for x in (py, str(base / "cli.py"), str(res), pipe))
+        subprocess.run(["schtasks", "/delete", "/tn", task, "/f"], capture_output=True, check=False)
+        r = subprocess.run(["schtasks", "/create", "/tn", task, "/tr", tr, "/sc", "once",
+                            "/st", "23:59", "/ru", "SYSTEM", "/rl", "HIGHEST", "/f"],
+                           capture_output=True, text=True, check=False)  # fmt: skip
+        assert r.returncode == 0, r.stdout + r.stderr
+        try:
+            subprocess.run(["schtasks", "/run", "/tn", task], capture_output=True, check=True)
+            assert json.loads(_wait_file(res / "system_client.json", 60)) == "ok"
+        finally:
+            subprocess.run(
+                ["schtasks", "/delete", "/tn", task, "/f"], capture_output=True, check=False
+            )
+        assert not (res / "error.json").exists(), (res / "error.json").read_text()
+    finally:
+        _sc("stop", name, check=False)
+        time.sleep(1)
+        _sc("delete", name, check=False)
+        shutil.rmtree(base, ignore_errors=True)
