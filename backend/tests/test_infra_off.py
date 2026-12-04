@@ -625,21 +625,19 @@ STORAGE_PROFILE = {
 
 async def test_infra_s2_storage_off(rt: Runtime, admin: httpx.AsyncClient) -> None:
     """[infra-S2] infra_storage OFF — also while another infra area is ON: every [infra-S2]
-    endpoint answers 409 feature_disabled (infra_storage), the storage_api credential kind too
-    while every infra area is OFF (with another area ON: the xfail test below);
+    endpoint answers 409 feature_disabled (infra_storage), a storage_api profile too (node
+    credentials with another area ON: the test below);
     the event list accepts the new kind value and shows nothing; no netapp_ontap template is
     listed; nothing is stored in the new tables."""
     for others_on in (False, True):
         if others_on:
             rt.features.values["infra_virtualization"] = True
         try:
+            # a node-table kind is written only while its own area is ON (lead ruling, 0f3ddbb)
+            r = await admin.post("/api/connection-profiles", json=STORAGE_PROFILE)
+            assert r.status_code == 409, (others_on, r.status_code, r.text)
+            assert {"feature": "infra_storage"} in r.json()["error"]["details"], r.text
             if not others_on:
-                # the F0 rule for node-table kinds: refused while every infra area is OFF. With
-                # another area ON a storage_api profile can be stored (as vsphere with
-                # infra_virtualization OFF); it is not used while infra_storage is OFF.
-                r = await admin.post("/api/connection-profiles", json=STORAGE_PROFILE)
-                assert r.status_code == 409, (others_on, r.status_code, r.text)
-                assert {"feature": "infra_storage"} in r.json()["error"]["details"], r.text
                 d = await make_device(admin, name="off-ontap", host="192.0.2.50")
                 r = await admin.put(
                     f"/api/devices/{d['id']}/node-credentials/storage_api",
