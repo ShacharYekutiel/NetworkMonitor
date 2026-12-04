@@ -27,6 +27,7 @@ RULED = sorted(
         NETMON / "infra" / "collector" / "sessions.py",
         NETMON / "infra" / "collector" / "cache.py",  # [F0-03] pure: QueryResults only
         NETMON / "infra" / "collector" / "interface.py",
+        NETMON / "infra" / "collector" / "cluster.py",  # [infra-S4] S4-05 pure: plans, results
         NETMON / "infra" / "collector" / "__init__.py",
         NETMON / "infra" / "__init__.py",
         NETMON / "infra" / "denylist.py",

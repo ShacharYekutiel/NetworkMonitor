@@ -182,6 +182,7 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_ad_import_page_size": (500, 50, 5000),
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12 (IT.8.5a)
+    "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05 (IT.9.1)
 }
 SERVERS_REASONS: dict[str, str] = {
     "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
@@ -205,6 +206,8 @@ SERVERS_REASONS: dict[str, str] = {
     "the OU or filter, never cut silently",
     "infra_param_list_max_items": "each item of a list parameter adds queries and sensors; the "
     "cap keeps one binding's collection bounded",
+    "infra_cluster_node_retry_s": "a node that failed to serve the cluster's queries is tried "
+    "again after this time; meanwhile the next node in the order collects",
 }
 # [infra-S2] data-model § [infra-S2] Settings keys (append-only): protections -> default ...
 STORAGE_FLAGS: dict[str, bool] = {

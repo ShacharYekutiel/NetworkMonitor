@@ -142,6 +142,7 @@ class InfraSettingsPut(BaseModel):
     infra_ad_import_page_size: int | None = _limit("infra_ad_import_page_size")
     infra_ad_import_max: int | None = _limit("infra_ad_import_max")
     infra_param_list_max_items: int | None = _limit("infra_param_list_max_items")  # [infra-S3]
+    infra_cluster_node_retry_s: int | None = _limit("infra_cluster_node_retry_s")  # [infra-S4]
 
 
 async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None:

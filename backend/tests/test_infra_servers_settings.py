@@ -27,6 +27,7 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_ad_import_page_size": (500, 50, 5000),
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12
+    "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05
 }
 FLAGS_CONTRACT = {
     "infra_winrm_https_only": True,

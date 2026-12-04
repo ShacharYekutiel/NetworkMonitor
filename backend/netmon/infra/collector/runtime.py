@@ -41,7 +41,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from netmon.infra.bindings import resolve
@@ -52,6 +52,7 @@ from netmon.infra.bindings.service import (
     feature_of,
 )
 from netmon.infra.collector.cache import ResultCache, SingleFlight
+from netmon.infra.collector.cluster import ClusterPlan
 from netmon.infra.collector.interface import (
     CollectJob,
     CollectResult,
@@ -193,6 +194,7 @@ class Unit:
     priority_class: str
     targets: list[Target]
     version_text: str | None = None
+    each_node: bool = False  # [infra-S4] run in every member node's job (IT.9.1)
 
 
 @dataclass
@@ -202,6 +204,8 @@ class Plan:
     status_sensors: dict[tuple[int, str], int] = field(default_factory=dict)
     feature_off: dict[int, str] = field(default_factory=dict)  # binding -> feature
     probes: set[int] = field(default_factory=set)  # bindings whose template has a version probe
+    # [infra-S4] S4-05 cluster device id -> its binding's collection through the member nodes
+    clusters: dict[int, ClusterPlan] = field(default_factory=dict)
 
 
 def spread_fraction(device_id: int, source: str) -> float:
@@ -304,6 +308,7 @@ def plan_binding(
                 priority_class=pclass,
                 targets=[t for _, t in items],
                 version_text=b.detected_version,
+                each_node=bool(q.get("each_node")),
             )
         )
     return units
@@ -434,6 +439,9 @@ class InfraCollector:
         # the credential each (device, source)'s latest job was built with (a plan reload
         # clears `_creds` while a job runs; single-flight: one job per (device, source))
         self._job_creds: dict[tuple[int, str], Any] = {}
+        # [infra-S4] S4-05 (cluster binding, node) -> clock time before which the node is not
+        # tried again after it failed to serve (`infra_cluster_node_retry_s`)
+        self._node_retry: dict[tuple[int, int], float] = {}
         self.lag_s: deque[float] = deque(maxlen=LAG_SAMPLES)
         self.jobs_run = 0
         self.queries_run = 0
@@ -726,6 +734,10 @@ class InfraCollector:
                     units = plan_binding(b, live, plan.devices[b.device_id])
                 for u in units:
                     plan.units[u.key] = u
+                if b.resolved.get("members") and units:  # [infra-S4] a cluster binding
+                    plan.clusters[b.device_id] = ClusterPlan(b.id, b.device_id)
+            if plan.clusters:
+                await self._plan_clusters(session, plan)
         # IT-X23 (data-model § Collection status sensor): the collection-status sensor of a
         # (device, source) where nothing is collected (no active binding with its feature ON,
         # no detached sensor) reads unknown instead of keeping its last outcome: "Feature off:
@@ -748,6 +760,57 @@ class InfraCollector:
         if feature_off_sensors:
             await self._mark_feature_off(feature_off_sensors)
         self._wake.set()
+
+    async def _plan_clusters(self, session: Any, plan: Plan) -> None:
+        """[infra-S4] S4-05 the member nodes of each cluster binding, in collection order: the
+        binding's `node_order`, then the other `member_of` (source `winrm`) node devices; only
+        enabled devices. Two statements for every cluster together."""
+        from sqlalchemy import select, text
+
+        from netmon.infra.collector.cluster import collection_order
+        from netmon.models import Device
+
+        by_binding = {c.binding_id: c for c in plan.clusters.values()}
+        rows = await session.execute(
+            text(
+                "SELECT b.id, cs.node_order, r.from_device_id AS node FROM template_bindings b "
+                "LEFT JOIN infra_cluster_sources cs ON cs.binding_id = b.id "
+                "LEFT JOIN infra_relations r ON r.binding_id = b.id AND r.kind = 'member_of' "
+                "AND r.source = 'winrm' AND r.to_device_id = b.device_id "
+                "WHERE b.id = ANY(:ids)"
+            ),
+            {"ids": sorted(by_binding)},
+        )
+        order: dict[int, list[int]] = {}
+        members: dict[int, set[int]] = {}
+        for r in rows:
+            raw = r.node_order
+            if isinstance(raw, str):
+                import json
+
+                raw = json.loads(raw)
+            order[r.id] = [int(x) for x in raw or [] if isinstance(x, int)]
+            members.setdefault(r.id, set()).update(order[r.id])
+            if r.node is not None:
+                members[r.id].add(int(r.node))
+        ids = sorted({d for m in members.values() for d in m})
+        nodes = (
+            {
+                d.id: d
+                for d in (await session.execute(select(Device).where(Device.id.in_(ids)))).scalars()
+            }
+            if ids
+            else {}
+        )
+        for bid, cl in by_binding.items():
+            usable = [d for d in members.get(bid, set()) if d in nodes and nodes[d].enabled]
+            usable = [d for d in usable if d != cl.device_id]  # never the cluster device itself
+            names = {d: nodes[d].name for d in usable}
+            cl.nodes = collection_order(order.get(bid, []), usable, names)
+            cl.names = names
+            for d in usable:
+                n = nodes[d]
+                plan.devices.setdefault(d, DeviceRef(n.id, n.name, n.host, n.infra_kind))
 
     def install_plan(self, plan: Plan) -> None:
         """Take a new plan: units that existed keep their due time (a reload never makes
@@ -1065,6 +1128,9 @@ class InfraCollector:
                 parent = await session.get(TemplateBinding, b.via_binding_id)
                 d = await session.get(Device, parent.device_id) if parent is not None else None
                 object_ref = b.object_ref
+            elif (b.resolved or {}).get("members"):  # [infra-S4] through a member node, never
+                node = self.cluster_probe_node(binding_id)  # the cluster device's own host
+                d = await session.get(Device, node) if node is not None else None
             if d is None:
                 return False
             snap = b.resolved
@@ -1322,6 +1388,9 @@ class InfraCollector:
             sem.release()
 
     async def _collect(self, gk: tuple[int, str], units: list[Unit]) -> CollectResult:
+        cluster = self.plan.clusters.get(gk[0])
+        if cluster is not None and gk[1] == "winrm":  # [infra-S4] through the member nodes
+            return await self._collect_cluster(gk, units, cluster)
         cached: list[QueryResult] = []
         to_run: list[Unit] = []
         for u in units:
@@ -1387,7 +1456,219 @@ class InfraCollector:
             result = dataclasses.replace(result, results=[*result.results, *cached])
         return result
 
-    async def _with_cursors(self, job: CollectJob) -> CollectJob:
+    # ---------------------------------------------------------------- [infra-S4] clusters
+    async def _nodes_state(self, nodes: list[int]) -> tuple[dict[int, str], float]:
+        """(node -> why its privilege state keeps it from serving, the retry time): a node
+        whose (device, `winrm`) collection is `blocked`, or whose account has unaccepted excess
+        rights while the protection is ON. One statement plus two settings reads."""
+        from sqlalchemy import text
+
+        from netmon.services import settings as settings_svc
+
+        out: dict[int, str] = {}
+        async with self.rt.sessionmaker() as session:
+            retry = float(await settings_svc.get(session, "infra_cluster_node_retry_s"))
+            protect = bool(await settings_svc.get(session, "infra_winrm_block_excess_privileges"))
+            if not nodes:
+                return out, retry
+            rows = await session.execute(
+                text(
+                    "SELECT d.id, cs.state, cs.error, h.privilege_state, "
+                    "h.risk_accepted_digest IS NOT DISTINCT FROM h.privileges_digest AS accepted "
+                    "FROM devices d "
+                    "LEFT JOIN infra_collection_state cs ON cs.device_id = d.id "
+                    "AND cs.source = 'winrm' "
+                    "LEFT JOIN infra_winrm_hosts h ON h.device_id = d.id "
+                    "WHERE d.id = ANY(:ids)"
+                ),
+                {"ids": nodes},
+            )
+            for r in rows:
+                if r.state == "blocked":
+                    out[r.id] = r.error or "blocked: the account has excess rights"
+                elif protect and r.privilege_state == "excess" and not r.accepted:
+                    out[r.id] = "blocked: the account has excess rights"
+        return out, retry
+
+    async def _node_job(
+        self, node: int, units: list[Unit], handle: Any, deadline_s: float | None = None
+    ) -> CollectResult:
+        """One job on a member node's own device, session and credential; `each_node` queries
+        read the node's own stored cursors (`<query id>@<node>`)."""
+        from netmon.infra.collector.cluster import node_cursor_id
+
+        job = self.build_job((node, "winrm"), units, handle)
+        if deadline_s is not None:
+            job = dataclasses.replace(job, deadline_s=max(1.0, min(job.deadline_s, deadline_s)))
+        each = {u.query.query_id for u in units if u.each_node}
+        job = await self._with_cursors(
+            job,
+            cursor_id=lambda q: node_cursor_id(q.query_id, node) if q.query_id in each else None,
+        )
+        job = CollectJob.from_dict(dataclasses.asdict(job))
+        try:
+            result = await self.pool.run_job(job, self.exec_ctx(), self.open_credential)
+        except Exception as exc:  # noqa: BLE001 - one node never fails the pass
+            log.exception("Cluster collection through node %s failed", node)
+            result = internal_failure((node, "winrm"), exc)
+        self.jobs_run += 1
+        self.queries_run += len(job.queries)
+        return CollectResult.from_dict(dataclasses.asdict(result))
+
+    async def _collect_cluster(
+        self, gk: tuple[int, str], units: list[Unit], cluster: ClusterPlan
+    ) -> CollectResult:
+        """[infra-S4] S4-05 one pass of a cluster binding (architecture § IT.9.1; the merge
+        rules are `collector.cluster`): the ordinary queries in the first usable node's job
+        (moving on at once on a connect / TLS / auth / timeout failure), the `each_node`
+        queries in every usable node's job. No job is ever built on the cluster device."""
+        from netmon.infra.collector import cluster as cl
+        from netmon.services.serialize import iso
+
+        started = utc_iso()
+        ordinary = [u for u in units if not u.each_node]
+        each = [u for u in units if u.each_node]
+        blocked, retry_s = await self._nodes_state(cluster.nodes)
+        now = self.clock()
+        reasons: list[tuple[int, str]] = []
+        usable: list[int] = []
+        handles: dict[int, Any] = {}
+        for node in cluster.nodes:
+            ngk = (node, "winrm")
+            handle = await self.resolve_credential(ngk)
+            handles[node] = handle
+            why = cl.node_problem(
+                node,
+                retry_until=self._node_retry.get((cluster.binding_id, node)),
+                now=now,
+                blocked=blocked.get(node),
+                has_credential=handle is not None,
+            )
+            if why is None:
+                paused = await self._blocked(ngk, handle)
+                if paused is not None:
+                    why = cl.reason_of(paused)
+            if why is None:
+                usable.append(node)
+            else:
+                reasons.append((node, why))
+        node_results: dict[int, CollectResult] = {}
+        failed_now: dict[int, CollectResult] = {}
+        serving: CollectResult | None = None
+        serving_node: int | None = None
+        # the pass keeps the one job's deadline: a move to the next node spends what is left
+        budget_end = self.clock() + min(
+            JOB_DEADLINE_MAX_S, sum(u.query.timeout_s for u in units) + 5.0
+        )
+
+        def failed(node: int, res: CollectResult) -> None:
+            failed_now[node] = res
+            self._node_retry[(cluster.binding_id, node)] = self.clock() + retry_s
+            reasons.append((node, cl.reason_of(res)))
+
+        if ordinary:
+            for node in usable:
+                remaining = budget_end - self.clock()
+                if remaining <= 0:
+                    reasons.append((node, "not tried: the collection's deadline was reached"))
+                    continue
+                res = await self._node_job(node, ordinary + each, handles[node], remaining)
+                if cl.moves_on(res):
+                    failed(node, res)
+                    continue
+                node_results[node] = res
+                serving, serving_node = res, node
+                self._node_retry.pop((cluster.binding_id, node), None)
+                break
+        if each:
+            rest = [n for n in usable if n not in node_results and n not in failed_now]
+            outs = await asyncio.gather(*(self._node_job(n, each, handles[n]) for n in rest))
+            for node, res in zip(rest, outs, strict=True):
+                if cl.moves_on(res):
+                    failed(node, res)
+                else:
+                    node_results[node] = res
+                    self._node_retry.pop((cluster.binding_id, node), None)
+        finished = utc_iso()
+        if serving is None and not ordinary and node_results:
+            # only `each_node` queries were due: the pass is ok when a node answered
+            serving = CollectResult(CollectJob.new_id(), "winrm", gk[0], started, finished, "ok")
+        result = cl.merge(
+            cluster,
+            serving,
+            serving_node,
+            node_results,
+            [u.query.query_id for u in each],
+            started=started,
+            finished=finished,
+            reasons=reasons,
+        )
+        self._job_creds[gk] = handles.get(serving_node) if serving_node is not None else None
+        for r in cl.strip_cursor_ids(result.results):
+            self._last.setdefault(cluster.binding_id, {})[r.query_id] = {
+                "status": r.status,
+                "message": r.message,
+            }
+        failures = {
+            str(node): {
+                "at": iso(datetime.now(UTC)),
+                "step": res.error.step if res.error else "connect",
+                "class": res.error.cls if res.error else "error",
+            }
+            for node, res in failed_now.items()
+        }
+        await self._store_cluster_pass(cluster, serving_node, failures)
+        return result
+
+    async def _store_cluster_pass(
+        self, cluster: ClusterPlan, serving_node: int | None, failures: dict[str, Any]
+    ) -> None:
+        """`infra_cluster_sources`: the node that served (kept when none did), the failures
+        of this pass merged into the stored ones (a node that answered is cleared)."""
+        import json
+
+        from sqlalchemy import text
+
+        answered = [
+            str(n) for n in cluster.nodes if (cluster.binding_id, n) not in self._node_retry
+        ]
+        async with self.rt.sessionmaker() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO infra_cluster_sources AS s (binding_id, collection_device_id, "
+                    "node_failures, last_update_at) VALUES (:b, :d, CAST(:f AS jsonb), now()) "
+                    "ON CONFLICT (binding_id) DO UPDATE SET "
+                    "collection_device_id = COALESCE(EXCLUDED.collection_device_id, "
+                    "s.collection_device_id), "
+                    "node_failures = (s.node_failures - CAST(:ok AS text[])) || "
+                    "EXCLUDED.node_failures, last_update_at = now()"
+                ),
+                {
+                    "b": cluster.binding_id,
+                    "d": serving_node,
+                    "f": json.dumps(failures),
+                    "ok": answered,
+                },
+            )
+            await session.commit()
+
+    def cluster_probe_node(self, binding_id: int) -> int | None:
+        """[infra-S4] the node a cluster binding's version probe runs through: the first node
+        of the order not inside its retry time (None: no node)."""
+        for cluster in self.plan.clusters.values():
+            if cluster.binding_id != binding_id:
+                continue
+            now = self.clock()
+            for node in cluster.nodes:
+                until = self._node_retry.get((binding_id, node))
+                if until is None or now >= until:
+                    return node
+            return cluster.nodes[0] if cluster.nodes else None
+        return None
+
+    async def _with_cursors(
+        self, job: CollectJob, cursor_id: Callable[[Any], str | None] | None = None
+    ) -> CollectJob:
         """[infra-S2] S2-06: the stored cursor (`infra_query_cursors`) of each query that keeps
         one (a `cursor` field, e.g. `rest_get` EMS) into `ResolvedQuery.cursor`; one SELECT, and
         none for a job without such a query. No stored cursor → None (the kind reads from its
@@ -1406,8 +1687,13 @@ class InfraCollector:
                 {"b": sorted({q.binding_id for q in keyed})},
             )
             stored = {(int(r.binding_id), str(r.query_id)): r.cursor for r in rows}
+
+        def stored_id(q: Any) -> str:  # [infra-S4] an each_node query's per-node cursor
+            own = cursor_id(q) if cursor_id is not None else None
+            return own or q.query_id
+
         queries = [
-            dataclasses.replace(q, cursor=stored.get((q.binding_id, q.query_id)))
+            dataclasses.replace(q, cursor=stored.get((q.binding_id, stored_id(q))))
             if q in keyed
             else q
             for q in job.queries
