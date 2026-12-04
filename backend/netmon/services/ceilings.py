@@ -27,6 +27,9 @@ DEFAULTS: dict[str, int] = {
     # rows read per interface / VLAN / PoE / LAG column by the port inventory (was
     # ports.collect.TABLE_CAP)
     "snmp_port_table_max_rows": 5000,
+    # devices in one configuration export (GET /api/config-backups/export.zip; was
+    # api.configbackup.EXPORT_MAX_DEVICES). The archive is built in memory.
+    "config_export_max_devices": 2000,
 }
 KEYS = tuple(DEFAULTS)
 # validation bounds of the settings: >= 1 (0 would read nothing); the upper bound only keeps
@@ -64,16 +67,19 @@ async def exceeded(
     *,
     device_id: int | None = None,
     device_name: str | None = None,
+    unit: str = "rows",
+    done: str = "read",
 ) -> bool:
     """Report that `what` (e.g. "SNMP table 1.3.6.1.2.1.31.1.1.1.1") had more than `limit`
-    rows and only the first `limit` were used. Returns True when a `system` event was
-    written (first time for this setting value / device / table in this process)."""
+    `unit` and only the first `limit` were `done` (read / included). Returns True when a
+    `system` event was written (first time for this setting value / device / table in this
+    process)."""
     from netmon.services import events as events_svc
 
     where = f" on {device_name}" if device_name else ""
     message = (
-        f"{what}{where} has more than {limit} rows; only the first {limit} were read. "
-        f"Raise the setting {key} to read all of them."
+        f"{what}{where} has more than {limit} {unit}; only the first {limit} were {done}. "
+        f"Raise the setting {key} to {'read' if done == 'read' else 'include'} all of them."
     )
     log.warning("%s", message)
     mark = (key, limit, device_id, what)

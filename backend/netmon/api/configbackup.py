@@ -25,7 +25,7 @@ from netmon.configbackup.session import HostKeyInfo, SessionError, run_session
 from netmon.ingest.query import time_range
 from netmon.models import Device
 from netmon.schemas.phase3 import BackupRunIn, HostKeyAcceptIn, SshTestIn
-from netmon.services import audit
+from netmon.services import audit, ceilings
 from netmon.services import settings as settings_svc
 from netmon.services.features import feature_disabled
 from netmon.services.serialize import page
@@ -40,7 +40,7 @@ SEARCH_MAX_LINES = 20
 SEARCH_MAX_DAYS = 31
 SEARCH_MAX_REGEX = 200  # == netmon.ingest.rules.MAX_REGEX; also the `q` query-param cap
 SEARCH_STATEMENT_TIMEOUT_MS = 3000  # [1.3.3] bound the PostgreSQL `~*` regex scan
-EXPORT_MAX_DEVICES = 2000
+EXPORT_NOTE = "NETMON-EXPORT-INCOMPLETE.txt"  # [next] in the zip only when the ceiling cut it
 PREVIEW_LINES = 20
 _view_audited: dict[tuple[int, int], float] = {}
 
@@ -275,7 +275,10 @@ async def search(
 async def export_zip(
     _: Admin, rt: RT, session: DB, ctx: Audit, group_id: int | None = None
 ) -> StreamingResponse:
-    params: dict[str, Any] = {"lim": EXPORT_MAX_DEVICES}
+    # [next] configurable ceiling (docs/api.md "[next] Configurable ceilings"): one row past
+    # the limit tells that the export is incomplete; that is never silent.
+    limit = await ceilings.value(rt, "config_export_max_devices")
+    params: dict[str, Any] = {"lim": limit + 1}
     where = "v.is_latest"
     if group_id is not None:
         inv = await load_inventory(session)
@@ -290,15 +293,38 @@ async def export_zip(
             params,
         )
     ).all()
+    truncated = len(rows) > limit
+    total = len(rows)
+    if truncated:
+        rows = rows[:limit]
+        count = (
+            await session.execute(
+                text(
+                    "SELECT count(*) FROM config_versions v JOIN devices d "
+                    f"ON d.id = v.device_id WHERE {where}"  # noqa: S608
+                ),
+                {k: v for k, v in params.items() if k != "lim"},
+            )
+        ).scalar_one()
+        total = max(int(count), limit + 1)
     tz = await settings_svc.get(session, "timezone")
+    changes: dict[str, Any] = {"devices": [None, len(rows)], "group_id": [None, group_id]}
+    if truncated:
+        changes["devices_total"] = [None, total]
     await audit.record(
-        session,
-        ctx,
-        "config.export",
-        audit.entity("config_backup", None, "all"),
-        {"devices": [None, len(rows)], "group_id": [None, group_id]},
+        session, ctx, "config.export", audit.entity("config_backup", None, "all"), changes
     )
     await session.commit()
+    if truncated:
+        scope = "all groups" if group_id is None else f"group {group_id}"
+        await ceilings.exceeded(
+            rt,
+            "config_export_max_devices",
+            limit,
+            f"Configuration export ({scope})",
+            unit="devices",
+            done="included",
+        )
 
     def build() -> bytes:
         buf = io.BytesIO()
@@ -310,6 +336,14 @@ async def export_zip(
                     name = f"{name}-{r.id}"
                 used.add(name.lower())
                 zf.writestr(f"{name}.cfg", r.content)
+            if truncated:
+                zf.writestr(
+                    EXPORT_NOTE,
+                    f"This export is incomplete: it contains {len(rows)} of {total} devices "
+                    f"(by name, the first {limit}).\r\nRaise the setting "
+                    "config_export_max_devices (Settings) and export again to include all of "
+                    "them.\r\n",
+                )
         return buf.getvalue()
 
     data = await asyncio.to_thread(build)
@@ -319,11 +353,10 @@ async def export_zip(
         for i in range(0, len(data), 65536):
             yield data[i : i + 65536]
 
-    return StreamingResponse(
-        chunks(),
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="netmon-configs-{stamp}.zip"'},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="netmon-configs-{stamp}.zip"'}
+    if truncated:
+        headers["X-Netmon-Truncated"] = "true"
+    return StreamingResponse(chunks(), media_type="application/zip", headers=headers)
 
 
 # ================================================================ per device

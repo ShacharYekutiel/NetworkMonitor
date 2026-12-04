@@ -15,6 +15,30 @@ How it was found: `grep` for module constants named `*MAX*`, `*LIMIT*`, `*CAP*`,
 truncations of single text fields (`message[:300]`, names `[:128]`/`[:255]` matching the column widths) are
 grouped in one row at the end: they are (c).
 
+Completeness check (second pass, December 2026): every module-level constant matching
+`^[A-Z_]*(MAX|LIMIT|CAP|KEEP|TOP|BUDGET)[A-Z_]* = <number>` in `backend/netmon` (182) and every SQL `LIMIT` /
+`.limit()` / `maxlen=` / `Queue(maxsize=)` (87) was compared with this file. The first pass had missed several
+user-data limits (configuration export, reports, port search, port-change events); they are added below, marked
+*(2nd pass)*. Paged queries (`LIMIT :lim OFFSET :off` with `total`), `LIMIT 1` lookups and batched deletes
+(`retention`, `syslog_cleanup`, `flows/storage`, `api/ingest` purge: `LIMIT :n` in a loop until done) are not limits
+and are not listed.
+
+## Still open (summary)
+
+Ordered by impact (silent loss of user data first). Each becomes a setting with today's value as default and a
+visible signal when reached, like the items under "Done".
+
+1. Reports: `reports/data.py:37` `MAX_AVAIL_ROWS` (2000 availability rows per section) and `reports/render.py:380`
+   (HTML / e-mail rows cut to 2000 → 500 → 100 → 20 to stay under `MAX_HTML_BYTES`), `reports/data.py:496` new
+   devices `LIMIT 500` — a stored report silently lacks rows; `api/reports.py:255` lists only 100 reports.
+2. `ports/runner.py:438` `MAX_PORT_CHANGES` — port up/down `port_change` events past 200 per run are not written.
+3. `snmp_walk` default `max_rows=10000` callers, storage 500 (`snmp_enum`, `snmp_disk`).
+4. Lists without a count: incident detail messages 500, unknown senders 200, rule test 5000, maintenance occurrences
+   100, kiosk widgets, port / MAC search 200 (+ ARP 50), incident `other_problems` 50, notification-log sensor ids 50.
+5. In-memory state that evicts: event-sensor conditions 256, flapping / LAG 10 000, v3 engine ids 1024, WebSocket queues
+   (realtime hub and kiosk hub 10 000), assistant queues.
+6. History retention counts: discovery scans / topology refreshes 20, assistant digests / walks (AI, OFF by default).
+
 ## Done in this batch ([next])
 
 The mechanism: `netmon.services.ceilings` (setting keys + defaults, `value()`, `exceeded()`), and
@@ -30,13 +54,17 @@ unchanged unless a ceiling is reached.
 | `snmp_template_table_max_rows` (1000) | `MAX_TABLE_ROWS` | `templates/apply.py:45`, `_walk_column` | rows of an `snmp_table` entry (and its label / scale columns, entity tables) past row 1000 were silently not considered: their sensors were never created and did not appear in `skipped` | `ApplyTemplateResult.truncated_tables[]` + WARNING + `system` event |
 | `snmp_topology_max_rows` (5000) | `MAX_ROWS` | `topology/collect.py:27` | LLDP local/remote/management-address, CDP cache, ifName, ifDescr walks silently cut at 5000 rows: links of a big chassis / many-neighbour device were missing | WARNING + `system` event per device and table |
 | `snmp_port_table_max_rows` (5000) | `TABLE_CAP` | `ports/collect.py:60` (ifTable/ifXTable/dot1d/dot1q/PoE/LAG/ifStack columns) | ports past row 5000 of a column were silently missing from the port inventory (big chassis / many VLAN interfaces) | WARNING + `system` event per device and column |
+| `config_export_max_devices` (2000) *(2nd pass)* | `EXPORT_MAX_DEVICES` | `api/configbackup.py`, `export_zip` | `GET /api/config-backups/export.zip` silently left out every device after the 2000th by name: an "export all" backup was incomplete with no sign (not even in api.md) | header `X-Netmon-Truncated: true`, `NETMON-EXPORT-INCOMPLETE.txt` in the archive ("contains N of M devices"), `devices_total` in the `config.export` audit entry, WARNING + `system` event |
 
 Tests: `backend/tests/test_next_ceilings.py`.
 
+`ceilings.exceeded()` takes `unit` / `done` for limits that are not SNMP rows (the export: "has more than 2000
+devices; only the first 2000 were included. Raise the setting config_export_max_devices to include all of them.").
+
 ### UI note for the frontend developer
 
-- **Settings page:** three new integer keys in `GET/PUT /api/settings` (admin), range 1–10 000 000:
-  `snmp_template_table_max_rows`, `snmp_topology_max_rows`, `snmp_port_table_max_rows` (docs/api.md, "[next]
+- **Settings page:** four new integer keys in `GET/PUT /api/settings` (admin), range 1–10 000 000:
+  `snmp_template_table_max_rows`, `snmp_topology_max_rows`, `snmp_port_table_max_rows`, `config_export_max_devices` (docs/api.md, "[next]
   Configurable ceilings"). Suggested place: an "Advanced — limits" block on the system settings page, each with the
   one-line reason from api.md. No UI is required for the behaviour (the defaults keep 1.8.1 behaviour).
 - **Apply template result:** `ApplyTemplateResult.truncated_tables: {oid, max_rows}[]` (always present, usually
@@ -69,6 +97,16 @@ Tests: `backend/tests/test_next_ceilings.py`.
 | `flows/limits.py:25` `MAX_EXPORTERS` | 256 | flow records of the 257th exporter are dropped | (a) | counted (`exporter_limit` drop counter, visible on the flows page) — visible, but the number should be a setting for big installations |
 | `flows/limits.py:31` `MAX_AGG_KEYS` | 300 000 | records past 300 000 distinct keys per minute go to "other" | (a) | counted (`aggregation_overflow`); setting candidate together with `MAX_EXPORTERS` |
 | `discovery/runner.py:36` `KEEP_SCANS`, `topology/refresh.py:37` `KEEP_REFRESHES` | 20 / 20 | older scan / refresh history rows are deleted | (a) | history retention; a count setting (or days) is reasonable |
+| `reports/data.py:37` `MAX_AVAIL_ROWS` *(2nd pass)* | 2 000 | the availability section of a report run keeps the 2000 worst rows (`devices`, `not_measured`); the rest are dropped from the stored run data, no count or flag (overall / group figures stay exact) | (a) | big installations: a report "for everything" silently lacks its best sensors; add `devices_total` + setting |
+| `reports/render.py:19,380` `MAX_HTML_BYTES` + row steps 2000/500/100/20 *(2nd pass)* | 1 MB | the HTML / e-mail document is re-rendered with fewer rows per table until it fits; no "N more" line | (a) | the size bound is fine (mail limits); the cut must say "showing N of M" |
+| `reports/data.py:496` new devices `LIMIT 500` *(2nd pass)* | 500 | the "new devices" section lists the newest 500 only, no count | (a) | same as above |
+| `api/reports.py:255` `GET /api/reports` `LIMIT 100` *(2nd pass)* | 100 | documented "≤ 100, by name", but creating more is not refused: report 101+ (by name) is invisible in the list | (a) | page it, or refuse the 101st with 422 |
+| `ports/runner.py:438` `MAX_PORT_CHANGES` *(2nd pass)* | 200 | a port-inventory run with more than 200 port up/down changes on one device writes only 200 `port_change` events (timeline); the rest are not recorded | (a) | e.g. a chassis reload; flap detection still sees all changes. Setting + one summary event "N more" |
+| `ports/search.py:18-19,93` `MAX_ITEMS` / `MAX_ARP`, SQL `LIMIT 2000` *(2nd pass)* | 200 / 50 / 2 000 | MAC / IP search returns at most 200 locations and 50 ARP rows, no flag | (a) | add `truncated` (and a count); a MAC seen on many ports of a big site is cut silently |
+| `alerts/incidents.py:45` `OTHER_CAP` *(2nd pass)* | 50 | `other_problems` of an incident notification lists 50, no count (`sensors` next to it has `sensors_truncated`) | (a) | add `other_problems_truncated` like `sensors_truncated` |
+| `services/notification_log.py:106` `MAX_IDS` *(2nd pass)* | 50 | a grouped notification's log entry keeps 50 `sensor_ids` | (a) | low impact (the notification itself lists them); add a count |
+| `kiosk/hub.py:67` `Queue(maxsize=10000)` *(2nd pass)* | 10 000 | kiosk WebSocket client queue; same behaviour as `realtime/hub.py` | (a) | together with `QUEUE_MAX_FRAMES` |
+| `assistant/features/digest.py:36,39`, `assistant/features/component.py:33`, `assistant/features/templates.py:55`, `assistant/links.py:38` *(2nd pass)* | scan 500 000 (sampled above), 30 / 400 / 7 days, 5 000 refs | AI digests sample big tables; signature / digest / walk history kept 30 / 400 / 7 days; known refs keep the newest 5000 | (a) | AI features, OFF by default; retention settings candidates |
 | `services/conn_profiles.py:39` `USAGE_LIST_LIMIT` | 1 000 | profile usage lists ≤ 1000 groups/devices | (b) | sets `truncated: true` in the response |
 
 ### Protective bounds that are already visible — (b)
@@ -90,6 +128,13 @@ Tests: `backend/tests/test_next_ceilings.py`.
 | `api/ingest.py:36,38`, `api/syslog_filters.py:27`, `api/newdev.py:26`, `flows/services.py:29`, `kiosk/__init__.py:19`, `chatack/linking.py:20` | 500 rules / 16 addresses / 200 filters / 5000 allowlist / 200 overrides / 20 screens / 3 link codes | `422` when creating one more |
 | `ingest/syslog_protect.py:35` `DEDUP_MAX`, rate limit | 20 000 | deduplicated / rate-limited messages are counted and reported (syslog protection page) |
 | `flows/decode_sflow.py:21-22` | 1 024 samples / 64 records per datagram | malformed/hostile datagrams counted as `parse_error` |
+| `alerts/incidents.py:44` `LIST_CAP`, `alerts/backup_report.py:15` `LIST_CAP` *(2nd pass)* | 200 | `sensors_truncated` / `devices_truncated` (and `count` per reason) in the payload |
+| `api/configbackup.py:38-40` `SEARCH_MAX_DEVICES` / `SEARCH_MAX_LINES` / `SEARCH_MAX_DAYS` *(2nd pass)* | 200 devices / 20 lines / 31 days | `truncated` on the result and per device; `422` for a longer range |
+| `configbackup/normalize.py:18` `DIFF_MAX_LINES` *(2nd pass)* | 20 000 | the diff text says `truncated`; added / removed counts cover the whole diff |
+| `configbackup/session.py:25` `MAX_OUTPUT` *(2nd pass)* | 8 MiB | the backup fails with `too_large` ("The output exceeds 8 MiB"), previous version kept |
+| `reports/compute.py:17` `MAX_ON_DEMAND_DAYS`, `reports/data.py:38` `TOP_TALKERS_MAX_DAYS` *(2nd pass)* | 92 / 31 days | `422` for a longer on-demand period; the top-talkers section is `null` (not shown) for a longer period |
+| `ingest/limits.py:32` `MAX_FORWARD_TARGETS`, `services/conn_profiles.py:40` `MAX_DISCOVERY_PROFILE_IDS` *(2nd pass)* | 4 / 8 | `422` when configuring one more |
+| `api/syslog_filters.py:370`, `services/rule_scope.py:310`, `services/timeline.py`, `api/events.py:167` `LIMIT :lim` *(2nd pass)* | caller's `limit` | the caller asked for N; previews carry `truncated` / `total` |
 
 ### Fine as is — (c)
 
@@ -110,3 +155,11 @@ Tests: `backend/tests/test_next_ceilings.py`.
 | `services/home_map.py:27,29`, `services/timeline.py:31`, `services/notification_log.py:104-106` | text lengths | display text length |
 | All `str(...)[:N]` message / name truncations (`poller/checks/*`, `auth/*`, `discovery/*`, `api/*`) | 40–4000 chars | single text fields cut to the column width or to a readable error length; never a list of data |
 | `existing_problems.py:48`, `auth/kerberos.py:35`, `templates/apply.py:44` (`MAX_PARALLEL_SENDS`, `MAX_PARALLEL`, `PROBES_PER_DEVICE`) | 8 / 8 / 4 | concurrency, not a size limit |
+| `ports/scheduler.py:26` `MAX_JOBS`, `ports/dns.py:27` `MAX_PER_PASS`, `alerts/engine.py:43` `LOG_FLUSH_N`, `alerts/engine.py:923` claim `BATCH` *(2nd pass)* | 4 / 256 / 500 / batch | concurrency and work batching: the rest is done in the next pass, nothing is lost |
+| `reports/data.py:297,379,414,437`, `ingest/query.py:303,323,337`, `flows/query.py:30` `SERIES_SPLIT_TOP` *(2nd pass)* | top 20 / top 10 / 8 + other | "top N" sections and charts by design (the title says top N; flows add an "other" series) |
+| `ingest/limits.py:30` `LIVE_MAX`, `ingest/pipeline.py:84,167`, `ingest/trap_receiver.py:189`, `flows/worker.py:81`, `flows/service.py:83` (`deque(maxlen=…)`) *(2nd pass)* | 200 / 6 / 200 / 20 / 64 | live-tail and rate / diagnostics windows in memory; the messages themselves are stored in the database |
+| `services/auth.py:204` `USER_MAX_WAITING`, `kiosk/__init__.py:20` `FAIL_MAX`, `chatack/telegram_poller.py:35` `PRESS_LIMIT`, `assistant/testconn.py:30` `RATE_LIMIT` *(2nd pass)* | 20 / 30 / 10 / 10 | brute-force and rate limits (429) |
+| `alerts/templates.py:125`, `reports/render.py:20`, `assistant/features/notes.py:34` (`TELEGRAM_*`), `alerts/teams.py:23` `MAX_CARD_BYTES` *(2nd pass)* | 4096 chars / 24 KiB | the chat service's own message size limit |
+| `reports/scheduler.py:35` `RETRY_MAX`, `services/conn_profiles.py:38` `MAX_GROUP_DEPTH`, `services/security.py:48` `SESSION_MAX_AGE_H_MAX`, `ingest/dropped.py:33` `MAX_SENDERS_LIMIT`, `services/ceilings.py:35` `MAX_VALUE` *(2nd pass)* | 2 / 100 / 720 h / 10 000 / 10 000 000 | retry count, loop guard, upper bounds of settings (validated, 422) |
+| `discovery/fingerprint.py:24-27`, `configbackup/drivers.py:90-92`, `configbackup/credentials.py:18`, `configbackup/masking.py:42`, `assistant/certs.py:26`, `api/notification_log.py:19` `MAX_Q`, `api/conn_profiles.py:36`, `services/sessions.py:34-35` *(2nd pass)* | various | untrusted input / text sizes and validation (as the rows above) |
+| `ports/read.py:25` `UPLINK_MAC_CAP`, `services/home_map.py:27` `MAX_BACKBONE` *(2nd pass)* | 1 000 / 8 | unused constants (the uplink threshold is the setting `uplink_mac_threshold`); can be removed |

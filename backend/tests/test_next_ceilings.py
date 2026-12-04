@@ -3,7 +3,9 @@ apply, topology and the port inventory are settings, and reaching one is visible
 
 from __future__ import annotations
 
+import io
 import socket
+import zipfile
 from collections.abc import Iterator
 from typing import Any
 
@@ -17,7 +19,7 @@ from netmon.runtime import Runtime
 from netmon.services import ceilings
 from netmon.templates.apply import apply_template
 from netmon.topology.collect import collect_device
-from tests.conftest import default_group_id, requires_db
+from tests.conftest import default_group_id, make_device, requires_db
 from tests.snmpsim_agents import IF, interfaces, start_agent, system
 
 IP = "127.0.88.1"
@@ -80,13 +82,14 @@ async def test_topology_collect_lists_cut_tables(agent_port: int) -> None:
 
 
 # ---------------------------------------------------------------- settings / visibility (DB)
-async def _system_events(rt: Runtime) -> list[dict[str, Any]]:
+async def _system_events(rt: Runtime, like: str = "rows; only the first") -> list[dict[str, Any]]:
     async with rt.sessionmaker() as session:
         rows = await session.execute(
             text(
                 "SELECT message, device_id, device_name FROM events "
-                "WHERE kind = 'system' AND message LIKE '%rows; only the first%' ORDER BY id"
-            )
+                "WHERE kind = 'system' AND message LIKE :like ORDER BY id"
+            ),
+            {"like": f"%{like}%"},
         )
         return [dict(r._mapping) for r in rows]
 
@@ -98,6 +101,7 @@ async def test_settings_defaults_and_bounds(admin: httpx.AsyncClient) -> None:
         "snmp_template_table_max_rows": 1000,
         "snmp_topology_max_rows": 5000,
         "snmp_port_table_max_rows": 5000,
+        "config_export_max_devices": 2000,
     }
     r = await admin.put("/api/settings", json={"snmp_port_table_max_rows": 50000})
     assert r.status_code == 200, r.text
@@ -159,3 +163,68 @@ async def test_template_apply_reports_cut_tables(
     [ev] = await _system_events(rt)
     assert ev["device_id"] == dev["id"] and ev["device_name"] == "ceil"
     assert "snmp_template_table_max_rows" in ev["message"]
+
+
+@requires_db
+async def test_config_export_limit_is_a_setting_and_visible(
+    rt: Runtime, admin: httpx.AsyncClient
+) -> None:
+    """[next] GET /api/config-backups/export.zip: the device cap (was EXPORT_MAX_DEVICES) is
+    the setting config_export_max_devices; an export it cuts says so in the archive, the
+    response header, the audit entry and the event log."""
+    rt._ceilings_reported = set()  # type: ignore[attr-defined]  # noqa: SLF001
+    r = await admin.put(
+        "/api/settings",
+        json={"feature_config_backup_enabled": True, "feature_audit_enabled": True},
+    )
+    assert r.status_code == 200, r.text
+    names = ["sw-a", "sw-b", "sw-c"]
+    async with rt.sessionmaker() as session:
+        for i, name in enumerate(names):
+            d = await make_device(admin, name=name, host=f"127.0.89.{i + 1}")
+            await session.execute(
+                text(
+                    "INSERT INTO config_versions (device_id, collected_at, trigger, driver, "
+                    "sha256, content, masked, size_bytes, lines, initial, is_latest) VALUES "
+                    "(:d, now(), 'manual', 'x', :sha, :c, true, 1, 1, true, true)"
+                ),
+                {"d": d["id"], "sha": f"{i:064d}", "c": f"hostname {name}"},
+            )
+        await session.commit()
+
+    def zip_names(content: bytes) -> list[str]:
+        return zipfile.ZipFile(io.BytesIO(content)).namelist()
+
+    # default (2000) and exactly the device count: complete, nothing reported
+    for limit in (None, 3):
+        if limit is not None:
+            await admin.put("/api/settings", json={"config_export_max_devices": limit})
+        r = await admin.get("/api/config-backups/export.zip")
+        assert r.status_code == 200, r.text
+        assert zip_names(r.content) == [f"{n}.cfg" for n in names]
+        assert "x-netmon-truncated" not in r.headers
+    assert await _system_events(rt, "devices; only") == []
+    # lowered below the device count: the first 2 by name, and the cut is visible
+    await admin.put("/api/settings", json={"config_export_max_devices": 2})
+    r = await admin.get("/api/config-backups/export.zip")
+    assert r.status_code == 200, r.text
+    assert r.headers["x-netmon-truncated"] == "true"
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    assert zf.namelist() == ["sw-a.cfg", "sw-b.cfg", "NETMON-EXPORT-INCOMPLETE.txt"]
+    note = zf.read("NETMON-EXPORT-INCOMPLETE.txt").decode()
+    assert "2 of 3 devices" in note and "config_export_max_devices" in note
+    [ev] = await _system_events(rt, "devices; only")
+    assert ev["message"] == (
+        "Configuration export (all groups) has more than 2 devices; only the first 2 were "
+        "included. Raise the setting config_export_max_devices to include all of them."
+    )
+    async with rt.sessionmaker() as session:
+        changes = (
+            await session.execute(
+                text(
+                    "SELECT changes FROM audit_log WHERE action = 'config.export' "
+                    "ORDER BY id DESC LIMIT 1"
+                )
+            )
+        ).scalar_one()
+    assert changes["devices"] == [None, 2] and changes["devices_total"] == [None, 3]
