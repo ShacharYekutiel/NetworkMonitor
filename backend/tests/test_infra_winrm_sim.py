@@ -380,6 +380,70 @@ def test_enumerate_pull_release_and_refused_actions(winrm_sim: WinrmSim) -> None
     assert all(x["fault"] == "ActionNotSupported" for x in log)
 
 
+def _billion_laughs(levels: int = 10) -> bytes:
+    """The classic entity bomb: 10 ** levels copies of "lol" once expanded (here 10 GB of text)."""
+    ents = ['<!ENTITY lol0 "lol">'] + [
+        f'<!ENTITY lol{i} "{f"&lol{i - 1};" * 10}">' for i in range(1, levels + 1)
+    ]
+    return (
+        f'<?xml version="1.0"?><!DOCTYPE s:Envelope [{"".join(ents)}]>'
+        f'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope"><s:Header/>'
+        f"<s:Body>&lol{levels};</s:Body></s:Envelope>"
+    ).encode()
+
+
+def test_entity_bomb_and_entity_references_are_refused_unexpanded(winrm_sim: WinrmSim) -> None:
+    """CodeQL "XML internal entity expansion": the request parser (server.parse_request, bare expat) refuses a
+    DOCTYPE at its start, so a billion-laughs body is answered at once with a fault and never expanded; an entity
+    declaration or reference without a DOCTYPE is refused too; plain SOAP with predefined entities still parses."""
+    sys.path.insert(0, str(WINRM_DIR))
+    try:
+        import server as sim_server  # tests/sim/winrm/server.py
+    finally:
+        sys.path.remove(str(WINRM_DIR))
+    t0 = time.monotonic()
+    with pytest.raises(sim_server.DtdRefused):
+        sim_server.parse_request(_billion_laughs())
+    with pytest.raises((sim_server.DtdRefused, ValueError)):
+        sim_server.parse_request(b'<s:E xmlns:s="x">&lol9;</s:E>')
+    with pytest.raises((sim_server.DtdRefused, ValueError)):
+        sim_server.parse_request(b'<!ENTITY lol "x"><s:E xmlns:s="x"/>')
+    with pytest.raises((sim_server.DtdRefused, ValueError)):
+        sim_server.parse_request(
+            b'<!DOCTYPE s:E SYSTEM "file:///etc/passwd"><s:E xmlns:s="x">&x;</s:E>'
+        )
+    root = sim_server.parse_request(b'<?xml version="1.0" encoding="utf-8"?>\n<s:E xmlns:s="x" xmlns:a="y" a:k="1">'
+                                    b"a &amp; b &lt;c&gt;</s:E>\n")  # fmt: skip
+    assert (root.tag, root.attrib, root.text) == ("{x}E", {"{y}k": "1"}, "a & b <c>")
+    assert time.monotonic() - t0 < 1.0
+
+    async def post(body: bytes) -> tuple[int, str]:
+        async with httpx.AsyncClient(
+            verify=winrm_sim.ssl_context(), trust_env=False, timeout=10
+        ) as h:
+            r = await h.post(winrm_sim.https_url, content=body,
+                             auth=httpx.BasicAuth(winrm_sim.username(), winrm_sim.password),
+                             headers={"Content-Type": "application/soap+xml;charset=UTF-8"})  # fmt: skip
+            return r.status_code, r.text
+
+    winrm_sim.clear_log()
+    t0 = time.monotonic()
+    status, text = run(post(_billion_laughs()))
+    assert time.monotonic() - t0 < 5.0
+    assert status == 500 and "DOCTYPE / ENTITY refused" in text and "lol" not in text
+    status, _text = run(
+        post(b'<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">&lol9;</s:Envelope>')
+    )
+    assert status == 500
+    log = winrm_sim.log()
+    assert [x["op"] for x in log][:1] == ["refused"] and log[0]["fault"] == "doctype_request"
+    assert winrm_sim.proc.poll() is None  # still serving
+    assert (
+        run(basic(winrm_sim, "nonadmin", lambda c: c.identify(L)))["ProductVendor"]
+        == "Microsoft Corporation"
+    )
+
+
 def test_wql_where_forms_of_the_product_builder(winrm_sim: WinrmSim) -> None:
     def q(where: list[dict[str, Any]]) -> Callable[[Any], Any]:
         return lambda c: c.enumerate("root/cimv2", wql.select("Win32_Service", ["Name"], where), L)

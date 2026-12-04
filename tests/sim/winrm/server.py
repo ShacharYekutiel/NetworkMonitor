@@ -40,6 +40,7 @@ import threading
 import time
 import uuid
 import xml.etree.ElementTree as ET
+import xml.parsers.expat
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -256,14 +257,59 @@ def _ns_of(ruri: str) -> tuple[str, str]:
     return ns, cls
 
 
+class DtdRefused(Exception):
+    """A request carrying a document type declaration, an entity declaration or an entity reference."""
+
+
+def _refuse_dtd(*_a: Any) -> None:
+    raise DtdRefused
+
+
+def _default(data: str) -> None:
+    if data.lstrip().startswith("&"):
+        raise DtdRefused
+
+
+def parse_request(raw: bytes) -> ET.Element:
+    """A request body → an ElementTree, parsed by a bare expat parser that refuses any DOCTYPE, entity
+    declaration, external entity or entity reference **before** it is processed: the handlers raise at the start
+    of the DOCTYPE, so an internal subset (a "billion laughs" body) is never read, let alone expanded. The tree
+    is built by our own handlers (`{uri}local` names, as ElementTree's), so ElementTree's own parser — which
+    would accept a DTD — is never used. Raises `DtdRefused` or `ValueError` (not well-formed)."""
+    p = xml.parsers.expat.ParserCreate(namespace_separator=" ")
+    p.SetParamEntityParsing(xml.parsers.expat.XML_PARAM_ENTITY_PARSING_NEVER)
+    p.StartDoctypeDeclHandler = _refuse_dtd
+    p.EntityDeclHandler = _refuse_dtd
+    p.UnparsedEntityDeclHandler = _refuse_dtd
+    p.ExternalEntityRefHandler = _refuse_dtd
+    p.SkippedEntityHandler = _refuse_dtd
+    p.DefaultHandler = _default  # what no handler below takes: prolog whitespace, or an entity reference
+    tb = ET.TreeBuilder()
+
+    def name(n: str) -> str:
+        uri, _, local = n.rpartition(" ")
+        return f"{{{uri}}}{local}" if uri else local
+
+    p.StartElementHandler = lambda tag, attrs: tb.start(name(tag), {name(k): v for k, v in attrs.items()})
+    p.EndElementHandler = lambda tag: tb.end(name(tag))
+    p.CharacterDataHandler = tb.data
+    p.XmlDeclHandler = lambda *_a: None
+    p.CommentHandler = lambda _c: None
+    p.ProcessingInstructionHandler = lambda *_a: None
+    try:
+        p.Parse(raw, True)
+    except xml.parsers.expat.ExpatError as exc:
+        raise ValueError(str(exc)) from None
+    return tb.close()
+
+
 def handle_soap(st: State, raw: bytes, profile: str, entry: dict[str, Any]) -> tuple[int, str]:
-    text = raw.decode("utf-8", errors="replace")
-    if re.search(r"<!\s*(DOCTYPE|ENTITY)", text, re.IGNORECASE):
+    try:
+        root = parse_request(raw)
+    except DtdRefused:
         entry["op"] = "refused"
         raise Fault(fault("InvalidMessageInformationHeader", "DOCTYPE / ENTITY refused", ns="a"), "doctype_request")
-    try:
-        root = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", text))
-    except ET.ParseError:
+    except ValueError:
         raise Fault(fault("SchemaValidationError", "the request is not well-formed XML"), "bad_xml") from None
     header = root.find(f"{{{NS_SOAP}}}Header")
     body = root.find(f"{{{NS_SOAP}}}Body")
