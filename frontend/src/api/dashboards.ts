@@ -310,8 +310,17 @@ export type ChartSeries = {
   unit: string;
   points: Point[];
   downsampled: boolean;
+  /** [infra-S3] a copy of a for_each sensor: its list item id */
+  item_id?: string | null;
 };
-export type ChartPayload = { range: ChartRange; from: string; to: string; series: ChartSeries[] };
+export type ChartPayload = {
+  range: ChartRange;
+  from: string;
+  to: string;
+  series: ChartSeries[];
+  /** [infra-S3] S3-14 (65491cc): a chart over for_each copies — the copies in scope */
+  total?: number;
+};
 export type TopNRow = {
   sensor_id: number;
   sensor_name: string;

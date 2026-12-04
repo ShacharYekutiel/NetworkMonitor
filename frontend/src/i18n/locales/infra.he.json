@@ -100,8 +100,8 @@
       "noProblemsHint": "כל הפריטים ברשימה תקינים.",
       "notBound": "לא הוגדר בשרת זה",
       "noItems": "לא הוגדרו פריטים",
-      "capSetting": "הרשימה נעצרת בהגדרה “פריטים לבורר” (dashboards_max_selector_items).",
-      "capTop": "התרשים מציג את {{top}} העותקים הראשונים (“Top” של הרכיב).",
+      "capSetting": "המגבלה היא ההגדרה “פריטים לבורר” (dashboards_max_selector_items).",
+      "capTop": "המגבלה היא “Top” של הרכיב ({{top}}).",
       "agg": {
         "sum": "סכום",
         "max": "הגבוה ביותר",
@@ -111,7 +111,12 @@
       "copies_one": "עותק אחד",
       "copies_two": "{{n}} עותקים",
       "copies_other": "{{n}} עותקים",
-      "withoutValue": "{{n}} ללא ערך"
+      "withoutValue": "{{n}} ללא ערך",
+      "copiesShown": "מוצגים {{shown}} מתוך {{total}} עותקים.",
+      "copiesFirst_one": "מוצג העותק הראשון.",
+      "copiesFirst_two": "מוצגים {{n}} העותקים הראשונים.",
+      "copiesFirst_other": "מוצגים {{n}} העותקים הראשונים.",
+      "capChartSetting": "המגבלה היא ההגדרה “סדרות לתרשים” (dashboards_max_chart_series)."
     },
     "bpick": {
       "search": "חיפוש לפי התקן, כתובת או מופע",

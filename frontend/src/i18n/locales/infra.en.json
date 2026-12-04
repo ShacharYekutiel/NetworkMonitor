@@ -95,8 +95,8 @@
       "noProblemsHint": "Everything in this list is fine.",
       "notBound": "Not set up on this server",
       "noItems": "No items configured",
-      "capSetting": "The list stops at the setting “Items per selector” (dashboards_max_selector_items).",
-      "capTop": "The chart shows the first {{top}} copies (the widget's “Top”).",
+      "capSetting": "The limit is the setting “Items per selector” (dashboards_max_selector_items).",
+      "capTop": "The limit is the widget's “Top” ({{top}}).",
       "agg": {
         "sum": "Sum",
         "max": "Highest",
@@ -105,7 +105,11 @@
       },
       "copies_one": "one copy",
       "copies_other": "{{n}} copies",
-      "withoutValue": "{{n}} without a value"
+      "withoutValue": "{{n}} without a value",
+      "copiesShown": "Showing {{shown}} of {{total}} copies.",
+      "copiesFirst_one": "Showing the first copy.",
+      "copiesFirst_other": "Showing the first {{n}} copies.",
+      "capChartSetting": "The limit is the setting “Series per chart” (dashboards_max_chart_series)."
     },
     "bpick": {
       "search": "Search by device, address or instance",

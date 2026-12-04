@@ -8,6 +8,7 @@ import { useInfraT } from '../../../i18n/infra';
 import { elapsed } from '../../../lib/homeMap';
 import { STATUS_DOT, statusClass } from '../../../lib/status';
 import { cx } from '../../ui';
+import { isCopiesPayload } from './ForEach';
 
 /** Where an item of a selector links to (nowhere on a kiosk). */
 export function itemHref(of: SelectorOf, id: number): string {
@@ -80,11 +81,13 @@ export function SelectorNote({
   total: number;
 }) {
   const ti = useInfraT();
-  if (!result.truncated && !result.outside_scope) return null;
+  // [infra-S3] S3-14: rows that are for_each copies say so in ForEachCapNote (with the limit)
+  if (!result.outside_scope && (!result.truncated || isCopiesPayload(result.data))) return null;
+  const copies = isCopiesPayload(result.data);
   return (
     <p data-testid="widget-truncated" className="m-0 mt-2 text-[12.5px] text-ink-muted">
-      {result.truncated && ti('dash.w.truncated', { shown, total })}
-      {result.truncated && result.outside_scope > 0 && ' · '}
+      {result.truncated && !copies && ti('dash.w.truncated', { shown, total })}
+      {result.truncated && !copies && result.outside_scope > 0 && ' · '}
       {result.outside_scope > 0 && ti('dash.w.outsideScope', { count: result.outside_scope })}
     </p>
   );

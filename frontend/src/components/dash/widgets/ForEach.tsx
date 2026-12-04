@@ -42,15 +42,47 @@ export function NoItems() {
   );
 }
 
-/** Under a truncated for_each widget: what limits it and what to change. */
+/** The rows of a payload whatever the type (grid items, list / table rows, chart series). */
+function rowsOf(d: unknown): { item_id?: string | null }[] {
+  const o = (d ?? {}) as { items?: unknown[]; rows?: unknown[]; series?: unknown[] };
+  return (o.items ?? o.rows ?? o.series ?? []) as { item_id?: string | null }[];
+}
+
+/** The payload's rows are copies of a for_each sensor (they carry `item_id`). */
+export function isCopiesPayload(d: unknown): boolean {
+  return rowsOf(d).some((r) => typeof r?.item_id === 'string');
+}
+
+/**
+ * Under a truncated widget over copies (S3-14): "Showing 20 of 57 copies" (or "Showing the first N
+ * copies" when the payload has no total) and what limits it — the setting
+ * `dashboards_max_selector_items` for lists, the chart's Top (else `dashboards_max_chart_series`).
+ */
 export function ForEachCapNote({ widget, result }: { widget: DashWidget; result: WidgetResult }) {
   const ti = useInfraT();
-  if (!result.truncated || !isTemplateSensorBind(widget)) return null;
+  if (!result.truncated || !(isTemplateSensorBind(widget) || isCopiesPayload(result.data)))
+    return null;
+  const d = (result.data ?? {}) as { total?: number; series?: unknown[] };
+  const shown = rowsOf(result.data).length;
+  const total = typeof d.total === 'number' ? d.total : null;
+  const top = Number(widget.options.top ?? 0) || 0;
+  const limit =
+    widget.type === 'chart'
+      ? top
+        ? ti('dash.w.capTop', { top: formatNumber(top, 0) })
+        : ti('dash.w.capChartSetting')
+      : ti('dash.w.capSetting');
   return (
     <p data-testid="widget-foreach-cap" className="m-0 mt-1 text-[12.5px] text-ink-muted">
-      {widget.type === 'chart'
-        ? ti('dash.w.capTop', { top: formatNumber(Number(widget.options.top ?? 0) || 0, 0) })
-        : ti('dash.w.capSetting')}
+      <span data-testid="widget-foreach-count">
+        {total !== null
+          ? ti('dash.w.copiesShown', {
+              shown: formatNumber(shown, 0),
+              total: formatNumber(total, 0),
+            })
+          : ti('dash.w.copiesFirst', { count: shown, n: formatNumber(shown, 0) })}
+      </span>{' '}
+      {limit}
     </p>
   );
 }

@@ -93,25 +93,127 @@ describe('[infra-S3] S3-F7 widgets over copies', () => {
     expect(screen.queryByTestId('widget-no-items')).toBeNull();
   });
 
-  it('a list shows the copies by name; truncated names the setting', () => {
+  it('a list shows the copies by name; "Showing 2 of 5 copies" with the setting, not the generic line', () => {
     const r: WidgetResult = { ...ok(LIST), truncated: true };
     show(<DashWidgetView widget={fe('status_list', { show: 'all' })} result={r} ctx={ctx()} />);
     expect(screen.getByText('CPU queue')).toBeInTheDocument();
     expect(screen.getByText('Pages/s')).toBeInTheDocument();
+    const cap = screen.getByTestId('widget-foreach-cap');
+    expect(cap).toHaveTextContent('Showing 2 of 5 copies.');
+    expect(cap).toHaveTextContent('“Items per selector” (dashboards_max_selector_items)');
+    expect(screen.queryByTestId('widget-truncated')).toBeNull();
+  });
+
+  it('table and grid over copies say the same (he)', async () => {
+    await i18n.changeLanguage('he');
+    const rows = LIST.rows.map((x) => ({
+      ...x,
+      type: 'win_query',
+      value: { channel: 'value', value: 1, unit: '' },
+      address: null,
+    }));
+    const t = {
+      ...ok({
+        columns: ['name', 'status', 'value', 'since'],
+        rows,
+        total: 57,
+        page_size: 2,
+        next_cursor: null,
+        prev_cursor: null,
+      } as never),
+      truncated: true,
+    };
+    const { unmount } = show(<DashWidgetView widget={fe('table')} result={t} ctx={ctx()} />);
+    expect(screen.getByTestId('widget-foreach-cap')).toHaveTextContent('מוצגים 2 מתוך 57 עותקים.');
+    unmount();
+    const items = LIST.rows.map((x) => ({ ...x, counts: null }));
+    const g = {
+      ...ok({ of: 'sensors', items, groups: null, total: 9, shown: 2 } as never),
+      truncated: true,
+    };
+    show(<DashWidgetView widget={fe('status_grid')} result={g} ctx={ctx()} />);
+    expect(screen.getByTestId('widget-foreach-cap')).toHaveTextContent('מוצגים 2 מתוך 9 עותקים.');
     expect(screen.getByTestId('widget-foreach-cap')).toHaveTextContent(
       'dashboards_max_selector_items',
     );
   });
 
-  it('a truncated chart names its Top', () => {
+  const series = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      sensor_id: 200 + i,
+      sensor_name: `Counter ${i}`,
+      device_name: 'srv1',
+      channel: 'value',
+      unit: '',
+      points: [],
+      downsampled: false,
+      item_id: `c${i}`,
+    }));
+  it('a chart over copies: "Showing 3 of 57 copies" with its Top (en)', () => {
     const r: WidgetResult = {
-      ...ok({ range: '24h', from: '', to: '', series: [] } as never),
+      ...ok({ range: '24h', from: '', to: '', series: series(3), total: 57 } as never),
       truncated: true,
     };
-    show(<DashWidgetView widget={fe('chart', { top: 5 })} result={r} ctx={ctx()} />);
-    expect(screen.getByTestId('widget-foreach-cap')).toHaveTextContent(
-      'The chart shows the first 5 copies',
+    show(<DashWidgetView widget={fe('chart', { top: 3 })} result={r} ctx={ctx()} />);
+    const cap = screen.getByTestId('widget-foreach-cap');
+    expect(cap).toHaveTextContent('Showing 3 of 57 copies.');
+    expect(cap).toHaveTextContent("The limit is the widget's “Top” (3).");
+  });
+
+  it('a chart without total: "Showing the first N copies"; without Top: the chart setting (he)', async () => {
+    const r: WidgetResult = {
+      ...ok({ range: '24h', from: '', to: '', series: series(4) } as never),
+      truncated: true,
+    };
+    const { unmount } = show(<DashWidgetView widget={fe('chart')} result={r} ctx={ctx()} />);
+    expect(screen.getByTestId('widget-foreach-count')).toHaveTextContent(
+      'Showing the first 4 copies.',
     );
+    expect(screen.getByTestId('widget-foreach-cap')).toHaveTextContent(
+      'dashboards_max_chart_series',
+    );
+    unmount();
+    await i18n.changeLanguage('he');
+    show(<DashWidgetView widget={fe('chart')} result={r} ctx={ctx({ phone: true })} />);
+    expect(screen.getByTestId('widget-foreach-count')).toHaveTextContent(
+      'מוצגים 4 העותקים הראשונים.',
+    );
+  });
+
+  it('a selector widget that is not over copies keeps the generic line', () => {
+    const plain = { ...LIST, rows: LIST.rows.map(({ item_id: _x, ...r }) => r) };
+    const w = mkWidget('w9', 'status_list', 0, 0, 6, 4, { options: { show: 'all' } });
+    show(<DashWidgetView widget={w} result={{ ...ok(plain), truncated: true }} ctx={ctx()} />);
+    expect(screen.getByTestId('widget-truncated')).toHaveTextContent('Showing 2 of 5');
+    expect(screen.queryByTestId('widget-foreach-cap')).toBeNull();
+  });
+
+  it('no_items on grid, table and chart: the empty state, not the widget', () => {
+    for (const [type, data] of [
+      [
+        'status_grid',
+        { of: 'sensors', items: [], groups: null, total: 0, shown: 0, empty_reason: 'no_items' },
+      ],
+      [
+        'table',
+        {
+          columns: ['name', 'status', 'value', 'since'],
+          rows: [],
+          total: 0,
+          page_size: 50,
+          next_cursor: null,
+          prev_cursor: null,
+          empty_reason: 'no_items',
+        },
+      ],
+      ['chart', { range: '24h', from: '', to: '', series: [], empty_reason: 'no_items' }],
+    ] as const) {
+      const { unmount } = show(
+        <DashWidgetView widget={fe(type)} result={ok(data as never)} ctx={ctx()} />,
+      );
+      expect(screen.getByTestId('widget-no-items')).toHaveTextContent('No items configured');
+      unmount();
+    }
   });
 
   it('zero copies: "No items configured" (en / he), not an error', async () => {
