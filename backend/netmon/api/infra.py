@@ -189,6 +189,7 @@ async def _put(
 ) -> dict[str, Any]:
     require_infra(rt)
     _kind(kind)
+    cr.require_kind(rt, kind)  # [infra-S2] the kind's own area (vsphere, storage_api)
     node = await _node(session, node_type, node_id)
     before = await _audit_state(session, node_type, node, kind)
     row = await _row(session, node_type, node.id, kind)
@@ -254,6 +255,7 @@ async def _copy(
 ) -> dict[str, Any]:
     require_infra(rt)
     _kind(kind)
+    cr.require_kind(rt, kind)  # [infra-S2] the kind's own area (vsphere, storage_api)
     node = await _node(session, node_type, node_id)
     before = await _audit_state(session, node_type, node, kind)
     current = (await cp.node_state(session, node_type, node.id)).get(kind, (None, None))[0]

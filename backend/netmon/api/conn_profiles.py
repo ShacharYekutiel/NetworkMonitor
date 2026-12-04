@@ -44,10 +44,10 @@ def _check_kind(kind: str, loc: list[str | int], rt: Any = None) -> conn_profile
     sp = conn_profiles.ALL_KINDS.get(kind)
     if sp is None:
         raise validation_error(loc, f"unknown kind (one of {sorted(conn_profiles.ALL_KINDS)})")
-    if sp.node_table and rt is not None:  # [infra-F0] http_api: only while an infra area is ON
-        from netmon.infra.bindings.service import require_infra
+    if sp.node_table and rt is not None:  # [infra-F0] / [infra-S2] the kind's own area ON
+        from netmon.infra.credentials import require_kind
 
-        require_infra(rt)
+        require_kind(rt, kind)
     return sp
 
 
@@ -185,6 +185,10 @@ async def patch_profile(
     if "kind" in fields and body.kind != p.kind:
         raise validation_error(["body", "kind"], "the kind of a profile cannot be changed")
     sp = conn_profiles.ALL_KINDS[p.kind]
+    if sp.node_table:  # [infra-S2] an edit needs the kind's area ON (reading / deleting: never)
+        from netmon.infra.credentials import require_kind
+
+        require_kind(rt, p.kind)
     before = _audit_values(p)
     if "name" in fields and body.name is not None and body.name != p.name:
         if body.name.lower() != p.name.lower():

@@ -61,8 +61,27 @@ SOURCE_KIND: dict[str, str] = {
     "vsphere": VSPHERE,
     "storage_api": STORAGE_API,  # [infra-S2]
 }
+# [infra-S2] lead ruling (QA S2-05 defect): a node-table kind gated on its own area (profiles and
+# node credentials alike); a kind without an entry (F0's `http_api`) on any infra area
+KIND_FEATURE: dict[str, str] = {
+    VSPHERE: "infra_virtualization",
+    STORAGE_API: "infra_storage",
+}
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
+
+
+def require_kind(rt: Any, kind: str) -> None:
+    """`409 feature_disabled` while the area owning a node-table kind is OFF (`details`: that
+    feature); F0's generic kinds: while every infra area is OFF (`require_infra`). For writes
+    and tests only: existing profiles stay readable and deletable."""
+    from netmon.infra.bindings.service import require_feature, require_infra
+
+    feature = KIND_FEATURE.get(kind)
+    if feature is None:
+        require_infra(rt)
+    else:
+        require_feature(rt, feature)
 
 
 def node_owner(row_id: int | None) -> str:

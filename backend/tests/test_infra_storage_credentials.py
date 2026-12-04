@@ -221,3 +221,67 @@ async def test_node_credentials_resolver_and_rekey(rt: Any, infra: httpx.AsyncCl
         new_key, node.data, cr.STORAGE_API_FIELDS, cr.node_owner(node.id)
     )
     assert not bad and plain["password"] == PW
+
+
+@requires_db
+async def test_each_kind_gated_on_its_own_area(rt: Any, admin: httpx.AsyncClient) -> None:
+    """Lead ruling (QA S2-05 defect): a node-table kind is written only while its own area is
+    ON — profiles (create, edit, test) and node credentials (put, copy) alike; an existing
+    profile stays readable and deletable while its area is OFF; F0's `http_api` on any area."""
+    creds = {"username": USER, "password": PW}
+    gid = await default_group_id(admin)
+    d = await make_device(admin, name="gate-dev")
+    rt.features.values["infra_storage"] = True
+    try:
+        sp = (
+            await admin.post(
+                "/api/connection-profiles",
+                json={"kind": "storage_api", "name": "ST", "credentials": creds},
+            )
+        ).json()
+    finally:
+        rt.features.values.pop("infra_storage", None)
+    for area, kind, other in (
+        ("infra_virtualization", "storage_api", "infra_storage"),
+        ("infra_storage", "vsphere", "infra_virtualization"),
+    ):
+        rt.features.values[area] = True
+        try:
+            for method, url, body in (
+                ("PUT", f"/api/devices/{d['id']}/node-credentials/{kind}", {"credentials": creds}),
+                ("PUT", f"/api/groups/{gid}/node-credentials/{kind}", {"credentials": creds}),
+                (
+                    "POST",
+                    f"/api/devices/{d['id']}/node-credentials/{kind}/copy-from-profile",
+                    {"profile_id": sp["id"]},
+                ),
+                ("POST", "/api/connection-profiles", {"kind": kind, "name": "X",
+                                                      "credentials": creds}),
+                ("POST", "/api/connection-profiles/test", {"kind": kind, "host": "192.0.2.9",
+                                                           "credentials": creds}),
+            ):  # fmt: skip
+                r = await admin.request(method, url, json=body)
+                assert r.status_code == 409, (area, method, url, r.status_code, r.text)
+                assert r.json()["error"]["details"] == [{"feature": other}], r.text
+            # http_api: any infra area
+            r = await admin.put(
+                f"/api/devices/{d['id']}/node-credentials/http_api",
+                json={"credentials": {"auth": "none"}},
+            )
+            assert r.status_code == 200, r.text
+        finally:
+            rt.features.values.pop(area, None)
+    # the storage profile while infra_storage is OFF (another area ON): no edit, but readable
+    # and deletable
+    rt.features.values["infra_virtualization"] = True
+    try:
+        r = await admin.patch(f"/api/connection-profiles/{sp['id']}", json={"name": "ST2"})
+        assert r.status_code == 409 and r.json()["error"]["details"] == [
+            {"feature": "infra_storage"}
+        ]
+        assert (await admin.get(f"/api/connection-profiles/{sp['id']}")).status_code == 200
+        listed = (await admin.get("/api/connection-profiles")).json()["items"]
+        assert sp["id"] in [p["id"] for p in listed]
+        assert (await admin.delete(f"/api/connection-profiles/{sp['id']}")).status_code == 204
+    finally:
+        rt.features.values.pop("infra_virtualization", None)

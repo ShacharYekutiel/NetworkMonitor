@@ -664,12 +664,6 @@ async def test_infra_s2_storage_off(rt: Runtime, admin: httpx.AsyncClient) -> No
     assert (await sql(rt, n))[0][0] == 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="QA defect (S2-05): PUT /api/devices/{id}/node-credentials/storage_api stores the "
-    "credential (200) while infra_storage is OFF and another infra area is ON; api.md § [infra-S2] "
-    "lists it among the endpoints that answer 409 feature_disabled (infra_storage)",
-)
 async def test_infra_s2_storage_credential_needs_infra_storage(
     rt: Runtime, admin: httpx.AsyncClient
 ) -> None:
