@@ -67,8 +67,8 @@ async def _unique_name(session: DB, kind: str, name: str, exclude: int | None) -
 
 
 async def _check_policy(session: DB, kind: str, pending: Any) -> None:
-    """[infra-S5] the save rules of a node-table kind that read a setting (db: NTLM)."""
-    if kind == "db":
+    """[infra-S5] the save rules of a node-table kind that read a setting (db / winrm: NTLM)."""
+    if kind in ("db", "winrm"):
         from netmon.infra.credentials import check_policy
 
         await check_policy(session, kind, pending)

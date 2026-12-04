@@ -90,8 +90,15 @@ async def test_profile_and_node_responses(
     assert r.json()["credentials"]["warnings"] == ["kdc_required_with_sso"]
     item = next(i for i in (await admin.get(url)).json()["items"] if i["kind"] == "winrm")
     assert item["credentials"]["warnings"] == ["kdc_required_with_sso"]
+    # NTLM is refused at save while infra_ntlm_allowed is OFF (422 ntlm_disabled): allow it here
     r = await admin.put(f"{url}/winrm", json={"credentials": {"auth": "ntlm"}})
-    assert r.status_code == 200 and r.json()["credentials"]["warnings"] == []
+    assert r.status_code == 422 and r.json()["error"]["code"] == "ntlm_disabled", r.text
+    await admin.put("/api/settings", json={"infra_ntlm_allowed": True})
+    try:
+        r = await admin.put(f"{url}/winrm", json={"credentials": {"auth": "ntlm"}})
+        assert r.status_code == 200 and r.json()["credentials"]["warnings"] == []
+    finally:
+        await admin.put("/api/settings", json={"infra_ntlm_allowed": False})
     # other kinds carry no `warnings`
     r = await admin.post(
         "/api/connection-profiles",

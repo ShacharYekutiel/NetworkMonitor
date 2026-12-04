@@ -439,21 +439,29 @@ async def test_settings_reach_the_exec_ctx(rt: Any, admin: httpx.AsyncClient) ->
 
 # ---------------------------------------------------------------- NTLM (network lead a / b)
 @requires_db
-async def test_ntlm_disabled_names_the_setting(infra: httpx.AsyncClient) -> None:
-    """(b) the 422 names the setting and where to turn it on (en / he), `loc` at `auth`."""
-    r = await infra.post(
-        "/api/connection-profiles",
-        json={"kind": "db", "name": "N", "credentials": {"auth": "ntlm", "username": USER,
-                                                         "password": PW}},
-    )  # fmt: skip
-    assert r.status_code == 422, r.text
-    err = r.json()["error"]
-    assert err["code"] == "ntlm_disabled" and "infra_ntlm_allowed" in err["message"]
-    d = err["details"][0]
-    assert d["loc"] == ["body", "credentials", "auth"] and d["setting"] == "infra_ntlm_allowed"
-    assert "Protections" in d["message_l10n"]["en"] and "Allow NTLM" in d["message_l10n"]["en"]
-    assert "הגנות" in d["message_l10n"]["he"] and "אפשר NTLM" in d["message_l10n"]["he"]
-    assert PW not in r.text
+async def test_ntlm_disabled_names_the_setting(rt: Any, infra: httpx.AsyncClient) -> None:
+    """(b) the 422 names the setting and where to turn it on (en / he), `loc` at `auth`; the
+    same for `winrm` (network lead: no credential that is certain to fail at connect is saved)."""
+    for kind, feature in (("db", None), ("winrm", "infra_servers")):
+        if feature:
+            rt.features.values[feature] = True
+        try:
+            r = await infra.post(
+                "/api/connection-profiles",
+                json={"kind": kind, "name": f"N-{kind}", "credentials": {
+                    "auth": "ntlm", "username": USER, "password": PW}},
+            )  # fmt: skip
+        finally:
+            if feature:
+                rt.features.values.pop(feature, None)
+        assert r.status_code == 422, (kind, r.text)
+        err = r.json()["error"]
+        assert err["code"] == "ntlm_disabled" and "infra_ntlm_allowed" in err["message"]
+        d = err["details"][0]
+        assert d["loc"] == ["body", "credentials", "auth"] and d["setting"] == "infra_ntlm_allowed"
+        assert "Protections" in d["message_l10n"]["en"] and "Allow NTLM" in d["message_l10n"]["en"]
+        assert "הגנות" in d["message_l10n"]["he"] and "אפשר NTLM" in d["message_l10n"]["he"]
+        assert PW not in r.text
 
 
 @requires_db

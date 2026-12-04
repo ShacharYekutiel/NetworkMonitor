@@ -554,9 +554,12 @@ NTLM_DISABLED_L10N = {
 
 async def check_policy(session: Any, kind: str, plain: Mapping[str, Any]) -> None:
     """[infra-S5] The save-time rules that read a setting (called after `prepare` by the profile
-    and node-credential writes): a `db` credential with `auth: ntlm` while `infra_ntlm_allowed`
-    is OFF → `422 ntlm_disabled`. Other kinds: nothing (winrm refuses NTLM at connect)."""
-    if kind != DB or plain.get("auth") != "ntlm":
+    and node-credential writes): a `db` or `winrm` credential with `auth: ntlm` while
+    `infra_ntlm_allowed` is OFF → `422 ntlm_disabled` naming the setting (network lead: saving
+    a credential that is certain to be refused at connect would be a silent trap). Both auth
+    layers also refuse NTLM at connect while OFF (winrm since S3-02), so a credential saved
+    while it was allowed is kept and fails visibly with the same reason."""
+    if kind not in (DB, WINRM) or plain.get("auth") != "ntlm":
         return
     from netmon.api.errors import ApiError
     from netmon.services import settings as settings_svc
