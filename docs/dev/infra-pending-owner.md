@@ -538,3 +538,154 @@ S6 פירושו לנטר את Exchange המקומי בשני חלקים, ושנ�
 העבודה הרגילה.
 
 **ברירת המחדל הזמנית:** א (הוראות + בדיקה), עד שתחליט. הפיכה: הוספת סקריפט היא קובץ נפרד, בלי שינוי במוצר.
+
+## What I understood (S7) — English draft; the lead translates for the owner
+
+S7 monitors an on-premises SharePoint farm, **read-only**, with no new account and no new password, under the
+existing "Applications" switch (OFF by default):
+- each SharePoint server is read like a Windows server (S3): SharePoint and IIS services, IIS application pools and
+  sites, request counters, and SharePoint errors in the event log;
+- the farm becomes one "SharePoint farm" device with a dashboard. Its web sites (web applications) are checked from
+  outside, without signing in: through the load balancer, and also on each server separately, so one broken server
+  behind the load balancer is found; their certificates too;
+- content database sizes and states come from the SQL Server monitoring of S5. **SharePoint's own databases are never
+  read** — Microsoft does not support that;
+- which servers belong to the farm is read from each server's own settings and confirmed by an admin;
+- no SharePoint management commands (your decision of 2026-12-02).
+
+Versions: Microsoft supports only SharePoint Subscription Edition (SE) today; 2016 and 2019 left support on
+2026-07-14 and keep working as "best effort".
+
+## 30. Web sites — when is a site "too slow"?
+
+**Question:** each web site gets a response time and, when SharePoint sends it, SharePoint's own load score (0 = idle,
+10 = the server is refusing work because it is overloaded). When should it turn yellow / red?
+
+**Options:**
+- a. **Yellow above 2 seconds, red above 10 seconds**; load score yellow from 7, red at 10.
+- b. Stricter: yellow above 1 second, red above 5 seconds.
+- c. Response time shown only; red only when the site does not answer.
+
+**Recommendation:** a. A SharePoint page that takes more than 2 seconds is noticed by users; 10 seconds is a real
+outage. Each site can have its own values.
+
+**Provisional default:** a, as settings (per-site override in the site list). Reversible: a settings change.
+
+## 31. Check each site on every SharePoint server too (not only through the load balancer)?
+
+**Question:** through the load balancer a site can look fine while one of the servers behind it is broken (users then
+fail some of the time). Checking every site on every server finds that, at the cost of more requests (sites ×
+servers, every 2 minutes, capped by a setting).
+
+**Options:**
+- a. **Yes, for every site by default** (can be switched off per site).
+- b. Only through the load balancer by default; per server only when switched on.
+
+**Recommendation:** a. This is the most common "half-broken farm" problem, and the requests are small and anonymous.
+
+**Provisional default:** a. Reversible: one switch per site; the cap is a setting.
+
+## 32. Site certificates — how early to warn?
+
+**Options:**
+- a. **Yellow 60 days, red 14 days** before expiry (as decided for Exchange, item 25).
+- b. Yellow 30 days, red 7 days.
+
+**Recommendation:** a, the same as Exchange, so one rule applies to all certificates.
+
+**Provisional default:** a, as settings. Reversible: a settings change.
+
+## 33. Which databases are "content databases"?
+
+**Question:** the farm's SQL Server holds content databases (the sites' data) next to SharePoint's other databases
+and possibly other systems' databases. Without reading SharePoint's databases we recognise content databases by name.
+
+**Options:**
+- a. **By a name rule, default "name contains `content`"**, editable per farm (SharePoint's default names are
+  `WSS_Content_…`; many companies use their own names).
+- b. The admin ticks the content databases by hand; new ones are not picked up automatically.
+
+**Recommendation:** a, and the bind screen shows which databases the rule picked before saving.
+
+**Provisional default:** a. Reversible: a per-farm field.
+
+## 34. Content databases that grow large
+
+**Question:** Microsoft's general guidance (to be confirmed) is to keep a content database under about 200 GB for
+normal use. The SQL Server monitoring already alerts on databases that are not online, on backups and on running out
+of disk. Should the farm also mark *large* content databases?
+
+**Options:**
+- a. **Marked yellow above 200 GB in the farm's table only**, no alert.
+- b. An alert (yellow) above 200 GB.
+- c. Nothing.
+
+**Recommendation:** a. Size alone is a planning matter, not an incident.
+
+**Provisional default:** a; the size is a setting (red marking off by default). Reversible: settings; an alert is a
+later addition.
+
+## 35. A new server joins the farm
+
+**Question:** when a server that NetworkMonitor already monitors reports that it belongs to this farm, should it be
+added to the farm automatically?
+
+**Options:**
+- a. **Offered** on the farm card ("add / link"), with one event — as decided for cluster nodes (item 14).
+- b. Added automatically, with one event.
+
+**Recommendation:** a, consistent with items 14 and the Exchange organisation.
+
+**Provisional default:** a, as a setting. Reversible: a settings change.
+
+## 36. IIS application pools that are stopped
+
+**Question:** a stopped application pool means its sites are down on that server. Some pools are stopped on purpose
+(SharePoint itself leaves one, "SharePoint Web Services Root", stopped — to be confirmed at your test).
+
+**Options:**
+- a. **Red** for a stopped pool, except pools on an "ignore" list (default: "SharePoint Web Services Root").
+- b. Yellow.
+
+**Recommendation:** a. A stopped pool is an outage on that server; the ignore list prevents false alarms.
+
+**Provisional default:** a; the status and the ignore list are settings. Reversible: a settings change.
+
+## 37. Subscription Edition updates — each update is supported for one year
+
+**Question:** Microsoft supports each SE update for one year from its release; a farm on an older update may be asked
+to update before Microsoft support helps (verified on Microsoft's servicing-policy page). Should NetworkMonitor warn?
+
+**Options:**
+- a. **Shown only**: "update of <month>; older than 12 months" on the farm card.
+- b. A yellow warning when the farm's update is older than 12 months.
+- c. Treat such a farm as "best effort" (as an unsupported version).
+
+**Recommendation:** a now, b later if you want it. Many organisations update quarterly; a constant yellow would be
+noise.
+
+**Provisional default:** a. Reversible: a warning is a later addition, no data change.
+
+## 38. Servers of one farm on different update levels
+
+**Question:** all servers of a farm should run the same update; a mix usually means an update was not finished on one
+server.
+
+**Options:**
+- a. **Shown on the farm card** ("2 servers on a different update").
+- b. A yellow warning.
+
+**Recommendation:** a now; during an update a mix is normal for a few hours.
+
+**Provisional default:** a. Reversible: a warning is a later addition.
+
+## 39. SharePoint 2016 and 2019 left support on 2026-07-14 (for your information)
+
+Microsoft's lifecycle pages: SharePoint Server 2016 and 2019 extended support ended on 2026-07-14. They keep working
+in NetworkMonitor as "best effort", with their own query variants (not tested on real equipment). Microsoft's update
+list still shows 2016 / 2019 updates in July and August 2026; the reason is not stated there, and per your decision 7
+(S1) paid extended updates do not count as support.
+
+**Recommendation:** nothing to decide unless you want 2016 / 2019 dropped.
+
+**Provisional default:** best effort, full variants. Reversible: template content.
