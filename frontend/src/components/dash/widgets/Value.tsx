@@ -2,7 +2,7 @@
 // the last hour as a sparkline (api.md § Batch data `value`).
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import type { DashWidget, ValuePayload } from '../../../api/dashboards';
+import type { DashWidget, SensorValuePayload } from '../../../api/dashboards';
 import { useInfraT } from '../../../i18n/infra';
 import { STATUS_DOT, STATUS_TEXT, statusClass } from '../../../lib/status';
 import { StatusGlyph } from '../../Status';
@@ -45,7 +45,7 @@ export function SensorStatusLine({
   p,
   kiosk,
 }: {
-  p: Pick<ValuePayload, 'sensor'>;
+  p: Pick<SensorValuePayload, 'sensor'>;
   kiosk?: boolean;
 }) {
   const { t } = useTranslation();
@@ -79,7 +79,7 @@ export function ValueWidget({
   kiosk,
 }: {
   widget: DashWidget;
-  data: ValuePayload;
+  data: SensorValuePayload;
   kiosk?: boolean;
 }) {
   const { t } = useTranslation();

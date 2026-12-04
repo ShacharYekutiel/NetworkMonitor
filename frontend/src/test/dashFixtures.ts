@@ -5,7 +5,7 @@ import type {
   DashboardDefinition,
   DashWidget,
   GaugePayload,
-  ValuePayload,
+  SensorValuePayload,
   WidgetResult,
 } from '../api/dashboards';
 
@@ -99,7 +99,9 @@ export function mkData(
   };
 }
 
-export function valuePayload(extra: Partial<ValuePayload['channel']> = {}): ValuePayload {
+export function valuePayload(
+  extra: Partial<SensorValuePayload['channel']> = {},
+): SensorValuePayload {
   return {
     sensor: {
       id: 812,

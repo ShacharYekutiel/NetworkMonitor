@@ -23,25 +23,21 @@ import { StatusListWidget } from './StatusList';
 import { TableWidget } from './Table';
 import { ChartWidget } from './Chart';
 import { TopNWidget } from './TopN';
-import {
-  AggregateValue,
-  emptyReasonOf,
-  ForEachCapNote,
-  isAggregatePayload,
-  NoItems,
-} from './ForEach';
+import { AggregateValue, emptyReasonOf, ForEachCapNote, NoItems } from './ForEach';
 
 type Renderer = (w: DashWidget, r: WidgetResult, ctx: WidgetCtx) => ReactNode;
 
 /** Renderers of the `ok` state per type (`builtin` renders bare, below). */
 export const RENDERERS: Record<Exclude<WidgetType, 'builtin'>, Renderer> = {
   // [infra-S3] S3-F7: a value with `aggregate` over the copies of a for_each sensor
-  value: (w, r, ctx) =>
-    isAggregatePayload(r.data) ? (
-      <AggregateValue widget={w} data={r.data} />
+  value: (w, r, ctx) => {
+    const d = r.data as ValuePayload;
+    return d.aggregate ? (
+      <AggregateValue widget={w} data={d} />
     ) : (
-      <ValueWidget widget={w} data={r.data as ValuePayload} kiosk={ctx.kiosk} />
-    ),
+      <ValueWidget widget={w} data={d} kiosk={ctx.kiosk} />
+    );
+  },
   gauge: (w, r, ctx) => <GaugeWidget widget={w} data={r.data as GaugePayload} kiosk={ctx.kiosk} />,
   text: (w, _r, ctx) => <TextWidget widget={w} kiosk={ctx.kiosk} />,
   status_grid: (w, r, ctx) => (

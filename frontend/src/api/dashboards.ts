@@ -212,16 +212,25 @@ export type WidgetChannel = {
   down_max: number | null;
 };
 export type Point = [string, number | null];
-export type ValuePayload = {
+/** One sensor's channel (a `value` or `gauge` bound to a sensor). */
+export type SensorValuePayload = {
   sensor: WidgetSensorRef;
   channel: WidgetChannel;
   sparkline: Point[] | null;
-  /** [infra-S3] 09008ad: `value` + `options.aggregate` over for_each copies (then `sensor` is null,
-   *  `channel.value` the aggregate, `channel.status` the worst copy) */
-  aggregate?: ForEachAggregate | null;
+  aggregate?: undefined;
+};
+/** [infra-S3] 09008ad: `value` + `options.aggregate` over the copies of a for_each sensor:
+ *  `channel.value` = the aggregate, `channel.status` = the worst copy; no sensor, no sparkline. */
+export type AggregateValuePayload = {
+  sensor: null;
+  channel: WidgetChannel;
+  sparkline: null;
+  aggregate: ForEachAggregate;
 };
 export type ForEachAggregate = { op: string; copies: number; items_without_value: number };
-export type GaugePayload = Omit<ValuePayload, 'sparkline'> & {
+/** Narrowed on `aggregate`: absent = one sensor's value. */
+export type ValuePayload = SensorValuePayload | AggregateValuePayload;
+export type GaugePayload = Omit<SensorValuePayload, 'sparkline'> & {
   min: number;
   max: number;
   bands: { from: number; to: number; status: 'warning' | 'down' }[];

@@ -6,12 +6,7 @@
 // how many copies and how many without a value). List items are the ordinary rows of each type (plus
 // an optional `item_id`); the copy table's columns are name / status / value / since (09008ad).
 import { useTranslation } from 'react-i18next';
-import type {
-  DashWidget,
-  ForEachAggregate,
-  ValuePayload,
-  WidgetResult,
-} from '../../../api/dashboards';
+import type { DashWidget, AggregateValuePayload, WidgetResult } from '../../../api/dashboards';
 import { useInfraT } from '../../../i18n/infra';
 import { formatNumber } from '../../../lib/format';
 import { STATUS_TEXT, statusClass } from '../../../lib/status';
@@ -60,19 +55,12 @@ export function ForEachCapNote({ widget, result }: { widget: DashWidget; result:
   );
 }
 
-/** A value payload carrying `aggregate` (09008ad). */
-export function isAggregatePayload(
-  d: unknown,
-): d is ValuePayload & { aggregate: ForEachAggregate } {
-  return !!d && typeof d === 'object' && !!(d as ValuePayload).aggregate;
-}
-
 export function AggregateValue({
   widget,
   data,
 }: {
   widget: DashWidget;
-  data: ValuePayload & { aggregate: ForEachAggregate };
+  data: AggregateValuePayload;
 }) {
   const { t } = useTranslation();
   const ti = useInfraT();

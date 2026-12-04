@@ -6,6 +6,7 @@ import type {
   StatusListPayload,
   TablePayload,
   TopNPayload,
+  SensorValuePayload,
   ValuePayload,
 } from '../api/dashboards';
 import {
@@ -199,7 +200,7 @@ describe('[dash-D1] dashLive: sensor.update', () => {
 
   it('IT-X5: a value frame never sets the acknowledgement; a status-change frame does', () => {
     const v = applyFrame(DATA, DEF, update({ acknowledged: true }), 5);
-    expect((v.data.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(false);
+    expect((v.data.widgets.v.data as SensorValuePayload).sensor.acknowledged).toBe(false);
     expect((v.data.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(false);
     const c = applyFrame(DATA, DEF, update({ acknowledged: false, status_changed: true }), 5);
     expect((c.data.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(false);
@@ -213,7 +214,7 @@ describe('[dash-D1] dashLive: sensor.update', () => {
     expect(before.data.widgets.c).toBe(DATA.widgets.c);
     const noCh = applyFrame(DATA, DEF, update({ channels: [] }), 5);
     expect((noCh.data.widgets.v.data as ValuePayload).channel.value).toBe(42.3456);
-    expect((noCh.data.widgets.v.data as ValuePayload).sensor.status).toBe('down');
+    expect((noCh.data.widgets.v.data as SensorValuePayload).sensor.status).toBe('down');
     expect(noCh.data.widgets.n).toBe(DATA.widgets.n);
   });
 
@@ -241,8 +242,8 @@ const ack = (acknowledgement: object | null, id = 812): LiveFrame => ({
 describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgement state)', () => {
   it('an ack (no value frame needed, the sensor need not be subscribed) sets the marks without a refetch', () => {
     const r = applyFrame(DATA, DEF, ack({ comment: 'on it' }), 5);
-    expect((r.data.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(true);
-    expect((r.data.widgets.g.data as ValuePayload).sensor.acknowledged).toBe(true);
+    expect((r.data.widgets.v.data as SensorValuePayload).sensor.acknowledged).toBe(true);
+    expect((r.data.widgets.g.data as SensorValuePayload).sensor.acknowledged).toBe(true);
     expect((r.data.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(true);
     expect((r.data.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(true);
     expect(r.data.widgets.c).toBe(DATA.widgets.c);
@@ -255,7 +256,7 @@ describe('[infra-F0] IT-X5 dashLive: sensor.ack (the only source of acknowledgem
     const un = applyFrame(acked, DEF, ack(null), 5).data;
     expect((un.widgets.sg.data as StatusGridPayload).items[0].acknowledged).toBe(false);
     const stale = applyFrame(un, DEF, update({ acknowledged: true }), 5).data;
-    expect((stale.widgets.v.data as ValuePayload).sensor.acknowledged).toBe(false);
+    expect((stale.widgets.v.data as SensorValuePayload).sensor.acknowledged).toBe(false);
     expect((stale.widgets.sl.data as StatusListPayload).rows[0].acknowledged).toBe(false);
   });
 

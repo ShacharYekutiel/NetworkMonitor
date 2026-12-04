@@ -18,6 +18,7 @@ import type {
   StatusListPayload,
   TablePayload,
   TopNPayload,
+  SensorValuePayload,
   ValuePayload,
   WidgetResult,
 } from '../api/dashboards';
@@ -83,7 +84,7 @@ function channelOf(w: DashWidget | undefined): string | null {
   return null;
 }
 
-function patchValue<T extends ValuePayload | GaugePayload>(
+function patchValue<T extends SensorValuePayload | GaugePayload>(
   p: T,
   f: SensorFrame,
   channel: string | null,
@@ -173,6 +174,8 @@ export function applyFrame(
       const type = byId.get(wid)?.type;
       if (type === 'value' || type === 'gauge') {
         const p = r.data as ValuePayload;
+        // [infra-S3] an aggregate over copies has no sensor of its own (the server recomputes it)
+        if (p.aggregate) continue;
         if (p.sensor?.id === id && p.sensor.acknowledged !== acknowledged)
           set(wid, { ...r, data: { ...p, sensor: { ...p.sensor, acknowledged } } });
       } else if (type === 'status_grid' || type === 'status_list') {
@@ -211,7 +214,7 @@ export function applyFrame(
       if (!r.deps.sensor_ids.includes(f.id) && !r.deps.device_ids.includes(f.device_id)) continue;
       if (type === 'value' || type === 'gauge') {
         const p = r.data as ValuePayload;
-        if (p.sensor?.id !== f.id) continue;
+        if (p.aggregate || p.sensor?.id !== f.id) continue;
         set(wid, { ...r, data: patchValue(p, f, channelOf(w)) });
       } else if (type === 'chart') {
         const p = patchChart(r.data as ChartPayload, f, frame.ts);
