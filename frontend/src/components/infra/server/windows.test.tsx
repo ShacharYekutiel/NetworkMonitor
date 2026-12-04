@@ -16,7 +16,7 @@ import { adminUser, mockFetch, type Call } from '../../../test/v13';
 import { stubViewport, viewerUser } from '../../../test/dash';
 import type { WinrmHost } from '../../../api/infraServers';
 import type { NmEvent } from '../../../api/types';
-import { filterLogs, logsQuery } from './LogsTab';
+import { logsQuery } from './LogsTab';
 import { uptimeText } from './WindowsCard';
 
 const DIGEST = 'd'.repeat(64);
@@ -107,8 +107,14 @@ const excessHost = () =>
       error_class: 'excess_privileges',
     },
   });
-const ev = (id: number, message: string, new_status: NmEvent['new_status']): NmEvent =>
+const ev = (
+  id: number,
+  message: string,
+  new_status: NmEvent['new_status'],
+  vendor: { channel: string; source: string } | null = null,
+): NmEvent =>
   ({
+    vendor: vendor && { ...vendor, name: null, subject: 'srv-win1', level: null },
     id,
     time: '2026-12-04T08:00:00Z',
     kind: 'infra_vendor_event',
@@ -127,6 +133,7 @@ const EVENTS = [
     1,
     'System error Service Control Manager on srv-win1: The Spooler service terminated.',
     'down',
+    { channel: 'System', source: 'Service Control Manager' },
   ),
   ev(2, 'Application warning MSSQLSERVER on srv-win1: Login failed for user.', 'warning'),
   ev(3, 'System error Disk on srv-win1: The device has a bad block.', 'down'),
@@ -220,11 +227,10 @@ describe('[infra-S3] S3-F3 pure', () => {
       status: 'down',
     });
     expect(logsQuery(7, '7d', 'warning', now)).toMatchObject({ status: 'warning' });
-  });
-  it('log and source filters on the rows', () => {
-    expect(filterLogs(EVENTS, 'System', '').map((e) => e.id)).toEqual([1, 3]);
-    expect(filterLogs(EVENTS, '', 'mssql').map((e) => e.id)).toEqual([2]);
-    expect(filterLogs(EVENTS, 'Application', 'disk')).toEqual([]);
+    expect(logsQuery(7, '24h', 'all', now, 'System', ' Disk ')).toMatchObject({
+      log: ['System'],
+      source: ['Disk'],
+    });
   });
   it('uptime text', () => {
     const ti = ((k: string, o?: Record<string, unknown>) => `${k}:${JSON.stringify(o)}`) as never;
@@ -375,7 +381,7 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
     expect(within(card).queryByTestId('win-accept')).toBeNull();
   });
 
-  it('Logs tab: 24 h by default; level goes into the query; log and source filter the rows', async () => {
+  it('Logs tab: 24 h by default; level, log and source go into the query; the vendor line', async () => {
     const calls = mockFetch(routes({}));
     wrap('/devices/7?tab=logs');
     const logs = await screen.findByTestId('win-logs');
@@ -384,17 +390,32 @@ describe('[infra-S3] S3-F3 Windows server page', () => {
     expect(first.get('device_id')).toBe('7');
     expect(first.get('kind')).toBe('infra_vendor_event');
     expect(first.get('status')).toBeNull();
+    expect(first.get('log')).toBeNull();
     const since = Date.parse(first.get('since')!);
     expect(Math.abs(Date.now() - 86_400_000 - since)).toBeLessThan(60_000);
+    expect(within(logs).getAllByTestId('win-log-vendor')[0]).toHaveTextContent(
+      'System · Service Control Manager',
+    );
+    expect(within(logs).queryByTestId('win-logs-old')).toBeNull();
     fireEvent.change(within(logs).getByTestId('win-logs-level'), { target: { value: 'error' } });
     await waitFor(() => expect(logCalls(calls).length).toBe(2));
     expect(params(logCalls(calls)[1]).get('status')).toBe('down');
     fireEvent.change(within(logs).getByTestId('win-logs-log'), { target: { value: 'System' } });
-    expect(within(logs).getAllByTestId('win-log-row')).toHaveLength(2);
-    fireEvent.change(within(logs).getByTestId('win-logs-source'), { target: { value: 'disk' } });
-    expect(within(logs).getAllByTestId('win-log-row')).toHaveLength(1);
-    // the log / source filters ask nothing more
-    expect(logCalls(calls).length).toBe(2);
+    await waitFor(() => expect(logCalls(calls).length).toBe(3));
+    expect(params(logCalls(calls)[2]).getAll('log')).toEqual(['System']);
+    // the source is applied on Enter, not per keystroke
+    const src = within(logs).getByTestId('win-logs-source');
+    fireEvent.change(src, { target: { value: 'Disk' } });
+    expect(logCalls(calls).length).toBe(3);
+    fireEvent.keyDown(src, { key: 'Enter' });
+    await waitFor(() => expect(logCalls(calls).length).toBe(4));
+    const last = params(logCalls(calls)[3]);
+    expect(last.getAll('source')).toEqual(['Disk']);
+    expect(last.getAll('log')).toEqual(['System']);
+    expect(last.get('status')).toBe('down');
+    expect(within(logs).getByTestId('win-logs-old')).toHaveTextContent(
+      'match only entries written since this version',
+    );
     expect(
       within(screen.getByTestId('server-tabs')).getByRole('tab', { name: 'Logs' }),
     ).toHaveAttribute('aria-selected', 'true');
